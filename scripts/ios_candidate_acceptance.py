@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import plistlib
+import re
+import shutil
 import subprocess
 
 import release_evidence
@@ -41,16 +44,95 @@ PRODUCT_PREFIXES = ("Sources/", "Packages/", "QwenVoice.xcodeproj/")
 PRODUCT_FILES = ("project.yml",)
 
 
+COLON_PATH_ERROR_RE = re.compile(r"(?:NSFilePath|NSURL)\s*=\s*[^\r\n]*:[^\r\n]*(?:spindump|CrashReporter)", re.IGNORECASE)
+
+
+def _is_colon_filename_transfer_error(log_text: str) -> bool:
+    """iOS 27.2+ writes `HH:MM.spindump.txt` in systemCrashLogs; macOS Cocoa maps `:` to `/`
+    and aborts recursive `devicectl device copy from --source .` with NSCocoaErrorDomain 260."""
+    return "NSCocoaErrorDomain error 260" in log_text and (
+        bool(COLON_PATH_ERROR_RE.search(log_text))
+        or bool(re.search(r"NSFilePath\s*=\s*/[^\r\n]*:", log_text))
+    )
+
+
+def _safe_relative_crash_path(raw_path: str) -> Path:
+    relative = Path(raw_path)
+    if not raw_path or relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(f"unsafe systemCrashLogs relativePath: {raw_path!r}")
+    return relative
+
+
+def _snapshot_crashes_per_file(device: str, destination: Path, raw: Path) -> None:
+    shutil.rmtree(raw)
+    raw.mkdir()
+    inventory_path = destination / "inventory.json"
+    with (destination / "inventory.log").open("wb") as log:
+        subprocess.run(
+            ["xcrun", "devicectl", "device", "info", "files", "--device", device,
+             "--domain-type", "systemCrashLogs", "--json-output", str(inventory_path), "--quiet"],
+            stdout=log, stderr=log, check=True, timeout=60,
+        )
+    entries = read_json(inventory_path).get("result", {}).get("files")
+    if not isinstance(entries, list):
+        raise ValueError("systemCrashLogs inventory is missing")
+    transferable: list[Path] = []
+    skipped: list[dict] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        resources = entry.get("resources") or {}
+        if resources.get("isDirectory") or resources.get("isSymbolicLink"):
+            continue
+        raw_rel = entry.get("relativePath") or entry.get("name") or ""
+        if not isinstance(raw_rel, str) or not raw_rel:
+            continue
+        if ":" in raw_rel:
+            meta = entry.get("metadata") or {}
+            skipped.append({
+                "relativePath": raw_rel,
+                "size": meta.get("size"),
+                "lastModDate": meta.get("lastModDate"),
+            })
+            continue
+        transferable.append(_safe_relative_crash_path(raw_rel))
+    release_evidence.atomic_write(
+        destination / "skipped-untransferable.json",
+        json.dumps(sorted(skipped, key=lambda item: item["relativePath"]), indent=2).encode(),
+    )
+
+    def copy_one(relative: Path) -> None:
+        target = raw / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["xcrun", "devicectl", "device", "copy", "from", "--device", device,
+             "--domain-type", "systemCrashLogs", "--source", relative.as_posix(),
+             "--destination", str(target), "--timeout", "30", "--quiet"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True, timeout=45,
+        )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for _ in pool.map(copy_one, transferable):
+            pass
+
+
 def snapshot_crashes(device: str, destination: Path) -> None:
     """Use system reports, never distribution-app private container access."""
     destination.mkdir(parents=True, exist_ok=False)
     raw = destination / "raw"
     raw.mkdir()
-    with (destination / "collection.log").open("wb") as log:
-        subprocess.run(["xcrun", "devicectl", "device", "copy", "from", "--device", device,
-                        "--domain-type", "systemCrashLogs", "--source", ".",
-                        "--destination", str(raw), "--timeout", "60", "--quiet"],
-                       stdout=log, stderr=log, check=True, timeout=75)
+    log_path = destination / "collection.log"
+    try:
+        with log_path.open("wb") as log:
+            subprocess.run(["xcrun", "devicectl", "device", "copy", "from", "--device", device,
+                            "--domain-type", "systemCrashLogs", "--source", ".",
+                            "--destination", str(raw), "--timeout", "60", "--quiet"],
+                           stdout=log, stderr=log, check=True, timeout=75)
+    except subprocess.CalledProcessError:
+        log_text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+        if not _is_colon_filename_transfer_error(log_text):
+            raise
+        _snapshot_crashes_per_file(device, destination, raw)
     hashes = sorted({digest(path) for path in raw.rglob("*") if path.is_file()})
     release_evidence.atomic_write(destination / "hashes.json", json.dumps(hashes).encode())
 

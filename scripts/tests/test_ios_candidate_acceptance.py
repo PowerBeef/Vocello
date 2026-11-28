@@ -239,6 +239,58 @@ class CandidateAcceptanceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 candidate.crash_delta(before, after, root / "another.json")
 
+    def test_snapshot_crashes_falls_back_when_colon_filename_blocks_bulk_copy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp) / "crashes"
+
+            def fake_run(cmd, **kwargs):
+                if cmd[2:5] == ["device", "copy", "from"] and "--source" in cmd:
+                    src = cmd[cmd.index("--source") + 1]
+                    if src == ".":
+                        kwargs["stdout"].write(
+                            b"The file \"36/48.spindump.txt\" couldn't be opened (NSCocoaErrorDomain error 260)\n"
+                            b"NSFilePath = /private/var/mobile/Library/Logs/CrashReporter/36:48.spindump.txt\n"
+                        )
+                        raise candidate.subprocess.CalledProcessError(1, cmd)
+                    dest = Path(cmd[cmd.index("--destination") + 1])
+                    dest.write_text(f"payload:{src}", encoding="utf-8")
+                    return unittest.mock.Mock(returncode=0)
+                if cmd[2:5] == ["device", "info", "files"]:
+                    inv = Path(cmd[cmd.index("--json-output") + 1])
+                    inv.write_text(json.dumps({"result": {"files": [
+                        {"name": "36:48.spindump.txt", "relativePath": "36:48.spindump.txt",
+                         "metadata": {"size": 100, "lastModDate": "2026-11-28T00:00:00Z"},
+                         "resources": {"isDirectory": False, "isSymbolicLink": False}},
+                        {"name": "Retired", "relativePath": "Retired",
+                         "resources": {"isDirectory": True, "isSymbolicLink": False}},
+                        {"name": "Vocello-2026-11-28-150000.ips", "relativePath": "Vocello-2026-11-28-150000.ips",
+                         "metadata": {"size": 42},
+                         "resources": {"isDirectory": False, "isSymbolicLink": False}},
+                    ]}}), encoding="utf-8")
+                    return unittest.mock.Mock(returncode=0)
+                raise AssertionError(f"unexpected command: {cmd}")
+
+            with patch.object(candidate.subprocess, "run", side_effect=fake_run):
+                candidate.snapshot_crashes("DEV", destination)
+            copied = destination / "raw/Vocello-2026-11-28-150000.ips"
+            self.assertTrue(copied.is_file())
+            self.assertEqual(json.loads((destination / "hashes.json").read_text()), [candidate.digest(copied)])
+            skipped = json.loads((destination / "skipped-untransferable.json").read_text())
+            self.assertEqual([item["relativePath"] for item in skipped], ["36:48.spindump.txt"])
+
+    def test_snapshot_crashes_does_not_fall_back_on_unrelated_copy_errors(self):
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp) / "crashes"
+
+            def fake_run(cmd, **kwargs):
+                kwargs["stdout"].write(b"ERROR: Device disconnected\n")
+                raise candidate.subprocess.CalledProcessError(1, cmd)
+
+            with patch.object(candidate.subprocess, "run", side_effect=fake_run):
+                with self.assertRaises(candidate.subprocess.CalledProcessError):
+                    candidate.snapshot_crashes("DEV", destination)
+            self.assertFalse((destination / "inventory.json").exists())
+
     def test_generated_scheme_builds_only_runner(self):
         scheme = ET.parse(ROOT / "QwenVoice.xcodeproj/xcshareddata/xcschemes/VocelloiOSCandidateUI.xcscheme")
         references = scheme.findall(".//BuildActionEntries//BuildableReference")

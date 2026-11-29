@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-27
+reviewed: 2026-11-29
 summary: App Store listing draft for Vocello for iPhone 3.2.0 (en-US), reconciled from the 2026-11-01/10 App Store Connect 3.0.0 entry against the shipped attn hybrid baseline (retained unchanged for 3.2 under RF-70) and RF-73 App Store readiness safeguards. Pushing remaining updates to App Store Connect needs a separate explicit request.
 sourceOfTruth:
   - config/public-product-facts.json
@@ -14,7 +14,7 @@ sourceOfTruth:
 ---
 # App Store listing: Vocello for iPhone 3.2.0 (en-US)
 
-**Status: 3.2.0 target draft reconciled with `main`'s shipped `attn` hybrid baseline (`RF-70` closed keeping `artifactVersion` `2026.11.13.1` unchanged). On 2026-11-25, authorized App Store Connect prep applied Age Rating `13+`, `147` territories (app and export IAP), and the Privacy Policy URL; on 2026-11-27, `RF-62` closed (Nov 16 descriptors `Shared Location = No` and `Dating and Relationships = No` completed and API-verified) and Paid Apps / tax / banking became Active. The version record still holds the 2026-11-10 `3.0.0` entry until an explicit 3.2.0 metadata update request.**
+**Status: 3.2.0 target draft reconciled with `main`'s shipped `attn` hybrid baseline (`RF-70` closed keeping `artifactVersion` `2026.11.13.1` unchanged) and `RF-65` Path A (`v3.2.0-ios.4`, build `34`). On 2026-11-25, authorized App Store Connect prep applied Age Rating `13+`, `147` territories (app and export IAP), and the Privacy Policy URL; on 2026-11-27, `RF-62` closed (`Shared Location = No`, `Dating and Relationships = No` API-verified) and Paid Apps / tax / banking became Active. On 2026-11-29, EU DSA Trader verification was submitted (`En cours de vérification`) and the maintainer decided to wait 1–3 business days for EU DSA approval and enable the 27 EU territories on both app and export IAP so `3.2.0` submits at `174` territories (China Mainland `CN` excluded). The live version record still holds `3.0.0` (`AFTER_APPROVAL`) until an explicit `3.2.0` metadata update (`MANUAL` release).**
 On 2026-11-01 (ASR-05), at the maintainer's request, the subtitle "Local AI voice studio", the
 promotional text, description, keywords and marketing URL, and the App Review contact and notes were
 entered in App Store Connect on version 3.0.0 and read back byte-identical. On 2026-11-02 (iPhone 15
@@ -45,7 +45,7 @@ Every claim below traces to a source listed above. Counts in parentheses are App
 | Privacy Policy URL | https://vocello.vercel.app/privacy/ | Matches the website canonical URL and in-app Settings link. |
 | Terms of Use URL | https://vocello.vercel.app/terms/ | Linked from onboarding, inline cloning consent, Export Purchase, and Settings → Privacy & Permissions. |
 | Age Rating | 13+ (`RF-62` closed 2026-11-27) | Raised from 4+ on 2026-11-25 (`THIRTEEN_PLUS`) and completed on 2026-11-27 with Apple's Nov 16 descriptors (`Shared Location = No`, `Dating and Relationships = No`), verified via read-only `asc age-rating view` readback. |
-| Territories | 147 of 175 (applied 2026-11-25) | Applied and verified via readback on both app and export IAP: excludes the 27 EU territories (`BKL-41`) and China Mainland (`CN`, `RF-73`), keeping South Korea (`KR`) enabled. |
+| Territories | 147 live → 174 target (of 175) | Live ASC currently sits at 147 (27 EU + `CN` excluded, `KR` enabled). Maintainer decided 2026-11-29 to wait for EU DSA Trader verification (submitted 2026-11-29) and enable the 27 EU territories on both app and export IAP (`BKL-41`) before submitting `3.2.0` at **174 territories** (`CN` stays excluded). |
 
 ## Version 3.2.0
 
@@ -112,7 +112,7 @@ names only descriptively.
 App Store Connect may not offer this field on an app's first App Store version. If it does:
 
 ```text
-Vocello 3.2 runs on a local engine shared with the Mac app with one improved model per mode. Built-in Voice and Voice Design takes read the whole script before they speak, every generated take is marked as AI-generated, a take's seed can be pinned from History, the interface is available in ten languages, and imported Clone references are reviewed before they are saved.
+Vocello 3.2 runs on an improved local engine with one model per mode. Built-in Voice and Voice Design takes read the whole script before they speak, every generated take is marked as AI-generated, a take's seed can be pinned from History, the interface is available in ten languages, and imported Clone references are reviewed before they are saved.
 ```
 
 ## App Review notes (4000)
@@ -123,29 +123,31 @@ download requirement is spelled out so the app is not judged non-functional unde
 ```text
 Purpose and audience (2.1/4.3): Vocello is a local voice studio for creators, narrators, podcasters, and writers needing offline voiceovers without cloud uploads, accounts, or subscriptions. Unlike cloud TTS readers, it combines Built-in Voices, natural-language Voice Design, consented Voice Cloning, long-form per-segment editing, and seed pinning on local MLX. No weights are bundled; no login is needed.
 
-Review on iPhone 15 Pro or later, or an eligible Apple silicon/A17 Pro iPad (8 GB+ RAM, portrait compatibility mode); unsupported devices show a localized screen. Physical-device demo video (RF-66: launch, onboarding, model install, take, Mic/Speech prompts, cloning consent, IAP) is in App Review Information > Attachment (backup: [URL]).
+Review on iPhone 15 Pro or later, or an eligible Apple silicon/A17 Pro iPad (8 GB+ RAM, portrait compatibility mode); unsupported devices show a localized screen. Physical-device demo video (RF-66: launch, onboarding, model install, take, Mic/Speech prompts, cloning consent, IAP) is in App Review Information > Attachment.
 
 1. Onboarding: Page 3 discloses local AI speech, AudioSeal watermarking, Privacy Policy, and Terms of Use.
 2. Models: Settings > Models & Files > Voice Models > Install > Download in the size alert. Sizes: Built-in 2,225,870,484 B, Design 2,225,869,991 B, Cloning 2,249,887,307 B (one suffices per mode). Downloads use Wi-Fi (or opt-in cellular), need >=5 GB free, are excluded from iCloud Backup (2.23), verify SHA-256 before activation, and cancel/resume across launches. Once Ready, generation is offline.
-3. Studio: type a short line, pick a voice, tap Generate. For Voice Design, tap Voice Brief (or inline prompt) and enter e.g. "a warm, deep narrator". iPhone 17 Pro runs faster than real time; iPhone 15 Pro runs ~1.5x-2x audio length so live preview may pause while saved playback stays smooth.
+3. Studio: type a short line, pick a voice, tap Generate. For Voice Design, tap Voice Brief (or inline prompt) and enter e.g. "a warm, deep narrator". iPhone 17 Pro runs faster than real time; iPhone 15 Pro runs ~1.2x-1.6x audio length so live preview may pause while saved playback stays smooth.
 4. Voice Cloning: first Record, Import, Save, or Generate shows a one-time inline consent sheet confirming voice rights with a Terms link (revocable anytime in Settings > Privacy & Permissions without deleting voices/history). Microphone and Speech Recognition run locally only.
 5. IAP: Design & Clone Export (non-consumable) unlocks exporting Design/Cloning audio via the share sheet (one-tap Export Now after unlock). Generation, listening, History, Saved Voices, and Built-in export are free. Open Settings > Design & Clone Export or tap Share on a Design/Clone take; Restore Purchases, Privacy Policy, and Terms appear on the same sheet.
 
-Safeguards, external services (2.5.2/5.1.2(i)), and rights (4.1/5.2). Single-user local tool with no accounts, backend, feed, or third-party AI APIs: Hugging Face serves immutable static safetensor weight data only (never executable code), SHA-256 verified and run solely by the bundled MLX runtime; zero scripts, descriptions, recordings, transcripts, or audio leave the device unless exported or backed up by iOS. Regional scope: 147 territories (EU-27 and China Mainland excluded), identical behavior everywhere. Shipping builds compile out internal diagnostics, debug/harness symbols, and QVOICE_*/QWENVOICE_* env reads (2.5.19). Celebrity imitation/impersonation prompts are refused across all 10 languages; spoken scripts stay unfiltered as a private local editor. Every generated WAV carries a mandatory inaudible AudioSeal watermark (fixed non-identifying payload) and WAV LIST/INFO provenance inspectable with open-source AudioSeal tools (external transcoding after export may degrade it), disclosed in Settings > Privacy & Permissions with Privacy Policy and Terms (https://vocello.vercel.app/terms/). Settings > About links Help & Support (https://vocello.vercel.app/support/), Report an Issue (https://vocello.vercel.app/support/#report, zero upload), and Open Source & Licenses. Ownership (4.1/5.2): the Apple Developer account holder is sole author/owner of Vocello for Mac (github.com/PowerBeef/Vocello), vocello.vercel.app, and PowerBeef02 Hugging Face repos. Licenses: Qwen3-TTS (Apache-2.0), Meta AudioSeal (MIT), original artwork, generated previews. If revisions are needed, please list all findings together so every item can be resolved in one pass.
+Safeguards, external services (2.5.2/5.1.2(i)), and rights (4.1/5.2). Single-user local tool with no accounts, backend, feed, or third-party AI APIs: Hugging Face serves immutable static safetensor weight data only (never executable code), SHA-256 verified and run solely by the bundled MLX runtime; zero scripts, descriptions, recordings, transcripts, or audio leave the device unless exported or backed up by iOS. Regional scope: 174 territories (China Mainland excluded), identical behavior everywhere. Shipping builds compile out internal diagnostics, debug/harness symbols, and QVOICE_*/QWENVOICE_* env reads (2.5.19). Celebrity imitation/impersonation prompts are refused across all 10 languages; spoken scripts stay unfiltered as a private local editor. Every generated WAV carries a mandatory inaudible AudioSeal watermark (fixed non-identifying payload) and WAV LIST/INFO provenance inspectable with open-source AudioSeal tools (external transcoding after export may degrade it), disclosed in Settings > Privacy & Permissions with Privacy Policy and Terms (https://vocello.vercel.app/terms/). Settings > About links Help & Support (https://vocello.vercel.app/support/), Report an Issue (https://vocello.vercel.app/support/#report, zero upload), and Open Source & Licenses. Ownership (4.1/5.2): the Apple Developer account holder is sole author/owner of Vocello for Mac (github.com/PowerBeef/Vocello), vocello.vercel.app, and PowerBeef02 Hugging Face repos. Licenses: Qwen3-TTS (Apache-2.0), Meta AudioSeal (MIT), original artwork, generated previews. If revisions are needed, please list all findings together so every item can be resolved in one pass.
 ```
 
-Before pasting, recheck the three byte counts against the candidate's catalog, and close ASR-09's
-fresh North America download proof (see [`ios-appstore-submission.md`](ios-appstore-submission.md)
-§2 for the storage and region reasoning).
+Before pasting, confirm EU-27 is enabled on both app and export IAP (174 territories) once EU DSA
+verification finishes, optionally append an unlisted backup URL beside Attachment if desired
+(keeping the total `<= 4,000` UTF-8 bytes), recheck the three byte counts against the candidate's
+catalog, and close ASR-09's fresh North America download proof (see
+[`ios-appstore-submission.md`](ios-appstore-submission.md) §2 for the storage and region reasoning).
 
 ## Export purchase: Design & Clone Export
 
 Entered in App Store Connect on 2026-11-10 at the maintainer's request and read back:
 
-- **Availability:** applied and verified via readback on 2026-11-25 at **147 territories** on both
-  the app and the export purchase (`RF-73`: China Mainland `CN` excluded alongside the 27 EU
-  territories, keeping South Korea `KR` enabled). When the EU territories return (`BKL-41`), add
-  them to the purchase too.
+- **Availability:** currently **147 territories** on both app and export purchase (`CN` and EU-27
+  excluded, `KR` enabled). Before submitting `3.2.0`, once EU DSA Trader verification completes
+  (`BKL-41`), enable the 27 EU territories on **both** the app and this export purchase (`174`
+  territories, using Apple's automatic EUR/regional pricing schedules).
 - **Review note (4000):** updated for 3.2.0 Share label and one-tap Export Now.
 
 ```text

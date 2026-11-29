@@ -536,8 +536,8 @@
       "needs": [
         "keyboard"
       ],
-      "updated": "2026-11-27",
-      "notes": "Opened 2026-11-16. 2026-11-26: reconciled 3.2.0 App Review notes in docs/reference/app-store-listing.md (3425 chars / 3437 UTF-8 bytes, 563 bytes headroom for RF-66 demo video URL) covering all locked RF-73/A1-F1 points (Guideline 1.2 offline TTS, Settings > Privacy & Permissions > Terms of Use, Settings > About > Report an Issue, 2.4.1 iPad compatibility, 2.5.19 stripped diagnostics, 5.1.2(i) static Hugging Face CDN, 5.2 Qwen3-TTS Apache-2.0 / Meta AudioSeal MIT attribution, and RF-66 demo video slot). ASC entry needs explicit authorization. 2026-11-26 (X audit): added developer ownership link (PowerBeef/PowerBeef02/vocello.vercel.app, 4.1/5.2), App Review Attachment ref + 147-territory regional scope (2.1 bot), tightened 2.5.19 binary claim, and one-pass feedback ask (3,834 UTF-8 bytes, 166 bytes headroom).",
+      "updated": "2026-11-29",
+      "notes": "Opened 2026-11-16. 2026-11-26: reconciled 3.2.0 App Review notes in docs/reference/app-store-listing.md (3425 chars / 3437 UTF-8 bytes, 563 bytes headroom for RF-66 demo video URL) covering all locked RF-73/A1-F1 points (Guideline 1.2 offline TTS, Settings > Privacy & Permissions > Terms of Use, Settings > About > Report an Issue, 2.4.1 iPad compatibility, 2.5.19 stripped diagnostics, 5.1.2(i) static Hugging Face CDN, 5.2 Qwen3-TTS Apache-2.0 / Meta AudioSeal MIT attribution, and RF-66 demo video slot). ASC entry needs explicit authorization. 2026-11-26 (X audit): added developer ownership link (PowerBeef/PowerBeef02/vocello.vercel.app, 4.1/5.2), App Review Attachment ref + 147-territory regional scope (2.1 bot), tightened 2.5.19 binary claim, and one-pass feedback ask (3,834 UTF-8 bytes, 166 bytes headroom). 2026-11-29: dropped literal [URL] placeholder, updated iPhone 15 Pro floor speed to ~1.2x-1.6x (RF-65 Path A), and set regional scope to 174 territories for EU-27 launch after DSA clears (3,844 UTF-8 bytes, 156 B headroom).",
       "legacyIds": [
         "RF-64"
       ]
@@ -613,7 +613,7 @@
         "keyboard"
       ],
       "updated": "2026-11-29",
-      "notes": "Opened 2026-10-12 as the plan's explicit end; lifting focus lock follows it. 2026-11-26/27: Mac/CLI v3.2.0 live at 33e65c15 (RF-71), RF-62/RF-68..RF-73 closed, Paid Apps/tax/banking Active and Small Business Program submitted. 2026-11-29: signed v3.2.0-ios.3 (149ee951, build 33, Release 46224850186) VALID in TestFlight; RF-12, RF-42, and BKL-31 closed; black-box candidate smoke e57fcbb3 passed 8/8 (0 crashes) + maintainer sandbox Cancel/purchase/Restore/Airplane Mode offline export verified; 6/6 exact-tag v3.2.0-ios.3 RF-17 promotion PASS (quality-promotion.json 226c46133145). Remaining before submission: RF-15 attended VoiceOver/AUD-01/AUD-02 spot-checks (and RF-35 cellular / ASR-06 storage proof), ASR-05 6.3-inch screenshots + RF-66 demo video + export IAP review screenshot (RF-02), RF-65 AWS Device Farm iPhone 15 Pro, ASR-11/RF-63 ASC 3.2.0 metadata/IAP/notes + ASR-09 24h proof -> submit with Manual Release."
+      "notes": "Opened 2026-10-12 as the plan's explicit end; lifting focus lock follows it. 2026-11-26/27: Mac/CLI v3.2.0 live at 33e65c15 (RF-71), RF-62/RF-68..RF-73 closed, Paid Apps/tax/banking Active and Small Business Program submitted. 2026-11-29: RF-12/RF-42/BKL-31/RF-65 closed; Path A landed in v3.2.0-ios.4 (a906011f, build 34, 6/6 wired iPhone 17 Pro RF-17 lanes PASS); GDPR/Law 25/Art. 50(4) web notices live, .github/FUNDING.yml removed (3.1.1), /terms/ IAP clause tightened, and EU DSA Trader submitted (wait 1-3 business days for approval to ship 3.2.0 at 174 territories, BKL-41). Remaining on processed TestFlight 3.2.0 (34): RF-17 promotion validation, RF-15 black-box smoke + attended VoiceOver/AUD-01/AUD-02/RF-35/ASR-06, ASR-05 6.3-in screenshots + RF-66 attachment video + RF-02 IAP screenshot/SBP email, ASR-09 24h proof, portal checks (Canada Part XX, Regulations & Permits, App Privacy), ASC 3.2.0 metadata/174 territories/MANUAL release -> submit."
     },
     {
       "id": "DA-02",
@@ -2062,9 +2062,9 @@
       "needs": [
         "keyboard"
       ],
-      "updated": "2026-11-25",
+      "updated": "2026-11-29",
       "unparkWhen": "The maintainer has a public contact address to show in the EU and asks for the EU release.",
-      "notes": "Maintainer decision, 2026-10-27: initial iOS release (now 3.2.0) ships outside the EU; 27 EU territories removed (account EU status in maintainer's private record, RF-02). 2026-11-25: China Mainland (CHN) also excluded, bringing both app and export IAP to 147 of 175 territories (ASR-11). Adding the EU back later requires trader verification first, then enabling the 27 EU territories on both app and export IAP; no new build or review needed."
+      "notes": "Maintainer decision, 2026-10-27: initial iOS release (now 3.2.0) ships outside the EU; 27 EU territories removed (account EU status in maintainer's private record, RF-02). 2026-11-25: China Mainland (CHN) also excluded, bringing both app and export IAP to 147 of 175 territories (ASR-11). Adding the EU back later requires trader verification first, then enabling the 27 EU territories on both app and export IAP; no new build or review needed. 2026-11-29: EU DSA Trader verification submitted (En cours de verification); maintainer decided to wait 1-3 business days for EU DSA approval and enable all 27 EU territories on both app and export IAP (174 territories, keeping CHN excluded) before submitting 3.2.0."
     },
     {
       "id": "BKL-42",

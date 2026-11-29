@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-27
+reviewed: 2026-11-29
 summary: The maintainer's recorded privacy, region and content-rights decisions for the 3.2 App Store submission, with the evidence behind them for model artifacts, built-in voice previews, marketing audio, product artwork and the App Store Connect declarations.
 sourceOfTruth:
   - config/third-party-attribution-policy.json
@@ -64,10 +64,14 @@ code, an SDK, an account, analytics, or a non-Apple purchase path.
 
 ### ASR-09: model downloads are verified for North America only
 
-3.2 is available in **147 territories** (27 EU territories excluded 2026-10-27 under `BKL-41` and
-China Mainland `CHN` excluded 2026-11-25 under `RF-73`; live App Store Connect state lives in
-[`ios-appstore-submission.md` §1](ios-appstore-submission.md#1-privacy--compliance-app-store-connect)),
-but download verification covers North America only, where App Review runs.
+Live App Store Connect currently holds **147 territories** (27 EU territories excluded 2026-10-27
+under `BKL-41` and China Mainland `CHN` excluded 2026-11-25 under `RF-73`). On 2026-11-29, EU DSA
+Trader verification was submitted (`En cours de vérification`) and the maintainer decided to wait
+1–3 business days for EU DSA approval and enable the 27 EU territories on both app and export IAP
+before submitting `3.2.0` at **174 territories** (keeping China Mainland `CHN` excluded; live App
+Store Connect state lives in
+[`ios-appstore-submission.md` §1](ios-appstore-submission.md#1-privacy--compliance-app-store-connect)).
+Download verification covers North America only, where App Review runs.
 - **Existing evidence:** the North America proof of 2026-09-01 (full digests of the three largest
   iOS files) is the evidence class.
 - **Before submission:** one fresh full-artifact North America proof runs within its 24-hour

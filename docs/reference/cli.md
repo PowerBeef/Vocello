@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-mlx
-reviewed: 2026-11-25
+reviewed: 2026-11-29
 summary: The vocello CLI, the user-facing generation surface and deterministic benchmark/test driver over the same in-process MLX engine as the app.
 sourceOfTruth:
   - project.yml
@@ -14,11 +14,11 @@ sourceOfTruth:
 ---
 # The `vocello` CLI
 
-> **Install (Vocello 3.1.0):** the [v3.1.0 release](https://github.com/PowerBeef/Vocello/releases/tag/v3.1.0)
+> **Install (Vocello 3.2.0):** the [v3.2.0 release](https://github.com/PowerBeef/Vocello/releases/tag/v3.2.0)
 > ships `vocello` two ways, both signed with Developer ID and notarized, for Apple Silicon (arm64
 > only) on macOS 26.0 or later:
 >
-> - **Installer package,** [`Vocello-macos26-cli.pkg`](https://github.com/PowerBeef/Vocello/releases/download/v3.1.0/Vocello-macos26-cli.pkg).
+> - **Installer package,** [`Vocello-macos26-cli.pkg`](https://github.com/PowerBeef/Vocello/releases/download/v3.2.0/Vocello-macos26-cli.pkg).
 >   Open it and follow Installer, which asks for an administrator password. It puts the CLI folder at
 >   `/usr/local/lib/vocello`, links `/usr/local/bin/vocello` to it and adds zsh completion in
 >   `/usr/local/share/zsh/site-functions`; the shell profile is not changed. It adds a link only in a
@@ -27,7 +27,7 @@ sourceOfTruth:
 >   `/usr/local/lib/vocello/vocello` or link it into your path yourself. A newer package replaces
 >   the previous files. `sudo sh /usr/local/lib/vocello/uninstall.sh` removes it and leaves the
 >   models, saved voices and History untouched.
-> - **Folder copy,** [`Vocello-macos26-cli.dmg`](https://github.com/PowerBeef/Vocello/releases/download/v3.1.0/Vocello-macos26-cli.dmg).
+> - **Folder copy,** [`Vocello-macos26-cli.dmg`](https://github.com/PowerBeef/Vocello/releases/download/v3.2.0/Vocello-macos26-cli.dmg).
 >   Copy the whole **Vocello CLI** folder to a folder you own, keep the executable and its resource
 >   bundles together, and run it by its quoted path. Delete the folder to remove it; its
 >   `uninstall.sh` is only for the installer package.
@@ -98,7 +98,7 @@ operator check against an already copied payload:
 ```sh
 python3 scripts/cli_package.py qualify \
   --directory "/path with spaces/Vocello CLI" \
-  --version 3.1.0 --build <unused-build> --commit <exact-sha> \
+  --version 3.2.0 --build <unused-build> --commit <exact-sha> \
   --model-store "/existing/model/store" \
   --clone-reference "/test-owned/reference.wav" \
   --report build/artifacts/macos/release/cli-generation-qualification.json

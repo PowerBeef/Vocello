@@ -50,7 +50,7 @@ hardware is separately defined as Mac mini M6 16 GB (since 2026-09-22; the retir
 8 GB records stay history) and iPhone 17 Pro.
 Release identities live in [`project.yml`](../project.yml) (`MARKETING_VERSION`,
 `CURRENT_PROJECT_VERSION`); public facts live in `config/public-product-facts.json`: the stable
-macOS release is **Vocello 3.1.0**, the Mac app with the signed `vocello` CLI package, and the iPhone
+macOS release is **Vocello 3.2.0**, the Mac app with the signed `vocello` CLI package, and the iPhone
 app is a **public TestFlight beta** targeting **3.2.0** for its App Store release (there is no iOS
 3.0 or 3.1 App Store release, and no more 3.1 TestFlight builds since 2026-11-21).
 

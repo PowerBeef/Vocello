@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-27
+reviewed: 2026-11-29
 summary: Operator checklist for shipping Vocello for iPhone to TestFlight / the App Store — account prerequisites, App Store Connect privacy and compliance rows, App Review notes, and the credential-bound archive/upload steps.
 sourceOfTruth:
   - project.yml
@@ -25,32 +25,38 @@ XCUITest evidence. External TestFlight distribution, App Review submission, and 
 release require the exact-tag iOS manifest in
 [`quality-promotion.md`](quality-promotion.md).
 
-**Current state (2026-11-27):** Mac and `vocello` CLI shipped **3.1.0** (`v3.1.0`, `RF-61`) on
+**Current state (2026-11-29):** Mac and `vocello` CLI shipped **3.1.0** (`v3.1.0`, `RF-61`) on
 2026-11-17 and **3.2.0** (`v3.2.0`, `RF-71`, `33e65c15`) on 2026-11-26. By the maintainer's
 2026-11-21 decision, there are **no more 3.1 TestFlight builds** and no iPhone 3.0 or 3.1 App Store
-release: **3.2.0** (`v3.2.0-ios.N` candidates) is the target for the iOS App Store submission.
+release: **3.2.0** (`v3.2.0-ios.4`, build `34`) is the target for the iOS App Store submission.
 `RF-72`, Pack B (`RF-68`, `RF-69`), Pack C (`RF-70`, `RF-54`, `RF-57`, closed retaining the shipped
 `attn` hybrid baseline unchanged), `RF-71`, `RF-73` (App Store safeguards, 8 GB+ iPad portrait
 compatibility admission superseding `RF-42`'s refusal, binary hygiene, 10-language impersonation
-guardrails, and website Terms/Privacy/Support updates), and `RF-62` have landed/closed (`project.yml`
-is at `3.2.0` build `32`). `release.yml` archived, verified and uploaded the historical 3.0.0 train
-(ASR-10 closed on build 24; builds 26 and 27 remain in the 3.0 Public Beta under the maintainer's
-RF-17 waiver; build 30 `v3.0.0-ios.9` is superseded) and internal 3.1.0 candidates (`v3.1.0-ios.1`
-through `v3.1.0-ios.3`, build 33 `VALID` in TestFlight, now superseded). On 2026-11-25, authorized
-App Store Connect prep applied Age Rating `13+`, `147` territories (excluding `CHN` alongside the 27
-EU territories on both app and export IAP), and Privacy Policy URL readback; on 2026-11-27, `RF-62`
-closed (Nov 16 descriptors `sharedLocation: false`, `datingAndRelationships: false` completed and
-verified via read-only `asc age-rating view` readback) and the Paid Apps Agreement, tax forms, and
-banking became **Active** in App Store Connect with Apple Small Business Program enrollment
-submitted. The checkpoint ([`../development-progress.md`](../development-progress.md), Resume now)
-owns the live candidate state. The App Review submission waits for the 3.2.0 candidate upload
-(`RF-12`), the grouped iPhone-window checks (`RF-15`, `RF-35`, `RF-41`, exact-tag iOS promotion
-`RF-17`, `RF-66`, `ASR-05` screenshots, and the `RF-02` IAP review screenshot), `RF-65`, `ASR-09`,
-`ASR-11`, and the maintainer's go (`RF-16`). The App Review readiness audit
+guardrails, and website Terms/Privacy/Support updates), `RF-62`, `RF-12`, `RF-42`, `BKL-31`, and
+`RF-65` (Path A in `a23d28ff`, `project.yml` at `3.2.0` build `34`) have landed/closed. `release.yml`
+archived, verified and uploaded the historical 3.0.0 train (ASR-10 closed on build 24; builds 26 and
+27 remain in the 3.0 Public Beta under the maintainer's RF-17 waiver; build 30 `v3.0.0-ios.9` is
+superseded), the superseded internal 3.1.0 train (`v3.1.0-ios.1`–`v3.1.0-ios.3`, build 31), and
+prior 3.2.0 candidates (`v3.2.0-ios.2` build 32; `v3.2.0-ios.3` build 33 `VALID` in TestFlight). On
+2026-11-25, authorized App Store Connect prep applied Age Rating `13+`, `147` territories (excluding
+`CHN` alongside the 27 EU territories on both app and export IAP), and Privacy Policy URL readback;
+on 2026-11-27, `RF-62` closed (Nov 16 descriptors `sharedLocation: false`, `datingAndRelationships:
+false` completed and verified via read-only `asc age-rating view` readback) and the Paid Apps
+Agreement, tax forms, and banking became **Active** in App Store Connect with Apple Small Business
+Program enrollment submitted. On 2026-11-29, EU DSA Trader verification was submitted in App Store
+Connect (`En cours de vérification`) and the maintainer decided to wait 1–3 business days for EU DSA
+approval so `3.2.0` submits at **174 territories** (enabling EU-27 on both app and export IAP while
+keeping `CHN` excluded; `BKL-41`). The checkpoint ([`../development-progress.md`](../development-progress.md),
+Resume now) owns the live candidate state. The App Review submission waits for `v3.2.0-ios.4` (build
+`34`) TestFlight processing and promotion validation (`RF-17`), the grouped iPhone-window checks on
+processed TestFlight `3.2.0 (34)` (`RF-15`, `RF-35`, `RF-41`, `ASR-06`, `RF-66`, `ASR-05`
+screenshots, and the `RF-02` IAP review screenshot), EU DSA Trader verification (`BKL-41`),
+`ASR-09`, `ASR-11`, and the maintainer's go (`RF-16`). The App Review readiness audit
 (`2026-11-04-app-review-readiness.md`, archived in git history) is the historical 3.0 review
 baseline. Any App Store Connect metadata change (including bumping the App Store Connect version
-record from 3.0.0 to 3.2.0 and pasting the reconciled [`app-store-listing.md`](app-store-listing.md)
-copy), upload or submission still needs its own explicit authorization.
+record from 3.0.0 to 3.2.0, switching `releaseType` to `MANUAL`, enabling EU-27 once DSA clears, and
+pasting the reconciled [`app-store-listing.md`](app-store-listing.md) copy), upload or submission
+still needs its own explicit authorization.
 Physical-device XCUITest runs separately at coherent checkpoints; CI and archive packaging are
 deterministic-only ([`testing-runbook.md`](testing-runbook.md)). Local development builds derive the
 signing team from the keychain's Apple Development certificate (`scripts/ios_device.sh`).
@@ -85,8 +91,9 @@ download it automatically.
       localization. Version 3.0.0 (Prepare for Submission) replaced the unreleased 1.0 draft on
       2026-10-12, in category Productivity (secondary Utilities since 2026-11-04) (RF-02), and will be
       updated to **3.2.0** on explicit maintainer request ahead of submission. The 3.0.0 train held
-      builds 24–27 and 29–30 and the superseded internal 3.1.0 train held `v3.1.0-ios.1`–`v3.1.0-ios.3`
-      (build 33); the next candidate train is `v3.2.0-ios.N`. Every new candidate needs an unused build
+      builds 24–27 and 29–30, the superseded internal 3.1.0 train held `v3.1.0-ios.1`–`v3.1.0-ios.3`
+      (build 31), and the 3.2.0 train holds `v3.2.0-ios.2` (build 32), `v3.2.0-ios.3` (build 33),
+      and **`v3.2.0-ios.4`** (build `34`). Every new candidate needs an unused build
       number (§4, ASR-08).
 - [x] App Store installation eligibility matches the runtime hardware floor. The built bundle
       requires `arm64` and Apple's `iphone-performance-gaming-tier`; the runtime guard admits
@@ -110,9 +117,11 @@ implemented, and the local StoreKit exports scenario passed (RF-13). The product
 fr-CA and fr-FR names and descriptions. Still open:
 - Paid Apps agreement, tax forms, and banking became **Active** on 2026-11-27 and Apple Small
   Business Program enrollment was submitted (RF-02; details remain in the maintainer's private
-  record, never in Git); 3.2 ships outside the EU initially, so the EU trader step waits for the EU
-  release (BKL-41);
-- the product's review screenshot and the purchase checks on the processed TestFlight build (RF-12);
+  record, never in Git); EU DSA Trader verification was submitted on 2026-11-29 (`En cours de
+  vérification`) and the maintainer decided to wait 1–3 business days for approval so `3.2.0`
+  enables the 27 EU territories on both app and export IAP (**174 territories**, `BKL-41`);
+- the product's review screenshot from processed TestFlight `3.2.0 (34)` and a final Airplane Mode
+  owned-export check on build `34` (`RF-12` passed on build `33`);
 - review, which happens with the first submission.
 Monetization and App Store submission apply only to iOS. The macOS app remains distributed through
 GitHub Releases with unrestricted exports; neither macOS nor CLI gains an entitlement requirement.
@@ -270,7 +279,7 @@ is complete.
       |---|---|---|
       | VoiceOver | Not claimed | Only XCTest's automated audit has run; the hand VoiceOver pass is open (RF-15), as are AUD-06 and BKL-59 |
       | Voice Control | Not claimed | Never evaluated |
-      | Larger Text | Not claimed | Maintainer decision of 2026-10-24 until BKL-31 is fixed |
+      | Larger Text | Not claimed | Maintainer decision of 2026-10-24 (`BKL-31` AX-XXXL audit closed 2026-11-29; stays conservatively unclaimed until dedicated Larger Text walk) |
       | Dark Interface | Claim, once the 3.2 candidate's lane screenshots confirm it | The app is dark only: `UIUserInterfaceStyle` is Dark and the window forces the dark scheme |
       | Differentiate Without Color Alone | Not claimed | No grayscale walk has been done |
       | Sufficient Contrast | Not claimed | Same decision; the purchase sheet failed the contrast audit on build 24 |
@@ -282,8 +291,13 @@ is complete.
       removed 2026-10-27 + China Mainland `CHN` excluded 2026-11-25; South Korea `KOR` kept;
       `availableInNewTerritories: true`). Review new-territory policy at submission.
 - [ ] **Account deletion / Sign in with Apple**: N/A — there is no account and no third-party login.
-- [x] **EU DSA status**: set on 2026-10-27 (details in the maintainer's private record), and the
-      EU territories are unavailable. An EU release needs the trader step first (BKL-41).
+- [ ] **EU DSA status**: Trader verification submitted on 2026-11-29 (`En cours de vérification`;
+      details in the maintainer's private record). Wait 1–3 business days for approval, confirm
+      Vocello's per-app Trader status, and enable the 27 EU territories on **both** app and export
+      IAP (`147 → 174` territories, keeping `CHN` excluded) before submitting `3.2.0` (`BKL-41`).
+- [ ] **Portal-only regional declarations**: verify in App Store Connect web portal that Canada's
+      **Part XX of the Income Tax Act** warning is cleared (`Non` on personal services) and that
+      **App Information → App Store Regulations and Permits** has no `PENDING_COLLECTION` row.
 - [ ] **EU AI Act Article 50**: published audio must ship with the built-in AI marking enabled
       (AudioSeal watermark + WAV provenance chunk; the only off-switch is a registered debug knob).
       Review [`eu-ai-act-article50-assessment.md`](eu-ai-act-article50-assessment.md) for the
@@ -476,7 +490,10 @@ xcodebuild archive -project QwenVoice.xcodeproj -scheme VocelloiOS -configuratio
   -clonedSourcePackagesDirPath build/cache/xcode/source-packages \
   -disableAutomaticPackageResolution \
   -archivePath build/dist/ios/Vocello.xcarchive -allowProvisioningUpdates \
-  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+  QVOICE_IOS_APP_ENTITLEMENTS=Sources/iOS/VocelloiOSRelease.entitlements \
+  "OTHER_CFLAGS=\$(inherited) -fmacro-prefix-map=$PWD=." \
+  "OTHER_CPLUSPLUSFLAGS=\$(inherited) -fmacro-prefix-map=$PWD=."
 export_options=build/scratch/transient/ios-release/ExportOptions-appstore.plist
 cp ExportOptions-appstore.plist "$export_options"
 /usr/libexec/PlistBuddy -c "Add :teamID string $QWENVOICE_DEVELOPMENT_TEAM" "$export_options"

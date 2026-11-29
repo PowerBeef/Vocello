@@ -17,7 +17,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 | Plan | Status | Owner | Progress |
 | --- | --- | --- | --- |
-| `release-first-3-0-2026-09` | active | release-qa | 63/96 (66%) |
+| `release-first-3-0-2026-09` | active | release-qa | 65/96 (68%) |
 | `audit-remediation-2026-09` | parked | backend-and-platform | 3/8 (38%) |
 | `autonomous-validation-remediation-2026-08` | parked | release-qa | 13/17 (76%) |
 | `benchmark-telemetry-audit-2026-09` | parked | backend-and-platform | 2/6 (33%) |
@@ -29,7 +29,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 | `ios-generation-startup-reliability-2026-08` | parked | backend-and-platform | 4/6 (67%) |
 | `ios-settings-2026-08` | parked | ios | 3/5 (60%) |
 | `macos-ui-fidelity-2026-09` | parked | backend-and-platform | 7/8 (88%) |
-| `post-3-0-backlog-2026-10` | parked | release-qa | 55/92 (60%) |
+| `post-3-0-backlog-2026-10` | parked | release-qa | 56/92 (61%) |
 | `project-audit-2026-09` | parked | backend-and-platform | 25/32 (78%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
@@ -119,7 +119,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `RF-52` (planned) Quality remediation, stage 2: clone conditioning parity (also: iPhone)
 - `UIF-08` (parked) Native acceptance of the iOS-derived screens on current source
 
-### At the keyboard (16)
+### At the keyboard (15)
 
 Needs the maintainer present: a permission prompt, a keychain or password, a release or account action only they may perform.
 
@@ -134,13 +134,12 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `ER-07` (parked) iPhone memory budget from measured limits
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: Mac, remotely)
 - `RF-02` (planned) complete Apple prerequisites and the consolidated qualified-decision packet
-- `RF-12` (in-flight) Upload the verified 3.2.0 IPA to internal TestFlight and install the processed candidate (also: iPhone)
 - `RF-16` (planned) Submit 3.2.0 for App Review on the maintainer's explicit go
 - `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
 - `RF-48` (planned) Core overhaul, stage 4: finalization, preview and the heat pause (also: iPhone)
 - `RF-63` (planned) Fit the 3.2 App Review notes into 4,000 UTF-8 bytes
 
-### iPhone (60)
+### iPhone (57)
 
 Needs the paired iPhone, in a window the maintainer announces.
 
@@ -160,7 +159,6 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `BKL-08` (parked) iOS energy hygiene
 - `BKL-09` (parked) Privacy and security hygiene (also: Mac, remotely)
 - `BKL-16` (parked) iOS UI text replacement cannot clear an editor whose caret lands at the start
-- `BKL-31` (parked) Build 24's accessibility audit: Dynamic Type, purchase-sheet contrast and AX-XXXL clipping
 - `BKL-35` (parked) A failed iPhone model download shows the raw system error, in the phone's language
 - `BKL-36` (parked) A short drag that starts on an iPhone Settings toggle row can flip the switch
 - `BKL-38` (parked) iPhone Voice Design gives no visible reason when Generate is dimmed for a missing voice description
@@ -188,11 +186,9 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `PA-18` (parked) Public claims match what each download ships
 - `PA-20` (parked) Accessibility and localization reach every surface (also: Mac, remotely)
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: Mac, remotely)
-- `RF-12` (in-flight) Upload the verified 3.2.0 IPA to internal TestFlight and install the processed candidate (also: At the keyboard)
-- `RF-15` (planned) Risk-based acceptance of the processed 3.2.0 candidate on the iPhone
+- `RF-15` (in-flight) Risk-based acceptance of the processed 3.2.0 candidate on the iPhone
 - `RF-35` (planned) iPhone model downloads may use cellular data, off by default with an opt-in switch
 - `RF-41` (planned) iPhone model downloads show their size and ask before they start
-- `RF-42` (planned) Admit the 13 eligible 8 GB+ iPads in portrait iPhone compatibility mode
 - `RF-44` (planned) Core overhaul, stage 0: instruments and the regression net (also: Mac, remotely)
 - `RF-45` (planned) Core overhaul, stage 1: submission layer (also: Mac, remotely)
 - `RF-47` (planned) Core overhaul, stage 3: memory (also: Mac, remotely)
@@ -227,15 +223,13 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `DW-03` | parked | Development workflow: product-side quality (audit Phase 2) | — |
 | `DW-04` | parked | Development workflow: longer-term modernization (audit Phase 3) | — |
 | `RF-02` | planned | complete Apple prerequisites and the consolidated qualified-decision packet | `RF-01` |
-| `RF-12` | in-flight | Upload the verified 3.2.0 IPA to internal TestFlight and install the processed candidate | `ASR-07`, `RF-69`, `RF-70`, `RF-72`, `RF-73` |
-| `RF-15` | planned | Risk-based acceptance of the processed 3.2.0 candidate on the iPhone | `RF-12` |
+| `RF-15` | in-flight | Risk-based acceptance of the processed 3.2.0 candidate on the iPhone | `RF-12` |
 | `RF-16` | planned | Submit 3.2.0 for App Review on the maintainer's explicit go | `RF-15`, `RF-17`, `RF-35`, `RF-36`, `RF-41`, `RF-42`, `ASR-05`, `ASR-06`, `ASR-11`, `RF-02`, `ASR-02`, `ASR-04`, `ASR-09`, `AUD-01`, `AUD-02`, `AUD-07`, `AUD-09`, `F-01`, `F-16`, `DA-04`, `RF-45`, `RF-46`, `RF-47`, `RF-48`, `RF-50`, `RF-51`, `RF-52`, `RF-53`, `RF-54`, `RF-55`, `RF-57`, `RF-62`, `RF-63`, `RF-65`, `RF-66`, `RF-68`, `RF-69`, `RF-70`, `RF-72`, `RF-73` |
 | `RF-23` | parked | The Mac app offers new versions and installs them through Sparkle | — |
 | `RF-30` | parked | Cross-process History for the app and the CLI | — |
 | `RF-31` | parked | CLI parity record, documentation and qualification | — |
 | `RF-35` | planned | iPhone model downloads may use cellular data, off by default with an opt-in switch | `RF-12` |
 | `RF-41` | planned | iPhone model downloads show their size and ask before they start | `RF-12` |
-| `RF-42` | planned | Admit the 13 eligible 8 GB+ iPads in portrait iPhone compatibility mode | `RF-12` |
 | `RF-44` | planned | Core overhaul, stage 0: instruments and the regression net | — |
 | `RF-45` | planned | Core overhaul, stage 1: submission layer | `RF-44` |
 | `RF-46` | planned | Core overhaul, stage 2a: the frame pipeline, identity-preserving | `RF-44` |
@@ -289,10 +283,7 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 - **`RF-02`** (planned) — complete Apple prerequisites and the consolidated qualified-decision packet.
   gate: Under ASR-02/ASR-04/ASR-08/ASR-10/ASR-11, complete bounded read-only account, distribution-key/profile/entitlement, agreement and version checks and a confirmed-unused build number. Reuse support and bundled attribution; consolidate provider metadata/retention, model distribution, previews, marketing audio/artwork, privacy, content rights, age rating, export, and regional decisions. Every field has evidence or a named external dependency; the maintainer's own privacy and rights decisions are recorded before closure (2026-10-12: no paid counsel), including the Paid Apps agreement, tax and banking the export purchase needs. Authentication failures remain failures.
 
-- **`RF-12`** (in-flight) — Upload the verified 3.2.0 IPA to internal TestFlight and install the processed candidate.
-  gate: After ASR-10 and ASR-07 pass, upload the verified IPA to internal TestFlight (the archive-ios dispatch with upload_to_testflight, separately authorized by the maintainer) and install the processed build on the paired iPhone, preserving personal data during the upgrade; a fresh install needs another phone or a verified backup and separate approval. Never substitute a diagnostics or development build for the processed candidate. On that build, an owned export unlock still saves and shares Design and Clone audio with the phone in Airplane Mode (moved from RF-13, 2026-10-16: only the live App Store's offline cache was left untested).
-
-- **`RF-15`** (planned) — Risk-based acceptance of the processed 3.2.0 candidate on the iPhone.
+- **`RF-15`** (in-flight) — Risk-based acceptance of the processed 3.2.0 candidate on the iPhone.
   gate: On the processed TestFlight build, through the repository XCUITest stack (rows it cannot drive: the maintainer by hand; decision 2026-11-17) with no Simulator, diagnostics build, retry or historical substitution: iOS smoke; first-run onboarding and the shipping model download; a take in each mode (Built-in, Design, Clone from a recorded reference, with playback after recording) in English and French; long-form generation and segment regeneration; export without and with the purchase, restore, and a cancelled or unverified purchase (AUD-07); saved-voice save and delete (F-01; replacement is macOS-only, covered by repository tests, maintainer decision 2026-10-14); a one-word script (DA-04); the dependency-failure launch path and a file opened during onboarding (AUD-01); an offline relaunch; VoiceOver through Studio, Settings and the purchase sheet; the largest accessibility text size on Studio and Settings; and a machine screen of about 30 targeted takes across modes, languages and presets for gross failures (Fast QC, end of take, the better ASR family's edit rate and the language check; maintainer decision 2026-10-13: nobody listens), with subtle defects covered by RF-14's known limitation. Each failure is fixed (a new candidate reruns the affected rows) or accepted by the maintainer as a recorded known limitation. The 201-take campaign (ICA-04) and the full matrix (ASR-12) follow the submission.
 
 - **`RF-16`** (planned) — Submit 3.2.0 for App Review on the maintainer's explicit go.
@@ -315,9 +306,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 
 - **`RF-41`** (planned) — iPhone model downloads show their size and ask before they start.
   gate: Guideline 4.2.3(ii): before a new model download starts, from a Voice Models row's Install or Update or from Studio's install button, the app shows the model's download size and the networks it may use, and asks for confirmation; Repair and Retry continue an already confirmed download without asking. Onboarding states that each model is about 2 GB. Done when deterministic tests cover the navigation change, the copy is in all ten interface languages, every UI test that starts a download confirms it, the routed check passes, the Swift review finds no blocker, and a new candidate carries it, with RF-17's records and RF-15's rows rerun on that candidate.
-
-- **`RF-42`** (planned) — Admit the 13 eligible 8 GB+ iPads in portrait iPhone compatibility mode.
-  gate: Per the 2026-11-25 maintainer decision (Guideline 2.4.1 / 2.1): remove the non-iPhone policy block in IOSDeviceEligibilityPolicy.swift and scripts/ios_device_eligibility.py (keeping TARGETED_DEVICE_FAMILY: "1" and iphone-performance-gaming-tier) so the 13 eligible 8 GB+ M-series/A17 Pro iPads run cleanly in portrait iPhone compatibility mode instead of hitting a dead-end unsupported-device wall; update unit tests and App Review notes, and ship on v3.2.0-ios.1.
 
 - **`RF-44`** (planned) — Core overhaul, stage 0: instruments and the regression net.
   gate: Fixed-seed PCM digests per mode exist as a regression net; the loop's graph-build, enqueue and wait totals, kernel and user CPU and context switches per frame are in the published records; the two-tier split is measured on the M6; the command-buffer sweep has run, with its MLX keys registered and the phone's limits replayed on the Mac; per-chunk cache clears are compared on and off on the Mac; and the shipped configuration is compared with MLX_ENABLE_TF32=0 on Voice Cloning short takes, with a watermark detection check (report section 7, M1 to M5b).
@@ -734,7 +722,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-19` | parked | macOS UI smoke raises a Speech Recognition prompt after every lane rebuild | — |
 | `BKL-23` | parked | The Mac language bench fails production on a single recognizer's language call | — |
 | `BKL-27` | parked | Import the iOS signing identity non-extractable in the release workflow | — |
-| `BKL-31` | parked | Build 24's accessibility audit: Dynamic Type, purchase-sheet contrast and AX-XXXL clipping | — |
 | `BKL-33` | parked | An unwritable output folder is reported as an internal engine error on the Mac | — |
 | `BKL-35` | parked | A failed iPhone model download shows the raw system error, in the phone's language | — |
 | `BKL-36` | parked | A short drag that starts on an iPhone Settings toggle row can flip the switch | — |
@@ -790,10 +777,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 
 - **`BKL-27`** (parked) — Import the iOS signing identity non-extractable in the release workflow.
   gate: release.yml's iOS distribution-certificate import passes -x like the macOS imports (RF-08 security review L5), with the credential-hygiene test covering it, and a signed iOS archive still exports.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
-
-- **`BKL-31`** (parked) — Build 24's accessibility audit: Dynamic Type, purchase-sheet contrast and AX-XXXL clipping.
-  gate: The RF-15 accessibility row (scripts/ui_test.sh ios smoke --preinstalled-candidate DIR --scenario accessibility) passes on a candidate: no Dynamic Type, contrast or clipping issue on Studio, the purchase sheet or Settings.
   unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
 
 - **`BKL-33`** (parked) — An unwritable output folder is reported as an internal engine error on the Mac.

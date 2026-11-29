@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-11-28
+reviewed: 2026-11-29
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -18,48 +18,67 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### November 28 (`RF-15` Option 2 accessibility/localization fixes verified 0 issues on iPhone; build `33` ready for push & `v3.2.0-ios.3`)
+### November 29 (`v3.2.0-ios.3` build `33` `VALID` in TestFlight; `RF-12`/`RF-42`/`BKL-31` closed; 6/6 exact-tag `RF-17` iOS promotion PASS)
 
 **Workspace & Git state:** **Vocello & `vocello` CLI 3.2.0 (build `32`) are live and public** from
 signed tag `v3.2.0` at `33e65c15` (`Release` `45914974565` PASS, `Promote verified release`
-`45933267704` PASS). Local `main` carries four unpushed commits ahead of `origin/main` (`9b05273b`):
-- `d1472364` — `RF-15: fall back to per-file systemCrashLogs snapshot on colon filenames`
-- `d869b588` — `RF-15: sync Antigravity MCP guards, workflows, and plugin/skill docs`
-- `14672cbb` — `RF-15: fix iOS Studio, purchase-sheet, and AX-XXXL accessibility audit failures` (`Reviewed-by: vocello-swift-review`)
-- This commit — `RF-12: bump iOS candidate build number to 33 for v3.2.0-ios.3` (`project.yml` + pinned XcodeGen `2.46.0`)
+`45933267704` PASS). **`origin/main` is at `149ee951`** (signed tag **`v3.2.0-ios.3`**, build `33`,
+`3.2.0`); local `main` carries one unpushed commit recording the exact-tag `v3.2.0-ios.3` benchmark
+records and roadmap/checkpoint updates.
 
-**What was verified:**
-- On **TestFlight `3.2.0` (build `32`, `v3.2.0-ios.2`, `e530fd43`)**, the unattended `RF-15`
-  black-box suite (`ios-xcui-candidate-smoke-20261128-232743-f6ef848d`) passed **7/8 tests with 0
-  crashes**; only `testAccessibilityAuditsAndLargestText` failed (7 items). The maintainer chose
-  **Option 2** (fix in `Sources/iOS/` and cut build `33` / `v3.2.0-ios.3`).
-- Root-caused and fixed all 7 accessibility audit items plus enrollment transcription status &
-  decision-button localization under Settings → App Language override (including discovering and
-  eliminating the `VocelloPrimaryCTAButton` iOS elevation-shadow contrast failure while keeping
-  macOS `.desktop` pixel-identical, adding identity-preserving `IOSExportFooterLinksLayout`,
-  closing the purchase-sheet load-settlement race, and fixing AX-XXXL Studio composer scroll/hit
-  target).
-- **Physical iPhone 17 Pro (`43e5fd81`):** `QVOICE_LEAD_ONLY=1 scripts/ui_test.sh ios control-audit
-  --scenario accessibility` **PASS — 0 issues** across Studio, Settings, Purchase Sheet,
-  Studio Built-in/Design/Clone at AX-XXXL, and Settings Audio across Default/AX-L/AX-XXXL/Pseudo
-  (screenshots in `index.json` reviewed).
-- **Antigravity harness sync (`d869b588`):** added `PreToolUse` MCP guards and tests for
-  `memorydetective`, `vercel-plugin_vercel`, and `colab` (`test_agent_hooks.py`: 93 passed, 1335
-  subtests) and updated `AGENTS.md`, `website/AGENTS.md`, `docs/reference/development-workflow.md`,
-  `vocello-debug`, and `.agents/workflows/`.
-- **Repo gates:** `scripts/dev.sh check` **PASS** (lint, `swiftlint --strict`, contracts,
-  `VocelloCoreTests` + `Qwen3RuntimeTests` including 12-phase localization unit tests, generic iOS
-  build + 2.5.19 scan, `website/` 52/52 Playwright, and all 3 iOS UI bundles); `vocello-swift-review`
-  returned **APPROVE**.
+**What was verified on `v3.2.0-ios.3` (`149ee951`, build `33`, `3.2.0`):**
+- **CI, signed archive & TestFlight processing (`Release` `46224850186`):** push CI `46222803702`
+  PASS, release rehearsal `46222803759` PASS, and `Release` `46224850186` PASS (`CodeQL (swift)`,
+  `Authorize signed release source`, `iOS compile-safety`, `iOS archive + App Store export`,
+  Guideline `2.5.19` IPA check, `release-evidence.json`, TestFlight upload Delivery UUID
+  `5fc58aec-330d-45d8-abae-46651f9698ab`). Read-only ASC readback confirms build **`33`** (`3.2.0`)
+  is **`VALID`** and **`APP_STORE_ELIGIBLE`** (`usesNonExemptEncryption=false`, `minOsVersion=26.0`,
+  `expired=false`). Verified candidate artifact downloaded locally under
+  `build/artifacts/ios/release-candidate-v3.2.0-ios.3/` (`Vocello.ipa` SHA-256 `bed0dd44…`).
+- **`RF-15` black-box suite & `RF-12` hand verification on processed TestFlight `3.2.0 (33)`:**
+  - `ios-xcui-candidate-smoke-20261129-071704-e57fcbb3` (`--preinstalled-candidate --scenario all`):
+    **8/8 PASS, 0 new crashes** (`system-crash-delta.json` `passed`), `28/28` screenshots
+    `failure: false` (including `005-candidate-version.png` `3.2.0 (33)`,
+    `006-candidate-purchase-sheet.png`, AX-XXXL Studio/Settings with 0 accessibility audit issues
+    closing **`BKL-31`**, and `021-ios-smoke-record-review.png` confirming English enrollment
+    transcription copy).
+  - Maintainer installed TestFlight `3.2.0 (33)` preserving History/Saved Voices and verified by
+    hand: Cancel, free sandbox purchase, Restore, and force-quit + Airplane Mode offline owned
+    Design & Clone save/share (**`RF-12`** and **`RF-42`** closed).
+- **Exact-tag `v3.2.0-ios.3` (`149ee951`, Xcode `27.2`, `dirty=False`) `RF-17` iOS promotion (6/6 PASS):**
+  1. `ios-ui-benchmark` (`ios-xcui-benchmark-20261129-074620-147631f6`, 29/29, 0 refused, `0` warnings)
+  2. `ios-ui-performance` (`ios-xcui-perf-20261129-083649-3105d131`, 12/12, allowlisted `uiperf.cadence:` warnings)
+  3. `ios-model-download-lifecycle` (`ios-xcui-model-download-20261129-083102-bf4d2c1d`, receipt
+     `build/artifacts/quality-promotion/v3.2.0-ios.3/ios-model-download.json`, digest `0c0bdaa3…`, `sourceDirty: false`)
+  4. `ios-retained-memory` (`ios-memory-qualification-20261129-085001-bf0b4681`, `0` warnings)
+  5. `ios-engine-benchmark` (`ios-engine-20261129-085806-40b0f2e1`, cold RTF `0.568`, `1.91x`, `0` warnings)
+  6. `ios-language-benchmark` (`ios-lang-bench-20261129-091839-7fb48181`, 23/23 across 10 languages
+     via independent 2-family QC v2 ASR `qwen3-asr` + `whisper`, allowlisted `cadence:excess` /
+     `written-output-warn`)
+  - Validated `build/artifacts/quality-promotion/v3.2.0-ios.3/quality-promotion.json` **PASS**
+    (digest `226c4613314580c0177c3c10a81dc6068f1736d460dd5d9d146c46098be8ca67`).
+- **Paired iPhone restored:** 3-minute Auto-Lock restored and verified
+  (`ios-xcui-screen-protection-20261129-093802-ccccb541`). Note: the paired iPhone currently has the
+  dev-signed `149ee951` build installed from the `RF-17` lanes — reinstall TestFlight `3.2.0 (33)`
+  from TestFlight before any remaining hand spot-checks or App Store screenshots.
 
-**Next (awaiting explicit maintainer go-ahead):**
-1. Push `main` (4 commits) and watch push CI pass on GitHub.
-2. Run `python3 scripts/ios_candidate_tag.py` to cut & push signed `v3.2.0-ios.3` (build `33`), wait
-   for TestFlight processing (`processingState=VALID`), install build `33` on the paired iPhone.
-3. Refresh exact-tag `RF-17` iOS promotion lanes on `v3.2.0-ios.3` and re-run `RF-15` black-box
-   accessibility + attended checks on TestFlight build `33` (and close `BKL-31` once confirmed on
-   processed build `33`), then restore Auto-Lock (`screen-protection --scenario enable`) and move
-   to `RF-16` App Review submission.
+**Next — remaining Phase 5 steps to `RF-16` App Store submission (on maintainer go):**
+1. **Push local `main`** (benchmark records & roadmap checkpoint commit) when authorized.
+2. **Finish `RF-15` attended rows + device checks on TestFlight `3.2.0 (33)`:**
+   - Hand spot-checks: VoiceOver through Studio/Settings/Purchase sheet, `AUD-01` file-open during
+     active sheet/recorder, `AUD-02` Music/Silent-switch/audio-routing/interruption spot-checks,
+     and `RF-35` cellular download completion.
+   - Signed-candidate storage/backup verification (`ASR-06`, per `docs/reference/privacy-storage.md`).
+3. **App Store visual & device-farm assets:**
+   - Capture 6.3-inch iPhone 17 Pro (`1206x2622`) App Store screenshots (`ASR-05`), `Design & Clone
+     Export` IAP review screenshot (`RF-02`), and shipping-flow demo video including Mic & Speech
+     prompts (`RF-66`).
+   - Run iPhone 15 Pro measurement on AWS Device Farm (`RF-65`).
+4. **App Store Connect & submission (`RF-02`, `ASR-11`, `RF-63`, `ASR-09`, `RF-16`):**
+   - Wait for Apple Small Business Program approval email (`RF-02`), bump ASC version `3.0.0 → 3.2.0`,
+     attach build `33`, upload screenshots / IAP screenshot / demo video attachment, paste `RF-63`
+     Review Notes, verify App Privacy web readback (`ASR-02`/`ASR-11`), run `ASR-09` 24-hour North
+     America artifact proof, and submit with Manual Release (`RF-16`).
 
 **Shipped `3.2.0` (build `32`) milestones (2026-11-26, Xcode `27.2` / Swift `6.4.2`):**
 
@@ -88,36 +107,15 @@ signed tag `v3.2.0` at `33e65c15` (`Release` `45914974565` PASS, `Promote verifi
     **UI perf PASS** (`2f1ecfc4`, 12/12), **localization PASS** (`b396df56`, 35/35 screenshots),
     **studio-layout smoke PASS** (`ca32c92b`, 5/5 screenshots), 3-minute Auto-Lock restored (`56cd3e62`).
 
-**Next — Phase 5 (`v3.2.0-ios.2` build `32` → `RF-16` iOS 3.2.0 App Store Submission):**
-
-1. **Completed 2026-11-27 (`RF-62` CLOSED; `RF-02` account prerequisites Active; `v3.2.0-ios.2` build `32` `VALID` in TestFlight):**
-   - Paid Apps Agreement, tax forms, and banking are **Active** in App Store Connect and Apple Small
-     Business Program enrollment is submitted (redacted; private receipts off-Git). `RF-62` is closed:
-     Apple's Nov 16 descriptors (`Shared Location = No`, `Dating and Relationships = No`) were saved
-     keeping Age Rating `13+` (`THIRTEEN_PLUS`), verified via read-only `asc age-rating view`
-     readback. Only the `Design & Clone Export` IAP review screenshot from processed `3.2.0`
-     TestFlight (`RF-12`) remains on `RF-02`.
-   - `v3.2.0-ios.1` (`c1200714`, `Release` `45992302801`) passed archive, IPA export, and Guideline
-     2.5.19 binary hygiene verification but tripped `release_evidence` clean-tree validation due to
-     XcodeGen `2.48.0` vs pinned `2.46.0` `.xcscheme` drift; `e530fd43` regenerated the 6 shared
-     schemes with pinned `2.46.0` and added a fail-closed version guard to `scripts/regenerate_project.sh`.
-   - Signed tag **`v3.2.0-ios.2`** at `e530fd43` (`Release` `46064527012`, deployment `8120062919`)
-     passed all gates (`CodeQL`, `iOS compile-safety`, `iOS archive + App Store export`, release
-     evidence, IPA provenance attestation, and `Upload to TestFlight`). Read-only `asc builds list`
-     confirms build **`32`** (`3.2.0`) is **`VALID`** and **`APP_STORE_ELIGIBLE`**
-     (`usesNonExemptEncryption: false`, `minOsVersion: 26.0`, expires `2027-02-25`).
-   - **Completed 2026-11-28 (`RF-17` CLOSED — 6/6 exact-tag `v3.2.0-ios.2` iOS promotion PASS):**
-     all 6 required classes passed on clean `v3.2.0-ios.2` (`e530fd43`, Xcode `27.2`, `dirty=False`):
-     `ios-model-download-lifecycle` (`9b9f559c`, receipt `d10a5b81`), `ios-ui-benchmark` (`dff4b30e`,
-     29/29, 0 refused), `ios-ui-performance` (`01602575`, 12/12 cool-down), `ios-retained-memory`
-     (`d8b1154e`, 9/9), `ios-engine-benchmark` (`ee5112d6`, cold RTF `0.56`), and
-     `ios-language-benchmark` (`68b41bb9`, 23/23 across 10 languages via Qwen3-ASR + Whisper).
-     Recorded `uiperf.cadence:` in `config/quality-promotion-contract.json` (`allowedWarningFamilies`);
-     validated `build/artifacts/quality-promotion/v3.2.0-ios.2/quality-promotion.json` (`c09292a2dd65`).
-2. **Finish `RF-12`:** install processed TestFlight build **`32`** (`3.2.0`) over the existing app
-   (confirming History and Saved Voices survive the upgrade) and verify that an owned export unlock
-   saves and shares Design and Clone audio in **Airplane Mode**.
-3. **Grouped iPhone acceptance & submission (`RF-15`, `ASR-05`, `RF-66`, `RF-65`, `RF-63`, `ASR-09`, `RF-16`):**
-   run `RF-15` TestFlight black-box acceptance (`--preinstalled-candidate`) + 6.3-inch screenshots +
-   `RF-66` demo video + `RF-02` IAP review screenshot → AWS Device Farm iPhone 15 Pro (`RF-65`) →
-   ASC metadata/IAP/review notes updates → `ASR-09` 24h proof → `RF-16` App Review submission.
+- **Earlier Phase 5 milestones (2026-11-27–28, superseded by `v3.2.0-ios.3` build `33`):**
+  - Paid Apps Agreement, tax forms, and banking are **Active** in App Store Connect and Apple Small
+    Business Program enrollment is submitted (redacted; private receipts off-Git). `RF-62` closed
+    (`THIRTEEN_PLUS`, `sharedLocation=false`, `datingAndRelationships=false` verified via read-only
+    `asc age-rating view` readback).
+  - `v3.2.0-ios.1` (`c1200714`) caught XcodeGen `2.48.0` vs pinned `2.46.0` `.xcscheme` drift
+    (guarded in `e530fd43`); `v3.2.0-ios.2` (`e530fd43`, build `32`) passed 6/6 exact-tag `RF-17`
+    promotion (`c09292a2dd65`) and surfaced the 7 `RF-15` accessibility items (`f6ef848d`), which
+    were fixed in `14672cbb` and verified 0 issues on `v3.2.0-ios.3` (`e57fcbb3`).
+  - Antigravity harness sync (`d869b588`) added `PreToolUse` MCP guards/tests (`memorydetective`,
+    `vercel-plugin_vercel`, `colab`; 93 tests / 1335 subtests) and aligned `AGENTS.md`,
+    `website/AGENTS.md`, `docs/reference/development-workflow.md`, `vocello-debug`, and workflows.

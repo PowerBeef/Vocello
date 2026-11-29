@@ -277,34 +277,10 @@
       "notes": "Sparkle 2.10.0 updater (cc12c271..8a9c52c5), signed feed/DMG pipeline, and Updates UI shipped publicly in Mac 3.0.0 (RF-10) and Mac 3.1.0 (RF-61, live appcast.xml); macOS-only scoping enforced in RF-73 (b896fce1). Remaining before closing: record one end-to-end signed Sparkle update proof between two public Mac releases (e.g. 3.1.0 -> 3.2.0 under RF-71)."
     },
     {
-      "id": "RF-12",
-      "plan": "release-first-3-0-2026-09",
-      "title": "Upload the verified 3.2.0 IPA to internal TestFlight and install the processed candidate",
-      "status": "in-flight",
-      "blockedBy": [
-        "ASR-07",
-        "RF-69",
-        "RF-70",
-        "RF-72",
-        "RF-73"
-      ],
-      "gate": "After ASR-10 and ASR-07 pass, upload the verified IPA to internal TestFlight (the archive-ios dispatch with upload_to_testflight, separately authorized by the maintainer) and install the processed build on the paired iPhone, preserving personal data during the upgrade; a fresh install needs another phone or a verified backup and separate approval. Never substitute a diagnostics or development build for the processed candidate. On that build, an owned export unlock still saves and shares Design and Clone audio with the phone in Airplane Mode (moved from RF-13, 2026-10-16: only the live App Store's offline cache was left untested).",
-      "sourceOfTruth": [
-        "scripts/verify_ios_release_artifacts.py",
-        "docs/reference/ios-appstore-submission.md"
-      ],
-      "needs": [
-        "keyboard",
-        "iphone"
-      ],
-      "updated": "2026-11-27",
-      "notes": "2026-10-24: candidates are cut by force_ask-gated python3 scripts/ios_candidate_tag.py. Historical 3.0 builds 24-30 and 3.1.0 tags v3.1.0-ios.1..3 (build 31) are superseded. 2026-10-27: TestFlight upgrade over dev preserved History and Saved Voices (ios-xcui-candidate-smoke-20261027-135949-5fe567b6). 2026-11-27: v3.2.0-ios.1 (c1200714, run 45992302801) passed archive/IPA/2.5.19 verification but tripped release_evidence source-tree check on XcodeGen 2.48.0 vs pinned 2.46.0 .xcscheme drift; fixed and guarded in e530fd43. Signed tag v3.2.0-ios.2 at e530fd43 (Release run 46064527012, deployment 8120062919) passed all gates and uploaded build 32 (3.2.0) to TestFlight; ASC readback confirms processingState=VALID, APP_STORE_ELIGIBLE, usesNonExemptEncryption=false. Remaining to close RF-12 when iPhone is available: install processed build 32 from TestFlight (preserving History/Saved Voices) and verify Airplane Mode owned export."
-    },
-    {
       "id": "RF-15",
       "plan": "release-first-3-0-2026-09",
       "title": "Risk-based acceptance of the processed 3.2.0 candidate on the iPhone",
-      "status": "planned",
+      "status": "in-flight",
       "blockedBy": [
         "RF-12"
       ],
@@ -317,8 +293,8 @@
       "needs": [
         "iphone"
       ],
-      "updated": "2026-11-26",
-      "notes": "Opened 2026-10-12 (risk-based gate). Candidate rows run with --candidate-origin-attestation; with-purchase export, Restore and Cancel wait for RF-02; startup Retry and unverified purchase use dev evidence (08eddecc, ad3c8846). Earlier build 24-29 and Wave 5 runs are in git log -p; DA-04, F-01, F-16 closed. 2026-11-26 (3.2.0 build 32 dev window on iPhone 17 Pro): benchmark 29/29 PASS (141ece72), retained memory 9/9 PASS (6d5ced96, closing RF-68), UI perf 12/12 PASS (2f1ecfc4), localization 35/35 PASS (b396df56), studio-layout smoke PASS (ca32c92b). Remaining for Phase 5: run processed-candidate smoke, onboarding/download, EN/FR mode takes, sandbox purchase/Restore/Cancel (after RF-02), attended AUD-01/AUD-02/VoiceOver/AX-XXXL/offline checks and the ~30-take screen on processed v3.2.0-ios.1 (RF-12)."
+      "updated": "2026-11-29",
+      "notes": "Opened 2026-10-12 (risk-based gate). Startup Retry and unverified purchase use dev evidence (08eddecc, ad3c8846); earlier build 24-32 history in git log -p. 2026-11-29 on processed TestFlight 3.2.0 (33) (v3.2.0-ios.3, 149ee951): unattended black-box suite ios-xcui-candidate-smoke-20261129-071704-e57fcbb3 (--preinstalled-candidate --scenario all) PASS 8/8 with 0 new crashes and 28/28 screenshots (covering smoke, EN/FR Built-in/Design/Clone + record-then-play + EN transcription, long-form + segment regen, saved-voice save/delete, one-word DA-04, offline relaunch, unpurchased paywall, and full accessibility/AX-XXXL audits closing BKL-31). Maintainer hand checks on TestFlight 3.2.0 (33) verified Cancel, free sandbox purchase, Restore, and force-quit + Airplane Mode offline owned Design & Clone export (RF-12 closed). Exact-tag v3.2.0-ios.3 29-take UI benchmark (147631f6, 0 refused) and 23-take 10-language independent ASR (7fb48181, 23/23 PASS) passed. Remaining attended hand checks: VoiceOver spot-check (Studio/Settings/purchase sheet), AUD-01 file-open during active sheet/recorder, and AUD-02 Music/Silent-switch/interruption spot-checks."
     },
     {
       "id": "RF-35",
@@ -357,28 +333,8 @@
       "needs": [
         "iphone"
       ],
-      "updated": "2026-11-21",
-      "notes": "Opened 2026-11-07 (Guideline 4.2.3(ii)): show download size and network before starting a download, confirm via alert, state ~2 GB in onboarding. Code, ten-language copy, tests and alert fix landed (f3689d2a, 37c16b91) and passed on build 30 (v3.0.0-ios.9) and again on the 3.1 hybrid dev build in Wave 5 (ios-xcui-model-download-20261121-201559-ff88637e, 20261122-012545-cdcd6211). 2026-11-21: moved back to planned behind RF-12 (no more 3.1 TestFlight); final candidate-tag model-download record and RF-15 rows run on the 3.2.0 TestFlight build."
-    },
-    {
-      "id": "RF-42",
-      "plan": "release-first-3-0-2026-09",
-      "title": "Admit the 13 eligible 8 GB+ iPads in portrait iPhone compatibility mode",
-      "status": "planned",
-      "blockedBy": [
-        "RF-12"
-      ],
-      "gate": "Per the 2026-11-25 maintainer decision (Guideline 2.4.1 / 2.1): remove the non-iPhone policy block in IOSDeviceEligibilityPolicy.swift and scripts/ios_device_eligibility.py (keeping TARGETED_DEVICE_FAMILY: \"1\" and iphone-performance-gaming-tier) so the 13 eligible 8 GB+ M-series/A17 Pro iPads run cleanly in portrait iPhone compatibility mode instead of hitting a dead-end unsupported-device wall; update unit tests and App Review notes, and ship on v3.2.0-ios.1.",
-      "sourceOfTruth": [
-        "Sources/iOS/Info.plist",
-        "Sources/iOSSupport/Services/IOSDeviceEligibilityPolicy.swift",
-        "Sources/iOS/IOSAppBootstrap.swift"
-      ],
-      "needs": [
-        "iphone"
-      ],
-      "updated": "2026-11-25",
-      "notes": "Opened 2026-11-10 (Guideline 2.4.1): 13 8 GB+ iPads match iphone-performance-gaming-tier. Superseded 2026-11-10 wall decision on 2026-11-25 (D1): implementation, unit tests, binary verifier, and App Review notes landed in 4703237c & 9afcbefe (RF-73 done). Remaining: ship and verify on v3.2.0-ios.1."
+      "updated": "2026-11-29",
+      "notes": "Opened 2026-11-07 (Guideline 4.2.3(ii)): show download size and network before starting a download, confirm via alert, state ~2 GB in onboarding. Code, ten-language copy, tests and alert fix landed (f3689d2a, 37c16b91). 2026-11-29 on exact v3.2.0-ios.3 (149ee951, build 33): ios-xcui-model-download-20261129-083102-bf4d2c1d (receipt 0c0bdaa3, confirmation alerts verified) and processed TestFlight black-box suite e57fcbb3 passed; closes with RF-15."
     },
     {
       "id": "RF-44",
@@ -674,8 +630,8 @@
       "needs": [
         "keyboard"
       ],
-      "updated": "2026-11-27",
-      "notes": "Opened 2026-10-12 as the plan's explicit end; lifting focus lock follows it. 2026-11-26: RF-68, RF-69, RF-70 (attn kept), RF-71 (Mac/CLI v3.2.0 live at 33e65c15), RF-72 and RF-73 closed; 2.5.19 binary hygiene hardened (10d98182) and 3.2.0 listing/runbook updated (7ccacbc6, CI 45955907729 green). 2026-11-27: RF-62 closed (13+, sharedLocation=false, datingAndRelationships=false verified via asc readback); RF-02 Paid Apps agreement, tax forms and banking Active and Apple Small Business Program submitted. Remaining Phase 5 order to RF-16: (1) cut v3.2.0-ios.1 via ios_candidate_tag.py (RF-12); (2) grouped iPhone window for RF-12/RF-15/RF-17/ASR-05/ASR-06/RF-66 + AWS Device Farm iPhone 15 Pro (RF-65) + IAP review screenshot (RF-02); (3) ASC 3.2.0 metadata/IAP/RF-63 notes + ASR-09 24h proof -> submit with Manual Release using 2026 draft-submission IAP order."
+      "updated": "2026-11-29",
+      "notes": "Opened 2026-10-12 as the plan's explicit end; lifting focus lock follows it. 2026-11-26/27: Mac/CLI v3.2.0 live at 33e65c15 (RF-71), RF-62/RF-68..RF-73 closed, Paid Apps/tax/banking Active and Small Business Program submitted. 2026-11-29: signed v3.2.0-ios.3 (149ee951, build 33, Release 46224850186) VALID in TestFlight; RF-12, RF-42, and BKL-31 closed; black-box candidate smoke e57fcbb3 passed 8/8 (0 crashes) + maintainer sandbox Cancel/purchase/Restore/Airplane Mode offline export verified; 6/6 exact-tag v3.2.0-ios.3 RF-17 promotion PASS (quality-promotion.json 226c46133145). Remaining before submission: RF-15 attended VoiceOver/AUD-01/AUD-02 spot-checks (and RF-35 cellular / ASR-06 storage proof), ASR-05 6.3-inch screenshots + RF-66 demo video + export IAP review screenshot (RF-02), RF-65 AWS Device Farm iPhone 15 Pro, ASR-11/RF-63 ASC 3.2.0 metadata/IAP/notes + ASR-09 24h proof -> submit with Manual Release."
     },
     {
       "id": "DA-02",
@@ -2016,23 +1972,6 @@
       "updated": "2026-11-10",
       "unparkWhen": "The 3.2 submission is done and the maintainer picks the next plan.",
       "notes": "Found 2026-10-21 by the RF-08 security review: the macOS Application and Installer imports gained -x in 2d3ed9e5; the iOS import was left unchanged so the release path the 3.0 submission uses does not move before it."
-    },
-    {
-      "id": "BKL-31",
-      "plan": "post-3-0-backlog-2026-10",
-      "title": "Build 24's accessibility audit: Dynamic Type, purchase-sheet contrast and AX-XXXL clipping",
-      "status": "parked",
-      "blockedBy": [],
-      "gate": "The RF-15 accessibility row (scripts/ui_test.sh ios smoke --preinstalled-candidate DIR --scenario accessibility) passes on a candidate: no Dynamic Type, contrast or clipping issue on Studio, the purchase sheet or Settings.",
-      "sourceOfTruth": [
-        "Tests/VocelloiOSUITests/VocelloiOSCandidateJourneyUITests.swift"
-      ],
-      "needs": [
-        "iphone"
-      ],
-      "updated": "2026-11-25",
-      "unparkWhen": "The 3.2 submission is done and the maintainer picks the next plan.",
-      "notes": "Found 2026-10-24 on TestFlight build 24, ios-xcui-candidate-smoke-20261024-201553-857a53b4: Dynamic Type partially unsupported on Studio and on the purchase sheet's support and privacy links, purchase-sheet contrast, text clipped in Design and Clone at AX-XXXL. No accessibility declaration is published in App Store Connect, so not a metadata mismatch. 2026-11-25 maintainer decision (D6): pull the IOSExportPurchaseSheet contrast and link Dynamic Type fix forward into RF-73 ahead of v3.2.0-ios.1 (visible under iOS 27 Liquid Glass); Studio/Design/Clone AX-XXXL clipping stays parked here for post-3.2. Publish no Larger Text / Sufficient Contrast accessibility declaration until closed."
     },
     {
       "id": "BKL-33",

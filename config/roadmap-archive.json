@@ -7023,6 +7023,71 @@
         "benchmark:ios-engine-20261128-085212-ee5112d6",
         "benchmark:ios-lang-bench-20261128-091203-68b41bb9"
       ]
+    },
+    {
+      "id": "RF-12",
+      "plan": "release-first-3-0-2026-09",
+      "title": "Upload the verified 3.2.0 IPA to internal TestFlight and install the processed candidate",
+      "status": "done",
+      "blockedBy": [
+        "ASR-07",
+        "RF-69",
+        "RF-70",
+        "RF-72",
+        "RF-73"
+      ],
+      "gate": "After ASR-10 and ASR-07 pass, upload the verified IPA to internal TestFlight (the archive-ios dispatch with upload_to_testflight, separately authorized by the maintainer) and install the processed build on the paired iPhone, preserving personal data during the upgrade; a fresh install needs another phone or a verified backup and separate approval. Never substitute a diagnostics or development build for the processed candidate. On that build, an owned export unlock still saves and shares Design and Clone audio with the phone in Airplane Mode (moved from RF-13, 2026-10-16: only the live App Store's offline cache was left untested).",
+      "sourceOfTruth": [
+        "scripts/verify_ios_release_artifacts.py",
+        "docs/reference/ios-appstore-submission.md"
+      ],
+      "updated": "2026-11-29",
+      "notes": "2026-10-24: candidates cut via force_ask-gated scripts/ios_candidate_tag.py (earlier 3.0/3.1 builds and v3.2.0-ios.1/2 superseded). 2026-11-29: signed tag v3.2.0-ios.3 at 149ee951 (build 33, 3.2.0) passed Release run 46224850186 (CodeQL, iOS compile-safety, iOS archive + App Store export, Guideline 2.5.19 IPA check, release-evidence.json, TestFlight upload 5fc58aec). ASC readback confirms build 33 processingState=VALID, APP_STORE_ELIGIBLE, usesNonExemptEncryption=false. Installed from TestFlight on paired iPhone 17 Pro preserving History and Saved Voices; black-box candidate smoke e57fcbb3 passed 8/8 with 0 crashes; maintainer verified force-quit + Airplane Mode offline owned Design & Clone save/share by hand.",
+      "evidence": [
+        "commit:149ee951",
+        "run:46224850186",
+        "run:ios-xcui-candidate-smoke-20261129-071704-e57fcbb3"
+      ]
+    },
+    {
+      "id": "BKL-31",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Build 24's accessibility audit: Dynamic Type, purchase-sheet contrast and AX-XXXL clipping",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "The RF-15 accessibility row (scripts/ui_test.sh ios smoke --preinstalled-candidate DIR --scenario accessibility) passes on a candidate: no Dynamic Type, contrast or clipping issue on Studio, the purchase sheet or Settings.",
+      "sourceOfTruth": [
+        "Tests/VocelloiOSUITests/VocelloiOSCandidateJourneyUITests.swift"
+      ],
+      "updated": "2026-11-29",
+      "notes": "Found 2026-10-24 on TestFlight build 24 (857a53b4) and reproduced on v3.2.0-ios.2 build 32 (f6ef848d, 7 items). Fixed all Studio, purchase-sheet contrast/Dynamic Type, and AX-XXXL clipping/hit-target failures in 14672cbb (Reviewed-by: vocello-swift-review); verified 0 issues on dev build (43e5fd81) and on processed TestFlight 3.2.0 (33) (v3.2.0-ios.3, ios-xcui-candidate-smoke-20261129-071704-e57fcbb3 testAccessibilityAuditsAndLargestText PASS).",
+      "evidence": [
+        "commit:14672cbb",
+        "run:ios-xcui-candidate-smoke-20261129-071704-e57fcbb3"
+      ]
+    },
+    {
+      "id": "RF-42",
+      "plan": "release-first-3-0-2026-09",
+      "title": "Admit the 13 eligible 8 GB+ iPads in portrait iPhone compatibility mode",
+      "status": "done",
+      "blockedBy": [
+        "RF-12"
+      ],
+      "gate": "Per the 2026-11-25 maintainer decision (Guideline 2.4.1 / 2.1): remove the non-iPhone policy block in IOSDeviceEligibilityPolicy.swift and scripts/ios_device_eligibility.py (keeping TARGETED_DEVICE_FAMILY: \"1\" and iphone-performance-gaming-tier) so the 13 eligible 8 GB+ M-series/A17 Pro iPads run cleanly in portrait iPhone compatibility mode instead of hitting a dead-end unsupported-device wall; update unit tests and App Review notes, and ship on v3.2.0-ios.1.",
+      "sourceOfTruth": [
+        "Sources/iOS/Info.plist",
+        "Sources/iOSSupport/Services/IOSDeviceEligibilityPolicy.swift",
+        "Sources/iOS/IOSAppBootstrap.swift"
+      ],
+      "updated": "2026-11-29",
+      "notes": "Opened 2026-11-10 (Guideline 2.4.1): 13 8 GB+ iPads match iphone-performance-gaming-tier. Superseded 2026-11-10 wall decision on 2026-11-25 (D1): implementation, unit tests, binary verifier, and App Review notes landed in 4703237c & 9afcbefe (RF-73 done). Remaining: ship and verify on v3.2.0-ios.1. 2026-11-29: shipped on signed v3.2.0-ios.3 (149ee951, build 33, Release 46224850186 PASS, IPA verify_ios_release_artifacts.py PASS, VALID in TestFlight).",
+      "evidence": [
+        "commit:4703237c",
+        "commit:9afcbefe",
+        "commit:149ee951",
+        "run:46224850186"
+      ]
     }
   ]
 }

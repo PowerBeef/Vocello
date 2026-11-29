@@ -14,8 +14,9 @@ Preserve unrelated edits and prior commits; stage explicit paths, never stash or
    `docs/reference/native-engineering.md`; `tooling.md` → `docs/reference/tooling-and-evidence.md`.
    `website/AGENTS.md` loads for website work. Loop, CI, agents, hooks and routing:
    `docs/reference/development-workflow.md`.
-3. Inspect source/tests; load only applicable Axiom skills (`axiom` MCP) or
-   `docs/reference/mlx-guide.md`.
+3. Inspect source/tests; load only applicable Axiom skills (`axiom` MCP), `swift-mlx` /
+   `swift-mlx-lm` skills (advisory; `docs/reference/mlx-guide.md` and pinned packages win),
+   or `docs/reference/mlx-guide.md`.
 4. Implement, verify, review the diff and commit assigned files on `main`. Substantive Swift gets
    read-only `vocello-swift-review` (`--trailer 'Reviewed-by: vocello-swift-review'`); hooks,
    security, persistence and release edits get focused review.
@@ -188,8 +189,13 @@ ask matrix (guardrails, not authorization). Full matrix and routing:
   discovery/coverage only (no `persist: true`, Simulator, build, LLDB or UI tools); `cua-driver` is
   allowed on the lead checkout for maintainer-requested host GUI tasks (denied in linked worktrees;
   never for Vocello UI checks); `axiom` supplies Apple skills, read-only auditors, `xcsym`, `xcprof`
-  and `xclog` (no `xcui`/simulator agents); the global `ios-app-store-conformance` skill provides
-  read-only iOS App Store conformance guidance; `vercel-plugin` does not authorize CLI deploys.
+  and `xclog` (no `xcui`/simulator agents); `memorydetective` runs read-only offline trace, memgraph
+  and Swift-symbol analysis only (no out-of-lane recording, builds, tests or Simulator routes);
+  global `ios-app-store-conformance`, `impeccable`, `swift-mlx`/`swift-mlx-lm` and
+  `modern-web-guidance` skills are advisory within repo contracts; `vercel-plugin` (`vercel-plugin_vercel`
+  MCP reads allowed; MCP writes/deploys/sandboxes and `vercel` CLI require explicit request); `colab`
+  remote compute requires explicit request (not for native Mac/iPhone work); `perfetto-mcp` is
+  Android-only (out of scope).
 - **Artifacts, chat and maintainer commands:** keep raw diagnostics, private paths, prompts,
   transcripts, reference audio and credentials out of artifacts, screenshots and chat. Give
   interactive/maintainer-run commands (logins, model installs, publication) in a plain `sh` block;

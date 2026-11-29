@@ -24,18 +24,25 @@ build outputs are generated; do not hand-edit them.
 
 - Read `PRODUCT.md` (brand voice, release facts, copy rules) and `DESIGN.md` (visual register, layout
   tiers, motion, visual bans) before visual or copy work.
-- Use current primary React/Vite/library documentation; Context7 (`context7_context7`) may assist when callable.
+- For HTML/CSS, client-side JS and UI craft, load `modern-web-guidance`, `react-best-practices` or
+  `impeccable` skills as advisory assistance (never overriding `DESIGN.md`, `PRODUCT.md` or site
+  contracts); Context7 (`context7_context7`) may assist for React/Vite/library documentation when callable.
 - For visual, responsive, interactive and accessibility inspection, start the local dev or preview
   server (`--host 127.0.0.1 --port 5173 --strictPort`, or `4174` for preview) and delegate inspection
-  to Antigravity's `browser` subagent (or `chrome-devtools` skills for Lighthouse, performance traces
-  and heap snapshots); otherwise rely on Playwright output from `npm run check`. Browser evidence
-  supplements rather than replaces `npm run check`. Prefer a fresh tab; reuse an existing signed-in
-  tab only when that state is explicitly needed.
+  to Antigravity's `browser` subagent (or `chrome-devtools-plugin` skills — `chrome-devtools`,
+  `a11y-debugging`, `debug-optimize-lcp`, `cookie-debugging`, `memory-leak-debugging` — when connected);
+  otherwise rely on Playwright output from `npm run check`. Browser evidence supplements rather than
+  replaces `npm run check`. Prefer a fresh tab; reuse an existing signed-in tab only when that state
+  is explicitly needed.
 - Image generation is optional and only appropriate when the user requests new bitmap artwork.
 - Use browser automation only for the website. Never use `cua-driver`, computer-use, Xcode, Simulator,
   or native UI automation to validate the site.
-- Vercel deploys automatically from Git on push to `main`; any direct `vercel` CLI write or deployment
-  requires an explicit maintainer request.
+- Vercel deploys automatically from Git on push to `main`. Read-only `vercel-plugin_vercel` MCP
+  inspection (`list_deployments`, `get_runtime_logs`, `get_runtime_errors`, `get_git_deployment_context`,
+  `search_vercel_documentation`) and `vercel-plugin` skills/subagents (`deployment-expert`,
+  `performance-optimizer`, `ai-architect`) are allowed for diagnostics; any mutating `vercel-plugin_vercel`
+  MCP action (deploys, rollbacks, promotions, env/domain/firewall edits, sandboxes) or `vercel` CLI
+  command requires an explicit maintainer request (`force_ask`).
 
 ## Architecture
 

@@ -55,6 +55,41 @@ AXIOM_DENY_AGENTS = frozenset({
     "test-runner",
     "test-debugger",
 })
+MEMORYDETECTIVE_DENY_TOOLS = frozenset({
+    "bootandlaunchforleakinvestigation",
+    "detectleaksinxctest",
+    "detectleaksinxcuitest",
+    "verifyfix",
+    "recordtimeprofile",
+    "capturememgraph",
+    "capturescenariostate",
+    "recordviainstrumentsapp",
+    "cleanuptraces",
+})
+VERCEL_READ_PREFIXES = (
+    "search_",
+    "get_",
+    "list_",
+    "filter_",
+    "read_",
+    "aggregate_",
+    "count_",
+)
+VERCEL_READ_EXACT = frozenset({
+    "wait_for_board_changes",
+    "artifact_query",
+    "git_namespaces",
+    "web_fetch_vercel_url",
+    "open_deployments",
+})
+VERCEL_WRITE_GET_PREFIXES = ("get_or_create_",)
+COLAB_READ_TOOLS = frozenset({
+    "get_subscription",
+    "list_sessions",
+    "get_runtime",
+    "list_runtimes",
+    "list_runtime_specs",
+})
 HF_ASK_SUBCOMMANDS = frozenset({"download"})
 HF_FORCE_ASK_SUBCOMMANDS = frozenset({
     "upload", "repos", "cp", "sync", "buckets", "jobs", "sandbox",
@@ -567,6 +602,50 @@ def handle_pre_mcp(payload: dict, root: Path) -> dict:
                         "test runners conflict with Vocello's physical-iPhone/XCUITest rules."
                     ),
                 }
+
+    # 4b. MemoryDetective: allow read-only trace/memgraph/Swift-symbol analysis only;
+    #     deny out-of-lane recording, builds, tests, Simulator launches and trace mutations.
+    if server_lower == "memorydetective":
+        if tool_lower in MEMORYDETECTIVE_DENY_TOOLS:
+            return {
+                "decision": "deny",
+                "reason": (
+                    f"`{server}:{tool}` is denied (AGENTS.md: Antigravity harness): repository scripts own "
+                    "builds, tests, Instruments recording and trace retention under the host native lock; "
+                    "MemoryDetective runs read-only offline trace/memgraph/symbol analysis only."
+                ),
+            }
+
+    # 4c. Vercel MCP (`vercel-plugin_vercel`): allow reads; force_ask writes/deploys/sandboxes
+    #     on lead checkout and deny writes in linked worktrees.
+    if "vercel" in server_lower:
+        is_read = tool_lower in VERCEL_READ_EXACT or (
+            any(tool_lower.startswith(prefix) for prefix in VERCEL_READ_PREFIXES)
+            and not any(tool_lower.startswith(prefix) for prefix in VERCEL_WRITE_GET_PREFIXES)
+        )
+        if not is_read:
+            if in_worktree:
+                return {
+                    "decision": "deny",
+                    "reason": f"Subagents never invoke mutating Vercel MCP tool `{server}:{tool}` from a linked worktree (AGENTS.md).",
+                }
+            return {
+                "decision": "force_ask",
+                "reason": f"`{server}:{tool}` mutates or runs remote Vercel resources; confirm before running (AGENTS.md: Specific authorization).",
+            }
+
+    # 4d. Colab MCP: allow read-only inventory; force_ask remote runtime/code execution
+    #     (denied in linked worktrees).
+    if server_lower == "colab" and tool_lower not in COLAB_READ_TOOLS:
+        if in_worktree:
+            return {
+                "decision": "deny",
+                "reason": f"Subagents never invoke `{server}:{tool}` from a linked worktree (AGENTS.md).",
+            }
+        return {
+            "decision": "force_ask",
+            "reason": f"`{server}:{tool}` creates, mutates or runs remote Colab compute; confirm before running (AGENTS.md: Specific authorization).",
+        }
 
     # 5. Hugging Face Space/generation tools force_ask (never cached by Always Allow).
     if server_lower == "huggingface" and (tool_lower == "dynamic_space" or tool_lower.startswith("gr")):

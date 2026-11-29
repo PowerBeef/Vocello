@@ -6,8 +6,9 @@ metadata, then fans out three read-only analytical lenses:
   2. RF-57 decision-rule & noise-floor audit (`flash` tier — checks whether the
      screen's decision rule and self-test noise floor are recorded)
   3. MLX runtime / memory / Instruments trace diagnosis (`inherit` tier — uses
-     `axiom` MCP `axiom_xcprof_analyze` / `axiom_xcprof_compare` when traces are
-     provided, grounded in `docs/reference/mlx-guide.md`)
+     `axiom` MCP `axiom_xcprof_analyze` / `axiom_xcprof_compare` and `memorydetective`
+     read-only trace analyzers when traces are provided, grounded in
+     `docs/reference/mlx-guide.md`)
 
 Args (JSON object):
   - run_dir (str, required): path to a retained QC v2 or benchmark run directory.
@@ -105,8 +106,10 @@ lenses = [
             "Read-only runtime & performance analysis — edit nothing, run no builds or models. "
             "Ground your analysis in `docs/reference/mlx-guide.md` and the retained run artifacts. "
             + (
-                f"An Instruments trace was supplied at `{trace_path}` — inspect it with `axiom` MCP "
-                "`axiom_xcprof_analyze` (and `axiom_xcprof_compare` if a baseline trace is present).\n"
+                f"An Instruments trace was supplied at `{trace_path}` — inspect it read-only with "
+                "`axiom` MCP (`axiom_xcprof_analyze` / `axiom_xcprof_compare`) or `memorydetective` "
+                "MCP (`inspectTrace`, `summarizeTrace`, `analyzeTimeProfile`, `analyzeMemoryFootprint`, "
+                "`analyzeAnimationHitches`, `compareTracesByPattern`; never recording/test/cleanup tools).\n"
                 if trace_path
                 else "No Instruments `.trace` was supplied; focus on telemetry/RTF/memory/Metal peaks in the retained files.\n"
             )

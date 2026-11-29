@@ -579,7 +579,7 @@ the agent's `cwd`). Opening a session installs nothing and never builds or touch
 | SessionStart | — | `session-start` (`session_start.sh`) | Bounded local Git/status/cache-health/checkpoint `injectSteps` banner, plus agent rules and best-effort worker lease when starting in a linked worktree |
 | PreToolUse | `run_command` | `pre-command` (`policy_guard.sh`, `commit_lint.sh`, in-process `agent_guard`, command policy) | Checkout-aware Git, staging, whitespace, privacy, cache, generated-project and physical-device hard denies; subagent worktree limits; `force_ask` (uncacheable by Always Allow) on pushes, live `release_tag.py` / `ios_candidate_tag.py` / `upload_promotion_manifest.py`, destructive Git, `sudo`, `asc`, `vercel`, `gh`/`hf` writes and `failure_issue.py`; `ask` on local/reversible resets, installs and downloads |
 | PreToolUse | `edit_file\|write_file` | `pre-edit` (`generated_file_guard.sh`, in-process `agent_guard`) | Refuses hand edits of generated and frozen files, naming the generator; subagents never edit the roadmap or checkpoint |
-| PreToolUse | `call_mcp_tool` | `pre-mcp` | Hard-denies Simulator MCP routes, MobileBuildMCP build/UI/clean/`persist: true` calls, Axiom `xcui`/simulator agents, and `cua-driver` in linked worktrees (`cua-driver` is allowed on the lead checkout for maintainer-requested host GUI tasks, never for Vocello UI checks); `force_ask` on Hugging Face Space runs (`dynamic_space`, `gr*`) and GitHub connector writes (denied in worktrees) |
+| PreToolUse | `call_mcp_tool` | `pre-mcp` | Hard-denies Simulator MCP routes, MobileBuildMCP build/UI/clean/`persist: true` calls, Axiom `xcui`/simulator agents, MemoryDetective out-of-lane recording/test/Simulator/cleanup tools, and `cua-driver` in linked worktrees (`cua-driver` is allowed on the lead checkout for maintainer-requested host GUI tasks, never for Vocello UI checks); `force_ask` on mutating `vercel-plugin_vercel` MCP tools, `colab` remote compute/execution tools, Hugging Face Space runs (`dynamic_space`, `gr*`), and GitHub connector writes (all denied in worktrees) |
 | PostInvocation | — | `post-invocation` | Main checkout only, silent unless drift exists: injects one concise notice when Swift membership under `Sources/`/`Tests/` changes without `project.pbxproj` or when `config/roadmap*.json` drifts from `docs/ROADMAP.md` |
 | Stop | — | `stop` | Releases linked-worktree worker leases when `fullyIdle`; on the main checkout (only when `terminationReason == "NO_TOOL_CALL"`, `fullyIdle == true`, and `continuationActive == false` so it never loops), returns `continue` if `git diff --cached --check` finds staged whitespace or conflict markers |
 
@@ -675,17 +675,17 @@ the Antigravity harness configured.
 
 | Work | Authoritative route | Optional assistance |
 | --- | --- | --- |
-| Builds/tests/native UI | Repository scripts, owned caches and XCUITest (`scripts/ui_test.sh`) | `mobilebuildmcp` discovery and coverage reads only; agent review of lane screenshots (`<run>/screenshots/index.json`) |
-| Apple architecture/APIs | Source, Apple primary docs and retained artifacts | `axiom` MCP skills and read-only auditor agents; `sosumi`; Xcode's bundled documentation |
-| Libraries | Pinned versions in `config/toolchain.json` and package manifests | `context7_context7` |
-| MLX runtime | Owned facade, exact pins and `docs/reference/mlx-guide.md` | Installed MLX guidance |
+| Builds/tests/native UI | Repository scripts, owned caches and XCUITest (`scripts/ui_test.sh`) | `mobilebuildmcp` discovery and coverage reads only; `impeccable` skill for UI design/audit polish (within Vocello's design tokens and XCUITest verification); agent review of lane screenshots (`<run>/screenshots/index.json`) |
+| Apple architecture/APIs | Source, Apple primary docs and retained artifacts | `axiom` MCP skills and read-only auditor agents; `sosumi`; `memorydetective` read-only Swift symbol lookups (`swift*`); Xcode's bundled documentation |
+| Libraries | Pinned versions in `config/toolchain.json` and package manifests | `context7_context7` (`context7-mcp` skill) |
+| MLX runtime | Owned facade, exact pins and `docs/reference/mlx-guide.md` | Installed `swift-mlx` and `swift-mlx-lm` skills (advisory only; pinned versions and `mlx-guide.md` win) |
 | Code review | The actual diff and the reference rules | Read-only `vocello-swift-review` subagent (`Reviewed-by: vocello-swift-review`) |
-| Finished native run | `scripts/dev.sh triage <run-directory> --json` and `testing-runbook.md` | Read-only `vocello-xcresult-triage` subagent, `xcresulttool`, LLDB when indicated |
-| Build/crash/trace diagnosis | Raw logs, crash reports, existing traces | `axiom` MCP `xcsym`, `xcprof` and `xclog` tools, with script-only fallback |
-| Website | `npm --prefix website run check` | Local Vite dev/preview (`IsDaemon: true`) + Antigravity `browser` subagent or `chrome-devtools` skills; Vercel deploys from Git (`vercel` CLI asks) |
+| Finished native run | `scripts/dev.sh triage <run-directory> --json` and `testing-runbook.md` | Read-only `vocello-xcresult-triage` subagent, `xcresulttool`, LLDB via repo scripts when indicated |
+| Build/crash/trace diagnosis | Raw logs, crash reports, existing traces | `axiom` MCP `xcsym`, `xcprof` and `xclog` tools; `memorydetective` read-only offline `.trace`/memgraph/hang/allocation/hitch/MetricKit analysis (`analyze*`, `find*`, `diffMemgraphs`, `inspectTrace`, `summarizeTrace`, `logShow` — never its recording/XCTest/Simulator/cleanup tools), with script-only fallback (`perfetto-mcp` is Android-only and out of scope) |
+| Website | `npm --prefix website run check` | `modern-web-guidance`, `react-best-practices`, `impeccable` and `vercel-plugin` skills/subagents (`deployment-expert`, `performance-optimizer`, `ai-architect`); local Vite dev/preview (`IsDaemon: true`) + Antigravity `browser` subagent or `chrome-devtools-plugin` skills; read-only `vercel-plugin_vercel` MCP inspection (Vercel deploys from Git; mutating Vercel MCP tools and `vercel` CLI `force_ask`) |
 | Repository/CI | Exact-commit checks and repository release scripts | `gh` CLI reads; `gh run watch` in the background after an authorized push |
-| App Store/deployment/publication | Explicitly requested release workflow and `scripts/verify_ios_release_artifacts.py` | Global `ios-app-store-conformance` skill (read-only conformance/binary audit guidance), `asc` plugin skills over Homebrew `/opt/homebrew/bin/asc`, and `vercel` CLI (none authorize writes; writes ask) |
-| Model research | Receipts, exact pins and maintenance contracts | `huggingface` MCP reads (`hf_fs`, `hub_repo_search`, `hub_repo_details`, `hf_whoami`) and `hf` CLI reads; downloads, Space runs and writes ask |
+| App Store/deployment/publication | Explicitly requested release workflow and `scripts/verify_ios_release_artifacts.py` | Global `ios-app-store-conformance` skill (read-only conformance/binary audit guidance), `asc` plugin skills over Homebrew `/opt/homebrew/bin/asc`, and read-only `vercel-plugin_vercel` MCP (none authorize writes; writes `force_ask`) |
+| Model research | Receipts, exact pins and maintenance contracts | `huggingface` MCP reads (`hf_fs`, `hub_repo_search`, `hub_repo_details`, `hf_whoami`) and `hf` CLI reads; downloads, Space runs, `colab` remote compute and writes ask (`colab` never substitutes for local Apple Silicon validation) |
 | Audio quality | `scripts/qc.py` machine screens and report-only QC v2 (`docs/reference/qc.md`); nobody listens for 3.x (maintainer decision 2026-10-13) | Hugging Face discovery for candidate models; rendered evidence images; separate offline report-only `RF-72` multimodal advisory complement (`scripts/qc.py multimodal`, `vocello-audio-qc`, blinded two-pass and dual-order `AB`/`BA` listening on Gemini 4 Neon via `read_file` + `run_workflow`, strictly outside QC v2 `SCORING_SOURCES` and Fast QC, blocking personal audio by default — never a CI/release gate or human-listening substitute) |
 | Antigravity configuration | Tracked `.agents/`, `AGENTS.md`, `website/AGENTS.md` and `scripts/tests/test_agent_hooks.py` | Built-in `agy-customizations` skill |
 
@@ -694,9 +694,12 @@ Detect capabilities in the current session rather than assuming installation mea
 coverage workflows; if global MCP environment variables expose Simulator, build or UI tools anyway,
 `.agents/hooks.json` hard-denies them as a backstop. Never persist session defaults (`persist: true`
 writes the tracked file and is denied by the hook). Never use Axiom `xcui` or Axiom's
-simulator/test-runner agents, and never use `cua-driver` for Vocello UI checks (`cua-driver` is
+simulator/test-runner agents, never use `memorydetective`'s recording, XCUITest/XCTest, Simulator
+or trace-cleanup tools (repository scripts own native builds, tests, Instruments recording and
+trace retention), and never use `cua-driver` for Vocello UI checks (`cua-driver` is
 allowed on the lead checkout for maintainer-requested host GUI tasks and is denied in linked
-worktrees). Keep raw native logs, original exit status, optimization flags and
+worktrees). Personal plugins such as `gdrive` and Android-only `perfetto-mcp` are outside the
+Vocello native/web verification path. Keep raw native logs, original exit status, optimization flags and
 evidence manifests; compact helper output cannot replace their contracts. Missing optional tools never
 block the script workflow; personal plugins, skills, accounts and credentials are not CI dependencies.
 Never install or change global configuration simply to satisfy a routing table.

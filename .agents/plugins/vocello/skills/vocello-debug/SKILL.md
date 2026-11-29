@@ -22,8 +22,11 @@ denied and disabled); use LLDB strictly through `scripts/macos_test.sh debug` or
 `scripts/ios_device.sh debug`. Keep native serialization; a UI reproduction is an XCUITest lane or a new
 scenario, never a `cua-driver` or computer-use session.
 
-Use `axiom` MCP's `axiom_xcsym_*` tools for retained crash symbolication and `axiom_xcprof_*` for
-existing trace inspection when appropriate. Never use Simulator tools or agents. Repository raw logs,
+Use `axiom` MCP's `axiom_xcsym_*` tools for retained crash symbolication, `axiom_xcprof_*` for
+existing trace inspection, and `memorydetective` MCP's read-only offline analyzers (`analyzeMemgraph`,
+`findCycles`, `analyzeTimeProfile`, `analyzeHangs`, `analyzeAnimationHitches`, `inspectTrace`,
+`summarizeTrace`, `swift*`) when appropriate (never `memorydetective`'s recording, XCUITest/XCTest,
+Simulator or cleanup tools). Never use Simulator tools or agents. Repository raw logs,
 exit statuses, optimization settings and artifact contracts remain authoritative; retain script-only
 fallbacks. Reproduce with the smallest deterministic test or justified new lane ID. Preserve the
 original failure. No blanket cache clearing, automatic retry or unsupported PASS claim.

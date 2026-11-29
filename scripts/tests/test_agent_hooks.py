@@ -829,6 +829,38 @@ class AntigravityPolicyTests(unittest.TestCase):
             self.assertEqual(self.mcp("axiom", "axiom_get_agent", {"name": agent}), "deny")
         self.assertEqual(self.mcp("axiom", "axiom_xcsym_crash"), "allow")
         self.assertEqual(self.mcp("sosumi", "searchAppleDocumentation"), "allow")
+        for tool in ("analyzeMemgraph", "findCycles", "analyzeTimeProfile", "inspectTrace",
+                     "summarizeTrace", "swiftGetSymbolDefinition", "swiftSearchPattern", "logShow"):
+            with self.subTest(allowed_memorydetective=tool):
+                self.assertEqual(self.mcp("memorydetective", tool), "allow")
+        for tool in ("bootAndLaunchForLeakInvestigation", "detectLeaksInXCUITest", "detectLeaksInXCTest",
+                     "verifyFix", "recordTimeProfile", "captureMemgraph", "captureScenarioState",
+                     "recordViaInstrumentsApp", "cleanupTraces"):
+            with self.subTest(denied_memorydetective=tool):
+                self.assertEqual(self.mcp("memorydetective", tool), "deny")
+        for tool in ("list_deployments", "get_runtime_logs", "get_runtime_errors",
+                     "search_vercel_documentation", "web_fetch_vercel_url", "open_deployments"):
+            with self.subTest(allowed_vercel_mcp=tool):
+                self.assertEqual(self.mcp("vercel-plugin_vercel", tool), "allow")
+        for tool in ("create_deployment", "request_promote", "request_rollback", "buy_domain",
+                     "update_project", "delete_sandbox", "run_session_command", "get_or_create_drive"):
+            with self.subTest(force_ask_vercel_mcp=tool):
+                self.assertEqual(self.mcp("vercel-plugin_vercel", tool), "force_ask")
+        for tool in ("list_runtimes", "list_sessions", "get_subscription"):
+            with self.subTest(allowed_colab=tool):
+                self.assertEqual(self.mcp("colab", tool), "allow")
+        for tool in ("create_runtime", "create_session", "execute_code", "delete_runtime"):
+            with self.subTest(force_ask_colab=tool):
+                self.assertEqual(self.mcp("colab", tool), "force_ask")
+        with tempfile.TemporaryDirectory(prefix="vocello mcp worktree ") as tmp:
+            repo = Path(tmp).resolve() / "repo"
+            worktree = Path(tmp).resolve() / "subagent-mcp"
+            initialize_repo(repo)
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "-b", "subagent-mcp", str(worktree)], check=True)
+            self.assertEqual(self.mcp("vercel-plugin_vercel", "create_deployment", cwd=worktree), "deny")
+            self.assertEqual(self.mcp("vercel-plugin_vercel", "list_deployments", cwd=worktree), "allow")
+            self.assertEqual(self.mcp("colab", "execute_code", cwd=worktree), "deny")
+            self.assertEqual(self.mcp("colab", "list_runtimes", cwd=worktree), "allow")
 
 
 # The GitHub connector's tools (True: writes).

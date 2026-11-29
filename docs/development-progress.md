@@ -18,15 +18,48 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### November 28 (`RF-17` CLOSED — 6/6 exact-tag `v3.2.0-ios.2` iOS promotion PASS; `RF-12` IN-FLIGHT — build `32` `VALID` in TestFlight): ready for TestFlight install & `RF-15` → `RF-16`
+### November 28 (`RF-15` Option 2 accessibility/localization fixes verified 0 issues on iPhone; build `33` ready for push & `v3.2.0-ios.3`)
 
 **Workspace & Git state:** **Vocello & `vocello` CLI 3.2.0 (build `32`) are live and public** from
 signed tag `v3.2.0` at `33e65c15` (`Release` `45914974565` PASS, `Promote verified release`
-`45933267704` PASS). **`v3.2.0-ios.2` (`3.2.0`, build `32`) is uploaded, attested, `VALID` in
-TestFlight**, and **exact-tag `RF-17` iOS quality promotion is CLOSED** (6/6 classes PASS on
-`e530fd43`, validated `quality-promotion.json` digest `c09292a2dd65`). `RF-71`, `RF-68`, `RF-69`,
-`RF-70`, `RF-54`, `RF-57`, `RF-62`, `RF-73`, and **`RF-17`** are all closed (`done`). Next focus is
-installing **TestFlight build `32`** on the paired iPhone to finish **`RF-12` → `RF-15` → `RF-16`**.
+`45933267704` PASS). Local `main` carries four unpushed commits ahead of `origin/main` (`9b05273b`):
+- `d1472364` — `RF-15: fall back to per-file systemCrashLogs snapshot on colon filenames`
+- `d869b588` — `RF-15: sync Antigravity MCP guards, workflows, and plugin/skill docs`
+- `14672cbb` — `RF-15: fix iOS Studio, purchase-sheet, and AX-XXXL accessibility audit failures` (`Reviewed-by: vocello-swift-review`)
+- This commit — `RF-12: bump iOS candidate build number to 33 for v3.2.0-ios.3` (`project.yml` + pinned XcodeGen `2.46.0`)
+
+**What was verified:**
+- On **TestFlight `3.2.0` (build `32`, `v3.2.0-ios.2`, `e530fd43`)**, the unattended `RF-15`
+  black-box suite (`ios-xcui-candidate-smoke-20261128-232743-f6ef848d`) passed **7/8 tests with 0
+  crashes**; only `testAccessibilityAuditsAndLargestText` failed (7 items). The maintainer chose
+  **Option 2** (fix in `Sources/iOS/` and cut build `33` / `v3.2.0-ios.3`).
+- Root-caused and fixed all 7 accessibility audit items plus enrollment transcription status &
+  decision-button localization under Settings → App Language override (including discovering and
+  eliminating the `VocelloPrimaryCTAButton` iOS elevation-shadow contrast failure while keeping
+  macOS `.desktop` pixel-identical, adding identity-preserving `IOSExportFooterLinksLayout`,
+  closing the purchase-sheet load-settlement race, and fixing AX-XXXL Studio composer scroll/hit
+  target).
+- **Physical iPhone 17 Pro (`43e5fd81`):** `QVOICE_LEAD_ONLY=1 scripts/ui_test.sh ios control-audit
+  --scenario accessibility` **PASS — 0 issues** across Studio, Settings, Purchase Sheet,
+  Studio Built-in/Design/Clone at AX-XXXL, and Settings Audio across Default/AX-L/AX-XXXL/Pseudo
+  (screenshots in `index.json` reviewed).
+- **Antigravity harness sync (`d869b588`):** added `PreToolUse` MCP guards and tests for
+  `memorydetective`, `vercel-plugin_vercel`, and `colab` (`test_agent_hooks.py`: 93 passed, 1335
+  subtests) and updated `AGENTS.md`, `website/AGENTS.md`, `docs/reference/development-workflow.md`,
+  `vocello-debug`, and `.agents/workflows/`.
+- **Repo gates:** `scripts/dev.sh check` **PASS** (lint, `swiftlint --strict`, contracts,
+  `VocelloCoreTests` + `Qwen3RuntimeTests` including 12-phase localization unit tests, generic iOS
+  build + 2.5.19 scan, `website/` 52/52 Playwright, and all 3 iOS UI bundles); `vocello-swift-review`
+  returned **APPROVE**.
+
+**Next (awaiting explicit maintainer go-ahead):**
+1. Push `main` (4 commits) and watch push CI pass on GitHub.
+2. Run `python3 scripts/ios_candidate_tag.py` to cut & push signed `v3.2.0-ios.3` (build `33`), wait
+   for TestFlight processing (`processingState=VALID`), install build `33` on the paired iPhone.
+3. Refresh exact-tag `RF-17` iOS promotion lanes on `v3.2.0-ios.3` and re-run `RF-15` black-box
+   accessibility + attended checks on TestFlight build `33` (and close `BKL-31` once confirmed on
+   processed build `33`), then restore Auto-Lock (`screen-protection --scenario enable`) and move
+   to `RF-16` App Review submission.
 
 **Shipped `3.2.0` (build `32`) milestones (2026-11-26, Xcode `27.2` / Swift `6.4.2`):**
 

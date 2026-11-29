@@ -197,7 +197,7 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `RF-52` (planned) Quality remediation, stage 2: clone conditioning parity (also: Mac, remotely)
 - `RF-55` (planned) Quality remediation, stage 5: model precision and the hybrid model
 - `RF-59` (planned) One model: the attn hybrid replaces Speed and Quality, and the model selector is retired
-- `RF-65` (planned) Measure the shipped hybrid on an iPhone 15 Pro
+- `RF-65` (in-flight) Measure the shipped hybrid on an iPhone 15 Pro
 - `RF-66` (planned) Record a demo video of the shipping flow on a physical iPhone
 - `VLR-07` (parked) Complete physical-device closure and publish the privacy-safe report
 
@@ -240,7 +240,7 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `RF-55` | planned | Quality remediation, stage 5: model precision and the hybrid model | `RF-50` |
 | `RF-59` | planned | One model: the attn hybrid replaces Speed and Quality, and the model selector is retired | `RF-55` |
 | `RF-63` | planned | Fit the 3.2 App Review notes into 4,000 UTF-8 bytes | `RF-73` |
-| `RF-65` | planned | Measure the shipped hybrid on an iPhone 15 Pro | — |
+| `RF-65` | in-flight | Measure the shipped hybrid on an iPhone 15 Pro | — |
 | `RF-66` | planned | Record a demo video of the shipping flow on a physical iPhone | — |
 
 ### Open items in detail
@@ -337,7 +337,7 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 - **`RF-63`** (planned) — Fit the 3.2 App Review notes into 4,000 UTF-8 bytes.
   gate: The review notes in docs/reference/app-store-listing.md describe the 3.2 candidate (one model per mode and exact sizes, stripped Release diagnostics under 2.5.19, iPhone 15 Pro preview-pause note, portrait iPad compatibility under RF-42, demo video RF-66), clearly document 100% offline single-user local TTS with A1-D2 safeguards (consent, zero-tolerance terms at Settings > Privacy & Permissions > Terms of Use, mandatory AudioSeal + LIST/INFO + open verification, jurisdiction-neutral deployer disclosure reminder, 10-language impersonation guardrail, Settings > About > Report an Issue opening vocello.vercel.app/support/#report), explicitly clarify Hugging Face is a static read-only weight host with zero third-party AI APIs (5.1.2(i)), and proactively list Qwen3-TTS (Apache-2.0), AudioSeal (MIT), original artwork and generated previews (5.2 / USES_THIRD_PARTY_CONTENT); all <= 4,000 UTF-8 bytes and read back from ASC byte-identical.
 
-- **`RF-65`** (planned) — Measure the shipped hybrid on an iPhone 15 Pro.
+- **`RF-65`** (in-flight) — Measure the shipped hybrid on an iPhone 15 Pro.
   gate: On an iPhone 15 Pro, with the shipped hybrid and a memory-qualified run: real-time factor rested and heat-soaked, a long-form run's heat-pause behavior, and peak memory against the device's budget; the result is recorded whichever way it falls, and a poor one becomes a listing or review-notes statement decided before submission.
 
 - **`RF-66`** (planned) — Record a demo video of the shipping flow on a physical iPhone.

@@ -1,4 +1,5 @@
 import Combine
+import Dispatch
 import MLX
 import SwiftUI
 import UIKit
@@ -34,6 +35,9 @@ struct QVoiceiOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // RF-65: raise MLX's iPhone Metal command-buffer budget before any subsystem can
+        // touch MLX and lazily initialize MTLDevice.
+        IOSMLXMetalSubmissionBudget.applyDefaultsIfUnset()
         // PA-30: audio written from here on is never offered as a leftover of
         // an earlier History clear, so a take in flight is never removed.
         _ = IOSLeftoverAudioCleanup.sessionStart
@@ -93,7 +97,11 @@ struct QVoiceiOSApp: App {
                                     handleMemoryPressure(reason: "memory_warning", severity: .critical)
                                 }
                             }
-                            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+                            .onReceive(
+                                NotificationCenter.default
+                                    .publisher(for: ProcessInfo.thermalStateDidChangeNotification)
+                                    .receive(on: DispatchQueue.main)
+                            ) { _ in
                                 let thermalState = ProcessInfo.processInfo.thermalState
                                 if thermalState == .serious || thermalState == .critical {
                                     let reason = "thermal_\(thermalState.rawValue)"

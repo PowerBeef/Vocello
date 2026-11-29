@@ -546,7 +546,7 @@
       "id": "RF-65",
       "plan": "release-first-3-0-2026-09",
       "title": "Measure the shipped hybrid on an iPhone 15 Pro",
-      "status": "planned",
+      "status": "in-flight",
       "blockedBy": [],
       "gate": "On an iPhone 15 Pro, with the shipped hybrid and a memory-qualified run: real-time factor rested and heat-soaked, a long-form run's heat-pause behavior, and peak memory against the device's budget; the result is recorded whichever way it falls, and a poor one becomes a listing or review-notes statement decided before submission.",
       "sourceOfTruth": [
@@ -557,8 +557,8 @@
       "needs": [
         "iphone"
       ],
-      "updated": "2026-11-23",
-      "notes": "Opened 2026-11-16 from two external audits of the 3.1.0 tree, each claim re-checked against the code and Apple's current pages. The 15 Pro was measured as about 3x slower than the 17 Pro rested (RF-43) and has never run the one-model build, which the 17 Pro and the Mac screened. The paired iPhone is not a 15 Pro: a borrowed device is the maintainer's to supply, and a cloud device farm would be a paid service needing their word. 2026-11-22 maintainer decision (D4 Option A): run the real iPhone 15 Pro measurement on AWS Device Farm on-demand XCUITest (with BrowserStack App Automate as fallback) using the 3.2 candidate once Pack B/C land; no borrowed or purchased 15 Pro required."
+      "updated": "2026-11-29",
+      "notes": "Opened 2026-11-16 (3.1 15 Pro was ~3x slower than 17 Pro). 2026-11-22 D4 Option A: measure 3.2 on AWS Device Farm. 2026-11-29: AWS Device Farm had no iPhone 15 Pro on iOS 26+ (17.3/18.1 only), so measured the closest 8 GB non-NAX iOS 26.0 floor devices (iPhone 16 A18 5-core, iPhone 16 Pro A18 Pro 6-core; clone-off without increased-memory-limit), plus iPhone 14 Pro iOS 27.0 (unsupported-device gate PASS) and iPad Air 11 M2 iOS 26.1 (portrait compat + download PASS). Baseline v3.2.0-ios.3 (149ee951) passed 40/40 warm takes with no thermal cliff (iPhone 16 1.529 nominal 40/40, peak 2,494 MiB; 16 Pro 1.471->1.482 nom->fair, peak 2,492 MiB, 974 MB unentitled headroom). Path A (IOSMLXMetalSubmissionBudget 160 ops/400 MB + IOSLiveGenerationAnimationBudget, stock mlx-swift 0.32.3, beating a tested 4-file mlx-swift C++ fork) landed on main: 40/40 PASS, iPhone 16 1.227 (-19.8%, 102.1 ms/f, -38.1% CPU, nominal 40/40, peak 2,741 MiB) and 16 Pro 1.189 (-19.8%, 99.0 ms/f, -40.2% CPU, nominal 40/40, peak 2,747 MiB). Pending maintainer confirmation to close on this 8 GB non-NAX proxy and whether to cut v3.2.0-ios.4."
     },
     {
       "id": "RF-66",

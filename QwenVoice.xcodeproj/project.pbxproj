@@ -71,6 +71,7 @@
 		0D761FA5C7A15CC9750DD24D /* VocelloiOSSharedJourneys.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C7B72817DB9A0371ADC688 /* VocelloiOSSharedJourneys.swift */; };
 		0E991403CE7C848BE6A21214 /* IOSDeviceDiagnosticsRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63551F5BB4006AFB6012047F /* IOSDeviceDiagnosticsRecorder.swift */; };
 		0EB1C450B649A2125BF004F5 /* VocelloMacMarketingCaptureUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 185FBEA58798BF3CED6E50C4 /* VocelloMacMarketingCaptureUITests.swift */; };
+		0EB8C07FAE4F4D71121BC1C8 /* IOSLiveGenerationPerformancePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 049D06A0504902DBF8D6F275 /* IOSLiveGenerationPerformancePolicy.swift */; };
 		0FAC7EBAC15CCB46CBC138E2 /* VocelloiOSLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E40AE57658CEF455185AA1A /* VocelloiOSLogicTests.swift */; };
 		107E8CC5BED0DC4FBDACD467 /* CloneReferenceDraftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D20ABB3085EF92BA04AF286 /* CloneReferenceDraftTests.swift */; };
 		109CA6223699C4D69EBE06DA /* UIInteractionPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A634989FE250456850B99CB2 /* UIInteractionPolicyTests.swift */; };
@@ -576,6 +577,7 @@
 		9AFBC35E481649A5809F0036 /* MacHistoryFileActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61F0E0A52622B4B7DFAF4271 /* MacHistoryFileActions.swift */; };
 		9B5C0A4B7E82FB734AA73C9D /* IOSAudioSessionPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AA73813B19EF1115454EDC4 /* IOSAudioSessionPolicyTests.swift */; };
 		9B8D9A71346384C24A8A4336 /* LivePreviewEstimate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C119A41F59D74162A8D4BF4 /* LivePreviewEstimate.swift */; };
+		9BFD7094FDCBAA1A80BE126B /* IOSLiveGenerationPerformancePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C790D2E8AF7DCB95CBA9188E /* IOSLiveGenerationPerformancePolicyTests.swift */; };
 		9C5A9429122B7905B69A5A66 /* RunCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3BA171916E918B7917BAB98 /* RunCommand.swift */; };
 		9C7F54D72E62B1918F56298B /* TTSContract.swift in Sources */ = {isa = PBXBuildFile; fileRef = E56DB3F2A6729473A3816C4C /* TTSContract.swift */; };
 		9CF08471582463120CF88438 /* GenerationHistoryOutbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C20129DE23EACB4D6D48BA3 /* GenerationHistoryOutbox.swift */; };
@@ -902,6 +904,7 @@
 		F908DD4433153D90A5D90E0F /* VocelloiOSBenchmarkUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27CC665DBED8E6B1F41BA259 /* VocelloiOSBenchmarkUITests.swift */; };
 		F91A87957C3994CD906610B6 /* AudioQualityGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C299927320A1CBCE655FCE7F /* AudioQualityGate.swift */; };
 		F977E7022D00272B9642A79C /* AudioService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A220E9019AB6AC0E017D379A /* AudioService.swift */; };
+		F9A96A7BB744C318A3303903 /* IOSLiveGenerationPerformancePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C790D2E8AF7DCB95CBA9188E /* IOSLiveGenerationPerformancePolicyTests.swift */; };
 		F9B7BE5834B657714DF2DBA4 /* VocelloPrimaryCTAButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E32B4D98926E3BFAD0690C4 /* VocelloPrimaryCTAButton.swift */; };
 		FA1339D770DB60D579EB4687 /* IOSStudioDraftPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C98ADD2C3C6BAAA54526DC1 /* IOSStudioDraftPersistenceTests.swift */; };
 		FA6BE7CD3A8DC3E7BD4B5985 /* HantHansFoldTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 921DFEA4B9EC8C78C42A09E5 /* HantHansFoldTable.swift */; };
@@ -1185,6 +1188,7 @@
 		039DD229D9A6C4AD2070ED91 /* VocelloThemeTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocelloThemeTokens.swift; sourceTree = "<group>"; };
 		04346EAEF575CC455FCF412B /* IOSModelProgressPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSModelProgressPresentation.swift; sourceTree = "<group>"; };
 		048525474896F5E9473B8794 /* TTSModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TTSModel.swift; sourceTree = "<group>"; };
+		049D06A0504902DBF8D6F275 /* IOSLiveGenerationPerformancePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSLiveGenerationPerformancePolicy.swift; sourceTree = "<group>"; };
 		04D3FA4CB5AB32231597B312 /* IOSMemoryMetricsBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = IOSMemoryMetricsBridge.h; sourceTree = "<group>"; };
 		056CE856A6C8BF846AD0EEF5 /* ModelDeletionSequenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelDeletionSequenceTests.swift; sourceTree = "<group>"; };
 		06356E284039159888E1852D /* IOSLeftoverAudioCleanup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSLeftoverAudioCleanup.swift; sourceTree = "<group>"; };
@@ -1674,6 +1678,7 @@
 		C5F3CAE62E1599D6FEB62381 /* CodecLoopMutationEvidence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodecLoopMutationEvidence.swift; sourceTree = "<group>"; };
 		C66191A5DDE964FBA36052A3 /* MainThreadStallWatchdog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainThreadStallWatchdog.swift; sourceTree = "<group>"; };
 		C72CD31C61358AA9E94E12C4 /* MCPPathPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPPathPolicy.swift; sourceTree = "<group>"; };
+		C790D2E8AF7DCB95CBA9188E /* IOSLiveGenerationPerformancePolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSLiveGenerationPerformancePolicyTests.swift; sourceTree = "<group>"; };
 		C8241843C9164F5B82DC88BF /* VocelloSubtleGlassChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocelloSubtleGlassChrome.swift; sourceTree = "<group>"; };
 		C917E44DD901DD10B1B20C33 /* QVoiceiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QVoiceiOSApp.swift; sourceTree = "<group>"; };
 		C93B376F731D72BB6BBED45A /* IOSAppBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSAppBootstrap.swift; sourceTree = "<group>"; };
@@ -2169,6 +2174,7 @@
 				F3D2D9D61C82A1F636BAB95A /* IOSGenerationOwnershipAuthority.swift */,
 				D8B2943EACF2ACBF1220CA2D /* IOSInterruptionRecorder.swift */,
 				4D41B8C4953534E7213A4F68 /* IOSLeftoverAudioAnalysis.swift */,
+				049D06A0504902DBF8D6F275 /* IOSLiveGenerationPerformancePolicy.swift */,
 				338B8E3C86494E9BC6E3F5AE /* IOSMetricKitMemoryReporter.swift */,
 				148674639A63596087529EC2 /* IOSModelDeliverySupport.swift */,
 				C0CE5CEE036FF3BC9EC514D5 /* IOSModelDownloadAdmission.swift */,
@@ -2263,6 +2269,7 @@
 				C5025C9310E1E35770DA7461 /* IOSExportPurchaseTests.swift */,
 				337C17E3BE32876B52547343 /* IOSGenerationOwnershipAuthorityTests.swift */,
 				BE693737D11DED45FDFFF94D /* IOSLeftoverAudioAnalysisTests.swift */,
+				C790D2E8AF7DCB95CBA9188E /* IOSLiveGenerationPerformancePolicyTests.swift */,
 				806EA143B7F958E0BD973ACD /* IOSModelDownloadAdmissionTests.swift */,
 				DA3BE368B3FE7B9D8059EC96 /* IOSModelDownloadCancellationSequenceTests.swift */,
 				3B9984FC415FC93F5BF3E47A /* IOSModelDownloadProgressMappingTests.swift */,
@@ -3642,6 +3649,7 @@
 				6F6BD007A57CF3EF63352D04 /* IOSExportAccessPolicy.swift in Sources */,
 				725768E080426F5AA6577E8B /* IOSExportPurchaseState.swift in Sources */,
 				5E14B59222B78E9B739EFB50 /* IOSLeftoverAudioAnalysis.swift in Sources */,
+				0EB8C07FAE4F4D71121BC1C8 /* IOSLiveGenerationPerformancePolicy.swift in Sources */,
 				6D58DE49482FEF4EFC4468F9 /* IOSModelDownloadAdmission.swift in Sources */,
 				9817201A2EEF7689B03769BE /* IOSModelDownloadCancellationSequence.swift in Sources */,
 				4B05FE56B08343E61787FC4D /* IOSModelDownloadProgressMapping.swift in Sources */,
@@ -3903,6 +3911,7 @@
 				EBC0C6941556982AA7AE9F0E /* IOSExportPurchaseTests.swift in Sources */,
 				0B3519F3E663C636EE77E643 /* IOSGenerationOwnershipAuthorityTests.swift in Sources */,
 				873EF16B9A545DFC78794767 /* IOSLeftoverAudioAnalysisTests.swift in Sources */,
+				9BFD7094FDCBAA1A80BE126B /* IOSLiveGenerationPerformancePolicyTests.swift in Sources */,
 				B7838F3450D0CF272830661E /* IOSLongFormProject.swift in Sources */,
 				6AA93FDAAC7CFB8A330A2359 /* IOSLongFormProjectRunnerTests.swift in Sources */,
 				D83641A23C6F9AC36FA15283 /* IOSModelDeliverySupport.swift in Sources */,
@@ -4369,6 +4378,7 @@
 				2A3D0547338CF0F0D17B226B /* IOSExportPurchaseTests.swift in Sources */,
 				72590C604135562191E370C9 /* IOSGenerationOwnershipAuthorityTests.swift in Sources */,
 				36B1F495162957C5249CA1F6 /* IOSLeftoverAudioAnalysisTests.swift in Sources */,
+				F9A96A7BB744C318A3303903 /* IOSLiveGenerationPerformancePolicyTests.swift in Sources */,
 				E27A8AFB4CB43E22C5CF8FF9 /* IOSModelDeliverySupport.swift in Sources */,
 				FB64E1E33E4F5E92CB8CBFB5 /* IOSModelDownloadAdmissionTests.swift in Sources */,
 				BEB8A8EC4C57D5F4D262AA18 /* IOSModelDownloadCancellationSequenceTests.swift in Sources */,

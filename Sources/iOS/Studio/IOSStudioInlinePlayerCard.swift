@@ -1,5 +1,7 @@
 import AVFoundation
 import Combine
+import Dispatch
+import Foundation
 import Observation
 import QwenVoiceCore
 import SwiftUI
@@ -80,6 +82,7 @@ struct IOSStudioPlayerCard: View {
     @Environment(\.iosTabIsActive) private var isTabActive
     @State private var controller = IOSInlinePlaybackController()
     @State private var pulse = false
+    @State private var conservesLiveAnimation = IOSLiveGenerationAnimationBudget.shouldConserve()
     @State private var showDismissConfirm = false
     @State private var exportGate = IOSExportGate()
     @Environment(AudioPlayerViewModel.self) private var audioPlayer
@@ -115,6 +118,7 @@ struct IOSStudioPlayerCard: View {
                 tint: tint,
                 scrubEnabled: !phase.isLive,
                 liveEstimate: phase.liveEstimate,
+                conservesLiveAnimation: conservesLiveAnimation,
                 onExpand: phase.isLive ? nil : onExpand
             )
             // The time labels scale with the text but stop at AX2 so the
@@ -173,22 +177,37 @@ struct IOSStudioPlayerCard: View {
             }
         }
         .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
+            refreshLiveAnimationBudget()
         }
-        // The repeat-forever pulse would keep animating the hidden subtree;
-        // pause it off-tab and restart on return.
-        .onChange(of: isTabActive) { _, active in
-            if active {
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
-            } else {
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { pulse = false }
-            }
+        // The repeat-forever pulse would keep animating the hidden subtree, completed
+        // card, or thermally constrained phone; run it only while visibly live with headroom.
+        .onChange(of: isTabActive) { _, _ in
+            syncPulseAnimation()
         }
-        .onDisappear { controller.stop() }
+        .onChange(of: phase.isLive) { _, _ in
+            syncPulseAnimation()
+        }
+        .onChange(of: reduceMotion) { _, _ in
+            syncPulseAnimation()
+        }
+        .onReceive(
+            NotificationCenter.default
+                .publisher(for: ProcessInfo.thermalStateDidChangeNotification)
+                .receive(on: DispatchQueue.main)
+        ) { _ in
+            refreshLiveAnimationBudget()
+        }
+        .onReceive(
+            NotificationCenter.default
+                .publisher(for: .NSProcessInfoPowerStateDidChange)
+                .receive(on: DispatchQueue.main)
+        ) { _ in
+            refreshLiveAnimationBudget()
+        }
+        .onDisappear {
+            controller.stop()
+            stopPulseAnimation()
+        }
         .confirmationDialog(
             IOSInterfaceText.dismissClip,
             isPresented: $showDismissConfirm,
@@ -224,6 +243,33 @@ struct IOSStudioPlayerCard: View {
                 await controller.load(url: item.audioURL, autoplay: item.autoplay)
             }
         }
+    }
+
+    private var shouldAnimateLivePulse: Bool {
+        phase.isLive && isTabActive && !reduceMotion && !conservesLiveAnimation
+    }
+
+    private func refreshLiveAnimationBudget() {
+        conservesLiveAnimation = IOSLiveGenerationAnimationBudget.shouldConserve()
+        syncPulseAnimation()
+        controller.updateLiveFrameRateIfNeeded()
+    }
+
+    private func syncPulseAnimation() {
+        let shouldAnimate = shouldAnimateLivePulse
+        guard pulse != shouldAnimate else { return }
+        if shouldAnimate {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
+        } else {
+            stopPulseAnimation()
+        }
+    }
+
+    private func stopPulseAnimation() {
+        guard pulse else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { pulse = false }
     }
 
     private var cardTransition: AnyTransition {
@@ -370,7 +416,7 @@ struct IOSStudioPlayerCard: View {
                 Circle()
                     .fill(tint)
                     .frame(width: 6, height: 6)
-                    .opacity(reduceMotion ? 1.0 : (pulse ? 1.0 : 0.3))
+                    .opacity(pulse ? 0.3 : 1.0)
                 Text(IOSInterfaceText.streamingPreview)
                     .iosScaledFont(size: 11, weight: .medium, relativeTo: .caption2)
                     .foregroundStyle(Theme.Text.secondary)
@@ -459,6 +505,7 @@ struct InlineWaveformProgressRow: View {
     /// All per-tick state (`currentTime`/`duration`) is read here so the parent card's
     /// chrome doesn't re-render on every display-link tick.
     var liveEstimate: TimeInterval? = nil
+    var conservesLiveAnimation: Bool = false
     var onExpand: (() -> Void)?
 
     @Environment(\.iosReduceMotionEnabled) private var reduceMotion
@@ -511,7 +558,7 @@ struct InlineWaveformProgressRow: View {
                     barCount: 38,
                     tint: tint,
                     progress: displayedPlayhead,
-                    isAnimating: isStreaming && !reduceMotion,
+                    isAnimating: isStreaming && !reduceMotion && !conservesLiveAnimation,
                     unplayedColor: Color.white.opacity(0.18),
                     style: .player,
                     bufferedProgress: isStreaming ? bufferedFraction : nil
@@ -833,14 +880,37 @@ final class IOSInlinePlaybackController: NSObject {
         return unsafe String(format: "%d:%02d", m, s)
     }
 
+    func updateLiveFrameRateIfNeeded() {
+        guard isLiveMirroring, let link = displayLink else { return }
+        link.preferredFrameRateRange = liveFrameRateRange(
+            conserves: IOSLiveGenerationAnimationBudget.shouldConserve()
+        )
+    }
+
     private func startDisplayLink() {
         stopDisplayLink()
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        // ~38 waveform bars and a per-second time label don't need 30fps; ~15fps keeps the
-        // progress smooth at half the ticks (iOS frontend perf audit, Wave 3).
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 30, preferred: 15)
+        link.preferredFrameRateRange = liveFrameRateRange(
+            conserves: IOSLiveGenerationAnimationBudget.shouldConserve()
+        )
         link.add(to: .main, forMode: .common)
         displayLink = link
+    }
+
+    private func liveFrameRateRange(conserves: Bool) -> CAFrameRateRange {
+        // ~38 waveform bars and a per-second time label don't need 30fps; ~15fps keeps the
+        // progress smooth at half the ticks (iOS frontend perf audit, Wave 3). During active
+        // live generation on thermally constrained or 8 GB floor phones, 4fps keeps live progress
+        // responsive while leaving CPU and GPU compositing headroom for MLX inference.
+        let rate = IOSLiveGenerationAnimationBudget.displayLinkFrameRate(
+            isLiveMirroring: isLiveMirroring,
+            conserving: conserves
+        )
+        return CAFrameRateRange(
+            minimum: rate.minimum,
+            maximum: rate.maximum,
+            preferred: rate.preferred
+        )
     }
 
     private func stopDisplayLink() {
@@ -850,13 +920,23 @@ final class IOSInlinePlaybackController: NSObject {
 
     @objc private func tick(_ link: CADisplayLink) {
         if isAdopting, let shared = sharedPlayer {
-            isPlaying = shared.isPlaying
-            currentTime = shared.currentTime
-            if shared.duration > 0 { duration = shared.duration }
+            let nextPlaying = shared.isPlaying
+            let nextTime = shared.currentTime
+            let nextDuration = shared.duration
+            if isPlaying != nextPlaying { isPlaying = nextPlaying }
+            if abs(currentTime - nextTime) >= 0.05 || (nextTime == 0 && currentTime != 0) {
+                currentTime = nextTime
+            }
+            if nextDuration > 0, abs(duration - nextDuration) >= 0.05 {
+                duration = nextDuration
+            }
             return
         }
         guard let player else { return }
-        currentTime = player.currentTime
+        let nextTime = player.currentTime
+        if abs(currentTime - nextTime) >= 0.05 || (nextTime == 0 && currentTime != 0) {
+            currentTime = nextTime
+        }
         if !player.isPlaying && isPlaying {
             isPlaying = false
             stopDisplayLink()

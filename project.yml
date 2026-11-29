@@ -591,6 +591,7 @@ targets:
       - path: Sources/iOSSupport/Services/IOSStudioDraftPersistence.swift
       - path: Sources/iOSSupport/Services/IOSLeftoverAudioAnalysis.swift
       - path: Sources/iOSSupport/Services/IOSAttributionManifest.swift
+      - path: Sources/iOSSupport/Services/IOSLiveGenerationPerformancePolicy.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.qwenvoice.ios-policies
@@ -645,6 +646,7 @@ targets:
           - Services/IOSStudioDraftPersistence.swift
           - Services/IOSLeftoverAudioAnalysis.swift
           - Services/IOSAttributionManifest.swift
+          - Services/IOSLiveGenerationPerformancePolicy.swift
       - path: Sources/SharedSupport
       - path: Sources/Resources/qwenvoice_contract.json
         buildPhase: resources

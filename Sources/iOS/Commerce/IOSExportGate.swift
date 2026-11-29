@@ -127,9 +127,11 @@ struct IOSExportPurchaseSheet: View {
     private static let supportURL = URL(string: "https://vocello.vercel.app/support/")!
 
     private var text: VocelloPresentationText { IOSAppLanguage.shared.presentation }
-    private var isBusy: Bool { store.operation != .idle || store.access == .checking }
+    private var isBusy: Bool {
+        store.operation != .idle || store.access == .checking || !hasAttemptedProductLoad
+    }
     private var isShowingProductLoadingPlaceholder: Bool {
-        store.access != .unlocked && store.product == nil && (isBusy || !hasAttemptedProductLoad)
+        store.access != .unlocked && store.product == nil && isBusy
     }
     private var busyLabel: String {
         switch store.operation {
@@ -143,23 +145,24 @@ struct IOSExportPurchaseSheet: View {
     var body: some View {
         ZStack {
             IOSModeBackdrop(tint: Theme.Brand.gold, intensity: .warm)
+                .ignoresSafeArea()
 
             VStack(spacing: 0) {
                 topBar
-                IOSScrollView(bottomFadeHeight: Theme.Spacing.xxl) {
+                IOSScrollView(bottomFadeHeight: 0) {
                     VStack(spacing: 0) {
                         hero
                         benefits
-                            .padding(.top, Theme.Spacing.xxxl)
+                            .padding(.top, Theme.Spacing.xl)
                         if !pinsActions {
                             actions
-                                .padding(.top, Theme.Spacing.xxxl)
+                                .padding(.top, Theme.Spacing.xl)
                         }
                         footer
-                            .padding(.top, Theme.Spacing.xxxl)
+                            .padding(.top, Theme.Spacing.xl)
                     }
                     .padding(.horizontal, Theme.Spacing.xxl)
-                    .padding(.bottom, Theme.Spacing.xxl)
+                    .padding(.bottom, Theme.Spacing.lg)
                 }
                 if pinsActions {
                     actions
@@ -171,9 +174,9 @@ struct IOSExportPurchaseSheet: View {
         }
         .preferredColorScheme(.dark)
         .presentationCornerRadius(28)
+        .presentationBackground(Theme.Surface.canvas)
         .iosAppAnimation(Theme.Motion.easeOut, value: store.access)
         .iosAppAnimation(Theme.Motion.stateChange, value: store.notice)
-        .iosAppAnimation(Theme.Motion.stateChange, value: isBusy)
         .task {
             await store.refresh()
             await store.loadProduct()
@@ -213,7 +216,7 @@ struct IOSExportPurchaseSheet: View {
         VStack(spacing: 0) {
             IOSExportEmblem(isUnlocked: store.access == .unlocked)
                 .accessibilityHidden(true)
-                .padding(.bottom, Theme.Spacing.xxl)
+                .padding(.bottom, Theme.Spacing.lg)
 
             Text(text.exportUnlockTitle)
                 .iosScaledFont(size: 30, weight: .bold, relativeTo: .largeTitle)
@@ -408,19 +411,12 @@ struct IOSExportPurchaseSheet: View {
 
     private var footer: some View {
         VStack(spacing: Theme.Spacing.xs) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Theme.Spacing.sm) {
-                    privacyLink
-                    linkSeparator
-                    termsLink
-                    linkSeparator
-                    supportLink
-                }
-                VStack(spacing: 0) {
-                    privacyLink
-                    termsLink
-                    supportLink
-                }
+            IOSExportFooterLinksLayout(horizontalSpacing: Theme.Spacing.sm, verticalSpacing: 0) {
+                privacyLink
+                linkSeparator
+                termsLink
+                linkSeparator
+                supportLink
             }
             Text(text.exportThanks)
                 .font(.footnote)
@@ -435,8 +431,9 @@ struct IOSExportPurchaseSheet: View {
     private var linkSeparator: some View {
         Circle()
             .fill(Theme.Text.tertiary)
-            .frame(width: 3, height: 3)
+            .frame(idealWidth: 3, maxWidth: 3, idealHeight: 3, maxHeight: 3)
             .accessibilityHidden(true)
+            .layoutValue(key: IOSExportFooterLinksSeparatorKey.self, value: true)
     }
 
     private var privacyLink: some View {
@@ -465,6 +462,91 @@ struct IOSExportPurchaseSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: Theme.HitTarget.minimum)
                 .contentShape(Rectangle())
+        }
+    }
+}
+
+private struct IOSExportFooterLinksSeparatorKey: LayoutValueKey {
+    static let defaultValue = false
+}
+
+/// Lays out the footer links in one centered row when all links and separators
+/// fit the proposed width, and stacks the links vertically otherwise. Unlike
+/// `ViewThatFits`, every link keeps one stable SwiftUI identity across Dynamic
+/// Type sweeps so `XCUIAccessibilityAudit` tracks each link cleanly while long
+/// localized strings (e.g. German, French) still stack at standard sizes.
+private struct IOSExportFooterLinksLayout: Layout {
+    var horizontalSpacing: CGFloat
+    var verticalSpacing: CGFloat
+
+    private func fitsHorizontally(_ subviews: Subviews, width: CGFloat) -> Bool {
+        guard width.isFinite else { return true }
+        let total = subviews.reduce(CGFloat(0)) { $0 + $1.sizeThatFits(.unspecified).width }
+            + horizontalSpacing * CGFloat(max(0, subviews.count - 1))
+        return total <= width
+    }
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        if fitsHorizontally(subviews, width: maxWidth) {
+            let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+            let width = sizes.reduce(CGFloat(0)) { $0 + $1.width }
+                + horizontalSpacing * CGFloat(max(0, sizes.count - 1))
+            let height = sizes.map(\.height).max() ?? 0
+            return CGSize(width: min(width, maxWidth), height: height)
+        }
+        let linkProposal = ProposedViewSize(width: proposal.width, height: nil)
+        let links = subviews.filter { !$0[IOSExportFooterLinksSeparatorKey.self] }
+        let sizes = links.map { $0.sizeThatFits(linkProposal) }
+        let width = sizes.map(\.width).max() ?? 0
+        let height = sizes.reduce(CGFloat(0)) { $0 + $1.height }
+            + verticalSpacing * CGFloat(max(0, sizes.count - 1))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        if fitsHorizontally(subviews, width: proposal.width ?? .infinity) {
+            let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+            let totalWidth = sizes.reduce(CGFloat(0)) { $0 + $1.width }
+                + horizontalSpacing * CGFloat(max(0, sizes.count - 1))
+            var x = bounds.midX - totalWidth / 2
+            for (subview, size) in zip(subviews, sizes) {
+                subview.place(
+                    at: CGPoint(x: x + size.width / 2, y: bounds.midY),
+                    anchor: .center,
+                    proposal: ProposedViewSize(size)
+                )
+                x += size.width + horizontalSpacing
+            }
+            return
+        }
+        let linkProposal = ProposedViewSize(width: bounds.width, height: nil)
+        var y = bounds.minY
+        for subview in subviews {
+            if subview[IOSExportFooterLinksSeparatorKey.self] {
+                subview.place(
+                    at: CGPoint(x: bounds.midX, y: bounds.minY),
+                    anchor: .center,
+                    proposal: ProposedViewSize(.zero)
+                )
+                continue
+            }
+            let size = subview.sizeThatFits(linkProposal)
+            subview.place(
+                at: CGPoint(x: bounds.midX, y: y + size.height / 2),
+                anchor: .center,
+                proposal: ProposedViewSize(width: bounds.width, height: size.height)
+            )
+            y += size.height + verticalSpacing
         }
     }
 }

@@ -126,7 +126,7 @@ private struct TabDockButton: View {
                     }
                 }
             }
-            .foregroundStyle(isSelected ? accentTint : Color.white.opacity(0.46))
+            .foregroundStyle(isSelected ? accentTint : Color.white.opacity(0.56))
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 4)
             .padding(.top, 9)

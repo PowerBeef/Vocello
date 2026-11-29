@@ -154,14 +154,25 @@ struct IOSStudioCanvas<SetupChips: View>: View {
         // chips + dock keep their natural sizes and pin against the
         // bottom safe-area inset chain owned by RootView (Phase 2).
         VocelloStudioLayout {
-            composerPad
+            if dynamicTypeSize.isAccessibilitySize {
+                IOSScrollView(bottomFadeHeight: 0) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        composerPad
+                        if let setupPrompt, showsSetupPrompt {
+                            setupMessageRow(setupPrompt)
+                                .padding(.bottom, 8)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            } else {
+                composerPad
+            }
         } setup: {
             VStack(alignment: .leading, spacing: 8) {
-                if let setupPrompt,
-                   genState == .idle,
-                   errorMessage == nil,
-                   backgroundNotice == nil,
-                   modelInstalled {
+                if !dynamicTypeSize.isAccessibilitySize,
+                   let setupPrompt,
+                   showsSetupPrompt {
                     setupMessageRow(setupPrompt)
                 }
                 setupRow
@@ -213,8 +224,15 @@ struct IOSStudioCanvas<SetupChips: View>: View {
         }
     }
 
+    private var showsSetupPrompt: Bool {
+        genState == .idle
+            && errorMessage == nil
+            && backgroundNotice == nil
+            && modelInstalled
+    }
+
     private var usesFlexibleDockHeight: Bool {
-        genState == .idle && (errorMessage != nil || backgroundNotice != nil)
+        genState == .idle || dynamicTypeSize.isAccessibilitySize
     }
 
     private var dockAreaHeight: CGFloat {
@@ -261,32 +279,68 @@ struct IOSStudioCanvas<SetupChips: View>: View {
             mode: mode,
             language: selectedLanguage
         )
+        let textEditor = IOSFlexibleTextEditor(
+            text: $script,
+            font: UIFontMetrics(forTextStyle: .title2).scaledFont(
+                for: UIFont.systemFont(ofSize: 22, weight: .medium)
+            ),
+            textColor: Theme.Text.primaryUIColor,
+            tintColor: UIColor(tint),
+            isFocused: Binding(
+                get: { isScriptFocused },
+                set: { isScriptFocused = $0 }
+            )
+        )
+        .accessibilityIdentifier("textInput_textEditor")
+
         return VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                if script.isEmpty {
-                    Text(placeholder)
-                        .font(.title2.weight(.medium))
-                        .tracking(-0.22)            // letter-spacing -0.01em ≈ -0.22pt at 22pt
-                        .foregroundStyle(Theme.Text.tertiary)
-                        .padding(.top, 8)
-                        .allowsHitTesting(false)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    // Size the AX composer to the full unwrapped placeholder or script so the
+                    // whole visible placeholder focuses the editor and the outer IOSScrollView
+                    // handles vertical scrolling without a 200 pt nested-scroll trap.
+                    ZStack(alignment: .topLeading) {
+                        if script.isEmpty {
+                            Text(placeholder)
+                                .font(.title2.weight(.medium))
+                                .tracking(-0.22)
+                                .foregroundStyle(Theme.Text.tertiary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 8)
+                                .frame(maxWidth: .infinity, minHeight: 200, alignment: .topLeading)
+                                .allowsHitTesting(false)
+                        } else {
+                            Text(script + "\n")
+                                .font(.title2.weight(.medium))
+                                .tracking(-0.22)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, minHeight: 200, alignment: .topLeading)
+                                .opacity(0)
+                                .accessibilityHidden(true)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .overlay {
+                        textEditor
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
+                } else {
+                    ZStack(alignment: .topLeading) {
+                        if script.isEmpty {
+                            Text(placeholder)
+                                .font(.title2.weight(.medium))
+                                .tracking(-0.22)            // letter-spacing -0.01em ≈ -0.22pt at 22pt
+                                .foregroundStyle(Theme.Text.tertiary)
+                                .padding(.top, 8)
+                                .allowsHitTesting(false)
+                        }
+                        textEditor
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-                IOSFlexibleTextEditor(
-                    text: $script,
-                    font: UIFontMetrics(forTextStyle: .title2).scaledFont(
-                        for: UIFont.systemFont(ofSize: 22, weight: .medium)
-                    ),
-                    textColor: Theme.Text.primaryUIColor,
-                    tintColor: UIColor(tint),
-                    isFocused: Binding(
-                        get: { isScriptFocused },
-                        set: { isScriptFocused = $0 }
-                    )
-                )
-                .accessibilityIdentifier("textInput_textEditor")
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .onChange(of: script) { _, newValue in
                 let clamped = IOSGenerationTextLimitPolicy.clamped(newValue, mode: mode)
                 if newValue != clamped {
@@ -320,7 +374,7 @@ struct IOSStudioCanvas<SetupChips: View>: View {
         }
         .padding(.horizontal, 20)
         .padding(.top, 4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: dynamicTypeSize.isAccessibilitySize ? nil : .infinity)
     }
 
     private var modeMetaText: some View {
@@ -342,6 +396,7 @@ struct IOSStudioCanvas<SetupChips: View>: View {
                 Text(IOSInterfaceText.clearScript)
                     .font(.caption.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.Text.secondary)

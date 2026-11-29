@@ -1791,7 +1791,7 @@ struct IOSVoiceCloningView: View {
         }
         if !draft.isReferenceReady {
             return IOSStudioSetupPrompt(
-                message: draft.referenceReview.status.message,
+                message: draft.referenceReview.status(using: IOSAppLanguage.shared.presentation).message,
                 symbol: "text.alignleft",
                 action: presentReferencePicker
             )
@@ -2186,7 +2186,7 @@ struct IOSVoiceCloningView: View {
         }
         ensureSelectedSavedVoiceHydratedIfNeeded()
         guard draft.isReferenceReady, transcriptLoadError == nil else {
-            coordinator.rejectStart(draft.referenceReview.status.message)
+            coordinator.rejectStart(draft.referenceReview.status(using: IOSAppLanguage.shared.presentation).message)
             // The review that unblocks the take is in the Reference panel.
             if draft.referenceAudioPath != nil, !draft.isReferenceReady {
                 presentReferencePicker()

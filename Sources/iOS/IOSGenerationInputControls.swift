@@ -575,7 +575,7 @@ struct IOSSaveVoiceSheet: View {
     private func transcriptionStatus(
         _ review: ReferenceTranscriptionReviewState
     ) -> some View {
-        let status = review.status
+        let status = review.status(using: IOSAppLanguage.shared.presentation)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 if status.showsProgress {

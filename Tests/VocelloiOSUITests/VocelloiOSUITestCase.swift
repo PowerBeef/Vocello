@@ -1457,4 +1457,28 @@ class VocelloiOSUITestCase: XCTestCase {
             "An unknown localized value must never authorize a mutation"
         )
     }
+
+    func collectAccessibilityAuditIssues(
+        on surface: String,
+        for types: XCUIAccessibilityAuditType = .all
+    ) throws -> [String] {
+        var found: [String] = []
+        try app.performAccessibilityAudit(for: types) { issue in
+            let identifier = issue.element?.identifier ?? ""
+            let idLabel = identifier.isEmpty ? "-" : identifier
+            var parts = [
+                "\(surface): \(issue.compactDescription) [\(idLabel)]",
+                "audit=\(issue.auditType.rawValue)",
+            ]
+            if let element = issue.element {
+                let frame = element.frame
+                let rect = "\(Int(frame.origin.x.rounded())),\(Int(frame.origin.y.rounded())),\(Int(frame.size.width.rounded()))x\(Int(frame.size.height.rounded()))"
+                parts.append("type=\(element.elementType.rawValue)")
+                parts.append("frame=(\(rect))")
+            }
+            found.append(parts.joined(separator: " "))
+            return true
+        }
+        return found
+    }
 }

@@ -1176,7 +1176,7 @@ struct IOSReferenceTranscriptReviewSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(draft.referenceReview.status.message)
+            Text(draft.referenceReview.status(using: IOSAppLanguage.shared.presentation).message)
                 .font(.caption)
                 .foregroundStyle(Theme.Text.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1206,15 +1206,16 @@ struct IOSReferenceTranscriptReviewSection: View {
 
     @ViewBuilder
     private var decisionButtons: some View {
+        let text = IOSAppLanguage.shared.presentation
         if draft.trimmedReferenceTranscript != nil {
-            Button(VocelloPresentationText.reviewReferenceTranscript) {
+            Button(text.reviewReferenceTranscript) {
                 cancelTranscription()
                 draft.reviewReferenceTranscript()
             }
             .iosAdaptiveUtilityButtonStyle(tint: Theme.Brand.modeClone)
             .accessibilityIdentifier("voiceCloning_reviewTranscriptButton")
         }
-        Button(VocelloPresentationText.useAudioOnly) {
+        Button(text.useAudioOnly) {
             cancelTranscription()
             draft.confirmAudioOnly()
         }

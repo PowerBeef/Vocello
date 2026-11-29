@@ -223,58 +223,62 @@ struct ReferenceTranscriptionReviewState: Equatable, Sendable {
     }
 
     var status: Status {
+        status(using: VocelloPresentationText())
+    }
+
+    func status(using text: VocelloPresentationText) -> Status {
         switch phase {
         case .awaitingAudio:
             return Status(
-                message: VocelloPresentationText.enrollmentTranscriptionStatus(.awaitingAudio),
+                message: text.enrollmentTranscriptionStatus(.awaitingAudio),
                 symbolName: "waveform.badge.plus",
                 showsProgress: false
             )
         case .ready(.sidecar):
             return Status(
-                message: VocelloPresentationText.enrollmentTranscriptionStatus(.sidecarReady),
+                message: text.enrollmentTranscriptionStatus(.sidecarReady),
                 symbolName: "doc.text.fill",
                 showsProgress: false
             )
         case .ready(.existing):
             return Status(
-                message: VocelloPresentationText.enrollmentTranscriptionStatus(.manualReady),
+                message: text.enrollmentTranscriptionStatus(.manualReady),
                 symbolName: "checkmark.circle.fill",
                 showsProgress: false
             )
         case .transcribing:
             return Status(
-                message: VocelloPresentationText.enrollmentTranscriptionStatus(.transcribing),
+                message: text.enrollmentTranscriptionStatus(.transcribing),
                 symbolName: "waveform",
                 showsProgress: true
             )
         case .ready(.automatic):
             return Status(
-                message: VocelloPresentationText.enrollmentTranscriptionStatus(.automaticReady),
+                message: text.enrollmentTranscriptionStatus(.automaticReady),
                 symbolName: "checkmark.circle.fill",
                 showsProgress: false
             )
         case .ready(.automaticPartial):
             return Status(
-                message: VocelloPresentationText.enrollmentTranscriptionStatus(.automaticPartial),
+                message: text.enrollmentTranscriptionStatus(.automaticPartial),
                 symbolName: "exclamationmark.triangle.fill",
                 showsProgress: false
             )
         case .ready(.manual):
             return Status(
-                message: VocelloPresentationText.enrollmentTranscriptionStatus(.manualReady),
+                message: text.enrollmentTranscriptionStatus(.manualReady),
                 symbolName: "checkmark.circle.fill",
                 showsProgress: false
             )
         case .unavailable(.permissionDenied):
             return Status(
-                message: VocelloPresentationText.enrollmentTranscriptionStatus(.permissionDenied),
+                message: text.enrollmentTranscriptionStatus(.permissionDenied),
                 symbolName: "exclamationmark.triangle.fill",
                 showsProgress: false
             )
         case .unavailable(.siriDisabled):
             return Status(
-                message: VocelloPresentationText.enrollmentTranscriptionStatus(.unavailable),
+                message: text.enrollmentTranscriptionStatus(.unavailable),
                 symbolName: "exclamationmark.triangle.fill",
                 showsProgress: false
             )
@@ -285,19 +289,19 @@ struct ReferenceTranscriptionReviewState: Equatable, Sendable {
              .unavailable(.emptyResult),
              .unavailable(.lowConfidence):
             return Status(
-                message: VocelloPresentationText.enrollmentTranscriptionStatus(.empty),
+                message: text.enrollmentTranscriptionStatus(.empty),
                 symbolName: "exclamationmark.triangle.fill",
                 showsProgress: false
             )
         case .unavailable(.cancelled):
             return Status(
-                message: VocelloPresentationText.enrollmentTranscriptionStatus(.cancelled),
+                message: text.enrollmentTranscriptionStatus(.cancelled),
                 symbolName: "exclamationmark.triangle.fill",
                 showsProgress: false
             )
         case .audioOnlyConfirmed:
             return Status(
-                message: VocelloPresentationText.enrollmentTranscriptionStatus(.audioOnlyConfirmed),
+                message: text.enrollmentTranscriptionStatus(.audioOnlyConfirmed),
                 symbolName: "waveform.circle.fill",
                 showsProgress: false
             )

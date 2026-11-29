@@ -43,19 +43,17 @@ struct VocelloPrimaryCTAButton: View {
     /// them in one place; each platform passes its own preset and nothing
     /// rendered changes.
     struct Traits {
-        /// Horizontal inset of the label inside the capsule. The phone's
-        /// full-width button centres its label with no inset.
+        /// Horizontal inset of the label inside the capsule so wrapped titles
+        /// stay clear of the capsule's curved end caps.
         var dockHorizontalPadding: CGFloat
         var compactHorizontalPadding: CGFloat
-        /// The desktop caps the title at one line; the phone does not.
+        /// The desktop caps the title at one line; the phone wraps across lines.
         var titleLineLimit: Int?
-        /// A12-06: the dock capsule keeps its fixed height (the Studio dock
-        /// slot is sized for it), so on the phone a title that wraps at large
-        /// text sizes shrinks to fit the capsule instead of losing its last
-        /// line to an ellipsis. 1 never shrinks (the desktop's fixed type).
+        /// Minimum scale factor for the title (`1` disables shrinking; the phone
+        /// grows the capsule vertically with Dynamic Type instead of shrinking text).
         var titleMinimumScaleFactor: CGFloat
-        /// The phone keeps the tinted glow on a disabled button (over the
-        /// dimmer fill); the desktop drops it with the enabled state.
+        /// Whether a disabled dock CTA keeps the tinted elevation glow when
+        /// `castsElevationShadow` is enabled.
         var glowsWhenDisabled: Bool
         /// The desktop hit-tests the capsule; the phone hit-tests the frame.
         var hitTestsCapsule: Bool
@@ -66,16 +64,29 @@ struct VocelloPrimaryCTAButton: View {
         /// row beside it read as belonging to another application.
         var dockHeight: CGFloat
         var dockSymbolPointSize: CGFloat
+        /// Allows the pill to grow taller than `dockHeight` when Dynamic Type
+        /// scales `.headline` past a single 56 pt slot (iOS only).
+        var allowsDynamicHeight: Bool = false
+        /// Top stop opacity of the enabled tinted gradient. Kept slightly deeper
+        /// on iOS so warm gold over elevated modal sheets stays well above 4.5:1.
+        var enabledTopFillOpacity: Double = 0.46
+        /// Whether the dock pill casts the outer glow/drop shadow halo. Disabled on
+        /// iOS because the blurred shadow halo around the translucent pill fails
+        /// `XCUIAccessibilityAuditType.contrast` on modal sheets (RF-15).
+        var castsElevationShadow: Bool = true
 
         static let phone = Traits(
-            dockHorizontalPadding: 0,
+            dockHorizontalPadding: 16,
             compactHorizontalPadding: 0,
             titleLineLimit: nil,
-            titleMinimumScaleFactor: 0.5,
-            glowsWhenDisabled: true,
+            titleMinimumScaleFactor: 1,
+            glowsWhenDisabled: false,
             hitTestsCapsule: false,
             dockHeight: 56,
-            dockSymbolPointSize: 18
+            dockSymbolPointSize: 18,
+            allowsDynamicHeight: true,
+            enabledTopFillOpacity: 0.36,
+            castsElevationShadow: false
         )
 
         static let desktop = Traits(
@@ -86,7 +97,10 @@ struct VocelloPrimaryCTAButton: View {
             glowsWhenDisabled: false,
             hitTestsCapsule: true,
             dockHeight: 48,
-            dockSymbolPointSize: 16
+            dockSymbolPointSize: 16,
+            allowsDynamicHeight: false,
+            enabledTopFillOpacity: 0.46,
+            castsElevationShadow: true
         )
 
         func horizontalPadding(for size: Size) -> CGFloat {
@@ -157,7 +171,7 @@ struct VocelloPrimaryCTAButton: View {
         return AnyShapeStyle(
             LinearGradient(
                 colors: isEnabled
-                    ? [tint.opacity(0.46), tint.opacity(0.24)]
+                    ? [tint.opacity(traits.enabledTopFillOpacity), tint.opacity(0.24)]
                     : [tint.opacity(0.14), tint.opacity(0.08)],
                 startPoint: .top,
                 endPoint: .bottom
@@ -180,8 +194,32 @@ struct VocelloPrimaryCTAButton: View {
 
     @ViewBuilder
     private var label: some View {
+        let base = elevatedChrome
         if traits.hitTestsCapsule {
-            chrome.contentShape(VocelloShape.pill())
+            base.contentShape(VocelloShape.pill())
+        } else {
+            base
+        }
+    }
+
+    @ViewBuilder
+    private var elevatedChrome: some View {
+        if traits.castsElevationShadow {
+            // Mode-colored hero glow (stronger than the pills' 0.28 @ r8) +
+            // a faint ambient shadow for grounding. Glow drops under RT.
+            chrome
+                .shadow(
+                    color: glowColor,
+                    radius: VocelloTheme.Elevation.ctaGlowRadius,
+                    x: 0,
+                    y: VocelloTheme.Elevation.ctaGlowY
+                )
+                .shadow(
+                    color: size == .dock ? VocelloTheme.Elevation.ctaDropColor : .clear,
+                    radius: VocelloTheme.Elevation.ctaDropRadius,
+                    x: 0,
+                    y: VocelloTheme.Elevation.ctaDropY
+                )
         } else {
             chrome
         }
@@ -205,8 +243,12 @@ struct VocelloPrimaryCTAButton: View {
                 .multilineTextAlignment(.center)
         }
         .padding(.horizontal, traits.horizontalPadding(for: size))
+        .padding(.vertical, traits.allowsDynamicHeight ? 8 : 0)
         .frame(maxWidth: size.spansWidth ? .infinity : nil)
-        .frame(height: traits.height(for: size))
+        .frame(
+            minHeight: traits.height(for: size),
+            maxHeight: traits.allowsDynamicHeight ? nil : traits.height(for: size)
+        )
         .overlay(alignment: .trailing) {
             if size == .dock, let shortcutHint {
                 Text(verbatim: shortcutHint)
@@ -245,20 +287,6 @@ struct VocelloPrimaryCTAButton: View {
                     )
             }
         }
-        // Mode-colored hero glow (stronger than the pills' 0.28 @ r8) +
-        // a faint ambient shadow for grounding. Glow drops under RT.
-        .shadow(
-            color: glowColor,
-            radius: VocelloTheme.Elevation.ctaGlowRadius,
-            x: 0,
-            y: VocelloTheme.Elevation.ctaGlowY
-        )
-        .shadow(
-            color: size == .dock ? VocelloTheme.Elevation.ctaDropColor : .clear,
-            radius: VocelloTheme.Elevation.ctaDropRadius,
-            x: 0,
-            y: VocelloTheme.Elevation.ctaDropY
-        )
     }
 
     private var strokeColor: Color {

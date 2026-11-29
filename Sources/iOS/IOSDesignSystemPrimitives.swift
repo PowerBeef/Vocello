@@ -1196,10 +1196,6 @@ struct IOSPrimaryCTAButton: View {
             reduceTransparency: reduceTransparency,
             action: action
         )
-        // A12-06: the 56 pt capsule sits in fixed Studio, onboarding and
-        // recording slots. Capped here, a title that wraps still fits two
-        // shrink-to-fit lines instead of truncating (like the tab dock's cap).
-        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         .iosAppAnimation(Theme.Motion.stateChange, value: isEnabled)
     }
 }

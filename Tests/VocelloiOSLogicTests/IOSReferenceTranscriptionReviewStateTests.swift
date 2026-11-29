@@ -393,4 +393,57 @@ final class IOSReferenceTranscriptionReviewStateTests: XCTestCase {
         XCTAssertTrue(state.allowsSave(transcript: "The whole clip."))
         XCTAssertFalse(state.offersAudioOnlyConfirmation)
     }
+
+    func testStatusUsesExplicitPresentationLanguage() {
+        let bundle = Bundle(for: Self.self)
+        let english = VocelloPresentationText(localization: VocelloLocalization(bundle: bundle, language: "en"))
+        let french = VocelloPresentationText(localization: VocelloLocalization(bundle: bundle, language: "fr"))
+
+        func makeUnavailable(_ reason: ReferenceTranscriptionReviewState.UnavailableReason) -> ReferenceTranscriptionReviewState {
+            var state = ReferenceTranscriptionReviewState(initialTranscript: "")
+            let generation = state.beginAutomaticTranscription()
+            state.finishWithoutTranscript(reason: reason, generation: generation, currentTranscript: "")
+            return state
+        }
+
+        var transcribing = ReferenceTranscriptionReviewState(initialTranscript: "")
+        _ = transcribing.beginAutomaticTranscription()
+
+        var automatic = ReferenceTranscriptionReviewState(initialTranscript: "")
+        let autoGen = automatic.beginAutomaticTranscription()
+        _ = automatic.acceptAutomaticTranscript("Hello world.", generation: autoGen, currentTranscript: "", coverage: .whole)
+
+        var automaticPartial = ReferenceTranscriptionReviewState(initialTranscript: "")
+        let partialGen = automaticPartial.beginAutomaticTranscription()
+        _ = automaticPartial.acceptAutomaticTranscript("world.", generation: partialGen, currentTranscript: "", coverage: .partial)
+
+        var manual = ReferenceTranscriptionReviewState(initialTranscript: "")
+        manual.userEditedTranscript("Typed manually.")
+
+        var audioOnly = ReferenceTranscriptionReviewState(initialTranscript: "")
+        audioOnly.confirmAudioOnly()
+
+        let cases: [(ReferenceTranscriptionReviewState, VocelloPresentationText.EnrollmentTranscriptionStatus)] = [
+            (ReferenceTranscriptionReviewState(initialTranscript: ""), .awaitingAudio),
+            (ReferenceTranscriptionReviewState(initialTranscript: "Sidecar.", readySource: .sidecar), .sidecarReady),
+            (ReferenceTranscriptionReviewState(initialTranscript: "Existing.", readySource: .existing), .manualReady),
+            (transcribing, .transcribing),
+            (automatic, .automaticReady),
+            (automaticPartial, .automaticPartial),
+            (manual, .manualReady),
+            (makeUnavailable(.permissionDenied), .permissionDenied),
+            (makeUnavailable(.siriDisabled), .unavailable),
+            (makeUnavailable(.emptyResult), .empty),
+            (makeUnavailable(.cancelled), .cancelled),
+            (audioOnly, .audioOnlyConfirmed),
+        ]
+
+        for (state, expectedKind) in cases {
+            let enMessage = state.status(using: english).message
+            let frMessage = state.status(using: french).message
+            XCTAssertEqual(enMessage, english.enrollmentTranscriptionStatus(expectedKind))
+            XCTAssertEqual(frMessage, french.enrollmentTranscriptionStatus(expectedKind))
+            XCTAssertNotEqual(enMessage, frMessage, "Expected distinct en/fr strings for \(expectedKind)")
+        }
+    }
 }

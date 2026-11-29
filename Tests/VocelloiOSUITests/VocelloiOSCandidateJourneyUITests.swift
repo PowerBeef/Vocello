@@ -272,6 +272,16 @@ final class VocelloiOSCandidateJourneyUITests: VocelloiOSUITestCase {
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: purchaseRow, timeout: 20))
         let close = element("exportPurchase_close")
         XCTAssertTrue(VocelloUIWait.exists(close, timeout: 30))
+        XCTAssertTrue(
+            VocelloUIWait.condition("export purchase sheet settled", timeout: 30) {
+                let progress = self.element("exportPurchase_progress")
+                guard !progress.exists else { return false }
+                let buy = self.element("exportPurchase_buy")
+                let unlocked = self.element("exportPurchase_unlocked")
+                let reload = self.element("exportPurchase_reload")
+                return (buy.exists && buy.isEnabled) || unlocked.exists || (reload.exists && reload.isEnabled)
+            }
+        )
         VocelloUIScreenshot.attach(app, named: "candidate-purchase-sheet")
         issues += try accessibilityIssues(on: "purchase-sheet")
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: close, timeout: 20))
@@ -311,13 +321,7 @@ final class VocelloiOSCandidateJourneyUITests: VocelloiOSUITestCase {
         on surface: String,
         for types: XCUIAccessibilityAuditType = .all
     ) throws -> [String] {
-        var found: [String] = []
-        try app.performAccessibilityAudit(for: types) { issue in
-            let identifier = issue.element?.identifier ?? ""
-            found.append("\(surface): \(issue.compactDescription) [\(identifier.isEmpty ? "-" : identifier)]")
-            return true
-        }
-        return found
+        try collectAccessibilityAuditIssues(on: surface, for: types)
     }
 
     /// The language Studio's picker shows selected for the current mode. The picker

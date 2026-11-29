@@ -548,6 +548,7 @@ final class VocelloiOSControlAuditUITests: VocelloiOSUITestCase {
                 "-NSDoubleLocalizedStrings", "YES", "-NSShowNonLocalizedStrings", "YES",
             ]),
         ]
+        var issues: [String] = []
         for (name, arguments) in categories {
             beginAuditSession(arguments: arguments)
             for identifier in [
@@ -555,6 +556,17 @@ final class VocelloiOSControlAuditUITests: VocelloiOSUITestCase {
                 "generateSection_custom", "generateSection_design", "generateSection_clone",
             ] {
                 assertAccessibleTarget(element(identifier), category: name)
+            }
+            if name == "AX-XXXL" {
+                for mode in VocelloUIBenchMatrix.Mode.allCases {
+                    select(mode: mode)
+                    XCTAssertTrue(VocelloUIWait.exists(element("textInput_generateButton"), timeout: 20))
+                    VocelloUIScreenshot.attach(app, named: "ios-control-audit-ax-xxxl-studio-\(mode.rawValue)")
+                    issues += try collectAccessibilityAuditIssues(
+                        on: "studio-\(mode.rawValue)-ax-xxxl",
+                        for: .textClipped
+                    )
+                }
             }
             select(tab: .settings)
             for identifier in ["iosSettings_autoPlayToggle"] {
@@ -567,7 +579,10 @@ final class VocelloiOSControlAuditUITests: VocelloiOSUITestCase {
             // Geometry and the full accessibility label can pass while the rendered title
             // is ellipsized. Check clipping at the actual forced size; do not ask the
             // system Dynamic Type audit to vary a launch-pinned content-size category.
-            try app.performAccessibilityAudit(for: .textClipped)
+            issues += try collectAccessibilityAuditIssues(
+                on: "settings-audio-\(name.lowercased())",
+                for: .textClipped
+            )
             endSession()
         }
 
@@ -578,8 +593,35 @@ final class VocelloiOSControlAuditUITests: VocelloiOSUITestCase {
         // A textClipped PASS does not prove that an ellipsized title is fully visible;
         // review the retained screenshots before claiming untruncated visual reflow.
         beginAuditSession()
-        try app.performAccessibilityAudit()
+        select(tab: .studio)
+        issues += try collectAccessibilityAuditIssues(on: "studio")
+        openSettingsRoot()
+        issues += try collectAccessibilityAuditIssues(on: "settings")
+        let purchaseRow = element("iosSettings_exportPurchaseRow")
+        XCTAssertTrue(revealSettingsElement(purchaseRow, swipingUp: true))
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: purchaseRow, timeout: 20))
+        let close = element("exportPurchase_close")
+        XCTAssertTrue(VocelloUIWait.exists(close, timeout: 30))
+        XCTAssertTrue(
+            VocelloUIWait.condition("export purchase sheet settled", timeout: 30) {
+                let progress = self.element("exportPurchase_progress")
+                guard !progress.exists else { return false }
+                let buy = self.element("exportPurchase_buy")
+                let unlocked = self.element("exportPurchase_unlocked")
+                let reload = self.element("exportPurchase_reload")
+                return (buy.exists && buy.isEnabled) || unlocked.exists || (reload.exists && reload.isEnabled)
+            }
+        )
+        VocelloUIScreenshot.attach(app, named: "ios-control-audit-purchase-sheet")
+        issues += try collectAccessibilityAuditIssues(on: "purchase-sheet")
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: close, timeout: 20))
+        XCTAssertTrue(VocelloUIWait.disappears(close, timeout: 20))
         endSession()
+        let report = XCTAttachment(string: issues.isEmpty ? "No issues" : issues.joined(separator: "\n"))
+        report.name = "control-audit-accessibility-issues.txt"
+        report.lifetime = .keepAlways
+        add(report)
+        XCTAssertTrue(issues.isEmpty, "Accessibility audit issues:\n" + issues.joined(separator: "\n"))
         recorder.record(
             scenario: "accessibility", controlID: "root-tabs",
             expected: "Named 44-point controls at four layout configurations",

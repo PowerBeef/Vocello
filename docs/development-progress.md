@@ -18,15 +18,15 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### November 29 (`RF-65` AWS Device Farm 8 GB floor soak & Path A landed on `main`; `v3.2.0-ios.3` build `33` `VALID` in TestFlight)
+### November 29 (`RF-65` closed; Path A landed & build bumped to `34` for `v3.2.0-ios.4`)
 
 **Workspace & Git state:** **Vocello & `vocello` CLI 3.2.0 (build `32`) are live and public** from
 signed tag `v3.2.0` at `33e65c15` (`Release` `45914974565` PASS, `Promote verified release`
-`45933267704` PASS). **`origin/main` is at `a4534509`** (signed tag **`v3.2.0-ios.3`**, build `33`,
-`3.2.0`, is at `149ee951`); local `main` carries the unpushed `RF-65` Path A optimization commit
-(`IOSMLXMetalSubmissionBudget` + `IOSLiveGenerationAnimationBudget`, stock `mlx-swift 0.32.3`).
+`45933267704` PASS). Prior iOS candidate **`v3.2.0-ios.3`** (`149ee951`, build `33`) is `VALID` in
+TestFlight; local `main` advances `CURRENT_PROJECT_VERSION` to **`34`** with **`RF-65` Path A**
+(`a23d28ff`, stock `mlx-swift 0.32.3`) ready to push, pass CI, and tag **`v3.2.0-ios.4`**.
 
-**`RF-65` physical 8 GB non-NAX measurement & Path A landing (AWS Device Farm, 2026-11-29):**
+**`RF-65` physical 8 GB non-NAX measurement & Path A landing (closed 2026-11-29):**
 - AWS Device Farm had no `iPhone 15 Pro` on iOS 26+ (17.3.1/18.1 only), so we ran smoke + 40-take
   thermal soak on the closest 8 GB non-NAX `iOS 26.0` floor devices (`iPhone 16` A18 5-core and
   `iPhone 16 Pro` A18 Pro 6-core; clone-off without `increased-memory-limit`), plus bonus runs on
@@ -36,19 +36,17 @@ signed tag `v3.2.0` at `33e65c15` (`Release` `45914974565` PASS, `Promote verifi
   creep (`iPhone 16`: `1.529` med `engRTF`, `127.3 ms/f`, `87.9%` CPU, `nominal` 40/40, peak
   `2,494 MiB`; `iPhone 16 Pro`: `1.471` `nom` → `1.482` `fair`, `123.5 ms/f`, `90.0%` CPU, peak
   `2,492 MiB`, `974.2 MB` unentitled headroom).
-- **Path A landed (`IOSLiveGenerationPerformancePolicy` in `VocelloiOSPolicies`, stock `mlx-swift
-  0.32.3`, no fork):** raises MLX's iOS Metal command-buffer batching to `160 ops / 400 MB` before
-  `MTLDevice` init (`overwrite: 0`) and steps down continuous live-generation UI animations on 8 GB
-  floor / warm / Low Power devices. 40/40 soak PASS on both phones, outperforming a tested 4-file
-  `mlx-swift` C++ fork:
+- **Path A landed (`a23d28ff`, `IOSLiveGenerationPerformancePolicy` in `VocelloiOSPolicies`, stock
+  `mlx-swift 0.32.3`, no fork):** raises MLX's iOS Metal command-buffer batching to `160 ops / 400
+  MB` before `MTLDevice` init (`overwrite: 0`) and steps down continuous live-generation UI
+  animations on 8 GB floor / warm / Low Power devices. 40/40 soak PASS on both phones, outperforming
+  a tested 4-file `mlx-swift` C++ fork:
   - `iPhone 16`: med `engRTF` **`1.227`** (`-19.8%`, `102.1 ms/f`), CPU `-38.1%`, `nominal` 40/40,
     peak `2,741 MiB` (0 creep).
   - `iPhone 16 Pro`: med `engRTF` **`1.189`** (`-19.8%`, `99.0 ms/f`), CPU `-40.2%`, **`nominal`
     40/40** (baseline hit `fair` on take 12), peak `2,747 MiB` (0 creep).
-- **Decision point:** if shipping Path A in `3.2.0`, push `main`, re-run the wired iPhone 17 Pro
-  `RF-17` promotion + cut **`v3.2.0-ios.4`** (build `34`), then complete remaining `RF-15` hand
-  checks and submission; otherwise keep `v3.2.0-ios.3` (build `33`) as-is for `3.2.0` and ship Path
-  A in `3.2.1`.
+- Maintainer accepted the 8 GB non-NAX proxy to close **`RF-65`** and authorized shipping Path A in
+  `3.2.0` via **`v3.2.0-ios.4`** (build `34`).
 
 **What was verified on `v3.2.0-ios.3` (`149ee951`, build `33`, `3.2.0`):**
 - **CI, signed archive & TestFlight processing (`Release` `46224850186`):** push CI `46222803702`
@@ -87,13 +85,13 @@ signed tag `v3.2.0` at `33e65c15` (`Release` `45914974565` PASS, `Promote verifi
   from TestFlight before any remaining hand spot-checks or App Store screenshots.
 
 **Next — remaining Phase 5 steps to `RF-16` App Store submission (on maintainer go):**
-1. **Push local `main`** (`RF-65` Path A commit) and decide whether to close **`RF-65`** on the
-   8 GB non-NAX iPhone 16 / 16 Pro proxy and cut **`v3.2.0-ios.4`** (build `34`, after re-running
-   wired iPhone 17 Pro `RF-17` lanes) or keep `v3.2.0-ios.3` (build `33`) as-is for `3.2.0`.
-2. **Finish `RF-15` attended rows + device checks on the submission TestFlight build:**
-   - Hand spot-checks: VoiceOver through Studio/Settings/Purchase sheet, `AUD-01` file-open during
-     active sheet/recorder, `AUD-02` Music/Silent-switch/audio-routing/interruption spot-checks,
-     and `RF-35` cellular download completion.
+1. **Push `main`, pass CI, cut **`v3.2.0-ios.4`** (build `34`), and complete exact-tag `RF-17`
+   promotion on wired iPhone 17 Pro** (then install processed TestFlight `3.2.0 (34)` on iPhone).
+2. **Finish `RF-15` attended rows + device checks on processed TestFlight `3.2.0 (34)`:**
+   - Re-run candidate black-box smoke (`--preinstalled-candidate --scenario all`) + hand spot-checks:
+     VoiceOver through Studio/Settings/Purchase sheet, `AUD-01` file-open during active
+     sheet/recorder, `AUD-02` Music/Silent-switch/audio-routing/interruption spot-checks, and
+     `RF-35` cellular download completion.
    - Signed-candidate storage/backup verification (`ASR-06`, per `docs/reference/privacy-storage.md`).
 3. **App Store visual assets:**
    - Capture 6.3-inch iPhone 17 Pro (`1206x2622`) App Store screenshots (`ASR-05`), `Design & Clone
@@ -101,9 +99,9 @@ signed tag `v3.2.0` at `33e65c15` (`Release` `45914974565` PASS, `Promote verifi
      prompts (`RF-66`).
 4. **App Store Connect & submission (`RF-02`, `ASR-11`, `RF-63`, `ASR-09`, `RF-16`):**
    - Wait for Apple Small Business Program approval email (`RF-02`), bump ASC version `3.0.0 → 3.2.0`,
-     attach the submission build (`33` or `34`), upload screenshots / IAP screenshot / demo video
-     attachment, paste `RF-63` Review Notes, verify App Privacy web readback (`ASR-02`/`ASR-11`),
-     run `ASR-09` 24-hour North America artifact proof, and submit with Manual Release (`RF-16`).
+     attach build `34`, upload screenshots / IAP screenshot / demo video attachment, paste `RF-63`
+     Review Notes, verify App Privacy web readback (`ASR-02`/`ASR-11`), run `ASR-09` 24-hour North
+     America artifact proof, and submit with Manual Release (`RF-16`).
 
 **Shipped `3.2.0` (build `32`) milestones (2026-11-26, Xcode `27.2` / Swift `6.4.2`):**
 

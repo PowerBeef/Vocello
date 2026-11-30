@@ -49,7 +49,11 @@ business days for EU DSA approval so `3.2.0` submits at **174 territories**, `BK
   5. `ios-engine-benchmark` (`ios-engine-20261129-193329-80406745`, cold RTF `0.554`, `1.96x`, `0` warnings)
   6. `ios-language-benchmark` (`ios-lang-bench-20261129-194847-3dfd9bf7`, 23/23 across 10 languages via 2-family QC v2 ASR, allowlisted `cadence:excess` / `written-output-warn`)
   - Validated `build/artifacts/quality-promotion/v3.2.0-ios.4/quality-promotion.json` **PASS** (digest `bb7027155ed1a1b45fd1751515a681f1a3e2bf91bcad3bf400925401e5b80b89`).
-  - Paired iPhone 17 Pro 3-minute Auto-Lock restored (`ios-xcui-screen-protection-20261129-200256-78c55f89`). Install processed TestFlight **`3.2.0 (34)`** before running the remaining hand checks and App Store captures.
+- **Processed TestFlight `3.2.0 (34)` installed on paired iPhone 17 Pro & initial `RF-15` black-box smoke (`ios-xcui-candidate-smoke-20261130-010433-2bebab70`, preserved):**
+  - Maintainer installed processed TestFlight `3.2.0 (34)` over the dev build (verified new bundle container).
+  - Black-box `--preinstalled-candidate --scenario all` passed **7/8** (`navigation`, `clone-voice`, `voice-lifecycle`, `long-form`, `one-word`, `record-then-play`, `modes` EN/FR) and all Studio/Settings/AX-XXXL audits (`0` issues), hitting **1** pixel-audit flag in `testAccessibilityAuditsAndLargestText` (`purchase-sheet: Contrast failed [-] audit=1 type=48` on the unlocked thank-you card, `8.12:1` real WCAG contrast; Xcode 27.2 then hung on `sudo -- /usr/bin/true` sysdiagnose after failure and was cancelled cleanly).
+  - Root cause: `asc sandbox list` confirmed **`0` Sandbox Tester accounts** in App Store Connect — TestFlight is using the primary Apple ID (which permanently owns `Design & Clone Export` from `RF-12` and cannot clear non-consumable purchase history). Creating **1 United States Sandbox Tester** and signing into **Settings → Developer → Sandbox Apple Account** restores the locked `USD 19.99` sheet for both the clean 8/8 `RF-15` smoke rerun and automated `1206x2622` `ASR-05`/`RF-02` screenshot curation.
+  - Note: confirm **3-minute Auto-Lock** is restored on the paired iPhone before leaving it idle overnight (iPhone Mirroring was active at session pause).
 
 **`RF-65` physical 8 GB non-NAX measurement & Path A landing (closed 2026-11-29):**
 - AWS Device Farm had no `iPhone 15 Pro` on iOS 26+ (17.3.1/18.1 only), so we ran smoke + 40-take
@@ -109,16 +113,18 @@ business days for EU DSA approval so `3.2.0` submits at **174 territories**, `BK
   dev-signed `149ee951` build installed from the `RF-17` lanes — reinstall TestFlight `3.2.0 (33)`
   from TestFlight before any remaining hand spot-checks or App Store screenshots.
 
-**Next — remaining Phase 5 steps to `RF-16` App Store submission (on maintainer go):**
-1. **Install processed TestFlight `3.2.0 (34)` on paired iPhone 17 Pro & finish `RF-15` / `RF-35` / `ASR-06`:**
-   - Re-run candidate black-box smoke (`scripts/ui_test.sh ios smoke --preinstalled-candidate build/artifacts/ios/release-candidate-v3.2.0-ios.4 --scenario all`) + hand spot-checks: VoiceOver through Studio/Settings/Purchase sheet, `AUD-01` file-open during active sheet/recorder, `AUD-02` Music/Silent-switch/audio-routing/interruption spot-checks, `RF-51`/`RF-52` live Speech enrollment spot-check, `RF-35` cellular download completion, and Sandbox/Airplane Mode owned export check.
-   - Signed-candidate storage/backup verification (`ASR-06`, 5-step proof in `docs/reference/privacy-storage.md`).
-2. **Capture App Store visual assets from processed TestFlight `3.2.0 (34)`:**
-   - 6.3-inch iPhone 17 Pro (`1206x2622`) App Store screenshots (`ASR-05`), `Design & Clone Export` IAP review screenshot at live USD 19.99 (`RF-02`), and physical-device demo video including onboarding + Mic & Speech prompts (`RF-66`).
-3. **Wait for EU DSA Trader approval (`BKL-41`, 1–3 business days) & Apple Small Business Program email (`RF-02`):**
-   - Confirm portal-only compliance rows in ASC web portal (Canada Part XX cleared, App Information → Regulations & Permits clean, App Privacy Published).
+**Next — resume here on the next session to finish Phase 5 (`RF-16` App Store submission):**
+1. **Create & sign in 1 US Sandbox Tester (~1 min) → run clean 8/8 `RF-15` smoke & auto-curate screenshots on TestFlight `3.2.0 (34)`:**
+   - In **App Store Connect → Users and Access → Sandbox → `+`**, create 1 **United States** Sandbox Tester (`USD 19.99`), sign into **iPhone Settings → Developer → Sandbox Apple Account**, quit iPhone Mirroring (`⌘Q`), and unlock the iPhone (Auto-Lock `Never` during run).
+   - Re-run `scripts/ui_test.sh --lead-only ios smoke --preinstalled-candidate build/artifacts/ios/release-candidate-v3.2.0-ios.4 --scenario all --candidate-origin-attestation "..." --retain-result` for a clean **8/8 PASS** + `0` crashes + automated **`1206x2622` `ASR-05` App Store screenshots** and **`RF-02` live `USD 19.99` IAP review screenshot**!
+2. **Finish short hands-on phone checks + `ASR-06` storage/backup proof + `RF-66` demo video on TestFlight `3.2.0 (34)`:**
+   - Hand spot-checks (~5 min): VoiceOver (Studio/Settings/Purchase sheet), `AUD-01` Files app "Open in Vocello" while player/recorder is open, `AUD-02` Music/Silent-switch/Control Center/Siri interruptions, `RF-51`/`RF-52` `<10s` live Speech enrollment, `RF-35` Wi-Fi OFF cellular download completion, and Sandbox/Airplane Mode offline export check.
+   - `ASR-06` 5-step storage/backup proof (`docs/reference/privacy-storage.md`): local Finder backup (`Manifest.db` read-only proof) + 5-min locked Voice Design re-download + delete & incremental backup + reboot/passcode relaunch.
+   - `RF-66` 60–90s physical-iPhone Screen Recording (on fresh TestFlight reinstall so native Mic & Speech prompts + live `USD 19.99` Sandbox sheet are captured) → restore 3-minute Auto-Lock (`screen-protection --scenario enable`).
+3. **Check EU DSA Trader approval (`BKL-41`, 1–3 business days) & Apple Small Business Program email (`RF-02`):**
+   - Verify portal-only ASC compliance rows: Canada Part XX cleared, **App Information → App Store Regulations and Permits** has no `PENDING_COLLECTION`, and **App Privacy** reads **Published**.
 4. **Final ASC `3.2.0` pass & submission (`ASR-11`, `RF-63`, `ASR-09`, `BKL-41`, `RF-16`):**
-   - Run `ASR-09` 24-hour North America full-digest proof, reconcile `RF-44..RF-59` roadmap blockers, bump ASC version `3.0.0 → 3.2.0`, set `releaseType = MANUAL`, attach build `34`, upload screenshots / IAP screenshot / `RF-66` Attachment video, paste `RF-63` Review Notes + refreshed IAP review note, enable the 27 EU territories on **both** app and IAP (`174` territories, `CHN` excluded), and submit version `3.2.0` + `Design & Clone Export` together under Manual Release (`RF-16`).
+   - Run `ASR-09` 24-hour North America full-digest proof, reconcile `RF-44..RF-59` roadmap blockers, push queued local `main` commits (`3eabfc5b..HEAD`) on explicit go, bump ASC version `3.0.0 → 3.2.0`, set `releaseType = MANUAL`, attach build `34` (`367ea750…`), upload `ASR-05` screenshots + `RF-02` IAP screenshot + `RF-66` Attachment video, paste `RF-63` Review Notes (`3,844/4,000` B) + refreshed IAP review note, enable the 27 EU territories on **both** app and IAP (`174` territories, `CHN` excluded), run `asc validate --deep`, and submit version `3.2.0` + `Design & Clone Export` together under Manual Release (`RF-16`).
 
 **Shipped `3.2.0` (build `32`) milestones (2026-11-26, Xcode `27.2` / Swift `6.4.2`):**
 

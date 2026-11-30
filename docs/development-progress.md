@@ -18,13 +18,38 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### November 29 (`RF-65` closed; Path A landed & build bumped to `34` for `v3.2.0-ios.4`)
+### November 29 (`v3.2.0-ios.4` build `34` `VALID` in TestFlight + `RF-17` PASS + App Store conformance remediation)
 
 **Workspace & Git state:** **Vocello & `vocello` CLI 3.2.0 (build `32`) are live and public** from
 signed tag `v3.2.0` at `33e65c15` (`Release` `45914974565` PASS, `Promote verified release`
-`45933267704` PASS). Prior iOS candidate **`v3.2.0-ios.3`** (`149ee951`, build `33`) is `VALID` in
-TestFlight; local `main` advances `CURRENT_PROJECT_VERSION` to **`34`** with **`RF-65` Path A**
-(`a23d28ff`, stock `mlx-swift 0.32.3`) ready to push, pass CI, and tag **`v3.2.0-ios.4`**.
+`45933267704` PASS). **`v3.2.0-ios.4`** (`a906011f`, `3.2.0` build **`34`**, shipping **`RF-65`
+Path A** from `a23d28ff` on stock `mlx-swift 0.32.3`) passed GitHub `Release` (`46297018217`), is
+**`VALID`** and **`APP_STORE_ELIGIBLE`** in App Store Connect (`367ea750-b4dd-415a-9946-bbb66da26f5f`,
+`usesNonExemptEncryption=false`, `minOsVersion=26.0`, ready in TestFlight), and passed all **6/6**
+exact-tag `RF-17` promotion lanes (`quality-promotion.json` `bb7027155ed1…` **PASS**; `Vocello.ipa`
+SHA-256 `fc3cb9a9…`, `audit_ios_release_bundle.py`: **0 blocking, 0 warnings**). On `main`, zero-rebuild
+conformance remediation landed and passed CI (`065f7730` CI `46314298081` PASS; `dbc1d1c3` CI
+`46321499057` PASS): live `/privacy/` (GDPR + Quebec Law 25) and `/terms/` (Article 50(4), tightened
+iOS IAP clause) verified HTTP 200 on Vercel, `.github/FUNDING.yml` (`ko_fi`) removed (`3.1.1`),
+`RF-63` Review Notes updated (`3,844/4,000` B, zero `[URL]`, `~1.2x-1.6x`, `174` territories target),
+and EU DSA Trader verification submitted (`En cours de vérification`; maintainer decided to wait 1–3
+business days for EU DSA approval so `3.2.0` submits at **174 territories**, `BKL-41`).
+
+**What is verified on `v3.2.0-ios.4` (`a906011f`, build `34`, `3.2.0`):**
+- **CI, signed archive & TestFlight processing (`Release` `46297018217`):** push CI `46294418924`
+  PASS and `Release` `46297018217` PASS (`CodeQL (swift)`, `Authorize signed release source`,
+  `iOS compile-safety`, `iOS archive + App Store export`, Guideline `2.5.19` IPA check,
+  `release-evidence.json`, TestFlight upload). Verified candidate artifact saved under
+  `build/artifacts/ios/release-candidate-v3.2.0-ios.4/` (`Vocello.ipa` SHA-256 `fc3cb9a9…`).
+- **Exact-tag `v3.2.0-ios.4` (`a906011f`, Xcode `27.2`, `dirty=False`) `RF-17` iOS promotion (6/6 PASS):**
+  1. `ios-ui-benchmark` (`ios-xcui-benchmark-20261129-184848-8f01b762`, 29/29, 0 refused, `0` warnings, `0.590` warm med RTF)
+  2. `ios-model-download-lifecycle` (`ios-xcui-model-download-20261129-190713-6d8de2ef`, receipt `build/artifacts/quality-promotion/v3.2.0-ios.4/ios-model-download.json`, digest `0b81de2d…`)
+  3. `ios-ui-performance` (`ios-xcui-perf-20261129-191548-063b4b9b`, 12/12, allowlisted `uiperf.cadence:`)
+  4. `ios-retained-memory` (`ios-memory-qualification-20261129-192907-01346013`, `0` warnings, max growth `0.0002 MB / 16 MB`)
+  5. `ios-engine-benchmark` (`ios-engine-20261129-193329-80406745`, cold RTF `0.554`, `1.96x`, `0` warnings)
+  6. `ios-language-benchmark` (`ios-lang-bench-20261129-194847-3dfd9bf7`, 23/23 across 10 languages via 2-family QC v2 ASR, allowlisted `cadence:excess` / `written-output-warn`)
+  - Validated `build/artifacts/quality-promotion/v3.2.0-ios.4/quality-promotion.json` **PASS** (digest `bb7027155ed1a1b45fd1751515a681f1a3e2bf91bcad3bf400925401e5b80b89`).
+  - Paired iPhone 17 Pro 3-minute Auto-Lock restored (`ios-xcui-screen-protection-20261129-200256-78c55f89`). Install processed TestFlight **`3.2.0 (34)`** before running the remaining hand checks and App Store captures.
 
 **`RF-65` physical 8 GB non-NAX measurement & Path A landing (closed 2026-11-29):**
 - AWS Device Farm had no `iPhone 15 Pro` on iOS 26+ (17.3.1/18.1 only), so we ran smoke + 40-take
@@ -85,23 +110,15 @@ TestFlight; local `main` advances `CURRENT_PROJECT_VERSION` to **`34`** with **`
   from TestFlight before any remaining hand spot-checks or App Store screenshots.
 
 **Next — remaining Phase 5 steps to `RF-16` App Store submission (on maintainer go):**
-1. **Push `main`, pass CI, cut **`v3.2.0-ios.4`** (build `34`), and complete exact-tag `RF-17`
-   promotion on wired iPhone 17 Pro** (then install processed TestFlight `3.2.0 (34)` on iPhone).
-2. **Finish `RF-15` attended rows + device checks on processed TestFlight `3.2.0 (34)`:**
-   - Re-run candidate black-box smoke (`--preinstalled-candidate --scenario all`) + hand spot-checks:
-     VoiceOver through Studio/Settings/Purchase sheet, `AUD-01` file-open during active
-     sheet/recorder, `AUD-02` Music/Silent-switch/audio-routing/interruption spot-checks, and
-     `RF-35` cellular download completion.
-   - Signed-candidate storage/backup verification (`ASR-06`, per `docs/reference/privacy-storage.md`).
-3. **App Store visual assets:**
-   - Capture 6.3-inch iPhone 17 Pro (`1206x2622`) App Store screenshots (`ASR-05`), `Design & Clone
-     Export` IAP review screenshot (`RF-02`), and shipping-flow demo video including Mic & Speech
-     prompts (`RF-66`).
-4. **App Store Connect & submission (`RF-02`, `ASR-11`, `RF-63`, `ASR-09`, `RF-16`):**
-   - Wait for Apple Small Business Program approval email (`RF-02`), bump ASC version `3.0.0 → 3.2.0`,
-     attach build `34`, upload screenshots / IAP screenshot / demo video attachment, paste `RF-63`
-     Review Notes, verify App Privacy web readback (`ASR-02`/`ASR-11`), run `ASR-09` 24-hour North
-     America artifact proof, and submit with Manual Release (`RF-16`).
+1. **Install processed TestFlight `3.2.0 (34)` on paired iPhone 17 Pro & finish `RF-15` / `RF-35` / `ASR-06`:**
+   - Re-run candidate black-box smoke (`scripts/ui_test.sh ios smoke --preinstalled-candidate build/artifacts/ios/release-candidate-v3.2.0-ios.4 --scenario all`) + hand spot-checks: VoiceOver through Studio/Settings/Purchase sheet, `AUD-01` file-open during active sheet/recorder, `AUD-02` Music/Silent-switch/audio-routing/interruption spot-checks, `RF-51`/`RF-52` live Speech enrollment spot-check, `RF-35` cellular download completion, and Sandbox/Airplane Mode owned export check.
+   - Signed-candidate storage/backup verification (`ASR-06`, 5-step proof in `docs/reference/privacy-storage.md`).
+2. **Capture App Store visual assets from processed TestFlight `3.2.0 (34)`:**
+   - 6.3-inch iPhone 17 Pro (`1206x2622`) App Store screenshots (`ASR-05`), `Design & Clone Export` IAP review screenshot at live USD 19.99 (`RF-02`), and physical-device demo video including onboarding + Mic & Speech prompts (`RF-66`).
+3. **Wait for EU DSA Trader approval (`BKL-41`, 1–3 business days) & Apple Small Business Program email (`RF-02`):**
+   - Confirm portal-only compliance rows in ASC web portal (Canada Part XX cleared, App Information → Regulations & Permits clean, App Privacy Published).
+4. **Final ASC `3.2.0` pass & submission (`ASR-11`, `RF-63`, `ASR-09`, `BKL-41`, `RF-16`):**
+   - Run `ASR-09` 24-hour North America full-digest proof, reconcile `RF-44..RF-59` roadmap blockers, bump ASC version `3.0.0 → 3.2.0`, set `releaseType = MANUAL`, attach build `34`, upload screenshots / IAP screenshot / `RF-66` Attachment video, paste `RF-63` Review Notes + refreshed IAP review note, enable the 27 EU territories on **both** app and IAP (`174` territories, `CHN` excluded), and submit version `3.2.0` + `Design & Clone Export` together under Manual Release (`RF-16`).
 
 **Shipped `3.2.0` (build `32`) milestones (2026-11-26, Xcode `27.2` / Swift `6.4.2`):**
 

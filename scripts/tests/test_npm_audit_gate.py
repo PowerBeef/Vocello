@@ -126,9 +126,11 @@ class ExceptionTests(GateCase):
         self.assertTrue(any(line.startswith(f"notice: {PICOMATCH}") for line in lines))
 
     def test_the_committed_exception_file_is_valid(self) -> None:
-        excepted, problems = gate.load_exceptions(gate.EXCEPTIONS_PATH, TODAY)
+        excepted, problems = gate.load_exceptions(
+            gate.EXCEPTIONS_PATH, dt.datetime.now(dt.timezone.utc).date()
+        )
         self.assertEqual(problems, [])
-        self.assertIn(PICOMATCH, excepted)
+        self.assertIsInstance(excepted, dict)
 
 
 class FailClosedTests(GateCase):

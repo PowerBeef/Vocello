@@ -511,7 +511,9 @@ and answers neither.
 `<data>/outputs` (History takes included) or a `--allow-dir` folder (several separated by `:`), and audio
 (`out`) is written inside `<data>/outputs/cli` or a `--allow-dir` folder, never into the folders the app
 keeps takes in. Symbolic links resolve before the check, a `..` component or a link to nothing is refused,
-and a path outside is refused before anything about it is looked at, as `path_not_allowed` (77). Reads and
+and a path outside is refused before anything about it is looked at, as `path_not_allowed` (77). Point
+`--allow-dir` only at user-owned, non-shared directories because path checks resolve symlinks before file
+open rather than pinning `O_NOFOLLOW` descriptors. Reads and
 the engine requests share one warm engine. Cloning
 and saving a voice need `confirmConsent: true` in each request, never inherited. CLI takes write no History
 rows until RF-30's History lock, and `delete_history_item` arrives with it.

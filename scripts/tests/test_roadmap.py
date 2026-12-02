@@ -87,6 +87,12 @@ class AccuracyTests(Harness):
         self.assertIn("commit does not exist",
                       self.errors_from(self._done_with(["commit:deadbee"])))
 
+    def test_a_missing_commit_in_a_shallow_clone_names_unshallow(self):
+        with mock.patch.object(roadmap, "_is_shallow_repo", return_value=True):
+            error = self.errors_from(self._done_with(["commit:deadbee"]))
+        self.assertIn("commit does not exist: deadbee", error)
+        self.assertIn("git fetch --unshallow", error)
+
     def test_a_real_commit_passes(self):
         # The commit that introduced this file's subject matter.
         self.assertEqual(self.errors_except_archive_rule(self._done_with(["commit:c14651c"])), [])

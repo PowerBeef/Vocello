@@ -170,6 +170,15 @@ def resolve_benchmark(root: pathlib.Path, run_id: str) -> str | None:
 # hundreds of commits; two git processes per reference made each validate take about 3 s.
 # Main only grows, so a miss refreshes the list once before the exact checks below decide.
 _MAIN_COMMITS: dict[str, list[str]] = {}
+_SHALLOW_REPOS: dict[str, bool] = {}
+
+
+def _is_shallow_repo(root: pathlib.Path) -> bool:
+    key = str(root.resolve())
+    if key not in _SHALLOW_REPOS:
+        probe = _git(root, "rev-parse", "--is-shallow-repository")
+        _SHALLOW_REPOS[key] = probe.returncode == 0 and probe.stdout.strip() == "true"
+    return _SHALLOW_REPOS[key]
 
 
 def _on_main(root: pathlib.Path, sha: str, *, refresh: bool = False) -> bool:
@@ -189,6 +198,8 @@ def resolve_commit(root: pathlib.Path, sha: str) -> str | None:
     if _on_main(root, sha) or _on_main(root, sha, refresh=True):
         return None
     if _git(root, "cat-file", "-e", f"{sha}^{{commit}}").returncode != 0:
+        if _is_shallow_repo(root):
+            return f"commit does not exist: {sha} (shallow clone; run `git fetch --unshallow`)"
         return f"commit does not exist: {sha}"
     merge_base = _git(root, "merge-base", "--is-ancestor", sha, "main")
     if merge_base.returncode not in (0, 1):

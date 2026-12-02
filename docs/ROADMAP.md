@@ -29,7 +29,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 | `ios-generation-startup-reliability-2026-08` | parked | backend-and-platform | 4/6 (67%) |
 | `ios-settings-2026-08` | parked | ios | 3/5 (60%) |
 | `macos-ui-fidelity-2026-09` | parked | backend-and-platform | 7/8 (88%) |
-| `post-3-0-backlog-2026-10` | parked | release-qa | 56/92 (61%) |
+| `post-3-0-backlog-2026-10` | parked | release-qa | 57/97 (59%) |
 | `project-audit-2026-09` | parked | backend-and-platform | 25/32 (78%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
@@ -39,7 +39,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
 
-### Mac, remotely (75)
+### Mac, remotely (79)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
@@ -59,7 +59,6 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `BKL-33` (parked) An unwritable output folder is reported as an internal engine error on the Mac
 - `BKL-50` (parked) The CLI cancellation package test can time out on the Linux runner
 - `BKL-57` (parked) Every iPhone candidate waits on Swift CodeQL and a website npm audit
-- `BKL-61` (parked) pip installs on the signing runners have no hashes
 - `BKL-76` (parked) Notes from the 3.1 release review of the command line, the MCP server and the player
 - `BKL-78` (parked) The tracker still shows two resolved issues open and has no review line
 - `BKL-80` (parked) A pass over try? in the engine, model-management and History paths
@@ -69,6 +68,11 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `BKL-85` (parked) Window resize in the Mac perf lane rose from 34 to 50-61 ms per action inside one week
 - `BKL-88` (parked) test_host_preflight's cache-only ownership test failed once under the parallel suite
 - `BKL-91` (parked) macOS UI parity for iOS 3.2 AI consent and notice sheets
+- `BKL-92` (parked) Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app (also: At the keyboard)
+- `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: At the keyboard)
+- `BKL-94` (parked) Pair IOSDeviceEligibilityPolicy's iPad16+ wildcard with a runtime RAM floor
+- `BKL-95` (parked) Replace residual try! default decodes and as! layer casts in VocelloQwen3Core
+- `BKL-96` (parked) Modularize publish_benchmark_history.py and benchmark_history.py
 - `BT-01` (parked) Trustworthy memory evidence
 - `BT-03` (parked) UI benchmark and ui-perf lanes ready for the M6
 - `BT-04` (parked) Lineage identity, history and CI evidence tests
@@ -119,7 +123,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `RF-52` (planned) Quality remediation, stage 2: clone conditioning parity (also: iPhone)
 - `UIF-08` (parked) Native acceptance of the iOS-derived screens on current source
 
-### At the keyboard (15)
+### At the keyboard (17)
 
 Needs the maintainer present: a permission prompt, a keychain or password, a release or account action only they may perform.
 
@@ -131,6 +135,8 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `BKL-54` (parked) A farm runner restart drops the test filter and reruns the whole UI bundle
 - `BKL-65` (parked) The App Store privacy and support URLs sit on a vercel.app subdomain
 - `BKL-86` (parked) Attended check of the output-device change under a paused live preview
+- `BKL-92` (parked) Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app (also: Mac, remotely)
+- `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: Mac, remotely)
 - `ER-07` (parked) iPhone memory budget from measured limits
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: Mac, remotely)
 - `RF-02` (planned) complete Apple prerequisites and the consolidated qualified-decision packet
@@ -731,7 +737,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-57` | parked | Every iPhone candidate waits on Swift CodeQL and a website npm audit | — |
 | `BKL-59` | parked | Three small iPhone UI defects from the November 9 audit | — |
 | `BKL-60` | parked | Studio's install request is dropped while the model's status is still checking | — |
-| `BKL-61` | parked | pip installs on the signing runners have no hashes | — |
 | `BKL-65` | parked | The App Store privacy and support URLs sit on a vercel.app subdomain | — |
 | `BKL-68` | parked | The Cancel download dialog may show no Keep Download button on the iPhone | — |
 | `BKL-69` | parked | The iPhone frame-health lane's player scenarios open whatever take is newest in History | — |
@@ -746,6 +751,11 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-88` | parked | test_host_preflight's cache-only ownership test failed once under the parallel suite | — |
 | `BKL-89` | parked | The iPhone Settings reveal cannot scroll a page whose only free text is its title | — |
 | `BKL-91` | parked | macOS UI parity for iOS 3.2 AI consent and notice sheets | — |
+| `BKL-92` | parked | Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app | — |
+| `BKL-93` | parked | Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads | — |
+| `BKL-94` | parked | Pair IOSDeviceEligibilityPolicy's iPad16+ wildcard with a runtime RAM floor | — |
+| `BKL-95` | parked | Replace residual try! default decodes and as! layer casts in VocelloQwen3Core | — |
+| `BKL-96` | parked | Modularize publish_benchmark_history.py and benchmark_history.py | — |
 | `RF-06` | parked | characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred) | `RF-05` |
 
 ### Open items in detail
@@ -830,10 +840,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
   gate: Tapping Studio's install button before Voice Models has a status for the model still presents the download prompt once the status arrives.
   unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
 
-- **`BKL-61`** (parked) — pip installs on the signing runners have no hashes.
-  gate: The native-toolchain action installs its Python packages from a hashed requirements file with --require-hashes.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
-
 - **`BKL-65`** (parked) — The App Store privacy and support URLs sit on a vercel.app subdomain.
   gate: The listing's privacy, support and marketing URLs are on a domain the maintainer controls, and the app's links match.
   unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
@@ -889,6 +895,26 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 - **`BKL-91`** (parked) — macOS UI parity for iOS 3.2 AI consent and notice sheets.
   gate: Mirror the iOS 3.2 AI UI flows (inline Voice Cloning consent sheet before Record/Import/Save/Generate and passive Save/Import permission reminder) in macOS Vocello.app, with deterministic tests and macOS XCUITest smoke passing.
   unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock).
+
+- **`BKL-92`** (parked) — Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app.
+  gate: A Developer ID signed hardened-runtime Vocello.app without com.apple.security.cs.disable-library-validation and com.apple.security.cs.allow-unsigned-executable-memory passes Sparkle update verification, MLX synthesis across all three modes with AudioSeal marking, and Microphone recording on Apple Silicon; Sources/QwenVoice.entitlements and config/macos-entitlement-policy.json are updated together.
+  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (target: macOS 3.2.1).
+
+- **`BKL-93`** (parked) — Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads.
+  gate: The three immutable 1.7B hybrid-attn model bundles are mirrored to a maintainer-controlled object store (such as Cloudflare R2), IOSModelDeliverySupport and HuggingFaceDownloader allowlist and fall back to it using the same pinned SHA-256 digests, config/model-host-availability-policy.json and website/public/privacy/index.html are updated, and failover tests pass.
+  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock and the maintainer approves a secondary mirror host (target: 3.3).
+
+- **`BKL-94`** (parked) — Pair IOSDeviceEligibilityPolicy's iPad16+ wildcard with a runtime RAM floor.
+  gate: IOSDeviceEligibilityPolicy and IOSAppBootstrap pair the iPad16+ machine-identifier wildcard with a ProcessInfo.processInfo.physicalMemory floor (>= 7_000_000_000 bytes, cleanly separating 6 GB from 8 GB hardware), with deterministic unit tests covering sub-8 GB future iPad identifiers.
+  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (target: iOS 3.2.1).
+
+- **`BKL-95`** (parked) — Replace residual try! default decodes and as! layer casts in VocelloQwen3Core.
+  gate: The four compile-time empty-JSON try! default decodes in MLXAudioTTS and the as! casts in Qwen3TTSSpeechTokenizer.swift and MLXAudioCodecs/Mimi/Transformer.swift are replaced with explicit Swift defaults and typed layer dispatch, with Qwen3RuntimeTests passing.
+  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (alongside DW-03).
+
+- **`BKL-96`** (parked) — Modularize publish_benchmark_history.py and benchmark_history.py.
+  gate: scripts/publish_benchmark_history.py (~5,205 lines) and scripts/benchmark_history.py (~4,803 lines) are split into focused tested modules under scripts/lib/ with no schema or output drift and their full pytest suites passing.
+  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock.
 
 - **`RF-06`** (parked) — characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred).
   gate: Per the September 7 scheduling amendment in docs/reference/release-first-execution-2026-09.md: keep the English long-form generated-code failure as an open known limitation with its original code/audio/seed/receipt evidence and uncertainty preserved; verify explicit rejection, recovery and accepted-output preservation on current source; measure incidence and workflow impact through RF-11's frozen 201-take campaign rather than a new research matrix. The separate French interior-gap and Chinese trailing-silence/cadence findings stay open under VLR-07/ICA-15. QC, seeds, prompts, token caps and model pins stay unchanged absent causal proof; no sampled-output pathology becomes harness PASS, and shipping with an unresolved required failure needs a separately recorded risk decision.

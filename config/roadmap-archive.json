@@ -7107,6 +7107,23 @@
         "commit:a23d28ff",
         "file:Sources/iOSSupport/Services/IOSLiveGenerationPerformancePolicy.swift"
       ]
+    },
+    {
+      "id": "BKL-61",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "pip installs on the signing runners have no hashes",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "The native-toolchain action installs its Python packages from a hashed requirements file with --require-hashes.",
+      "sourceOfTruth": [
+        ".github/actions/native-toolchain/action.yml"
+      ],
+      "updated": "2026-12-01",
+      "notes": "Parked 2026-11-10 from docs/audits/2026-11-09-project-audit.md, S-1: versions are pinned without hashes and transitive packages float, in jobs that later import the distribution certificate. 2026-12-01: generated config/ci-python-requirements.txt with all 88 official PyPI SHA-256 release hashes for numpy 2.4.6, pytest 9.1.1, pytest-xdist 3.8.0 and their transitive runtime deps (verified via pip install --dry-run --ignore-installed --require-hashes), switched .github/actions/native-toolchain/action.yml and every CI workflow pip install (ci.yml, nightly.yml, xcode-preview.yml) plus docs/reference/development-workflow.md to --require-hashes, and enforced lockfile/workflow alignment in scripts/supply_chain_contract.py (27 tests PASS).",
+      "evidence": [
+        "commit:86ab3ad2",
+        "file:config/ci-python-requirements.txt"
+      ]
     }
   ]
 }

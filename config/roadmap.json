@@ -2213,23 +2213,6 @@
       "notes": "Parked 2026-11-10 from docs/audits/2026-11-09-project-audit.md, A-7, an RF-41 follow-up: the request is consumed, then discarded because startsNewDownload is false for a checking status. The user lands on Voice Models with no prompt; nothing downloads unasked. 2026-11-16: fixed in 9cd2f96b (the request waits for the status, then confirms once; leaving Voice Models drops it), unit-tested on the navigation; the screen's wiring is unproven until the phone shows it."
     },
     {
-      "id": "BKL-61",
-      "plan": "post-3-0-backlog-2026-10",
-      "title": "pip installs on the signing runners have no hashes",
-      "status": "parked",
-      "blockedBy": [],
-      "gate": "The native-toolchain action installs its Python packages from a hashed requirements file with --require-hashes.",
-      "sourceOfTruth": [
-        ".github/actions/native-toolchain/action.yml"
-      ],
-      "needs": [
-        "mac"
-      ],
-      "updated": "2026-11-10",
-      "unparkWhen": "The 3.2 submission is done and the maintainer picks the next plan.",
-      "notes": "Parked 2026-11-10 from docs/audits/2026-11-09-project-audit.md, S-1: versions are pinned without hashes and transitive packages float, in jobs that later import the distribution certificate."
-    },
-    {
       "id": "BKL-65",
       "plan": "post-3-0-backlog-2026-10",
       "title": "The App Store privacy and support URLs sit on a vercel.app subdomain",
@@ -2480,6 +2463,101 @@
       "updated": "2026-11-25",
       "unparkWhen": "After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock).",
       "notes": "Parked 2026-11-25 per maintainer decision F1: shared QwenVoiceCore (B1-B2 AudioSeal/LIST/INFO, D2 10-language impersonation guardrail), third-party attributions (E3), website (A3/B4/D1/E2) and lightweight macOS Settings copy alignment (jurisdiction-neutral disclosure, watermark note, Terms/Report link) ship in 3.2.0 via RF-73; larger macOS UI consent sheets wait until after the 3.2 iOS submission."
+    },
+    {
+      "id": "BKL-92",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app",
+      "status": "parked",
+      "blockedBy": [],
+      "gate": "A Developer ID signed hardened-runtime Vocello.app without com.apple.security.cs.disable-library-validation and com.apple.security.cs.allow-unsigned-executable-memory passes Sparkle update verification, MLX synthesis across all three modes with AudioSeal marking, and Microphone recording on Apple Silicon; Sources/QwenVoice.entitlements and config/macos-entitlement-policy.json are updated together.",
+      "sourceOfTruth": [
+        "Sources/QwenVoice.entitlements",
+        "config/macos-entitlement-policy.json",
+        "scripts/release.sh"
+      ],
+      "needs": [
+        "mac",
+        "keyboard"
+      ],
+      "updated": "2026-12-01",
+      "unparkWhen": "After the 3.2 iOS App Store submission lifts the focus lock (target: macOS 3.2.1).",
+      "notes": "Parked 2026-12-01 from counter-verified external v3.2.0 audit (AUD-F02). VocelloCLI already runs the same in-process MLX 0.32.3 runtime under Hardened Runtime with zero entitlements and release.sh re-signs Sparkle.framework with the same Developer ID team, so removing both CS exceptions is likely viable once empirically verified on a signed Mac DMG."
+    },
+    {
+      "id": "BKL-93",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads",
+      "status": "parked",
+      "blockedBy": [],
+      "gate": "The three immutable 1.7B hybrid-attn model bundles are mirrored to a maintainer-controlled object store (such as Cloudflare R2), IOSModelDeliverySupport and HuggingFaceDownloader allowlist and fall back to it using the same pinned SHA-256 digests, config/model-host-availability-policy.json and website/public/privacy/index.html are updated, and failover tests pass.",
+      "sourceOfTruth": [
+        "config/model-host-availability-policy.json",
+        "Sources/iOSSupport/Services/IOSModelDeliverySupport.swift",
+        "Sources/QwenVoiceCore/HuggingFaceDownloader.swift"
+      ],
+      "needs": [
+        "mac",
+        "keyboard"
+      ],
+      "updated": "2026-12-01",
+      "unparkWhen": "After the 3.2 iOS App Store submission lifts the focus lock and the maintainer approves a secondary mirror host (target: 3.3).",
+      "notes": "Parked 2026-12-01 from counter-verified external v3.2.0 audit (AUD-F03). Today Hugging Face (PowerBeef02/*) is the single download host with automaticHostFallbackAllowed=false (ASR-09). Mitigated for 3.2.0 review via a fresh 24-hour ASR-09 proof; post-launch mirror failover removes the single-host bottleneck."
+    },
+    {
+      "id": "BKL-94",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Pair IOSDeviceEligibilityPolicy's iPad16+ wildcard with a runtime RAM floor",
+      "status": "parked",
+      "blockedBy": [],
+      "gate": "IOSDeviceEligibilityPolicy and IOSAppBootstrap pair the iPad16+ machine-identifier wildcard with a ProcessInfo.processInfo.physicalMemory floor (>= 7_000_000_000 bytes, cleanly separating 6 GB from 8 GB hardware), with deterministic unit tests covering sub-8 GB future iPad identifiers.",
+      "sourceOfTruth": [
+        "Sources/iOSSupport/Services/IOSDeviceEligibilityPolicy.swift",
+        "Sources/iOS/IOSAppBootstrap.swift"
+      ],
+      "needs": [
+        "mac"
+      ],
+      "updated": "2026-12-01",
+      "unparkWhen": "After the 3.2 iOS App Store submission lifts the focus lock (target: iOS 3.2.1).",
+      "notes": "Parked 2026-12-01 from counter-verified external v3.2.0 audit (AUD-F07). No sub-8 GB iPad16+ hardware ships today and UIRequiredDeviceCapabilities enforces iphone-performance-gaming-tier, but adding a runtime RAM floor prevents misclassifying a future 6 GB base iPad."
+    },
+    {
+      "id": "BKL-95",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Replace residual try! default decodes and as! layer casts in VocelloQwen3Core",
+      "status": "parked",
+      "blockedBy": [],
+      "gate": "The four compile-time empty-JSON try! default decodes in MLXAudioTTS and the as! casts in Qwen3TTSSpeechTokenizer.swift and MLXAudioCodecs/Mimi/Transformer.swift are replaced with explicit Swift defaults and typed layer dispatch, with Qwen3RuntimeTests passing.",
+      "sourceOfTruth": [
+        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+        "Packages/VocelloQwen3Core/Sources/MLXAudioCodecs/Mimi/Transformer.swift",
+        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift"
+      ],
+      "needs": [
+        "mac"
+      ],
+      "updated": "2026-12-01",
+      "unparkWhen": "After the 3.2 iOS App Store submission lifts the focus lock (alongside DW-03).",
+      "notes": "Parked 2026-12-01 from counter-verified external v3.2.0 audit (AUD-F05). Counter-verification confirmed all four try! sites decode compile-time '{}' literals (never disk JSON) and the pinned Qwen3 checkpoints satisfy Mimi/TransformerLayer's fixed config, but Mimi/Transformer.swift:285-288 would trap if a future config enabled gating, rms_norm or nil layerScale."
+    },
+    {
+      "id": "BKL-96",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Modularize publish_benchmark_history.py and benchmark_history.py",
+      "status": "parked",
+      "blockedBy": [],
+      "gate": "scripts/publish_benchmark_history.py (~5,205 lines) and scripts/benchmark_history.py (~4,803 lines) are split into focused tested modules under scripts/lib/ with no schema or output drift and their full pytest suites passing.",
+      "sourceOfTruth": [
+        "scripts/publish_benchmark_history.py",
+        "scripts/benchmark_history.py"
+      ],
+      "needs": [
+        "mac"
+      ],
+      "updated": "2026-12-01",
+      "unparkWhen": "After the 3.2 iOS App Store submission lifts the focus lock.",
+      "notes": "Parked 2026-12-01 from counter-verified external v3.2.0 audit (AUD-F08). Keep tracked pre-3.0 JSON benchmark records intact so roadmap.py archive evidence continues resolving, and keep PR CI Linux-only (PA-23); focus cleanup on splitting the two ~5k-line benchmark scripts."
     },
     {
       "id": "ER-01",

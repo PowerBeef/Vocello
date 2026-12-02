@@ -34,11 +34,8 @@ jobs:
           [ -n "$xcode" ] || { echo "no Xcode 27 on this image" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
           sudo xcode-select -s "$xcode"
           xcodebuild -version
-          NUMPY_PIN="$(python3 -c "import json; print(json.load(open('config/toolchain.json'))['native']['numpy']['version'])")"
-          PYTEST_PIN="$(python3 -c "import json; print(json.load(open('config/toolchain.json'))['native']['pytest']['version'])")"
-          XDIST_PIN="$(python3 -c "import json; print(json.load(open('config/toolchain.json'))['native']['pytest-xdist']['version'])")"
-          python3 -m pip install --quiet --break-system-packages "numpy==${NUMPY_PIN}" "pytest==${PYTEST_PIN}" "pytest-xdist==${XDIST_PIN}" \
-            || python3 -m pip install --quiet "numpy==${NUMPY_PIN}" "pytest==${PYTEST_PIN}" "pytest-xdist==${XDIST_PIN}"
+          python3 -m pip install --quiet --break-system-packages --require-hashes -r config/ci-python-requirements.txt \
+            || python3 -m pip install --quiet --require-hashes -r config/ci-python-requirements.txt
           ./scripts/install_pinned_tools.sh
           echo "$HOME/.qwenvoice-pinned-tools/bin" >> "$GITHUB_PATH"
           if ! xcrun metal --version >/dev/null 2>&1; then

@@ -90,7 +90,7 @@ suite also needs numpy, pytest and pytest-xdist at the pinned versions; this rea
 manifest exactly as CI does:
 
 ```sh
-python3 -m pip install --user --break-system-packages $(python3 -c 'import json; n = json.load(open("config/toolchain.json"))["native"]; print(" ".join(k + "==" + n[k]["version"] for k in ("numpy", "pytest", "pytest-xdist")))')
+python3 -m pip install --user --break-system-packages --require-hashes -r config/ci-python-requirements.txt
 ```
 
 Homebrew marks its Python as externally managed; `--user` installs the pins into your user

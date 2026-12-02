@@ -137,12 +137,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install ripgrep and the pinned numpy
+      - name: Install ripgrep and the pinned Python requirements
         run: |
           set -euo pipefail
           sudo apt-get install -y --no-install-recommends ripgrep
-          NUMPY_PIN="$(python3 -c "import json; print(json.load(open('config/toolchain.json'))['native']['numpy']['version'])")"
-          python3 -m pip install --quiet --break-system-packages "numpy==${NUMPY_PIN}"
+          python3 -m pip install --quiet --break-system-packages --require-hashes -r config/ci-python-requirements.txt
 
       # First and on its own, so a Dependabot action bump names its fix in the
       # failing step: the workflow SHAs moved and config/toolchain.json must move
@@ -221,10 +220,7 @@ jobs:
       - name: Install pinned numpy, pytest, ripgrep and zsh
         run: |
           set -euo pipefail
-          NUMPY_PIN="$(python3 -c "import json; print(json.load(open('config/toolchain.json'))['native']['numpy']['version'])")"
-          PYTEST_PIN="$(python3 -c "import json; print(json.load(open('config/toolchain.json'))['native']['pytest']['version'])")"
-          XDIST_PIN="$(python3 -c "import json; print(json.load(open('config/toolchain.json'))['native']['pytest-xdist']['version'])")"
-          python3 -m pip install --quiet --break-system-packages "numpy==${NUMPY_PIN}" "pytest==${PYTEST_PIN}" "pytest-xdist==${XDIST_PIN}"
+          python3 -m pip install --quiet --break-system-packages --require-hashes -r config/ci-python-requirements.txt
           sudo apt-get install -y --no-install-recommends ripgrep zsh
 
       - name: Product and tooling tests

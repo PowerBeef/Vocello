@@ -37,7 +37,7 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/Library/Caches/pip
-        key: pip-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('config/toolchain.json') }}
+        key: pip-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('config/toolchain.json', 'config/ci-python-requirements.txt') }}
 
     - name: Select and validate native toolchain
       shell: bash
@@ -60,12 +60,10 @@ runs:
         swift --version
         # xcodegen, ripgrep, xcbeautify and shellcheck are SHA-pinned release
         # artifacts (mixed runner image pools make brew's formula index
-        # nondeterministic mid-roll); numpy pip-pins to the manifest version.
-        NUMPY_PIN="$(python3 -c "import json; print(json.load(open('config/toolchain.json'))['native']['numpy']['version'])")"
-        PYTEST_PIN="$(python3 -c "import json; print(json.load(open('config/toolchain.json'))['native']['pytest']['version'])")"
-        XDIST_PIN="$(python3 -c "import json; print(json.load(open('config/toolchain.json'))['native']['pytest-xdist']['version'])")"
-        python3 -m pip install --quiet --break-system-packages "numpy==${NUMPY_PIN}" "pytest==${PYTEST_PIN}" "pytest-xdist==${XDIST_PIN}" \
-          || python3 -m pip install --quiet "numpy==${NUMPY_PIN}" "pytest==${PYTEST_PIN}" "pytest-xdist==${XDIST_PIN}"
+        # nondeterministic mid-roll); Python pins and transitive dependencies
+        # install with --require-hashes from config/ci-python-requirements.txt (BKL-61).
+        python3 -m pip install --quiet --break-system-packages --require-hashes -r config/ci-python-requirements.txt \
+          || python3 -m pip install --quiet --require-hashes -r config/ci-python-requirements.txt
         ./scripts/install_pinned_tools.sh
         echo "$HOME/.qwenvoice-pinned-tools/bin" >> "$GITHUB_PATH"
         export PATH="$HOME/.qwenvoice-pinned-tools/bin:$PATH"

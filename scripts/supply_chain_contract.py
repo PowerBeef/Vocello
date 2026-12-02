@@ -34,6 +34,10 @@ ACTION = re.compile(
 # The same references with their trailing version comment (`@<sha> # v7.0.1`).
 ACTION_WITH_VERSION = re.compile(ACTION.pattern + r"(?:[ \t]+#[ \t]*(\S+))?", re.MULTILINE)
 PACKAGE_RESOLVED = Path("QwenVoice.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
+CI_PYTHON_REQUIREMENTS = Path("config/ci-python-requirements.txt")
+CI_PYTHON_PACKAGES = ("numpy", "pytest", "pytest-xdist")
+PIP_REQUIREMENT_SPEC = re.compile(r"^([A-Za-z0-9_.-]+)==([^\s;#\\]+)(?:\s*;\s*([^\\#]+?))?$")
+PIP_HASH_TOKEN = re.compile(r"^--hash=sha256:([0-9a-f]{64})$")
 SYNC_HINT = (
     "run `python3 scripts/supply_chain_contract.py --sync-actions` and commit "
     "config/toolchain.json in the same change"
@@ -95,6 +99,115 @@ def sparkle_pin_errors(root: Path, manifest: dict) -> list[str]:
     return errors
 
 
+def _parse_hashed_requirements(path: Path) -> tuple[dict[str, str], list[str]]:
+    """Parse a `--require-hashes` requirements file into ({normalized_pkg: version}, errors)."""
+    try:
+        raw_lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as error:
+        return {}, [f"{CI_PYTHON_REQUIREMENTS}: {error}"]
+    joined: list[tuple[int, str]] = []
+    buffer = ""
+    start_line = 0
+    for index, raw in enumerate(raw_lines, 1):
+        stripped = raw.strip()
+        if not buffer:
+            if not stripped or stripped.startswith("#"):
+                continue
+            start_line = index
+        if stripped.endswith("\\"):
+            buffer += stripped[:-1].rstrip() + " "
+        else:
+            buffer += stripped
+            joined.append((start_line, buffer.strip()))
+            buffer = ""
+    if buffer:
+        return {}, [f"{CI_PYTHON_REQUIREMENTS}:{start_line}: trailing line continuation"]
+
+    pinned: dict[str, str] = {}
+    errors: list[str] = []
+    for line_no, entry in joined:
+        head, *rest = entry.split("--hash=")
+        spec_text = head.strip()
+        match = PIP_REQUIREMENT_SPEC.fullmatch(spec_text)
+        if not match:
+            errors.append(
+                f"{CI_PYTHON_REQUIREMENTS}:{line_no}: expected exact 'name==version' pin, got {spec_text!r}"
+            )
+            continue
+        package = match.group(1).lower().replace("_", "-")
+        version = match.group(2)
+        if package in pinned:
+            errors.append(f"{CI_PYTHON_REQUIREMENTS}:{line_no}: duplicate requirement for {package}")
+            continue
+        if not rest:
+            errors.append(f"{CI_PYTHON_REQUIREMENTS}:{line_no}: {package}=={version} has no --hash=sha256 entry")
+            continue
+        seen_hashes: set[str] = set()
+        for chunk in rest:
+            token = "--hash=" + chunk.strip()
+            hash_match = PIP_HASH_TOKEN.fullmatch(token)
+            if not hash_match:
+                errors.append(
+                    f"{CI_PYTHON_REQUIREMENTS}:{line_no}: {package}=={version} carries invalid hash token {token!r}"
+                )
+                continue
+            digest = hash_match.group(1)
+            if digest in seen_hashes:
+                errors.append(f"{CI_PYTHON_REQUIREMENTS}:{line_no}: duplicate sha256 hash on {package}=={version}")
+            seen_hashes.add(digest)
+        pinned[package] = version
+    return pinned, errors
+
+
+def python_requirements_errors(root: Path, manifest: dict) -> list[str]:
+    """CI and signing runners install Python packages only with --require-hashes."""
+    native = manifest.get("native", {}) if isinstance(manifest.get("native"), dict) else {}
+    expected = {
+        pkg: str(native[pkg].get("version") or "")
+        for pkg in CI_PYTHON_PACKAGES
+        if isinstance(native.get(pkg), dict)
+    }
+    req_path = root / CI_PYTHON_REQUIREMENTS
+    ci_yaml_files: list[Path] = []
+    for base in (root / ".github/workflows", root / ".github/actions"):
+        if base.is_dir():
+            ci_yaml_files.extend(sorted(base.rglob("*.yml")))
+    pip_sites: list[tuple[Path, int, str]] = []
+    for yaml_path in ci_yaml_files:
+        for line_no, raw in enumerate(yaml_path.read_text(encoding="utf-8").splitlines(), 1):
+            stripped = raw.strip()
+            if stripped.startswith("#"):
+                continue
+            if "pip install" in stripped:
+                pip_sites.append((yaml_path, line_no, stripped))
+    if not req_path.exists() and not expected and not pip_sites:
+        return []
+    errors: list[str] = []
+    if not req_path.is_file():
+        errors.append(f"missing hashed requirements file {CI_PYTHON_REQUIREMENTS}")
+        pinned: dict[str, str] = {}
+    else:
+        pinned, parse_errors = _parse_hashed_requirements(req_path)
+        errors.extend(parse_errors)
+        if not pinned and not parse_errors:
+            errors.append(f"{CI_PYTHON_REQUIREMENTS}: contains no pinned requirements")
+    for pkg, version in sorted(expected.items()):
+        actual = pinned.get(pkg)
+        if actual is None:
+            errors.append(f"{CI_PYTHON_REQUIREMENTS}: missing direct pin for {pkg}=={version}")
+        elif actual != version:
+            errors.append(
+                f"{CI_PYTHON_REQUIREMENTS}: {pkg} is {actual} but config/toolchain.json native.{pkg} pins {version}"
+            )
+    for yaml_path, line_no, command in pip_sites:
+        rel = yaml_path.relative_to(root)
+        if "--require-hashes" not in command or f"-r {CI_PYTHON_REQUIREMENTS.as_posix()}" not in command:
+            errors.append(
+                f"{rel}:{line_no}: pip install must use --require-hashes -r {CI_PYTHON_REQUIREMENTS.as_posix()}"
+            )
+    return errors
+
+
 def validate(root: Path, installed: str | None = None) -> list[str]:
     errors: list[str] = []
     manifest_path = root / "config/toolchain.json"
@@ -131,6 +244,7 @@ def validate(root: Path, installed: str | None = None) -> list[str]:
     for repository in sorted(set(configured_actions) - used_actions):
         errors.append(f"config/toolchain.json: configured action is unused: {repository}")
     errors.extend(sparkle_pin_errors(root, manifest))
+    errors.extend(python_requirements_errors(root, manifest))
 
     dependabot_path = root / ".github/dependabot.yml"
     dependabot = dependabot_path.read_text(encoding="utf-8") if dependabot_path.is_file() else ""

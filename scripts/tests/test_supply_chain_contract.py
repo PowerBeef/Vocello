@@ -234,6 +234,54 @@ class SupplyChainContractTests(unittest.TestCase):
         # A `- uses:` step (no `name:` first) is held to the same pin contract.
         self.assertTrue(any("not pinned to a full SHA" in e for e in module.validate(self.root)))
 
+    def test_hashed_python_requirements_match_toolchain_and_workflows(self) -> None:
+        self.write_toolchain(
+            {"actions/checkout": {"version": "v4", "sha": self.sha},
+             "actions/upload-artifact": {"version": "v4", "sha": self.sha}},
+            native={
+                "numpy": {"version": "2.4.6", "versionCommand": ["python3", "-c", "pass"]},
+                "pytest": {"version": "9.1.1", "versionCommand": ["python3", "-c", "pass"]},
+                "pytest-xdist": {"version": "3.8.0", "versionCommand": ["python3", "-c", "pass"]},
+            },
+        )
+        req_path = self.root / module.CI_PYTHON_REQUIREMENTS
+        digest = "a" * 64
+        valid_reqs = (
+            f"numpy==2.4.6 \\\n    --hash=sha256:{digest}\n"
+            f"pytest==9.1.1 \\\n    --hash=sha256:{digest}\n"
+            f"pytest-xdist==3.8.0 \\\n    --hash=sha256:{digest}\n"
+        )
+        req_path.write_text(valid_reqs, encoding="utf-8")
+        action_dir = self.root / ".github/actions/native-toolchain"
+        action_dir.mkdir(parents=True, exist_ok=True)
+        action_path = action_dir / "action.yml"
+        action_path.write_text(
+            "runs:\n  steps:\n    - run: python3 -m pip install --require-hashes -r config/ci-python-requirements.txt\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(module.validate(self.root), [])
+
+        # Missing hash fails.
+        req_path.write_text("numpy==2.4.6\npytest==9.1.1\npytest-xdist==3.8.0\n", encoding="utf-8")
+        self.assertTrue(any("no --hash=sha256 entry" in e for e in module.validate(self.root)))
+
+        # Version drift against config/toolchain.json fails.
+        req_path.write_text(valid_reqs.replace("numpy==2.4.6", "numpy==2.4.5"), encoding="utf-8")
+        self.assertTrue(any("numpy is 2.4.5" in e for e in module.validate(self.root)))
+
+        # Unhashed pip install in an action or workflow fails.
+        req_path.write_text(valid_reqs, encoding="utf-8")
+        action_path.write_text(
+            "runs:\n  steps:\n    - run: python3 -m pip install numpy==2.4.6\n",
+            encoding="utf-8",
+        )
+        self.assertTrue(any("must use --require-hashes" in e for e in module.validate(self.root)))
+
+    def test_the_repository_python_requirements_agree(self) -> None:
+        root = SCRIPT.parent.parent
+        manifest = json.loads((root / "config/toolchain.json").read_text(encoding="utf-8"))
+        self.assertEqual(module.python_requirements_errors(root, manifest), [])
+
 
 class ReleaseCredentialHygieneTests(unittest.TestCase):
     """Execute real workflow blocks with dummy bytes; never call Apple/ASC tools.

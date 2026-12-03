@@ -158,14 +158,15 @@ class CandidateAcceptanceTests(unittest.TestCase):
     def test_runner_may_descend_from_the_candidate_by_tests_only(self):
         ancestor = unittest.mock.Mock(returncode=0)
         self.assertEqual(candidate.runner_relation("a" * 40, "a" * 40, ROOT), "exact")
-        changed = "Tests/VocelloiOSUITests/x.swift\0scripts/y.py\0config/roadmap.json\0docs/a b.md\0"
+        changed = "Tests/VocelloiOSUITests/x.swift\0scripts/y.py\0config/roadmap.json\0docs/a b.md\0Packages/VocelloQwen3Core/.github/FUNDING.yml\0"
         with patch.object(candidate.subprocess, "run", return_value=ancestor) as run, \
              patch.object(candidate.subprocess, "check_output", return_value=changed) as diff:
             self.assertEqual(candidate.runner_relation("a" * 40, "b" * 40, ROOT), "test-only-descendant")
         self.assertEqual(run.call_args.args[0], ["git", "merge-base", "--is-ancestor", "a" * 40, "b" * 40])
         self.assertEqual(diff.call_args.args[0],
                          ["git", "diff", "--no-renames", "--name-only", "-z", "a" * 40, "b" * 40])
-        for product in ("Sources/iOS/RootView.swift", "Packages/VocelloQwen3Core/Package.swift", "project.yml",
+        for product in ("Sources/iOS/RootView.swift", "Packages/VocelloQwen3Core/Package.swift",
+                        "Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift", "project.yml",
                         "QwenVoice.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
                         "Sources/iOS/Caf\u00e9 View.swift"):
             with self.subTest(product=product), \

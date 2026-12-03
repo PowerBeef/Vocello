@@ -40,8 +40,20 @@ SCENARIOS["first-launch"] = [JOURNEYS + "testFirstLaunchOnboardingAndModels"]
 # The installed binary is fixed, so a runner from a later commit still tests it
 # faithfully when nothing the app is built from changed since the candidate's commit:
 # its sources, its package and pins, and the project spec that sets its targets.
-PRODUCT_PREFIXES = ("Sources/", "Packages/", "QwenVoice.xcodeproj/")
+PRODUCT_PREFIXES = ("Sources/", "QwenVoice.xcodeproj/")
 PRODUCT_FILES = ("project.yml",)
+PACKAGE_MANIFEST_FILES = ("Package.swift", "Package.resolved")
+
+
+def is_product_input(path: str) -> bool:
+    if path.startswith(PRODUCT_PREFIXES) or path in PRODUCT_FILES:
+        return True
+    if path.startswith("Packages/"):
+        parts = Path(path).parts
+        if len(parts) < 3:
+            return True
+        return parts[2] == "Sources" or parts[2] in PACKAGE_MANIFEST_FILES or parts[2].startswith("Package@")
+    return False
 
 
 COLON_PATH_ERROR_RE = re.compile(r"(?:NSFilePath|NSURL)\s*=\s*[^\r\n]*:[^\r\n]*(?:spindump|CrashReporter)", re.IGNORECASE)
@@ -202,7 +214,7 @@ def runner_relation(candidate: str, head: str, root: Path) -> str:
     # Without renames a move out of Sources/ names both paths; -z keeps every byte.
     changed = subprocess.check_output(["git", "diff", "--no-renames", "--name-only", "-z", candidate, head],
                                       cwd=root, text=True).split("\0")
-    if any(path.startswith(PRODUCT_PREFIXES) or path in PRODUCT_FILES for path in changed if path):
+    if any(is_product_input(path) for path in changed if path):
         raise ValueError("product inputs changed since the candidate commit")
     return "test-only-descendant"
 

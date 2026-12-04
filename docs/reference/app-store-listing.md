@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-29
+reviewed: 2026-12-04
 summary: App Store listing draft for Vocello for iPhone 3.2.0 (en-US), reconciled from the 2026-11-01/10 App Store Connect 3.0.0 entry against the shipped attn hybrid baseline (retained unchanged for 3.2 under RF-70) and RF-73 App Store readiness safeguards. Pushing remaining updates to App Store Connect needs a separate explicit request.
 sourceOfTruth:
   - config/public-product-facts.json
@@ -52,30 +52,39 @@ Every claim below traces to a source listed above. Counts in parentheses are App
 ### Promotional text (170)
 
 ```text
-Hear your script in a built-in voice, a voice you describe, or a clone of a voice you own or have permission to use. Every take is generated locally on your iPhone.
+Proven performance. Private by design. Hear your script in a built-in voice, a voice you describe, or a permitted voice clone, generated locally on your iPhone.
 ```
 
 ### Description (4000)
 
 ```text
-Vocello turns your scripts into speech, and the work happens on your iPhone. There is no account, no cloud service and no usage meter: once a voice model is installed, every take is generated locally.
+Proven performance. Private by design.
+
+Vocello is a local voice studio for your iPhone. Write a script, choose or describe a voice, and Vocello speaks it with a 1.7-billion-parameter speech model running locally on Apple Silicon in Swift and MLX. There is no account, no cloud service, no subscription and no usage meter.
 
 Three ways to make a voice
 
-- Built-in Voice: nine speakers, with English, Chinese, Japanese and Korean natives. Pick a delivery such as Neutral, Calm, Whisper or Sad, or describe in your own words how a line should sound.
-- Voice Design: describe a voice in plain words, such as "a warm, deep narrator with a subtle British accent," and Vocello shapes a new voice around it. Save the ones you like and use them in any script.
-- Voice Cloning: record a short clip, or import a WAV, MP3, AIFF or M4A file, of a voice you own or have permission to use. Vocello follows that reference voice. Add the clip's words, or transcribe them locally, for the strongest clone.
+- Built-in Voice: nine speakers across ten languages, with English, Chinese, Japanese and Korean natives. Pick a delivery such as Neutral, Sad, Calm or Whisper, or describe in your own words how a line should sound. Exporting Built-in Voice takes is free.
+- Voice Design: describe a new voice in plain words, such as "a warm, clear narrator with a gentle British accent," and Vocello shapes a voice around your voice brief locally on your iPhone. Save the ones you like and use them in any script.
+- Voice Cloning: record a short clip, or import a WAV, MP3, AIFF or M4A file, of a voice you own or have permission to use. Vocello follows that reference voice. Add the clip's words, or transcribe them locally, so your Saved Voice reuses a prepared clone prompt for the strongest match.
 
-Long scripts and many languages
+Measured speed and long scripts
 
-- Keep typing past the single-take limit and your script becomes a long-form project. Regenerate any one segment without redoing the rest.
+- Made for real projects, not short demos. On iPhone 17 Pro, warm generation runs at a 0.59 median real-time factor across all three modes (below 1.0 is faster than listening speed), with bounded memory across long sessions.
+- Keep typing past the single-take limit and your script becomes a long-form project that plays while the remaining segments generate. Regenerate any one segment without redoing the rest.
 - Generate speech in English, Chinese, Japanese, Korean, German, French, Russian, Portuguese, Spanish and Italian. The interface is available in ten languages too, chosen separately from the speech language.
 
 Keep, reuse and share
 
-- Every take lands in History with its settings and the seed it used. Pin a seed to reproduce a take, or leave it unpinned for a fresh one each time.
+- Every take lands in Generation History with its settings and the seed it used. Pin a seed to reproduce a take, or leave it unpinned for a fresh reading each time.
 - Saved Voices keep your designed and cloned voices ready for the next script.
-- Share or save a take through the share sheet.
+- Share or save exported audio through the share sheet.
+
+Free to use, one optional unlock
+
+- Generation, listening, seed pinning, Generation History and Saved Voices are free in every mode, with no daily cap.
+- Exporting Built-in Voice takes is free too, so complete voiceovers and narration can be saved and shared without paying.
+- One optional one-time purchase, Design & Clone Export, unlocks exporting Voice Design and Voice Cloning audio outside Vocello. There is no subscription.
 
 Private by design
 
@@ -84,8 +93,7 @@ Private by design
 
 Before you start
 
-- Vocello requires an iPhone 15 Pro or later, or an eligible Apple silicon or A17 Pro iPad with 8 GB+ memory (in portrait compatibility mode). Generation is fastest on the newest devices; on an iPhone 15 Pro, a take can take longer to generate than it lasts, so the live preview may pause while it catches up. That is normal, and the finished take plays without pauses. Each voice mode uses its own model of about 2.2 GB, downloaded once over Wi-Fi, or over cellular data if you allow it in Settings; keep at least 5 GB free while a model installs.
-- Generation, listening, History and Saved Voices are free in every mode, and so is exporting Built-in Voice takes. One optional in-app purchase, Design & Clone Export, unlocks exporting Voice Design and Voice Cloning audio.
+- Vocello requires an iPhone 15 Pro or later, or an eligible Apple Silicon or A17 Pro iPad with 8 GB+ memory (in portrait compatibility mode). On an iPhone 15 Pro, a take can take longer to generate than it lasts, so live preview may pause while it catches up; the finished take plays without pauses. Each voice mode uses its own model of about 2.2 GB, downloaded once over Wi-Fi, or over cellular data if you allow it in Settings; keep at least 5 GB free while a model installs.
 - Takes come from an AI model and can contain mistakes, such as a missing word or a delivery that misses the request. Vocello rejects takes that fail its audio check instead of saving them; generate again for a different take.
 
 Privacy Policy: https://vocello.vercel.app/privacy/

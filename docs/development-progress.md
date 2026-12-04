@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-11-29
+reviewed: 2026-12-04
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,6 +17,15 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
 through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every checkpoint before them.
 
 ## Resume now
+
+### December 4 (`3.2.0` staged in App Store Connect — `asc validate` 0 blocking, ready for final `RF-16` submit)
+
+**App Store Connect live state (verified via readback & `asc validate` on `2026-12-04`):**
+- **Version & build:** `3.2.0` (`9b81e984-745c-4fa9-898b-3acd1fee09ea`), `PREPARE_FOR_SUBMISSION`, **`releaseType: MANUAL`** (*Pending Developer Release*), **build `34`** (`367ea750-b4dd-415a-9946-bbb66da26f5f`, `v3.2.0-ios.4`, `VALID`, `APP_STORE_ELIGIBLE`) attached.
+- **Listing, screenshots & review attachment:** Finalized `en-US` Promotional Text (`160/170`) & Description (`3,782/4,000`), `RF-63` Review Notes (`3,986/4,000` UTF-8 B, `147` territories — `CHN` excluded, EU-27 pending DSA), **5 curated lossless `1206×2622` (`09:41`) screenshots** (`APP_IPHONE_61`, `COMPLETE`), and sample-locked **`2m 28s` (`5.2 MB`) `RF-66` demo video** (`Vocello-3.2.0-iOS-App-Review-Demo.mp4`, `COMPLETE`, attachment `dc7ea971-9f1d-4a59-9aad-e8dc10fa9af9`).
+- **IAP `Design & Clone Export` (`6809878634`):** Updated review note + locked `1206×2622` review screenshot (`COMPLETE`) → **`READY_TO_SUBMIT`**, `147` territories matching App (`CHN` + EU-27 disabled), Small Business Program `15%` active (`$16.99` proceeds on `$19.99 USD`).
+- **Validation & hosting proof:** `asc validate --ipa Vocello.ipa` returned **`0 errors, 0 blocking`**. Fresh 24 h **`ASR-09`** North America range (`HTTP 206`) & full-digest SHA-256 proof (`HTTP 200`, `2026-12-04T18:09:21Z`, valid through `2026-12-05T18:09:21Z`) saved under `build/artifacts/app-store/`.
+- **Remaining action (`RF-16`):** Maintainer confirms the `3.2.0` page in App Store Connect, clicks **Add for Review** attaching `Design & Clone Export` inside the **same** `3.2.0` draft submission (never standalone), and submits. After EU DSA Trader verification completes, enable the 27 EU territories on both App and IAP together (no new binary or re-review needed).
 
 ### November 29 (`v3.2.0-ios.4` build `34` `VALID` in TestFlight + `RF-17` PASS + App Store conformance remediation)
 

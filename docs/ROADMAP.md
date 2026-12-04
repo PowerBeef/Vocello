@@ -17,7 +17,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 | Plan | Status | Owner | Progress |
 | --- | --- | --- | --- |
-| `release-first-3-0-2026-09` | active | release-qa | 66/96 (69%) |
+| `release-first-3-0-2026-09` | active | release-qa | 90/96 (94%) |
 | `audit-remediation-2026-09` | parked | backend-and-platform | 3/8 (38%) |
 | `autonomous-validation-remediation-2026-08` | parked | release-qa | 13/17 (76%) |
 | `benchmark-telemetry-audit-2026-09` | parked | backend-and-platform | 2/6 (33%) |
@@ -39,12 +39,10 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
 
-### Mac, remotely (79)
+### Mac, remotely (72)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
-- `ASR-06` (planned) Define and verify sensitive-file protection and backup policy (also: iPhone)
-- `ASR-09` (planned) Prove reviewer access to immutable model hosting
 - `AUD-03` (parked) Studio screens stop owning generation Tasks
 - `AUD-04` (parked) Clone readiness reflects the context it actually has (also: iPhone)
 - `AUD-06` (parked) iOS modals hide their background from VoiceOver (also: iPhone)
@@ -116,20 +114,12 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `RF-06` (parked) characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)
 - `RF-30` (parked) Cross-process History for the app and the CLI
 - `RF-31` (parked) CLI parity record, documentation and qualification
-- `RF-44` (planned) Core overhaul, stage 0: instruments and the regression net (also: iPhone)
-- `RF-45` (planned) Core overhaul, stage 1: submission layer (also: iPhone)
-- `RF-46` (planned) Core overhaul, stage 2a: the frame pipeline, identity-preserving
-- `RF-47` (planned) Core overhaul, stage 3: memory (also: iPhone)
-- `RF-52` (planned) Quality remediation, stage 2: clone conditioning parity (also: iPhone)
 - `UIF-08` (parked) Native acceptance of the iOS-derived screens on current source
 
-### At the keyboard (17)
+### At the keyboard (11)
 
 Needs the maintainer present: a permission prompt, a keychain or password, a release or account action only they may perform.
 
-- `ASR-02` (planned) Resolve Hugging Face processing and App Privacy disclosure
-- `ASR-05` (planned) Refresh reviewer notes, metadata guidance, and App Store screenshots (also: iPhone)
-- `ASR-11` (planned) Audit live App Store Connect and regional compliance read-only
 - `BKL-27` (parked) Import the iOS signing identity non-extractable in the release workflow
 - `BKL-41` (parked) Release Vocello for iPhone in the EU with trader status
 - `BKL-54` (parked) A farm runner restart drops the test filter and reruns the whole UI bundle
@@ -139,25 +129,16 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: Mac, remotely)
 - `ER-07` (parked) iPhone memory budget from measured limits
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: Mac, remotely)
-- `RF-02` (planned) complete Apple prerequisites and the consolidated qualified-decision packet
-- `RF-16` (planned) Submit 3.2.0 for App Review on the maintainer's explicit go
+- `RF-16` (in-flight) Submit 3.2.0 for App Review on the maintainer's explicit go
 - `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
-- `RF-48` (planned) Core overhaul, stage 4: finalization, preview and the heat pause (also: iPhone)
-- `RF-63` (planned) Fit the 3.2 App Review notes into 4,000 UTF-8 bytes
 
-### iPhone (56)
+### iPhone (38)
 
 Needs the paired iPhone, in a window the maintainer announces.
 
-- `ASR-05` (planned) Refresh reviewer notes, metadata guidance, and App Store screenshots (also: At the keyboard)
-- `ASR-06` (planned) Define and verify sensitive-file protection and backup policy (also: Mac, remotely)
 - `ASR-12` (parked) Complete current signed-candidate physical-device acceptance
-- `AUD-01` (planned) iOS launch and deep-link dead ends
-- `AUD-02` (planned) One owner for the iOS audio session
 - `AUD-04` (parked) Clone readiness reflects the context it actually has (also: Mac, remotely)
 - `AUD-06` (parked) iOS modals hide their background from VoiceOver (also: Mac, remotely)
-- `AUD-07` (planned) Verify recovery from an unverified StoreKit purchase
-- `AUD-09` (planned) Smoke test01 owns the fixture it depends on
 - `AUD-12` (parked) Migrate off the deprecated audio-session interruption keys (also: Mac, remotely)
 - `AV-08` (parked) P2 — qualify multilingual output beyond a single cohort (also: Mac, remotely)
 - `AV-09` (parked) P2 — make stateful physical-device lanes independently repeatable
@@ -192,18 +173,6 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `PA-18` (parked) Public claims match what each download ships
 - `PA-20` (parked) Accessibility and localization reach every surface (also: Mac, remotely)
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: Mac, remotely)
-- `RF-15` (in-flight) Risk-based acceptance of the processed 3.2.0 candidate on the iPhone
-- `RF-35` (planned) iPhone model downloads may use cellular data, off by default with an opt-in switch
-- `RF-41` (planned) iPhone model downloads show their size and ask before they start
-- `RF-44` (planned) Core overhaul, stage 0: instruments and the regression net (also: Mac, remotely)
-- `RF-45` (planned) Core overhaul, stage 1: submission layer (also: Mac, remotely)
-- `RF-47` (planned) Core overhaul, stage 3: memory (also: Mac, remotely)
-- `RF-48` (planned) Core overhaul, stage 4: finalization, preview and the heat pause (also: At the keyboard)
-- `RF-51` (planned) Quality remediation, stage 1: clone input correctness
-- `RF-52` (planned) Quality remediation, stage 2: clone conditioning parity (also: Mac, remotely)
-- `RF-55` (planned) Quality remediation, stage 5: model precision and the hybrid model
-- `RF-59` (planned) One model: the attn hybrid replaces Speed and Quality, and the model selector is retired
-- `RF-66` (planned) Record a demo video of the shipping flow on a physical iPhone
 - `VLR-07` (parked) Complete physical-device closure and publish the privacy-safe report
 
 ## Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission
@@ -216,65 +185,14 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
-| `ASR-02` | planned | Resolve Hugging Face processing and App Privacy disclosure | — |
-| `ASR-05` | planned | Refresh reviewer notes, metadata guidance, and App Store screenshots | `RF-12` |
-| `ASR-06` | planned | Define and verify sensitive-file protection and backup policy | `RF-12` |
-| `ASR-09` | planned | Prove reviewer access to immutable model hosting | `RF-09` |
-| `ASR-11` | planned | Audit live App Store Connect and regional compliance read-only | `RF-02` |
-| `AUD-01` | planned | iOS launch and deep-link dead ends | `RF-15` |
-| `AUD-02` | planned | One owner for the iOS audio session | — |
-| `AUD-07` | planned | Verify recovery from an unverified StoreKit purchase | — |
-| `AUD-09` | planned | Smoke test01 owns the fixture it depends on | `RF-15` |
 | `DW-03` | parked | Development workflow: product-side quality (audit Phase 2) | — |
 | `DW-04` | parked | Development workflow: longer-term modernization (audit Phase 3) | — |
-| `RF-02` | planned | complete Apple prerequisites and the consolidated qualified-decision packet | `RF-01` |
-| `RF-15` | in-flight | Risk-based acceptance of the processed 3.2.0 candidate on the iPhone | `RF-12` |
-| `RF-16` | planned | Submit 3.2.0 for App Review on the maintainer's explicit go | `RF-15`, `RF-17`, `RF-35`, `RF-36`, `RF-41`, `RF-42`, `ASR-05`, `ASR-06`, `ASR-11`, `RF-02`, `ASR-02`, `ASR-04`, `ASR-09`, `AUD-01`, `AUD-02`, `AUD-07`, `AUD-09`, `F-01`, `F-16`, `DA-04`, `RF-45`, `RF-46`, `RF-47`, `RF-48`, `RF-50`, `RF-51`, `RF-52`, `RF-53`, `RF-54`, `RF-55`, `RF-57`, `RF-62`, `RF-63`, `RF-65`, `RF-66`, `RF-68`, `RF-69`, `RF-70`, `RF-72`, `RF-73` |
+| `RF-16` | in-flight | Submit 3.2.0 for App Review on the maintainer's explicit go | `RF-15`, `RF-17`, `RF-35`, `RF-36`, `RF-41`, `RF-42`, `ASR-05`, `ASR-06`, `ASR-11`, `RF-02`, `ASR-02`, `ASR-04`, `ASR-09`, `AUD-01`, `AUD-02`, `AUD-07`, `AUD-09`, `F-01`, `F-16`, `DA-04`, `RF-45`, `RF-46`, `RF-47`, `RF-48`, `RF-50`, `RF-51`, `RF-52`, `RF-53`, `RF-54`, `RF-55`, `RF-57`, `RF-62`, `RF-63`, `RF-65`, `RF-66`, `RF-68`, `RF-69`, `RF-70`, `RF-72`, `RF-73` |
 | `RF-23` | parked | The Mac app offers new versions and installs them through Sparkle | — |
 | `RF-30` | parked | Cross-process History for the app and the CLI | — |
 | `RF-31` | parked | CLI parity record, documentation and qualification | — |
-| `RF-35` | planned | iPhone model downloads may use cellular data, off by default with an opt-in switch | `RF-12` |
-| `RF-41` | planned | iPhone model downloads show their size and ask before they start | `RF-12` |
-| `RF-44` | planned | Core overhaul, stage 0: instruments and the regression net | — |
-| `RF-45` | planned | Core overhaul, stage 1: submission layer | `RF-44` |
-| `RF-46` | planned | Core overhaul, stage 2a: the frame pipeline, identity-preserving | `RF-44` |
-| `RF-47` | planned | Core overhaul, stage 3: memory | `RF-44` |
-| `RF-48` | planned | Core overhaul, stage 4: finalization, preview and the heat pause | `RF-44` |
-| `RF-51` | planned | Quality remediation, stage 1: clone input correctness | — |
-| `RF-52` | planned | Quality remediation, stage 2: clone conditioning parity | `RF-50` |
-| `RF-55` | planned | Quality remediation, stage 5: model precision and the hybrid model | `RF-50` |
-| `RF-59` | planned | One model: the attn hybrid replaces Speed and Quality, and the model selector is retired | `RF-55` |
-| `RF-63` | planned | Fit the 3.2 App Review notes into 4,000 UTF-8 bytes | `RF-73` |
-| `RF-66` | planned | Record a demo video of the shipping flow on a physical iPhone | — |
 
 ### Open items in detail
-
-- **`ASR-02`** (planned) — Resolve Hugging Face processing and App Privacy disclosure.
-  gate: Maintainer decision 2026-10-12, no paid counsel: the maintainer records the App Privacy answers for the model-download flow, from Hugging Face's published privacy policy and the request fields the downloader sends, with the rationale in docs/reference/content-rights-review.md; then PrivacyInfo.xcprivacy, the website and in-app policy, the App Store privacy answers and the reviewer notes are made mutually consistent. The current Data Not Collected assertion survives only if that recorded rationale supports it under Apple's third-party-partner and retention definitions.
-
-- **`ASR-05`** (planned) — Refresh reviewer notes, metadata guidance, and App Store screenshots.
-  gate: Reviewer notes must use current Ready terminology and exact catalog-derived download/storage expectations; metadata instructions must match Apple's current iPhone screenshot rule; and a current signed candidate must provide privacy-safe physical-device screenshots at an accepted size for the iPhone slot App Store Connect requires (the 6.3-inch Dynamic Island medium display per Apple's specifications on 2026-11-03, which the iPhone 17 Pro captures at 1206x2622), with no clipping, stale UI, diagnostics, personal data, or misleading claims.
-
-- **`ASR-06`** (planned) — Define and verify sensitive-file protection and backup policy.
-  gate: A machine-readable path contract must classify models, downloads, caches, imported/recorded references, prepared clone data, saved voices, generated audio, History, and diagnostics by backup and data-protection policy. Source must apply the intended protection without breaking background delivery, and signed-device evidence must verify file attributes, backup exclusion, deletion, and relaunch behavior.
-
-- **`ASR-09`** (planned) — Prove reviewer access to immutable model hosting.
-  gate: The exact anonymous catalog URLs must be probed from each distribution region the maintainer records as in scope for 3.2.0 (a recorded North-America-only scope, with the residual risk for other regions noted, satisfies this) for ownership, availability, range/download behavior, rate limits, and digest identity; a monitored outage response and digest-preserving fallback decision must be documented; and reviewer notes must state exact size, time, network/disk requirements, recovery, and offline behavior after installation.
-
-- **`ASR-11`** (planned) — Audit live App Store Connect and regional compliance read-only.
-  gate: Read-only (web portal or the asc-* skills; no automated inventory), redact and validate the live app identity, platforms, categories, availability/pricing, metadata/localizations/URLs, screenshots, review contact/notes, privacy answers, content-rights and export declarations, current age rating, DSA trader and regional fields, agreements/tax/banking readiness, and all existing build states. Qualified legal/privacy decisions must be recorded; no metadata or build mutation is authorized.
-
-- **`AUD-01`** (planned) — iOS launch and deep-link dead ends.
-  gate: A dependency-bootstrap failure offers retry and restart rather than a terminal screen; opening a file during first run never presents the import cover over the onboarding cover; both proven on the phone by iOS smoke. Code fix and deterministic tests land before the RF-09 freeze; the device proof comes from RF-15's acceptance of the processed candidate (2026-10-12 rebaseline).
-
-- **`AUD-02`** (planned) — One owner for the iOS audio session.
-  gate: Playback after a recording is audible on the phone; the shared player sets its category before playing; both AVAudioPlayer owners observe interruption and route change; iOS smoke covers record-then-play in one journey. Code fix and deterministic tests land before the RF-09 freeze; the device proof comes from RF-15's acceptance of the processed candidate (2026-10-12 rebaseline).
-
-- **`AUD-07`** (planned) — Verify recovery from an unverified StoreKit purchase.
-  gate: A consented StoreKit lane establishes verification-failure and retry/Restore behavior; the resulting handling policy preserves fail-closed entitlements and has deterministic repeated/delayed-update tests. Do not unconditionally finish unverified transactions without that evidence. Code fix and deterministic tests land before the RF-09 freeze; the device proof comes from RF-15's acceptance of the processed candidate (2026-10-12 rebaseline).
-
-- **`AUD-09`** (planned) — Smoke test01 owns the fixture it depends on.
-  gate: Smoke explicitly preflights its saved-clone prerequisite with an actionable absent-fixture result, or creates and restores it through genuine UI; a consented smoke run preserves unrelated data and has a defined clean-store outcome. Needed before RF-15 runs smoke on the processed candidate (2026-10-12 rebaseline).
 
 - **`DW-03`** (parked) — Development workflow: product-side quality (audit Phase 2).
   gate: Audit P2-1 to P2-7 land with the release candidate's evidence: target-scoped dev optimization so MLX and packages build at -O, dwarf test builds and a registered compilation cache, a shared framework instead of compiling app files into VocelloCoreTests by path, Swift Testing for new parametrized and property tests, test-adequacy work (fakes that reach the code, ground-truth assertions, load-coordinator and runtime seam tests, interleavings, a nightly shipped-configuration run), the strictness ratchet and the observability items; release build settings stay identical unless a change is reviewed as a release change.
@@ -284,13 +202,7 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
   gate: Audit P3-1 to P3-5: CI on Xcode 27 with CONV-21 once runners offer it; @Observable, Mutex and fewer AnyView; NonisolatedNonsendingByDefault and strict memory safety behind the UI stall gate; Periphery, a Python type checker and website type checks (each new tool approved first); lane orchestration moved into tested Python modules.
   unparkWhen: After the 3.2 iPhone App Review submission (RF-16), by maintainer decision 2026-11-01.
 
-- **`RF-02`** (planned) — complete Apple prerequisites and the consolidated qualified-decision packet.
-  gate: Under ASR-02/ASR-04/ASR-08/ASR-10/ASR-11, complete bounded read-only account, distribution-key/profile/entitlement, agreement and version checks and a confirmed-unused build number. Reuse support and bundled attribution; consolidate provider metadata/retention, model distribution, previews, marketing audio/artwork, privacy, content rights, age rating, export, and regional decisions. Every field has evidence or a named external dependency; the maintainer's own privacy and rights decisions are recorded before closure (2026-10-12: no paid counsel), including the Paid Apps agreement, tax and banking the export purchase needs. Authentication failures remain failures.
-
-- **`RF-15`** (in-flight) — Risk-based acceptance of the processed 3.2.0 candidate on the iPhone.
-  gate: On the processed TestFlight build, through the repository XCUITest stack (rows it cannot drive: the maintainer by hand; decision 2026-11-17) with no Simulator, diagnostics build, retry or historical substitution: iOS smoke; first-run onboarding and the shipping model download; a take in each mode (Built-in, Design, Clone from a recorded reference, with playback after recording) in English and French; long-form generation and segment regeneration; export without and with the purchase, restore, and a cancelled or unverified purchase (AUD-07); saved-voice save and delete (F-01; replacement is macOS-only, covered by repository tests, maintainer decision 2026-10-14); a one-word script (DA-04); the dependency-failure launch path and a file opened during onboarding (AUD-01); an offline relaunch; VoiceOver through Studio, Settings and the purchase sheet; the largest accessibility text size on Studio and Settings; and a machine screen of about 30 targeted takes across modes, languages and presets for gross failures (Fast QC, end of take, the better ASR family's edit rate and the language check; maintainer decision 2026-10-13: nobody listens), with subtle defects covered by RF-14's known limitation. Each failure is fixed (a new candidate reruns the affected rows) or accepted by the maintainer as a recorded known limitation. The 201-take campaign (ICA-04) and the full matrix (ASR-12) follow the submission.
-
-- **`RF-16`** (planned) — Submit 3.2.0 for App Review on the maintainer's explicit go.
+- **`RF-16`** (in-flight) — Submit 3.2.0 for App Review on the maintainer's explicit go.
   gate: Every other item of this plan is closed and App Store Connect is complete: metadata, screenshots, privacy answers, content rights, age rating, export compliance, reviewer notes and the export purchase attached to the version. The maintainer explicitly authorizes and submits; approval is not guaranteed, and a rejection reopens only the cited issue.
 
 - **`RF-23`** (parked) — The Mac app offers new versions and installs them through Sparkle.
@@ -304,45 +216,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 - **`RF-31`** (parked) — CLI parity record, documentation and qualification.
   gate: config/cli-parity.json maps every app feature to a command or a recorded exclusion; cli.md and an agent guide document the contract and MCP; the extended qualifier proves the History round trip, voices, long-form, MCP generate and cancel and app coexistence on the installed pkg and the copied DMG folder (RF-10); the CLI ships with the Mac release.
   unparkWhen: The iOS 3.2 submission is done.
-
-- **`RF-35`** (planned) — iPhone model downloads may use cellular data, off by default with an opt-in switch.
-  gate: Maintainer decision 2026-10-24: Wi-Fi only stays the default, and a Download over cellular switch in Settings > Models & Files > Voice Models lets a download start over cellular. The background session allows cellular and each request carries the switch's value, so with it off nothing changes (Wi-Fi Assist cannot reroute a download); macOS is unchanged. Turning the switch on or off applies to downloads that start afterwards. Done when deterministic tests cover the request flag, the copy is in all ten interface languages, the control audit exercises the switch, the routed check passes, the Swift review finds no blocker, and, proportionate to the change (maintainer 2026-10-24), the new candidate passes the RF-15 navigation row and one model reinstall over Wi-Fi unattended, plus one attended check on cellular with Wi-Fi off: with the switch off a download waits, and with it on a download completes. The iPhone freeze moves to the commit that carries it.
-
-- **`RF-41`** (planned) — iPhone model downloads show their size and ask before they start.
-  gate: Guideline 4.2.3(ii): before a new model download starts, from a Voice Models row's Install or Update or from Studio's install button, the app shows the model's download size and the networks it may use, and asks for confirmation; Repair and Retry continue an already confirmed download without asking. Onboarding states that each model is about 2 GB. Done when deterministic tests cover the navigation change, the copy is in all ten interface languages, every UI test that starts a download confirms it, the routed check passes, the Swift review finds no blocker, and a new candidate carries it, with RF-17's records and RF-15's rows rerun on that candidate.
-
-- **`RF-44`** (planned) — Core overhaul, stage 0: instruments and the regression net.
-  gate: Fixed-seed PCM digests per mode exist as a regression net; the loop's graph-build, enqueue and wait totals, kernel and user CPU and context switches per frame are in the published records; the two-tier split is measured on the M6; the command-buffer sweep has run, with its MLX keys registered and the phone's limits replayed on the Mac; per-chunk cache clears are compared on and off on the Mac; and the shipped configuration is compared with MLX_ENABLE_TF32=0 on Voice Cloning short takes, with a watermark detection check (report section 7, M1 to M5b).
-
-- **`RF-45`** (planned) — Core overhaul, stage 1: submission layer.
-  gate: MLX's command-buffer limits are set per chip class as constants before MLX starts; the cache is cleared once per take where the measured headroom allows; the generation thread's core placement is confirmed; residency sets are used during a take only if that measures faster. Each change keeps the fixed-seed PCM digest and shows a measured gain, no higher memory peak than the bands allow and no new interface hitches, on the Mac and, in an announced window, on the iPhone (report cards A1, A2, A4, A5).
-
-- **`RF-46`** (planned) — Core overhaul, stage 2a: the frame pipeline, identity-preserving.
-  gate: The token read lags one frame behind an in-graph seen-mask; the samplers are compiled with the same random stream; q, k, v and gate, up are fused; the talker's rotary step uses the same arithmetic in fewer kernels; the code-predictor frame is one compiled function if its random stream can be kept. Each step keeps the fixed-seed PCM digest and is measured alone, and the loop, samplers, prompt assembly, loading and diagnostics live in separate files (report cards A3, B1, B2, B3, B5; section 6.1).
-
-- **`RF-47`** (planned) — Core overhaul, stage 3: memory.
-  gate: The iPhone budget is 6,144 MB, with bands derived at launch from os_proc_available_memory() plus the footprint; the text embedding is read by row from the weights file; the model stays loaded longer while the app is in the foreground. Each change keeps the fixed-seed PCM digest and the resident saving is measured (report cards E1, E2, E4).
-
-- **`RF-48`** (planned) — Core overhaul, stage 4: finalization, preview and the heat pause.
-  gate: The watermark's weights are held across takes; marking, Fast QC and the hash run as chunks arrive, with every saved or exported take still marked and checked; the live preview's prebuffer follows measured speed; long-form pauses between segments, never inside a take, while the thermal state is serious or critical, and says why (report cards H1, H2, H3; section 8.3).
-
-- **`RF-51`** (planned) — Quality remediation, stage 1: clone input correctness.
-  gate: With no sample change for a good reference or for text that is already composed and single-spaced: audio-only is an explicit request state that a saved voice's stored transcript cannot override (G-02); enrollment sends a recognized transcript without edge coverage to review instead of Ready (G-01); the reference checks run on the original audio and reach the user, naming low source rates, near-silence and clipping, with the Mac's one-off reference under the duration policy and the iPhone's Stop under the same minimum as the Mac (G-08 to G-11); stored and sidecar transcripts take the Studio's whitespace shaping (G-12); scripts, briefs, instructions and transcripts are composed to NFC as the reference tokenizer composes them (A-18); audio preparation carries a version (G-13); the padding comment is corrected (A-12). Each lands with deterministic tests, and the iPhone surfaces are confirmed in a phone window.
-
-- **`RF-52`** (planned) — Quality remediation, stage 2: clone conditioning parity.
-  gate: Each change sits behind the stage-0 clone screen and is adopted only by its recorded rule: reference preparation that gives the same samples every time (the audio file reader and one converter call in place of the asset reader, found 2026-11-11), then the two-channel mixdown by the average in place of the sum over the square root of two; the encoder's split-half rotary with an encoder version in the speaker-feature identifier so stored prompts rebuild once (A-02, G-03); streamed transcript-backed clones decode with primed reference history (A-04, A-26); the reference's edges are trimmed and faded and the half-second padding is screened against none (A-12, G-07); the leading space on the clone target is screened per script family (A-11); a punctuated recognized transcript is screened against the unpunctuated one Apple's recognizer returns today (G-15).
-
-- **`RF-55`** (planned) — Quality remediation, stage 5: model precision and the hybrid model.
-  gate: A hybrid recipe is chosen by screens recorded before their takes, against both shipped models on clones, long-form projects and single takes; its built artifact reproduces its screened arm take for take; its speed is measured by the formal lane on a quiet Mac and its memory and speed on an iPhone (a farm run or an announced phone window). Publishing an artifact is the maintainer's step; the selector's removal is RF-59.
-
-- **`RF-59`** (planned) — One model: the attn hybrid replaces Speed and Quality, and the model selector is retired.
-  gate: The maintainer publishes the three hybrid artifacts and receipts pin them with exact sizes and SHA-256 digests; the catalog offers one model per mode on both platforms, and neither app shows a Speed/Quality choice; every mode's installed Speed and Quality folders are removed once any mode's model verifies (maintainer decision 2026-11-13); vocello accepts --variant quality, models use and prefer-lower-memory with a notice; memory bands follow the hybrid's measured peak; the formal speed lane and the iPhone's memory and speed (a farm run or an announced phone window) are recorded before the iOS submission; public facts, the README, website copy and benchmark baselines (a new lineage) follow with the release.
-
-- **`RF-63`** (planned) — Fit the 3.2 App Review notes into 4,000 UTF-8 bytes.
-  gate: The review notes in docs/reference/app-store-listing.md describe the 3.2 candidate (one model per mode and exact sizes, stripped Release diagnostics under 2.5.19, iPhone 15 Pro preview-pause note, portrait iPad compatibility under RF-42, demo video RF-66), clearly document 100% offline single-user local TTS with A1-D2 safeguards (consent, zero-tolerance terms at Settings > Privacy & Permissions > Terms of Use, mandatory AudioSeal + LIST/INFO + open verification, jurisdiction-neutral deployer disclosure reminder, 10-language impersonation guardrail, Settings > About > Report an Issue opening vocello.vercel.app/support/#report), explicitly clarify Hugging Face is a static read-only weight host with zero third-party AI APIs (5.1.2(i)), and proactively list Qwen3-TTS (Apache-2.0), AudioSeal (MIT), original artwork and generated previews (5.2 / USES_THIRD_PARTY_CONTENT); all <= 4,000 UTF-8 bytes and read back from ASC byte-identical.
-
-- **`RF-66`** (planned) — Record a demo video of the shipping flow on a physical iPhone.
-  gate: A screen recording from a signed candidate on a physical iPhone shows first launch, the download size prompt, the download, a take, the cloning consent screen and the export purchase, with no claim the status bar contradicts, and it is attached or linked for App Review.
 
 ## Specialist-audit remediation
 

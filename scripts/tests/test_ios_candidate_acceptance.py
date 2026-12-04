@@ -109,10 +109,15 @@ class CandidateAcceptanceTests(unittest.TestCase):
         self.assertEqual(plistlib.loads(plistlib.dumps(value)), value)
 
     def test_scenarios_select_only_their_journeys(self):
-        # `all` is every upgrade row; a fresh install's first launch stays its own row.
-        rows = {name: tests for name, tests in candidate.SCENARIOS.items() if name not in ("all", "first-launch")}
+        # `all` is every upgrade row; first-launch and review-demo stay standalone rows.
+        rows = {
+            name: tests
+            for name, tests in candidate.SCENARIOS.items()
+            if name not in ("all", "first-launch", "review-demo")
+        }
         self.assertEqual(candidate.SCENARIOS["all"], [test for tests in rows.values() for test in tests])
         self.assertTrue(set(candidate.SCENARIOS["first-launch"]).isdisjoint(candidate.SCENARIOS["all"]))
+        self.assertTrue(set(candidate.SCENARIOS["review-demo"]).isdisjoint(candidate.SCENARIOS["all"]))
         self.assertEqual(len(set(candidate.SCENARIOS["all"])), len(candidate.SCENARIOS["all"]))
         for name, tests in candidate.SCENARIOS.items():
             value = candidate.runner_configuration(self.configuration(),

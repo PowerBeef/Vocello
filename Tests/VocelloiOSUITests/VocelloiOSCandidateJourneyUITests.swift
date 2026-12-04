@@ -317,6 +317,225 @@ final class VocelloiOSCandidateJourneyUITests: VocelloiOSUITestCase {
         XCTAssertTrue(issues.isEmpty, "Accessibility audit issues:\n" + issues.joined(separator: "\n"))
     }
 
+    /// RF-66 (`--scenario review-demo`): a single, human-paced English product tour on the
+    /// installed TestFlight candidate covering Built-in Voice, Voice Design + on-device speech
+    /// transcription (`Save this voice`), Voices + Microphone recorder + Voice Cloning,
+    /// Generation History, and Settings (Voice Models, Design & Clone Export, Privacy &
+    /// Permissions, About, and Open Source & Licenses), with exact trim timestamps recorded
+    /// before setup/teardown language restoration.
+    func testAppReviewDemoWalkthrough() throws {
+        try beginCandidateSession()
+        defer { endSession() }
+
+        ensureAutoplayEnabled()
+        ensureCloneConsentEnabled()
+        for mode in VocelloUIBenchMatrix.Mode.allCases {
+            select(mode: mode)
+            let original = try XCTUnwrap(selectedStudioLanguage(), "Studio \(mode.rawValue) must show one selected language")
+            if original != "auto" && original != "english" {
+                let savedOriginal = original
+                registerSessionRestore { [unowned self] in
+                    self.select(mode: mode)
+                    self.chooseStudioLanguage(savedOriginal)
+                }
+                chooseStudioLanguage("english")
+            }
+        }
+        select(mode: .custom)
+        if element("studio_inlinePlayer_playPause").exists {
+            dismissCompletedPlayerAndAssertGenerateReady()
+        }
+        replaceScript(with: "")
+        // Register last so `endSession()` runs it first before any tab-based language/autoplay restore.
+        registerSessionRestore { [unowned self] in
+            self.dismissAnyOpenDemoModal()
+        }
+        demoBeat(2.0)
+        let demoStartEpoch = Date().timeIntervalSince1970
+
+        // 1. Built-in Voice: generate & play through to completion.
+        demoBeat(1.0)
+        replaceScript(with: "Welcome to Vocello. Every voice is generated locally on your iPhone, with no cloud upload and no account.")
+        demoBeat(0.9)
+        XCTAssertFalse(generateAndWaitForCompletedPlayer(timeout: 300).isEmpty)
+        playCompletedTakeOnceForDemo()
+        demoBeat(1.2)
+        dismissCompletedPlayerAndAssertGenerateReady()
+
+        // 2. Voice Design + on-device Speech Recognition in Save as Voice.
+        select(mode: .design)
+        demoBeat(0.9)
+        prepare(mode: .design)
+        demoBeat(0.9)
+        replaceScript(with: "Describe any voice in plain words, save the ones you like, and reuse them across every project.")
+        demoBeat(0.9)
+        XCTAssertFalse(generateAndWaitForCompletedPlayer(timeout: 300).isEmpty)
+        playCompletedTakeOnceForDemo()
+        demoBeat(1.0)
+
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: element("studio_inlinePlayer_saveAsVoice"), timeout: 20))
+        let saveNameField = element("saveVoice_nameField")
+        XCTAssertTrue(VocelloUIWait.exists(saveNameField, timeout: 30))
+        XCTAssertTrue(VocelloUITextEntry.replace(in: saveNameField, with: "Studio Narrator", timeout: 20))
+        if app.keyboards.firstMatch.exists {
+            saveNameField.typeText("\n")
+            _ = VocelloUIWait.condition("save-voice keyboard to dismiss", timeout: 15) {
+                !self.app.keyboards.firstMatch.exists
+            }
+        }
+        let saveButton = element("saveVoice_saveButton")
+        let audioOnly = element("saveVoice_useAudioOnlyButton")
+        XCTAssertTrue(VocelloUIWait.condition("on-device speech recognition to resolve", timeout: 120) {
+            (saveButton.exists && saveButton.isEnabled) || audioOnly.exists
+        })
+        demoBeat(2.4)
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: element("bottomSheet_close"), timeout: 20))
+        XCTAssertTrue(VocelloUIWait.disappears(saveNameField, timeout: 20))
+        demoBeat(0.8)
+        dismissCompletedPlayerAndAssertGenerateReady()
+
+        // 3. Voices library, Microphone recorder UI, and Voice Cloning generation.
+        select(tab: .voices)
+        demoBeat(1.8)
+        prepare(mode: .clone)
+        demoBeat(1.0)
+
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: element("studioChip_reference"), timeout: 20))
+        let recordNewClip = element("referenceClip_recordNewClip")
+        XCTAssertTrue(VocelloUIWait.exists(recordNewClip, timeout: 20))
+        demoBeat(1.2)
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: recordNewClip, timeout: 20))
+        let recordClose = element("iosRecord_close")
+        XCTAssertTrue(VocelloUIWait.exists(recordClose, timeout: 20))
+        demoBeat(2.0)
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: recordClose, timeout: 20))
+        XCTAssertTrue(VocelloUIWait.disappears(recordClose, timeout: 20))
+        let referenceSheetClose = element("bottomSheet_close")
+        if referenceSheetClose.exists {
+            _ = VocelloUIPrimaryAction.perform(on: referenceSheetClose, timeout: 10)
+            _ = VocelloUIWait.disappears(referenceSheetClose, timeout: 10)
+        }
+        if !element("studioChip_reference").label.contains(VocelloUIBenchMatrix.cloneVoiceID) {
+            prepare(mode: .clone)
+        }
+        demoBeat(0.8)
+        replaceScript(with: "Reference clips stay on your device, and every generated take carries an AudioSeal watermark.")
+        demoBeat(0.9)
+        XCTAssertFalse(generateAndWaitForCompletedPlayer(timeout: 300).isEmpty)
+        playCompletedTakeOnceForDemo()
+        demoBeat(1.4)
+
+        // 4. Generation History & full take sheet (seed + settings).
+        select(tab: .history)
+        demoBeat(2.0)
+        if let topRow = strictElementSnapshots(where: { $0.identifier.hasPrefix("historyRowTap_") })?
+            .sorted(by: { $0.frame.minY < $1.frame.minY }).first {
+            let rowControl = element(topRow.identifier)
+            if rowControl.exists && rowControl.isHittable,
+               VocelloUIPrimaryAction.perform(on: rowControl, timeout: 15),
+               VocelloUIWait.exists(element("iosPlayer_transcript"), timeout: 15) {
+                demoBeat(2.0)
+                XCTAssertTrue(VocelloUIPrimaryAction.perform(on: element("iosPlayer_close"), timeout: 15))
+                XCTAssertTrue(VocelloUIWait.disappears(element("iosPlayer_transcript"), timeout: 15))
+            }
+        }
+        demoBeat(1.0)
+
+        // 5. Settings: Voice Models, Design & Clone Export (IAP + Restore), Privacy & Permissions, About & Licenses.
+        openSettingsRoot()
+        demoBeat(1.6)
+
+        openVoiceModels()
+        demoBeat(2.4)
+        leaveVoiceModels()
+
+        openSettingsRoot()
+        let purchaseRow = element("iosSettings_exportPurchaseRow")
+        XCTAssertTrue(revealSettingsElement(purchaseRow, swipingUp: true))
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: purchaseRow, timeout: 20))
+        let purchaseClose = element("exportPurchase_close")
+        XCTAssertTrue(VocelloUIWait.exists(purchaseClose, timeout: 30))
+        XCTAssertTrue(
+            VocelloUIWait.condition("export purchase sheet settled", timeout: 30) {
+                let progress = self.element("exportPurchase_progress")
+                guard !progress.exists else { return false }
+                let buy = self.element("exportPurchase_buy")
+                let unlocked = self.element("exportPurchase_unlocked")
+                let reload = self.element("exportPurchase_reload")
+                return (buy.exists && buy.isEnabled) || unlocked.exists || (reload.exists && reload.isEnabled)
+            }
+        )
+        demoBeat(2.8)
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: purchaseClose, timeout: 20))
+        XCTAssertTrue(VocelloUIWait.disappears(purchaseClose, timeout: 20))
+        demoBeat(0.8)
+
+        openSettingsPage(for: "voiceCloning_consentAcknowledgment")
+        demoBeat(2.4)
+
+        openSettingsPage(for: "iosSettings_versionLabel")
+        demoBeat(2.0)
+        let attributions = element("iosSettings_openSourceRow")
+        if revealSettingsElement(attributions, swipingUp: true) {
+            XCTAssertTrue(VocelloUIPrimaryAction.perform(on: attributions, timeout: 20))
+            XCTAssertTrue(VocelloUIWait.exists(element("screen_openSourceLicenses"), timeout: 20))
+            demoBeat(2.0)
+            let openSourceBack = element("iosSettings_openSourceBackButton")
+            if revealSettingsElement(openSourceBack, swipingUp: false) {
+                XCTAssertTrue(VocelloUIPrimaryAction.perform(on: openSourceBack, timeout: 20))
+                XCTAssertTrue(VocelloUIWait.exists(element("screen_settings_about"), timeout: 20))
+            }
+        }
+
+        select(tab: .studio)
+        demoBeat(2.0)
+        let demoEndEpoch = Date().timeIntervalSince1970
+        let windowAttachment = XCTAttachment(
+            string: "{\"startEpoch\": \(demoStartEpoch), \"endEpoch\": \(demoEndEpoch)}\n"
+        )
+        windowAttachment.name = "rf66-demo-window.json"
+        windowAttachment.lifetime = .keepAlways
+        add(windowAttachment)
+    }
+
+    private func dismissAnyOpenDemoModal() {
+        if app.keyboards.firstMatch.exists, element("saveVoice_nameField").exists {
+            element("saveVoice_nameField").typeText("\n")
+            _ = VocelloUIWait.condition("save-voice keyboard to dismiss", timeout: 5) {
+                !self.app.keyboards.firstMatch.exists
+            }
+        }
+        for closeID in ["iosRecord_close", "iosPlayer_close", "exportPurchase_close", "bottomSheet_close"] {
+            let close = element(closeID)
+            if close.exists {
+                _ = VocelloUIPrimaryAction.perform(on: close, timeout: 10)
+                _ = VocelloUIWait.disappears(close, timeout: 10)
+            }
+        }
+    }
+
+    private func demoBeat(_ seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    private func playCompletedTakeOnceForDemo() {
+        let playPause = element("studio_inlinePlayer_playPause")
+        XCTAssertTrue(VocelloUIWait.exists(playPause, timeout: 10))
+        if playPause.label == "Pause" {
+            _ = VocelloUIWait.condition("live auto-play to finish cleanly", timeout: 35) {
+                playPause.exists && playPause.label == "Play"
+            }
+            return
+        }
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: playPause, timeout: 15))
+        _ = VocelloUIWait.condition("completed take playback to start", timeout: 10) {
+            playPause.exists && playPause.label == "Pause"
+        }
+        _ = VocelloUIWait.condition("completed take playback to finish", timeout: 35) {
+            playPause.exists && playPause.label == "Play"
+        }
+    }
+
     private func accessibilityIssues(
         on surface: String,
         for types: XCUIAccessibilityAuditType = .all

@@ -218,7 +218,11 @@ final class VocelloiOSCandidateJourneyUITests: VocelloiOSUITestCase {
 
     @discardableResult
     private func deleteThrowawayVoiceIfPresent() -> Bool {
-        let name = Self.throwawayVoiceName
+        deleteSavedVoiceIfPresent(named: Self.throwawayVoiceName)
+    }
+
+    @discardableResult
+    private func deleteSavedVoiceIfPresent(named name: String) -> Bool {
         guard let controls = revealSavedVoiceControls(named: name, timeout: 10) else { return false }
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: controls.menu, timeout: 20))
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: element("voicesDelete_\(name)"), timeout: 20))
@@ -329,6 +333,9 @@ final class VocelloiOSCandidateJourneyUITests: VocelloiOSUITestCase {
 
         ensureAutoplayEnabled()
         ensureCloneConsentEnabled()
+        let demoVoiceName = "Studio Narrator"
+        deleteSavedVoiceIfPresent(named: demoVoiceName)
+        deleteSavedVoiceIfPresent(named: VocelloUIBenchMatrix.cloneVoiceID)
         for mode in VocelloUIBenchMatrix.Mode.allCases {
             select(mode: mode)
             let original = try XCTUnwrap(selectedStudioLanguage(), "Studio \(mode.rawValue) must show one selected language")
@@ -362,12 +369,15 @@ final class VocelloiOSCandidateJourneyUITests: VocelloiOSUITestCase {
         demoBeat(1.2)
         dismissCompletedPlayerAndAssertGenerateReady()
 
-        // 2. Voice Design + on-device Speech Recognition in Save as Voice.
+        // 2. Voice Design + on-device Speech Recognition + saving "Studio Narrator".
         select(mode: .design)
         demoBeat(0.9)
         prepare(mode: .design)
         demoBeat(0.9)
-        replaceScript(with: "Describe any voice in plain words, save the ones you like, and reuse them across every project.")
+        replaceScript(
+            with: "Describe any voice in plain words, save the ones you like, and reuse them across every project. "
+                + "Every voice runs locally on your iPhone with Apple silicon and MLX."
+        )
         demoBeat(0.9)
         XCTAssertFalse(generateAndWaitForCompletedPlayer(timeout: 300).isEmpty)
         playCompletedTakeOnceForDemo()
@@ -376,7 +386,7 @@ final class VocelloiOSCandidateJourneyUITests: VocelloiOSUITestCase {
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: element("studio_inlinePlayer_saveAsVoice"), timeout: 20))
         let saveNameField = element("saveVoice_nameField")
         XCTAssertTrue(VocelloUIWait.exists(saveNameField, timeout: 30))
-        XCTAssertTrue(VocelloUITextEntry.replace(in: saveNameField, with: "Studio Narrator", timeout: 20))
+        XCTAssertTrue(VocelloUITextEntry.replace(in: saveNameField, with: demoVoiceName, timeout: 20))
         if app.keyboards.firstMatch.exists {
             saveNameField.typeText("\n")
             _ = VocelloUIWait.condition("save-voice keyboard to dismiss", timeout: 15) {
@@ -388,19 +398,42 @@ final class VocelloiOSCandidateJourneyUITests: VocelloiOSUITestCase {
         XCTAssertTrue(VocelloUIWait.condition("on-device speech recognition to resolve", timeout: 120) {
             (saveButton.exists && saveButton.isEnabled) || audioOnly.exists
         })
-        demoBeat(2.4)
-        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: element("bottomSheet_close"), timeout: 20))
-        XCTAssertTrue(VocelloUIWait.disappears(saveNameField, timeout: 20))
+        if !(saveButton.exists && saveButton.isEnabled), audioOnly.exists {
+            VocelloUIScroll.reveal(audioOnly, in: app)
+            XCTAssertTrue(VocelloUIPrimaryAction.perform(on: audioOnly, timeout: 20))
+        }
+        demoBeat(2.2)
+        VocelloUIScroll.reveal(saveButton, in: app)
+        XCTAssertTrue(VocelloUIWait.enabled(saveButton, timeout: 20))
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: saveButton, timeout: 20))
+        let keepDespiteWarning = element("voicesEnroll_keepDespiteWarning")
+        XCTAssertTrue(VocelloUIWait.condition("demo voice save to finish or ask about length", timeout: 90) {
+            !saveNameField.exists || keepDespiteWarning.exists
+        })
+        if keepDespiteWarning.exists {
+            XCTAssertTrue(VocelloUIPrimaryAction.perform(on: keepDespiteWarning, timeout: 20))
+        }
+        XCTAssertTrue(VocelloUIWait.disappears(saveNameField, timeout: 90))
         demoBeat(0.8)
         dismissCompletedPlayerAndAssertGenerateReady()
 
-        // 3. Voices library, Microphone recorder UI, and Voice Cloning generation.
+        // 3. Voices library, Microphone recorder UI, and Voice Cloning with "Studio Narrator".
         select(tab: .voices)
+        let savedDemoVoice = element("voicesRow_saved_\(demoVoiceName)")
+        XCTAssertTrue(VocelloUIWait.exists(savedDemoVoice, timeout: 30))
         demoBeat(1.8)
-        prepare(mode: .clone)
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: savedDemoVoice, timeout: 20))
+        XCTAssertTrue(
+            VocelloUIWait.condition("saved voice handoff to select Clone mode", timeout: 30) {
+                let clone = self.element("generateSection_clone")
+                return clone.exists && clone.isSelected
+            }
+        )
+        let selectedReference = element("studioChip_reference")
+        XCTAssertTrue(VocelloUIWait.label(selectedReference, contains: demoVoiceName, timeout: 30))
         demoBeat(1.0)
 
-        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: element("studioChip_reference"), timeout: 20))
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: selectedReference, timeout: 20))
         let recordNewClip = element("referenceClip_recordNewClip")
         XCTAssertTrue(VocelloUIWait.exists(recordNewClip, timeout: 20))
         demoBeat(1.2)
@@ -414,9 +447,6 @@ final class VocelloiOSCandidateJourneyUITests: VocelloiOSUITestCase {
         if referenceSheetClose.exists {
             _ = VocelloUIPrimaryAction.perform(on: referenceSheetClose, timeout: 10)
             _ = VocelloUIWait.disappears(referenceSheetClose, timeout: 10)
-        }
-        if !element("studioChip_reference").label.contains(VocelloUIBenchMatrix.cloneVoiceID) {
-            prepare(mode: .clone)
         }
         demoBeat(0.8)
         replaceScript(with: "Reference clips stay on your device, and every generated take carries an AudioSeal watermark.")

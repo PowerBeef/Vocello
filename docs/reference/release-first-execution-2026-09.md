@@ -1,8 +1,8 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-27
-summary: The 3.2 release path (Mac/CLI 3.2.0 live public release under RF-71; RF-68, RF-69, RF-70, RF-72, RF-73, and RF-62 closed; Paid Apps, tax, and banking Active with Small Business Program submitted ahead of v3.2.0-ios.1 and RF-16), the October 12 rebaseline, maintainer decisions, and focus-lock rules.
+reviewed: 2026-12-05
+summary: The 3.2 release path (Mac/CLI 3.2.0 live public release under RF-71; iOS 3.2.0 build 34 + Design & Clone Export submitted to App Review on 2026-12-05 under RF-16, WAITING_FOR_REVIEW), the October 12 rebaseline, maintainer decisions, and focus-lock rules.
 sourceOfTruth:
   - config/roadmap.json
   - config/quality-promotion-contract.json
@@ -11,17 +11,17 @@ sourceOfTruth:
 ---
 # Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission
 
-**Decision of 2026-11-21 (updated through 2026-11-27).** Mac and CLI 3.1.0 shipped on 2026-11-17
+**Decision of 2026-11-21 (updated through 2026-12-05).** Mac and CLI 3.1.0 shipped on 2026-11-17
 (`RF-61`) and **3.2.0** shipped live on 2026-11-26 (`v3.2.0`, `RF-71`, `33e65c15`). There are **no
-more 3.1 TestFlight builds** and no iOS 3.1 App Store release: **3.2.0** (`v3.2.0-ios.N` candidates)
-is the target for the iOS App Store submission (`RF-12`, `RF-15`, `RF-17`, `RF-16`). `RF-72`,
-**Pack B** (`RF-68`, `RF-69`), **Pack C** (`RF-70`, `RF-54`, `RF-57`, closed retaining the shipped
-`attn` hybrid unchanged), **`RF-71`**, **`RF-73`** (App Store safeguards, 8 GB+ iPad portrait
-compatibility, binary hygiene, 10-language impersonation guardrails, and website
-Terms/Privacy/Support updates), and **`RF-62`** (Age Rating `13+` + Nov 16 descriptors) are closed,
-and Paid Apps, tax forms, and banking are **Active** in App Store Connect with Apple Small Business
-Program enrollment submitted. Where historical notes or earlier items say 3.0.0 or 3.1.0 for the
-iPhone submission, read **3.2.0**.
+more 3.1 TestFlight builds** and no iOS 3.1 App Store release: on **2026-12-05**, **iOS `3.2.0`**
+(`v3.2.0-ios.4`, build **`34`**, `MANUAL` release) and **`Design & Clone Export`** (`6809878634`, `v1`)
+were submitted together in App Store Connect review submission **`958be849-7f34-4dfc-8bfc-500a69ff5cf6`**
+(`WAITING_FOR_REVIEW` at **`147` territories** — `CHN` excluded; EU-27 pending EU DSA Trader
+verification under `BKL-41`), closing **`RF-16`** after all prerequisite gates (`RF-02`, `RF-12`,
+`RF-15`, `RF-17`, `RF-35`, `RF-41`, `RF-42`, `RF-44`–`RF-48`, `RF-51`, `RF-52`, `RF-54`, `RF-55`,
+`RF-57`, `RF-59`, `RF-62`, `RF-63`, `RF-65`, `RF-66`, `RF-68`–`RF-70`, `RF-72`, `RF-73`, `ASR-02`,
+`ASR-04`–`ASR-06`, `ASR-09`, `ASR-11`, `AUD-01`, `AUD-02`, `AUD-07`, `AUD-09`) closed. Where
+historical notes or earlier items say 3.0.0 or 3.1.0 for the iPhone submission, read **3.2.0**.
 
 **Decision of 2026-11-14 (superseded for iOS by 2026-11-21).** There was no iOS 3.0 release: Mac and
 CLI 3.1 shipped first (`RF-61`), while iPhone-only checks waited for a phone window. The October 12
@@ -272,24 +272,22 @@ Between September 4 and October 12 the release did not move:
 
 ## The path
 
-The status below reflects the 2026-11-27 state; `config/roadmap.json` is the live item authority,
-[`../development-progress.md`](../development-progress.md) holds the active checkpoint, and
-[`ios-appstore-submission.md` §1](ios-appstore-submission.md#1-privacy--compliance-app-store-connect)
-holds live App Store Connect state. The path carries no dates since the maintainer removed them on
-November 10: each step ends at its exit, Mac and CLI 3.2.0 (`RF-71`), `RF-68`..`RF-70`, `RF-72`,
-`RF-73`, and `RF-62` are closed, Paid Apps / tax / banking are Active, and the remaining steps close
-on the **3.2.0** iPhone submission candidate (`v3.2.0-ios.1`).
+The status below reflects the **2026-12-05** post-submission state (`RF-16` closed); `config/roadmap.json`
+is the live item authority, [`../development-progress.md`](../development-progress.md) holds the active
+checkpoint, and [`ios-appstore-submission.md` §1](ios-appstore-submission.md#1-privacy--compliance-app-store-connect)
+holds live App Store Connect state. All eight steps are complete (`v3.2.0` live on Mac/CLI under `RF-71`;
+`v3.2.0-ios.4` build `34` + `Design & Clone Export` `WAITING_FOR_REVIEW` in App Store Connect under `RF-16`).
 
 | Step | Items | Exit | Who | Status |
 | --- | --- | --- | --- | --- |
-| 1 — decisions | RF-02, ASR-02, ASR-04, ASR-09 | Recorded privacy, rights and region answers; App Store Connect prerequisites, including the Paid Apps agreement | Maintainer; Antigravity drafts the facts | ASR-04 closed Nov 1; RF-02 Paid Apps, tax forms, and banking **Active** & Small Business Program submitted Nov 27 (only IAP review screenshot from `RF-12` + approval email remain); ASR-02 web App Privacy readback and ASR-09 24h North America proof remain |
-| 2 — before the freeze | RF-14; AUD-01, AUD-02, AUD-07, AUD-09, F-01, F-16, DA-04; BG-01, CONV-21, RF-18, RF-19 | D3 the default; the blockers' code fixes with deterministic tests; the engine-audit items with their iPhone proofs | Antigravity; the phone in an announced window | Done except AUD-01, AUD-02, AUD-07 and AUD-09, whose device proof comes from RF-15 |
-| 3 — export purchase | RF-13 | The purchase lane passes on the phone | Antigravity, in a phone window | Done Oct 16 |
-| 4 — freeze, 3.1/3.2 Mac/CLI, engine Pack B/C & RF-73 | ASR-08, RF-09, RF-61; RF-72, RF-68, RF-69, RF-70, RF-73, RF-71 | Freeze recorded; Mac/CLI 3.2.0 (`RF-71`) shipped; `RF-72`, Pack B (`RF-68`, `RF-69`), Pack C (`RF-70`), and `RF-73` closed | Antigravity; maintainer authorizes tags and pushes | **Done** (`v3.2.0` live public release at `33e65c15` Nov 26; `RF-68`..`RF-73` closed; 2.5.19 binary hygiene hardened `10d98182`) |
-| 5 — archive and TestFlight | ASR-10, ASR-07, RF-12 | A `v3.2.0-ios.N` candidate tag archives, verifies and uploads to internal TestFlight; the processed build installs with personal data preserved | Maintainer requests the tag; Antigravity verifies | Ready now: cut `v3.2.0-ios.1` via `ios_candidate_tag.py` on maintainer go, install processed TestFlight build, and verify Airplane Mode owned export |
-| 6 — acceptance and promotion | RF-15, ASR-06, RF-17, RF-65 | Risk-based acceptance of the processed 3.2.0 build, with a machine screen of its takes; exact-tag promotion evidence; `RF-65` AWS Device Farm iPhone 15 Pro check | Antigravity and the phone | Waiting for `v3.2.0-ios.1` (`RF-12`) |
-| 7 — store materials | ASR-05, ASR-11, RF-62, RF-63, RF-66 | Screenshots, 3.2.0 metadata, age-rating descriptors, privacy answers, reviewer notes, demo video; read-only account check | Maintainer; Antigravity prepares | **`RF-62` closed Nov 27** (`13+`, `sharedLocation=false`, `datingAndRelationships=false` verified via `asc`); `147` territories & Privacy Policy URL set; 3.2.0 version bump & reconciled `RF-63` copy/notes (`7ccacbc6`), `RF-66` demo video (App Review Attachment), `ASR-05` real-device screenshots, IAP review screenshot, and `ASR-11` remain |
-| 8 — submission | RF-16 | The maintainer submits 3.2.0 for App Review | Maintainer | On the maintainer's go (Manual Release, 2026 draft-submission IAP order); no date |
+| 1 — decisions | RF-02, ASR-02, ASR-04, ASR-09 | Recorded privacy, rights and region answers; App Store Connect prerequisites, including the Paid Apps agreement | Maintainer; Antigravity drafts the facts | **Done** (`ASR-04` Nov 1; `RF-02`, `ASR-02`, `ASR-09` closed Dec 4) |
+| 2 — before the freeze | RF-14; AUD-01, AUD-02, AUD-07, AUD-09, F-01, F-16, DA-04; BG-01, CONV-21, RF-18, RF-19 | D3 the default; the blockers' code fixes with deterministic tests; the engine-audit items with their iPhone proofs | Antigravity; the phone in an announced window | **Done** (`AUD-01`, `AUD-02`, `AUD-07`, `AUD-09` closed Dec 4) |
+| 3 — export purchase | RF-13 | The purchase lane passes on the phone | Antigravity, in a phone window | **Done** (Oct 16) |
+| 4 — freeze, 3.1/3.2 Mac/CLI, engine Pack B/C & RF-73 | ASR-08, RF-09, RF-61; RF-72, RF-68, RF-69, RF-70, RF-73, RF-71 | Freeze recorded; Mac/CLI 3.2.0 (`RF-71`) shipped; `RF-72`, Pack B (`RF-68`, `RF-69`), Pack C (`RF-70`), and `RF-73` closed | Antigravity; maintainer authorizes tags and pushes | **Done** (`v3.2.0` live public release at `33e65c15` Nov 26; `RF-68`..`RF-73` closed) |
+| 5 — archive and TestFlight | ASR-10, ASR-07, RF-12 | A `v3.2.0-ios.N` candidate tag archives, verifies and uploads to internal TestFlight; the processed build installs with personal data preserved | Maintainer requests the tag; Antigravity verifies | **Done** (`v3.2.0-ios.4` build `34` `VALID` & `APP_STORE_ELIGIBLE`; `RF-12` closed Nov 29) |
+| 6 — acceptance and promotion | RF-15, ASR-06, RF-17, RF-65 | Risk-based acceptance of the processed 3.2.0 build, with a machine screen of its takes; exact-tag promotion evidence; `RF-65` floor-device soak | Antigravity and the phone | **Done** (`RF-17` 6/6 & `RF-65` closed Nov 29; `RF-15` & `ASR-06` closed Dec 4) |
+| 7 — store materials | ASR-05, ASR-11, RF-62, RF-63, RF-66 | Screenshots, 3.2.0 metadata, age-rating descriptors, privacy answers, reviewer notes, demo video; read-only account check | Maintainer; Antigravity prepares | **Done** (`RF-62` Nov 27; `ASR-05`, `ASR-11`, `RF-63`, `RF-66` staged & closed Dec 4) |
+| 8 — submission | RF-16 | The maintainer submits 3.2.0 for App Review | Maintainer | **Done** (Submitted Dec 5 in `958be849-7f34-4dfc-8bfc-500a69ff5cf6` — iOS `3.2.0` build `34` + `Design & Clone Export` both `WAITING_FOR_REVIEW`, `MANUAL` release) |
 
 Mac and CLI 3.2.0 (`RF-71`) and the CI cutover to GA `xcode-27` (`DW-04`) have shipped; `RF-30` (CLI
 History writes) and `RF-23`'s signed Sparkle update proof wait for follow-up releases.

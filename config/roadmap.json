@@ -1501,9 +1501,9 @@
       "needs": [
         "keyboard"
       ],
-      "updated": "2026-11-29",
-      "unparkWhen": "The maintainer has a public contact address to show in the EU and asks for the EU release.",
-      "notes": "Maintainer decision, 2026-10-27: initial iOS release (now 3.2.0) ships outside the EU; 27 EU territories removed (account EU status in maintainer's private record, RF-02). 2026-11-25: China Mainland (CHN) also excluded, bringing both app and export IAP to 147 of 175 territories (ASR-11). Adding the EU back later requires trader verification first, then enabling the 27 EU territories on both app and export IAP; no new build or review needed. 2026-11-29: EU DSA Trader verification submitted (En cours de verification); maintainer decided to wait 1-3 business days for EU DSA approval and enable all 27 EU territories on both app and export IAP (174 territories, keeping CHN excluded) before submitting 3.2.0."
+      "updated": "2026-12-05",
+      "unparkWhen": "Apple approves EU DSA Trader verification in App Store Connect so all 27 EU territories can be enabled on both App and Design & Clone Export (147 -> 174, CHN excluded).",
+      "notes": "Maintainer decision, 2026-10-27: initial iOS release (now 3.2.0) ships outside the EU; 27 EU territories removed (account EU status in maintainer's private record, RF-02). 2026-11-25: China Mainland (CHN) also excluded, bringing both app and export IAP to 147 of 175 territories (ASR-11). Adding the EU back later requires trader verification first, then enabling the 27 EU territories on both app and export IAP; no new build or review needed. 2026-11-29: EU DSA Trader verification submitted (En cours de verification); maintainer decided to wait 1-3 business days for EU DSA approval and enable all 27 EU territories on both app and export IAP (174 territories, keeping CHN excluded) before submitting 3.2.0. 2026-12-05: EU DSA still TRADER_STATUS_VERIFICATION_STATUS_MISSING across all 27 EU territories; 3.2.0 + Design & Clone Export submitted at 147 territories under MANUAL release (RF-16, 958be849-7f34-4dfc-8bfc-500a69ff5cf6). Enable EU-27 (147 -> 174, CHN excluded) on both App and IAP once DSA clears."
     },
     {
       "id": "BKL-42",

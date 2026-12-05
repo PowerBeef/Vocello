@@ -674,7 +674,7 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 
 - **`BKL-41`** (parked) — Release Vocello for iPhone in the EU with trader status.
   gate: The maintainer declares EU trader status in App Store Connect (address, phone and email verified, proof-of-address document accepted), Vocello's Digital Services Act status reads trader, and the 27 EU territories are available again, verified with an asc read of the app's territory availability. No personal detail enters Git.
-  unparkWhen: The maintainer has a public contact address to show in the EU and asks for the EU release.
+  unparkWhen: Apple approves EU DSA Trader verification in App Store Connect so all 27 EU territories can be enabled on both App and Design & Clone Export (147 -> 174, CHN excluded).
 
 - **`BKL-42`** (parked) — The iPhone composer-typing perf test hangs restoring a non-System App Language under the keyboard.
   gate: VocelloiOSPerfUITests.test06ComposerTyping passes, and its teardown restores a non-System App Language, with the composer keyboard up: the session dismisses the keyboard before navigating to Settings, as it already does for History search.

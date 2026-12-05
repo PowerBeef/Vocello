@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-04
+reviewed: 2026-12-05
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,6 +17,15 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
 through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every checkpoint before them.
 
 ## Resume now
+
+### December 5 (Vocello iOS `3.2.0` + `Design & Clone Export` submitted to App Store Review — `RF-16` closed)
+
+**Submitted to App Store Review (`2026-12-05T07:15:55.946Z`):**
+- **Combined review submission:** `958be849-7f34-4dfc-8bfc-500a69ff5cf6` (`state: WAITING_FOR_REVIEW`, `2` items submitted together).
+- **App version:** iOS **`3.2.0`** (`9b81e984-745c-4fa9-898b-3acd1fee09ea`, `state: WAITING_FOR_REVIEW`, **`releaseType: MANUAL`** / *Pending Developer Release*), build **`34`** (`367ea750-b4dd-415a-9946-bbb66da26f5f`, signed tag `v3.2.0-ios.4` at `a906011f`).
+- **In-App Purchase:** **`Design & Clone Export`** (`6809878634`, `inAppPurchaseVersions` `57b996b4-a59a-4eef-b5dc-773e1eebec7f`, `state: WAITING_FOR_REVIEW`, `NON_CONSUMABLE`, `USD 19.99` base / `15%` Small Business proceeds).
+- **Territories & EU DSA follow-up (`BKL-41`):** Submitted at **`147` territories** on both App and IAP (`CHN` excluded; EU-27 disabled while Apple reviews EU DSA Trader status). Once EU DSA clears, enable the 27 EU territories on **both** App and IAP together (no new binary or re-review required), and release `3.2.0` manually when approved.
+- **In-review discipline:** Never pull or replace build `34` mid-review; answer any App Review questions in Resolution Center first so queue position is preserved. With **`RF-16`** closed, all non-parked items in `release-first-3-0-2026-09` are complete (`focusLock` remains in place until the maintainer chooses to unpark post-submission work).
 
 ### December 4 (`3.2.0` staged in App Store Connect — `asc validate` 0 blocking, ready for final `RF-16` submit)
 

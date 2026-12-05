@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-29
+reviewed: 2026-12-05
 summary: Operator checklist for shipping Vocello for iPhone to TestFlight / the App Store — account prerequisites, App Store Connect privacy and compliance rows, App Review notes, and the credential-bound archive/upload steps.
 sourceOfTruth:
   - project.yml
@@ -25,38 +25,20 @@ XCUITest evidence. External TestFlight distribution, App Review submission, and 
 release require the exact-tag iOS manifest in
 [`quality-promotion.md`](quality-promotion.md).
 
-**Current state (2026-11-29):** Mac and `vocello` CLI shipped **3.1.0** (`v3.1.0`, `RF-61`) on
-2026-11-17 and **3.2.0** (`v3.2.0`, `RF-71`, `33e65c15`) on 2026-11-26. By the maintainer's
-2026-11-21 decision, there are **no more 3.1 TestFlight builds** and no iPhone 3.0 or 3.1 App Store
-release: **3.2.0** (`v3.2.0-ios.4`, build `34`) is the target for the iOS App Store submission.
-`RF-72`, Pack B (`RF-68`, `RF-69`), Pack C (`RF-70`, `RF-54`, `RF-57`, closed retaining the shipped
-`attn` hybrid baseline unchanged), `RF-71`, `RF-73` (App Store safeguards, 8 GB+ iPad portrait
-compatibility admission superseding `RF-42`'s refusal, binary hygiene, 10-language impersonation
-guardrails, and website Terms/Privacy/Support updates), `RF-62`, `RF-12`, `RF-42`, `BKL-31`, and
-`RF-65` (Path A in `a23d28ff`, `project.yml` at `3.2.0` build `34`) have landed/closed. `release.yml`
-archived, verified and uploaded the historical 3.0.0 train (ASR-10 closed on build 24; builds 26 and
-27 remain in the 3.0 Public Beta under the maintainer's RF-17 waiver; build 30 `v3.0.0-ios.9` is
-superseded), the superseded internal 3.1.0 train (`v3.1.0-ios.1`–`v3.1.0-ios.3`, build 31), and
-prior 3.2.0 candidates (`v3.2.0-ios.2` build 32; `v3.2.0-ios.3` build 33 `VALID` in TestFlight). On
-2026-11-25, authorized App Store Connect prep applied Age Rating `13+`, `147` territories (excluding
-`CHN` alongside the 27 EU territories on both app and export IAP), and Privacy Policy URL readback;
-on 2026-11-27, `RF-62` closed (Nov 16 descriptors `sharedLocation: false`, `datingAndRelationships:
-false` completed and verified via read-only `asc age-rating view` readback) and the Paid Apps
-Agreement, tax forms, and banking became **Active** in App Store Connect with Apple Small Business
-Program enrollment submitted. On 2026-11-29, EU DSA Trader verification was submitted in App Store
-Connect (`En cours de vérification`) and the maintainer decided to wait 1–3 business days for EU DSA
-approval so `3.2.0` submits at **174 territories** (enabling EU-27 on both app and export IAP while
-keeping `CHN` excluded; `BKL-41`). The checkpoint ([`../development-progress.md`](../development-progress.md),
-Resume now) owns the live candidate state. The App Review submission waits for `v3.2.0-ios.4` (build
-`34`) TestFlight processing and promotion validation (`RF-17`), the grouped iPhone-window checks on
-processed TestFlight `3.2.0 (34)` (`RF-15`, `RF-35`, `RF-41`, `ASR-06`, `RF-66`, `ASR-05`
-screenshots, and the `RF-02` IAP review screenshot), EU DSA Trader verification (`BKL-41`),
-`ASR-09`, `ASR-11`, and the maintainer's go (`RF-16`). The App Review readiness audit
-(`2026-11-04-app-review-readiness.md`, archived in git history) is the historical 3.0 review
-baseline. Any App Store Connect metadata change (including bumping the App Store Connect version
-record from 3.0.0 to 3.2.0, switching `releaseType` to `MANUAL`, enabling EU-27 once DSA clears, and
-pasting the reconciled [`app-store-listing.md`](app-store-listing.md) copy), upload or submission
-still needs its own explicit authorization.
+**Current state (2026-12-05):** Mac and `vocello` CLI shipped **3.1.0** (`v3.1.0`, `RF-61`) on
+2026-11-17 and **3.2.0** (`v3.2.0`, `RF-71`, `33e65c15`) on 2026-11-26. On **2026-12-05**, **Vocello
+for iPhone `3.2.0`** (`9b81e984-745c-4fa9-898b-3acd1fee09ea`, `v3.2.0-ios.4`, build **`34`**,
+`releaseType: MANUAL`) and **`Design & Clone Export`** (`6809878634`, `v1`) were submitted together
+in App Store Connect review submission **`958be849-7f34-4dfc-8bfc-500a69ff5cf6`** (`WAITING_FOR_REVIEW`
+at **`147` territories** — `CHN` excluded and EU-27 disabled pending EU DSA Trader verification under
+`BKL-41`), closing **`RF-16`** after all prerequisite gates (`RF-02`, `RF-12`, `RF-15`, `RF-17`,
+`RF-35`, `RF-41`, `RF-42`, `RF-44`–`RF-48`, `RF-51`, `RF-52`, `RF-54`, `RF-55`, `RF-57`, `RF-59`,
+`RF-62`, `RF-63`, `RF-65`, `RF-66`, `RF-68`–`RF-70`, `RF-72`, `RF-73`, `ASR-02`, `ASR-04`–`ASR-06`,
+`ASR-09`, `ASR-11`, `AUD-01`, `AUD-02`, `AUD-07`, `AUD-09`) passed and closed. The checkpoint
+([`../development-progress.md`](../development-progress.md), Resume now) owns the live post-submission
+state. Any future App Store Connect mutation (including enabling EU-27 on both App and IAP once EU DSA
+Trader verification clears, replying in Resolution Center, or manually releasing `3.2.0` after
+approval) still needs its own explicit maintainer request.
 Physical-device XCUITest runs separately at coherent checkpoints; CI and archive packaging are
 deterministic-only ([`testing-runbook.md`](testing-runbook.md)). Local development builds derive the
 signing team from the keychain's Apple Development certificate (`scripts/ios_device.sh`).

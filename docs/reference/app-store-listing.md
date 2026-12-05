@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-04
+reviewed: 2026-12-05
 summary: App Store listing draft for Vocello for iPhone 3.2.0 (en-US), reconciled from the 2026-11-01/10 App Store Connect 3.0.0 entry against the shipped attn hybrid baseline (retained unchanged for 3.2 under RF-70) and RF-73 App Store readiness safeguards. Pushing remaining updates to App Store Connect needs a separate explicit request.
 sourceOfTruth:
   - config/public-product-facts.json
@@ -14,7 +14,7 @@ sourceOfTruth:
 ---
 # App Store listing: Vocello for iPhone 3.2.0 (en-US)
 
-**Status: 3.2.0 target draft reconciled with `main`'s shipped `attn` hybrid baseline (`RF-70` closed keeping `artifactVersion` `2026.11.13.1` unchanged) and `RF-65` Path A (`v3.2.0-ios.4`, build `34`). On 2026-11-25, authorized App Store Connect prep applied Age Rating `13+`, `147` territories (app and export IAP), and the Privacy Policy URL; on 2026-11-27, `RF-62` closed (`Shared Location = No`, `Dating and Relationships = No` API-verified) and Paid Apps / tax / banking became Active. On 2026-11-29, EU DSA Trader verification was submitted (`En cours de vérification`) and the maintainer decided to wait 1–3 business days for EU DSA approval and enable the 27 EU territories on both app and export IAP so `3.2.0` submits at `174` territories (China Mainland `CN` excluded). The live version record still holds `3.0.0` (`AFTER_APPROVAL`) until an explicit `3.2.0` metadata update (`MANUAL` release).**
+**Status: Submitted to App Store Review on `2026-12-05` (`RF-16` closed). Version `3.2.0` (`9b81e984-745c-4fa9-898b-3acd1fee09ea`, `MANUAL` release, build `34` / `v3.2.0-ios.4`) and `Design & Clone Export` (`6809878634`, `v1`) are both `WAITING_FOR_REVIEW` inside combined submission `958be849-7f34-4dfc-8bfc-500a69ff5cf6` at `147` territories (`CHN` excluded; EU-27 pending EU DSA Trader verification under `BKL-41`).**
 On 2026-11-01 (ASR-05), at the maintainer's request, the subtitle "Local AI voice studio", the
 promotional text, description, keywords and marketing URL, and the App Review contact and notes were
 entered in App Store Connect on version 3.0.0 and read back byte-identical. On 2026-11-02 (iPhone 15

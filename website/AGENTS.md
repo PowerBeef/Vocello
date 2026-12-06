@@ -154,6 +154,8 @@ Asset ownership:
     srcset of those widths; only the hero loads eagerly.
 - `public/assets/voice-samples/`: WAV samples referenced by `src/data/samples.js`. When audio
   changes, regenerate waveform arrays with `website/scripts/render-waveforms.mjs`.
+- `public/assets/video/`: the real-time iPhone showcase (`ios-showcase.mp4`) and its English WebVTT
+  captions (`ios-showcase-en.vtt`), referenced through `IOS_SHOWCASE` in `src/data/credits.js`.
 - `public/assets/favicon-32.png`, `apple-touch-icon.png` (180 px), `vocello-header-mark.png`, and
   `social_preview.png`: brand art. `src/data/release.js` mirrors the stable and fallback releases in
   `../config/public-product-facts.json`; download links name the stable tag.

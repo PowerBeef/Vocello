@@ -1182,6 +1182,7 @@ picture {
 
 /* A plain device frame: dark bezel, no glass. */
 .phone-frame {
+  position: relative;
   width: min(100%, 300px);
   padding: 7px;
   border-radius: 46px;
@@ -1195,6 +1196,58 @@ picture {
   width: 100%;
   height: auto;
   border-radius: 39px;
+}
+
+.iphone-video {
+  aspect-ratio: 604 / 1312;
+  background: #0A0B0E;
+  object-fit: cover;
+}
+
+.iphone-video-trigger {
+  position: absolute;
+  left: 50%;
+  top: 47%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 20px);
+  min-height: var(--tap);
+  padding: 8px 16px 8px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(237, 204, 138, 0.48);
+  background: rgba(17, 19, 24, 0.9);
+  color: var(--paper-50);
+  font: 600 14px/1 var(--font-text);
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55);
+  transition: transform 0.2s var(--ease-standard), border-color 0.2s var(--ease-standard), box-shadow 0.2s var(--ease-standard);
+}
+
+.iphone-video-trigger-icon {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--mode-custom);
+  color: var(--charcoal-900);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .iphone-video-trigger:hover {
+    transform: translate(-50%, -50%) scale(1.03);
+    border-color: rgba(237, 204, 138, 0.8);
+    box-shadow: 0 20px 44px rgba(0, 0, 0, 0.65);
+  }
+}
+
+.iphone-video-trigger:focus-visible {
+  outline: 2px solid var(--mode-custom);
+  outline-offset: 3px;
 }
 
 .iphone-shot-caption {
@@ -2342,6 +2395,12 @@ main > .section:first-child {
     margin-inline: auto;
   }
   .phone-frame { width: min(100%, calc(80svh * 0.46)); }
+  .iphone-video-trigger {
+    min-width: var(--tap);
+    padding: 8px;
+    justify-content: center;
+  }
+  .iphone-video-trigger-label { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

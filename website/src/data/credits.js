@@ -25,3 +25,12 @@ export const CLI_PKG = `${RELEASE_DOWNLOAD}/Vocello-macos26-cli.pkg`;
 export const CLI_DMG = `${RELEASE_DOWNLOAD}/Vocello-macos26-cli.dmg`;
 
 export const APP_STORE = "https://apps.apple.com/app/vocello/id6794692745";
+
+export const IOS_SHOWCASE = {
+  src: "/assets/video/ios-showcase.mp4",
+  captions: "/assets/video/ios-showcase-en.vtt",
+  poster: "/assets/screens/ios-studio.png",
+  width: 604,
+  height: 1312,
+  duration: "1:47",
+};

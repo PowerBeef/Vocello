@@ -1,11 +1,25 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon.jsx";
 import { Waveform } from "../components/Waveform.jsx";
 import { SAMPLES, DELIVERIES, DELIVERY_GROUPS } from "../data/samples.js";
 
+const MEDIA_EVENT = "vocello:media-play";
+
 export const Listen = () => {
   const [playing, setPlaying] = useState(null);
   const audioRef = useRef(null);
+
+  useEffect(() => {
+    const onExternalPlay = (/** @type {Event} */ event) => {
+      const detail = /** @type {CustomEvent<{ source?: string }>} */ (event).detail;
+      if (detail?.source !== "listen") {
+        audioRef.current?.pause();
+        setPlaying(null);
+      }
+    };
+    window.addEventListener(MEDIA_EVENT, onExternalPlay);
+    return () => window.removeEventListener(MEDIA_EVENT, onExternalPlay);
+  }, []);
 
   const togglePlay = (sample) => {
     const audio = audioRef.current;
@@ -15,6 +29,7 @@ export const Listen = () => {
       setPlaying(null);
       return;
     }
+    window.dispatchEvent(new CustomEvent(MEDIA_EVENT, { detail: { source: "listen" } }));
     audio.src = sample.src;
     audio.currentTime = 0;
     audio.play().catch(() => setPlaying(null));

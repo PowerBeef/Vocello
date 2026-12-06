@@ -7,7 +7,7 @@
 
 <br><br>
 
-<a href="https://github.com/PowerBeef/Vocello/releases/download/v3.2.0/Vocello-macos26.dmg"><img src="docs/readme/download-mac.svg" height="56" alt="Download Vocello 3.2.0 for macOS 26 or newer"></a>&nbsp;&nbsp;<a href="https://github.com/PowerBeef/Vocello/releases/download/v3.2.0/Vocello-macos26-cli.pkg"><img src="docs/readme/install-cli.svg" height="56" alt="Install the vocello 3.2.0 command line for macOS 26 or newer"></a>&nbsp;&nbsp;<a href="https://testflight.apple.com/join/Cvp6yCv7"><img src="docs/readme/join-iphone-beta.svg" height="56" alt="Join the Vocello iPhone beta on TestFlight"></a>
+<a href="https://github.com/PowerBeef/Vocello/releases/download/v3.2.0/Vocello-macos26.dmg"><img src="docs/readme/download-mac.svg" height="56" alt="Download Vocello 3.2.0 for macOS 26 or newer"></a>&nbsp;&nbsp;<a href="https://github.com/PowerBeef/Vocello/releases/download/v3.2.0/Vocello-macos26-cli.pkg"><img src="docs/readme/install-cli.svg" height="56" alt="Install the vocello 3.2.0 command line for macOS 26 or newer"></a>&nbsp;&nbsp;<a href="https://apps.apple.com/app/vocello/id6794692745"><img src="docs/readme/download-iphone.svg" height="56" alt="Download Vocello 3.2.0 for iPhone on the App Store"></a>
 
 <br>
 
@@ -74,7 +74,7 @@ The real-time factor is the time it takes to generate one second of audio: at 0.
 
 **On a Mac.** [Download Vocello](https://github.com/PowerBeef/Vocello/releases/download/v3.2.0/Vocello-macos26.dmg), drag it to Applications and open it. Then open **Settings > Models & Files** and download the model of each mode you want to use.
 
-**On iPhone.** [Join the public beta on TestFlight](https://testflight.apple.com/join/Cvp6yCv7). The beta still runs Vocello 3.0; the 3.2 update follows there and on the App Store.
+**On iPhone.** [Download Vocello 3.2.0 on the App Store](https://apps.apple.com/app/vocello/id6794692745). Generation, listening, History, Saved Voices and exporting Built-in Voice takes are free; an optional one-time purchase unlocks exporting Voice Design and Voice Cloning audio. (EU App Store availability follows Apple's trader verification.)
 
 **In Terminal.** Install the signed [command-line package](https://github.com/PowerBeef/Vocello/releases/download/v3.2.0/Vocello-macos26-cli.pkg), which asks for an administrator password. From a new Terminal window, check it, download the Built-in Voice model (its id still says `speed`, a name kept from earlier versions) and play a first take:
 

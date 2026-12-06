@@ -27,9 +27,9 @@ export const Footer = ({ page = "home" }) => (
             <span className="brand-name brand-name--footer">Vocello</span>
           </div>
           <p>
-            A local, private AI voice studio for Apple Silicon Macs, with a command line
-            for scripts and AI agents. Vocello is the continuation of QwenVoice, signed for
-            macOS 26.
+            A local, private AI voice studio for Apple Silicon Macs and iPhones, with a command
+            line for scripts and AI agents. Vocello is the continuation of QwenVoice, signed for
+            macOS 26 and iOS 26.
           </p>
         </div>
 

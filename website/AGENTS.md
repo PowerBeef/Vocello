@@ -84,7 +84,7 @@ Keep content in the existing boundaries:
   `IPHONE_NOTE`, `UPGRADE_NOTE`, `QUALITY_NOTE`), drawn from `../docs/releases/`.
 - `src/data/cli.js`: the command line section's install, uninstall, and MCP setup commands, quoted
   from `../docs/reference/cli.md`.
-- `src/data/credits.js`: technology, GitHub, release, and TestFlight URLs, plus the tagged Mac DMG,
+- `src/data/credits.js`: technology, GitHub, release, and App Store URLs, plus the tagged Mac DMG,
   CLI package, CLI folder DMG, and release notes links derived from the stable tag.
 - `src/data/release.js`: the stable and fallback Mac release mirror (see below).
 - `src/site.css` and `src/tokens.css`: global styling and design tokens. Do not add CSS modules or

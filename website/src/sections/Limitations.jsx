@@ -40,8 +40,8 @@ const LIMITATIONS = [
     v: "A seed pinned in 3.1 reproduces its take in 3.2; a seed pinned with 3.0 or earlier does not, because the model changed in 3.1.",
   },
   {
-    k: "iPhone is in beta",
-    v: "The iPhone app is a public TestFlight beta that runs Vocello 3.0; its 3.2 version follows through TestFlight and the App Store. It needs an iPhone 15 Pro or newer (or an eligible Apple silicon or A17 Pro iPad with 8 GB+ memory in portrait compatibility mode) with iOS 26 or later.",
+    k: "iPhone requirements and export",
+    v: "Vocello 3.2 for iPhone is on the App Store (EU availability follows Apple's trader verification). It needs an iPhone 15 Pro or newer (or an eligible Apple silicon or A17 Pro iPad with 8 GB+ memory in portrait compatibility mode) with iOS 26 or later. Generation, listening, History, Saved Voices and Built-in Voice export are free; an optional one-time purchase unlocks exporting Voice Design and Voice Cloning audio.",
   },
   {
     k: "Cloning varies",
@@ -56,7 +56,7 @@ const LIMITATIONS = [
 // The home page keeps the limitations that decide whether Vocello fits a Mac
 // or a use; /engineering/ lists every one. Neither page hides the rest: the
 // summary links to the full list.
-const SUMMARY_KEYS = ["macOS 26+", "Apple Silicon and memory", "Take quality", "iPhone is in beta"];
+const SUMMARY_KEYS = ["macOS 26+", "Apple Silicon and memory", "Take quality", "iPhone requirements and export"];
 
 /** @param {{ variant?: "summary" | "full" }} props */
 export const Limitations = ({ variant = "full" }) => {
@@ -71,7 +71,7 @@ export const Limitations = ({ variant = "full" }) => {
             {summary ? "Good to know." : "The honest edges."}
           </h2>
           <p className="section-sub">
-            Vocello is a stable release on the Mac and in the terminal, not a claim that every
+            Vocello is a stable release on Mac, iPhone, and in the terminal, not a claim that every
             machine, workflow, or voice reference behaves the same.
           </p>
           {summary ? (

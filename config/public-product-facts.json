@@ -13,10 +13,11 @@
     "minimumOS": "macOS 15"
   },
   "ios": {
+    "version": "3.2.0",
     "minimumOS": "iOS 26.0",
     "minimumDevice": "iPhone 15 Pro",
-    "distributionStatus": "public-testflight-beta",
-    "testflightPublicLink": "https://testflight.apple.com/join/Cvp6yCv7"
+    "distributionStatus": "app-store",
+    "appStoreUrl": "https://apps.apple.com/app/vocello/id6794692745"
   },
   "minimumMac": {
     "processor": "Apple Silicon",

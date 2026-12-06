@@ -1,7 +1,7 @@
 import React from "react";
 import { Screenshot } from "../components/Screenshot.jsx";
 import { Icon } from "../components/Icon.jsx";
-import { TESTFLIGHT } from "../data/credits.js";
+import { APP_STORE } from "../data/credits.js";
 
 export const IphoneBeta = () => (
   <section className="section iphone-section" id="iphone" aria-labelledby="iphone-title">
@@ -14,16 +14,17 @@ export const IphoneBeta = () => (
           microphone recording and local history.
         </p>
         <p className="iphone-status">
-          The public beta runs Vocello 3.0. The iPhone app's 3.2 version, on the same engine as
-          the Mac app, follows through TestFlight and the App Store.
+          Vocello 3.2 is live on the App Store, running the same local engine as the Mac app.
+          Generation, listening, History, Saved Voices and Built-in Voice export are free; an
+          optional one-time purchase unlocks exporting Voice Design and Voice Cloning audio.
         </p>
         <div className="hero-ctas iphone-ctas">
-          <a className="btn btn-primary" href={TESTFLIGHT} target="_blank" rel="noreferrer">
+          <a className="btn btn-primary" href={APP_STORE} target="_blank" rel="noreferrer">
             <Icon name="apple" size={16} />
-            Join the beta on TestFlight
+            Download on the App Store
           </a>
         </div>
-        <p className="iphone-meta">iPhone 15 Pro or newer (and eligible 8 GB+ iPads) · iOS 26 or later</p>
+        <p className="iphone-meta">iPhone 15 Pro or newer (and eligible 8 GB+ iPads) · iOS 26 or later · EU availability pending Apple trader verification</p>
       </div>
       <figure className="iphone-stage">
         <div className="iphone-aura" aria-hidden="true" />
@@ -32,12 +33,9 @@ export const IphoneBeta = () => (
             className="iphone-shot"
             src="/assets/screens/ios-studio.png"
             width={780} height={1696}
-            alt="Vocello Studio running on an iPhone, with a script ready to generate with a built-in voice"
+            alt="Vocello 3.2 Studio running on an iPhone, playing a Built-in Voice take with Aiden"
           />
         </div>
-        <figcaption className="iphone-shot-caption">
-          An earlier capture: the iPhone's 3.0 version renames Custom Voice to Built-in Voice.
-        </figcaption>
       </figure>
     </div>
   </section>

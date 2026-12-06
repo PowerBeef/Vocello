@@ -1,13 +1,13 @@
 import React from "react";
 import { Icon } from "../components/Icon.jsx";
 import {
+  APP_STORE,
   CLI_PKG,
   CREDITS,
   MAC_DMG,
   RELEASES,
   RELEASE_FALLBACK,
   RELEASE_NOTES,
-  TESTFLIGHT,
 } from "../data/credits.js";
 import { FALLBACK_MAC_RELEASE, STABLE_MAC_RELEASE } from "../data/release.js";
 
@@ -28,7 +28,7 @@ export const FinalCTA = () => (
         </a>
       </div>
       <p className="cta-alt">
-        <a className="cta-meta-link" href={TESTFLIGHT} target="_blank" rel="noreferrer">Join the iPhone beta</a>
+        <a className="cta-meta-link" href={APP_STORE} target="_blank" rel="noreferrer">Download for iPhone on the App Store</a>
         <span className="cta-meta-sep" aria-hidden="true">·</span>
         <a className="cta-meta-link" href={CLI_PKG}>Get the command line package</a>
       </p>

@@ -5,8 +5,8 @@
 export const WHATS_NEW_VERSION = "3.2";
 
 // The release's changes, in the release notes' order. `short` is the home page's
-// one-line summary of each; `v` is the full account. 3.2 is the Mac app's and the
-// command line's release: the iPhone app's 3.2 version follows (IPHONE_NOTE).
+// one-line summary of each; `v` is the full account. 3.2 ships on Mac, the
+// command line, and iPhone on the App Store (IPHONE_NOTE).
 export const HIGHLIGHTS = [
   {
     k: "A leaner, steadier engine",
@@ -40,10 +40,10 @@ export const HIGHLIGHTS = [
   },
 ];
 
-// The iPhone app's current status (matches IphoneBeta.jsx): the public
-// TestFlight beta runs 3.0, and the next iPhone release targets 3.2.
+// The iPhone app's current status (matches IphoneBeta.jsx): Vocello 3.2 is live
+// on the App Store.
 export const IPHONE_NOTE =
-  "The iPhone app's 3.2 version, on the same engine and also admitting eligible 8 GB+ iPads in portrait compatibility mode, follows through TestFlight and the App Store. The public TestFlight beta still runs 3.0.";
+  "Vocello 3.2 for iPhone is also live on the App Store, running the same engine and admitting eligible 8 GB+ iPads in portrait compatibility mode.";
 
 export const UPGRADE_NOTE =
   "Upgrading from 3.1? Choose Vocello > Check for Updates, or install the new DMG as usual. History, saved voices, settings and installed models carry over with no new model download. Upgrading from 3.0? Choose Vocello > Check for Updates; on first launch Vocello replaces your 3.0 models by the one model per mode on an unmetered network (about 4.7 GB for all three; Not Now stops it). Upgrading from 2.x? Install the new DMG by hand once, then install each mode's model from Settings > Models & Files.";

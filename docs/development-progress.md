@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-05
+reviewed: 2026-12-06
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,6 +17,12 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
 through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every checkpoint before them.
 
 ## Resume now
+
+### December 6 (Vocello iOS `3.2.0` live on the App Store across `147` territories)
+
+- **App Store launch (`2026-12-06`):** First-try App Review approval (`958be849-7f34-4dfc-8bfc-500a69ff5cf6` `COMPLETE`; **`Design & Clone Export`** `6809878634` `APPROVED`). Released **`3.2.0`** (build **`34`**, `v3.2.0-ios.4`) manually (`READY_FOR_SALE` / `READY_FOR_DISTRIBUTION`) across **`147` territories** (`CHN` excluded; EU-27 pending EU DSA Trader verification under `BKL-41`). Live storefront: `https://apps.apple.com/app/vocello/id6794692745`.
+- **TestFlight sunset:** Public Beta invite link (`Cvp6yCv7`) disabled (`publicLinkEnabled: false`); both active external builds (`27` and `26`) updated with the App Store link and **December 9, 2026** cutoff notice (scheduled to expire Dec 9 at 12:00 PM `America/Toronto`).
+- **Public surfaces updated:** `config/public-product-facts.json`, `README.md` (with regenerated `docs/readme/download-iphone.svg`), and `website/` (with refreshed `3.2.0` `ios-studio.png`/`.avif`) now point to the live App Store release. Maintainer posture: hold post-submission refactors and wait on EU DSA approval (`BKL-41`).
 
 ### December 5 (Vocello iOS `3.2.0` + `Design & Clone Export` submitted to App Store Review — `RF-16` closed)
 

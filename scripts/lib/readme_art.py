@@ -571,10 +571,10 @@ def buttons(release: Release) -> dict[str, str]:
                                         f"{release.mac_minimum} or newer",
                                    "Install the CLI", f"vocello {release.version} · {mac}", "terminal",
                                    primary=False),
-        "join-iphone-beta.svg": _button(236, f"Join the Vocello iPhone beta on TestFlight, iOS {release.ios_minimum} "
-                                             "or newer",
-                                        "Join the iPhone beta", f"TestFlight · iOS {release.ios_minimum}+", "phone",
-                                        primary=False),
+        "download-iphone.svg": _button(236, f"Download Vocello {release.version} for iPhone on the App Store, iOS "
+                                            f"{release.ios_minimum} or newer",
+                                       "Download for iPhone", f"App Store · iOS {release.ios_minimum}+", "phone",
+                                       primary=False),
     }
 
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon.jsx";
-import { REPO, TESTFLIGHT } from "../data/credits.js";
+import { APP_STORE, REPO } from "../data/credits.js";
 
 // Bar links in page order. A `hash` link is a home-page section; a `path`
 // link is its own page (`page` names it). `tier` is the narrowest layout tier
@@ -185,8 +185,8 @@ export const Nav = ({ page = "home" }) => {
               <Icon name="apple" size={16} />
               Download for macOS&nbsp;26
             </a>
-            <a className="btn btn-secondary" href={TESTFLIGHT} target="_blank" rel="noreferrer">
-              Join the iPhone beta
+            <a className="btn btn-secondary" href={APP_STORE} target="_blank" rel="noreferrer">
+              Download for iPhone
             </a>
           </div>
         </div>

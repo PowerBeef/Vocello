@@ -1,7 +1,7 @@
 import React from "react";
 import { Icon } from "../components/Icon.jsx";
 import { Screenshot } from "../components/Screenshot.jsx";
-import { MAC_DMG, TESTFLIGHT } from "../data/credits.js";
+import { APP_STORE, MAC_DMG } from "../data/credits.js";
 import { STABLE_MAC_RELEASE } from "../data/release.js";
 
 // "3.1.0" reads as "3.1" in the eyebrow; the button keeps the exact version.
@@ -14,7 +14,7 @@ export const Hero = () => (
     <div className="container hero-copy">
       <a className="hero-eyebrow" href="#whats-new">
         <span className="hero-eyebrow-tag">New</span>
-        Vocello {releaseLabel} for Mac
+        Vocello {releaseLabel} for Mac and iPhone
         <Icon name="arrow-right" size={14} />
       </a>
       <h1 id="hero-title" className="hero-title">
@@ -23,7 +23,7 @@ export const Hero = () => (
       </h1>
       <p className="hero-sub">
         Write a script, pick or describe a voice, and Vocello speaks it. Every take is
-        generated locally on your Mac, so your words stay yours.
+        generated locally on your Mac or iPhone, so your words stay yours.
       </p>
       <div className="hero-ctas">
         <a className="btn btn-primary btn-large" href={MAC_DMG}>
@@ -41,8 +41,8 @@ export const Hero = () => (
         <li>macOS 26 on Apple Silicon</li>
         <li>
           Also on iPhone,{" "}
-          <a className="cta-meta-link" href={TESTFLIGHT} target="_blank" rel="noreferrer">
-            in public beta
+          <a className="cta-meta-link" href={APP_STORE} target="_blank" rel="noreferrer">
+            on the App Store
           </a>
         </li>
       </ul>

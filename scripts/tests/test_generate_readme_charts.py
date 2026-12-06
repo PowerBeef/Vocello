@@ -70,7 +70,7 @@ class GenerateReadmeChartsTests(unittest.TestCase):
         rendered = MODULE.render_all()
         self.assertIn(f"Vocello {version} · macOS 26+", rendered["download-mac.svg"])
         self.assertIn(f"vocello {version} · macOS 26+", rendered["install-cli.svg"])
-        self.assertIn("iOS 26+", rendered["join-iphone-beta.svg"])
+        self.assertIn("App Store · iOS 26+", rendered["download-iphone.svg"])
         readme = MODULE.README_PATH.read_text(encoding="utf-8")
         self.assertIn(f"releases/download/v{version}/Vocello-macos26.dmg", readme)
 

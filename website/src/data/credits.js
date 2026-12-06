@@ -24,4 +24,4 @@ export const MAC_DMG = `${RELEASE_DOWNLOAD}/Vocello-macos26.dmg`;
 export const CLI_PKG = `${RELEASE_DOWNLOAD}/Vocello-macos26-cli.pkg`;
 export const CLI_DMG = `${RELEASE_DOWNLOAD}/Vocello-macos26-cli.dmg`;
 
-export const TESTFLIGHT = "https://testflight.apple.com/join/Cvp6yCv7";
+export const APP_STORE = "https://apps.apple.com/app/vocello/id6794692745";

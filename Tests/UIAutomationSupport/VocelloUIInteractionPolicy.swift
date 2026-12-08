@@ -72,7 +72,7 @@ struct VocelloUIRevealSearch {
     let preferred: Swipe
     private var previousFrame: CGRect?
     private var previousDirection: Swipe?
-    private var stationarySamples = 0
+    private(set) var stationarySamples = 0
     private var stepLimit: CGFloat = 120
 
     init(preferred: Swipe) {
@@ -96,6 +96,8 @@ struct VocelloUIRevealSearch {
                 stationarySamples = 0
             }
             guard stationarySamples < 3 else { return nil }
+        } else {
+            stationarySamples = 0
         }
         previousFrame = validTarget
         guard let direction = next(target: validTarget, visible: visible) else { return nil }
@@ -129,18 +131,36 @@ struct VocelloUIRevealSearch {
     }
 }
 
-/// Picks the reveal's touch anchor; the drag starts on it and ends on a second visible text
-/// about the wanted distance away. Only use a completely visible text descendant bounded to
-/// half the safe viewport, so both endpoints stay on content. Never drag from an oversized
-/// row/window or a clipped descendant as a fallback.
+/// Picks the reveal's touch anchor inside the touch-safe viewport:
+/// - `index`: prefers a completely visible text descendant bounded to half the viewport.
+/// - `centerSafeIndex`: strictly interior-centered fallback for oversized AX-XXXL
+///   paragraphs dragged via `press(forDuration:thenDragTo:)`, which touches `(midX, midY)`.
+/// - `tallSwipeIndex`: direct tall-text swipe candidate whose `[0.25, 0.75]` vertical
+///   swipe span stays inside the touch-safe viewport.
 enum VocelloUITouchScrollAnchor {
+    /// Touch-safe viewport bounds for scroll endpoints. When XCUI omits the status bar
+    /// on Dynamic Island / notched phones (`visible.minY < 44` on a full-height viewport),
+    /// inset the top edge to 64 pt so drags never start or end behind system chrome.
+    static func touchSafeRect(in visible: CGRect) -> CGRect? {
+        guard VocelloUIRevealRequirement.valid(visible) else { return nil }
+        let topInset: CGFloat = (visible.minY < 44 && visible.height >= 400)
+            ? max(8, 64 - visible.minY)
+            : 8
+        let safe = CGRect(
+            x: visible.minX + 4,
+            y: visible.minY + topInset,
+            width: visible.width - 8,
+            height: visible.height - topInset - 8
+        )
+        return VocelloUIRevealRequirement.valid(safe) ? safe : nil
+    }
+
     static func index(frames: [CGRect], visible: CGRect, desiredDelta: CGFloat) -> Int? {
-        guard VocelloUIRevealRequirement.valid(visible), desiredDelta.isFinite,
+        guard let safe = touchSafeRect(in: visible), desiredDelta.isFinite,
               desiredDelta != 0 else { return nil }
-        let safe = visible.insetBy(dx: 4, dy: 8)
         // The anchor's size does not set the drag distance, so a nearly visible target
         // must not exclude otherwise safe large-text labels.
-        let maximumHeight = max(120, safe.height / 2)
+        let maximumHeight = max(120, (visible.height - 16) / 2)
         return frames.indices.filter { index in
             let frame = frames[index]
             return VocelloUIRevealRequirement.valid(frame) && safe.contains(frame)
@@ -149,6 +169,53 @@ enum VocelloUITouchScrollAnchor {
             // Stay away from system-edge overlays. XCUI can omit the status bar
             // while reporting a partially clipped heading as hittable; preferring
             // the largest label then repeats a gesture that never moves content.
+            let lhsDistance = abs(frames[lhs].midY - safe.midY)
+            let rhsDistance = abs(frames[rhs].midY - safe.midY)
+            if lhsDistance != rhsDistance { return lhsDistance < rhsDistance }
+            if frames[lhs].height != frames[rhs].height { return frames[lhs].height > frames[rhs].height }
+            return lhs < rhs
+        }.first
+    }
+
+    /// Fallback for oversized AX-XXXL paragraphs whose bottom extends past the dock
+    /// while their center `(midX, midY)` sits safely inside the scrollable viewport.
+    /// `press(forDuration:thenDragTo:)` touches the center, so a center-safe paragraph
+    /// clears both the top system edge and the tab dock.
+    static func centerSafeIndex(frames: [CGRect], visible: CGRect, desiredDelta: CGFloat) -> Int? {
+        guard let safe = touchSafeRect(in: visible), desiredDelta.isFinite,
+              desiredDelta != 0 else { return nil }
+        let interior = safe.height > 48 ? safe.insetBy(dx: 0, dy: 16) : safe
+        return frames.indices.filter { index in
+            let frame = frames[index]
+            return VocelloUIRevealRequirement.valid(frame)
+                && frame.width >= 44 && frame.height >= 12
+                && interior.contains(CGPoint(x: frame.midX, y: frame.midY))
+        }.sorted { lhs, rhs in
+            let lhsDistance = abs(frames[lhs].midY - safe.midY)
+            let rhsDistance = abs(frames[rhs].midY - safe.midY)
+            if lhsDistance != rhsDistance { return lhsDistance < rhsDistance }
+            if frames[lhs].height != frames[rhs].height { return frames[lhs].height > frames[rhs].height }
+            return lhs < rhs
+        }.first
+    }
+
+    /// Picks a tall (`>= 80 pt`) text element for direct `swipeUp`/`swipeDown` fallback
+    /// when both `[0.25, 0.75]` vertical swipe endpoints lie inside `touchSafeRect`.
+    /// Prefers fully contained text first, then proximity to `touchSafeRect.midY`.
+    static func tallSwipeIndex(frames: [CGRect], visible: CGRect, desiredDelta: CGFloat) -> Int? {
+        guard let safe = touchSafeRect(in: visible), desiredDelta.isFinite,
+              desiredDelta != 0 else { return nil }
+        return frames.indices.filter { index in
+            let frame = frames[index]
+            guard VocelloUIRevealRequirement.valid(frame),
+                  frame.width >= 44, frame.height >= 80 else { return false }
+            let upper = CGPoint(x: frame.midX, y: frame.minY + frame.height * 0.25)
+            let lower = CGPoint(x: frame.midX, y: frame.minY + frame.height * 0.75)
+            return safe.contains(upper) && safe.contains(lower)
+        }.sorted { lhs, rhs in
+            let lhsContained = safe.contains(frames[lhs])
+            let rhsContained = safe.contains(frames[rhs])
+            if lhsContained != rhsContained { return lhsContained }
             let lhsDistance = abs(frames[lhs].midY - safe.midY)
             let rhsDistance = abs(frames[rhs].midY - safe.midY)
             if lhsDistance != rhsDistance { return lhsDistance < rhsDistance }

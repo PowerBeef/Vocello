@@ -154,7 +154,11 @@ struct IOSSettingsToggleRow: View {
                 subtitle: dynamicTypeSize.isAccessibilitySize ? nil : subtitle,
                 tint: tint
             )
-            .accessibilityHidden(true)
+            // At standard text sizes, keep VoiceOver focused on the single toggle button
+            // so the title is not announced twice. At accessibility sizes, the stacked
+            // heading occupies multiple lines above the switch, so keep it readable as
+            // plain non-button text for Explore-by-Touch and scroll traversal (BKL-36).
+            .accessibilityHidden(!dynamicTypeSize.isAccessibilitySize)
 
             Button {
                 isOn.toggle()
@@ -206,7 +210,7 @@ struct IOSSettingsValueRow: View {
     var body: some View {
         Group {
             if let action { Button(action: action) { content }.buttonStyle(.plain) }
-            else { content }
+            else { content.accessibilityElement(children: .combine) }
         }
         .accessibilityIdentifier(accessibilityIdentifier)
         .accessibilityLabel(title)

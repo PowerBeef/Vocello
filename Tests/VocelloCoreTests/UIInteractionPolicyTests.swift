@@ -203,6 +203,86 @@ final class UIInteractionPolicyTests: XCTestCase {
             frames: [description.offsetBy(dx: 0, dy: 200)], visible: visible, desiredDelta: 120))
     }
 
+    func testTouchSafeRectClearsUnreportedTopChromeAndCenterSafeAcceptsTallParagraph() {
+        // When XCUI omits the status bar on a full-height iPhone viewport,
+        // `visible.minY` is 0; touch-safe bounds must clear the Dynamic Island.
+        let visible = CGRect(x: 0, y: 0, width: 402, height: 704)
+        XCTAssertEqual(
+            VocelloUITouchScrollAnchor.touchSafeRect(in: visible),
+            CGRect(x: 4, y: 64, width: 394, height: 632)
+        )
+        // Reported status bar (minY >= 44) and short viewports (< 400 pt) keep the 8 pt top inset.
+        XCTAssertEqual(
+            VocelloUITouchScrollAnchor.touchSafeRect(in: viewport),
+            CGRect(x: 4, y: 68, width: 392, height: 624)
+        )
+        XCTAssertEqual(
+            VocelloUITouchScrollAnchor.touchSafeRect(in: CGRect(x: 0, y: 0, width: 402, height: 320)),
+            CGRect(x: 4, y: 8, width: 394, height: 304)
+        )
+        XCTAssertNil(VocelloUITouchScrollAnchor.touchSafeRect(in: .zero))
+
+        let topChromeElement = CGRect(x: 54, y: 12, width: 220, height: 48)
+        let edgeMarginText = CGRect(x: 54, y: 66, width: 220, height: 12) // midY = 72, inside safe 64..696 but outside dy:16 interior 80..680
+        let interiorText = CGRect(x: 54, y: 78, width: 220, height: 14) // midY = 85, inside interior 80..680
+        let narrowText = CGRect(x: 54, y: 300, width: 30, height: 20)
+        let tallParagraph = CGRect(x: 28, y: 360, width: 346, height: 480) // midY = 600, bottom past dock
+        let dockCenteredParagraph = CGRect(x: 28, y: 500, width: 346, height: 480) // midY = 740, inside dock
+
+        XCTAssertNil(VocelloUITouchScrollAnchor.index(
+            frames: [topChromeElement], visible: visible, desiredDelta: -120))
+        XCTAssertEqual(VocelloUITouchScrollAnchor.centerSafeIndex(
+            frames: [topChromeElement, tallParagraph, dockCenteredParagraph],
+            visible: visible, desiredDelta: -120), 1)
+        XCTAssertNil(VocelloUITouchScrollAnchor.centerSafeIndex(
+            frames: [topChromeElement, edgeMarginText, narrowText, dockCenteredParagraph],
+            visible: visible, desiredDelta: -120))
+        XCTAssertEqual(VocelloUITouchScrollAnchor.centerSafeIndex(
+            frames: [edgeMarginText, interiorText],
+            visible: visible, desiredDelta: -120), 1)
+        XCTAssertNil(VocelloUITouchScrollAnchor.centerSafeIndex(
+            frames: [interiorText], visible: .zero, desiredDelta: -120))
+        XCTAssertNil(VocelloUITouchScrollAnchor.centerSafeIndex(
+            frames: [interiorText], visible: visible, desiredDelta: 0))
+        XCTAssertNil(VocelloUITouchScrollAnchor.centerSafeIndex(
+            frames: [interiorText], visible: visible, desiredDelta: .nan))
+    }
+
+    func testTallSwipeIndexPrefersContainedCenteredTextAndRejectsUnsafeSpans() {
+        let visible = CGRect(x: 0, y: 0, width: 402, height: 704) // touchSafe = y: 64...696
+        let shortText = CGRect(x: 28, y: 300, width: 346, height: 60) // < 80 pt
+        let dockSwipeText = CGRect(x: 28, y: 360, width: 346, height: 480) // 0.75 at y = 720 > 696
+        let topClippedText = CGRect(x: 28, y: -30, width: 346, height: 400) // [0.25, 0.75] = [70, 270]
+        let containedParagraph = CGRect(x: 28, y: 260, width: 346, height: 220) // fully inside safe
+
+        XCTAssertNil(VocelloUITouchScrollAnchor.tallSwipeIndex(
+            frames: [.null, shortText, dockSwipeText], visible: visible, desiredDelta: -120))
+        // Contained paragraph beats partially top-clipped paragraph even when clipped appears first.
+        XCTAssertEqual(VocelloUITouchScrollAnchor.tallSwipeIndex(
+            frames: [topClippedText, containedParagraph], visible: visible, desiredDelta: -120), 1)
+        // Partially clipped paragraph whose [0.25, 0.75] span clears touchSafe remains usable as fallback.
+        XCTAssertEqual(VocelloUITouchScrollAnchor.tallSwipeIndex(
+            frames: [shortText, dockSwipeText, topClippedText], visible: visible, desiredDelta: -120), 2)
+    }
+
+    func testStationarySamplesTracksProgressAndResetsOnMovementOrNilTarget() {
+        var search = VocelloUIRevealSearch(preferred: .up)
+        let row = CGRect(x: 10, y: 800, width: 300, height: 100)
+        XCTAssertEqual(search.stationarySamples, 0)
+        XCTAssertNotNil(search.nextScroll(target: row, visible: viewport))
+        XCTAssertEqual(search.stationarySamples, 0)
+        XCTAssertNotNil(search.nextScroll(target: row, visible: viewport))
+        XCTAssertEqual(search.stationarySamples, 1)
+        // A moved frame resets stationarySamples back to 0.
+        XCTAssertNotNil(search.nextScroll(target: row.offsetBy(dx: 0, dy: -40), visible: viewport))
+        XCTAssertEqual(search.stationarySamples, 0)
+        // A nil/offscreen frame after a stationary sample also resets stationarySamples.
+        XCTAssertNotNil(search.nextScroll(target: row.offsetBy(dx: 0, dy: -40), visible: viewport))
+        XCTAssertEqual(search.stationarySamples, 1)
+        XCTAssertNotNil(search.nextScroll(target: nil, visible: viewport))
+        XCTAssertEqual(search.stationarySamples, 0)
+    }
+
     func testBoundedScrollReversalReducesMovement() throws {
         var search = VocelloUIRevealSearch(preferred: .up)
         XCTAssertEqual(search.nextScroll(target: CGRect(x: 10, y: 800, width: 300, height: 514),

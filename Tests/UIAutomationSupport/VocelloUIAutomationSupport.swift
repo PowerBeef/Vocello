@@ -136,10 +136,12 @@ enum VocelloUISettingsReveal {
                 let center = CGPoint(x: entry.frame.midX, y: entry.frame.midY)
                 return !controls.contains { $0.contains(center) }
             }
+            let touchSafe = VocelloUITouchScrollAnchor.touchSafeRect(in: visible) ?? visible
             let visibleEntries = textEntries.filter { entry in
-                visible.contains(CGPoint(x: entry.frame.midX, y: entry.frame.midY))
+                touchSafe.contains(CGPoint(x: entry.frame.midX, y: entry.frame.midY))
             }
             let wanted = delta < 0 ? delta - 12 : delta + 12
+            let minimumPartialDrag = min(abs(wanted), 44)
             let destinationFor: ((element: XCUIElement, frame: CGRect)) -> (XCUIElement, CGFloat)? = { candidate in
                 let offsets = visibleEntries.compactMap { entry -> (XCUIElement, CGFloat)? in
                     let offset = entry.frame.midY - candidate.frame.midY
@@ -154,9 +156,42 @@ enum VocelloUISettingsReveal {
                 guard let dest = destinationFor(candidate) else { return false }
                 return abs(dest.1) >= abs(wanted)
             }
+            let hasUsablePartialDrag: ((element: XCUIElement, frame: CGRect)) -> Bool = { candidate in
+                guard let dest = destinationFor(candidate) else { return false }
+                return abs(dest.1) >= minimumPartialDrag
+            }
+            let tallFreeFallback = VocelloUITouchScrollAnchor.tallSwipeIndex(
+                frames: freeEntries.map(\.frame), visible: visible, desiredDelta: delta
+            ).map { freeEntries[$0] }
+            let tallAnyFallback = tallFreeFallback ?? VocelloUITouchScrollAnchor.tallSwipeIndex(
+                frames: textEntries.map(\.frame), visible: visible, desiredDelta: delta
+            ).map { textEntries[$0] }
+            // If the previous bounded drag made zero progress, escalate directly to a
+            // control-free tall-text swipe when available rather than repeating a stalled drag
+            // or risking accidental activation on an interactive control at scroll-end.
+            if search.stationarySamples > 0, let fallback = tallFreeFallback {
+                observations.append("stationaryEscalationTallTextSwipe; stationary=\(search.stationarySamples); frame=\(fallback.frame); desiredDeltaY=\(delta)")
+                XCTContext.runActivity(named: "Settings bounded touch scroll") { activity in
+                    let attachment = XCTAttachment(string: observations.joined(separator: "\n"))
+                    attachment.name = "settings-touch-scroll-observations"
+                    attachment.lifetime = .keepAlways
+                    activity.add(attachment)
+                    if delta < 0 {
+                        fallback.element.swipeUp(velocity: .slow)
+                    } else {
+                        fallback.element.swipeDown(velocity: .slow)
+                    }
+                }
+                continue
+            }
+            // Exhaust control-free anchors before falling back to text inside controls.
             var anchors = freeEntries.filter(hasFullDrag)
             var chosen = VocelloUITouchScrollAnchor.index(
                 frames: anchors.map(\.frame), visible: visible, desiredDelta: delta)
+            if chosen == nil {
+                chosen = VocelloUITouchScrollAnchor.centerSafeIndex(
+                    frames: anchors.map(\.frame), visible: visible, desiredDelta: delta)
+            }
             if chosen == nil {
                 observations.append("no full-distance control-free touch anchor; falling back to text inside a control")
                 anchors = textEntries.filter(hasFullDrag)
@@ -164,12 +199,16 @@ enum VocelloUISettingsReveal {
                     frames: anchors.map(\.frame), visible: visible, desiredDelta: delta)
             }
             if chosen == nil {
-                anchors = freeEntries.filter { destinationFor($0) != nil }
+                anchors = freeEntries.filter(hasUsablePartialDrag)
                 chosen = VocelloUITouchScrollAnchor.index(
                     frames: anchors.map(\.frame), visible: visible, desiredDelta: delta)
+                if chosen == nil {
+                    chosen = VocelloUITouchScrollAnchor.centerSafeIndex(
+                        frames: anchors.map(\.frame), visible: visible, desiredDelta: delta)
+                }
             }
             if chosen == nil {
-                anchors = textEntries.filter { destinationFor($0) != nil }
+                anchors = textEntries.filter(hasUsablePartialDrag)
                 chosen = VocelloUITouchScrollAnchor.index(
                     frames: anchors.map(\.frame), visible: visible, desiredDelta: delta)
             }
@@ -178,14 +217,7 @@ enum VocelloUISettingsReveal {
                 // visible viewport above the tab dock, leaving no second visible text to
                 // drag toward. Swipe the tall visible text element directly (never raw
                 // coordinates and never a short caption).
-                let tallVisible = (freeEntries + textEntries).first { entry in
-                    guard entry.frame.height >= 80 else { return false }
-                    let swipeStartY = delta < 0
-                        ? entry.frame.minY + entry.frame.height * 0.75
-                        : entry.frame.minY + entry.frame.height * 0.25
-                    return visible.contains(CGPoint(x: entry.frame.midX, y: swipeStartY))
-                }
-                guard let fallback = tallVisible else {
+                guard let fallback = tallAnyFallback else {
                     observations.append("no fully visible bounded touch anchor in owning scroll view")
                     return false
                 }

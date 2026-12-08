@@ -953,6 +953,82 @@ final class WarmEngineLeaseTests: XCTestCase {
             XCTAssertFalse(FileManager.default.fileExists(atPath: retiredDir.path))
         }
     }
+
+    /// R321-05 / M-9: fresh model installs remain allowed while Vocello.app runs,
+    /// while updating/repairing an already-existing model directory refuses when
+    /// Vocello.app or another host holds a lease and unloads the warm MCP engine
+    /// when only this MCP server owns the lease.
+    @MainActor
+    func testGuardExistingInstallTargetAllowsFreshInstallAndRefusesOverwriteWhenBusy() async throws {
+        let folder = try makeRoot().appendingPathComponent("engine-hosts")
+        let warmFixture = try fixture(leasesIn: folder)
+        defer { warmFixture.runtime.engine.stop() }
+        let warm = warmFixture.warm
+
+        let missingTarget = warmFixture.root.appendingPathComponent("models/missing-model", isDirectory: true)
+        try await ModelsCommand.guardExistingInstallTarget(
+            modelID: "pro_custom_speed",
+            targetDirectory: missingTarget,
+            leaseFolder: folder,
+            appRunning: { true }
+        )
+
+        let existingTarget = warmFixture.root.appendingPathComponent("models/existing-model", isDirectory: true)
+        try FileManager.default.createDirectory(at: existingTarget, withIntermediateDirectories: true)
+
+        do {
+            try await ModelsCommand.guardExistingInstallTarget(
+                modelID: "pro_custom_speed",
+                targetDirectory: existingTarget,
+                leaseFolder: folder,
+                appRunning: { true }
+            )
+            XCTFail("updating an existing model directory while Vocello.app runs must be refused")
+        } catch let error as CLIError {
+            XCTAssertEqual(error.code, .storeBusy)
+        }
+
+        let other = try EngineHostLease.acquire(in: folder, kind: "cli")
+        defer { other.release() }
+        do {
+            try await ModelsCommand.guardExistingInstallTarget(
+                modelID: "pro_custom_speed",
+                targetDirectory: existingTarget,
+                leaseFolder: folder,
+                appRunning: { false }
+            )
+            XCTFail("updating an existing model directory while another host holds a lease must be refused")
+        } catch let error as CLIError {
+            XCTAssertEqual(error.code, .storeBusy)
+        }
+        other.release()
+
+        // Boot the warm MCP engine, load a model so its lease persists past request end,
+        // then verify self-unload routes through DesktopEngineHost -> TTSEngineStore and
+        // releases the lease cleanly.
+        warm.engineRequestBegan()
+        try await warmFixture.admit()
+        warmFixture.engine.loadState = .loaded(modelID: "pro_custom_speed")
+        let loaded = await settles { warm.modelPresence == .present }
+        XCTAssertTrue(loaded, "hosted store must publish the loaded model before request ends")
+        warm.engineRequestEnded()
+        XCTAssertTrue(warm.holdsLease, "loaded model keeps the warm lease between requests")
+
+        warm.engineRequestBegan()
+        try await CLIEngineScope.$warm.withValue(warm) {
+            try await ModelsCommand.guardExistingInstallTarget(
+                modelID: "pro_custom_speed",
+                targetDirectory: existingTarget,
+                leaseFolder: folder,
+                appRunning: { false }
+            )
+        }
+        warm.engineRequestEnded()
+        XCTAssertEqual(warmFixture.engine.unloadCount, 1, "self-unload must route through DesktopEngineHost / TTSEngineStore")
+        XCTAssertEqual(warmFixture.engine.loadState, .idle)
+        XCTAssertFalse(warm.holdsLease, "unloading the warm engine before repair must release its lease")
+        XCTAssertEqual(EngineHostLease.liveHosts(in: folder), [])
+    }
 }
 
 /// RF-61 (audit finding C3): the Mac app takes a lease and reads the other

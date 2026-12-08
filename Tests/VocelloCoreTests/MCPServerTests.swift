@@ -216,6 +216,43 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(session.invocations.withLock { $0.count }, 2, "a refused call runs no command")
     }
 
+    /// R321-05 / L-3: `historyID` schema requires positive IDs (`>= 1`), string-typed
+    /// arguments reject JSON integers, and integer-typed arguments reject JSON strings.
+    func testHistoryIDSchemaRequiresPositiveIDsAndScalarArgumentsEnforceTypes() async throws {
+        let session = Session()
+        let server = try makeServer(session)
+
+        for toolName in ["get_history_item", "export_history_item"] {
+            let tool = try XCTUnwrap(server.tools.first { $0.name == toolName })
+            let idSchema = try XCTUnwrap(tool.inputSchema.field("properties")?.field("id"))
+            guard case .array(let branches)? = idSchema.field("oneOf") else {
+                return XCTFail("\(toolName).id must declare oneOf")
+            }
+            XCTAssertTrue(branches.contains(.object(["type": "string", "pattern": "^[1-9][0-9]{0,18}$"])))
+            XCTAssertTrue(branches.contains(.object(["type": "integer", "minimum": 1])))
+        }
+
+        call(server, 1, "get_voice", ["voice": .integer(123)])
+        call(server, 2, "list_history", ["limit": .string("5")])
+        call(server, 3, "get_history_item", ["id": .string("42")])
+        call(server, 4, "get_history_item", ["id": .integer(42)])
+        call(server, 5, "list_history", ["mode": .integer(1)])
+        call(server, 6, "get_history_item", ["id": .bool(true)])
+        await server.drain()
+
+        XCTAssertEqual(errorCode(session.reply(1)?.field("result")), "invalid_input", "string argument rejects integer")
+        XCTAssertEqual(errorCode(session.reply(2)?.field("result")), "invalid_input", "integer argument rejects string")
+        XCTAssertEqual(session.reply(3)?.field("result")?.field("isError"), .bool(false))
+        XCTAssertEqual(session.reply(4)?.field("result")?.field("isError"), .bool(false))
+        XCTAssertEqual(errorCode(session.reply(5)?.field("result")), "invalid_input", "enum argument rejects integer")
+        XCTAssertEqual(errorCode(session.reply(6)?.field("result")), "invalid_input", "oneOf string/integer rejects bool")
+        XCTAssertEqual(
+            session.reply(6)?.field("result")?.firstText?.contains("id must be a string or integer"),
+            true
+        )
+        XCTAssertEqual(session.invocations.withLock { $0.count }, 2)
+    }
+
     func testAGenerationRequestGoesThroughTheRequestParser() async throws {
         let session = Session()
         let server = try makeServer(session)

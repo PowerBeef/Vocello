@@ -1,6 +1,8 @@
+import Darwin
 import Foundation
+import QwenVoiceCore
 import Synchronization
-import VocelloCLICore
+@testable import VocelloCLICore
 import XCTest
 
 /// The CLI's command handlers, run in-process over an empty data folder with no model and no
@@ -106,6 +108,103 @@ final class CLICommandHandlerTests: XCTestCase {
             XCTFail("an unknown model id must be refused")
         } catch let error as CLIError {
             XCTAssertEqual(error.code, .modelUnknown)
+        }
+    }
+
+    /// R321-05 / M-7: read-only `voices list` reads the saved-voice store directly
+    /// without booting an engine, taking an engine lease, or creating a lock file
+    /// in an empty data folder.
+    func testVoicesListReadsStoreWithoutBootingEngineOrCreatingLock() async throws {
+        let emptyArgs = try arguments(for: "voices", "list")
+        let emptyEnvelope = try await envelope(of: "voices.list") {
+            try await VoicesCommand.run(action: "list", emptyArgs)
+        }
+        let emptyResult = try XCTUnwrap(emptyEnvelope["result"] as? [String: Any])
+        XCTAssertEqual((emptyResult["voices"] as? [Any])?.count, 0)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: root.appendingPathComponent(".voice-store.lock").path),
+            "empty read must not create .voice-store.lock"
+        )
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: root.appendingPathComponent("voices").path),
+            "empty read must not create voices/"
+        )
+
+        let voicesDir = root.appendingPathComponent("voices", isDirectory: true)
+        try FileManager.default.createDirectory(at: voicesDir, withIntermediateDirectories: true)
+        try Data("RIFF".utf8).write(to: voicesDir.appendingPathComponent("Nora.wav"))
+        try "Hello from Nora.".write(
+            to: voicesDir.appendingPathComponent("Nora.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try Data("RIFF".utf8).write(to: voicesDir.appendingPathComponent("Nora (Happy).wav"))
+
+        let warm = CLIWarmEngine(
+            dataDirectory: root,
+            manifestOverride: Self.contract,
+            concurrency: CLIEngineConcurrency()
+        )
+        try await CLIEngineScope.$warm.withValue(warm) {
+            let populatedArgs = try arguments(for: "voices", "list")
+            let populatedEnvelope = try await envelope(of: "voices.list") {
+                try await VoicesCommand.run(action: "list", populatedArgs)
+            }
+            let populatedResult = try XCTUnwrap(populatedEnvelope["result"] as? [String: Any])
+            let voices = try XCTUnwrap(populatedResult["voices"] as? [[String: Any]])
+            XCTAssertEqual(Set(voices.compactMap { $0["id"] as? String }), Set(["Nora", "Nora (Happy)"]))
+            let nora = try XCTUnwrap(voices.first { ($0["id"] as? String) == "Nora" })
+            XCTAssertEqual(nora["hasTranscript"] as? Bool, true)
+
+            let banksArgs = try arguments(for: "voices", "banks")
+            let banksEnvelope = try await envelope(of: "voices.banks") {
+                try await VoicesCommand.run(action: "banks", banksArgs)
+            }
+            let banksResult = try XCTUnwrap(banksEnvelope["result"] as? [String: Any])
+            let banks = try XCTUnwrap(banksResult["banks"] as? [[String: Any]])
+            XCTAssertEqual(banks.map { $0["name"] as? String }, ["Nora"])
+
+            let showArgs = try arguments(["Nora"], for: "voices", "show")
+            let showEnvelope = try await envelope(of: "voices.show") {
+                try await VoicesCommand.run(action: "show", showArgs)
+            }
+            let showResult = try XCTUnwrap(showEnvelope["result"] as? [String: Any])
+            let shownVoice = try XCTUnwrap(showResult["voice"] as? [String: Any])
+            XCTAssertEqual(shownVoice["id"] as? String, "Nora")
+            XCTAssertEqual(showResult["transcript"] as? String, "Hello from Nora.")
+            XCTAssertFalse(warm.isBooted, "read-only voices list/banks/show must never boot the warm engine")
+            XCTAssertFalse(warm.holdsLease, "read-only voices list/banks/show must never acquire a lease")
+        }
+
+        // Transient `.voice-store.lock` contention recovers on retry; sustained contention
+        // surfaces `CLIError(.storeBusy)`.
+        let lockURL = root.appendingPathComponent(".voice-store.lock")
+        let lockFD = unsafe open(lockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        XCTAssertNotEqual(lockFD, -1)
+        defer { if lockFD != -1 { close(lockFD) } }
+        XCTAssertEqual(flock(lockFD, LOCK_EX | LOCK_NB), 0)
+
+        let releaser = Task.detached {
+            try? await Task.sleep(for: .milliseconds(35))
+            _ = flock(lockFD, LOCK_UN)
+        }
+        let recovered = try await MLXTTSEngine.readPreparedVoices(
+            in: root,
+            maxBusyAttempts: 10,
+            busyRetryDelay: .milliseconds(15)
+        )
+        await releaser.value
+        XCTAssertEqual(Set(recovered.map(\.id)), Set(["Nora", "Nora (Happy)"]))
+
+        XCTAssertEqual(flock(lockFD, LOCK_EX | LOCK_NB), 0)
+        defer { _ = flock(lockFD, LOCK_UN) }
+        let busyArgs = try arguments(for: "voices", "list")
+        CLIPresenter.begin(format: .json, command: "voices.list", requestID: "fixture") { _ in true }
+        do {
+            try await VoicesCommand.run(action: "list", busyArgs)
+            XCTFail("sustained .voice-store.lock contention must surface storeBusy")
+        } catch let error as CLIError {
+            XCTAssertEqual(error.code, .storeBusy)
         }
     }
 }

@@ -2232,6 +2232,44 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         return await SavedVoiceAudioReads.preparedVoices(from: records)
     }
 
+    /// Reads saved voices directly from `appSupportDirectory` without booting an
+    /// engine or acquiring a host engine lease (R321-05 / M-7). Retries briefly
+    /// if another Vocello process holds `.voice-store.lock` for a moment.
+    @concurrent
+    public nonisolated static func readPreparedVoices(
+        in appSupportDirectory: URL,
+        maxBusyAttempts: Int = 5,
+        busyRetryDelay: Duration = .milliseconds(50)
+    ) async throws -> [PreparedVoice] {
+        let fileManager = FileManager.default
+        let voicesDirectory = appSupportDirectory.appendingPathComponent("voices", isDirectory: true)
+        let transactionsDirectory = appSupportDirectory.appendingPathComponent("voice-transactions", isDirectory: true)
+        let hasStore = fileManager.fileExists(atPath: voicesDirectory.path)
+            || fileManager.fileExists(atPath: transactionsDirectory.path)
+        guard hasStore else { return [] }
+        let repository = PreparedVoiceRepository(
+            appSupportDirectory: appSupportDirectory,
+            supportedAudioExtensions: Self.supportedSavedVoiceAudioExtensions
+        )
+        let attempts = max(1, maxBusyAttempts)
+        var lastError: (any Error)?
+        for attempt in 1 ... attempts {
+            try Task.checkCancellation()
+            do {
+                let records = try await repository.list()
+                return await SavedVoiceAudioReads.preparedVoices(from: records)
+            } catch let error as PreparedVoiceRepositoryError where error == .storeBusy && attempt < attempts {
+                lastError = error
+                try await Task.sleep(for: busyRetryDelay)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                throw Self.preparedVoiceEngineError(error)
+            }
+        }
+        throw Self.preparedVoiceEngineError(lastError ?? PreparedVoiceRepositoryError.storeBusy)
+    }
+
     /// The saved-voice list's warnings: the stored file's header only
     /// (duration and source sample rate), so listing stays one cheap read per
     /// voice. The signal checks ran when the voice was enrolled.

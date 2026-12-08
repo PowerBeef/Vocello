@@ -358,7 +358,12 @@ public enum ModelsCommand {
     /// Installs (or repairs) one model; reports nothing on stdout. Tells a running
     /// app once its files changed.
     @MainActor
-    static func install(_ modelID: String, ctx: CLIRegistryContext) async throws -> Installed {
+    static func install(
+        _ modelID: String,
+        ctx: CLIRegistryContext,
+        leaseFolder: URL = EngineHostLease.sharedFolder,
+        appRunning: () -> Bool = DesktopAppPresence.isAppRunning
+    ) async throws -> Installed {
         guard let descriptor = ctx.registry.model(id: modelID) else {
             throw CLIError(.modelUnknown, "unknown model id '\(modelID)' (run `vocello models list` for valid ids)")
         }
@@ -381,7 +386,12 @@ public enum ModelsCommand {
             let stale = catalog.installedFileSizeMismatches(for: artifact, modelsRoot: ctx.modelsDirectory)
             if stale.isEmpty {
                 note("Already installed: \(modelID)")
-                let removed = reclaimRetiredFolders(of: modelID, ctx: ctx)
+                let removed = reclaimRetiredFolders(
+                    of: modelID,
+                    ctx: ctx,
+                    leaseFolder: leaseFolder,
+                    appRunning: appRunning
+                )
                 return Installed(
                     modelID: modelID, status: "already_installed", installedBytes: directorySize(targetDir),
                     removedRetiredFolders: removed
@@ -390,6 +400,15 @@ public enum ModelsCommand {
             repairingStaleInstall = true
             note("Updating \(modelID): \(stale.count) file(s) no longer match the pinned catalog identity")
         }
+        // R321-05 / M-9: fresh installs of an uninstalled model remain allowed while
+        // Vocello.app runs, but updating or repairing an existing target directory must
+        // not swap files under another live host or a loaded warm MCP engine.
+        try await guardExistingInstallTarget(
+            modelID: modelID,
+            targetDirectory: targetDir,
+            leaseFolder: leaseFolder,
+            appRunning: appRunning
+        )
         let modelsDirectory = ctx.modelsDirectory
         let delivery = try await Task.detached(priority: .utility) { @concurrent in
             try catalog.deliveryPlan(for: artifact, modelsRoot: modelsDirectory)
@@ -487,11 +506,45 @@ public enum ModelsCommand {
         }
 
         DesktopChangeNotice.models.post()
-        let removed = reclaimRetiredFolders(of: modelID, ctx: ctx)
+        let removed = reclaimRetiredFolders(
+            of: modelID,
+            ctx: ctx,
+            leaseFolder: leaseFolder,
+            appRunning: appRunning
+        )
         return Installed(
             modelID: modelID, status: repairingStaleInstall ? "updated" : "installed", installedBytes: directorySize(targetDir),
             removedRetiredFolders: removed
         )
+    }
+
+    /// R321-05 / M-9: updating or repairing an already-existing model directory
+    /// refuses while Vocello.app or another live host holds an engine lease, and
+    /// unloads any warm MCP model first so files are never swapped under active weights.
+    /// Fresh installs (`!fileExists(targetDirectory)`) are not blocked.
+    @MainActor
+    static func guardExistingInstallTarget(
+        modelID: String,
+        targetDirectory: URL,
+        leaseFolder: URL = EngineHostLease.sharedFolder,
+        appRunning: () -> Bool = DesktopAppPresence.isAppRunning,
+        fileManager: FileManager = .default
+    ) async throws {
+        guard fileManager.fileExists(atPath: targetDirectory.path) else {
+            return
+        }
+        let otherHostsBusy = appRunning()
+            || !EngineHostLease.liveHosts(in: leaseFolder, excluding: CLIEngineScope.warm?.activeLease).isEmpty
+        if otherHostsBusy {
+            throw CLIError(
+                .storeBusy,
+                "cannot update or repair '\(modelID)' while Vocello or another vocello process is running",
+                hint: "quit Vocello or wait for the other process to finish, then retry"
+            )
+        }
+        if let warm = CLIEngineScope.warm {
+            try await warm.unloadModelIfLoaded()
+        }
     }
 
     /// RF-59: the mode's model is in place (a fresh install verified file by file against the

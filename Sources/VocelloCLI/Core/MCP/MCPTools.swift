@@ -114,14 +114,14 @@ struct MCPTool: Sendable {
                 }
                 if on { options.append("--\(flag)") }
             case .option(let option):
-                var text = try Self.scalar(value, argument: argument.name)
+                var text = try Self.scalar(value, argument: argument)
                 if let access = argument.access { text = try policy.check(text, access: access, argument: argument.name) }
                 options.append("--\(option)=\(text)")
             case .operand:
-                operands.append(try Self.scalar(value, argument: argument.name))
+                operands.append(try Self.scalar(value, argument: argument))
             case .selectsCommand(let alternate):
                 path = alternate
-                operands.append(try Self.scalar(value, argument: argument.name))
+                operands.append(try Self.scalar(value, argument: argument))
             }
         }
         return (path, options, operands)
@@ -155,14 +155,57 @@ struct MCPTool: Sendable {
         )
     }
 
-    /// A string or an integer, as text.
-    private static func scalar(_ value: CLIJSONValue, argument: String) throws -> String {
+    /// Enforces the argument's declared JSON schema scalar type: integers are
+    /// accepted only when the schema permits `"integer"` (directly or via `oneOf`);
+    /// string and enum arguments reject non-string JSON scalars (R321-05 / L-3).
+    private static func scalar(_ value: CLIJSONValue, argument: Argument) throws -> String {
+        let allowsInteger = schemaAllowsInteger(argument.schema)
+        let allowsString = schemaAllowsString(argument.schema)
         switch value {
-        case .string(let text): return text
-        case .integer(let number): return String(number)
-        case .unsigned(let number): return String(number)
-        default: throw CLIError(.invalidInput, "\(argument) must be a string")
+        case .string(let text):
+            guard allowsString else {
+                throw CLIError(.invalidInput, "\(argument.name) must be an integer")
+            }
+            return text
+        case .integer(let number):
+            guard allowsInteger else {
+                throw CLIError(.invalidInput, "\(argument.name) must be a string")
+            }
+            return String(number)
+        case .unsigned(let number):
+            guard allowsInteger else {
+                throw CLIError(.invalidInput, "\(argument.name) must be a string")
+            }
+            return String(number)
+        default:
+            let expected: String
+            if allowsInteger && allowsString {
+                expected = "a string or integer"
+            } else if allowsInteger {
+                expected = "an integer"
+            } else {
+                expected = "a string"
+            }
+            throw CLIError(.invalidInput, "\(argument.name) must be \(expected)")
         }
+    }
+
+    private static func schemaAllowsInteger(_ schema: CLIJSONValue) -> Bool {
+        guard case .object(let fields) = schema else { return false }
+        if fields["type"] == .string("integer") { return true }
+        if case .array(let branches) = fields["oneOf"] {
+            return branches.contains(where: schemaAllowsInteger)
+        }
+        return false
+    }
+
+    private static func schemaAllowsString(_ schema: CLIJSONValue) -> Bool {
+        guard case .object(let fields) = schema else { return true }
+        if fields["type"] == .string("string") || fields["enum"] != nil { return true }
+        if case .array(let branches) = fields["oneOf"] {
+            return branches.contains(where: schemaAllowsString)
+        }
+        return fields["type"] == nil
     }
 }
 
@@ -354,8 +397,8 @@ enum MCPTools {
 
     private static let historyID: CLIJSONValue = .object([
         "oneOf": .array([
-            .object(["type": "string", "pattern": "^[0-9]{1,19}$"]),
-            .object(["type": "integer", "minimum": 0]),
+            .object(["type": "string", "pattern": "^[1-9][0-9]{0,18}$"]),
+            .object(["type": "integer", "minimum": 1]),
         ]),
         "description": "The take's History id (see list_history).",
     ])

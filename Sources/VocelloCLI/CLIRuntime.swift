@@ -163,6 +163,11 @@ public struct CLIRuntime {
         if let host { try await host.loadModel(id: id) } else { try await engine.loadModel(id: id) }
     }
 
+    /// Unloads any resident model through the host's store when hosted, else on the engine.
+    public func unloadModel() async throws {
+        if let host { try await host.unloadModel() } else { try await engine.unloadModel() }
+    }
+
     /// Every CLI generation: clone requests are refused without recorded consent,
     /// and a take the engine cancelled while no signal reached the command throws
     /// `CLIEngineCancellation` instead of the operator's `CancellationError` (P15-02).
@@ -454,6 +459,14 @@ public final class CLIWarmEngine {
     /// or `stop()`), cancelling any pending post-failure release window immediately.
     public func modelUnloaded() {
         leaseKeeper.modelUnloaded()
+    }
+
+    /// Unloads any model resident in this warm MCP engine before replacing or
+    /// repairing an existing on-disk model directory (R321-05 / M-9).
+    public func unloadModelIfLoaded() async throws {
+        guard let runtime else { return }
+        try await runtime.unloadModel()
+        modelUnloaded()
     }
 
     func runtime(

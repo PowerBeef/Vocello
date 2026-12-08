@@ -12,9 +12,14 @@ enum MacFileSaveCopy {
         case sameFile
     }
 
-    static func copy(from source: URL, to destination: URL, fileManager: FileManager = .default) throws -> Outcome {
+    static func copy(
+        from source: URL,
+        to destination: URL,
+        replace: Bool = true,
+        fileManager: FileManager = .default
+    ) throws -> Outcome {
         if isSameFile(source, destination) { return .sameFile }
-        try StagedFileCopy.copy(from: source, to: destination, fileManager: fileManager)
+        try StagedFileCopy.copy(from: source, to: destination, replace: replace, fileManager: fileManager)
         return .copied
     }
 

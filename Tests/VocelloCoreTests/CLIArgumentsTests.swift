@@ -119,6 +119,25 @@ final class CLIArgumentsTests: XCTestCase {
         XCTAssertTrue(enroll.args.flag("confirm-consent"))
         XCTAssertEqual(enroll.args.string("name"), "Ava")
 
+        // R321-05 / L-3: an option value that happens to match a sibling subcommand
+        // name must never hijack subcommand dispatch.
+        let namedShow = try parse(["voices", "--name", "show", "enroll", "--audio", "/tmp/a.wav"])
+        XCTAssertEqual(namedShow.path, ["voices", "enroll"])
+        XCTAssertEqual(namedShow.args.string("name"), "show")
+        XCTAssertEqual(namedShow.args.string("audio"), "/tmp/a.wav")
+
+        let dataDirShow = try parse([
+            "voices", "--audio-only", "--data-dir", "show", "enroll", "--name", "A", "--audio", "/tmp/a.wav",
+        ])
+        XCTAssertEqual(dataDirShow.path, ["voices", "enroll"])
+        XCTAssertTrue(dataDirShow.args.flag("audio-only"))
+        XCTAssertEqual(dataDirShow.args.string("data-dir"), "show")
+        XCTAssertEqual(dataDirShow.args.string("name"), "A")
+
+        let inlineNamedShow = try parse(["voices", "--name=show", "enroll", "--audio", "/tmp/a.wav"])
+        XCTAssertEqual(inlineNamedShow.path, ["voices", "enroll"])
+        XCTAssertEqual(inlineNamedShow.args.string("name"), "show")
+
         let help = try parse(["generate", "--vioce", "x", "-h"])
         XCTAssertEqual(help.action, .help, "help wins over a mistake on the same line")
         XCTAssertEqual(help.path, ["generate"])

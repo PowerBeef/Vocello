@@ -286,10 +286,14 @@ public enum DesktopHistoryExport {
         }
     }
 
-    public static func copy(from source: URL, to destination: URL) throws -> Outcome {
-        switch try MacFileSaveCopy.copy(from: source, to: destination) {
-        case .copied: return .copied
-        case .sameFile: return .sameFile
+    public static func copy(from source: URL, to destination: URL, replace: Bool = true) throws -> Outcome {
+        do {
+            switch try MacFileSaveCopy.copy(from: source, to: destination, replace: replace) {
+            case .copied: return .copied
+            case .sameFile: return .sameFile
+            }
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            throw Refusal.exists
         }
     }
 

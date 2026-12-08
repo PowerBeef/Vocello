@@ -34,29 +34,37 @@ public enum CLIEventType: String, Codable, Sendable, CaseIterable {
 /// process, so a write to a closed pipe returns `EPIPE` instead of ending it,
 /// and these writes never raise (FileHandle's do).
 public enum CLIStandardOutput {
-    /// False only when stdout's reader is gone (EPIPE) or stdout is closed
-    /// (EBADF); a busy non-blocking stdout is retried.
+    /// Writes `data` completely to stdout, failing closed (`false`) if the
+    /// reader is gone (`EPIPE`), stdout is closed (`EBADF`), a zero-byte write
+    /// occurs, non-blocking `EAGAIN` retries exhaust, or any other write error
+    /// leaves framing incomplete (R321-05 / H-3).
     public static func write(_ data: Data) -> Bool {
         write(data, to: .standardOutput)
     }
 
-    static func write(_ data: Data, to descriptor: FileDescriptor) -> Bool {
+    static func write(_ data: Data, to descriptor: FileDescriptor, maxBusyRetries: Int = 1000) -> Bool {
         var remaining = data[...]
         var busyRetries = 0
+        let retryLimit = max(0, maxBusyRetries)
         while !remaining.isEmpty {
             do {
                 let written = unsafe try remaining.withUnsafeBytes { buffer in
                     unsafe try descriptor.write(buffer)
                 }
+                guard written > 0 else {
+                    return false
+                }
                 remaining = remaining.dropFirst(written)
+                busyRetries = 0
             } catch Errno.brokenPipe, Errno.badFileDescriptor {
                 return false
-            } catch Errno.resourceTemporarilyUnavailable where busyRetries < 1000 {
+            } catch Errno.resourceTemporarilyUnavailable where busyRetries < retryLimit {
                 busyRetries += 1
                 Thread.sleep(forTimeInterval: 0.001)
             } catch {
-                // Any other failure loses this record but is not a closed reader.
-                return true
+                // Fail closed on EAGAIN exhaustion or any unexpected write error so
+                // neither NDJSON nor MCP JSON-RPC can continue with truncated frames.
+                return false
             }
         }
         return true

@@ -227,7 +227,7 @@ public enum CLIParser {
             if let current, !current.subcommands.isEmpty {
                 // An option before the subcommand belongs to the subcommand named
                 // later on the line, else to the default one.
-                if let named = laterSubcommand(of: current) {
+                if let named = laterSubcommand(of: current, currentOptionName: name, hasInlineValue: inlineValue != nil) {
                     path.append(named.spec)
                     skipped.insert(named.index)
                 } else {
@@ -345,11 +345,46 @@ public enum CLIParser {
             args.append(positional: token)
         }
 
-        /// The first later token (before `--`) naming one of `parent`'s subcommands.
-        func laterSubcommand(of parent: CLICommandSpec) -> (spec: CLICommandSpec, index: Int)? {
+        /// The first later token (before `--`) naming one of `parent`'s subcommands,
+        /// skipping tokens that are option values of the current or later `--option VALUE`
+        /// pairs (R321-05 / L-3).
+        func laterSubcommand(
+            of parent: CLICommandSpec,
+            currentOptionName: String,
+            hasInlineValue: Bool
+        ) -> (spec: CLICommandSpec, index: Int)? {
+            func takesSeparateValue(_ optionName: String) -> Bool {
+                if let global = CLIGlobalOptionSpecs.named(optionName) {
+                    return !global.isFlag && !global.valueOptional
+                }
+                return parent.subcommands.contains { sub in
+                    guard let spec = sub.option(named: optionName) else { return false }
+                    return !spec.isFlag && !spec.valueOptional
+                }
+            }
+
             var position = index
+            if !hasInlineValue,
+               takesSeparateValue(currentOptionName),
+               position < argv.count,
+               argv[position] != "--",
+               !argv[position].hasPrefix("--") {
+                position += 1
+            }
+
             while position < argv.count, argv[position] != "--" {
-                if !argv[position].hasPrefix("-"), let sub = parent.subcommand(named: argv[position]) {
+                let token = argv[position]
+                if token.hasPrefix("--"), token.count > 2 {
+                    let body = token.dropFirst(2)
+                    if !body.contains("="),
+                       takesSeparateValue(String(body)),
+                       position + 1 < argv.count,
+                       argv[position + 1] != "--",
+                       !argv[position + 1].hasPrefix("--") {
+                        position += 2
+                        continue
+                    }
+                } else if !token.hasPrefix("-"), let sub = parent.subcommand(named: token) {
                     return (sub, position)
                 }
                 position += 1

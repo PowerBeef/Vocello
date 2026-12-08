@@ -69,14 +69,22 @@ public enum VoicesCommand {
             try await runWrite(action: action, args, consent: consent)
             return
         }
-        let runtime = try await CLIRuntime.bootstrap(
-            dataDirectory: CLIPaths.dataDirectory(override: args.string("data-dir")),
-            manifestOverride: args.string("manifest").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) },
-            voiceCloningConsent: consent)
+        // R321-05 / M-7: read-only voice commands inspect the saved-voice store
+        // directly without booting the engine or acquiring a host engine lease.
+        let dataDirectory = CLIPaths.dataDirectory(override: args.string("data-dir"))
+        let voices: [PreparedVoice]
+        do {
+            voices = try await MLXTTSEngine.readPreparedVoices(in: dataDirectory)
+        } catch let error as TTSEngineError where error == .savedVoiceStoreBusy {
+            throw CLIError(
+                .storeBusy,
+                error.errorDescription ?? "another Vocello process is updating Saved Voices",
+                hint: "retry once the other process finishes"
+            )
+        }
 
         switch action {
         case "list":
-            let voices = try await runtime.engine.listPreparedVoices()
             if CLIPresenter.isMachine {
                 CLIPresenter.succeed(Rows(voices: voices.map(json)))
                 return
@@ -90,7 +98,6 @@ public enum VoicesCommand {
                 print("\(v.name)\t[\(v.id)]\ttranscript=\(v.hasTranscript)\(warn)")
             }
         case "banks":
-            let voices = try await runtime.engine.listPreparedVoices()
             let banks = DesktopVoiceBanks.banks(voices: voices.map { (id: $0.id, name: $0.name) })
             if CLIPresenter.isMachine {
                 CLIPresenter.succeed(Banks(banks: banks))
@@ -103,7 +110,6 @@ public enum VoicesCommand {
             }
         case "show":
             let wanted = args.positionals.first ?? ""
-            let voices = try await runtime.engine.listPreparedVoices()
             guard let voice = voices.first(where: { $0.id == wanted || $0.name == wanted }) else {
                 throw CLIError(
                     .voiceNotFound, "no saved voice '\(wanted)'", hint: "see `vocello voices list` for the names and ids"

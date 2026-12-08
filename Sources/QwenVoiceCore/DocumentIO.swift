@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 public enum DocumentIOError: LocalizedError, Equatable {
@@ -80,17 +81,52 @@ public struct ExportedDocument: Hashable, Codable, Sendable {
 /// leaves any destination exactly as it was and removes only its own staging
 /// file (A3-01, A3-02).
 public enum StagedFileCopy {
-    public static func copy(from source: URL, to destination: URL, fileManager: FileManager = .default) throws {
+    /// Copies `source` into a sibling hidden staging file, then publishes it to
+    /// `destination`. When `replace` is `false`, publication uses POSIX `link(2)`
+    /// for atomic exclusive creation so a concurrently created destination is
+    /// never overwritten (throws `CocoaError(.fileWriteFileExists)`, R321-05 / M-8).
+    public static func copy(
+        from source: URL,
+        to destination: URL,
+        replace: Bool = true,
+        fileManager: FileManager = .default
+    ) throws {
         let staging = destination.deletingLastPathComponent().appendingPathComponent(
             ".\(destination.lastPathComponent).vocello-copy-\(UUID().uuidString)",
             isDirectory: false
         )
         do {
             try fileManager.copyItem(at: source, to: staging)
-            if fileManager.fileExists(atPath: destination.path) {
-                _ = try fileManager.replaceItemAt(destination, withItemAt: staging)
+            if replace {
+                if fileManager.fileExists(atPath: destination.path) {
+                    _ = try fileManager.replaceItemAt(destination, withItemAt: staging)
+                } else {
+                    try fileManager.moveItem(at: staging, to: destination)
+                }
             } else {
-                try fileManager.moveItem(at: staging, to: destination)
+                let (linked, failure): (Int32, Int32) = unsafe staging.withUnsafeFileSystemRepresentation { stagingPath in
+                    unsafe destination.withUnsafeFileSystemRepresentation { destinationPath in
+                        let result = unsafe Darwin.link(stagingPath, destinationPath)
+                        return (result, result == 0 ? 0 : errno)
+                    }
+                }
+                if linked == 0 {
+                    try? fileManager.removeItem(at: staging)
+                } else {
+                    if failure == EEXIST {
+                        throw CocoaError(.fileWriteFileExists)
+                    }
+                    // Filesystems that disallow hard links (for example exFAT/FAT32):
+                    // fall back to non-overwriting `moveItem` when destination is absent.
+                    if failure == ENOTSUP || failure == EOPNOTSUPP || failure == EPERM {
+                        guard !fileManager.fileExists(atPath: destination.path) else {
+                            throw CocoaError(.fileWriteFileExists)
+                        }
+                        try fileManager.moveItem(at: staging, to: destination)
+                    } else {
+                        throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
+                    }
+                }
             }
         } catch {
             try? fileManager.removeItem(at: staging)

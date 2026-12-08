@@ -1,5 +1,7 @@
+import Darwin
 import Foundation
 import Synchronization
+import System
 import XCTest
 @testable import VocelloCLICore
 
@@ -159,5 +161,61 @@ final class CLIEventStreamTests: XCTestCase {
         XCTAssertEqual(types.filter { $0 == "generation_completed" }.count, 10, "terminal records never drop")
         XCTAssertEqual(types.last, "result")
         XCTAssertLessThanOrEqual(types.count, CLIEventStream.queueBound + 2)
+    }
+
+    /// R321-05 / H-3: `CLIStandardOutput.write` must fail closed on EPIPE, EBADF,
+    /// and non-blocking EAGAIN exhaustion so neither NDJSON nor MCP JSON-RPC ever
+    /// continues with truncated frames.
+    func testStandardOutputFailsClosedOnClosedDescriptorAndNonBlockingBackpressure() throws {
+        // 1. Healthy pipe write succeeds and delivers all bytes.
+        let healthy = try FileDescriptor.pipe()
+        defer {
+            try? healthy.readEnd.close()
+            try? healthy.writeEnd.close()
+        }
+        let payload = Data("{\"ok\":true}\n".utf8)
+        XCTAssertTrue(CLIStandardOutput.write(payload, to: healthy.writeEnd))
+        var readBuffer = [UInt8](repeating: 0, count: payload.count)
+        let bytesRead = try readBuffer.withUnsafeMutableBytes { buffer in
+            unsafe try healthy.readEnd.read(into: buffer)
+        }
+        XCTAssertEqual(Data(readBuffer.prefix(bytesRead)), payload)
+
+        // 2. Closed read end (EPIPE, with F_SETNOSIGPIPE) fails closed.
+        let broken = try FileDescriptor.pipe()
+        _ = fcntl(broken.writeEnd.rawValue, F_SETNOSIGPIPE, 1)
+        try broken.readEnd.close()
+        XCTAssertFalse(CLIStandardOutput.write(payload, to: broken.writeEnd))
+
+        // 3. Closed write descriptor (EBADF) fails closed.
+        try broken.writeEnd.close()
+        XCTAssertFalse(CLIStandardOutput.write(payload, to: broken.writeEnd))
+
+        // 4. Full non-blocking pipe exhausting EAGAIN retries fails closed (never returns true).
+        let full = try FileDescriptor.pipe()
+        defer {
+            try? full.readEnd.close()
+            try? full.writeEnd.close()
+        }
+        let flags = fcntl(full.writeEnd.rawValue, F_GETFL)
+        XCTAssertNotEqual(flags, -1)
+        XCTAssertNotEqual(fcntl(full.writeEnd.rawValue, F_SETFL, flags | O_NONBLOCK), -1)
+        let filler = Data(repeating: 0x41, count: 4096)
+        var filled = false
+        for _ in 0 ..< 256 {
+            do {
+                _ = unsafe try filler.withUnsafeBytes { buffer in
+                    unsafe try full.writeEnd.write(buffer)
+                }
+            } catch Errno.resourceTemporarilyUnavailable {
+                filled = true
+                break
+            }
+        }
+        XCTAssertTrue(filled, "pipe buffer should fill and return EAGAIN")
+        XCTAssertFalse(
+            CLIStandardOutput.write(payload, to: full.writeEnd, maxBusyRetries: 3),
+            "EAGAIN exhaustion must fail closed rather than dropping a partial frame"
+        )
     }
 }

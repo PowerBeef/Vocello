@@ -72,6 +72,10 @@ public final class DesktopEngineHost {
         try await store.loadModel(id: id)
     }
 
+    public func unloadModel() async throws {
+        try await store.unloadModel()
+    }
+
     public func generate(_ request: GenerationRequest) async throws -> GenerationResult {
         try await store.generate(request)
     }

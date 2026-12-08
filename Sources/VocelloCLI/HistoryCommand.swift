@@ -142,10 +142,13 @@ public enum HistoryCommand {
         }
         let out = try args.require("out", "a .wav file path to copy the take to")
         let destination = URL(fileURLWithPath: (out as NSString).expandingTildeInPath).standardizedFileURL
+        let replace = args.flag("replace")
+        let outcome: DesktopHistoryExport.Outcome
         do {
             try DesktopHistoryExport.check(
-                destination: destination, source: source, replace: args.flag("replace"), isTakeAudio: reader.isTakeAudio
+                destination: destination, source: source, replace: replace, isTakeAudio: reader.isTakeAudio
             )
+            outcome = try DesktopHistoryExport.copy(from: source, to: destination, replace: replace)
         } catch let refusal as DesktopHistoryExport.Refusal {
             switch refusal {
             case .notWAV:
@@ -160,7 +163,6 @@ public enum HistoryCommand {
                 throw CLIError(.outputUnavailable, "\(destination.path) is another take in History and is never overwritten")
             }
         }
-        let outcome = try DesktopHistoryExport.copy(from: source, to: destination)
         let bytes = ((try? FileManager.default.attributesOfItem(atPath: destination.path))?[.size] as? NSNumber)?.int64Value ?? 0
         if CLIPresenter.isMachine {
             CLIPresenter.succeed(Exported(id: String(id), destination: destination.path, outcome: outcome, bytes: bytes))

@@ -267,6 +267,35 @@ final class DesktopHistoryReaderTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: source), Data("RIFF take".utf8), "the only copy survives")
     }
 
+    /// R321-05 / M-8: `replace: false` refuses an existing destination atomically
+    /// without overwriting its bytes or leaving a staging file behind.
+    func testExportCopyWithoutReplaceRefusesExistingDestinationAtomically() throws {
+        let root = try makeRoot()
+        let source = root.appendingPathComponent("take.wav")
+        try Data("RIFF new take".utf8).write(to: source)
+        let existing = root.appendingPathComponent("existing.wav")
+        try Data("RIFF original".utf8).write(to: existing)
+
+        XCTAssertThrowsError(try DesktopHistoryExport.copy(from: source, to: existing, replace: false)) { error in
+            XCTAssertEqual(error as? DesktopHistoryExport.Refusal, .exists)
+        }
+        XCTAssertEqual(try Data(contentsOf: existing), Data("RIFF original".utf8))
+        let files = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertFalse(files.contains { $0.contains(".vocello-copy-") }, "staging file must be cleaned up")
+
+        let fresh = root.appendingPathComponent("fresh.wav")
+        XCTAssertEqual(try DesktopHistoryExport.copy(from: source, to: fresh, replace: false), .copied)
+        XCTAssertEqual(try Data(contentsOf: fresh), Data("RIFF new take".utf8))
+        let filesAfterFresh = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertFalse(
+            filesAfterFresh.contains { $0.contains(".vocello-copy-") },
+            "staging file must be cleaned up after exclusive link publish"
+        )
+
+        XCTAssertEqual(try DesktopHistoryExport.copy(from: source, to: existing, replace: true), .copied)
+        XCTAssertEqual(try Data(contentsOf: existing), Data("RIFF new take".utf8))
+    }
+
     func testSettingsReadTheAppsKeysWithItsDefaults() {
         let values: [String: any Sendable] = [
             "autoPlay": false, "generationVariation": "consistent", "outputDirectory": "  ",

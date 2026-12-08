@@ -175,7 +175,9 @@ struct IOSSettingsToggleRow: View {
                             .padding(2.5)
                     }
                     .frame(width: 44, height: 26)
-                    .frame(minWidth: 44, minHeight: 44)
+                    // 45 pt keeps the snapped UIKit accessibility frame >= 44.0 pt on 3x screens
+                    // even when surrounding localized text aligns the row on a fractional pixel.
+                    .frame(minWidth: 45, minHeight: 45)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -185,7 +187,7 @@ struct IOSSettingsToggleRow: View {
             .accessibilityValue(isOn ? IOSSettingsText.on : IOSSettingsText.off)
             .accessibilityHint(dynamicTypeSize.isAccessibilitySize ? "" : (subtitle ?? ""))
         }
-        .frame(minHeight: 36)
+        .frame(minHeight: 45)
     }
 }
 

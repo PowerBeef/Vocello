@@ -542,9 +542,11 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             // Only file playback is safely resumable; a live streaming preview
             // is transient and should not auto-resume mid-generation: playing
             // or still buffering, it waits for Play (U04).
-            shouldResumeAfterInterruption = isPlaying && playbackMode == .file
+            let shouldResume = isPlaying && playbackMode == .file
             if playbackMode == .live { liveAutoplay.hold() }
             if isPlaying { pause() }
+            // Set AFTER `pause()` because manual/route pauses clear the flag (L-2).
+            shouldResumeAfterInterruption = shouldResume
         case .ended:
             guard shouldResumeAfterInterruption, playbackMode == .file else { return }
             shouldResumeAfterInterruption = false
@@ -570,8 +572,8 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     /// started alike (U06); Play resumes it.
     private func pauseForOtherPlayback() {
         holdAutomaticPlayback()
-        guard isPlaying else { return }
         shouldResumeAfterInterruption = false
+        guard isPlaying else { return }
         pause()
     }
 
@@ -581,6 +583,7 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     private func handleAudioRouteChange(reasonRaw: UInt?) {
         guard let reasonRaw,
               AVAudioSession.RouteChangeReason(rawValue: reasonRaw) == .oldDeviceUnavailable else { return }
+        shouldResumeAfterInterruption = false
         if playbackMode == .live { liveAutoplay.hold() }
         if isPlaying { pause() }
     }
@@ -607,6 +610,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         } else {
             generationPlaybackOwnership.revoke()
         }
+        #if os(iOS)
+        shouldResumeAfterInterruption = false
+        #endif
         playbackTargetFilePath = filePath
         currentGenerationMode = generationMode
         pendingAutoplaySignpost = false
@@ -635,6 +641,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     }
 
     func play() {
+        #if os(iOS)
+        shouldResumeAfterInterruption = false
+        #endif
         // The only way out of a user or system hold (U04): later underruns,
         // the final-file handoff and the operation's next takes play again.
         liveAutoplay.play()
@@ -666,6 +675,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     /// recovery or final-file handoff restarts it, only `play()`. An underrun
     /// pauses the node directly and keeps automatic resume.
     func pause() {
+        #if os(iOS)
+        shouldResumeAfterInterruption = false
+        #endif
         switch playbackMode {
         case .live:
             liveAutoplay.hold()
@@ -690,6 +702,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     }
 
     func stop() {
+        #if os(iOS)
+        shouldResumeAfterInterruption = false
+        #endif
         switch playbackMode {
         case .live:
             stopLivePlayback(resetCurrentTime: true)
@@ -707,6 +722,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     }
 
     private func clearPlayback() {
+        #if os(iOS)
+        shouldResumeAfterInterruption = false
+        #endif
         playbackTargetFilePath = nil
         currentGenerationMode = nil
         pendingAutoplaySignpost = false
@@ -2012,6 +2030,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         player = audioPlayer
         playbackMode = .file
         currentFilePath = filePath
+        #if os(iOS)
+        shouldResumeAfterInterruption = false
+        #endif
         playbackTargetFilePath = filePath
         currentTitle = title.isEmpty ? url.lastPathComponent : title
         let clampedTime = min(max(preserveCurrentTime, 0), audioPlayer.duration)
@@ -2216,7 +2237,10 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         switch playbackMode {
         case .file:
             guard let player else { return }
-            currentTime = duration > 0 ? min(player.currentTime, duration) : player.currentTime
+            let nextTime = duration > 0 ? min(player.currentTime, duration) : player.currentTime
+            if nextTime != currentTime {
+                currentTime = nextTime
+            }
             if !player.isPlaying {
                 isPlaying = false
                 stopTimer()
@@ -2224,7 +2248,10 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         case .live:
             guard livePlayback.isConfigured else { return }
             if let heardTime = livePlayback.heardSeconds {
-                currentTime = duration > 0 ? min(heardTime, duration) : heardTime
+                let nextTime = duration > 0 ? min(heardTime, duration) : heardTime
+                if nextTime != currentTime {
+                    currentTime = nextTime
+                }
             }
 
             if !livePlayback.isNodePlaying, liveFinalFilePath != nil {

@@ -478,7 +478,9 @@ enum VoiceClipTranscriber {
         // The coverage of whichever pass is `best`, judged when it becomes best.
         var bestCoverage = TranscriptCoverage.unknown
         for (offset, candidate) in candidates.enumerated() {
+            if Task.isCancelled { break }
             let pass = await recognize(offset)
+            if Task.isCancelled { break }
             let trimmed = pass.transcript?.trimmingCharacters(in: .whitespacesAndNewlines)
             let text = trimmed?.isEmpty == false ? trimmed : nil
             let languageScore = text.map { scoreLanguage($0, candidate.language) }
@@ -522,7 +524,9 @@ enum VoiceClipTranscriber {
         }
 
         let outcome: EnrollmentOutcome
-        if let best, !enrollmentPassIsUsable(best.score) {
+        if Task.isCancelled {
+            outcome = .recognitionFailed
+        } else if let best, !enrollmentPassIsUsable(best.score) {
             outcome = .lowConfidence
         } else if best != nil {
             outcome = .success
@@ -684,6 +688,7 @@ enum VoiceClipTranscriber {
         var repetitions: [RecognitionPass] = []
         repetitions.reserveCapacity(VerificationEvidence.requiredPassCount)
         for passIndex in 1 ... VerificationEvidence.requiredPassCount {
+            if Task.isCancelled { break }
             let pass = await recognizeDetailed(
                 url: url,
                 candidate: selected,
@@ -691,6 +696,7 @@ enum VoiceClipTranscriber {
                 passIndex: passIndex,
                 purpose: .verification
             )
+            if Task.isCancelled { break }
             repetitions.append(pass)
             guard shouldContinueVerification(after: repetitions) else { break }
         }
@@ -1389,51 +1395,44 @@ enum VoiceClipTranscriber {
             )
         }
 
+        if Task.isCancelled {
+            return unavailablePass(
+                passIndex: passIndex,
+                candidate: candidate,
+                authorizationStatus: authorizationStatus,
+                status: .recognitionError,
+                startedAt: start
+            )
+        }
+
         let request = recognitionRequest(url: url, purpose: purpose)
         let controller = SpeechRecognitionTaskController()
+        let makeCancelledPass: @Sendable () -> RecognitionPass = {
+            unavailablePass(
+                passIndex: passIndex,
+                candidate: candidate,
+                authorizationStatus: authorizationStatus,
+                status: .recognitionError,
+                startedAt: start
+            )
+        }
 
-        return await withCheckedContinuation { (continuation: CheckedContinuation<RecognitionPass, Never>) in
-            let timeoutTask = Task { @concurrent in
-                do {
-                    try await Task.sleep(for: recognitionPassTimeout)
-                } catch {
-                    return
-                }
-                guard controller.claimAndCancel() else { return }
-                continuation.resume(returning: RecognitionPass(
-                    passIndex: passIndex,
-                    localeIdentifier: candidate.locale.identifier,
-                    authorizationStatus: authorizationStatus,
-                    recognizerAvailable: isAvailable,
-                    supportsOnDeviceRecognition: supportsOnDevice,
-                    finalResultStatus: .timedOut,
-                    recognitionDurationSeconds: max(0, ProcessInfo.processInfo.systemUptime - start),
-                    transcript: nil,
-                    segmentCount: 0,
-                    segmentStartSeconds: nil,
-                    segmentEndSeconds: nil,
-                    timingCoverageSeconds: nil,
-                    averageConfidence: nil,
-                    minimumConfidence: nil,
-                    errorDomain: nil,
-                    errorCode: nil
-                ))
-            }
-
-            let recognitionTask = recognizer.recognitionTask(with: request) { result, error in
-                if let error {
-                    guard controller.claimCompletion() else { return }
-                    timeoutTask.cancel()
-                    let duration = max(0, ProcessInfo.processInfo.systemUptime - start)
-                    let nsError = error as NSError
-                    continuation.resume(returning: RecognitionPass(
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<RecognitionPass, Never>) in
+                let timeoutTask = Task { @concurrent in
+                    do {
+                        try await Task.sleep(for: recognitionPassTimeout)
+                    } catch {
+                        return
+                    }
+                    controller.completeByTimeout(returning: RecognitionPass(
                         passIndex: passIndex,
                         localeIdentifier: candidate.locale.identifier,
                         authorizationStatus: authorizationStatus,
                         recognizerAvailable: isAvailable,
                         supportsOnDeviceRecognition: supportsOnDevice,
-                        finalResultStatus: .recognitionError,
-                        recognitionDurationSeconds: duration,
+                        finalResultStatus: .timedOut,
+                        recognitionDurationSeconds: max(0, ProcessInfo.processInfo.systemUptime - start),
                         transcript: nil,
                         segmentCount: 0,
                         segmentStartSeconds: nil,
@@ -1441,53 +1440,86 @@ enum VoiceClipTranscriber {
                         timingCoverageSeconds: nil,
                         averageConfidence: nil,
                         minimumConfidence: nil,
-                        errorDomain: boundedErrorDomain(nsError.domain),
-                        errorCode: nsError.code
+                        errorDomain: nil,
+                        errorCode: nil
                     ))
+                }
+
+                guard controller.install(
+                    continuation: continuation,
+                    timeoutTask: timeoutTask,
+                    cancelledPass: makeCancelledPass
+                ) else {
                     return
                 }
-                guard let result, result.isFinal else {
-                    // Partial callbacks are deliberately ignored. With partial results disabled,
-                    // Speech eventually supplies either a final result or an error.
-                    return
+
+                let recognitionTask = recognizer.recognitionTask(with: request) { result, error in
+                    if let error {
+                        let duration = max(0, ProcessInfo.processInfo.systemUptime - start)
+                        let nsError = error as NSError
+                        controller.complete(returning: RecognitionPass(
+                            passIndex: passIndex,
+                            localeIdentifier: candidate.locale.identifier,
+                            authorizationStatus: authorizationStatus,
+                            recognizerAvailable: isAvailable,
+                            supportsOnDeviceRecognition: supportsOnDevice,
+                            finalResultStatus: .recognitionError,
+                            recognitionDurationSeconds: duration,
+                            transcript: nil,
+                            segmentCount: 0,
+                            segmentStartSeconds: nil,
+                            segmentEndSeconds: nil,
+                            timingCoverageSeconds: nil,
+                            averageConfidence: nil,
+                            minimumConfidence: nil,
+                            errorDomain: boundedErrorDomain(nsError.domain),
+                            errorCode: nsError.code
+                        ))
+                        return
+                    }
+                    guard let result, result.isFinal else {
+                        // Partial callbacks are deliberately ignored. With partial results disabled,
+                        // Speech eventually supplies either a final result or an error.
+                        return
+                    }
+                    let duration = max(0, ProcessInfo.processInfo.systemUptime - start)
+                    let transcription = result.bestTranscription
+                    let text = transcription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let segments = transcription.segments
+                    let startTime = segments.map(\.timestamp).min()
+                    let endTime = segments.map { $0.timestamp + $0.duration }.max()
+                    let confidences = segments.map { Double($0.confidence) }
+                    let averageConfidence = confidences.isEmpty
+                        ? nil
+                        : confidences.reduce(0, +) / Double(confidences.count)
+                    let timingCoverage: Double? = if let startTime, let endTime {
+                        max(0, endTime - startTime)
+                    } else {
+                        nil
+                    }
+                    controller.complete(returning: RecognitionPass(
+                        passIndex: passIndex,
+                        localeIdentifier: candidate.locale.identifier,
+                        authorizationStatus: authorizationStatus,
+                        recognizerAvailable: isAvailable,
+                        supportsOnDeviceRecognition: supportsOnDevice,
+                        finalResultStatus: text.isEmpty ? .emptyTranscript : .finalResult,
+                        recognitionDurationSeconds: duration,
+                        transcript: text.isEmpty ? nil : text,
+                        segmentCount: segments.count,
+                        segmentStartSeconds: startTime,
+                        segmentEndSeconds: endTime,
+                        timingCoverageSeconds: timingCoverage,
+                        averageConfidence: averageConfidence,
+                        minimumConfidence: confidences.min(),
+                        errorDomain: nil,
+                        errorCode: nil
+                    ))
                 }
-                guard controller.claimCompletion() else { return }
-                timeoutTask.cancel()
-                let duration = max(0, ProcessInfo.processInfo.systemUptime - start)
-                let transcription = result.bestTranscription
-                let text = transcription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
-                let segments = transcription.segments
-                let startTime = segments.map(\.timestamp).min()
-                let endTime = segments.map { $0.timestamp + $0.duration }.max()
-                let confidences = segments.map { Double($0.confidence) }
-                let averageConfidence = confidences.isEmpty
-                    ? nil
-                    : confidences.reduce(0, +) / Double(confidences.count)
-                let timingCoverage: Double? = if let startTime, let endTime {
-                    max(0, endTime - startTime)
-                } else {
-                    nil
-                }
-                continuation.resume(returning: RecognitionPass(
-                    passIndex: passIndex,
-                    localeIdentifier: candidate.locale.identifier,
-                    authorizationStatus: authorizationStatus,
-                    recognizerAvailable: isAvailable,
-                    supportsOnDeviceRecognition: supportsOnDevice,
-                    finalResultStatus: text.isEmpty ? .emptyTranscript : .finalResult,
-                    recognitionDurationSeconds: duration,
-                    transcript: text.isEmpty ? nil : text,
-                    segmentCount: segments.count,
-                    segmentStartSeconds: startTime,
-                    segmentEndSeconds: endTime,
-                    timingCoverageSeconds: timingCoverage,
-                    averageConfidence: averageConfidence,
-                    minimumConfidence: confidences.min(),
-                    errorDomain: nil,
-                    errorCode: nil
-                ))
+                controller.install(recognitionTask)
             }
-            controller.install(recognitionTask)
+        } onCancel: {
+            controller.cancelForTaskCancellation()
         }
     }
 
@@ -1546,25 +1578,75 @@ enum VoiceClipTranscriber {
     }
 
     @concurrent private static func requestAuthorizationState() async -> AuthorizationState {
+        if Task.isCancelled { return .unknown }
         let current = authorizationState()
         guard current == .notDetermined else { return current }
-        let completion = CompletionClaim()
-        return await withCheckedContinuation { continuation in
-            let timeoutTask = Task { @concurrent in
-                do {
-                    try await Task.sleep(for: authorizationTimeout)
-                } catch {
+        let controller = SpeechAuthorizationController()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let timeoutTask = Task { @concurrent in
+                    do {
+                        try await Task.sleep(for: authorizationTimeout)
+                    } catch {
+                        return
+                    }
+                    controller.complete(returning: .timedOut)
+                }
+                guard controller.install(continuation: continuation, timeoutTask: timeoutTask) else {
                     return
                 }
-                guard completion.claim() else { return }
-                continuation.resume(returning: .timedOut)
+                SFSpeechRecognizer.requestAuthorization { status in
+                    controller.complete(returning: authorizationState(status))
+                }
             }
-            SFSpeechRecognizer.requestAuthorization { status in
-                guard completion.claim() else { return }
-                timeoutTask.cancel()
-                continuation.resume(returning: authorizationState(status))
-            }
+        } onCancel: {
+            controller.complete(returning: .unknown)
         }
+    }
+}
+
+/// Coordinates a single speech-authorization prompt across callback, timeout, and task
+/// cancellation. Every continuation resume and timeout cancel executes outside the lock.
+private final class SpeechAuthorizationController: Sendable {
+    private struct State {
+        var didFinish = false
+        var continuation: CheckedContinuation<VoiceClipTranscriber.AuthorizationState, Never>?
+        var timeoutTask: Task<Void, Never>?
+    }
+
+    private let state = Mutex(State())
+
+    func install(
+        continuation: CheckedContinuation<VoiceClipTranscriber.AuthorizationState, Never>,
+        timeoutTask: Task<Void, Never>
+    ) -> Bool {
+        let alreadyFinished = state.withLock { state -> Bool in
+            if state.didFinish { return true }
+            state.continuation = continuation
+            state.timeoutTask = timeoutTask
+            return false
+        }
+        if alreadyFinished {
+            timeoutTask.cancel()
+            continuation.resume(returning: .unknown)
+            return false
+        }
+        return true
+    }
+
+    func complete(returning value: VoiceClipTranscriber.AuthorizationState) {
+        let pending = state.withLock { state -> (CheckedContinuation<VoiceClipTranscriber.AuthorizationState, Never>?, Task<Void, Never>?)? in
+            guard !state.didFinish else { return nil }
+            state.didFinish = true
+            defer {
+                state.continuation = nil
+                state.timeoutTask = nil
+            }
+            return (state.continuation, state.timeoutTask)
+        }
+        guard let pending else { return }
+        pending.1?.cancel()
+        pending.0?.resume(returning: value)
     }
 }
 
@@ -1580,16 +1662,41 @@ final class CompletionClaim: Sendable {
     }
 }
 
-/// Owns the non-Sendable Speech task behind a typed mutex. Callback, timeout, and synchronous task
-/// installation can race, but only one terminal path can claim completion. Cancellation occurs
-/// outside the lock so no framework callback can re-enter the critical section.
+/// Owns the non-Sendable Speech task, timeout task, and continuation behind a typed mutex.
+/// Callback, timeout, task cancellation, and synchronous task installation can race, but only
+/// one terminal path can claim completion. Both `SFSpeechRecognitionTask.cancel()` and
+/// continuation resumption occur strictly outside the lock so no framework callback can
+/// re-enter the critical section or trigger lock inversion (R321-04 / H-4).
 private final class SpeechRecognitionTaskController: Sendable {
     private struct State {
         var didFinish = false
         var task: SpeechRecognitionTaskHandle?
+        var timeoutTask: Task<Void, Never>?
+        var continuation: CheckedContinuation<VoiceClipTranscriber.RecognitionPass, Never>?
+        var cancelledPass: (@Sendable () -> VoiceClipTranscriber.RecognitionPass)?
     }
 
     private let state = Mutex(State())
+
+    func install(
+        continuation: CheckedContinuation<VoiceClipTranscriber.RecognitionPass, Never>,
+        timeoutTask: Task<Void, Never>,
+        cancelledPass: @escaping @Sendable () -> VoiceClipTranscriber.RecognitionPass
+    ) -> Bool {
+        let alreadyFinished = state.withLock { state -> Bool in
+            if state.didFinish { return true }
+            state.continuation = continuation
+            state.timeoutTask = timeoutTask
+            state.cancelledPass = cancelledPass
+            return false
+        }
+        if alreadyFinished {
+            timeoutTask.cancel()
+            continuation.resume(returning: cancelledPass())
+            return false
+        }
+        return true
+    }
 
     func install(_ task: SFSpeechRecognitionTask) {
         let handle = SpeechRecognitionTaskHandle(task)
@@ -1601,26 +1708,59 @@ private final class SpeechRecognitionTaskController: Sendable {
         if shouldCancel { handle.cancel() }
     }
 
-    func claimCompletion() -> Bool {
-        state.withLock { state in
-            guard !state.didFinish else { return false }
+    func complete(returning pass: VoiceClipTranscriber.RecognitionPass) {
+        let pending = state.withLock { state -> (CheckedContinuation<VoiceClipTranscriber.RecognitionPass, Never>?, Task<Void, Never>?, SpeechRecognitionTaskHandle?)? in
+            guard !state.didFinish else { return nil }
             state.didFinish = true
-            state.task = nil
-            return true
+            defer {
+                state.task = nil
+                state.timeoutTask = nil
+                state.continuation = nil
+                state.cancelledPass = nil
+            }
+            return (state.continuation, state.timeoutTask, state.task)
         }
+        guard let pending else { return }
+        pending.1?.cancel()
+        _ = pending.2 // Release the ObjC task reference strictly outside the mutex.
+        pending.0?.resume(returning: pass)
     }
 
-    func claimAndCancel() -> Bool {
-        let outcome = state.withLock { state -> (claimed: Bool, task: SpeechRecognitionTaskHandle?) in
-            guard !state.didFinish else { return (false, nil) }
+    func completeByTimeout(returning pass: VoiceClipTranscriber.RecognitionPass) {
+        let pending = state.withLock { state -> (CheckedContinuation<VoiceClipTranscriber.RecognitionPass, Never>?, SpeechRecognitionTaskHandle?)? in
+            guard !state.didFinish else { return nil }
             state.didFinish = true
-            defer { state.task = nil }
-            return (true, state.task)
+            defer {
+                state.task = nil
+                state.timeoutTask = nil
+                state.continuation = nil
+                state.cancelledPass = nil
+            }
+            return (state.continuation, state.task)
         }
-        guard outcome.claimed else { return false }
-        outcome.task?.cancel()
-        // A nil task is still a valid claim when the timeout wins before synchronous installation.
-        return true
+        guard let pending else { return }
+        pending.1?.cancel()
+        pending.0?.resume(returning: pass)
+    }
+
+    func cancelForTaskCancellation() {
+        let pending = state.withLock { state -> (CheckedContinuation<VoiceClipTranscriber.RecognitionPass, Never>?, Task<Void, Never>?, SpeechRecognitionTaskHandle?, (@Sendable () -> VoiceClipTranscriber.RecognitionPass)?)? in
+            guard !state.didFinish else { return nil }
+            state.didFinish = true
+            defer {
+                state.task = nil
+                state.timeoutTask = nil
+                state.continuation = nil
+                state.cancelledPass = nil
+            }
+            return (state.continuation, state.timeoutTask, state.task, state.cancelledPass)
+        }
+        guard let pending else { return }
+        pending.1?.cancel()
+        pending.2?.cancel()
+        if let continuation = pending.0, let cancelledPass = pending.3 {
+            continuation.resume(returning: cancelledPass())
+        }
     }
 }
 

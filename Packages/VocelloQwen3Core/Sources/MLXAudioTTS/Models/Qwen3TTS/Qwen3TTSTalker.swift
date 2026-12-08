@@ -54,21 +54,25 @@ final class TalkerRotaryEmbedding: Module {
     let base: Float
     let mropeSection: [Int]
     let _invFreq: MLXArray
-    /// Host-side constants of `TalkerRotaryPhase`, kept as Swift arrays so the
-    /// module's parameters stay exactly the checkpoint's: the half-swap index
-    /// and the sign row (-1 over the first half, +1 over the second).
-    private let halfSwapIndices: [Int32]
-    private let sineSigns: [Float]
+    /// Cached device constants of `TalkerRotaryPhase`, prefixed with `_` so
+    /// `Module` parameter reflection ignores them and checkpoint `update(parameters:verify: .all)`
+    /// sees only checkpoint weights (R321-03).
+    let _halfSwap: MLXArray
+    let _sineSigns: MLXArray
 
     init(dim: Int, maxPositionEmbeddings: Int = 32768, base: Float = 10000.0, mropeSection: [Int]? = nil) {
         self.dim = dim
         self.maxPositionEmbeddings = maxPositionEmbeddings
         self.base = base
         self.mropeSection = mropeSection ?? [24, 20, 20]
-        self._invFreq = computeInvFreq(dim: dim, base: base)
+        let invFreq = computeInvFreq(dim: dim, base: base)
         let half = dim / 2
-        self.halfSwapIndices = (0 ..< dim).map { Int32($0 < half ? $0 + half : $0 - half) }
-        self.sineSigns = (0 ..< dim).map { $0 < half ? -1 : 1 }
+        let halfSwap = MLXArray((0 ..< dim).map { Int32($0 < half ? $0 + half : $0 - half) })
+        let sineSigns = MLXArray((0 ..< dim).map { Float($0 < half ? -1 : 1) })
+        eval(invFreq, halfSwap, sineSigns)
+        self._invFreq = invFreq
+        self._halfSwap = halfSwap
+        self._sineSigns = sineSigns
     }
 
     func applyInterleavedMrope(_ freqs: MLXArray, mropeSection sec: [Int]) -> MLXArray {
@@ -98,31 +102,38 @@ final class TalkerRotaryEmbedding: Module {
     }
 
     func callAsFunction(_ x: MLXArray, positionIds: MLXArray) -> TalkerRotaryPhase {
-        var posIds = positionIds
-        if posIds.ndim == 2 {
-            posIds = broadcast(expandedDimensions(posIds, axis: 0), to: [3, posIds.dim(0), posIds.dim(1)])
+        let combined: MLXArray
+        if positionIds.ndim == 2 {
+            // 1-D sequential positions have identical T/H/W coordinates, so 3-D
+            // broadcast + interleaved M-RoPE selection collapses identically to
+            // a single 2-D outer product (bit-identical, verified by Qwen3TalkerRotaryPhaseTests).
+            let invFreqExpanded = broadcast(
+                _invFreq.reshaped(1, _invFreq.dim(0), 1).asType(.float32),
+                to: [positionIds.dim(0), _invFreq.dim(0), 1]
+            )
+            let pos = expandedDimensions(positionIds.asType(.float32), axis: 1)
+            combined = swappedAxes(matmul(invFreqExpanded, pos), 1, 2)
+        } else {
+            let invFreqExpanded = broadcast(
+                _invFreq.reshaped(1, 1, _invFreq.dim(0), 1).asType(.float32),
+                to: [3, positionIds.dim(1), _invFreq.dim(0), 1]
+            )
+            let pos = expandedDimensions(positionIds.asType(.float32), axis: 2)
+            let freqsRaw = matmul(invFreqExpanded, pos)
+            let freqs = swappedAxes(freqsRaw, 2, 3)
+            combined = applyInterleavedMrope(freqs, mropeSection: mropeSection)
         }
 
-        let invFreqExpanded = broadcast(
-            _invFreq.reshaped(1, 1, _invFreq.dim(0), 1).asType(.float32),
-            to: [3, posIds.dim(1), _invFreq.dim(0), 1]
-        )
-        let pos = expandedDimensions(posIds.asType(.float32), axis: 2)
-
-        let freqsRaw = matmul(invFreqExpanded, pos)
-        let freqs = swappedAxes(freqsRaw, 2, 3)
-
-        let combined = applyInterleavedMrope(freqs, mropeSection: mropeSection)
         let emb = concatenated([combined, combined], axis: -1)
         let cosVal = MLX.cos(emb).asType(x.dtype)
         // The sign is applied in float32, before the cast: negation is exact
         // and rounding is symmetric, so this is the cast sine with its first
         // half negated.
-        let signedSin = (MLX.sin(emb) * MLXArray(sineSigns)).asType(x.dtype)
+        let signedSin = (MLX.sin(emb) * _sineSigns).asType(x.dtype)
         return TalkerRotaryPhase(
             cos: cosVal,
             signedSin: signedSin,
-            halfSwap: MLXArray(halfSwapIndices)
+            halfSwap: _halfSwap
         )
     }
 }
@@ -361,7 +372,7 @@ final class Qwen3TTSTalkerModel: Module {
             let steps = (0 ..< seqLen).map { index in
                 self(
                     inputsEmbeds[0..., index ..< (index + 1), 0...],
-                    positionIds: positionIds.map { $0[0..., 0..., index ..< (index + 1)] },
+                    positionIds: positionIds.map { $0[.ellipsis, index ..< (index + 1)] },
                     cache: cache
                 )
             }
@@ -373,8 +384,7 @@ final class Qwen3TTSTalkerModel: Module {
             posIds = positionIds
         } else {
             let pos = MLXArray(Int32(offset) ..< Int32(offset + seqLen)).reshaped(1, seqLen)
-            let bpos = broadcast(pos, to: [batch, seqLen])
-            posIds = stacked([bpos, bpos, bpos], axis: 0)
+            posIds = broadcast(pos, to: [batch, seqLen])
         }
 
         let posEmbeddings = rotaryEmb(inputsEmbeds, positionIds: posIds)

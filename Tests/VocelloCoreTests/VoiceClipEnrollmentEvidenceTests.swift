@@ -1,6 +1,7 @@
 import Foundation
 import QwenVoiceCore
 import Speech
+import Synchronization
 import XCTest
 
 final class VoiceClipEnrollmentEvidenceTests: XCTestCase {
@@ -223,6 +224,54 @@ final class VoiceClipEnrollmentEvidenceTests: XCTestCase {
             evidence: nil
         )
         XCTAssertNil(personal.generatedSourceMode, "A recorded or imported reference has no generated source")
+    }
+
+    /// R321-04 / H-4: cancelling an enrollment task halts candidate iteration immediately,
+    /// skips recording the cancelled pass, and discards any pre-cancellation partial `best`.
+    func testEnrollmentResultStopsCandidateSearchImmediatelyWhenTaskIsCancelled() async {
+        let candidates = [
+            VoiceClipTranscriber.EnrollmentLocaleCandidate(localeIdentifier: "en_US", language: .english),
+            VoiceClipTranscriber.EnrollmentLocaleCandidate(localeIdentifier: "fr_FR", language: .french),
+            VoiceClipTranscriber.EnrollmentLocaleCandidate(localeIdentifier: "de_DE", language: .german),
+        ]
+        let invokedCount = Mutex(0)
+        let task = Task { @concurrent in
+            await VoiceClipTranscriber.enrollmentResult(
+                candidates: candidates,
+                authorization: .authorized,
+                scoreLanguage: { _, _ in 0.7 },
+                coverage: { _ in .whole },
+                recognize: { @concurrent index in
+                    invokedCount.withLock { $0 += 1 }
+                    if index == 1 {
+                        unsafe withUnsafeCurrentTask { unsafe $0?.cancel() }
+                    }
+                    return VoiceClipTranscriber.RecognitionPass(
+                        passIndex: index + 1,
+                        localeIdentifier: candidates[index].localeIdentifier,
+                        authorizationStatus: .authorized,
+                        recognizerAvailable: true,
+                        supportsOnDeviceRecognition: true,
+                        finalResultStatus: .finalResult,
+                        recognitionDurationSeconds: 0.01,
+                        transcript: "Sample pass \(index)",
+                        segmentCount: 1,
+                        segmentStartSeconds: 0,
+                        segmentEndSeconds: 1,
+                        timingCoverageSeconds: 1,
+                        averageConfidence: 0.7,
+                        minimumConfidence: 0.7,
+                        errorDomain: nil,
+                        errorCode: nil
+                    )
+                }
+            )
+        }
+        let result = await task.value
+        XCTAssertEqual(invokedCount.withLock { $0 }, 2, "remaining locale candidates must not run after cancellation")
+        XCTAssertEqual(result.evidence.attempts.count, 1, "cancelled pass must exit before appending attempt or updating best")
+        XCTAssertNil(result.text, "pre-cancellation best must be discarded when task is cancelled")
+        XCTAssertEqual(result.evidence.outcome, .recognitionFailed)
     }
 
     private func attempt(

@@ -61,7 +61,23 @@ final class Qwen3TalkerRotaryPhaseTests: XCTestCase {
                 XCTAssertEqual(rotatedQ.shape, q.shape, "\(label), \(dtype)")
                 XCTAssertEqual(bits(rotatedQ), bits(expectedQ), "queries, \(label), \(dtype)")
                 XCTAssertEqual(bits(rotatedK), bits(expectedK), "keys, \(label), \(dtype)")
+
+                // R321-03: the 2-D direct path (used when positionIds == nil) must produce
+                // exact bit-for-bit identical phase and rotated activations as the 3-D path.
+                let phase2D = embedding(q, positionIds: positions.reshaped(1, count))
+                let (rotatedQ2D, rotatedK2D) = phase2D.rotate(q, k)
+                eval(rotatedQ2D, rotatedK2D)
+                XCTAssertEqual(bits(rotatedQ2D), bits(expectedQ), "2-D queries, \(label), \(dtype)")
+                XCTAssertEqual(bits(rotatedK2D), bits(expectedK), "2-D keys, \(label), \(dtype)")
             }
         }
+    }
+
+    func testCachedConstantsAreExcludedFromModuleParameters() {
+        let embedding = TalkerRotaryEmbedding(dim: 128)
+        XCTAssertTrue(
+            embedding.parameters().flattened().isEmpty,
+            "underscore-prefixed rotary constants must not appear as checkpoint module parameters"
+        )
     }
 }

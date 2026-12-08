@@ -330,12 +330,15 @@ final class NativeEngineRuntimeSeamTests: XCTestCase {
         // Bounded: a trim that stopped honouring cancellation would wait on the held slot,
         // and the test must fail rather than hang.
         let trimReturned = expectation(description: "the cancelled trim returns without the slot")
-        Task { @concurrent in
+        let trimTask = Task<Bool, Never> { @concurrent in
             unsafe withUnsafeCurrentTask { unsafe $0?.cancel() }
-            await runtime.trimMemory(level: .hardTrim, reason: "seam_cancelled_trim")
+            let applied = await runtime.trimMemory(level: .hardTrim, reason: "seam_cancelled_trim")
             trimReturned.fulfill()
+            return applied
         }
         await fulfillment(of: [trimReturned], timeout: 10)
+        let applied = await trimTask.value
+        XCTAssertFalse(applied, "a cancelled trim must report false so callers do not clear loadState")
         XCTAssertEqual(fixture.log.entries, whileHeld, "a cancelled trim must not run its body")
 
         let warm = await startContendingWarm(fixture)
@@ -352,6 +355,69 @@ final class NativeEngineRuntimeSeamTests: XCTestCase {
         XCTAssertEqual(RuntimeSeam.count(of: "clearPrewarm", in: entries), 1)
         XCTAssertEqual(entries.suffix(2).first, RuntimeSeam.clearCache, "the holder finishes before the warm's in-slot query")
         await assertPrewarmSlotIsFree(runtime)
+    }
+
+    /// R321-03 / H-1: clone artifact adoption preserves healthy on-disk prompt artifacts on
+    /// cancellation, memory pressure, fatal runtime faults, and engine-state errors while still
+    /// deleting corrupt or invalid-handle artifacts so they rebuild cleanly.
+    func testCloneArtifactPreservationDistinguishesTransientAndEngineErrorsFromCorruption() {
+        XCTAssertTrue(NativePreparedCloneConditioningCache.shouldPreserveCloneArtifact(
+            after: CancellationError(),
+            taskCancelled: false,
+            requiresUnloadAfterRuntimeFailure: false
+        ))
+        XCTAssertTrue(NativePreparedCloneConditioningCache.shouldPreserveCloneArtifact(
+            after: CocoaError(.fileReadCorruptFile),
+            taskCancelled: true,
+            requiresUnloadAfterRuntimeFailure: false
+        ))
+        XCTAssertTrue(NativePreparedCloneConditioningCache.shouldPreserveCloneArtifact(
+            after: VocelloQwen3RuntimeFailure.allocation,
+            taskCancelled: false,
+            requiresUnloadAfterRuntimeFailure: false
+        ))
+        XCTAssertTrue(NativePreparedCloneConditioningCache.shouldPreserveCloneArtifact(
+            after: VocelloQwen3RuntimeFailure.mlx,
+            taskCancelled: false,
+            requiresUnloadAfterRuntimeFailure: true
+        ))
+        XCTAssertFalse(NativePreparedCloneConditioningCache.shouldPreserveCloneArtifact(
+            after: VocelloQwen3RuntimeFailure.mlx,
+            taskCancelled: false,
+            requiresUnloadAfterRuntimeFailure: false
+        ))
+        for engineError: VocelloQwen3EngineError in [
+            .noLoadedModel,
+            .operationInProgress(.generation),
+            .admissionClosedForMemoryRelief,
+            .invalidConditioningDigest,
+            .staleOperation,
+            .speechTokenizerEncoderUnavailable,
+        ] {
+            XCTAssertTrue(
+                NativePreparedCloneConditioningCache.shouldPreserveCloneArtifact(
+                    after: engineError,
+                    taskCancelled: false,
+                    requiresUnloadAfterRuntimeFailure: false
+                ),
+                "expected \(engineError) to preserve healthy on-disk artifact"
+            )
+        }
+        XCTAssertTrue(NativePreparedCloneConditioningCache.shouldPreserveCloneArtifact(
+            after: VocelloQwen3ContractError.unsupportedMode(.voiceClone),
+            taskCancelled: false,
+            requiresUnloadAfterRuntimeFailure: false
+        ))
+        XCTAssertFalse(NativePreparedCloneConditioningCache.shouldPreserveCloneArtifact(
+            after: VocelloQwen3EngineError.invalidCloneHandle,
+            taskCancelled: false,
+            requiresUnloadAfterRuntimeFailure: false
+        ))
+        XCTAssertFalse(NativePreparedCloneConditioningCache.shouldPreserveCloneArtifact(
+            after: CocoaError(.fileReadCorruptFile),
+            taskCancelled: false,
+            requiresUnloadAfterRuntimeFailure: false
+        ))
     }
 
     /// RB-02: clone conditioning priming holds `prewarmSlot` across its
@@ -398,7 +464,8 @@ final class NativeEngineRuntimeSeamTests: XCTestCase {
 
         await prewarmHold.release()
         _ = try await primeTask.value
-        await trimTask.value
+        let didTrim = await trimTask.value
+        XCTAssertTrue(didTrim)
 
         let entriesAfter = Array(fixture.log.entries.dropFirst(baselineCount))
         XCTAssertEqual(
@@ -663,7 +730,9 @@ final class NativeEngineRuntimeSeamTests: XCTestCase {
     @concurrent private func startHoldingHardTrim(_ fixture: RuntimeSeamFixture) async -> Task<Void, Never> {
         await fixture.coordinator.hold(.clearPrewarm)
         let runtime = fixture.runtime
-        let holder = Task { @concurrent in await runtime.trimMemory(level: .hardTrim, reason: "seam_holder_trim") }
+        let holder = Task<Void, Never> { @concurrent in
+            _ = await runtime.trimMemory(level: .hardTrim, reason: "seam_holder_trim")
+        }
         await waitForEntries(fixture.log, prefix: "clearPrewarm")
         return holder
     }

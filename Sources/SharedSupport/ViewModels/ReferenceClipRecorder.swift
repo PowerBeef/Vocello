@@ -82,15 +82,15 @@ final class ReferenceClipRecorder: NSObject {
     @ObservationIgnored private var startedAt: Date?
     /// Active virtual-microphone session (see `virtualMicrophoneURL`).
     @ObservationIgnored private var virtualSource: (url: URL, duration: Double, envelope: [Double])?
+    /// `start()` is awaiting microphone permission or audio-session activation.
+    @ObservationIgnored private var isStartingCapture = false
+    /// Advanced by every stop, so a start whose permission prompt or session
+    /// activation finishes after the user cancelled never begins capturing.
+    @ObservationIgnored private var captureGeneration: UInt64 = 0
     #if os(iOS)
     @ObservationIgnored private var interruptionObserver: NSObjectProtocol?
     /// Hold on the audio session while capturing (PA-21).
     @ObservationIgnored private var recordingClaim: IOSAudioSessionClaim?
-    /// `start()` is waiting for the session off the main actor.
-    @ObservationIgnored private var isActivatingSession = false
-    /// Advanced by every stop, so a start whose activation finishes after the
-    /// user cancelled never begins capturing.
-    @ObservationIgnored private var captureGeneration: UInt64 = 0
     #endif
 
     deinit {
@@ -141,7 +141,7 @@ final class ReferenceClipRecorder: NSObject {
     }
 
     func start() async {
-        guard !isRecording else { return }
+        guard !isRecording, !isStartingCapture else { return }
 
         if let virtualURL = Self.virtualMicrophoneURL {
             #if os(macOS)
@@ -151,6 +151,10 @@ final class ReferenceClipRecorder: NSObject {
             return
         }
 
+        isStartingCapture = true
+        defer { isStartingCapture = false }
+        let generation = captureGeneration
+
         switch AVAudioApplication.shared.recordPermission {
         case .denied:
             permissionDenied = true
@@ -158,6 +162,7 @@ final class ReferenceClipRecorder: NSObject {
             return
         case .undetermined:
             let granted = await AVAudioApplication.requestRecordPermission()
+            guard generation == captureGeneration, !isRecording else { return }
             guard granted else {
                 permissionDenied = true
                 showsPermissionAlert = true
@@ -173,16 +178,12 @@ final class ReferenceClipRecorder: NSObject {
         // Activation blocks behind every queued session step, so it runs off the
         // main actor; capture starts only once the session is configured. A
         // second start or a stop while it runs wins over this one.
-        guard !isActivatingSession else { return }
-        isActivatingSession = true
-        let generation = captureGeneration
         let activation: Result<IOSAudioSessionClaim, any Error>
         do {
             activation = .success(try await referenceClipActivateRecordingSession(renewing: recordingClaim))
         } catch {
             activation = .failure(error)
         }
-        isActivatingSession = false
         guard generation == captureGeneration, !isRecording else {
             if case .success(let claim) = activation, claim != recordingClaim {
                 IOSAudioSessionOwner.shared.release(claim)
@@ -304,6 +305,7 @@ final class ReferenceClipRecorder: NSObject {
                 return nil
             }
         }
+        captureGeneration &+= 1
         guard let recorder else { return nil }
         recorder.stop()
         meteringTimer?.invalidate()
@@ -338,8 +340,8 @@ final class ReferenceClipRecorder: NSObject {
         elapsed = 0
         amplitude = 0
         levels = []
-        #if os(iOS)
         captureGeneration &+= 1
+        #if os(iOS)
         removeInterruptionObserver()
         #endif
         releaseRecordingClaim()
@@ -465,12 +467,20 @@ final class ReferenceClipRecorder: NSObject {
         releaseRecordingClaim()
     }
 
+    nonisolated static func makeUniqueOutputURL(
+        in directory: URL = ReferenceClipRecordingStash.captureDirectory,
+        now: Date = Date(),
+        token: String = String(UUID().uuidString.prefix(8))
+    ) -> URL {
+        let stamp = ISO8601DateFormatter().string(from: now)
+            .replacingOccurrences(of: ":", with: "-")
+        return directory.appendingPathComponent("reference-\(stamp)-\(token).wav", isDirectory: false)
+    }
+
     private func makeOutputURL() -> URL {
         let tmp = ReferenceClipRecordingStash.captureDirectory
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-        let stamp = ISO8601DateFormatter().string(from: Date())
-            .replacingOccurrences(of: ":", with: "-")
-        return tmp.appendingPathComponent("reference-\(stamp).wav", isDirectory: false)
+        return Self.makeUniqueOutputURL(in: tmp)
     }
 }
 

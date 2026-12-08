@@ -1,5 +1,7 @@
 import AVFoundation
+import Observation
 import QwenVoiceCore
+import Synchronization
 import XCTest
 import VocelloSharedPolicies
 
@@ -398,5 +400,44 @@ final class AudioPlayerLivePreviewTests: XCTestCase {
         player.stop()
         XCTAssertEqual(player.currentTime, 0, accuracy: 1e-9)
         XCTAssertEqual(player.playbackProgress.progress, 0, accuracy: 1e-9)
+    }
+
+    /// R321-03: calling `updatePlaybackProgress()` while the heard playhead has not moved
+    /// must not trigger a redundant `@Observable` `currentTime` mutation.
+    func testUpdatePlaybackProgressSkipsRedundantObservationOnEqualTime() async throws {
+        while !player.isPlaying {
+            await deliverChunk()
+        }
+        let graph = try XCTUnwrap(graphs.last)
+        graph.advance(1.25)
+        player.updatePlaybackProgress()
+        XCTAssertEqual(player.currentTime, 1.25, accuracy: 1e-9)
+
+        let mutatedOnEqualTick = Mutex(false)
+        withObservationTracking {
+            _ = player.currentTime
+        } onChange: {
+            mutatedOnEqualTick.withLock { $0 = true }
+        }
+        player.updatePlaybackProgress()
+        XCTAssertFalse(
+            mutatedOnEqualTick.withLock { $0 },
+            "equal-time tick must not emit a redundant Observation change"
+        )
+
+        let mutatedOnAdvance = Mutex(false)
+        withObservationTracking {
+            _ = player.currentTime
+        } onChange: {
+            mutatedOnAdvance.withLock { $0 = true }
+        }
+        graph.advance(0.25)
+        player.updatePlaybackProgress()
+        XCTAssertTrue(
+            mutatedOnAdvance.withLock { $0 },
+            "advancing heardSeconds must emit an Observation change"
+        )
+        XCTAssertEqual(player.currentTime, 1.5, accuracy: 1e-9)
+        player.stop()
     }
 }

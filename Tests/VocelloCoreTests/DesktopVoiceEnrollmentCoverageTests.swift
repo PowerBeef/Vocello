@@ -92,4 +92,52 @@ final class DesktopVoiceEnrollmentCoverageTests: XCTestCase {
         XCTAssertEqual(saved.outcome, .saved)
         XCTAssertEqual(saved.transcriptSource, "automatic")
     }
+
+    /// R321-04 / H-4: a cancelled enrollment task throws `CancellationError` instead of
+    /// misclassifying a `nil` recognizer result as `.transcriptNeeded`.
+    @MainActor
+    func testCancelledEnrollmentPropagatesCancellationError() async throws {
+        let (host, engine, root) = try await host()
+        defer { engine.stop() }
+        let clipPath = try clip(in: root)
+        let request = DesktopVoiceEnrollment.Request(
+            name: "Cancelled",
+            audioPath: clipPath,
+            transcript: nil,
+            audioOnly: false,
+            transcription: .always,
+            language: nil,
+            onWarnings: .keep,
+            replacingVoiceID: nil,
+            source: .clip
+        )
+        let task = Task { @MainActor in
+            try await host.enrollVoice(
+                request,
+                recognize: { @concurrent _ in
+                    unsafe withUnsafeCurrentTask { unsafe $0?.cancel() }
+                    return nil
+                }
+            )
+        }
+        do {
+            _ = try await task.value
+            XCTFail("expected CancellationError when enrollment recognition is cancelled")
+        } catch is CancellationError {
+            // Expected.
+        } catch {
+            XCTFail("expected CancellationError, got \(error)")
+        }
+    }
+
+    /// R321-04 / M-5: rapid reference recordings within the same second receive distinct URLs.
+    func testReferenceClipRecorderGeneratesUniqueURLsWithinSameSecond() {
+        let now = Date(timeIntervalSince1970: 1_796_692_461)
+        let dir = FileManager.default.temporaryDirectory
+        let first = ReferenceClipRecorder.makeUniqueOutputURL(in: dir, now: now)
+        let second = ReferenceClipRecorder.makeUniqueOutputURL(in: dir, now: now)
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(first.pathExtension, "wav")
+        XCTAssertEqual(second.pathExtension, "wav")
+    }
 }

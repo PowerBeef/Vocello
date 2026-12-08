@@ -515,6 +515,53 @@ actor NativePreparedCloneConditioningCache {
             conditioning: conditioning
         )
         let resolveStartedAt = ContinuousClock.now
+        if let cached = voiceClonePromptCache[promptIdentity] {
+            if await model.engine.isCloneHandleValid(cached.handle) {
+                // Re-check after awaiting the actor: a concurrent `clear()` or `softTrim()`
+                // may have evicted or replaced this entry during suspension.
+                if voiceClonePromptCache[promptIdentity]?.handle == cached.handle {
+                    touchVoiceClonePrompt(promptIdentity)
+                }
+                if let artifactDirectory {
+                    if let voiceID = conditioning.preparedVoiceID, let voicesDirectory,
+                       !FileManager.default.fileExists(atPath: artifactDirectory.path),
+                       let sourceFingerprint = conditioning.internalIdentity.referenceFingerprint {
+                        // A one-off reference already hot in memory was newly enrolled as a
+                        // Saved Voice: persist its on-disk prompt artifact without re-encoding.
+                        let metadata = artifactMetadata.fillingCreatedAtIfNeeded()
+                        _ = try await Self.persistSavedVoiceCloneArtifact(
+                            voicesDirectory: voicesDirectory,
+                            artifactDirectory: artifactDirectory,
+                            voiceID: voiceID,
+                            sourceURL: conditioning.normalizedReference.sourceURL,
+                            sourceFingerprint: sourceFingerprint,
+                            checksStoredTranscript: Self.comparesStoredTranscriptBeforePublication(conditioning),
+                            expectedStoredTranscript: conditioning.resolvedTranscript
+                        ) { @concurrent staging in
+                            try await model.engine.persistCloneArtifact(cached.handle, to: staging, metadata: metadata)
+                        }
+                    } else if conditioning.preparedVoiceID == nil,
+                              FileManager.default.fileExists(atPath: artifactDirectory.path) {
+                        Self.markTransientClonePromptArtifactUsed(artifactDirectory)
+                    }
+                }
+                return conditioning.withCloneHandle(
+                    cached.handle,
+                    cacheHit: true,
+                    conditioningReused: true,
+                    timingsMS: [
+                        "clone_prompt_resolve": resolveStartedAt.elapsedMilliseconds,
+                    ]
+                )
+            }
+            // The actor invalidated this record (model reload, critical trim,
+            // or full unload); drop only if it is still the same stale entry.
+            if voiceClonePromptCache[promptIdentity]?.handle == cached.handle {
+                voiceClonePromptCache.removeValue(forKey: promptIdentity)
+                voiceClonePromptLRUKeys.removeAll { $0 == promptIdentity }
+            }
+        }
+
         if let artifactDirectory,
            FileManager.default.fileExists(atPath: artifactDirectory.path) {
             let artifactLoadStartedAt = ContinuousClock.now
@@ -538,26 +585,16 @@ actor NativePreparedCloneConditioningCache {
                     ]
                 )
             } catch {
+                let requiresUnload = await model.engine.requiresUnloadAfterRuntimeFailure
+                if Self.shouldPreserveCloneArtifact(
+                    after: error,
+                    taskCancelled: Task.isCancelled,
+                    requiresUnloadAfterRuntimeFailure: requiresUnload
+                ) {
+                    throw error
+                }
                 try? FileManager.default.removeItem(at: artifactDirectory)
             }
-        }
-
-        if let cached = voiceClonePromptCache[promptIdentity] {
-            if await model.engine.isCloneHandleValid(cached.handle) {
-                touchVoiceClonePrompt(promptIdentity)
-                return conditioning.withCloneHandle(
-                    cached.handle,
-                    cacheHit: true,
-                    conditioningReused: true,
-                    timingsMS: [
-                        "clone_prompt_resolve": resolveStartedAt.elapsedMilliseconds,
-                    ]
-                )
-            }
-            // The actor invalidated this record (model reload, critical trim,
-            // or full unload); drop the stale entry and rebuild below.
-            voiceClonePromptCache.removeValue(forKey: promptIdentity)
-            voiceClonePromptLRUKeys.removeAll { $0 == promptIdentity }
         }
 
         let promptBuildStartedAt = ContinuousClock.now
@@ -600,6 +637,44 @@ actor NativePreparedCloneConditioningCache {
                 "clone_prompt_resolve": resolveStartedAt.elapsedMilliseconds,
             ]
         )
+    }
+
+    /// Distinguishes transient, cancellation, and engine-state failures (which must
+    /// keep a healthy on-disk `.clone_prompt` artifact intact) from artifact corruption
+    /// or schema mismatches (which should be deleted and rebuilt cleanly).
+    static func shouldPreserveCloneArtifact(
+        after error: any Error,
+        taskCancelled: Bool,
+        requiresUnloadAfterRuntimeFailure: Bool
+    ) -> Bool {
+        if error is CancellationError || taskCancelled {
+            return true
+        }
+        if let runtimeFailure = error as? VocelloQwen3RuntimeFailure {
+            switch runtimeFailure {
+            case .allocation:
+                return true
+            case .mlx:
+                return requiresUnloadAfterRuntimeFailure
+            }
+        }
+        if let engineError = error as? VocelloQwen3EngineError {
+            switch engineError {
+            case .noLoadedModel,
+                 .operationInProgress,
+                 .admissionClosedForMemoryRelief,
+                 .invalidConditioningDigest,
+                 .staleOperation,
+                 .speechTokenizerEncoderUnavailable:
+                return true
+            default:
+                return false
+            }
+        }
+        if error is VocelloQwen3ContractError {
+            return true
+        }
+        return false
     }
 
     /// Model work writes privately, then the repository validates source

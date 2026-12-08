@@ -143,7 +143,7 @@
     },
     {
       "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift",
-      "sha256": "8938f0e740405b9d5e5e3b0921c020ca88ee695bfa22b4032b942706670a9d31",
+      "sha256": "77cf93d3e0a0a8904bfe646f659b9673e058bef5c4a5bf76ff8750e050b34675",
       "upstreamStatus": "modified"
     },
     {
@@ -318,7 +318,7 @@
     },
     {
       "path": "Tests/Qwen3RuntimeTests/Qwen3TalkerRotaryPhaseTests.swift",
-      "sha256": "fd9644b137b911df27b6e49c850c4e4b5fc09e5aa9541cdf5e6649d06c5dcced",
+      "sha256": "ba75c560fd4f5c446df9465d9f700cb9e344b453eabb0dae2dc69383e84a9df9",
       "upstreamStatus": "added"
     },
     {

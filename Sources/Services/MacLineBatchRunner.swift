@@ -96,8 +96,9 @@ final class MacLineBatchRunner {
                 attempt: attempt,
                 cancellation: cancellation
             )
-            if case .cancelled = outcome, let cancelTask = self.cancelTask {
-                // The barrier stamps the restart failure before the outcome shows.
+            if let cancelTask = self.cancelTask {
+                // Always await an in-flight cancel barrier before finishing, even when the
+                // final line completed or failed right as cancellation raced in (R321-04 / M-6).
                 await cancelTask.value
             }
             self.finish(outcome, lastSaved: lastSaved, studioCoordinator: studioCoordinator, attempt: attempt)
@@ -214,7 +215,21 @@ final class MacLineBatchRunner {
                     waveformSeed: waveformSeed,
                     persistenceCaller: "MacLineBatchRunner"
                 )
-                let result = try await IOSSingleTakeGenerationExecutor.run(plan: plan, hooks: hooks)
+                let isLastLine = index == items.indices.last
+                let result = try await IOSSingleTakeGenerationExecutor.run(
+                    plan: plan,
+                    hooks: hooks,
+                    isCancellationRequested: { [weak self] in
+                        studioCoordinator.isCancellationRequested(for: attempt)
+                            || (self?.isCancelling ?? false)
+                    },
+                    beginFinalization: {
+                        if isLastLine {
+                            return studioCoordinator.beginFinalization(attempt: attempt)
+                        }
+                        return !studioCoordinator.isCancellationRequested(for: attempt)
+                    }
+                )
                 items[index].generationID = plan.generationID
                 items[index].status = .saved(audioPath: result.audioPath)
                 lastSaved = hooks.inlinePlayerItem(for: result, plan: plan)

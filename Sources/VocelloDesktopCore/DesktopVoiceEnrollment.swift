@@ -214,8 +214,11 @@ extension DesktopEngineHost {
             case .always:
                 break
             }
+            try Task.checkCancellation()
             let generation = review.beginAutomaticTranscription()
-            guard let result = await recognize(URL(fileURLWithPath: path)) else {
+            let recognitionResult = await recognize(URL(fileURLWithPath: path))
+            try Task.checkCancellation()
+            guard let result = recognitionResult else {
                 throw Failure.transcriptNeeded(reason: "the clip could not be read for recognition, or changed while it ran")
             }
             evidence = result.evidence

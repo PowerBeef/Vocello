@@ -2649,10 +2649,41 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         level: NativeMemoryTrimLevel,
         reason: String
     ) async {
+        let startedIn = stopGeneration
         if level == .fullUnload {
             cancelIdleUnload()
         }
-        await runtime.trimMemory(level: level, reason: reason)
+        let didApply = await runtime.trimMemory(level: level, reason: reason)
+        guard !wasStopped(since: startedIn) else { return }
+        guard didApply else {
+            // The caller's Task was cancelled while waiting on the prewarm gate,
+            // so the runtime did not unload. Reconcile `loadState` with reality
+            // and re-arm idle unload if weights are still resident (R321-04 / H-2).
+            let loadedModelID = await runtime.loadedModelID()
+            guard !wasStopped(since: startedIn) else { return }
+            if let loadedModelID {
+                switch loadState {
+                case .idle:
+                    loadState = .loaded(modelID: loadedModelID)
+                case .loaded(let published) where published != loadedModelID:
+                    loadState = .loaded(modelID: loadedModelID)
+                default:
+                    break
+                }
+                if level == .fullUnload,
+                   canIdleUnload(modelID: loadedModelID),
+                   let mode = modelRegistry.model(id: loadedModelID)?.mode {
+                    scheduleIdleUnloadIfNeeded(
+                        modelID: loadedModelID,
+                        policy: NativeMemoryPolicyResolver.policy(mode: mode, isBatch: false)
+                    )
+                }
+            } else if case .loaded = loadState {
+                loadState = .idle
+                clonePreparationState = .idle
+            }
+            return
+        }
 
         switch level {
         case .softTrim:

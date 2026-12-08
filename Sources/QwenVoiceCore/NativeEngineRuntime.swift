@@ -664,7 +664,8 @@ actor NativeEngineRuntime {
         )
     }
 
-    func trimMemory(level: NativeMemoryTrimLevel, reason: String) async {
+    @discardableResult
+    func trimMemory(level: NativeMemoryTrimLevel, reason: String) async -> Bool {
         // Serialize trims with in-flight MLX prewarm bodies so a kernel
         // pressure event cannot clear prepared-component caches while a
         // suspended `await model.prewarm*` is still running. Only register
@@ -678,7 +679,7 @@ actor NativeEngineRuntime {
         do {
             _ = try await acquirePrewarmSlot()
         } catch {
-            return
+            return false
         }
         defer { releasePrewarmSlot() }
 
@@ -720,6 +721,7 @@ actor NativeEngineRuntime {
             await unloadModel(forMemoryRelief: true)
         }
         await activeTelemetrySampler?.captureBoundary("after_memory_trim")
+        return true
     }
 
     func prepareInteractiveReadiness(

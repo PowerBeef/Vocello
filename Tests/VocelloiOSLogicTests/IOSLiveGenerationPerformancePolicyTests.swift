@@ -29,7 +29,7 @@ final class IOSLiveGenerationPerformancePolicyTests: XCTestCase {
         // never mutates global environ under ThreadSanitizer.
         var env: [String: String] = ["MLX_MAX_OPS_PER_BUFFER": "96"]
         var calls: [RecordedCall] = []
-        IOSMLXMetalSubmissionBudget.applyDefaultsIfUnset { key, value, overwrite in
+        IOSMLXMetalSubmissionBudget.applyDefaultsIfUnset(gpuArchitectureName: "applegpu_g17p") { key, value, overwrite in
             calls.append(RecordedCall(key: key, value: value, overwrite: overwrite))
             if overwrite != 0 || env[key] == nil {
                 env[key] = value
@@ -46,6 +46,45 @@ final class IOSLiveGenerationPerformancePolicyTests: XCTestCase {
         )
         XCTAssertEqual(env["MLX_MAX_OPS_PER_BUFFER"], "96")
         XCTAssertEqual(env["MLX_MAX_MB_PER_BUFFER"], "400")
+    }
+
+    func testMLXMetalSubmissionBudgetAppliesOnlyToPreNAXPhoneGPUs() {
+        // Pre-NAX phone GPUs (A17 Pro / A18 / A18 Pro): apply 160/400.
+        for arch in ["applegpu_g16p", "applegpu_g17p", "APPLEGPU_G17P"] {
+            XCTAssertTrue(
+                IOSMLXMetalSubmissionBudget.shouldApplyRaisedBudget(gpuArchitectureName: arch),
+                "expected raised budget on \(arch)"
+            )
+        }
+        // NAX phone GPUs (A19 / A19 Pro and newer), M-series iPads/Macs, and malformed/nil values: fail closed.
+        for arch in [
+            nil,
+            "",
+            "unknown",
+            "applegpu_g",
+            "applegpu_gp",
+            "applegpu_g0p",
+            "applegpu_g18p",
+            "applegpu_g19p",
+            "applegpu_g13g",
+            "applegpu_g14g",
+            "applegpu_g15g",
+            "applegpu_g16g",
+            "applegpu_g17g",
+            "applegpu_g15s",
+            "applegpu_g15d",
+        ] {
+            XCTAssertFalse(
+                IOSMLXMetalSubmissionBudget.shouldApplyRaisedBudget(gpuArchitectureName: arch),
+                "expected native MLX defaults on \(String(describing: arch))"
+            )
+            var called = false
+            IOSMLXMetalSubmissionBudget.applyDefaultsIfUnset(gpuArchitectureName: arch) { _, _, _ in
+                called = true
+                return 0
+            }
+            XCTAssertFalse(called, "setenv must not be invoked for \(String(describing: arch))")
+        }
     }
 
     func testAnimationBudgetConservesOnEightGigabyteFloorAndExactMemoryBoundary() {

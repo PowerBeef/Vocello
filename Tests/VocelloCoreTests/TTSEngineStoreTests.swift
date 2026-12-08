@@ -1702,6 +1702,16 @@ final class TTSEngineStoreTests: XCTestCase {
             "clearVisibleError must not advance unloadEpoch because weights may stay resident"
         )
 
+        // R321-04 / H-2: a cancelled `.fullUnload` trim must neither advance `unloadEpoch`
+        // nor flip `loadState` to `.idle` while weights remain resident in the runtime.
+        let cancelledTrim = Task { @MainActor in
+            unsafe withUnsafeCurrentTask { unsafe $0?.cancel() }
+            await engine.trimMemory(level: .fullUnload, reason: "test_cancelled_full_unload")
+        }
+        await cancelledTrim.value
+        XCTAssertEqual(engine.loadState, .loaded(modelID: "pro_custom"))
+        XCTAssertEqual(engine.unloadEpoch, epoch0)
+
         try await store.unloadModel()
         let epochAfterUnload = engine.unloadEpoch
         XCTAssertGreaterThan(epochAfterUnload, epoch0, "explicit unloadModel must advance unloadEpoch")

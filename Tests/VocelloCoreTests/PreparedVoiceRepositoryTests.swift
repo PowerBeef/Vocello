@@ -648,16 +648,19 @@ final class PreparedVoiceRepositoryTests: XCTestCase {
             "saved_voices.reconcile_failed.recovery_required"
         )
         // Interface copy for the busy state comes from the typed presentation
-        // layer; any other failure keeps its existing description.
+        // layer; untyped failures fall back to localized path-free copy so raw
+        // system error paths never reach the interface (R321-06 / M-2).
         let presentation = VocelloPresentationText()
         XCTAssertEqual(
             presentation.savedVoiceErrorMessage(TTSEngineError.savedVoiceStoreBusy),
             presentation.savedVoicesStoreBusy
         )
-        XCTAssertEqual(
-            presentation.savedVoiceErrorMessage(TTSEngineError.generationFailed("disk full")),
-            "disk full"
+        let sanitized = presentation.savedVoiceErrorMessage(
+            TTSEngineError.generationFailed("disk full at \(privatePath)")
         )
+        XCTAssertEqual(sanitized, presentation.savedVoiceOperationFailed)
+        XCTAssertFalse(sanitized.contains("/"))
+        XCTAssertFalse(sanitized.contains("Private"))
     }
 
     private var root: URL!

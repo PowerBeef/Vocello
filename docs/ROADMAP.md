@@ -4,20 +4,20 @@
 > Open work lives in `config/roadmap.json`; finished items and completed plans are in
 > `config/roadmap-archive.json` and only count toward progress here.
 
-**Current execution plan: Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission** (`release-first-3-0-2026-09`).
+**Current execution plan: Vocello 3.2.1 — cross-platform performance, reliability, and App Store conformance update** (`release-3-2-1-2026-12`).
 Follow its ordered milestones; the other plans retain the underlying defect records
 and deferred backlog. Milestone progress is not a release-readiness score.
 
-**Focus lock** (decided 2026-10-23): The iOS 3.2 App Store submission is the release goal (maintainer decision of 2026-11-21, below; it was 3.0 until 2026-11-14 and 3.1 until 2026-11-21). The Mac app and the CLI 3.0.0 are public since 2026-10-23, released from the signed v3.0.0 commit e7a8e2ae, which is the freeze commit. iPhone candidates are v<version>-ios.N tags cut by scripts/ios_candidate_tag.py on the maintainer's request; since the freeze the maintainer has added iPhone changes only as items of this plan (RF-35, RF-36, RF-37). A new finding joins this plan only if it risks App Review rejection, a crash or hang, data loss, a broken purchase or restore, or a privacy or metadata mismatch on iOS; everything else is parked. Post-3-0-backlog items that need no iPhone stay authorized (2026-10-16): each is closed in the change that fixes it, so it never takes an in-flight slot. The engine-remediation-2026-10 programme's unfinished items stay parked until the submission, then resume, except those the core overhaul takes up (decisions of 2026-11-10, below). Mac-only requests follow as items of this plan without changing the iPhone candidate. The CLI's shared History and its parity record and extended qualification (RF-30, RF-31) wait for the submission; the CLI 3.0 reads History but does not write it. The iPhone is used only in windows the maintainer announces. Nobody listens for 3.0: machine screens catch gross failures only, and the processed candidate gets risk-based acceptance. Restated on 2026-10-28 to match the decisions recorded since in RF-35 to RF-39; every earlier step, including superseded in-flight caps and the plan to archive the iPhone app from v3.0.0 itself, is in git log -p config/roadmap.json. Maintainer decisions of 2026-11-10: the target dates are removed from the roadmap and the release, so no item carries a due date and the order of work is set by gates; and the core overhaul of the runtime (the speed and memory work researched that day) is performed before the iOS App Store submission, which must be fully App Store compliant. The overhaul's items are RF-44 to RF-48: stages 0, 1, 2a, 3 and 4 of docs/audits/2026-11-10-apple-silicon-performance-research.md, the stages whose output is bit-identical. Its sample-changing stages are not in the plan. Maintainer decision of 2026-11-11: output quality is remediated before the iOS App Store submission. The findings verified in docs/audits/2026-11-11-qwen3-tts-quality-report-review.md become items RF-50 to RF-56 of this plan, taking up the matching parts of ER-03, ER-04, ER-05 and PA-16; the submission waits until the engine and its output are as good as they can be. The tooling, test procedures, benchmark harness and audio QC analysis the remediation leans on are audited too (RF-57). Nobody listens still: a change that alters samples lands only behind a machine screen whose decision rule is recorded before its takes are generated. Publishing a model artifact and moving a dependency pin still need the maintainer's specific request. Maintainer decision of 2026-11-14: there is no iOS 3.0 release; every platform's next release is 3.1. The Mac app and the CLI 3.1 ship first, once their Mac gates pass (RF-61), and the iPhone 3.1 submission follows on its own gates; items that name 3.0.0 for the iPhone now mean 3.1.0, and iPhone candidates are v3.1.0-ios.N tags. The iPhone-only checks of RF-51, RF-52, RF-55, RF-58, RF-59 and RF-60 wait for a phone window and do not block the Mac and CLI release. Maintainer decision of 2026-11-21: Mac and CLI 3.1.0 shipped on 2026-11-17 (RF-61) and there are no more 3.1 TestFlight builds or an iOS 3.1 release; every platform's next release is 3.2, and 3.2.0 is the new target for the iOS App Store submission (v3.2.0-ios.N candidates). The engine audit's sample-preserving Pack B (RF-68, RF-69) and RF-57-screened Pack C (RF-70: zero-weight Korean D1, Bundle A and Bundle B) move into this plan to land before the 3.2 release (RF-71 for Mac and CLI 3.2, and RF-12/RF-15/RF-17/RF-16 for iOS 3.2). Items that name 3.0.0 or 3.1.0 for the iPhone submission now mean 3.2.0. Maintainer decision of 2026-11-22: add RF-72 as the first implementation step ahead of Pack B and Pack C — an offline, report-only multimodal audio QC complement powered by Gemini 4 Neon (via Antigravity native audio read_file and run_workflow, strictly outside QC v2 SCORING_SOURCES and Fast QC, blocking personal user audio by default, empirically qualified on Q1 bias controls and Q2 blind historical confirmations before advising RF-70 and RF-15). Maintainer decision of 2026-11-25: add RF-73 ahead of RF-71 and v3.2.0-ios.1 to close the App Store 3.2.0 readiness audit (sample-preserving: admit 13 eligible 8 GB+ iPads in compatibility mode under RF-42, ship granular AI safeguards A1-F1, strip dormant Release diagnostics under Guideline 2.5.19, fix verified P0/P1/P2 UI/licenses/website/README defects and pull IOSExportPurchaseSheet contrast from BKL-31); raise initial Age Rating to 13+ (RF-62); exclude China Mainland (CN) and keep South Korea (KR) for 147 territories (ASR-11).
+**Focus lock** (decided 2026-12-07): Vocello 3.2.0 shipped publicly on Mac, CLI (2026-11-26, RF-71) and the iOS App Store (2026-12-06, RF-16, 147 territories; EU-27 pending DSA under BKL-41). Maintainer decision of 2026-12-07: open release-3-2-1-2026-12 for the sample-preserving 3.2.1 maintenance update across iOS, macOS, CLI/MCP, website, and release/CI tooling (iPhone A19 Pro NAX Metal batching regression fix, shared engine/player optimizations, runtime/CLI/MCP/iOS reliability and App Store conformance fixes, and post-launch docs sync). All 3.2.1 code changes are 100% sample-preserving (zero RF-57 sample drift) and preserve App Store conformance. Freeze commit is 6dc08764 (pre-3.2.1 main); every subsequent commit names an R321-* item in its subject. Unfinished items in release-first-3-0-2026-09 (RF-23, RF-30, RF-31, DW-03, DW-04) remain parked alongside post-3-0-backlog-2026-10.
 Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
-**Frozen** at `e7a8e2aed6c483f4156eb8b2f6b0467ede1c2f04`: every later commit names an item of this plan in its subject.
+**Frozen** at `6dc08764f921aa6d1042a9f6a1eb5b20469c71cf`: every later commit names an item of this plan in its subject.
 
 ## Plans
 
 | Plan | Status | Owner | Progress |
 | --- | --- | --- | --- |
-| `release-first-3-0-2026-09` | active | release-qa | 91/96 (95%) |
+| `release-3-2-1-2026-12` | active | backend-and-platform | 0/9 (0%) |
 | `audit-remediation-2026-09` | parked | backend-and-platform | 3/8 (38%) |
 | `autonomous-validation-remediation-2026-08` | parked | release-qa | 13/17 (76%) |
 | `benchmark-telemetry-audit-2026-09` | parked | backend-and-platform | 2/6 (33%) |
@@ -29,17 +29,18 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 | `ios-generation-startup-reliability-2026-08` | parked | backend-and-platform | 4/6 (67%) |
 | `ios-settings-2026-08` | parked | ios | 3/5 (60%) |
 | `macos-ui-fidelity-2026-09` | parked | backend-and-platform | 7/8 (88%) |
-| `post-3-0-backlog-2026-10` | parked | release-qa | 57/97 (59%) |
+| `post-3-0-backlog-2026-10` | parked | release-qa | 62/97 (64%) |
 | `project-audit-2026-09` | parked | backend-and-platform | 25/32 (78%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
+| `release-first-3-0-2026-09` | parked | release-qa | 91/96 (95%) |
 | `voice-identity-language-reliability-2026-08` | parked | backend-and-platform | 9/10 (90%) |
 
 ## Open work by what it needs
 
 Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
 
-### Mac, remotely (72)
+### Mac, remotely (77)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
@@ -52,10 +53,6 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `AV-13` (parked) XCUITest coverage for the identifiers never exercised (82 macOS, 38 iOS at the 2026-09-22 recount) (also: iPhone)
 - `AV-17` (parked) First canonical Mac mini M6 16 GB baseline and recalibration (consent-bound runs)
 - `BKL-09` (parked) Privacy and security hygiene (also: iPhone)
-- `BKL-19` (parked) macOS UI smoke raises a Speech Recognition prompt after every lane rebuild
-- `BKL-23` (parked) The Mac language bench fails production on a single recognizer's language call
-- `BKL-33` (parked) An unwritable output folder is reported as an internal engine error on the Mac
-- `BKL-50` (parked) The CLI cancellation package test can time out on the Linux runner
 - `BKL-57` (parked) Every iPhone candidate waits on Swift CodeQL and a website npm audit
 - `BKL-76` (parked) Notes from the 3.1 release review of the command line, the MCP server and the player
 - `BKL-78` (parked) The tracker still shows two resolved issues open and has no review line
@@ -111,12 +108,21 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `QC-04` (parked) Lanes on QC v2
 - `QC-06` (parked) Product follow-ups surfaced by QC
 - `QC-08` (parked) In-app Fast QC v9: relative silence, ending fade and loudness
+- `R321-01` (in-flight) Harden CI, release pipeline, and supply-chain gates for 3.2.1
+- `R321-02` (planned) Gate iOS Metal submission budget to pre-NAX Apple GPU families
+- `R321-03` (planned) Shared Qwen3-TTS RoPE, clone-cache, and player-tick micro-optimizations
+- `R321-04` (planned) Fix core runtime, transcriber, recorder, player, and Mac batch reliability bugs
+- `R321-05` (planned) Harden CLI and 17-tool MCP stdout framing, concurrency, export, and parsing
+- `R321-06` (planned) Harden iOS audio teardown, consent gate, error privacy, offline export, and iPad floor
+- `R321-07` (planned) Polish iOS UX, 10-language localization, download Wi-Fi state, and dialogs
+- `R321-08` (planned) Polish website accessibility/performance and sync post-3.2.0 active documentation
+- `R321-09` (planned) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: At the keyboard, iPhone)
 - `RF-06` (parked) characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)
 - `RF-30` (parked) Cross-process History for the app and the CLI
 - `RF-31` (parked) CLI parity record, documentation and qualification
 - `UIF-08` (parked) Native acceptance of the iOS-derived screens on current source
 
-### At the keyboard (10)
+### At the keyboard (11)
 
 Needs the maintainer present: a permission prompt, a keychain or password, a release or account action only they may perform.
 
@@ -129,6 +135,7 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: Mac, remotely)
 - `ER-07` (parked) iPhone memory budget from measured limits
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: Mac, remotely)
+- `R321-09` (planned) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, iPhone)
 - `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
 
 ### iPhone (38)
@@ -147,7 +154,6 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `BKL-16` (parked) iOS UI text replacement cannot clear an editor whose caret lands at the start
 - `BKL-35` (parked) A failed iPhone model download shows the raw system error, in the phone's language
 - `BKL-36` (parked) A short drag that starts on an iPhone Settings toggle row can flip the switch
-- `BKL-38` (parked) iPhone Voice Design gives no visible reason when Generate is dimmed for a missing voice description
 - `BKL-39` (parked) iPhone Voice Models shows a download that waits for Wi-Fi as Downloading, already at 33%
 - `BKL-42` (parked) The iPhone composer-typing perf test hangs restoring a non-System App Language under the keyboard
 - `BKL-43` (parked) The iPhone crash-baseline pull fails when a download journal is pruned mid-copy
@@ -172,45 +178,57 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `PA-18` (parked) Public claims match what each download ships
 - `PA-20` (parked) Accessibility and localization reach every surface (also: Mac, remotely)
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: Mac, remotely)
+- `R321-09` (planned) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, At the keyboard)
 - `VLR-07` (parked) Complete physical-device closure and publish the privacy-safe report
 
-## Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission
+## Vocello 3.2.1 — cross-platform performance, reliability, and App Store conformance update
 
-`release-first-3-0-2026-09` · **active** · release-qa · adopted 2026-09-04
+`release-3-2-1-2026-12` · **active** · backend-and-platform · adopted 2026-12-07
 
-November 21 restatement (focusLock): Mac and CLI 3.1.0 shipped on 2026-11-17 (RF-61) and there are no more 3.1 TestFlight builds or iOS 3.1 release; Pack B (RF-68, RF-69) and Pack C (RF-70) land before 3.2, Mac and CLI 3.2 ship (RF-71), and 3.2.0 is the new target for the iOS App Store submission (v3.2.0-ios.N candidates). November 14 restatement (focusLock): Vocello 3.1 ships on the Mac and the CLI first (RF-61), then on the iPhone; there is no iOS 3.0 release. October 12 rebaseline (focusLock): submit Vocello 3.0 for iPhone through eight ordered steps. (1) Maintainer decisions: account prerequisites, privacy answers, content rights and region scope (RF-02, ASR-02, ASR-04, ASR-09). (2) Before the freeze: the timeboxed quality A/B (RF-14) and the confirmed blockers' code fixes (AUD-01, AUD-02, AUD-07, AUD-09, F-01, F-16, DA-04). (3) The export purchase on the phone (RF-13). (4) Build-number check and freeze (ASR-08, RF-09). (5) Signed archive, IPA verification and internal TestFlight: each candidate is a v<version>-ios.N tag cut by scripts/ios_candidate_tag.py (ASR-10, ASR-07, RF-12). (6) Risk-based acceptance of the processed candidate and the exact-tag quality promotion (RF-15, ASR-06, RF-17). (7) Screenshots, metadata and the App Store Connect check (ASR-05, ASR-11). (8) Submission on the maintainer's explicit go (RF-16). The Mac app and the CLI 3.0.0 shipped first (2026-10-23; RF-10 finishes their qualification); the full 201-take campaign, the QC detector programme and the CLI's History and parity work (RF-30, RF-31) follow the submission.
+Deliver the first post-launch 3.2.1 maintenance release across iOS, macOS, CLI/MCP, website, and release/CI tooling while keeping every code change 100% sample-preserving (zero RF-57 drift) and strictly App Store conformant. Recovers iPhone 17 Pro (A19 Pro NAX) Metal submission latency/memory regressions without giving back iPhone 15 Pro/16/16 Pro gains, adds shared engine and clone-cache wins, hardens runtime, CLI/MCP, and iOS audio/privacy/UX lifecycles, and reconciles release/CI gates and post-3.2.0 documentation.
 
-Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](reference/release-first-execution-2026-09.md)
+Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
-| `DW-03` | parked | Development workflow: product-side quality (audit Phase 2) | — |
-| `DW-04` | parked | Development workflow: longer-term modernization (audit Phase 3) | — |
-| `RF-23` | parked | The Mac app offers new versions and installs them through Sparkle | — |
-| `RF-30` | parked | Cross-process History for the app and the CLI | — |
-| `RF-31` | parked | CLI parity record, documentation and qualification | — |
+| `R321-01` | in-flight | Harden CI, release pipeline, and supply-chain gates for 3.2.1 | — |
+| `R321-02` | planned | Gate iOS Metal submission budget to pre-NAX Apple GPU families | — |
+| `R321-03` | planned | Shared Qwen3-TTS RoPE, clone-cache, and player-tick micro-optimizations | — |
+| `R321-04` | planned | Fix core runtime, transcriber, recorder, player, and Mac batch reliability bugs | — |
+| `R321-05` | planned | Harden CLI and 17-tool MCP stdout framing, concurrency, export, and parsing | — |
+| `R321-06` | planned | Harden iOS audio teardown, consent gate, error privacy, offline export, and iPad floor | — |
+| `R321-07` | planned | Polish iOS UX, 10-language localization, download Wi-Fi state, and dialogs | — |
+| `R321-08` | planned | Polish website accessibility/performance and sync post-3.2.0 active documentation | — |
+| `R321-09` | planned | Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates | `R321-01`, `R321-02`, `R321-03`, `R321-04`, `R321-05`, `R321-06`, `R321-07`, `R321-08` |
 
 ### Open items in detail
 
-- **`DW-03`** (parked) — Development workflow: product-side quality (audit Phase 2).
-  gate: Audit P2-1 to P2-7 land with the release candidate's evidence: target-scoped dev optimization so MLX and packages build at -O, dwarf test builds and a registered compilation cache, a shared framework instead of compiling app files into VocelloCoreTests by path, Swift Testing for new parametrized and property tests, test-adequacy work (fakes that reach the code, ground-truth assertions, load-coordinator and runtime seam tests, interleavings, a nightly shipped-configuration run), the strictness ratchet and the observability items; release build settings stay identical unless a change is reviewed as a release change.
-  unparkWhen: The 3.2 submission is done: P2-3 steps 2-4 change the iOS app, and package warnings-as-errors waits on the MLXArray Sendable warnings.
+- **`R321-01`** (in-flight) — Harden CI, release pipeline, and supply-chain gates for 3.2.1.
+  gate: check_release_notes.py accepts iPhone release sections and its test validates v3.2.0.md; release_build_number.py skips -ios tags only for the matching major.minor.patch so v3.2.1 demands build >= 35 above v3.2.0-ios.4 build 34; release.yml strengthens p12/keychain handling and deletes dist.p12 right after import; supply_chain_contract.py and contract_gate.py cover .github/actions/ and ci-python-requirements.txt; classify_changes.py classifies tsan-policy.json as Swift; readme_art.py decouples ios.version from Mac release version with public_facts_contract.py validation.
 
-- **`DW-04`** (parked) — Development workflow: longer-term modernization (audit Phase 3).
-  gate: Audit P3-1 to P3-5: CI on Xcode 27 with CONV-21 once runners offer it; @Observable, Mutex and fewer AnyView; NonisolatedNonsendingByDefault and strict memory safety behind the UI stall gate; Periphery, a Python type checker and website type checks (each new tool approved first); lane orchestration moved into tested Python modules.
-  unparkWhen: After the 3.2 iPhone App Review submission (RF-16), by maintainer decision 2026-11-01.
+- **`R321-02`** (planned) — Gate iOS Metal submission budget to pre-NAX Apple GPU families.
+  gate: IOSMLXMetalSubmissionBudget parses public MTLCreateSystemDefaultDevice()?.architecture.name and raises MLX's Metal batching budget to 160 ops / 400 MB only for pre-NAX iPhone GPUs (arch == 'p' && archGen < 18, failing closed on nil/unparsed), preserving A17 Pro / A18 / A18 Pro speedups while eliminating the A19 Pro NAX regression and protecting 8 GB A19 and M-series iPads, with deterministic unit tests.
 
-- **`RF-23`** (parked) — The Mac app offers new versions and installs them through Sparkle.
-  gate: Maintainer request 2026-10-20, for the Mac 3.0 release (RF-10); no iPhone change. Sparkle 2.10.0 pinned exactly through SwiftPM (MIT) with the supply-chain, attribution and license inventories updated, and the release tool pin tied to it. One SPUStandardUpdaterController: Vocello > Check for Updates… and a Settings > Updates category; Sparkle's own permission prompt on the second launch, no system profile, no silent installs (SUAllowsAutomaticUpdates off), a signed feed required (SURequireSignedFeed) and updates verified before extraction. SUFeedURL is the latest GitHub release's appcast.xml; SUPublicEDKey comes from the maintainer's EdDSA key, the private half the release environment's secret. The release workflow signs the notarized DMG and the feed in a minimal job from the shipped app; the privacy page names the check. Deterministic tests cover the pipeline, the Mac layout lane covers the menu item and Settings, and one end-to-end update between two signed builds proves download, verification, install and relaunch before the first public Mac release with Sparkle.
-  unparkWhen: After the 3.2 iPhone App Review submission (RF-16), by maintainer decision 2026-11-01.
+- **`R321-03`** (planned) — Shared Qwen3-TTS RoPE, clone-cache, and player-tick micro-optimizations.
+  gate: TalkerRotaryEmbedding caches eagerly evaluated _halfSwap/_sineSigns constants without polluting Module parameter verification and uses a direct 2-D bpos path when positionIds is nil; NativeCloneSupport checks the in-memory clone prompt cache before disk while preserving Saved Voice disk persistence and distinguishing runtime/allocation/cancel failures from corrupt artifacts; AudioPlayerViewModel skips redundant equal-time ticks; all verified bit-identical by unit tests.
 
-- **`RF-30`** (parked) — Cross-process History for the app and the CLI.
-  gate: A History process lock wraps every History mutation in the app and the CLI, with a macOS busy timeout, a schema-skew guard, change notifications the app observes and the engine lease in the app; CLI History on by default with delete, clear and recover; iOS behaviour identical; cross-process tests and the Mac smoke pass.
-  unparkWhen: The iOS 3.2 submission is done.
+- **`R321-04`** (planned) — Fix core runtime, transcriber, recorder, player, and Mac batch reliability bugs.
+  gate: Cancelled post-generation trimMemory(.fullUnload) reconciles loadState against loadedModelID() and re-arms idle unload; VoiceClipTranscriber respects task cancellation with lock-safe cleanup and DesktopVoiceEnrollment propagates cancellation; ReferenceClipRecorder serializes permission reentrancy and uses UUID filenames; MacLineBatchRunner forwards cancellation on every line, calls beginFinalization only on the last line, and awaits cancelTask; AudioPlayerViewModel clears stale interruption resume flags without breaking .began auto-resume.
 
-- **`RF-31`** (parked) — CLI parity record, documentation and qualification.
-  gate: config/cli-parity.json maps every app feature to a command or a recorded exclusion; cli.md and an agent guide document the contract and MCP; the extended qualifier proves the History round trip, voices, long-form, MCP generate and cancel and app coexistence on the installed pkg and the copied DMG folder (RF-10); the CLI ships with the Mac release.
-  unparkWhen: The iOS 3.2 submission is done.
+- **`R321-05`** (planned) — Harden CLI and 17-tool MCP stdout framing, concurrency, export, and parsing.
+  gate: CLIEventStream fails closed on zero-byte writes, EAGAIN exhaustion, and unexpected write errors so MCPStdio stops cleanly; CLI/MCP list_voices and get_voice read voice metadata without acquiring an engine lease (with busy retry); export_history_item publishes atomically and exclusively when replace is false; models install checks live leases and unloads warm MCP models before replacing an existing targetDir while still allowing fresh installs; MCPTools schema and CLIParser option-value scanning are hardened with tests.
+
+- **`R321-06`** (planned) — Harden iOS audio teardown, consent gate, error privacy, offline export, and iPad floor.
+  gate: QVoiceiOSApp tears down playback/recording before entering background, IOSStudioInlinePlayerCard handles interruptions reliably, and IOSVoicePreviewPlayer generation-fences async activation; proactive Clone priming honors cloneConsentAcknowledged; savedVoiceErrorMessage fallback and all 9 UI catch sites emit localized path-free copy; IOSExportGate lets already-unlocked users export offline; IOSDeviceEligibilityPolicy pairs the iPad16+ wildcard with a >= 7 GB RAM floor in lockstep with scripts/ios_device_eligibility.py (BKL-94).
+
+- **`R321-07`** (planned) — Polish iOS UX, 10-language localization, download Wi-Fi state, and dialogs.
+  gate: IOSVoiceDesignBriefSheet wraps content in IOSScrollView for Dynamic Type; all 10 languages cover residual English strings, DA-07 A7-02 failed recording status, 3 OK buttons, and prune 3 dead xcstrings keys; Settings toggles resist scroll-drag flips while preserving accessibility identifiers (BKL-36); Cancel Download uses .alert and SettingsScreen delete-all includes .cancel (BKL-68); BKL-59 preview/chevron defects are fixed; IOSModelDownloadCoordinator observes NWPathMonitor to display waiting-for-Wi-Fi distinctly from preverified tokenizer bytes (BKL-39).
+
+- **`R321-08`** (planned) — Polish website accessibility/performance and sync post-3.2.0 active documentation.
+  gate: Website fixes AVIF credits, invalid lazy attribute on video, Engineering record count, /privacy/ WCAG focus/underline rules, CommandLine heading hierarchy, Listen a11y/lang/button type, single Hero priority image, Limitations/Privacy copy, and site-contract.mjs version checks; post-launch docs (app-store-listing.md, ios-appstore-submission.md, release-first-execution-2026-09.md, ARCHITECTURE.md, performance-guide.md) reflect live 3.2.0/3.2.1 truth; PA-18 closes.
+
+- **`R321-09`** (planned) — Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates.
+  gate: With maintainer authorization: install pinned xcodegen 2.46.0 if needed, bump project.yml and regenerated project to 3.2.1 (build 35), empirically test signed Hardened Runtime entitlements (BKL-92), run exact-tag Mac and physical-iPhone qualification, and cut signed release tags on explicit request.
 
 ## Specialist-audit remediation
 
@@ -588,19 +606,14 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-08` | parked | iOS energy hygiene | — |
 | `BKL-09` | parked | Privacy and security hygiene | — |
 | `BKL-16` | parked | iOS UI text replacement cannot clear an editor whose caret lands at the start | — |
-| `BKL-19` | parked | macOS UI smoke raises a Speech Recognition prompt after every lane rebuild | — |
-| `BKL-23` | parked | The Mac language bench fails production on a single recognizer's language call | — |
 | `BKL-27` | parked | Import the iOS signing identity non-extractable in the release workflow | — |
-| `BKL-33` | parked | An unwritable output folder is reported as an internal engine error on the Mac | — |
 | `BKL-35` | parked | A failed iPhone model download shows the raw system error, in the phone's language | — |
 | `BKL-36` | parked | A short drag that starts on an iPhone Settings toggle row can flip the switch | — |
-| `BKL-38` | parked | iPhone Voice Design gives no visible reason when Generate is dimmed for a missing voice description | — |
 | `BKL-39` | parked | iPhone Voice Models shows a download that waits for Wi-Fi as Downloading, already at 33% | — |
 | `BKL-41` | parked | Release Vocello for iPhone in the EU with trader status | — |
 | `BKL-42` | parked | The iPhone composer-typing perf test hangs restoring a non-System App Language under the keyboard | — |
 | `BKL-43` | parked | The iPhone crash-baseline pull fails when a download journal is pruned mid-copy | — |
 | `BKL-45` | parked | Compiles that share the iPhone lanes' DerivedData make the next iPhone lane rebuild | — |
-| `BKL-50` | parked | The CLI cancellation package test can time out on the Linux runner | — |
 | `BKL-54` | parked | A farm runner restart drops the test filter and reruns the whole UI bundle | — |
 | `BKL-57` | parked | Every iPhone candidate waits on Swift CodeQL and a website npm audit | — |
 | `BKL-59` | parked | Three small iPhone UI defects from the November 9 audit | — |
@@ -640,20 +653,8 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
   gate: VocelloUITextEntry.replace on iOS clears existing text wherever the tap leaves the caret and verifies the result, and the control audit's Design brief restore observes the restored value.
   unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
 
-- **`BKL-19`** (parked) — macOS UI smoke raises a Speech Recognition prompt after every lane rebuild.
-  gate: A full macOS smoke run on a freshly rebuilt lane app finishes unattended: no TCC prompt appears, or the lane detects one before it runs and fails fast with a named cause.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
-
-- **`BKL-23`** (parked) — The Mac language bench fails production on a single recognizer's language call.
-  gate: A take both families transcribe accurately is not failed by one family's language identification alone (or the cell's expectation says why it should be), with a test over that case, and a production Mac language bench passes.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
-
 - **`BKL-27`** (parked) — Import the iOS signing identity non-extractable in the release workflow.
   gate: release.yml's iOS distribution-certificate import passes -x like the macOS imports (RF-08 security review L5), with the credential-hygiene test covering it, and a signed iOS archive still exports.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
-
-- **`BKL-33`** (parked) — An unwritable output folder is reported as an internal engine error on the Mac.
-  gate: With the output folder unwritable, the Mac Studio's failure card and toast show the storage message (storageUnavailable), not the runtime-failure copy, and the status line does not say the engine needs attention; test11_GenerationErrorAndRecovery asserts the message.
   unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
 
 - **`BKL-35`** (parked) — A failed iPhone model download shows the raw system error, in the phone's language.
@@ -662,10 +663,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 
 - **`BKL-36`** (parked) — A short drag that starts on an iPhone Settings toggle row can flip the switch.
   gate: A drag that starts on a Settings toggle row's label never changes the switch, at any scroll position, while a tap on the row still does.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan, or the maintainer makes it a release blocker.
-
-- **`BKL-38`** (parked) — iPhone Voice Design gives no visible reason when Generate is dimmed for a missing voice description.
-  gate: When Design's Generate is dimmed because the voice description is empty, Studio shows why: the empty voice brief chip reads as an action, or a visible hint names the missing description, in all ten interface languages, with the other modes unchanged.
   unparkWhen: The 3.2 submission is done and the maintainer picks the next plan, or the maintainer makes it a release blocker.
 
 - **`BKL-39`** (parked) — iPhone Voice Models shows a download that waits for Wi-Fi as Downloading, already at 33%.
@@ -686,10 +683,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 
 - **`BKL-45`** (parked) — Compiles that share the iPhone lanes' DerivedData make the next iPhone lane rebuild.
   gate: A routed check's unsigned generic compile of the iOS UI bundles (scripts/build_ui_test_bundles.sh) no longer overwrites the products an iPhone lane's build skip relies on, so a lane after a check that touched test code skips its build when nothing it ships changed.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan, or the maintainer makes it a release blocker.
-
-- **`BKL-50`** (parked) — The CLI cancellation package test can time out on the Linux runner.
-  gate: CLIPackageTests.test_cancellation_observes_the_generation_started_event passes on the Linux CI runner without a subprocess timeout, or is quarantined with a recorded reason.
   unparkWhen: The 3.2 submission is done and the maintainer picks the next plan, or the maintainer makes it a release blocker.
 
 - **`BKL-54`** (parked) — A farm runner restart drops the test filter and reruns the whole UI bundle.
@@ -901,6 +894,44 @@ Narrative authority: [`docs/reference/qc.md`](reference/qc.md)
 - **`QC-08`** (parked) — In-app Fast QC v9: relative silence, ending fade and loudness.
   gate: Fast QC measures silence in 20 ms frames relative to the take's median speech level (20 dB under it), keeping the -60 dBFS floor for true dropouts, so a pause holding breath or low noise feeds the existing cadence:excess warning; single takes get a short fade and a fixed tail, and a loudness gain toward -23 LUFS. Each change is first measured on QC v2's human controls; fastqc@9 ships with a new calibration record, the Swift, Python mirror and record edited together, and a re-seeded benchmark lineage.
   unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+
+## Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission
+
+`release-first-3-0-2026-09` · **parked** · release-qa · adopted 2026-09-04
+
+November 21 restatement (focusLock): Mac and CLI 3.1.0 shipped on 2026-11-17 (RF-61) and there are no more 3.1 TestFlight builds or iOS 3.1 release; Pack B (RF-68, RF-69) and Pack C (RF-70) land before 3.2, Mac and CLI 3.2 ship (RF-71), and 3.2.0 is the new target for the iOS App Store submission (v3.2.0-ios.N candidates). November 14 restatement (focusLock): Vocello 3.1 ships on the Mac and the CLI first (RF-61), then on the iPhone; there is no iOS 3.0 release. October 12 rebaseline (focusLock): submit Vocello 3.0 for iPhone through eight ordered steps. (1) Maintainer decisions: account prerequisites, privacy answers, content rights and region scope (RF-02, ASR-02, ASR-04, ASR-09). (2) Before the freeze: the timeboxed quality A/B (RF-14) and the confirmed blockers' code fixes (AUD-01, AUD-02, AUD-07, AUD-09, F-01, F-16, DA-04). (3) The export purchase on the phone (RF-13). (4) Build-number check and freeze (ASR-08, RF-09). (5) Signed archive, IPA verification and internal TestFlight: each candidate is a v<version>-ios.N tag cut by scripts/ios_candidate_tag.py (ASR-10, ASR-07, RF-12). (6) Risk-based acceptance of the processed candidate and the exact-tag quality promotion (RF-15, ASR-06, RF-17). (7) Screenshots, metadata and the App Store Connect check (ASR-05, ASR-11). (8) Submission on the maintainer's explicit go (RF-16). The Mac app and the CLI 3.0.0 shipped first (2026-10-23; RF-10 finishes their qualification); the full 201-take campaign, the QC detector programme and the CLI's History and parity work (RF-30, RF-31) follow the submission.
+
+Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](reference/release-first-execution-2026-09.md)
+
+| Item | Status | Title | Blocked by |
+| --- | --- | --- | --- |
+| `DW-03` | parked | Development workflow: product-side quality (audit Phase 2) | — |
+| `DW-04` | parked | Development workflow: longer-term modernization (audit Phase 3) | — |
+| `RF-23` | parked | The Mac app offers new versions and installs them through Sparkle | — |
+| `RF-30` | parked | Cross-process History for the app and the CLI | — |
+| `RF-31` | parked | CLI parity record, documentation and qualification | — |
+
+### Open items in detail
+
+- **`DW-03`** (parked) — Development workflow: product-side quality (audit Phase 2).
+  gate: Audit P2-1 to P2-7 land with the release candidate's evidence: target-scoped dev optimization so MLX and packages build at -O, dwarf test builds and a registered compilation cache, a shared framework instead of compiling app files into VocelloCoreTests by path, Swift Testing for new parametrized and property tests, test-adequacy work (fakes that reach the code, ground-truth assertions, load-coordinator and runtime seam tests, interleavings, a nightly shipped-configuration run), the strictness ratchet and the observability items; release build settings stay identical unless a change is reviewed as a release change.
+  unparkWhen: The 3.2 submission is done: P2-3 steps 2-4 change the iOS app, and package warnings-as-errors waits on the MLXArray Sendable warnings.
+
+- **`DW-04`** (parked) — Development workflow: longer-term modernization (audit Phase 3).
+  gate: Audit P3-1 to P3-5: CI on Xcode 27 with CONV-21 once runners offer it; @Observable, Mutex and fewer AnyView; NonisolatedNonsendingByDefault and strict memory safety behind the UI stall gate; Periphery, a Python type checker and website type checks (each new tool approved first); lane orchestration moved into tested Python modules.
+  unparkWhen: After the 3.2 iPhone App Review submission (RF-16), by maintainer decision 2026-11-01.
+
+- **`RF-23`** (parked) — The Mac app offers new versions and installs them through Sparkle.
+  gate: Maintainer request 2026-10-20, for the Mac 3.0 release (RF-10); no iPhone change. Sparkle 2.10.0 pinned exactly through SwiftPM (MIT) with the supply-chain, attribution and license inventories updated, and the release tool pin tied to it. One SPUStandardUpdaterController: Vocello > Check for Updates… and a Settings > Updates category; Sparkle's own permission prompt on the second launch, no system profile, no silent installs (SUAllowsAutomaticUpdates off), a signed feed required (SURequireSignedFeed) and updates verified before extraction. SUFeedURL is the latest GitHub release's appcast.xml; SUPublicEDKey comes from the maintainer's EdDSA key, the private half the release environment's secret. The release workflow signs the notarized DMG and the feed in a minimal job from the shipped app; the privacy page names the check. Deterministic tests cover the pipeline, the Mac layout lane covers the menu item and Settings, and one end-to-end update between two signed builds proves download, verification, install and relaunch before the first public Mac release with Sparkle.
+  unparkWhen: After the 3.2 iPhone App Review submission (RF-16), by maintainer decision 2026-11-01.
+
+- **`RF-30`** (parked) — Cross-process History for the app and the CLI.
+  gate: A History process lock wraps every History mutation in the app and the CLI, with a macOS busy timeout, a schema-skew guard, change notifications the app observes and the engine lease in the app; CLI History on by default with delete, clear and recover; iOS behaviour identical; cross-process tests and the Mac smoke pass.
+  unparkWhen: The iOS 3.2 submission is done.
+
+- **`RF-31`** (parked) — CLI parity record, documentation and qualification.
+  gate: config/cli-parity.json maps every app feature to a command or a recorded exclusion; cli.md and an agent guide document the contract and MCP; the extended qualifier proves the History round trip, voices, long-form, MCP generate and cancel and app coexistence on the installed pkg and the copied DMG folder (RF-10); the CLI ships with the Mac release.
+  unparkWhen: The iOS 3.2 submission is done.
 
 ## Clone identity, enrollment transcription, and French Voice Design reliability
 

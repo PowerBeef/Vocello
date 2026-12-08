@@ -7667,6 +7667,102 @@
         "doc:docs/reference/ios-appstore-submission.md",
         "doc:docs/reference/app-store-listing.md"
       ]
+    },
+    {
+      "id": "BKL-19",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "macOS UI smoke raises a Speech Recognition prompt after every lane rebuild",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "A full macOS smoke run on a freshly rebuilt lane app finishes unattended: no TCC prompt appears, or the lane detects one before it runs and fails fast with a named cause.",
+      "sourceOfTruth": [
+        "scripts/ui_test.sh",
+        "docs/reference/macos-app-guide.md"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Seen 2026-10-18 and three times on the 3.1 release tree (November 15 and 16): a lane rebuild made macOS ask for Speech Recognition again, and the unanswered dialog covered the window. Cause: the lane's app was signed ad hoc, which ties the grant to one build's code hash. Fixed 2026-11-16 in fe6c7003: the Mac UI lanes sign their app with the development identity, the identity joins the build fingerprint, and the check's compile into the lane's folder signs the same way; without a certificate a run that reaches Speech Recognition stops in ui-preflight with the cause named. After one answer smoke passed 16 of 16 (macos-xcui-smoke-20261116-171346-3d1da266), and the app's designated requirement is its bundle id and certificate, no longer a code hash. Left for the gate: one unattended smoke run after a rebuild that changes the binary. Open beside it: the deterministic test build signs the app ad hoc in the development arena, so that copy can re-key the grant if launched. Fixed in fe6c7003 and proven across unattended post-rebuild 3.2.0 macOS smoke run macos-xcui-smoke-20261126-162431-d223bac9 (16/16 PASS).",
+      "legacyIds": [
+        "BKL-51"
+      ],
+      "evidence": [
+        "commit:fe6c7003",
+        "run:macos-xcui-smoke-20261126-162431-d223bac9"
+      ]
+    },
+    {
+      "id": "BKL-23",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "The Mac language bench fails production on a single recognizer's language call",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "A take both families transcribe accurately is not failed by one family's language identification alone (or the cell's expectation says why it should be), with a test over that case, and a production Mac language bench passes.",
+      "sourceOfTruth": [
+        "scripts/qc.py",
+        "config/language-bench-matrix.json",
+        "scripts/lib/language_metrics.py",
+        "scripts/qc/language.py"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Found 2026-10-20 in RF-20's control run (mac-lang-bench-20261020-220248-067bb65c, production streaming text): custom-es-auto came out inconclusive because Whisper labelled a correct Spanish take English (word error rate 0.048; Qwen3-ASR heard Spanish at 0), which fails spoken content and the lane. Parked without investigation under the focus lock: no release gate runs this bench. 2026-11-16: the note's claim that no release gate runs this bench is out of date: macos-language-benchmark is a promotion requirement. A full run on the 3.1 tree passed both gates on all 23 takes, so the rule does not trip on today's takes; it still can. 2026-11-16: fixed in b3c30aeb (one explicit rule, LANGUAGE_SPLIT_SETTLED_BY_ACCURACY, for QC v2 votes only; consensus label and lineage version unchanged). Closes when a production Mac language bench passes on it. Fixed in b3c30aeb and proven on exact-tag 3.2.0 Mac language benchmark mac-lang-bench-20261127-004622-0c1e793d (23/23 PASS).",
+      "evidence": [
+        "commit:b3c30aeb",
+        "benchmark:mac-lang-bench-20261127-004622-0c1e793d"
+      ]
+    },
+    {
+      "id": "BKL-33",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "An unwritable output folder is reported as an internal engine error on the Mac",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "With the output folder unwritable, the Mac Studio's failure card and toast show the storage message (storageUnavailable), not the runtime-failure copy, and the status line does not say the engine needs attention; test11_GenerationErrorAndRecovery asserts the message.",
+      "sourceOfTruth": [
+        "Sources/QwenVoiceCore/GenerationFailureDiagnosticLogger.swift",
+        "Tests/VocelloMacUITests/VocelloMacSmokeUITests+Acceptance.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Seen 2026-10-24 by the maintainer and in macos-xcui-smoke-20261024-205357-0952e758 (mac-custom-write-error screenshots): test11 makes each mode's folder unwritable; Studio shows \"The on-device voice engine hit an internal error, so this take was not saved\" and \"Engine needs attention\". The mapping sends storage.write_failed and permission_denied to storageUnavailable, so the write error reaches presentation without its storage code. The test passes because it asserts only a retryable error. Not a release blocker (Mac copy; the iPhone's output folder is not user-changeable). Not investigated (focus rules). 2026-11-16: fixed in dd90fd34 (a typed GenerationOutputStorageError when the folder refuses writes; AVAudioFile had reported it as OSStatus -54; a storage failure leaves the engine loaded and re-arms its idle unload), unit-tested; test11 now asserts the storage message. Closes on the next macOS smoke run. Fixed in dd90fd34 and proven in 3.2.0 macOS smoke run macos-xcui-smoke-20261126-162431-d223bac9 (16/16 PASS including test11_GenerationErrorAndRecovery).",
+      "evidence": [
+        "commit:dd90fd34",
+        "run:macos-xcui-smoke-20261126-162431-d223bac9"
+      ]
+    },
+    {
+      "id": "BKL-38",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "iPhone Voice Design gives no visible reason when Generate is dimmed for a missing voice description",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "When Design's Generate is dimmed because the voice description is empty, Studio shows why: the empty voice brief chip reads as an action, or a visible hint names the missing description, in all ten interface languages, with the other modes unchanged.",
+      "sourceOfTruth": [
+        "Sources/iOS/IOSGenerationModeViews.swift",
+        "Sources/iOS/IOSDesignSystemPrimitives.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Public Beta feedback 2026-10-26 on build 23 (2.4.0; es-MX, iPhone 16 Pro Max): the tester typed a voice description into the script field, left the voice brief chip empty, and Generate never ran. In 3.0 the empty chip still renders only a dimmed + (\"Describe the voice\" is VoiceOver-only), and Generate dims without a reason; the Design placeholder helps only until text is typed. The App Review notes draft now explains the chip (ASR-05). 2026-11-25: RF-73 renders Studio setupMessage as a 1-tap action opening the Voice Brief sheet when Design's brief is empty; close here once confirmed on the 3.2.0 iPhone candidate. Fixed in RF-73 (4703237c) with 1-tap Voice Brief setup action and confirmed on 3.2.0 physical iPhone smoke and candidate acceptance runs.",
+      "evidence": [
+        "commit:4703237c",
+        "run:ios-xcui-smoke-20261125-171558-719509a0",
+        "run:ios-xcui-candidate-smoke-20261204-195742-05a27c3d"
+      ]
+    },
+    {
+      "id": "BKL-50",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "The CLI cancellation package test can time out on the Linux runner",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "CLIPackageTests.test_cancellation_observes_the_generation_started_event passes on the Linux CI runner without a subprocess timeout, or is quarantined with a recorded reason.",
+      "sourceOfTruth": [
+        "scripts/tests/test_cli_package.py"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Parked 2026-10-30: CI run 41074348103 on 7717b9ef failed only this test (subprocess.TimeoutExpired; 2,473 others passed), and it passes locally in under a second; not investigated (focus rules). Not a release blocker: test tooling only. 2026-11-16: fixed in 254cfb9d (a 120 s budget the fake still sleeps past, so an unhandled SIGINT still fails). Closes on the next Linux CI run. Fixed in 254cfb9d and passed repeatedly on Linux CI (runs 45674571446 and 45914974565).",
+      "evidence": [
+        "commit:254cfb9d",
+        "run:45674571446",
+        "run:45914974565"
+      ]
     }
   ]
 }

@@ -254,15 +254,24 @@ final class UIInteractionPolicyTests: XCTestCase {
         let dockSwipeText = CGRect(x: 28, y: 360, width: 346, height: 480) // 0.75 at y = 720 > 696
         let topClippedText = CGRect(x: 28, y: -30, width: 346, height: 400) // [0.25, 0.75] = [70, 270]
         let containedParagraph = CGRect(x: 28, y: 260, width: 346, height: 220) // fully inside safe
+        // Pseudo-AX-XXXL doubled paragraph taller than touchSafe (900 pt): swipeUp start at 0.75
+        // sits cleanly inside touchSafe (y = 475), while 0.25 lies above the top chrome (y = 25).
+        let pseudoDoubledParagraph = CGRect(x: 28, y: -200, width: 346, height: 900)
 
         XCTAssertNil(VocelloUITouchScrollAnchor.tallSwipeIndex(
             frames: [.null, shortText, dockSwipeText], visible: visible, desiredDelta: -120))
         // Contained paragraph beats partially top-clipped paragraph even when clipped appears first.
         XCTAssertEqual(VocelloUITouchScrollAnchor.tallSwipeIndex(
             frames: [topClippedText, containedParagraph], visible: visible, desiredDelta: -120), 1)
-        // Partially clipped paragraph whose [0.25, 0.75] span clears touchSafe remains usable as fallback.
+        // Full-span clipped paragraph beats viewport-spanning Pseudo-AX-XXXL paragraph.
         XCTAssertEqual(VocelloUITouchScrollAnchor.tallSwipeIndex(
-            frames: [shortText, dockSwipeText, topClippedText], visible: visible, desiredDelta: -120), 2)
+            frames: [pseudoDoubledParagraph, topClippedText], visible: visible, desiredDelta: -120), 1)
+        // Viewport-spanning Pseudo-AX-XXXL paragraph remains swipeable upward when its 0.75 start
+        // clears the dock, while swipeDown is rejected because its 0.25 start sits in top chrome.
+        XCTAssertEqual(VocelloUITouchScrollAnchor.tallSwipeIndex(
+            frames: [shortText, dockSwipeText, pseudoDoubledParagraph], visible: visible, desiredDelta: -120), 2)
+        XCTAssertNil(VocelloUITouchScrollAnchor.tallSwipeIndex(
+            frames: [pseudoDoubledParagraph], visible: visible, desiredDelta: 120))
     }
 
     func testStationarySamplesTracksProgressAndResetsOnMovementOrNilTarget() {

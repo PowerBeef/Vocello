@@ -200,8 +200,11 @@ enum VocelloUITouchScrollAnchor {
     }
 
     /// Picks a tall (`>= 80 pt`) text element for direct `swipeUp`/`swipeDown` fallback
-    /// when both `[0.25, 0.75]` vertical swipe endpoints lie inside `touchSafeRect`.
-    /// Prefers fully contained text first, then proximity to `touchSafeRect.midY`.
+    /// when its swipe start point (`0.75` for `swipeUp`, `0.25` for `swipeDown`) sits
+    /// inside `touchSafeRect` (never starting on the dock or inside top system chrome).
+    /// Prefers fully contained text first, then elements whose full `[0.25, 0.75]` span
+    /// clears `touchSafeRect`, while still admitting viewport-spanning Pseudo-AX-XXXL
+    /// paragraphs whose height exceeds `touchSafeRect.height`.
     static func tallSwipeIndex(frames: [CGRect], visible: CGRect, desiredDelta: CGFloat) -> Int? {
         guard let safe = touchSafeRect(in: visible), desiredDelta.isFinite,
               desiredDelta != 0 else { return nil }
@@ -209,13 +212,19 @@ enum VocelloUITouchScrollAnchor {
             let frame = frames[index]
             guard VocelloUIRevealRequirement.valid(frame),
                   frame.width >= 44, frame.height >= 80 else { return false }
-            let upper = CGPoint(x: frame.midX, y: frame.minY + frame.height * 0.25)
-            let lower = CGPoint(x: frame.midX, y: frame.minY + frame.height * 0.75)
-            return safe.contains(upper) && safe.contains(lower)
+            let startY = desiredDelta < 0
+                ? frame.minY + frame.height * 0.75
+                : frame.minY + frame.height * 0.25
+            return safe.contains(CGPoint(x: frame.midX, y: startY))
         }.sorted { lhs, rhs in
             let lhsContained = safe.contains(frames[lhs])
             let rhsContained = safe.contains(frames[rhs])
             if lhsContained != rhsContained { return lhsContained }
+            let lhsSpan = safe.contains(CGPoint(x: frames[lhs].midX, y: frames[lhs].minY + frames[lhs].height * 0.25))
+                && safe.contains(CGPoint(x: frames[lhs].midX, y: frames[lhs].minY + frames[lhs].height * 0.75))
+            let rhsSpan = safe.contains(CGPoint(x: frames[rhs].midX, y: frames[rhs].minY + frames[rhs].height * 0.25))
+                && safe.contains(CGPoint(x: frames[rhs].midX, y: frames[rhs].minY + frames[rhs].height * 0.75))
+            if lhsSpan != rhsSpan { return lhsSpan }
             let lhsDistance = abs(frames[lhs].midY - safe.midY)
             let rhsDistance = abs(frames[rhs].midY - safe.midY)
             if lhsDistance != rhsDistance { return lhsDistance < rhsDistance }

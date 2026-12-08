@@ -181,7 +181,7 @@
       "id": "R321-09",
       "plan": "release-3-2-1-2026-12",
       "title": "Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates",
-      "status": "planned",
+      "status": "in-flight",
       "blockedBy": [
         "R321-01",
         "R321-02",
@@ -203,8 +203,8 @@
         "keyboard",
         "iphone"
       ],
-      "updated": "2026-12-07",
-      "notes": "Holds version bump, BKL-92 signed Mac DMG verification, and release-tag gates pending maintainer authorization."
+      "updated": "2026-12-08",
+      "notes": "Bumped to 3.2.1 build 35, regenerated project and attributions, curated v3.2.1 release notes; pushing main and cutting signed v3.2.1 and v3.2.1-ios.1 tags."
     },
     {
       "id": "RF-06",

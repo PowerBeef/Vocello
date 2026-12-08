@@ -107,7 +107,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `QC-04` (parked) Lanes on QC v2
 - `QC-06` (parked) Product follow-ups surfaced by QC
 - `QC-08` (parked) In-app Fast QC v9: relative silence, ending fade and loudness
-- `R321-09` (planned) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: At the keyboard, iPhone)
+- `R321-09` (in-flight) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: At the keyboard, iPhone)
 - `RF-06` (parked) characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)
 - `RF-30` (parked) Cross-process History for the app and the CLI
 - `RF-31` (parked) CLI parity record, documentation and qualification
@@ -126,7 +126,7 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: Mac, remotely)
 - `ER-07` (parked) iPhone memory budget from measured limits
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: Mac, remotely)
-- `R321-09` (planned) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, iPhone)
+- `R321-09` (in-flight) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, iPhone)
 - `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
 
 ### iPhone (32)
@@ -163,7 +163,7 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `ISU-5` (parked) AX-XXXL reachability: cap the tab dock's Dynamic Type growth, restore the switch role and adapt the App Language rows
 - `PA-20` (parked) Accessibility and localization reach every surface (also: Mac, remotely)
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: Mac, remotely)
-- `R321-09` (planned) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, At the keyboard)
+- `R321-09` (in-flight) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, At the keyboard)
 - `VLR-07` (parked) Complete physical-device closure and publish the privacy-safe report
 
 ## Vocello 3.2.1 — cross-platform performance, reliability, and App Store conformance update
@@ -176,11 +176,11 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
-| `R321-09` | planned | Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates | `R321-01`, `R321-02`, `R321-03`, `R321-04`, `R321-05`, `R321-06`, `R321-07`, `R321-08` |
+| `R321-09` | in-flight | Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates | `R321-01`, `R321-02`, `R321-03`, `R321-04`, `R321-05`, `R321-06`, `R321-07`, `R321-08` |
 
 ### Open items in detail
 
-- **`R321-09`** (planned) — Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates.
+- **`R321-09`** (in-flight) — Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates.
   gate: With maintainer authorization: install pinned xcodegen 2.46.0 if needed, bump project.yml and regenerated project to 3.2.1 (build 35), empirically test signed Hardened Runtime entitlements (BKL-92), run exact-tag Mac and physical-iPhone qualification, and cut signed release tags on explicit request.
 
 ## Specialist-audit remediation

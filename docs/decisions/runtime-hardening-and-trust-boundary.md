@@ -1,8 +1,8 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-11-25
-summary: Standing policy: why the macOS engine stays outside the App Sandbox, the constrained entitlement exceptions, and the trust boundary those exceptions must never widen.
+reviewed: 2026-12-08
+summary: Standing policy: why the macOS engine stays outside the App Sandbox, why both hardened-runtime CS exceptions were removed in 3.2.1 (BKL-92), and the trust boundary the app must never widen.
 sourceOfTruth:
   - Sources/QwenVoice.entitlements
 ---
@@ -14,18 +14,20 @@ sourceOfTruth:
 
 ## Decision
 
-Vocello's macOS engine remains outside the App Sandbox because the current MLX/Metal runtime and
-local model workflow require capabilities that are not compatible with the product's present
-sandbox profile. The app uses the hardened runtime (since 2026-09-15 it hosts the engine itself; the
-former XPC service is gone), but the app entitlement set
-contains `com.apple.security.app-sandbox=false`,
-`com.apple.security.cs.disable-library-validation=true`, and
-`com.apple.security.cs.allow-unsigned-executable-memory=true`.
+Vocello's macOS engine remains outside the App Sandbox because the local model workflow and
+user-selected folder integration remain incompatible with the App Sandbox profile. The app uses
+the hardened runtime (since 2026-09-15 it hosts the engine itself; the former XPC service is gone)
+and keeps only `com.apple.security.app-sandbox=false` and `com.apple.security.device.audio-input=true`.
+On 2026-12-08 (`BKL-92`), empirical Developer ID hardened-runtime testing proved that both legacy
+exceptions (`com.apple.security.cs.disable-library-validation` and
+`com.apple.security.cs.allow-unsigned-executable-memory`) and the inert sandbox-only
+`com.apple.security.files.user-selected.read-write` entitlement are unnecessary for `mlx-swift 0.32.3`,
+`mlx-swift-lm 3.32.3`, and same-team re-signed `Sparkle 2.10.0`, so all three were removed.
 
-Those exceptions are not treated as general extension points. Vocello does not load user-selected
-executables, plug-ins, frameworks, or arbitrary dynamic libraries. The exceptions are constrained
-to the signed application, pinned Swift packages, MLX-generated executable
-memory, and catalog-verified model data.
+Vocello does not load user-selected executables, plug-ins, frameworks, or arbitrary dynamic
+libraries. Library validation remains enabled, unsigned executable memory remains disallowed, and
+all execution stays constrained to the signed application, pinned Swift packages, same-team
+embedded frameworks, and catalog-verified model data.
 
 ## Assets and trust boundaries
 
@@ -60,11 +62,11 @@ downloaded artifact cannot become installed until its catalog identity, path, si
    unload, and cancellation is a typed terminal state rather than a string-shaped failure.
 7. Diagnostics use allowlists and bounded retention; default persistence excludes prompts,
    transcripts, absolute paths, usernames, device identity, URLs, and secrets.
-8. `config/macos-entitlement-policy.json` is the exact per-role allowlist. The app receives the
-   five documented app capabilities (the two MLX runtime exceptions among them, since the engine
-   runs in the app); nested frameworks and the code inside them (Sparkle's `Autoupdate` and
-   `Updater.app`; its XPC services are removed because the app is not sandboxed), like any other
-   Mach-O in the bundle besides the app's executable, receive none.
+8. `config/macos-entitlement-policy.json` is the exact per-role allowlist. The app receives only
+   the two documented app capabilities (`app-sandbox=false` and `device.audio-input=true`, with
+   zero hardened-runtime CS exceptions); nested frameworks and the code inside them (Sparkle's
+   `Autoupdate` and `Updater.app`; its XPC services are removed because the app is not sandboxed),
+   like any other Mach-O in the bundle besides the app's executable, receive none.
    `scripts/entitlement_contract.py` checks source routing and
    rejects owned arbitrary-code loading APIs on every deterministic change, while packaged release
    verification compares the actual signed entitlements against the same allowlist.
@@ -82,10 +84,11 @@ downloaded artifact cannot become installed until its catalog identity, path, si
 
 ## Residual risk and reconsideration
 
-Disabling library validation increases the consequence of a malicious library entering the process,
-and unsigned executable memory increases the importance of dependency and model-data boundaries.
-The release and runtime contracts reduce but do not eliminate that risk. Re-evaluate sandboxing and
-library validation whenever MLX packaging changes, Apple adds a compatible entitlement model, or the
-runtime no longer needs these exceptions. The 2026-10-16 review for 0.32.3/3.32.3 (CONV-21) retains
-both exceptions; it ran no removal re-test, which needs a signed hardened-runtime build. The
-machine-readable policy makes that conclusion stale automatically when either resolved pin moves.
+Running outside the App Sandbox still keeps dependency, model-data, and file-handling boundaries
+critical, even after removing `com.apple.security.cs.disable-library-validation` and
+`com.apple.security.cs.allow-unsigned-executable-memory`. The release and runtime contracts enforce
+those boundaries fail-closed. Re-evaluate App Sandbox viability whenever MLX packaging or Apple
+platform capabilities change. The 2026-12-08 review for 0.32.3/3.32.3 (`BKL-92`) empirically proved
+signed hardened-runtime execution across all three MLX modes (with AudioSeal marking) and Sparkle
+EdDSA appcast verification without either exception and removed both. The machine-readable policy
+makes that review stale automatically when either resolved pin moves.

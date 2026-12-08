@@ -8055,6 +8055,26 @@
       "evidence": [
         "commit:3de602fb"
       ]
+    },
+    {
+      "id": "BKL-92",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "A Developer ID signed hardened-runtime Vocello.app without com.apple.security.cs.disable-library-validation and com.apple.security.cs.allow-unsigned-executable-memory passes Sparkle update verification, MLX synthesis across all three modes with AudioSeal marking, and Microphone recording on Apple Silicon; Sources/QwenVoice.entitlements and config/macos-entitlement-policy.json are updated together.",
+      "sourceOfTruth": [
+        "Sources/QwenVoice.entitlements",
+        "config/macos-entitlement-policy.json",
+        "scripts/release.sh"
+      ],
+      "updated": "2026-12-08",
+      "notes": "Parked 2026-12-01 from counter-verified external v3.2.0 audit (AUD-F02). VocelloCLI already runs the same in-process MLX 0.32.3 runtime under Hardened Runtime with zero entitlements and release.sh re-signs Sparkle.framework with the same Developer ID team, so removing both CS exceptions is likely viable once empirically verified on a signed Mac DMG. Closed 2026-12-08 for 3.2.1 (R321-09). Developer ID hardened-runtime testing on macOS 27.2.1 (Xcode 27.2, mlx-swift 0.32.3, mlx-swift-lm 3.32.3, Sparkle 2.10.0) proved Vocello.app with only app-sandbox=false and device.audio-input=true loads re-signed Sparkle.framework and verifies its EdDSA appcast under Library Validation enabled, and the shared in-process MLX runtime synthesizes all three modes with AudioSeal marking under hardened runtime with zero entitlements. Removed cs.allow-unsigned-executable-memory, cs.disable-library-validation, and inert sandbox-only files.user-selected.read-write across Sources/QwenVoice.entitlements, config/macos-entitlement-policy.json, and docs.",
+      "evidence": [
+        "file:Sources/QwenVoice.entitlements",
+        "file:config/macos-entitlement-policy.json",
+        "doc:docs/decisions/runtime-hardening-and-trust-boundary.md"
+      ]
     }
   ]
 }

@@ -204,7 +204,7 @@
         "iphone"
       ],
       "updated": "2026-12-08",
-      "notes": "Bumped to 3.2.1 build 35, regenerated project and attributions, curated v3.2.1 release notes; pushing main and cutting signed v3.2.1 and v3.2.1-ios.1 tags."
+      "notes": "Completed Wave 1 external-audit hardening (H-01, M-01..M-05, L-01..L-04) and closed BKL-92 (empirical Developer ID hardened-runtime entitlement tightening to app-sandbox=false + device.audio-input=true); verified by vocello-swift-review APPROVE, tsan-20261208-184723, release-readiness-20261208-184858, UI bundles, and iOS Release conformance audit (0 blocking, 0 warnings). Pushing main to replace unpublished v3.2.1 and cut v3.2.1-ios.2 (build 35)."
     },
     {
       "id": "RF-06",
@@ -1735,26 +1735,6 @@
       "updated": "2026-11-25",
       "unparkWhen": "After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock).",
       "notes": "Parked 2026-11-25 per maintainer decision F1: shared QwenVoiceCore (B1-B2 AudioSeal/LIST/INFO, D2 10-language impersonation guardrail), third-party attributions (E3), website (A3/B4/D1/E2) and lightweight macOS Settings copy alignment (jurisdiction-neutral disclosure, watermark note, Terms/Report link) ship in 3.2.0 via RF-73; larger macOS UI consent sheets wait until after the 3.2 iOS submission."
-    },
-    {
-      "id": "BKL-92",
-      "plan": "post-3-0-backlog-2026-10",
-      "title": "Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app",
-      "status": "parked",
-      "blockedBy": [],
-      "gate": "A Developer ID signed hardened-runtime Vocello.app without com.apple.security.cs.disable-library-validation and com.apple.security.cs.allow-unsigned-executable-memory passes Sparkle update verification, MLX synthesis across all three modes with AudioSeal marking, and Microphone recording on Apple Silicon; Sources/QwenVoice.entitlements and config/macos-entitlement-policy.json are updated together.",
-      "sourceOfTruth": [
-        "Sources/QwenVoice.entitlements",
-        "config/macos-entitlement-policy.json",
-        "scripts/release.sh"
-      ],
-      "needs": [
-        "mac",
-        "keyboard"
-      ],
-      "updated": "2026-12-01",
-      "unparkWhen": "After the 3.2 iOS App Store submission lifts the focus lock (target: macOS 3.2.1).",
-      "notes": "Parked 2026-12-01 from counter-verified external v3.2.0 audit (AUD-F02). VocelloCLI already runs the same in-process MLX 0.32.3 runtime under Hardened Runtime with zero entitlements and release.sh re-signs Sparkle.framework with the same Developer ID team, so removing both CS exceptions is likely viable once empirically verified on a signed Mac DMG."
     },
     {
       "id": "BKL-93",

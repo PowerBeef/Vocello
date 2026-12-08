@@ -367,7 +367,7 @@ targets:
         # macOS refuses Speech to a binary without this string.
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Vocello transcribes a reference clip on this Mac so a saved voice records what it says."
         # Ad-hoc signed, no hardened runtime: a plain CLI runs Metal/MLX fine
-        # without the app's allow-unsigned-memory entitlement.
+        # without extra entitlements.
         CODE_SIGN_IDENTITY: "-"
     dependencies:
       - target: VocelloCLICore

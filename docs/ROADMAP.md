@@ -29,7 +29,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 | `ios-generation-startup-reliability-2026-08` | parked | backend-and-platform | 4/6 (67%) |
 | `ios-settings-2026-08` | parked | ios | 3/5 (60%) |
 | `macos-ui-fidelity-2026-09` | parked | backend-and-platform | 7/8 (88%) |
-| `post-3-0-backlog-2026-10` | parked | release-qa | 68/97 (70%) |
+| `post-3-0-backlog-2026-10` | parked | release-qa | 69/97 (71%) |
 | `project-audit-2026-09` | parked | backend-and-platform | 26/32 (81%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
@@ -40,7 +40,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
 
-### Mac, remotely (68)
+### Mac, remotely (67)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
@@ -63,7 +63,6 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `BKL-85` (parked) Window resize in the Mac perf lane rose from 34 to 50-61 ms per action inside one week
 - `BKL-88` (parked) test_host_preflight's cache-only ownership test failed once under the parallel suite
 - `BKL-91` (parked) macOS UI parity for iOS 3.2 AI consent and notice sheets
-- `BKL-92` (parked) Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app (also: At the keyboard)
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: At the keyboard)
 - `BKL-95` (parked) Replace residual try! default decodes and as! layer casts in VocelloQwen3Core
 - `BKL-96` (parked) Modularize publish_benchmark_history.py and benchmark_history.py
@@ -113,7 +112,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `RF-31` (parked) CLI parity record, documentation and qualification
 - `UIF-08` (parked) Native acceptance of the iOS-derived screens on current source
 
-### At the keyboard (11)
+### At the keyboard (10)
 
 Needs the maintainer present: a permission prompt, a keychain or password, a release or account action only they may perform.
 
@@ -122,7 +121,6 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `BKL-54` (parked) A farm runner restart drops the test filter and reruns the whole UI bundle
 - `BKL-65` (parked) The App Store privacy and support URLs sit on a vercel.app subdomain
 - `BKL-86` (parked) Attended check of the output-device change under a paused live preview
-- `BKL-92` (parked) Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app (also: Mac, remotely)
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: Mac, remotely)
 - `ER-07` (parked) iPhone memory budget from measured limits
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: Mac, remotely)
@@ -580,7 +578,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-88` | parked | test_host_preflight's cache-only ownership test failed once under the parallel suite | — |
 | `BKL-89` | parked | The iPhone Settings reveal cannot scroll a page whose only free text is its title | — |
 | `BKL-91` | parked | macOS UI parity for iOS 3.2 AI consent and notice sheets | — |
-| `BKL-92` | parked | Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app | — |
 | `BKL-93` | parked | Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads | — |
 | `BKL-95` | parked | Replace residual try! default decodes and as! layer casts in VocelloQwen3Core | — |
 | `BKL-96` | parked | Modularize publish_benchmark_history.py and benchmark_history.py | — |
@@ -683,10 +680,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 - **`BKL-91`** (parked) — macOS UI parity for iOS 3.2 AI consent and notice sheets.
   gate: Mirror the iOS 3.2 AI UI flows (inline Voice Cloning consent sheet before Record/Import/Save/Generate and passive Save/Import permission reminder) in macOS Vocello.app, with deterministic tests and macOS XCUITest smoke passing.
   unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock).
-
-- **`BKL-92`** (parked) — Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app.
-  gate: A Developer ID signed hardened-runtime Vocello.app without com.apple.security.cs.disable-library-validation and com.apple.security.cs.allow-unsigned-executable-memory passes Sparkle update verification, MLX synthesis across all three modes with AudioSeal marking, and Microphone recording on Apple Silicon; Sources/QwenVoice.entitlements and config/macos-entitlement-policy.json are updated together.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (target: macOS 3.2.1).
 
 - **`BKL-93`** (parked) — Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads.
   gate: The three immutable 1.7B hybrid-attn model bundles are mirrored to a maintainer-controlled object store (such as Cloudflare R2), IOSModelDeliverySupport and HuggingFaceDownloader allowlist and fall back to it using the same pinned SHA-256 digests, config/model-host-availability-policy.json and website/public/privacy/index.html are updated, and failover tests pass.

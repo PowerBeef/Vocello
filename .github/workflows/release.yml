@@ -965,7 +965,8 @@ jobs:
     # The sibling `archive-ios` job below imports those credentials, exports the IPA, and
     # uploads it as a workflow artifact.
     name: iOS compile-safety
-    needs: source-authority
+    needs: [release-trigger, source-authority]
+    if: ${{ needs.release-trigger.outputs.ios_candidate == 'false' && !(github.event_name == 'workflow_dispatch' && inputs.archive_ios) }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -1074,6 +1075,7 @@ jobs:
           commit="$(git rev-parse HEAD)"
           [ "$commit" = "$AUTHORIZED_COMMIT" ] || { echo "::error::checkout is not the authorized commit"; exit 1; }
           python3 scripts/release_evidence.py verify-source --tag "$RELEASE_TAG" --commit "$commit"
+          python3 scripts/release_build_number.py check --tag "$RELEASE_TAG"
           python3 scripts/release_evidence.py capture-source-identity \
             --commit "$commit" --output "$RELEASE_SOURCE_IDENTITY"
           python3 scripts/required_step_ledger.py init \

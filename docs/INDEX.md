@@ -62,7 +62,7 @@
 - [model-delivery-background-assets.md](decisions/model-delivery-background-assets.md): ADR (accepted 2026-07-14): retain the repaired background URLSession model-delivery path; Background Assets rejected for a second lifecycle and unvalidated store semantics.
 - [owned-qwen3-runtime-monorepo.md](decisions/owned-qwen3-runtime-monorepo.md): ADR (accepted 2026-07-14): the Qwen3 runtime is a first-party monorepo package at Packages/VocelloQwen3Core, not a patch stack; compatibility identities preserved behind the facade.
 - [product-identity-compatibility.md](decisions/product-identity-compatibility.md): Standing policy: Vocello is the public name; QwenVoice/QVoice remain compatibility identities wherever change would break imports, signatures, persisted data, or evidence — with the compatibility map and migration bar.
-- [runtime-hardening-and-trust-boundary.md](decisions/runtime-hardening-and-trust-boundary.md): Standing policy: why the macOS engine stays outside the App Sandbox, the constrained entitlement exceptions, and the trust boundary those exceptions must never widen.
+- [runtime-hardening-and-trust-boundary.md](decisions/runtime-hardening-and-trust-boundary.md): Standing policy: why the macOS engine stays outside the App Sandbox, why both hardened-runtime CS exceptions were removed in 3.2.1 (BKL-92), and the trust boundary the app must never widen.
 - [runtime-streaming-quality-convergence.md](decisions/runtime-streaming-quality-convergence.md): Historical/completed convergence ADR — interprets config/runtime-refactor-contract.json (the sole phase-status authority), records the promotion history, and defines the streaming/quality invariants.
 
 ## docs/releases

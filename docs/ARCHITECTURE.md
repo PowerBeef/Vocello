@@ -1424,10 +1424,9 @@ diagnostics and are never attributed to a benchmark take.
 ## 13. Security, entitlements & platform restrictions
 
 **macOS** (`Sources/QwenVoice.entitlements`):
-- App sandbox **disabled** (`com.apple.security.app-sandbox = false`) — MLX needs it.
-- `com.apple.security.cs.allow-unsigned-executable-memory` + `disable-library-validation` (MLX JIT).
-- `files.user-selected.read-write` (output folders), `device.audio-input` (microphone).
-- Release uses hardened runtime + Developer ID signing/notarization; local dev auto-signs with an Apple Development identity so TCC grants survive rebuilds.
+- App sandbox **disabled** (`com.apple.security.app-sandbox = false`), `device.audio-input = true` (microphone).
+- Both legacy hardened-runtime CS exceptions (`allow-unsigned-executable-memory`, `disable-library-validation`) and inert sandbox-only `files.user-selected.read-write` were removed in 3.2.1 (`BKL-92`) after Developer ID hardened-runtime verification across MLX 0.32.3 and Sparkle 2.10.0.
+- Release uses hardened runtime with library validation enabled + Developer ID signing/notarization; local dev auto-signs with an Apple Development identity so TCC grants survive rebuilds.
 
 **iOS** (`Sources/iOS/VocelloiOS.entitlements`):
 - App Group shared container.

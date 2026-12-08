@@ -743,6 +743,7 @@ struct SettingsScreen: View {
         ) {
             Button(IOSSettingsText.keepInHistory) { IOSSavedOutputsDestination.clearFolder() }
             Button(IOSSettingsText.chooseFolder) { isFolderPickerPresented = true }
+            Button(IOSSettingsText.cancel, role: .cancel) {}
         } message: {
             Text(IOSAppLanguage.shared.presentation.exportFolderDetail)
         }

@@ -34,6 +34,7 @@ struct IOSVoicesView: View {
     @State private var voiceToDelete: Voice?
     @State private var deletingVoiceID: String?
     @State private var deleteErrorMessage: String?
+    @State private var previewErrorMessage: String?
 
     // The built-in speaker list is a static constant — sort it once, not on
     // every body evaluation (iOS readiness audit, fix #25).
@@ -170,7 +171,7 @@ struct IOSVoicesView: View {
                 set: { if !$0 { importErrorMessage = nil } }
             )
         ) {
-            Button("OK", role: .cancel) { importErrorMessage = nil }
+            Button(IOSInterfaceText.ok, role: .cancel) { importErrorMessage = nil }
         } message: {
             Text(importErrorMessage ?? IOSInterfaceText.importFailedDetail)
         }
@@ -197,9 +198,18 @@ struct IOSVoicesView: View {
                 set: { if !$0 { deleteErrorMessage = nil } }
             )
         ) {
-            Button("OK", role: .cancel) { deleteErrorMessage = nil }
+            Button(IOSInterfaceText.ok, role: .cancel) { deleteErrorMessage = nil }
         } message: {
             Text(deleteErrorMessage ?? IOSInterfaceText.deleteFailedDetail)
+        }
+        .alert(
+            previewErrorMessage ?? IOSInterfaceText.previewUnavailable,
+            isPresented: Binding(
+                get: { previewErrorMessage != nil },
+                set: { if !$0 { previewErrorMessage = nil } }
+            )
+        ) {
+            Button(IOSInterfaceText.ok, role: .cancel) { previewErrorMessage = nil }
         }
     }
 
@@ -227,7 +237,10 @@ struct IOSVoicesView: View {
             }
         case .failure(let error):
             if (error as? CocoaError)?.code != .userCancelled {
-                importErrorMessage = error.localizedDescription
+                importErrorMessage = IOSReferenceAudioImportPolicy.failureMessage(
+                    for: error,
+                    presentation: IOSAppLanguage.shared.presentation
+                ) ?? IOSInterfaceText.importFailedDetail
             }
         }
     }
@@ -416,6 +429,7 @@ struct IOSVoicesView: View {
                 isPlaying: false,
                 action: {
                     guard let item = IOSPlayerSheetItem.fromBuiltInPreview(speaker: speaker) else {
+                        previewErrorMessage = IOSInterfaceText.previewUnavailable
                         return
                     }
                     presentPreview(item)
@@ -471,6 +485,7 @@ struct IOSVoicesView: View {
                 isPlaying: false,
                 action: {
                     guard let item = IOSPlayerSheetItem.from(savedVoice: voice) else {
+                        previewErrorMessage = IOSInterfaceText.previewUnavailable
                         return
                     }
                     presentPreview(item)

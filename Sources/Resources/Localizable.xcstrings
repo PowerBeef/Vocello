@@ -14227,72 +14227,6 @@
         }
       }
     },
-    "vocello.licenses.back_to_settings": {
-      "comment": "VoiceOver label for returning from the attribution browser to Settings.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Back to Settings"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retour aux réglages"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Volver a Ajustes"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zurück zu Einstellungen"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Torna a Impostazioni"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Voltar aos Ajustes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "返回设置"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "設定に戻る"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "설정으로 돌아가기"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Назад к настройкам"
-          }
-        }
-      }
-    },
     "vocello.licenses.copyright": {
       "comment": "Heading for a component copyright notice.",
       "extractionState": "manual",
@@ -14953,72 +14887,6 @@
         }
       }
     },
-    "vocello.settings.github": {
-      "comment": "Value shown for the source-code destination.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub"
-          }
-        }
-      }
-    },
     "vocello.settings.help_support": {
       "comment": "Settings row opening the public Vocello support page.",
       "extractionState": "manual",
@@ -15543,72 +15411,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Открывает репозиторий Vocello на GitHub"
-          }
-        }
-      }
-    },
-    "vocello.settings.website": {
-      "comment": "Value shown for a website destination.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Website"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Site web"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sitio web"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Website"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sito web"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Site"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "网站"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ウェブサイト"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "웹사이트"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Веб-сайт"
           }
         }
       }
@@ -79915,72 +79717,6 @@
         }
       }
     },
-    "vocello.ui.clonedVoicePreviewTranscript": {
-      "comment": "Fallback transcript shown in the player when previewing a saved voice without a saved transcript; %1$@ is the saved voice name.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hi, I’m %1$@. Cloned reference."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bonjour, je suis %1$@. Référence clonée."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hola, soy %1$@. Referencia clonada."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hallo, ich bin %1$@. Geklonte Referenz."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ciao, sono %1$@. Riferimento clonato."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Olá, eu sou %1$@. Referência clonada."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你好，我是%1$@。克隆参考音频。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "こんにちは、%1$@です。クローン参照音声です。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "안녕하세요, %1$@입니다. 복제 참조 음성입니다."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Привет, я %1$@. Клонированный образец."
-          }
-        }
-      }
-    },
     "vocello.ui.builtInVoicePreviewTranscript": {
       "comment": "Transcript shown in the player when previewing a built-in speaker; %1$@ is the speaker name and %2$@ is their description.",
       "extractionState": "manual",
@@ -80900,6 +80636,786 @@
           "stringUnit": {
             "state": "translated",
             "value": "Не удалось удалить файлы этой модели. Попробуйте снова."
+          }
+        }
+      }
+    },
+    "vocello.error.saved_voice_operation_failed": {
+      "comment": "Fallback path-free error copy when a Saved Voices operation fails without a more specific typed reason.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't update Saved Voices. Try again."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de mettre à jour les voix enregistrées. Réessayez."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudieron actualizar las voces guardadas. Inténtalo de nuevo."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gespeicherte Stimmen konnten nicht aktualisiert werden. Versuche es erneut."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile aggiornare le voci salvate. Riprova."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível atualizar as vozes salvas. Tente novamente."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更新已保存的声音，请重试。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存した音声を更新できませんでした。もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저장된 음성을 업데이트하지 못했습니다. 다시 시도해 주세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось обновить сохранённые голоса. Попробуйте снова."
+          }
+        }
+      }
+    },
+    "vocello.error.startup_failed": {
+      "comment": "Fallback path-free error copy when app startup fails without a more specific typed reason.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello couldn't finish starting up. Try again."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello n'a pas pu terminer son démarrage. Réessayez."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello no pudo terminar de iniciarse. Inténtalo de nuevo."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello konnte den Start nicht abschließen. Versuche es erneut."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello non è riuscito a completare l'avvio. Riprova."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Vocello não conseguiu concluir a inicialização. Tente novamente."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello 无法完成启动，请重试。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello の起動を完了できませんでした。もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello를 시작하지 못했습니다. 다시 시도해 주세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello не удалось завершить запуск. Попробуйте снова."
+          }
+        }
+      }
+    },
+    "vocello.error.batch_cancel_failed": {
+      "comment": "Fallback path-free detail shown when cancelling a Mac batch fails to reset the engine.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The engine couldn't finish resetting cleanly."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le moteur n'a pas pu terminer sa réinitialisation proprement."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El motor no pudo terminar de restablecerse correctamente."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Engine konnte nicht sauber zurückgesetzt werden."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il motore non è riuscito a completare il ripristino correttamente."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O mecanismo não conseguiu concluir a reinicialização corretamente."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引擎未能正常完成重置。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エンジンを正常にリセットできませんでした。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "엔진을 정상적으로 재설정하지 못했습니다."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Движку не удалось корректно завершить сброс."
+          }
+        }
+      }
+    },
+    "vocello.error.long_form_planning_generic": {
+      "comment": "Generic path-free error when long-form script planning fails.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This script couldn't be prepared for long-form speech. Try shortening or splitting long sections."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de préparer ce script pour la lecture longue. Essayez de raccourcir ou de diviser les longs passages."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo preparar este guion para texto largo. Intenta acortar o dividir las secciones largas."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses Skript konnte nicht für Langform-Sprache vorbereitet werden. Kürze oder teile lange Abschnitte."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile preparare questo testo per la lettura lunga. Prova ad accorciare o dividere le sezioni lunghe."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível preparar este texto para fala longa. Tente encurtar ou dividir trechos longos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法为此文本准备长文朗读。请尝试缩短或拆分较长段落。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このスクリプトを長文読み上げ用に準備できませんでした。長い箇所を短くするか分割してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 스크립트를 장문 음성으로 준비하지 못했습니다. 긴 구간을 줄이거나 나누어 보세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось подготовить текст для длинного чтения. Попробуйте сократить или разделить длинные фрагменты."
+          }
+        }
+      }
+    },
+    "vocello.error.long_form_planning_span_too_long": {
+      "comment": "Long-form planning error when an individual protected span or grapheme exceeds one segment's token limit.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A single section or word is too long for one segment. Split it and try again."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un passage ou un mot dépasse la limite d'un segment. Divisez-le et réessayez."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una sección o palabra es demasiado larga para un segmento. Divídela e inténtalo de nuevo."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein einzelner Abschnitt oder ein Wort ist zu lang für ein Segment. Teile es und versuche es erneut."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una singola sezione o parola è troppo lunga per un segmento. Dividila e riprova."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um trecho ou palavra é longo demais para um segmento. Divida-o e tente novamente."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "单个片段或词语过长，无法放入一个分段。请拆分后重试。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1つの区間または単語が1セグメントの上限を超えています。分割してもう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "한 구간 또는 단어가 단일 세그먼트 한도를 초과합니다. 나눈 뒤 다시 시도해 주세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отдельный фрагмент или слово слишком длинны для одного сегмента. Разделите их и попробуйте снова."
+          }
+        }
+      }
+    },
+    "vocello.models.stalled": {
+      "comment": "Model download status suffix when no bytes have arrived for 20 seconds.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No progress for 20 seconds."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucune progression depuis 20 secondes."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sin progreso durante 20 segundos."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seit 20 Sekunden kein Fortschritt."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nessun progresso da 20 secondi."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem progresso há 20 segundos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "20 秒内无进度。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "20秒間進行がありません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "20초 동안 진행이 없습니다."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет прогресса в течение 20 секунд."
+          }
+        }
+      }
+    },
+    "vocello.models.cancel_persistence_failed": {
+      "comment": "Model download status shown when saving cancellation state to disk fails.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello couldn't save the cancellation state. The download and staged files were preserved. Retry Cancel after checking available storage."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello n'a pas pu enregistrer l'état d'annulation. Le téléchargement et les fichiers préparés ont été conservés. Réessayez d'annuler après avoir vérifié l'espace disponible."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello no pudo guardar el estado de cancelación. Se conservaron la descarga y los archivos temporales. Vuelve a intentar cancelar tras comprobar el almacenamiento disponible."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello konnte den Abbruchstatus nicht speichern. Der Download und die vorbereiteten Dateien wurden behalten. Prüfe den freien Speicherplatz und brich erneut ab."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello non è riuscito a salvare lo stato di annullamento. Il download e i file preparati sono stati conservati. Controlla lo spazio disponibile e riprova ad annullare."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Vocello não conseguiu salvar o estado de cancelamento. O download e os arquivos temporários foram mantidos. Verifique o espaço disponível e tente cancelar novamente."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello 无法保存取消状态。下载和暂存文件已保留。请检查可用存储空间后重试取消。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセル状態を保存できませんでした。ダウンロードと一時ファイルは保持されています。空き容量を確認してからもう一度キャンセルをお試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "취소 상태를 저장하지 못했습니다. 다운로드와 임시 파일은 유지되었습니다. 사용 가능한 저장 공간을 확인한 뒤 다시 취소를 시도해 주세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello не удалось сохранить состояние отмены. Загрузка и временные файлы сохранены. Проверьте свободное место и повторите отмену."
+          }
+        }
+      }
+    },
+    "vocello.models.cancel_reconciliation_failed": {
+      "comment": "Model download status shown when reconciling a model that finished installing during cancellation fails.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello couldn't reconcile a model that completed during cancellation. The installed files were preserved. Restart Vocello before retrying."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello n'a pas pu réconcilier un modèle terminé pendant l'annulation. Les fichiers installés ont été conservés. Redémarrez Vocello avant de réessayer."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello no pudo reconciliar un modelo que terminó durante la cancelación. Se conservaron los archivos instalados. Reinicia Vocello antes de volver a intentarlo."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello konnte ein während des Abbruchs abgeschlossenes Modell nicht abgleichen. Die installierten Dateien wurden behalten. Starte Vocello vor dem nächsten Versuch neu."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello non è riuscito a riconciliare un modello completato durante l'annullamento. I file installati sono stati conservati. Riavvia Vocello prima di riprovare."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Vocello não conseguiu reconciliar um modelo concluído durante o cancelamento. Os arquivos instalados foram mantidos. Reinicie o Vocello antes de tentar novamente."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello 无法协调在取消期间完成安装的模型。已安装的文件已保留。请重启 Vocello 后重试。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセル中に完了したモデルの整合性を確認できませんでした。インストール済みファイルは保持されています。Vocello を再起動してからお試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "취소 중 완료된 모델을 정리하지 못했습니다. 설치된 파일은 유지되었습니다. Vocello를 다시 시작한 뒤 시도해 주세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello не удалось согласовать модель, завершившуюся во время отмены. Установленные файлы сохранены. Перезапустите Vocello перед повтором."
+          }
+        }
+      }
+    },
+    "vocello.models.reused_shared": {
+      "comment": "Model download progress note explaining preverified shared bytes already on device; %1$@ is the formatted byte size.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ already installed"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ déjà installés"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ya instalados"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ bereits installiert"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ già installati"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ já instalados"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装 %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ インストール済み"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 이미 설치됨"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ уже установлено"
+          }
+        }
+      }
+    },
+    "vocello.ui.recordFailed": {
+      "comment": "iOS recorder status shown when starting audio capture fails (DA-07 / A7-02). Presentation only.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't start recording. Check microphone access and try again."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de démarrer l'enregistrement. Vérifiez l'accès au micro et réessayez."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo iniciar la grabación. Comprueba el acceso al micrófono e inténtalo de nuevo."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aufnahme konnte nicht gestartet werden. Prüfe den Mikrofonzugriff und versuche es erneut."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile avviare la registrazione. Controlla l'accesso al microfono e riprova."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível iniciar a gravação. Verifique o acesso ao microfone e tente novamente."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法开始录音。请检查麦克风权限后重试。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "録音を開始できませんでした。マイクへのアクセスを確認してもう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "녹음을 시작할 수 없습니다. 마이크 접근 권한을 확인하고 다시 시도해 주세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось начать запись. Проверьте доступ к микрофону и попробуйте снова."
+          }
+        }
+      }
+    },
+    "vocello.ui.previewUnavailable": {
+      "comment": "iOS Voices alert message shown when a voice's preview audio file is missing (BKL-59). Presentation only.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview audio isn't available for this voice."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L'aperçu audio n'est pas disponible pour cette voix."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La vista previa de audio no está disponible para esta voz."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für diese Stimme ist keine Audiovorschau verfügbar."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L'anteprima audio non è disponibile per questa voce."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A prévia de áudio não está disponível para esta voz."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此声音暂无试听音频。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この音声のプレビューは利用できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 음성의 미리 듣기 오디오를 사용할 수 없습니다."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аудиопревью для этого голоса недоступно."
+          }
+        }
+      }
+    },
+    "vocello.ui.back": {
+      "comment": "iOS interface: generic Back accessibility label for sheet/sub-view back navigation buttons (BKL-59). Presentation only.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retour"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atrás"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zurück"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indietro"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voltar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "戻る"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "뒤로"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Назад"
           }
         }
       }

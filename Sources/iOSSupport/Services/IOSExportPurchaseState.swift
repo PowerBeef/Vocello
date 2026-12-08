@@ -37,6 +37,22 @@ public struct IOSExportTransaction: Equatable, Sendable {
     }
 }
 
+/// Pure busy-state policy for `IOSExportPurchaseSheet` (R321-06 / L-1).
+/// Once export is unlocked, metadata loading never blocks "Export Now" over a
+/// slow or captive offline network; only an active purchase or restore disables it.
+public enum IOSExportPurchaseSheetPolicy {
+    public static func isBusy(
+        access: IOSExportPurchaseState.Access,
+        operation: IOSExportPurchaseState.Operation,
+        hasAttemptedProductLoad: Bool
+    ) -> Bool {
+        if access == .unlocked {
+            return operation == .purchasing || operation == .restoring
+        }
+        return operation != .idle || access == .checking || !hasAttemptedProductLoad
+    }
+}
+
 public enum IOSExportPurchaseResult: Sendable {
     case success(IOSExportTransaction)
     case cancelled

@@ -803,10 +803,10 @@ final class IOSInlinePlaybackController: NSObject {
         startDisplayLink()
     }
 
-    /// Another player started: pause this card's own player. The shared player
-    /// being mirrored or forwarded to pauses itself.
+    /// Another player started or the app backgrounded: pause this card's own
+    /// player and clear stale `isPlaying` UI even if iOS already paused audio (R321-06 / H-5).
     private func pauseOwnPlayerForOtherPlayback() {
-        guard let player, player.isPlaying else { return }
+        guard let player, player.isPlaying || isPlaying else { return }
         player.pause()
         guard !isAdopting else { return }
         isPlaying = false

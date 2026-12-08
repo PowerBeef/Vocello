@@ -243,9 +243,11 @@ struct QVoiceiOSApp: App {
             executeDeferredMemoryPressureReliefIfNeeded()
             executeDeferredRuntimeReleaseIfNeeded()
         case .background:
-            // Hand the audio session back to the system so other apps can resume
-            // (we declare no background-audio mode, so playback can't continue
-            // backgrounded anyway). The next playback or recording activates it.
+            // Stop every registered player and recorder synchronously before
+            // handing the audio session back to the system (R321-06 / H-5).
+            // We declare no background-audio mode, so playback can't continue
+            // backgrounded anyway; the next playback or recording reactivates it.
+            IOSPlaybackExclusivity.handle(.appEnteredBackground)
             IOSAudioSessionOwner.shared.enterBackground()
             handleForegroundExit()
         case .inactive:

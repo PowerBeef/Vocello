@@ -41,6 +41,9 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         public let phase: DownloadPhase
         /// Typed reason of the file-level retry; set only while `phase == .retrying`.
         public var retryReason: RetryReason?
+        /// Actual shared-component bytes pinned and preverified for this download run
+        /// (after `pinReusedSharedComponents` resolves any fallback, R321-07 / BKL-39).
+        public var preverifiedBytes: Int64 = 0
     }
 
     public struct TransferMetrics: Codable, Equatable, Sendable {
@@ -1275,7 +1278,8 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
                     retryCount: retryCount,
                     statusMessage: statusMessage,
                     phase: phase,
-                    retryReason: phase == .retrying ? retryReason : nil
+                    retryReason: phase == .retrying ? retryReason : nil,
+                    preverifiedBytes: preverifiedRepositoryBytes
                 )
             )
             lastProgressPublicationTime = now

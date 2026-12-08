@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import QwenVoiceCore
 import VocelloiOSPolicies
 
@@ -27,18 +28,6 @@ private struct IOSLegacyInFlightDownloadsDocument: Codable, Sendable {
 /// before any missing task is created.
 @MainActor
 final class IOSModelDownloadCoordinator {
-    private struct CancellationPersistenceError: LocalizedError {
-        static let privacySafeMessage = "Vocello couldn't save the cancellation state. The download and staged files were preserved. Retry Cancel after checking available storage."
-
-        var errorDescription: String? { Self.privacySafeMessage }
-    }
-
-    private struct CancellationInstallReconciliationError: LocalizedError {
-        static let privacySafeMessage = "Vocello couldn't reconcile a model that completed during cancellation. The installed files were preserved. Restart Vocello before retrying."
-
-        var errorDescription: String? { Self.privacySafeMessage }
-    }
-
     struct InFlightDownload {
         let modelID: String
         let logicalRequestID: String
@@ -46,6 +35,12 @@ final class IOSModelDownloadCoordinator {
         let targetDir: URL
         let stagingRoot: URL
         let totalBytes: Int64
+        var reusedBytes: Int64
+        let requestAllowsCellular: Bool
+        var lastReportedPhase: IOSModelDeliverySnapshot.Phase
+        var lastPublishedPhase: IOSModelDeliverySnapshot.Phase
+        var lastReportedBytes: Int64
+        var lastReportedTotalBytes: Int64
         let operationGeneration: UInt64
         let targetWasAvailableAtStart: Bool
     }
@@ -92,6 +87,11 @@ final class IOSModelDownloadCoordinator {
     /// Waiters awaiting a `.preparing` or `.starting` admission window to finish unwinding so
     /// `stopDownloadBeforeDeletion` never races `install`/`beginDownload` (RB-10).
     private var admissionSettlementWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    /// Observes live Wi-Fi/cellular availability on the main queue (strictly FIFO)
+    /// so background `URLSession` transfers project `.waitingForConnectivity` honestly
+    /// when Wi-Fi is required and absent (R321-07 / BKL-39).
+    private let pathMonitor = NWPathMonitor()
+    private var currentNetworkState: IOSModelDownloadNetworkState = .unknownSatisfied
 
     private lazy var downloader: HuggingFaceDownloader = makeSharedDownloader()
 
@@ -239,6 +239,55 @@ final class IOSModelDownloadCoordinator {
                 .appendingPathComponent("model-downloads", isDirectory: true),
             fileManager: fileManager
         )
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let state = IOSModelDownloadNetworkState(
+                isSatisfied: path.status == .satisfied,
+                usesWiFiOrEthernet: path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet),
+                usesCellular: path.usesInterfaceType(.cellular)
+            )
+            MainActor.assumeIsolated {
+                self?.handleNetworkStateChange(state)
+            }
+        }
+        pathMonitor.start(queue: .main)
+    }
+
+    isolated deinit {
+        pathMonitor.pathUpdateHandler = nil
+        pathMonitor.cancel()
+    }
+
+    private func handleNetworkStateChange(_ state: IOSModelDownloadNetworkState) {
+        guard currentNetworkState != state else { return }
+        currentNetworkState = state
+        refreshActiveConnectivityPresentation()
+    }
+
+    private func refreshActiveConnectivityPresentation() {
+        for modelID in Array(inflight.keys) {
+            guard var active = inflight[modelID],
+                  !cancellationBarriers.contains(active.modelID),
+                  active.lastReportedPhase == .downloading || active.lastReportedPhase == .waitingForConnectivity else {
+                continue
+            }
+            let effectivePhase = IOSModelDownloadConnectivityPolicy.effectiveDisplayPhase(
+                reportedPhase: active.lastReportedPhase,
+                networkState: currentNetworkState,
+                requestAllowsCellular: active.requestAllowsCellular
+            )
+            guard effectivePhase != active.lastPublishedPhase else { continue }
+            active.lastPublishedPhase = effectivePhase
+            inflight[modelID] = active
+            publishSnapshot(
+                modelID: active.modelID,
+                phase: effectivePhase,
+                downloadedBytes: active.lastReportedBytes,
+                totalBytes: active.lastReportedTotalBytes,
+                reusedBytes: active.reusedBytes,
+                message: nil,
+                generation: active.operationGeneration
+            )
+        }
     }
 
     func install(model: ModelDescriptor) async throws {
@@ -393,7 +442,7 @@ final class IOSModelDownloadCoordinator {
                         phase: .queued,
                         downloadedBytes: ledgerReceivedBytes(modelID: modelID),
                         totalBytes: modelAssetStore.descriptor(id: modelID)?.model.estimatedDownloadBytes,
-                        message: CancellationPersistenceError.privacySafeMessage,
+                        message: IOSAppLanguage.shared.presentation.modelCancelPersistenceFailed,
                         generation: beginOperation()
                     )
                 },
@@ -433,7 +482,7 @@ final class IOSModelDownloadCoordinator {
                         phase: .queued,
                         downloadedBytes: ledgerReceivedBytes(modelID: modelID),
                         totalBytes: modelAssetStore.descriptor(id: modelID)?.model.estimatedDownloadBytes,
-                        message: CancellationPersistenceError.privacySafeMessage,
+                        message: IOSAppLanguage.shared.presentation.modelCancelPersistenceFailed,
                         generation: beginOperation()
                     )
                 },
@@ -493,7 +542,8 @@ final class IOSModelDownloadCoordinator {
                     phase: .downloading,
                     downloadedBytes: ledgerReceivedBytes(modelID: modelID),
                     totalBytes: active.totalBytes,
-                    message: CancellationPersistenceError.privacySafeMessage,
+                    reusedBytes: active.reusedBytes,
+                    message: IOSAppLanguage.shared.presentation.modelCancelPersistenceFailed,
                     generation: active.operationGeneration
                 )
             },
@@ -775,7 +825,13 @@ final class IOSModelDownloadCoordinator {
             }
             if await finalizeCancelledStartIfNeeded(for: model) { return }
             let generation = beginOperation()
-            updateRequest(model.id, in: &ledger) { $0.status = .downloading }
+            let requestAllowsCellular = request.allowsCellular ?? IOSAppDefaults.cellularModelDownloadsAllowed
+            updateRequest(model.id, in: &ledger) {
+                $0.status = .downloading
+                if $0.allowsCellular == nil {
+                    $0.allowsCellular = requestAllowsCellular
+                }
+            }
             try ledgerStore.save(ledger)
 
             // RB-08 (Race B): synchronously claim `runDownload`'s submission hold BEFORE spawning
@@ -795,6 +851,12 @@ final class IOSModelDownloadCoordinator {
                     sharedComponentPlan: delivery.sharedComponentPlan
                 )
             }
+            let reusedBytes = max(0, delivery.reusedComponentBytes)
+            let initialPhase = IOSModelDownloadConnectivityPolicy.effectiveDisplayPhase(
+                reportedPhase: .downloading,
+                networkState: currentNetworkState,
+                requestAllowsCellular: requestAllowsCellular
+            )
             inflight[model.id] = InFlightDownload(
                 modelID: model.id,
                 logicalRequestID: request.logicalRequestID,
@@ -802,11 +864,27 @@ final class IOSModelDownloadCoordinator {
                 targetDir: targetDir,
                 stagingRoot: stagingRoot,
                 totalBytes: totalBytes,
+                reusedBytes: reusedBytes,
+                requestAllowsCellular: requestAllowsCellular,
+                lastReportedPhase: .downloading,
+                lastPublishedPhase: initialPhase,
+                lastReportedBytes: request.receivedBytes,
+                lastReportedTotalBytes: totalBytes,
                 operationGeneration: generation,
                 targetWasAvailableAtStart: model.isAvailable(
                     in: AppPaths.modelsDir,
                     fileManager: fileManager
                 )
+            )
+            publishSnapshot(
+                modelID: model.id,
+                phase: initialPhase,
+                downloadedBytes: request.receivedBytes,
+                totalBytes: totalBytes,
+                reusedBytes: reusedBytes,
+                message: nil,
+                generation: generation,
+                estimatedBytes: model.estimatedDownloadBytes
             )
             traceCurrentState(
                 layer: "coordinator",
@@ -1066,7 +1144,12 @@ final class IOSModelDownloadCoordinator {
                   for: progress.phase,
                   userCancelIntent: cancellationBarriers.contains(active.modelID)
               ) else { return }
-        let phase = update.displayPhase
+        let reportedPhase = update.displayPhase
+        let phase = IOSModelDownloadConnectivityPolicy.effectiveDisplayPhase(
+            reportedPhase: reportedPhase,
+            networkState: currentNetworkState,
+            requestAllowsCellular: active.requestAllowsCellular
+        )
         if phase == .retrying {
             retryProgressResetModels.insert(active.modelID)
         }
@@ -1077,6 +1160,15 @@ final class IOSModelDownloadCoordinator {
             persistedBytesAreValid: !retryProgressResetModels.contains(active.modelID)
         )
         let visibleTotalBytes = progress.totalBytes > 0 ? progress.totalBytes : active.totalBytes
+        let actualReusedBytes = max(0, progress.preverifiedBytes)
+        if var updated = inflight[active.modelID], updated.operationGeneration == active.operationGeneration {
+            updated.reusedBytes = actualReusedBytes
+            updated.lastReportedPhase = reportedPhase
+            updated.lastPublishedPhase = phase
+            updated.lastReportedBytes = visibleBytes
+            updated.lastReportedTotalBytes = visibleTotalBytes
+            inflight[active.modelID] = updated
+        }
         let visibleSpeed: Int64? = {
             guard phase == .downloading,
                   visibleBytes < visibleTotalBytes,
@@ -1116,15 +1208,19 @@ final class IOSModelDownloadCoordinator {
             retryCount: progress.retryCount,
             allowByteRegression: retryProgressResetModels.contains(active.modelID)
         ) else { return }
+        let localizedMessage: String? = (phase == .downloading && progress.isStalled)
+            ? IOSAppLanguage.shared.presentation.modelDownloadStalled
+            : nil
         publishSnapshot(
             modelID: active.modelID,
             phase: phase,
             downloadedBytes: visibleBytes,
             totalBytes: visibleTotalBytes,
+            reusedBytes: actualReusedBytes,
             bytesPerSecond: visibleSpeed,
             estimatedSecondsRemaining: visibleETA,
             retryCount: progress.retryCount,
-            message: progress.isStalled ? "No progress for 20 seconds" : progress.statusMessage,
+            message: localizedMessage,
             generation: active.operationGeneration,
             estimatedBytes: descriptor.estimatedDownloadBytes
         )
@@ -1255,7 +1351,8 @@ final class IOSModelDownloadCoordinator {
             retryCount: 0,
             receivedBytes: 0,
             totalBytes: totalBytes,
-            status: .queued
+            status: .queued,
+            allowsCellular: IOSAppDefaults.cellularModelDownloadsAllowed
         )
     }
 
@@ -1449,7 +1546,7 @@ final class IOSModelDownloadCoordinator {
             downloadedBytes: ledgerReceivedBytes(modelID: modelID),
             totalBytes: inflight[modelID]?.totalBytes
                 ?? modelAssetStore.descriptor(id: modelID)?.model.estimatedDownloadBytes,
-            message: CancellationPersistenceError.privacySafeMessage,
+            message: IOSAppLanguage.shared.presentation.modelCancelPersistenceFailed,
             generation: beginOperation()
         )
     }
@@ -1509,7 +1606,7 @@ final class IOSModelDownloadCoordinator {
                 phase: .failed,
                 downloadedBytes: active.totalBytes,
                 totalBytes: active.totalBytes,
-                message: CancellationInstallReconciliationError.privacySafeMessage,
+                message: IOSAppLanguage.shared.presentation.modelCancelReconciliationFailed,
                 generation: beginOperation()
             )
         }
@@ -1538,7 +1635,7 @@ final class IOSModelDownloadCoordinator {
         }
         publishFailed(
             modelID: modelID,
-            message: "No active model download was found. Retry to start a new download."
+            message: IOSAppLanguage.shared.presentation.modelDeliveryErrorMessage(.other)
         )
     }
 
@@ -1599,6 +1696,7 @@ final class IOSModelDownloadCoordinator {
         phase: IOSModelDeliverySnapshot.Phase,
         downloadedBytes: Int64,
         totalBytes: Int64?,
+        reusedBytes: Int64 = 0,
         bytesPerSecond: Int64? = nil,
         estimatedSecondsRemaining: Double? = nil,
         retryCount: Int = 0,
@@ -1613,6 +1711,7 @@ final class IOSModelDownloadCoordinator {
             downloadedBytes: downloadedBytes,
             totalBytes: totalBytes,
             estimatedBytes: estimatedBytes ?? modelAssetStore.descriptor(id: modelID)?.model.estimatedDownloadBytes,
+            reusedBytes: reusedBytes,
             bytesPerSecond: bytesPerSecond,
             estimatedSecondsRemaining: estimatedSecondsRemaining,
             retryCount: retryCount,

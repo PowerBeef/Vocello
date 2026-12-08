@@ -129,6 +129,7 @@ struct IOSDeliveryPickerSheet: View {
                             }
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(IOSInterfaceText.back)
                     .accessibilityIdentifier("deliveryPickerSheet_customTone_back")
                 }
             },

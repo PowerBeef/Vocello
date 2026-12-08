@@ -11,9 +11,9 @@ final class IOSModelInstallerViewModel {
         case available(estimatedBytes: Int64?)
         /// `message` explains a cancellation that could not be recorded (A5-03).
         case queued(message: String?)
-        case waitingForConnectivity(downloadedBytes: Int64, totalBytes: Int64?)
+        case waitingForConnectivity(downloadedBytes: Int64, totalBytes: Int64?, reusedBytes: Int64)
         case downloading(
-            progress: Double?, downloadedBytes: Int64, totalBytes: Int64?,
+            progress: Double?, downloadedBytes: Int64, totalBytes: Int64?, reusedBytes: Int64,
             bytesPerSecond: Int64?, estimatedSecondsRemaining: Double?, message: String?
         )
         case retrying(
@@ -473,7 +473,7 @@ final class IOSModelInstallerViewModel {
                 return .failed(IOSInterfaceText.missingDescriptor)
             }
             guard IOSNativeDeviceFeatureGate.allowsModelDownloads(for: descriptor) else {
-                return .unavailable("iPhone download support for this model is not enabled in this build.")
+                return .unavailable(IOSInterfaceText.modelUnavailable)
             }
             return .available(estimatedBytes: descriptor.estimatedDownloadBytes)
         case .incomplete(let message, _):
@@ -673,30 +673,30 @@ final class IOSModelInstallerViewModel {
         case .waitingForConnectivity:
             states[snapshot.modelID] = .waitingForConnectivity(
                 downloadedBytes: snapshot.downloadedBytes,
-                totalBytes: snapshot.totalBytes
+                totalBytes: snapshot.totalBytes,
+                reusedBytes: snapshot.reusedBytes
             )
         case .downloading:
-            let progress: Double?
-            if let totalBytes = snapshot.totalBytes, totalBytes > 0 {
-                progress = min(max(Double(snapshot.downloadedBytes) / Double(totalBytes), 0), 1)
-            } else {
-                progress = nil
-            }
+            let progress = IOSModelProgressPresentation.transferAccounting(
+                durableBytes: snapshot.downloadedBytes,
+                catalogBytes: snapshot.totalBytes,
+                reusedBytes: snapshot.reusedBytes
+            )?.fraction
             states[snapshot.modelID] = .downloading(
                 progress: progress,
                 downloadedBytes: snapshot.downloadedBytes,
                 totalBytes: snapshot.totalBytes,
+                reusedBytes: snapshot.reusedBytes,
                 bytesPerSecond: snapshot.bytesPerSecond,
                 estimatedSecondsRemaining: snapshot.estimatedSecondsRemaining,
                 message: snapshot.message
             )
         case .retrying:
-            let progress: Double?
-            if let totalBytes = snapshot.totalBytes, totalBytes > 0 {
-                progress = min(max(Double(snapshot.downloadedBytes) / Double(totalBytes), 0), 1)
-            } else {
-                progress = nil
-            }
+            let progress = IOSModelProgressPresentation.transferAccounting(
+                durableBytes: snapshot.downloadedBytes,
+                catalogBytes: snapshot.totalBytes,
+                reusedBytes: snapshot.reusedBytes
+            )?.fraction
             states[snapshot.modelID] = .retrying(
                 progress: progress,
                 downloadedBytes: snapshot.downloadedBytes,

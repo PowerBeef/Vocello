@@ -159,25 +159,25 @@ struct VoiceModelsScreen: View {
         .onDisappear {
             appModel.settingsModelNavigation.dropDownloadAwaitingConfirmation()
         }
-        .confirmationDialog(
+        // BKL-68: present Cancel Download as a standard alert rather than a
+        // confirmationDialog popover so both Cancel Download and Keep Download stay visible.
+        .alert(
             IOSSettingsText.cancelDownloadTitle,
             isPresented: Binding(
                 get: { modelPendingCancel != nil },
                 set: { if !$0 { modelPendingCancel = nil } }
             ),
-            titleVisibility: .visible
-        ) {
-            if let model = modelPendingCancel {
-                Button(IOSSettingsText.cancelDownloadConfirm, role: .destructive) {
-                    modelInstaller.cancel(model)
-                    modelPendingCancel = nil
-                }
-                .accessibilityIdentifier("iosModelCancelDownloadConfirmButton")
-                Button(IOSSettingsText.keepDownload, role: .cancel) {
-                    modelPendingCancel = nil
-                }
+            presenting: modelPendingCancel
+        ) { model in
+            Button(IOSSettingsText.cancelDownloadConfirm, role: .destructive) {
+                modelInstaller.cancel(model)
+                modelPendingCancel = nil
             }
-        } message: {
+            .accessibilityIdentifier("iosModelCancelDownloadConfirmButton")
+            Button(IOSSettingsText.keepDownload, role: .cancel) {
+                modelPendingCancel = nil
+            }
+        } message: { _ in
             Text(IOSSettingsText.cancelDownloadDetail)
         }
         // A5-01: a removal the busy engine refused kept the model's files.

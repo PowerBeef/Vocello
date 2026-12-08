@@ -227,7 +227,7 @@ struct RootView: View {
                 set: { if !$0 { importErrorMessage = nil } }
             )
         ) {
-            Button("OK", role: .cancel) { importErrorMessage = nil }
+            Button(IOSInterfaceText.ok, role: .cancel) { importErrorMessage = nil }
         } message: {
             Text(importErrorMessage ?? IOSInterfaceText.importFailedDetail)
         }

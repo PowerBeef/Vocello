@@ -96,10 +96,30 @@ class IOSDeviceEligibilityTests(unittest.TestCase):
         with self.assertRaisesRegex(module.EligibilityError, "omits"):
             module.validate(root)
 
+        shutil.copy2(module.ROOT / module.POLICY_SOURCE, path)
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                "minimumSupportedMemoryBytes", "removedMemoryFloor"
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(module.EligibilityError, "runtime RAM floor"):
+            module.validate(root)
+
     def test_bootstrap_project_and_archive_verifier_are_required(self) -> None:
         temporary, root = self.fixture()
         self.addCleanup(temporary.cleanup)
         bootstrap = root / module.BOOTSTRAP_SOURCE
+        bootstrap.write_text(
+            bootstrap.read_text(encoding="utf-8").replace(
+                "physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory", "removedMemoryArg"
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(module.EligibilityError, "runtime hardware guard"):
+            module.validate(root)
+
+        shutil.copy2(module.ROOT / module.BOOTSTRAP_SOURCE, bootstrap)
         bootstrap.write_text(
             bootstrap.read_text(encoding="utf-8").replace(
                 "IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier", "Removed.check"

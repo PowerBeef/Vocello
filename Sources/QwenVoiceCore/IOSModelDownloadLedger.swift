@@ -64,6 +64,9 @@ public struct IOSModelDownloadLedger: Codable, Equatable, Sendable {
         public var receivedBytes: Int64
         public var totalBytes: Int64
         public var status: Status
+        /// Cellular opt-in active when this request's background tasks were created
+        /// (R321-07 / BKL-39). Optional for backwards-compatible decode of older ledgers.
+        public var allowsCellular: Bool?
 
         /// Whether `other` requests the exact same artifact delivery. A request
         /// whose identity differs (an artifact update) must be replaced whole,
@@ -94,6 +97,9 @@ public struct IOSModelDownloadLedger: Codable, Equatable, Sendable {
             var resumed = self
             resumed.status = .queued
             resumed.totalBytes = replacement.totalBytes
+            if status == .failed {
+                resumed.allowsCellular = replacement.allowsCellular
+            }
             return resumed
         }
 
@@ -135,7 +141,8 @@ public struct IOSModelDownloadLedger: Codable, Equatable, Sendable {
             retryCount: Int,
             receivedBytes: Int64,
             totalBytes: Int64,
-            status: Status
+            status: Status,
+            allowsCellular: Bool? = nil
         ) {
             self.logicalRequestID = logicalRequestID
             self.modelID = modelID
@@ -149,6 +156,7 @@ public struct IOSModelDownloadLedger: Codable, Equatable, Sendable {
             self.receivedBytes = receivedBytes
             self.totalBytes = totalBytes
             self.status = status
+            self.allowsCellular = allowsCellular
         }
     }
 

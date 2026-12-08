@@ -218,6 +218,9 @@ public enum IOSAudioSessionEvent: Equatable, Sendable {
     case interruptionBegan
     /// The output in use went away: headphones unplugged, Bluetooth disconnected.
     case outputDeviceLost
+    /// The app moved to the background without a background-audio mode; every
+    /// player and recorder must stop before the audio session deactivates (R321-06 / H-5).
+    case appEnteredBackground
 }
 
 /// One audible player at a time (PA-21, IOS-04): a player that starts
@@ -256,14 +259,19 @@ public enum IOSPlaybackExclusivity {
         }
     }
 
-    /// AUD-02: every player that does not handle `event` itself pauses, so none
-    /// keeps playing from the speaker or shows a stale Playing state. Nothing
-    /// resumes on its own; the person presses Play again.
+    /// AUD-02 / R321-06: every player that does not handle `event` itself pauses
+    /// on interruptions and lost outputs; on `.appEnteredBackground`, every live
+    /// participant (including shared playback and recording) stops synchronously
+    /// before the session deactivates.
     public static func handle(_ event: IOSAudioSessionEvent) {
+        participants = participants.filter { $0.value.owner != nil }
         switch event {
         case .interruptionBegan, .outputDeviceLost:
-            participants = participants.filter { $0.value.owner != nil }
             for participant in participants.values where !participant.handlesSessionEvents {
+                participant.pause()
+            }
+        case .appEnteredBackground:
+            for participant in participants.values {
                 participant.pause()
             }
         }

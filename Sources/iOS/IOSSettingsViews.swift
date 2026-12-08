@@ -113,49 +113,11 @@ private struct IOSSettingsLabel: View {
     }
 }
 
-/// Vocello's compact switch chrome around a semantic SwiftUI `Toggle`.
-/// The visible track is 44x26 while the returned control retains a 44-point hit region.
-private struct IOSSettingsCompactToggleStyle: ToggleStyle {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let tint: Color
-
-    func makeBody(configuration: Configuration) -> some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 12))
-        return Button {
-            configuration.isOn.toggle()
-        } label: {
-            layout {
-                configuration.label
-
-                Capsule(style: .continuous)
-                    .fill(configuration.isOn ? tint.opacity(0.88) : Color.white.opacity(0.10))
-                    .overlay {
-                        Capsule(style: .continuous)
-                            .stroke(
-                                configuration.isOn ? tint.opacity(0.58) : Color.white.opacity(0.12),
-                                lineWidth: 0.5
-                            )
-                    }
-                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
-                        Circle()
-                            .fill(Theme.Text.primary)
-                            .shadow(color: .black.opacity(0.20), radius: 2, x: 0, y: 1)
-                            .padding(2.5)
-                    }
-                    .frame(width: 44, height: 26)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                    .accessibilityHidden(true)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(.isToggle)
-    }
-}
-
+/// Vocello's compact switch chrome around a Settings toggle row (BKL-36).
+/// Only the 44x44 switch control is interactive — the caption text stays plain
+/// non-button content so short vertical scroll drags starting on the label never
+/// accidentally flip the switch. The switch carries the row's semantic toggle
+/// accessibility label, value, hint, trait, and identifier.
 struct IOSSettingsToggleRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let symbol: String
@@ -182,16 +144,48 @@ struct IOSSettingsToggleRow: View {
     }
 
     private var toggle: some View {
-        Toggle(isOn: $isOn) {
-            IOSSettingsLabel(symbol: symbol, title: title,
-                             subtitle: dynamicTypeSize.isAccessibilitySize ? nil : subtitle, tint: tint)
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            IOSSettingsLabel(
+                symbol: symbol,
+                title: title,
+                subtitle: dynamicTypeSize.isAccessibilitySize ? nil : subtitle,
+                tint: tint
+            )
+            .accessibilityHidden(true)
+
+            Button {
+                isOn.toggle()
+            } label: {
+                Capsule(style: .continuous)
+                    .fill(isOn ? tint.opacity(0.88) : Color.white.opacity(0.10))
+                    .overlay {
+                        Capsule(style: .continuous)
+                            .stroke(
+                                isOn ? tint.opacity(0.58) : Color.white.opacity(0.12),
+                                lineWidth: 0.5
+                            )
+                    }
+                    .overlay(alignment: isOn ? .trailing : .leading) {
+                        Circle()
+                            .fill(Theme.Text.primary)
+                            .shadow(color: .black.opacity(0.20), radius: 2, x: 0, y: 1)
+                            .padding(2.5)
+                    }
+                    .frame(width: 44, height: 26)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isToggle)
+            .accessibilityIdentifier(accessibilityIdentifier)
+            .accessibilityLabel(title)
+            .accessibilityValue(isOn ? IOSSettingsText.on : IOSSettingsText.off)
+            .accessibilityHint(dynamicTypeSize.isAccessibilitySize ? "" : (subtitle ?? ""))
         }
-        .toggleStyle(IOSSettingsCompactToggleStyle(tint: tint))
         .frame(minHeight: 36)
-        .accessibilityIdentifier(accessibilityIdentifier)
-        .accessibilityLabel(title)
-        .accessibilityValue(isOn ? IOSSettingsText.on : IOSSettingsText.off)
-        .accessibilityHint(subtitle ?? "")
     }
 }
 
@@ -737,20 +731,22 @@ struct IOSModelRow: View {
     @ViewBuilder
     private var statusDetailView: some View {
         switch operationState {
-        case .downloading(_, let downloaded, let total, let speed, let eta, let message):
+        case .downloading(_, let downloaded, let total, let reused, let speed, let eta, let message):
             modelProgressPresentation(.transfer(
                 durableBytes: downloaded,
                 catalogBytes: total,
+                reusedBytes: reused,
                 bytesPerSecond: speed,
                 estimatedSecondsRemaining: eta,
                 suffix: message,
                 text: IOSAppLanguage.shared.presentation,
                 formatBytes: IOSSettingsFormatters.fileSize
             ))
-        case .waitingForConnectivity(let downloaded, let total):
+        case .waitingForConnectivity(let downloaded, let total, let reused):
             modelProgressPresentation(.transfer(
                 durableBytes: downloaded,
                 catalogBytes: total,
+                reusedBytes: reused,
                 // RF-35: while cellular is allowed, a download still waiting has no
                 // connection, or started before the opt-in and keeps its Wi-Fi-only requests.
                 suffix: cellularDownloadsAllowed
@@ -809,7 +805,7 @@ struct IOSModelRow: View {
 
     private var transferIsComplete: Bool {
         switch operationState {
-        case .downloading(_, let downloaded, let total, _, _, _),
+        case .downloading(_, let downloaded, let total, _, _, _, _),
              .retrying(_, let downloaded, let total, _, _):
             guard let total, total > 0 else { return false }
             return downloaded >= total

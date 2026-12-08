@@ -93,6 +93,15 @@ final class ReferenceClipRecorder: NSObject {
     @ObservationIgnored private var recordingClaim: IOSAudioSessionClaim?
     #endif
 
+    override init() {
+        super.init()
+        #if os(iOS)
+        IOSPlaybackExclusivity.register(self, handlesSessionEvents: true) { [weak self] in
+            self?.handleBackgroundOrExclusivityStop()
+        }
+        #endif
+    }
+
     deinit {
         MainActor.assumeIsolated {
             #if os(iOS)
@@ -219,6 +228,7 @@ final class ReferenceClipRecorder: NSObject {
             recorder.isMeteringEnabled = true
             recorder.delegate = self
             guard recorder.record(forDuration: Self.maxDuration + 0.5) else {
+                try? FileManager.default.removeItem(at: url)
                 recordingFailed = true
                 releaseRecordingClaim()
                 return
@@ -285,6 +295,25 @@ final class ReferenceClipRecorder: NSObject {
               AVAudioSession.InterruptionType(rawValue: typeRaw) == .began else { return }
         wasInterrupted = true
         _ = stopAndSave()
+    }
+
+    /// Stops an active capture (saving speech recorded so far) or cancels an
+    /// in-flight start when the app moves to the background or another player
+    /// takes the audio session (R321-06 / H-5).
+    private func handleBackgroundOrExclusivityStop() {
+        if isRecording {
+            let captured = max(elapsed, startedAt.map { Date().timeIntervalSince($0) } ?? 0)
+            if captured > 0 {
+                elapsed = captured
+                wasInterrupted = true
+                _ = stopAndSave()
+            } else {
+                stopWithoutSaving()
+            }
+        } else if isStartingCapture {
+            captureGeneration &+= 1
+            releaseRecordingClaim()
+        }
     }
     #endif
 

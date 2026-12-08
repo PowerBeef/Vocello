@@ -59,8 +59,9 @@ struct IOSVoiceDesignBriefSheet: View {
                 .accessibilityIdentifier("voiceBrief_confirm")
             }
         ) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(IOSInterfaceText.briefGuidance)
+            IOSScrollView(bottomFadeHeight: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(IOSInterfaceText.briefGuidance)
                     .iosScaledFont(size: 14, weight: .regular, relativeTo: .footnote)
                     .lineSpacing(1)
                     .foregroundStyle(Theme.Text.secondary)
@@ -158,8 +159,9 @@ struct IOSVoiceDesignBriefSheet: View {
                     }
                 }
                 .padding(.horizontal, 20)
+                }
+                .padding(.bottom, 24)
             }
-            .padding(.bottom, 24)
         }
     }
 

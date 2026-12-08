@@ -122,15 +122,15 @@
       "path": "Sources/iOS/IOSSettingsViews.swift",
       "screen": "Settings and model rows",
       "scenario": "stateful",
-      "reason": "Model lifecycle, progress, version, and dynamic model actions are identified.",
-      "interactiveOccurrenceCount": 4
+      "reason": "Model lifecycle, progress, version, and dynamic model actions are identified; toggle rows expose only their 44x44 switch button as interactive so vertical scroll drags on captions never flip switches (BKL-36).",
+      "interactiveOccurrenceCount": 3
     },
     {
       "path": "Sources/iOS/IOSVoicesView.swift",
       "screen": "Voices",
       "scenario": "stateful",
-      "reason": "Search, filters, speaker rows, previews, saved voice menus, deletion, and the Saved Voices load-failure Retry are identified.",
-      "interactiveOccurrenceCount": 14
+      "reason": "Search, filters, speaker rows, previews (with missing-preview alert, BKL-59), saved voice menus, deletion, and the Saved Voices load-failure Retry are identified.",
+      "interactiveOccurrenceCount": 16
     },
     {
       "path": "Sources/iOS/Overlays/IOSOnboardingFlow.swift",
@@ -157,8 +157,8 @@
       "path": "Sources/iOS/Settings/SettingsScreen.swift",
       "screen": "Settings",
       "scenario": "stateful",
-      "reason": "Preferences, privacy, support, source, licenses, permissions, and model navigation are identified. Both value-based Models & Files and Voice Models links retain their existing control identifiers. The PA-30 one-time removal of audio earlier History clears left adds its confirmation and failure alerts, and a Files folder that cannot be kept for saved outputs raises its own alert (IOS-25).",
-      "interactiveOccurrenceCount": 19
+      "reason": "Preferences, privacy, support, source, licenses, permissions, and model navigation are identified. Both value-based Models & Files and Voice Models links retain their existing control identifiers. The PA-30 one-time removal of audio earlier History clears left adds its confirmation and failure alerts, a Files folder that cannot be kept for saved outputs raises its own alert (IOS-25), and Saved Outputs confirmation includes an explicit Cancel button (BKL-68).",
+      "interactiveOccurrenceCount": 20
     },
     {
       "path": "Sources/iOS/Settings/VoiceModelsScreen.swift",

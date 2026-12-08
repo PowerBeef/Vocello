@@ -38,7 +38,9 @@ struct IOSPlayerSheet: View {
                     header
                         .padding(.bottom, 14)
 
-                    transcript
+                    if !item.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        transcript
+                    }
                 }
                 .padding(.horizontal, 24)
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -412,7 +414,8 @@ struct IOSPlayerSheetItem: Equatable, Identifiable {
         guard FileManager.default.fileExists(atPath: voice.wavPath) else {
             return nil
         }
-        let transcript = (try? voice.loadTranscript()) ?? IOSInterfaceText.clonedVoicePreviewTranscript(voice.name)
+        // BKL-59: do not fabricate a placeholder transcript when a saved voice has none.
+        let transcript = (try? voice.loadTranscript()) ?? ""
         return IOSPlayerSheetItem(
             audioURL: URL(fileURLWithPath: voice.wavPath),
             transcript: transcript,

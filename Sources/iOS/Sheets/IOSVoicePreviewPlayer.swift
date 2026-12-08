@@ -26,6 +26,9 @@ final class IOSVoicePreviewPlayer: NSObject {
     /// owner restores the default category when it is released, so mixing
     /// never leaks into later playback.
     @ObservationIgnored private var sessionClaim: IOSAudioSessionClaim?
+    /// Monotonic fence incremented on every stop so an invalidated start never
+    /// fires after exclusivity/background teardown (R321-06 / H-5).
+    @ObservationIgnored private var previewGeneration: UInt64 = 0
 
     override init() {
         super.init()
@@ -85,17 +88,30 @@ final class IOSVoicePreviewPlayer: NSObject {
         }
 
         do {
+            let generation = previewGeneration
             // The claim never blocks the main actor; AVAudioPlayer activates
             // the session itself if it plays before the owner's steps run.
             sessionClaim = IOSAudioSessionOwner.shared.activateAsync(.mixablePreview, renewing: sessionClaim)
             IOSPlaybackExclusivity.didStartPlayback(self)
+            guard generation == previewGeneration else {
+                stop()
+                return
+            }
 
             let player = try AVAudioPlayer(contentsOf: url)
             player.delegate = self
             player.prepareToPlay()
+            guard generation == previewGeneration else {
+                player.delegate = nil
+                stop()
+                return
+            }
             self.player = player
             self.currentlyPlayingID = voiceID
-            player.play()
+            guard player.play() else {
+                stop()
+                return
+            }
         } catch {
             if TelemetryGate.resolvedEnabled {
                 let summary = DiagnosticPrivacy.summary(of: error).description
@@ -114,6 +130,8 @@ final class IOSVoicePreviewPlayer: NSObject {
     }
 
     private func stopPlayer() {
+        previewGeneration &+= 1
+        player?.delegate = nil
         player?.stop()
         player = nil
         currentlyPlayingID = nil

@@ -128,7 +128,11 @@ struct IOSExportPurchaseSheet: View {
 
     private var text: VocelloPresentationText { IOSAppLanguage.shared.presentation }
     private var isBusy: Bool {
-        store.operation != .idle || store.access == .checking || !hasAttemptedProductLoad
+        IOSExportPurchaseSheetPolicy.isBusy(
+            access: store.access,
+            operation: store.operation,
+            hasAttemptedProductLoad: hasAttemptedProductLoad
+        )
     }
     private var isShowingProductLoadingPlaceholder: Bool {
         store.access != .unlocked && store.product == nil && isBusy

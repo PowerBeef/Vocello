@@ -126,7 +126,9 @@ final class MacLineBatchRunner {
                 try await ttsEngine.cancelActiveGeneration()
                 studioCoordinator.completeCancellation(attempt: attempt)
             } catch {
-                self?.restartFailedMessage = MacInterfaceText.batchRestartFailed(error.localizedDescription)
+                self?.restartFailedMessage = MacInterfaceText.batchRestartFailed(
+                    MacInterfaceText.presentation.batchCancellationErrorDetail(error)
+                )
                 studioCoordinator.failCancellation(error, attempt: attempt)
             }
         }

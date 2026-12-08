@@ -548,7 +548,9 @@ struct MacBatchGenerationSheet: View {
         do {
             plan = try IOSLongFormCoordinator.plan(originalText: batchText, baseSeed: configuration.pinnedSeed)
         } catch {
-            validationMessage = MacInterfaceText.batchPlanningFailed(error.localizedDescription)
+            validationMessage = MacInterfaceText.batchPlanningFailed(
+                presentation.longFormPlanningErrorMessage(error)
+            )
             return
         }
         guard !plan.segments.isEmpty else { return }

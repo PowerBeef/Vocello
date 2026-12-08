@@ -926,6 +926,129 @@ final class VocelloiOSLogicTests: XCTestCase {
         XCTAssertEqual(presentation.detail, "Download complete — finishing setup.")
     }
 
+    /// R321-07 / BKL-39: preverified reused shared bytes (such as `speech_tokenizer`)
+    /// are called out separately so active transfer progress begins honestly at 0%
+    /// of the remaining bytes to fetch.
+    func testModelProgressPresentationSeparatesReusedSharedBytesFromActiveTransfer() {
+        let initial = IOSModelProgressPresentation.transfer(
+            durableBytes: 300,
+            catalogBytes: 900,
+            reusedBytes: 300,
+            suffix: "Downloads require Wi-Fi",
+            formatBytes: { "\($0) B" }
+        )
+        XCTAssertEqual(
+            initial.indicator,
+            .determinate(fraction: 0, accessibilityValue: "0% — 0 of 600 bytes")
+        )
+        XCTAssertEqual(
+            initial.detail,
+            "0% · 0 B of 600 B · 300 B already installed · Downloads require Wi-Fi"
+        )
+
+        let halfway = IOSModelProgressPresentation.transfer(
+            durableBytes: 600,
+            catalogBytes: 900,
+            reusedBytes: 300,
+            formatBytes: { "\($0) B" }
+        )
+        XCTAssertEqual(
+            halfway.indicator,
+            .determinate(fraction: 0.5, accessibilityValue: "50% — 300 of 600 bytes")
+        )
+        XCTAssertEqual(halfway.detail, "50% · 300 B of 600 B · 300 B already installed")
+
+        // Edge cases: durableBytes < reusedBytes clamps cleanly to 0%; nil catalog subtracts reusedBytes.
+        let underReused = IOSModelProgressPresentation.transfer(
+            durableBytes: 100,
+            catalogBytes: 900,
+            reusedBytes: 300,
+            formatBytes: { "\($0) B" }
+        )
+        XCTAssertEqual(
+            underReused.indicator,
+            .determinate(fraction: 0, accessibilityValue: "0% — 0 of 600 bytes")
+        )
+        let unknownTotal = IOSModelProgressPresentation.transfer(
+            durableBytes: 500,
+            catalogBytes: nil,
+            reusedBytes: 300,
+            formatBytes: { "\($0) B" }
+        )
+        XCTAssertEqual(unknownTotal.indicator, .indeterminate)
+        XCTAssertEqual(unknownTotal.detail, "200 B downloaded · 300 B already installed")
+    }
+
+    /// R321-06 / M-2: untyped Cocoa/system errors and `LongFormPlanningError` must
+    /// render localized path-free copy instead of leaking raw paths or enum text.
+    func testPresentationErrorFormattersNeverLeakRawPaths() {
+        let presentation = VocelloPresentationText()
+        let rawPathError = NSError(
+            domain: NSCocoaErrorDomain,
+            code: NSFileReadNoSuchFileError,
+            userInfo: [
+                NSLocalizedDescriptionKey: "The file '/Users/example/Library/Voices/secret.wav' couldn't be opened.",
+            ]
+        )
+
+        let savedVoiceMessage = presentation.savedVoiceErrorMessage(rawPathError)
+        XCTAssertFalse(savedVoiceMessage.contains("/Users/example"))
+        XCTAssertEqual(savedVoiceMessage, presentation.savedVoiceOperationFailed)
+
+        let spanMessage = presentation.longFormPlanningErrorMessage(LongFormPlanningError.protectedSpanExceedsTokenLimit)
+        XCTAssertFalse(spanMessage.contains("protectedSpanExceedsTokenLimit"))
+        XCTAssertFalse(spanMessage.isEmpty)
+
+        let manifestMessage = presentation.longFormPlanningErrorMessage(
+            LongFormPlanningError.invalidManifest("/Users/example/manifest.json")
+        )
+        XCTAssertFalse(manifestMessage.contains("/Users/example"))
+
+        let cancelMessage = presentation.batchCancellationErrorDetail(rawPathError)
+        XCTAssertFalse(cancelMessage.contains("/Users/example"))
+        XCTAssertEqual(cancelMessage, presentation.batchCancellationFallback)
+
+        let startupMessage = presentation.startupFailureMessage(for: rawPathError)
+        XCTAssertFalse(startupMessage.contains("/Users/example"))
+        XCTAssertEqual(startupMessage, presentation.startupOperationFailed)
+    }
+
+    /// R321-06 / L-1: once Pro Export is unlocked, a slow or hung StoreKit product
+    /// metadata load must never block Export Now, while active purchase/restore
+    /// operations still disable buttons.
+    func testExportPurchaseSheetPolicyNeverBlocksUnlockedExportOnMetadataLoad() {
+        XCTAssertFalse(
+            IOSExportPurchaseSheetPolicy.isBusy(
+                access: .unlocked, operation: .loading, hasAttemptedProductLoad: false
+            )
+        )
+        XCTAssertFalse(
+            IOSExportPurchaseSheetPolicy.isBusy(
+                access: .unlocked, operation: .idle, hasAttemptedProductLoad: false
+            )
+        )
+        XCTAssertTrue(
+            IOSExportPurchaseSheetPolicy.isBusy(
+                access: .unlocked, operation: .purchasing, hasAttemptedProductLoad: true
+            )
+        )
+        XCTAssertTrue(
+            IOSExportPurchaseSheetPolicy.isBusy(
+                access: .unlocked, operation: .restoring, hasAttemptedProductLoad: true
+            )
+        )
+        XCTAssertTrue(
+            IOSExportPurchaseSheetPolicy.isBusy(
+                access: .locked, operation: .idle, hasAttemptedProductLoad: false
+            )
+        )
+        XCTAssertFalse(
+            IOSExportPurchaseSheetPolicy.isBusy(
+                access: .locked, operation: .idle, hasAttemptedProductLoad: true
+            )
+        )
+    }
+
     func testModelProgressFinalizationPhasesAreIndeterminate() {
         XCTAssertEqual(IOSModelProgressPresentation.verification.indicator, .indeterminate)
         XCTAssertEqual(

@@ -23,6 +23,9 @@ public struct IOSModelDeliverySnapshot: Equatable, Sendable {
     public let downloadedBytes: Int64
     public let totalBytes: Int64?
     public let estimatedBytes: Int64?
+    /// Preverified shared bytes (for example a reused `speech_tokenizer`) already
+    /// installed before network transfer begins (R321-07 / BKL-39).
+    public let reusedBytes: Int64
     public let bytesPerSecond: Int64?
     public let estimatedSecondsRemaining: Double?
     public let retryCount: Int
@@ -39,6 +42,7 @@ public struct IOSModelDeliverySnapshot: Equatable, Sendable {
         downloadedBytes: Int64,
         totalBytes: Int64?,
         estimatedBytes: Int64?,
+        reusedBytes: Int64 = 0,
         bytesPerSecond: Int64? = nil,
         estimatedSecondsRemaining: Double? = nil,
         retryCount: Int = 0,
@@ -51,6 +55,7 @@ public struct IOSModelDeliverySnapshot: Equatable, Sendable {
         self.downloadedBytes = downloadedBytes
         self.totalBytes = totalBytes
         self.estimatedBytes = estimatedBytes
+        self.reusedBytes = max(0, reusedBytes)
         self.bytesPerSecond = bytesPerSecond
         self.estimatedSecondsRemaining = estimatedSecondsRemaining
         self.retryCount = retryCount
@@ -139,6 +144,51 @@ public enum IOSModelDownloadProgressMapping {
     /// failure, a `.cancelled` the coordinator never asked for included.
     public static func runEnd(runIsCurrent: Bool, userCancelIntent: Bool) -> RunEnd {
         runIsCurrent && !userCancelIntent ? .reportFailure : .leaveToOwner
+    }
+}
+
+/// Snapshot of the current device network path used to project honest
+/// `.waitingForConnectivity` state on iOS background `URLSession`s, where
+/// `urlSession(_:taskIsWaitingForConnectivity:)` is not delivered (R321-07 / BKL-39).
+public struct IOSModelDownloadNetworkState: Equatable, Sendable {
+    public let isSatisfied: Bool
+    public let usesWiFiOrEthernet: Bool
+    public let usesCellular: Bool
+
+    public static let unknownSatisfied = IOSModelDownloadNetworkState(
+        isSatisfied: true,
+        usesWiFiOrEthernet: true,
+        usesCellular: false
+    )
+
+    public init(isSatisfied: Bool, usesWiFiOrEthernet: Bool, usesCellular: Bool) {
+        self.isSatisfied = isSatisfied
+        self.usesWiFiOrEthernet = usesWiFiOrEthernet
+        self.usesCellular = usesCellular
+    }
+
+    public var isCellularOnly: Bool {
+        isSatisfied && usesCellular && !usesWiFiOrEthernet
+    }
+}
+
+/// Pure connectivity projection for active iOS model transfers (R321-07 / BKL-39).
+public enum IOSModelDownloadConnectivityPolicy {
+    public static func effectiveDisplayPhase(
+        reportedPhase: IOSModelDeliverySnapshot.Phase,
+        networkState: IOSModelDownloadNetworkState,
+        requestAllowsCellular: Bool
+    ) -> IOSModelDeliverySnapshot.Phase {
+        guard reportedPhase == .downloading || reportedPhase == .waitingForConnectivity else {
+            return reportedPhase
+        }
+        if !networkState.isSatisfied {
+            return .waitingForConnectivity
+        }
+        if !requestAllowsCellular && networkState.isCellularOnly {
+            return .waitingForConnectivity
+        }
+        return reportedPhase
     }
 }
 

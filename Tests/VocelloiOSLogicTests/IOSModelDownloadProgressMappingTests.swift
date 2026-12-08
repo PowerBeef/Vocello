@@ -192,4 +192,106 @@ final class IOSModelDownloadProgressMappingTests: XCTestCase {
         XCTAssertTrue(raceB.flushIfReadyAfterTaskSubmission(), "flushes once rollover tasks are submitted")
         XCTAssertFalse(raceB.flushIfReadyAfterTaskSubmission(), "never double-flushes rollover")
     }
+
+    /// R321-07 / BKL-39: background `URLSession` does not deliver `taskIsWaitingForConnectivity`,
+    /// so `IOSModelDownloadConnectivityPolicy` projects `.waitingForConnectivity` whenever
+    /// connectivity is absent or cellular-only with cellular downloads off, without overriding
+    /// post-transfer verification/install phases.
+    func testConnectivityPolicyProjectsWaitingForConnectivityWithoutWiFi() {
+        let offline = IOSModelDownloadNetworkState(isSatisfied: false, usesWiFiOrEthernet: false, usesCellular: false)
+        let cellularOnly = IOSModelDownloadNetworkState(isSatisfied: true, usesWiFiOrEthernet: false, usesCellular: true)
+        let wifi = IOSModelDownloadNetworkState(isSatisfied: true, usesWiFiOrEthernet: true, usesCellular: false)
+
+        XCTAssertEqual(
+            IOSModelDownloadConnectivityPolicy.effectiveDisplayPhase(
+                reportedPhase: .downloading, networkState: offline, requestAllowsCellular: true
+            ),
+            .waitingForConnectivity
+        )
+        XCTAssertEqual(
+            IOSModelDownloadConnectivityPolicy.effectiveDisplayPhase(
+                reportedPhase: .downloading, networkState: cellularOnly, requestAllowsCellular: false
+            ),
+            .waitingForConnectivity
+        )
+        XCTAssertEqual(
+            IOSModelDownloadConnectivityPolicy.effectiveDisplayPhase(
+                reportedPhase: .downloading, networkState: cellularOnly, requestAllowsCellular: true
+            ),
+            .downloading
+        )
+        XCTAssertEqual(
+            IOSModelDownloadConnectivityPolicy.effectiveDisplayPhase(
+                reportedPhase: .downloading, networkState: wifi, requestAllowsCellular: false
+            ),
+            .downloading
+        )
+        for nonTransfer: IOSModelDeliverySnapshot.Phase in [.queued, .verifying, .installing, .cancelling, .installed, .failed] {
+            XCTAssertEqual(
+                IOSModelDownloadConnectivityPolicy.effectiveDisplayPhase(
+                    reportedPhase: nonTransfer, networkState: cellularOnly, requestAllowsCellular: false
+                ),
+                nonTransfer
+            )
+        }
+    }
+
+    /// R321-07 / BKL-39: `allowsCellular` persists across relaunch for live background
+    /// tasks while decoding older ledgers cleanly and refreshing on explicit Retry after failure.
+    func testLedgerRequestPersistsAllowsCellularAndDecodesLegacyRecords() throws {
+        let wifiRequest = IOSModelDownloadLedger.Request(
+            logicalRequestID: "req-wifi",
+            modelID: "pro_design",
+            artifactVersion: "v1",
+            repo: "org/repo",
+            revision: "abc123",
+            targetFolder: "model",
+            expectedFiles: ["model.safetensors"],
+            verifiedFiles: [],
+            retryCount: 0,
+            receivedBytes: 100,
+            totalBytes: 1000,
+            status: .downloading,
+            allowsCellular: false
+        )
+        let encoded = try JSONEncoder().encode(wifiRequest)
+        let decoded = try JSONDecoder().decode(IOSModelDownloadLedger.Request.self, from: encoded)
+        XCTAssertEqual(decoded.allowsCellular, false)
+
+        // Interrupted live request keeps its original Wi-Fi-only policy on relaunch.
+        let replacementCellular = IOSModelDownloadLedger.Request(
+            logicalRequestID: "req-new",
+            modelID: "pro_design",
+            artifactVersion: "v1",
+            repo: "org/repo",
+            revision: "abc123",
+            targetFolder: "model",
+            expectedFiles: ["model.safetensors"],
+            verifiedFiles: [],
+            retryCount: 0,
+            receivedBytes: 0,
+            totalBytes: 1000,
+            status: .queued,
+            allowsCellular: true
+        )
+        XCTAssertEqual(
+            wifiRequest.queuedForExplicitInstall(replacing: replacementCellular).allowsCellular,
+            false
+        )
+
+        // Failed request refreshed by explicit Retry adopts the new cellular setting.
+        var failedWifi = wifiRequest
+        failedWifi.status = .failed
+        XCTAssertEqual(
+            failedWifi.queuedForExplicitInstall(replacing: replacementCellular).allowsCellular,
+            true
+        )
+
+        // Legacy JSON without `allowsCellular` decodes with `allowsCellular == nil`.
+        let legacyJSON = """
+        {"logicalRequestID":"req-old","modelID":"pro_design","artifactVersion":"v1","repo":"org/repo","revision":"abc123","targetFolder":"model","expectedFiles":["model.safetensors"],"verifiedFiles":[],"retryCount":0,"receivedBytes":0,"totalBytes":1000,"status":"downloading"}
+        """
+        let legacy = try JSONDecoder().decode(IOSModelDownloadLedger.Request.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(legacy.allowsCellular)
+    }
 }

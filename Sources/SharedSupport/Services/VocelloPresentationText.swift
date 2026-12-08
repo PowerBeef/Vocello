@@ -698,10 +698,32 @@ struct VocelloPresentationText: Sendable {
         )
     }
 
+    var savedVoiceOperationFailed: String {
+        localization.string(localized: "vocello.error.saved_voice_operation_failed",
+            defaultValue: "Couldn't update Saved Voices. Try again.",
+            comment: "Fallback path-free error copy when a Saved Voices operation fails without a more specific typed reason."
+        )
+    }
+
+    var startupOperationFailed: String {
+        localization.string(localized: "vocello.error.startup_failed",
+            defaultValue: "Vocello couldn't finish starting up. Try again.",
+            comment: "Fallback path-free error copy when app startup fails without a more specific typed reason."
+        )
+    }
+
+    var batchCancellationFallback: String {
+        localization.string(localized: "vocello.error.batch_cancel_failed",
+            defaultValue: "The engine couldn't finish resetting cleanly.",
+            comment: "Fallback path-free detail shown when cancelling a Mac batch fails to reset the engine."
+        )
+    }
+
     /// Saved Voice failures keep the engine's typed busy state distinct; a
     /// typed reference-audio or storage failure (a conversion's
     /// `AudioPreparationError` among them) reads as its path-free interface
-    /// copy; other failures keep their own description.
+    /// copy; untyped failures fall back to localized path-free copy so raw
+    /// system error paths never reach the interface (R321-06 / M-2).
     func savedVoiceErrorMessage(_ error: Error) -> String {
         if (error as? TTSEngineError) == .savedVoiceStoreBusy {
             return savedVoicesStoreBusy
@@ -709,7 +731,49 @@ struct VocelloPresentationText: Sendable {
         if let reason = GenerationFailurePresentationReason(error) {
             return generationFailureMessage(reason)
         }
-        return error.localizedDescription
+        return savedVoiceOperationFailed
+    }
+
+    /// Localized, path-free detail for long-form script planning errors (R321-06 / M-2).
+    func longFormPlanningErrorMessage(_ error: Error) -> String {
+        if let planningError = error as? LongFormPlanningError {
+            switch planningError {
+            case .protectedSpanExceedsTokenLimit, .tokenLimitCannotFitGrapheme:
+                return localization.string(localized: "vocello.error.long_form_planning_span_too_long",
+                    defaultValue: "A single section or word is too long for one segment. Split it and try again.",
+                    comment: "Long-form planning error when an individual protected span or grapheme exceeds one segment's token limit."
+                )
+            case .invalidAlgorithmVersion, .invalidTokenEstimatorVersion, .invalidRuntimeTokenLimit,
+                 .invalidRevision, .sourceMappingUnavailable, .invalidManifestSchema, .invalidManifest:
+                return localization.string(localized: "vocello.error.long_form_planning_generic",
+                    defaultValue: "This script couldn't be prepared for long-form speech. Try shortening or splitting long sections.",
+                    comment: "Generic path-free error when long-form script planning fails."
+                )
+            }
+        }
+        if let reason = GenerationFailurePresentationReason(error) {
+            return generationFailureMessage(reason)
+        }
+        return localization.string(localized: "vocello.error.long_form_planning_generic",
+            defaultValue: "This script couldn't be prepared for long-form speech. Try shortening or splitting long sections.",
+            comment: "Generic path-free error when long-form script planning fails."
+        )
+    }
+
+    /// Path-free detail when cancelling a batch run fails to reset the engine (R321-06 / M-2).
+    func batchCancellationErrorDetail(_ error: Error) -> String {
+        if let reason = GenerationFailurePresentationReason(error) {
+            return generationFailureMessage(reason)
+        }
+        return batchCancellationFallback
+    }
+
+    /// Path-free, localized copy for app startup failures (R321-06 / M-2).
+    func startupFailureMessage(for error: Error) -> String {
+        if let reason = GenerationFailurePresentationReason(error) {
+            return generationFailureMessage(reason)
+        }
+        return startupOperationFailed
     }
 
     /// Interface copy for a failure the engine or a generation run surfaces
@@ -932,6 +996,32 @@ struct VocelloPresentationText: Sendable {
         localization.string(localized: "vocello.error.model_removal_failed",
             defaultValue: "Couldn't remove this model's files. Try again.",
             comment: "Error copy when removing a downloaded model's files from disk fails.")
+    }
+
+    var modelDownloadStalled: String {
+        localization.string(localized: "vocello.models.stalled",
+            defaultValue: "No progress for 20 seconds.",
+            comment: "Model download status suffix when no bytes have arrived for 20 seconds.")
+    }
+
+    var modelCancelPersistenceFailed: String {
+        localization.string(localized: "vocello.models.cancel_persistence_failed",
+            defaultValue: "Vocello couldn't save the cancellation state. The download and staged files were preserved. Retry Cancel after checking available storage.",
+            comment: "Model download status shown when saving cancellation state to disk fails.")
+    }
+
+    var modelCancelReconciliationFailed: String {
+        localization.string(localized: "vocello.models.cancel_reconciliation_failed",
+            defaultValue: "Vocello couldn't reconcile a model that completed during cancellation. The installed files were preserved. Restart Vocello before retrying.",
+            comment: "Model download status shown when reconciling a model that finished installing during cancellation fails.")
+    }
+
+    func downloadReusedShared(_ formattedBytes: String) -> String {
+        let format = localization.string(localized: "vocello.models.reused_shared",
+            defaultValue: "%1$@ already installed",
+            comment: "Model download progress note explaining preverified shared bytes already on device; %1$@ is the formatted byte size."
+        )
+        return localization.format(format, formattedBytes)
     }
 
     /// Representative plural contract. Product surfaces can adopt the same

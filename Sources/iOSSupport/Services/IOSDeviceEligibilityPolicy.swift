@@ -12,8 +12,15 @@ public enum IOSDeviceEligibilityPolicy {
     public static let requiredCapabilities = ["arm64", "iphone-performance-gaming-tier"]
     /// The floor's product name, substituted into the localized unsupported-device copy.
     public static let minimumHardwareModel = "iPhone 15 Pro"
+    /// Runtime physical-memory floor (8 GB class devices report ~7.4–8.0 GB decimal)
+    /// paired with the open-ended `iPad16+` generation wildcard so a hypothetical
+    /// sub-8 GB future base iPad is never admitted (R321-07 / BKL-94).
+    public static let minimumSupportedMemoryBytes: UInt64 = 7_000_000_000
 
-    public static func isSupportedMachineIdentifier(_ identifier: String) -> Bool {
+    public static func isSupportedMachineIdentifier(
+        _ identifier: String,
+        physicalMemoryBytes: UInt64? = nil
+    ) -> Bool {
         if identifier == "iPhone16,1" || identifier == "iPhone16,2" {
             return true
         }
@@ -35,6 +42,9 @@ public enum IOSDeviceEligibilityPolicy {
                 return (3...6).contains(version.minor)
             case 16...:
                 // iPad mini (A17 Pro), M4/M5+ iPad Pro & iPad Air (8 GB+ gaming tier).
+                if let physicalMemoryBytes {
+                    return physicalMemoryBytes >= minimumSupportedMemoryBytes
+                }
                 return true
             default:
                 return false

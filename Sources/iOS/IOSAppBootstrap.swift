@@ -263,7 +263,10 @@ extension QVoiceiOSApp {
 
 enum IOSDeviceSupport {
     static var isSupportedHardware: Bool {
-        IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier(machineIdentifier())
+        IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier(
+            machineIdentifier(),
+            physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory
+        )
     }
 
     /// Shown on hardware the guard refuses (devices below the iPhone 15 Pro / 8 GB+ iPad floor).
@@ -332,11 +335,14 @@ struct IOSStartupFailureView: View {
         .accessibilityIdentifier("startup_errorState")
     }
 
-    /// A restore failure carries no path (privacy) and no user-facing text of its own.
+    /// Startup failures must stay path-free and localized; raw system errors
+    /// never reach the interface (R321-06 / M-2).
+    @MainActor
     private static func message(for error: Error) -> String {
-        error is IOSStorageProtectionPolicy.ModeRestoreFailure
-            ? IOSInterfaceText.storageProtectionRestoreFailed
-            : error.localizedDescription
+        if error is IOSStorageProtectionPolicy.ModeRestoreFailure {
+            return IOSInterfaceText.storageProtectionRestoreFailed
+        }
+        return IOSAppLanguage.shared.presentation.startupFailureMessage(for: error)
     }
 }
 

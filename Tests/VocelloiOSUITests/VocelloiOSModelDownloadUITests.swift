@@ -488,7 +488,11 @@ final class VocelloiOSModelDownloadUITests: VocelloiOSUITestCase {
         XCTAssertTrue(VocelloUIWait.exists(cancel, timeout: 120))
         XCTAssertTrue(revealSettingsElement(cancel, swipingUp: modelID == "pro_clone"))
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: cancel, timeout: 20))
-        let confirm = element("iosModelCancelDownloadConfirmButton")
+        let confirm = alertButton(
+            id: "iosModelCancelDownloadConfirmButton",
+            englishLabel: "Cancel Download",
+            inAlertWith: "Keep Download"
+        )
         XCTAssertTrue(VocelloUIWait.exists(confirm, timeout: 20))
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: confirm, timeout: 20))
         XCTAssertTrue(VocelloUIWait.condition("cancelled upgrade \(modelID) to settle", timeout: 300) {
@@ -641,7 +645,11 @@ final class VocelloiOSModelDownloadUITests: VocelloiOSUITestCase {
         XCTAssertTrue(VocelloUIWait.exists(cancel, timeout: 120))
         XCTAssertTrue(revealSettingsElement(cancel, swipingUp: modelID == "pro_clone"))
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: cancel, timeout: 20))
-        let confirm = element("iosModelCancelDownloadConfirmButton")
+        let confirm = alertButton(
+            id: "iosModelCancelDownloadConfirmButton",
+            englishLabel: "Cancel Download",
+            inAlertWith: "Keep Download"
+        )
         XCTAssertTrue(VocelloUIWait.exists(confirm, timeout: 20))
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: confirm, timeout: 20))
         XCTAssertTrue(VocelloUIWait.exists(element("iosModelDownload_\(modelID)"), timeout: 300))

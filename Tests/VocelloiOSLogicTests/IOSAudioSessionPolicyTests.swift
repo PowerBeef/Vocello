@@ -212,6 +212,12 @@ final class IOSAudioSessionPolicyTests: XCTestCase {
         log.names.removeAll()
         IOSPlaybackExclusivity.didStartPlayback(sheet)
         XCTAssertEqual(Set(log.names), ["preview", "shared"])
+
+        // R321-06 / H-5: backgrounding has no background-audio mode, so every live
+        // participant (including shared playback and recording) stops synchronously.
+        log.names.removeAll()
+        IOSPlaybackExclusivity.handle(.appEnteredBackground)
+        XCTAssertEqual(Set(log.names), ["sheet", "preview", "shared"])
     }
 
     /// Players are held weakly: one that is gone is never called.

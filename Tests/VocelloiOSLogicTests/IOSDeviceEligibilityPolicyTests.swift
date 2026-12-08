@@ -59,4 +59,31 @@ final class IOSDeviceEligibilityPolicyTests: XCTestCase {
             XCTAssertFalse(IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier(identifier), identifier)
         }
     }
+
+    /// R321-07 / BKL-94: `iPad16+` wildcard stays paired with a runtime 8 GB-class
+    /// RAM floor (`minimumSupportedMemoryBytes`) so a hypothetical 6 GB future base
+    /// iPad is rejected while 8 GB+ iPads remain admitted.
+    func testIPadSixteenPlusWildcardEnforcesRuntimeMemoryFloor() {
+        let eightGB: UInt64 = 8_000_000_000
+        let sixGB: UInt64 = 6_000_000_000
+
+        XCTAssertTrue(
+            IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier("iPad16,1", physicalMemoryBytes: eightGB)
+        )
+        XCTAssertTrue(
+            IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier(
+                "iPad17,1",
+                physicalMemoryBytes: IOSDeviceEligibilityPolicy.minimumSupportedMemoryBytes
+            )
+        )
+        XCTAssertFalse(
+            IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier("iPad16,1", physicalMemoryBytes: sixGB)
+        )
+        XCTAssertFalse(
+            IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier(
+                "iPad17,9",
+                physicalMemoryBytes: IOSDeviceEligibilityPolicy.minimumSupportedMemoryBytes - 1
+            )
+        )
+    }
 }

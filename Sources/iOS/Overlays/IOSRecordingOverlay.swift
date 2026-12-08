@@ -209,6 +209,9 @@ struct IOSRecordingOverlay: View {
         if recorder.wasInterrupted && !recorder.isRecording && recorder.elapsed > 0 {
             return IOSInterfaceText.recordInterrupted
         }
+        if recorder.recordingFailed && !recorder.isRecording && recorder.elapsed == 0 {
+            return IOSInterfaceText.recordFailed
+        }
         if !recorder.isRecording && recorder.elapsed == 0 {
             return IOSInterfaceText.recordBegin
         }

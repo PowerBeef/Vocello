@@ -58,9 +58,15 @@ def validate(root: Path = ROOT) -> dict[str, object]:
         raise EligibilityError("Swift eligibility policy does not admit eligible gaming-tier iPads")
     if 'minimumHardwareModel = "iPhone 15 Pro"' not in policy:
         raise EligibilityError("Swift minimum hardware model differs from the governed floor")
+    if "minimumSupportedMemoryBytes" not in policy:
+        raise EligibilityError("Swift eligibility policy does not pair iPad16+ with a runtime RAM floor")
 
     bootstrap = _read(root / BOOTSTRAP_SOURCE)
-    if "IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier(machineIdentifier())" not in bootstrap:
+    if (
+        "IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier(" not in bootstrap
+        or "machineIdentifier()" not in bootstrap
+        or "physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory" not in bootstrap
+    ):
         raise EligibilityError("runtime hardware guard does not delegate to the governed policy")
     if "IOSDeviceEligibilityPolicy.minimumHardwareModel" not in bootstrap:
         raise EligibilityError("unsupported-device copy does not use the governed minimum model")

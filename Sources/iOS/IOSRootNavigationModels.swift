@@ -822,6 +822,10 @@ import QwenVoiceCore
         IOSAppLanguage.shared.localized(localized: "vocello.ui.ok", defaultValue: "OK",
                comment: "iOS interface: OK, the button that dismisses an informational alert. Presentation only.")
     }
+    static var back: String {
+        IOSAppLanguage.shared.localized(localized: "vocello.ui.back", defaultValue: "Back",
+               comment: "iOS interface: generic Back accessibility label for sheet/sub-view back navigation buttons (BKL-59). Presentation only.")
+    }
     static var historyWaiting: String {
         IOSAppLanguage.shared.localized(localized: "vocello.ui.historyWaiting", defaultValue: "Finished audio is waiting for History",
                comment: "iOS interface: Finished audio is waiting for History. Presentation only; never use as a model prompt or stored identity.")
@@ -865,6 +869,14 @@ import QwenVoiceCore
     static var recordInterrupted: String {
         IOSAppLanguage.shared.localized(localized: "vocello.ui.recordInterrupted", defaultValue: "Recording was interrupted. The clip up to that point was kept.",
                comment: "iOS interface: Recording was interrupted. The clip up to that point was kept.. Presentation only; never use as a model prompt or stored identity.")
+    }
+    static var recordFailed: String {
+        IOSAppLanguage.shared.localized(localized: "vocello.ui.recordFailed", defaultValue: "Couldn't start recording. Check microphone access and try again.",
+               comment: "iOS recorder status shown when starting audio capture fails (DA-07 / A7-02). Presentation only.")
+    }
+    static var previewUnavailable: String {
+        IOSAppLanguage.shared.localized(localized: "vocello.ui.previewUnavailable", defaultValue: "Preview audio isn't available for this voice.",
+               comment: "iOS Voices alert message shown when a voice's preview audio file is missing (BKL-59). Presentation only.")
     }
     static var recordBegin: String {
         IOSAppLanguage.shared.localized(localized: "vocello.ui.recordBegin", defaultValue: "Tap Record to begin.",
@@ -957,10 +969,6 @@ import QwenVoiceCore
     static var cloneUnavailableOnDevice: String {
         IOSAppLanguage.shared.localized(localized: "vocello.ui.cloneUnavailableOnDevice", defaultValue: "Voice Cloning isn't available in this memory profile.",
                comment: "Notice shown in Studio Voice Cloning when the device memory profile runs without clone encoders.")
-    }
-    static func clonedVoicePreviewTranscript(_ name: String) -> String {
-        IOSAppLanguage.shared.format(IOSAppLanguage.shared.localized(localized: "vocello.ui.clonedVoicePreviewTranscript", defaultValue: "Hi, I’m %1$@. Cloned reference.",
-                   comment: "Fallback transcript shown in the player when previewing a saved voice without a saved transcript; %1$@ is the saved voice name."), name)
     }
     static func builtInVoicePreviewTranscript(_ name: String, descriptor: String) -> String {
         IOSAppLanguage.shared.format(IOSAppLanguage.shared.localized(localized: "vocello.ui.builtInVoicePreviewTranscript", defaultValue: "Hi, I’m %1$@. %2$@.",

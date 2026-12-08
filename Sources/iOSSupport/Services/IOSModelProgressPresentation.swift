@@ -11,9 +11,42 @@ struct IOSModelProgressPresentation: Equatable, Sendable {
     let indicator: Indicator
     let detail: String
 
+    struct TransferAccounting: Equatable, Sendable {
+        let completedBytes: Int64
+        let totalBytes: Int64
+        let reusedBytes: Int64
+        let fraction: Double
+    }
+
+    /// Shared transfer-fraction accounting for both `IOSModelProgressPresentation` and
+    /// `IOSModelInstallerViewModel` (R321-07 / BKL-39): subtracts preverified shared bytes
+    /// from numerator and denominator when a known catalog size exceeds `reusedBytes`.
+    static func transferAccounting(
+        durableBytes: Int64,
+        catalogBytes: Int64?,
+        reusedBytes: Int64 = 0
+    ) -> TransferAccounting? {
+        guard let catalogBytes, catalogBytes > 0 else { return nil }
+        let clampedDurable = min(max(durableBytes, 0), catalogBytes)
+        let clampedReused = max(reusedBytes, 0)
+        let effectiveReused = clampedReused > 0 && catalogBytes > clampedReused ? clampedReused : 0
+        let transferTotal = catalogBytes - effectiveReused
+        let transferCompleted = effectiveReused > 0
+            ? max(0, clampedDurable - effectiveReused)
+            : clampedDurable
+        let fraction = min(max(Double(transferCompleted) / Double(transferTotal), 0), 1)
+        return TransferAccounting(
+            completedBytes: transferCompleted,
+            totalBytes: transferTotal,
+            reusedBytes: effectiveReused,
+            fraction: fraction
+        )
+    }
+
     static func transfer(
         durableBytes: Int64,
         catalogBytes: Int64?,
+        reusedBytes: Int64 = 0,
         bytesPerSecond: Int64? = nil,
         estimatedSecondsRemaining: Double? = nil,
         suffix: String? = nil,
@@ -21,10 +54,18 @@ struct IOSModelProgressPresentation: Equatable, Sendable {
         formatBytes: (Int64) -> String
     ) -> Self {
         let durableBytes = max(durableBytes, 0)
-        guard let catalogBytes, catalogBytes > 0 else {
-            var details = [text.downloadedBytes(formatBytes(durableBytes))]
+        let clampedReused = max(reusedBytes, 0)
+        guard let catalogBytes, catalogBytes > 0,
+              let accounting = transferAccounting(
+                  durableBytes: durableBytes,
+                  catalogBytes: catalogBytes,
+                  reusedBytes: clampedReused
+              ) else {
+            let wireDownloaded = clampedReused > 0 ? max(0, durableBytes - clampedReused) : durableBytes
+            var details = [text.downloadedBytes(formatBytes(wireDownloaded))]
             appendOptionalTransferDetails(
                 to: &details,
+                reusedBytes: clampedReused,
                 bytesPerSecond: bytesPerSecond,
                 estimatedSecondsRemaining: estimatedSecondsRemaining,
                 suffix: suffix,
@@ -42,13 +83,17 @@ struct IOSModelProgressPresentation: Equatable, Sendable {
             )
         }
 
-        let fraction = min(max(Double(visibleBytes) / Double(catalogBytes), 0), 1)
-        let percent = Int((fraction * 100).rounded(.down))
+        let percent = Int((accounting.fraction * 100).rounded(.down))
         var details = [
-            text.downloadTransfer(percent, completed: formatBytes(visibleBytes), total: formatBytes(catalogBytes))
+            text.downloadTransfer(
+                percent,
+                completed: formatBytes(accounting.completedBytes),
+                total: formatBytes(accounting.totalBytes)
+            )
         ]
         appendOptionalTransferDetails(
             to: &details,
+            reusedBytes: accounting.reusedBytes,
             bytesPerSecond: bytesPerSecond,
             estimatedSecondsRemaining: estimatedSecondsRemaining,
             suffix: suffix,
@@ -57,8 +102,12 @@ struct IOSModelProgressPresentation: Equatable, Sendable {
         )
         return Self(
             indicator: .determinate(
-                fraction: fraction,
-                accessibilityValue: text.downloadAccessibility(percent, completed: visibleBytes, total: catalogBytes)
+                fraction: accounting.fraction,
+                accessibilityValue: text.downloadAccessibility(
+                    percent,
+                    completed: accounting.completedBytes,
+                    total: accounting.totalBytes
+                )
             ),
             detail: details.joined(separator: " · ")
         )
@@ -106,6 +155,7 @@ struct IOSModelProgressPresentation: Equatable, Sendable {
 
     private static func appendOptionalTransferDetails(
         to details: inout [String],
+        reusedBytes: Int64,
         bytesPerSecond: Int64?,
         estimatedSecondsRemaining: Double?,
         suffix: String?,
@@ -119,6 +169,9 @@ struct IOSModelProgressPresentation: Equatable, Sendable {
            estimatedSecondsRemaining.isFinite,
            estimatedSecondsRemaining > 0 {
             details.append(text.downloadRemaining(max(1, Int(estimatedSecondsRemaining.rounded()))))
+        }
+        if reusedBytes > 0 {
+            details.append(text.downloadReusedShared(formatBytes(reusedBytes)))
         }
         if let suffix, !suffix.isEmpty {
             details.append(suffix)

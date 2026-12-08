@@ -307,7 +307,7 @@ struct IOSCustomVoiceView: View {
             )
         } catch {
             coordinator.rejectStart(IOSAppLanguage.shared.presentation.longFormPlanningFailed(
-                details: error.localizedDescription
+                details: IOSAppLanguage.shared.presentation.longFormPlanningErrorMessage(error)
             ))
         }
     }
@@ -828,7 +828,7 @@ struct IOSVoiceDesignView: View {
                                                 return
                                             }
                                             pendingVoiceForReview = candidate
-                                            saveError = error.localizedDescription
+                                            saveError = IOSAppLanguage.shared.presentation.savedVoiceErrorMessage(error)
                                         }
                                     } else {
                                         // Warning candidates stay outside the permanent library.
@@ -836,7 +836,7 @@ struct IOSVoiceDesignView: View {
                                     }
                                 } catch {
                                     await MainActor.run {
-                                        saveError = error.localizedDescription
+                                        saveError = IOSAppLanguage.shared.presentation.savedVoiceErrorMessage(error)
                                     }
                                 }
                             }
@@ -927,7 +927,7 @@ struct IOSVoiceDesignView: View {
                     await ttsEngine.discardAbandonedPreparedVoiceCandidate(id: candidate.id)
                     return
                 }
-                saveError = error.localizedDescription
+                saveError = IOSAppLanguage.shared.presentation.savedVoiceErrorMessage(error)
                 isVoiceReviewDecisionInFlight = false
             }
         }
@@ -949,7 +949,7 @@ struct IOSVoiceDesignView: View {
                     await ttsEngine.discardAbandonedPreparedVoiceCandidate(id: candidate.id)
                     return
                 }
-                saveError = error.localizedDescription
+                saveError = IOSAppLanguage.shared.presentation.savedVoiceErrorMessage(error)
             }
             isVoiceReviewDecisionInFlight = false
         }
@@ -1227,7 +1227,7 @@ struct IOSVoiceDesignView: View {
             )
         } catch {
             coordinator.rejectStart(IOSAppLanguage.shared.presentation.longFormPlanningFailed(
-                details: error.localizedDescription
+                details: IOSAppLanguage.shared.presentation.longFormPlanningErrorMessage(error)
             ))
         }
     }
@@ -1904,7 +1904,7 @@ struct IOSVoiceCloningView: View {
             )
         } catch {
             coordinator.rejectStart(IOSAppLanguage.shared.presentation.longFormPlanningFailed(
-                details: error.localizedDescription
+                details: IOSAppLanguage.shared.presentation.longFormPlanningErrorMessage(error)
             ))
         }
     }
@@ -2365,6 +2365,9 @@ struct IOSVoiceCloningView: View {
     /// memory-band and thermal gated; the generate task's own
     /// `ensureCloneReferencePrimed` remains the on-demand fallback.
     private func primeSelectedCloneVoiceProactively() {
+        // R321-06 / M-1: never proactively load the 2+ GB clone model or prime a
+        // reference before the user has recorded voice-cloning consent.
+        guard cloneConsentAcknowledged else { return }
         guard allowsExecution, !ttsEngine.hasActiveGeneration else { return }
         guard draft.isReferenceReady, transcriptLoadError == nil,
               let model = TTSModel.model(for: .clone), modelManager.isAvailable(model) else { return }

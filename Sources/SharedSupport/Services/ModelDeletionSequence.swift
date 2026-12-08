@@ -177,4 +177,45 @@ enum ModelDeletionSequence {
         // can start in between.
         return removeFiles() ? .deleted : .failed(.fileRemoval)
     }
+
+    /// Pre-mutation gate before repairing or updating an already-installed model
+    /// directory on macOS (R321-09 / H-01), matching CLI `ModelsCommand.guardExistingInstallTarget`
+    /// and `ModelDeletionSequence.run`.
+    enum OverwriteOutcome: Equatable, Sendable {
+        case proceed
+        case cancelled
+        case blockedByExternalHost
+        case blockedByActiveGeneration
+        case failedEngineRelease
+    }
+
+    @MainActor
+    static func prepareForOverwrite(
+        modelID: String,
+        targetExists: Bool,
+        engine: (any ModelDeletionEngineCoordinating)?,
+        externalHostBusy: () -> Bool = { false },
+        unloadFailed: (any Error) -> Void = { _ in }
+    ) async -> OverwriteOutcome {
+        guard targetExists else { return .proceed }
+        guard !externalHostBusy() else { return .blockedByExternalHost }
+        let initialGate = gate(for: modelID, engine: engine)
+        guard initialGate != .busy else { return .blockedByActiveGeneration }
+        if initialGate == .mayHoldWeights, let engine {
+            do {
+                try await engine.unloadModel()
+            } catch is CancellationError {
+                return .cancelled
+            } catch {
+                unloadFailed(error)
+                return .failedEngineRelease
+            }
+            guard !externalHostBusy() else { return .blockedByExternalHost }
+            guard gate(for: modelID, engine: engine) != .busy, engine.loadedModelID != modelID else {
+                return .blockedByActiveGeneration
+            }
+        }
+        guard !externalHostBusy() else { return .blockedByExternalHost }
+        return .proceed
+    }
 }

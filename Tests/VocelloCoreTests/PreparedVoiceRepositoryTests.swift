@@ -1322,6 +1322,65 @@ final class PreparedVoiceRepositoryTests: XCTestCase {
         XCTAssertFalse(exists(sidecar(of: derived)))
     }
 
+    @concurrent func testListReadOnlyWorksOnReadOnlyStoreAllowsParallelReadersAndFailsClosedOnPendingTransactions() async throws {
+        let voicesDir = root.appendingPathComponent("voices", isDirectory: true)
+        let candidatesDir = root.appendingPathComponent("voice-candidates", isDirectory: true)
+        let partialCandidate = candidatesDir.appendingPathComponent(".partial-leftover", isDirectory: true)
+        try FileManager.default.createDirectory(at: voicesDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: partialCandidate, withIntermediateDirectories: true)
+        try Data([0x52, 0x49, 0x46, 0x46]).write(to: voicesDir.appendingPathComponent("ReadOnlyVoice.wav"))
+        try "hello".write(to: voicesDir.appendingPathComponent("ReadOnlyVoice.txt"), atomically: true, encoding: .utf8)
+
+        // Lock down directory permissions (0555) with no `.voice-store.lock` present.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
+
+        let repository = makeRepository()
+        let records = try await repository.listReadOnly()
+        XCTAssertEqual(records.map(\.id), ["ReadOnlyVoice"])
+        XCTAssertFalse(exists(root.appendingPathComponent(".voice-store.lock")), "read-only list must not create a lock file")
+        XCTAssertFalse(exists(root.appendingPathComponent("voice-transactions")), "read-only list must not create directories")
+        XCTAssertTrue(exists(partialCandidate), "read-only list must never delete staged candidates")
+
+        // Restore write bit, create `.voice-store.lock`, and verify parallel shared readers do not contend.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+        let lockURL = root.appendingPathComponent(".voice-store.lock")
+        FileManager.default.createFile(atPath: lockURL.path, contents: nil)
+        guard let dir = root else {
+            XCTFail("missing root")
+            return
+        }
+        let parallelResults = try await withThrowingTaskGroup(of: [String].self) { group in
+            for _ in 0 ..< 12 {
+                group.addTask { @concurrent in
+                    let reader = PreparedVoiceRepository(appSupportDirectory: dir, supportedAudioExtensions: ["wav", "mp3", "m4a"])
+                    return try await reader.listReadOnly().map(\.id)
+                }
+            }
+            var collected: [[String]] = []
+            for try await ids in group {
+                collected.append(ids)
+            }
+            return collected
+        }
+        XCTAssertEqual(parallelResults.count, 12)
+        for ids in parallelResults {
+            XCTAssertEqual(ids, ["ReadOnlyVoice"])
+        }
+
+        // An active non-empty transaction must fail closed with `.recoveryRequired` instead of mutating.
+        let pendingTx = root.appendingPathComponent("voice-transactions/commit-pending", isDirectory: true)
+        try FileManager.default.createDirectory(at: pendingTx, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: pendingTx.appendingPathComponent("transaction.json"))
+        do {
+            _ = try await repository.listReadOnly()
+            XCTFail("pending transaction must fail closed during read-only list")
+        } catch let error as PreparedVoiceRepositoryError {
+            XCTAssertEqual(error, .recoveryRequired)
+        }
+        XCTAssertTrue(exists(pendingTx), "read-only list must not quarantine or remove pending transactions")
+    }
+
     private func makeRepository() -> PreparedVoiceRepository {
         PreparedVoiceRepository(
             appSupportDirectory: root,

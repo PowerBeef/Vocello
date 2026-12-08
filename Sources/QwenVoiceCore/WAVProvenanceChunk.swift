@@ -121,6 +121,11 @@ public enum WAVProvenanceChunk {
     /// provenance of a saved voice whose metadata cannot be read).
     public static func readInfoFields(fromWAVAt url: URL) throws -> [String: String] {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        guard data.count >= 12,
+              data[0 ..< 4].elementsEqual("RIFF".utf8),
+              data[8 ..< 12].elementsEqual("WAVE".utf8) else {
+            throw MLXTTSEngineError.generationFailed("Provenance chunk source is not a RIFF/WAVE file.")
+        }
         var fields = [String: String]()
         var offset = 12
         while offset + 8 <= data.count {

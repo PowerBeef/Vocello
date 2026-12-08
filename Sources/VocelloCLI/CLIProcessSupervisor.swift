@@ -70,7 +70,7 @@ public final class CLIProcessSupervisor: Sendable {
 
     func receive(_ signal: Int32) {
         let action = state.withLock { state -> (command: Task<Int32, Never>?, force: Bool, first: Bool) in
-            guard !state.finished else { return (nil, false, false) }
+            guard !state.finished, !state.forcing else { return (nil, false, false) }
             if state.firstSignal != nil {
                 state.forcing = true
                 return (nil, true, false)
@@ -85,7 +85,7 @@ public final class CLIProcessSupervisor: Sendable {
 
     func enforceDeadline() {
         let signal = state.withLock { state -> Int32? in
-            guard !state.finished, let signal = state.firstSignal else { return nil }
+            guard !state.finished, !state.forcing, let signal = state.firstSignal else { return nil }
             state.forcing = true
             return signal
         }

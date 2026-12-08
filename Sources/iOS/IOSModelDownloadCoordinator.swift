@@ -1208,9 +1208,14 @@ final class IOSModelDownloadCoordinator {
             retryCount: progress.retryCount,
             allowByteRegression: retryProgressResetModels.contains(active.modelID)
         ) else { return }
-        let localizedMessage: String? = (phase == .downloading && progress.isStalled)
-            ? IOSAppLanguage.shared.presentation.modelDownloadStalled
-            : nil
+        let localizedMessage: String? = switch phase {
+        case .downloading where progress.isStalled:
+            IOSAppLanguage.shared.presentation.modelDownloadStalled
+        case .retrying:
+            progress.retryReason.flatMap(IOSAppLanguage.shared.presentation.downloadRetryReasonDetail)
+        default:
+            nil
+        }
         publishSnapshot(
             modelID: active.modelID,
             phase: phase,

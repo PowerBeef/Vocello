@@ -269,6 +269,164 @@ final class ModelDeletionSequenceTests: XCTestCase {
         XCTAssertFalse(reads(.failed(message: "load failed")))
     }
 
+    // MARK: - Overwrite guard for repair / update (R321-09 / H-01)
+
+    func testPrepareForOverwriteProceedsImmediatelyWhenTargetDoesNotExist() async {
+        let engine = FakeDeletionEngine(loadedModelID: modelID)
+        engine.hasActiveGeneration = true
+        let outcome = await ModelDeletionSequence.prepareForOverwrite(
+            modelID: modelID,
+            targetExists: false,
+            engine: engine,
+            externalHostBusy: { true }
+        )
+        XCTAssertEqual(outcome, .proceed)
+        XCTAssertEqual(engine.log, [])
+    }
+
+    func testPrepareForOverwriteBlocksOnExternalHostAndActiveGeneration() async {
+        let engine = FakeDeletionEngine(loadedModelID: modelID)
+        let hostBlocked = await ModelDeletionSequence.prepareForOverwrite(
+            modelID: modelID,
+            targetExists: true,
+            engine: engine,
+            externalHostBusy: { true }
+        )
+        XCTAssertEqual(hostBlocked, .blockedByExternalHost)
+        XCTAssertEqual(engine.log, [])
+
+        engine.hasActiveGeneration = true
+        let busyBlocked = await ModelDeletionSequence.prepareForOverwrite(
+            modelID: modelID,
+            targetExists: true,
+            engine: engine,
+            externalHostBusy: { false }
+        )
+        XCTAssertEqual(busyBlocked, .blockedByActiveGeneration)
+        XCTAssertEqual(engine.log, [])
+    }
+
+    func testPrepareForOverwriteUnloadsResidentModelAndReChecksExternalHost() async {
+        let engine = FakeDeletionEngine(loadedModelID: modelID)
+        let okOutcome = await ModelDeletionSequence.prepareForOverwrite(
+            modelID: modelID,
+            targetExists: true,
+            engine: engine,
+            externalHostBusy: { false }
+        )
+        XCTAssertEqual(okOutcome, .proceed)
+        XCTAssertEqual(engine.log, ["unload"])
+        XCTAssertNil(engine.loadedModelID)
+
+        let racing = FakeDeletionEngine(loadedModelID: modelID)
+        racing.onUnload = { [weak racing] in racing?.externalHostBusy = true }
+        let raceOutcome = await ModelDeletionSequence.prepareForOverwrite(
+            modelID: modelID,
+            targetExists: true,
+            engine: racing,
+            externalHostBusy: { racing.externalHostBusy }
+        )
+        XCTAssertEqual(raceOutcome, .blockedByExternalHost)
+        XCTAssertEqual(racing.log, ["unload"])
+    }
+
+    func testPrepareForOverwriteReportsUnloadFailure() async {
+        struct UnloadBoom: Error {}
+        let engine = FakeDeletionEngine(loadedModelID: modelID)
+        engine.unloadError = UnloadBoom()
+        var recordedError = false
+        let outcome = await ModelDeletionSequence.prepareForOverwrite(
+            modelID: modelID,
+            targetExists: true,
+            engine: engine,
+            externalHostBusy: { false },
+            unloadFailed: { _ in recordedError = true }
+        )
+        XCTAssertEqual(outcome, .failedEngineRelease)
+        XCTAssertTrue(recordedError)
+    }
+
+    func testPrepareForOverwriteHandlesCancellationWithoutReportingFailure() async {
+        let engine = FakeDeletionEngine(loadedModelID: modelID)
+        engine.unloadError = CancellationError()
+        var recordedError = false
+        let outcome = await ModelDeletionSequence.prepareForOverwrite(
+            modelID: modelID,
+            targetExists: true,
+            engine: engine,
+            externalHostBusy: { false },
+            unloadFailed: { _ in recordedError = true }
+        )
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertFalse(recordedError)
+    }
+
+    func testPrepareForOverwriteBlocksWhenEngineReloadsOrTurnsBusyAfterUnload() async {
+        let reloaded = FakeDeletionEngine(loadedModelID: modelID)
+        reloaded.onUnload = { [weak reloaded] in
+            reloaded?.loadedModelID = self.modelID
+        }
+        let reloadedOutcome = await ModelDeletionSequence.prepareForOverwrite(
+            modelID: modelID,
+            targetExists: true,
+            engine: reloaded
+        )
+        XCTAssertEqual(reloadedOutcome, .blockedByActiveGeneration)
+
+        let busy = FakeDeletionEngine(loadedModelID: modelID)
+        busy.onUnload = { [weak busy] in
+            busy?.hasActiveGeneration = true
+        }
+        let busyOutcome = await ModelDeletionSequence.prepareForOverwrite(
+            modelID: modelID,
+            targetExists: true,
+            engine: busy
+        )
+        XCTAssertEqual(busyOutcome, .blockedByActiveGeneration)
+    }
+
+    // MARK: - Shared transfer accounting & Mac delivery error copy (R321-09 / M-04)
+
+    func testSharedModelTransferAccountingSubtractsPreverifiedSharedBytes() {
+        let accounting = ModelTransferAccounting.compute(
+            durableBytes: 680_000_000,
+            catalogBytes: 2_225_000_000,
+            reusedBytes: 680_000_000
+        )
+        XCTAssertEqual(accounting?.completedBytes, 0)
+        XCTAssertEqual(accounting?.totalBytes, 1_545_000_000)
+        XCTAssertEqual(accounting?.reusedBytes, 680_000_000)
+        XCTAssertEqual(accounting?.fraction ?? -1, 0, accuracy: 0.0001)
+
+        let halfway = ModelTransferAccounting.compute(
+            durableBytes: 680_000_000 + 772_500_000,
+            catalogBytes: 2_225_000_000,
+            reusedBytes: 680_000_000
+        )
+        XCTAssertEqual(halfway?.fraction ?? -1, 0.5, accuracy: 0.0001)
+    }
+
+    func testMacModelDeliveryErrorsUseDesktopWordingAndStripRawPaths() {
+        let privatePath = "/Users/example/Library/Application Support/QwenVoice/models/secret.bin"
+        let rawError = NSError(
+            domain: NSCocoaErrorDomain,
+            code: NSFileReadUnknownError,
+            userInfo: [NSLocalizedDescriptionKey: "Failed reading \(privatePath)"]
+        )
+        let failed = MacInterfaceText.modelDeliveryErrorMessage(rawError)
+        XCTAssertFalse(failed.contains(privatePath))
+        XCTAssertFalse(failed.localizedCaseInsensitiveContains("tap"))
+        let verification = MacInterfaceText.modelDeliveryErrorMessage(rawError, failureClass: .verification)
+        XCTAssertFalse(verification.contains(privatePath))
+        XCTAssertFalse(verification.localizedCaseInsensitiveContains("tap"))
+        XCTAssertFalse(verification.localizedCaseInsensitiveContains("retry"))
+        let space = MacInterfaceText.modelDeliveryErrorMessage(
+            NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)
+        )
+        XCTAssertFalse(space.isEmpty)
+        XCTAssertFalse(space.localizedCaseInsensitiveContains("tap"))
+    }
+
     // MARK: - Helpers
 
     private func run(

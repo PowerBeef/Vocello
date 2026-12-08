@@ -432,7 +432,7 @@ struct MacSettingsScreen: View {
         let status = viewModel.statuses[model.id]
         let sizeText: String = {
             switch status {
-            case .downloaded(let sizeBytes), .updateAvailable(let sizeBytes, _):
+            case .downloaded(let sizeBytes), .updateAvailable(let sizeBytes, _, _):
                 guard sizeBytes > 0 else { return "" }
                 let size = MacInterfaceLanguage.current.fileSize(Int64(sizeBytes))
                 return " (\(size))"

@@ -11,12 +11,7 @@ struct IOSModelProgressPresentation: Equatable, Sendable {
     let indicator: Indicator
     let detail: String
 
-    struct TransferAccounting: Equatable, Sendable {
-        let completedBytes: Int64
-        let totalBytes: Int64
-        let reusedBytes: Int64
-        let fraction: Double
-    }
+    typealias TransferAccounting = ModelTransferAccounting
 
     /// Shared transfer-fraction accounting for both `IOSModelProgressPresentation` and
     /// `IOSModelInstallerViewModel` (R321-07 / BKL-39): subtracts preverified shared bytes
@@ -26,20 +21,10 @@ struct IOSModelProgressPresentation: Equatable, Sendable {
         catalogBytes: Int64?,
         reusedBytes: Int64 = 0
     ) -> TransferAccounting? {
-        guard let catalogBytes, catalogBytes > 0 else { return nil }
-        let clampedDurable = min(max(durableBytes, 0), catalogBytes)
-        let clampedReused = max(reusedBytes, 0)
-        let effectiveReused = clampedReused > 0 && catalogBytes > clampedReused ? clampedReused : 0
-        let transferTotal = catalogBytes - effectiveReused
-        let transferCompleted = effectiveReused > 0
-            ? max(0, clampedDurable - effectiveReused)
-            : clampedDurable
-        let fraction = min(max(Double(transferCompleted) / Double(transferTotal), 0), 1)
-        return TransferAccounting(
-            completedBytes: transferCompleted,
-            totalBytes: transferTotal,
-            reusedBytes: effectiveReused,
-            fraction: fraction
+        ModelTransferAccounting.compute(
+            durableBytes: durableBytes,
+            catalogBytes: catalogBytes,
+            reusedBytes: reusedBytes
         )
     }
 

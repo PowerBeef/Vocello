@@ -98,7 +98,27 @@ public enum StagedFileCopy {
         do {
             try fileManager.copyItem(at: source, to: staging)
             if replace {
-                if fileManager.fileExists(atPath: destination.path) {
+                var destinationStat = stat()
+                let destinationIsSymlink = unsafe destination.withUnsafeFileSystemRepresentation { path in
+                    guard let path = unsafe path else { return false }
+                    return unsafe lstat(path, &destinationStat) == 0
+                        && (destinationStat.st_mode & S_IFMT) == S_IFLNK
+                }
+                if destinationIsSymlink {
+                    let (renamed, failure): (Int32, Int32) = unsafe staging.withUnsafeFileSystemRepresentation { stagingPath in
+                        unsafe destination.withUnsafeFileSystemRepresentation { destinationPath in
+                            guard let stagingPath = unsafe stagingPath,
+                                  let destinationPath = unsafe destinationPath else {
+                                return (-1, EINVAL)
+                            }
+                            let result = unsafe Darwin.rename(stagingPath, destinationPath)
+                            return (result, result == 0 ? 0 : errno)
+                        }
+                    }
+                    guard renamed == 0 else {
+                        throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
+                    }
+                } else if fileManager.fileExists(atPath: destination.path) {
                     _ = try fileManager.replaceItemAt(destination, withItemAt: staging)
                 } else {
                     try fileManager.moveItem(at: staging, to: destination)
@@ -106,6 +126,10 @@ public enum StagedFileCopy {
             } else {
                 let (linked, failure): (Int32, Int32) = unsafe staging.withUnsafeFileSystemRepresentation { stagingPath in
                     unsafe destination.withUnsafeFileSystemRepresentation { destinationPath in
+                        guard let stagingPath = unsafe stagingPath,
+                              let destinationPath = unsafe destinationPath else {
+                            return (-1, EINVAL)
+                        }
                         let result = unsafe Darwin.link(stagingPath, destinationPath)
                         return (result, result == 0 ? 0 : errno)
                     }

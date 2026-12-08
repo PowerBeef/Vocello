@@ -89,11 +89,22 @@ final class WAVProvenanceChunkTests: XCTestCase {
 
     func testRefusesNonRIFFTargets() throws {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("provenance-\(UUID().uuidString).bin")
-        try Data("not a wav at all".utf8).write(to: url)
+            .appendingPathComponent("provenance-\(UUID().uuidString).wav")
+        var forged = Data("NOTARIFFDATA".utf8)
+        let comment = Data("generator=Vocello; mode=design\0\0".utf8)
+        forged.append(contentsOf: "LIST".utf8)
+        withValueBytes(of: UInt32(comment.count + 12).littleEndian) { unsafe forged.append(contentsOf: $0) }
+        forged.append(contentsOf: "INFO".utf8)
+        forged.append(contentsOf: "ICMT".utf8)
+        withValueBytes(of: UInt32(comment.count).littleEndian) { unsafe forged.append(contentsOf: $0) }
+        forged.append(comment)
+        try forged.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         XCTAssertThrowsError(
             try WAVProvenanceChunk.append(toWAVAt: url, software: "V", comment: "c"))
+        XCTAssertThrowsError(
+            try WAVProvenanceChunk.readInfoFields(fromWAVAt: url))
+        XCTAssertNil(WAVProvenanceChunk.generationMode(fromWAVAt: url))
     }
 
     func testCommentOmitsMarkingFieldWithoutPayload() {

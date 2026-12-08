@@ -301,17 +301,18 @@ final class CLIExecutionTests: XCTestCase {
         supervisor.receive(SIGTERM)
         supervisor.receive(SIGINT)
         supervisor.enforceDeadline()
-        XCTAssertEqual(forced.withLock { $0 }, [130, 143])
-        XCTAssertNil(supervisor.finish(code: 0), "the forced path alone owns the exit")
         supervisor.receive(SIGINT)
-        XCTAssertEqual(forced.withLock { $0.count }, 2)
+        XCTAssertEqual(forced.withLock { $0 }, [130], "a forced exit must fire at most once")
+        XCTAssertNil(supervisor.finish(code: 0), "the forced path alone owns the exit")
 
         let deadlineForced = Mutex<[Int32]>([])
         let deadline = CLIProcessSupervisor(forceExit: { code in deadlineForced.withLock { $0.append(code) } })
+        deadline.receive(SIGTERM)
+        deadline.enforceDeadline()
         deadline.receive(SIGINT)
         deadline.enforceDeadline()
-        XCTAssertEqual(deadlineForced.withLock { $0 }, [130])
-        XCTAssertNil(deadline.finish(code: 130), "a command that ends after the deadline must not exit too")
+        XCTAssertEqual(deadlineForced.withLock { $0 }, [143], "deadline forced exit fires once and blocks re-entry")
+        XCTAssertNil(deadline.finish(code: 143), "a command that ends after the deadline must not exit too")
     }
 
     /// RF-25: a closed stdout stops the command like a first signal (exit 141), but never

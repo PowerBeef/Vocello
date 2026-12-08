@@ -1143,6 +1143,42 @@ enum MacInterfaceText {
         localization.string(localized: "vocello.mac.models.updateRequired", defaultValue: "Update required",
                comment: "macOS interface: model package status when the mode's model from an earlier Vocello must be replaced by the current one (RF-59). Presentation only.")
     }
+    static var modelsErrorVerification: String {
+        localization.string(localized: "vocello.mac.models.errorVerification",
+               defaultValue: "The downloaded files could not be verified. Try downloading again.",
+               comment: "macOS interface: model download failure when SHA-256 verification fails. Presentation only.")
+    }
+    static var modelsErrorFailed: String {
+        localization.string(localized: "vocello.mac.models.errorFailed",
+               defaultValue: "The model download couldn't finish. Try again.",
+               comment: "macOS interface: generic model download failure fallback without raw system error text. Presentation only.")
+    }
+    static var modelsUpdateBlockedBusy: String {
+        localization.string(localized: "vocello.mac.models.updateBlockedBusy",
+               defaultValue: "Wait for the current generation to finish before updating or repairing this model.",
+               comment: "macOS interface: shown when a model repair or update is blocked because a local generation or model load is running. Presentation only.")
+    }
+    static var modelsUpdateBlockedEngineHost: String {
+        localization.string(localized: "vocello.mac.models.updateBlockedEngineHost",
+               defaultValue: "Another Vocello engine is running and may have this model loaded. Wait for it to finish, or quit the vocello command line, before updating or repairing this model.",
+               comment: "macOS interface: shown when a model repair or update is blocked because another Vocello process holds an engine lease. The word vocello in lowercase is the command name and is not translated. Presentation only.")
+    }
+    static var modelsUpdateBlockedUnloadFailed: String {
+        localization.string(localized: "vocello.mac.models.updateBlockedUnloadFailed",
+               defaultValue: "Vocello couldn't unload this model right now. Try again once generation is idle.",
+               comment: "macOS interface: shown when a model repair or update cannot unload the currently loaded model first. Presentation only.")
+    }
+    static func modelDeliveryErrorMessage(_ error: Error, failureClass: ModelUpdateFailure? = nil) -> String {
+        let classification = failureClass ?? ModelUpdateFailure.classify(error)
+        switch classification {
+        case .space, .network:
+            return presentation.modelDeliveryErrorMessage(classification)
+        case .verification:
+            return modelsErrorVerification
+        case .other:
+            return modelsErrorFailed
+        }
+    }
     static func modelsUpdateRequiredDetail(_ mode: String) -> String {
         localization.format(localization.string(localized: "vocello.mac.models.updateRequiredDetail",
             defaultValue: "Vocello now uses one improved model per mode. Update to keep using %@.",

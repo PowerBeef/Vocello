@@ -72,9 +72,6 @@ public enum IOSSavedOutputsDestination {
     /// The chosen folder's display name, or `nil` for the internal "Keep in app (History)" default.
     public static var folderDisplayName: String? { defaults.string(forKey: Keys.displayName) }
 
-    /// The value shown on the Settings "Saved outputs" row.
-    public static var summary: String { folderDisplayName ?? "Keep in app (History)" }
-
     /// Persist a user-picked folder (a security-scoped URL from the document picker) as a bookmark.
     public static func setFolder(_ url: URL) throws {
         let didAccess = url.startAccessingSecurityScopedResource()
@@ -96,10 +93,11 @@ public enum IOSSavedOutputsDestination {
         recordExportIssue(nil)
     }
 
-    /// Resolve the bookmarked folder, refreshing the bookmark if it has gone stale. Returns `nil`
-    /// if no folder is set or the bookmark can no longer be resolved (folder deleted/moved).
-    private static func resolveFolderURL() -> URL? {
-        guard let data = defaults.data(forKey: Keys.bookmark) else { return nil }
+    /// Resolve the bookmarked folder off the main actor so cold FileProvider or
+    /// iCloud Drive bookmarks never stall `@MainActor` during take completion (R321-09 / M-05).
+    /// Returns the resolved URL and any refreshed stale bookmark data, or `nil` when
+    /// the bookmark can no longer be resolved.
+    private nonisolated static func resolveFolderURL(from data: Data) -> (url: URL, refreshedBookmark: Data?)? {
         var isStale = false
         guard let url = try? URL(
             resolvingBookmarkData: data,
@@ -109,14 +107,13 @@ public enum IOSSavedOutputsDestination {
         ) else {
             return nil
         }
+        var refreshedBookmark: Data?
         if isStale {
             let didAccess = url.startAccessingSecurityScopedResource()
             defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            if let refreshed = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
-                storeRefreshedBookmark(refreshed)
-            }
+            refreshedBookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
         }
-        return url
+        return (url, refreshedBookmark)
     }
 
     /// A stale bookmark's replacement for the same folder: the folder choice,
@@ -177,16 +174,30 @@ public enum IOSSavedOutputsDestination {
         // Unknown/checking access keeps paid output in internal History (the
         // `purchases:` entry reports it and copies once access is verified).
         guard permits(IOSExportProvenance(generationMode: generationMode)) else { return nil }
-        guard let folder = resolveFolderURL() else {
-            if hasExternalFolder { recordExportIssue(.folderUnavailable) }
-            return nil
-        }
+        guard let bookmarkData = defaults.data(forKey: Keys.bookmark) else { return nil }
         let source = URL(fileURLWithPath: internalAudioPath)
         // The copy's outcome belongs to the folder it resolved; if the user clears or re-picks
         // the folder meanwhile (which clears the issue), a late result must not land on the new
         // choice. Another copy refreshing a stale bookmark is not a new choice (P10-09).
         let choice = folderChoice
         return Task.detached(priority: .utility) { @concurrent in
+            guard let resolved = Self.resolveFolderURL(from: bookmarkData) else {
+                await MainActor.run {
+                    if folderChoice == choice {
+                        recordExportIssue(.folderUnavailable)
+                    }
+                }
+                return false
+            }
+            let stillSelected = await MainActor.run { () -> Bool in
+                guard folderChoice == choice else { return false }
+                if let refreshed = resolved.refreshedBookmark {
+                    storeRefreshedBookmark(refreshed)
+                }
+                return true
+            }
+            guard stillSelected else { return false }
+            let folder = resolved.url
             let didAccess = folder.startAccessingSecurityScopedResource()
             defer { if didAccess { folder.stopAccessingSecurityScopedResource() } }
 

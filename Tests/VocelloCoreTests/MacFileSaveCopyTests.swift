@@ -1,3 +1,4 @@
+import QwenVoiceCore
 import XCTest
 
 final class MacFileSaveCopyTests: XCTestCase {
@@ -194,5 +195,27 @@ final class MacFileSaveCopyTests: XCTestCase {
         XCTAssertTrue(activity.begin())
         activity.finish(MacFileCopyActivity.Failure.afterRecoveryExport(failures: 2))
         XCTAssertEqual(activity.failure, .recoveryExport(failedCount: 2))
+    }
+
+    func testStagedFileCopyHandlesDanglingSymlinkForReplaceAndNoReplace() throws {
+        let take = try write("take.wav", "fresh-bytes")
+        let missingTarget = root.appendingPathComponent("gone.wav")
+        let danglingLink = root.appendingPathComponent("export-link.wav")
+        try FileManager.default.createSymbolicLink(at: danglingLink, withDestinationURL: missingTarget)
+
+        XCTAssertThrowsError(try StagedFileCopy.copy(from: take, to: danglingLink, replace: false)) { error in
+            let cocoa = error as? CocoaError
+            XCTAssertEqual(cocoa?.code, .fileWriteFileExists)
+        }
+        let linkAttr = try FileManager.default.attributesOfItem(atPath: danglingLink.path)
+        XCTAssertEqual(linkAttr[.type] as? FileAttributeType, .typeSymbolicLink, "replace: false must preserve symlink")
+
+        try StagedFileCopy.copy(from: take, to: danglingLink, replace: true)
+        let replacedAttr = try FileManager.default.attributesOfItem(atPath: danglingLink.path)
+        XCTAssertEqual(replacedAttr[.type] as? FileAttributeType, .typeRegular)
+        XCTAssertEqual(try contents(danglingLink), "fresh-bytes")
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            .filter { $0.contains(".vocello-copy-") }
+        XCTAssertEqual(leftovers, [])
     }
 }

@@ -241,4 +241,32 @@ final class VocelloPresentationTextTests: XCTestCase {
             XCTAssertNotEqual(localized.cloningConsentRequiredToSaveVoice, english.cloningConsentRequiredToSaveVoice, language)
         }
     }
+
+    /// R321-09 / M-01: every non-cancelled `HuggingFaceDownloader.RetryReason` maps to
+    /// localized, path-free retry copy across all 10 interface locales and feeds `retrying`.
+    func testDownloadRetryReasonDetailsAreLocalizedAcrossAllTenLocales() {
+        let bundle = Bundle(for: Self.self)
+        let english = VocelloPresentationText(localization: VocelloLocalization(bundle: bundle, language: "en"))
+        XCTAssertNil(english.downloadRetryReasonDetail(.cancelled))
+
+        let visibleReasons = HuggingFaceDownloader.RetryReason.allCases.filter { $0 != .cancelled }
+        for reason in visibleReasons {
+            let enValue = english.downloadRetryReasonDetail(reason)
+            XCTAssertNotNil(enValue, reason.rawValue)
+            let presentation = IOSModelProgressPresentation.retrying(retryCount: 2, reason: enValue, text: english)
+            XCTAssertTrue(presentation.detail.contains(enValue ?? ""), "\(reason.rawValue): \(presentation.detail)")
+            XCTAssertFalse(presentation.detail.contains("/Users/"))
+        }
+
+        for language in ["fr", "es", "de", "it", "pt-BR", "zh-Hans", "ja", "ko", "ru"] {
+            let localized = VocelloPresentationText(localization: VocelloLocalization(bundle: bundle, language: language))
+            for reason in visibleReasons {
+                XCTAssertNotEqual(
+                    localized.downloadRetryReasonDetail(reason),
+                    english.downloadRetryReasonDetail(reason),
+                    "\(language) \(reason.rawValue)"
+                )
+            }
+        }
+    }
 }

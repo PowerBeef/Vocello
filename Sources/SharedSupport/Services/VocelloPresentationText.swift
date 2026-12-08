@@ -1,6 +1,39 @@
 import Foundation
 import QwenVoiceCore
 
+/// Shared transfer-fraction accounting for both macOS (`ModelManagerViewModel`, `MacModelRow`)
+/// and iOS (`IOSModelProgressPresentation`, `IOSModelInstallerViewModel`): subtracts
+/// preverified shared bytes from numerator and denominator when a known catalog size exceeds
+/// `reusedBytes`.
+struct ModelTransferAccounting: Equatable, Sendable {
+    let completedBytes: Int64
+    let totalBytes: Int64
+    let reusedBytes: Int64
+    let fraction: Double
+
+    static func compute(
+        durableBytes: Int64,
+        catalogBytes: Int64?,
+        reusedBytes: Int64 = 0
+    ) -> ModelTransferAccounting? {
+        guard let catalogBytes, catalogBytes > 0 else { return nil }
+        let clampedDurable = min(max(durableBytes, 0), catalogBytes)
+        let clampedReused = max(reusedBytes, 0)
+        let effectiveReused = clampedReused > 0 && catalogBytes > clampedReused ? clampedReused : 0
+        let transferTotal = catalogBytes - effectiveReused
+        let transferCompleted = effectiveReused > 0
+            ? max(0, clampedDurable - effectiveReused)
+            : clampedDurable
+        let fraction = min(max(Double(transferCompleted) / Double(transferTotal), 0), 1)
+        return ModelTransferAccounting(
+            completedBytes: transferCompleted,
+            totalBytes: transferTotal,
+            reusedBytes: effectiveReused,
+            fraction: fraction
+        )
+    }
+}
+
 /// Typed presentation vocabulary for user-visible status and dynamic error text.
 ///
 /// English is the source language; French catalog copy is maintained alongside it. New presentation
@@ -1002,6 +1035,39 @@ struct VocelloPresentationText: Sendable {
         localization.string(localized: "vocello.models.stalled",
             defaultValue: "No progress for 20 seconds.",
             comment: "Model download status suffix when no bytes have arrived for 20 seconds.")
+    }
+
+    /// Localized, privacy-safe retry reason mapped from `HuggingFaceDownloader.RetryReason`
+    /// so neither macOS nor iOS exposes raw English `statusMessage` text during retries.
+    func downloadRetryReasonDetail(_ reason: HuggingFaceDownloader.RetryReason) -> String? {
+        switch reason {
+        case .network:
+            return localization.string(localized: "vocello.models.retry_reason.network",
+                defaultValue: "Connection interrupted",
+                comment: "Short retry reason when a model download retries after a dropped network connection.")
+        case .http429:
+            return localization.string(localized: "vocello.models.retry_reason.http_429",
+                defaultValue: "Server rate limit reached",
+                comment: "Short retry reason when a model download retries after an HTTP 429 rate-limit response.")
+        case .http5xx, .httpOther:
+            return localization.string(localized: "vocello.models.retry_reason.http_server",
+                defaultValue: "Server temporarily unavailable",
+                comment: "Short retry reason when a model download retries after a server HTTP error.")
+        case .integrity:
+            return localization.string(localized: "vocello.models.retry_reason.integrity",
+                defaultValue: "File verification check failed",
+                comment: "Short retry reason when a model download retries after a SHA-256 integrity mismatch.")
+        case .rangeResponse, .shortRange, .chunkAssembly:
+            return localization.string(localized: "vocello.models.retry_reason.stream_reset",
+                defaultValue: "Download stream reset",
+                comment: "Short retry reason when a model download retries after a partial range or chunk reset.")
+        case .configuration:
+            return localization.string(localized: "vocello.models.retry_reason.configuration",
+                defaultValue: "Download setup error",
+                comment: "Short retry reason when a model download retries after a transfer setup failure.")
+        case .cancelled:
+            return nil
+        }
     }
 
     var modelCancelPersistenceFailed: String {

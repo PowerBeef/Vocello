@@ -212,19 +212,23 @@ struct MacModelPackageLine: View {
 
             // Dynamic detail only (repair reasons, download specifics).
             if let detail = presentation.detail {
-                // RF-59: the update explanation is a sentence to read whole, not a status line.
+                // RF-59 / R321-09: update explanations and blocked/failure details wrap
+                // across up to three lines so multi-sentence messages are never truncated.
+                let allowsMultilineDetail = presentation.kind == .updateRequired
+                    || presentation.kind == .updateAvailable
+                    || presentation.kind == .needsRepair
+                    || presentation.kind == .notInstalled
                 Text(detail)
                     .macType(.caption)
                     .foregroundStyle(MacTheme.Text.secondary)
-                    .lineLimit(presentation.kind == .updateRequired ? 3 : 1)
+                    .lineLimit(allowsMultilineDetail ? 3 : 1)
                     .truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: presentation.kind == .updateRequired)
+                    .fixedSize(horizontal: false, vertical: allowsMultilineDetail)
             }
 
             if case .downloading(let progress) = status,
-               let total = progress.totalBytes,
-               total > 0 {
-                let fraction = Double(progress.downloadedBytes) / Double(total)
+               let accounting = progress.transferAccounting {
+                let fraction = accounting.fraction
                 MacSettingsProgressBar(
                     fraction: fraction,
                     tint: MacTheme.Brand.modeColor(model.mode),

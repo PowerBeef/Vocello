@@ -2256,7 +2256,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         for attempt in 1 ... attempts {
             try Task.checkCancellation()
             do {
-                let records = try await repository.list()
+                let records = try await repository.listReadOnly()
                 return await SavedVoiceAudioReads.preparedVoices(from: records)
             } catch let error as PreparedVoiceRepositoryError where error == .storeBusy && attempt < attempts {
                 lastError = error

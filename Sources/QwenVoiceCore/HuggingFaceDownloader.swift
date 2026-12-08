@@ -1761,7 +1761,8 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         requestIdentity: ModelDownloadRequestIdentity? = nil,
         stagingRoot explicitStagingRoot: URL? = nil,
         installedFiles: [RepoFile]? = nil,
-        sharedComponentPlan: SharedComponentMigrationPlan? = nil
+        sharedComponentPlan: SharedComponentMigrationPlan? = nil,
+        beforeInstall: (@Sendable () async throws -> Void)? = nil
     ) async throws -> RepositoryTransferAccounting {
         // CORE-14: a foreground downloader invalidates its URLSession when its run
         // ends, so it is single-use; a second run fails typed instead of creating
@@ -1811,7 +1812,8 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
                 requestIdentity: requestIdentity,
                 stagingRoot: stagingRoot,
                 installedFiles: installedFiles,
-                sharedComponentPlan: sharedComponentPlan
+                sharedComponentPlan: sharedComponentPlan,
+                beforeInstall: beforeInstall
             )
             await finishRun(succeeded: true)
             stagingLock?.release()
@@ -1859,7 +1861,8 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         requestIdentity: ModelDownloadRequestIdentity? = nil,
         stagingRoot: URL,
         installedFiles: [RepoFile]? = nil,
-        sharedComponentPlan: SharedComponentMigrationPlan? = nil
+        sharedComponentPlan: SharedComponentMigrationPlan? = nil,
+        beforeInstall: (@Sendable () async throws -> Void)? = nil
     ) async throws -> RepositoryTransferAccounting {
         let installedFiles = installedFiles ?? files
         let installedPaths = Set(installedFiles.map(\.path))
@@ -2018,6 +2021,10 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         try await throwIfCancellationRequested()
         await state.setPhase(.installing)
         try await throwIfCancellationRequested()
+        if let beforeInstall {
+            try await beforeInstall()
+            try await throwIfCancellationRequested()
+        }
         let allowedRelativePaths = Set(
             try installedFiles.map { try Self.validatedRelativeRepoPath($0.path) }
         ).union([ModelAssetIntegrityManifest.filename])

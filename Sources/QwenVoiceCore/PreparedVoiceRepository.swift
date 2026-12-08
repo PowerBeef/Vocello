@@ -238,7 +238,34 @@ actor PreparedVoiceRepository {
         let lock = try acquireStoreLock()
         defer { releaseStoreLock(lock) }
         try reconcileLocked()
-        return try directoryContents(at: voicesDirectory)
+        return try readVoiceRecordsLocked()
+    }
+
+    /// Truly non-mutating snapshot of committed saved voices (R321-09 / M-02).
+    /// Acquires a shared lock when `.voice-store.lock` exists, creates no files
+    /// or directories, leaves candidates untouched, and fails closed if an
+    /// unfinished transaction journal still requires write recovery.
+    func listReadOnly() throws -> [PreparedVoiceStorageRecord] {
+        let lock = try acquireSharedStoreLock()
+        defer {
+            if let lock {
+                releaseStoreLock(lock)
+            }
+        }
+        if fileManager.fileExists(atPath: transactionsDirectory.path) {
+            let pendingTransactions = try reconcilableEntries(at: transactionsDirectory)
+            for transaction in pendingTransactions {
+                if !(try directoryContents(at: transaction).isEmpty) {
+                    throw PreparedVoiceRepositoryError.recoveryRequired
+                }
+            }
+        }
+        guard fileManager.fileExists(atPath: voicesDirectory.path) else { return [] }
+        return try readVoiceRecordsLocked()
+    }
+
+    private func readVoiceRecordsLocked() throws -> [PreparedVoiceStorageRecord] {
+        try directoryContents(at: voicesDirectory)
             .filter { supportedAudioExtensions.contains($0.pathExtension.lowercased()) }
             .map { audioURL in
                 let id = audioURL.deletingPathExtension().lastPathComponent
@@ -582,6 +609,29 @@ actor PreparedVoiceRepository {
         let fd = unsafe Darwin.open(root.appendingPathComponent(".voice-store.lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { throw PreparedVoiceRepositoryError.recoveryRequired }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            let failure = errno
+            Darwin.close(fd)
+            throw failure == EWOULDBLOCK || failure == EAGAIN
+                ? PreparedVoiceRepositoryError.storeBusy : PreparedVoiceRepositoryError.recoveryRequired
+        }
+        return fd
+    }
+
+    /// Non-mutating shared lock for read-only CLI/MCP queries (R321-09 / M-02).
+    /// Returns `nil` when `.voice-store.lock` does not exist yet so read-only
+    /// volumes and fresh snapshots are never written to.
+    private func acquireSharedStoreLock() throws -> Int32? {
+        let root = voicesDirectory.deletingLastPathComponent()
+        let lockPath = root.appendingPathComponent(".voice-store.lock").path
+        let fd = unsafe Darwin.open(lockPath, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else {
+            let failure = errno
+            if failure == ENOENT {
+                return nil
+            }
+            throw PreparedVoiceRepositoryError.recoveryRequired
+        }
+        guard flock(fd, LOCK_SH | LOCK_NB) == 0 else {
             let failure = errno
             Darwin.close(fd)
             throw failure == EWOULDBLOCK || failure == EAGAIN

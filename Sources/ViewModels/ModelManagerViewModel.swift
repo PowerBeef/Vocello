@@ -21,25 +21,35 @@ final class ModelManagerViewModel {
 
         let downloadedBytes: Int64
         let totalBytes: Int64?
+        let preverifiedBytes: Int64
         let completedFiles: Int
         let totalFiles: Int?
         let bytesPerSecond: Int64?
         let isStalled: Bool
         let estimatedSecondsRemaining: Double?
         let retryCount: Int
-        let statusMessage: String?
+        let retryReason: HuggingFaceDownloader.RetryReason?
         let phase: Phase
+
+        var transferAccounting: ModelTransferAccounting? {
+            ModelTransferAccounting.compute(
+                durableBytes: downloadedBytes,
+                catalogBytes: totalBytes,
+                reusedBytes: preverifiedBytes
+            )
+        }
 
         static let initial = DownloadProgress(
             downloadedBytes: 0,
             totalBytes: nil,
+            preverifiedBytes: 0,
             completedFiles: 0,
             totalFiles: nil,
             bytesPerSecond: nil,
             isStalled: false,
             estimatedSecondsRemaining: nil,
             retryCount: 0,
-            statusMessage: nil,
+            retryReason: nil,
             phase: .downloading
         )
     }
@@ -49,7 +59,7 @@ final class ModelManagerViewModel {
         case notDownloaded(message: String?)
         case downloading(progress: DownloadProgress)
         case repairAvailable(sizeBytes: Int, missingRequiredPaths: [String], message: String?)
-        case updateAvailable(sizeBytes: Int, stalePaths: [String])
+        case updateAvailable(sizeBytes: Int, stalePaths: [String], message: String? = nil)
         /// RF-59: the mode's model from an earlier Vocello must be replaced; nothing usable is
         /// installed (`ModelUpdatePlan`). Unlike `updateAvailable`, the mode cannot generate.
         case updateRequired(message: String?)
@@ -278,7 +288,10 @@ final class ModelManagerViewModel {
     }
 
     func isAvailable(_ model: TTSModel) -> Bool {
-        info(for: model).isAvailable
+        if case .downloading = statuses[model.id] {
+            return false
+        }
+        return info(for: model).isAvailable
     }
 
     func isLikelyInstalled(_ model: TTSModel) -> Bool {
@@ -487,11 +500,11 @@ final class ModelManagerViewModel {
                 label: MacInterfaceText.modelsNeedsRepair,
                 detail: message ?? repairDetail(missingRequiredPaths: missingRequiredPaths)
             )
-        case .updateAvailable:
+        case .updateAvailable(_, _, let message):
             return ModelPackagePresentation(
                 kind: .updateAvailable,
                 label: MacInterfaceText.modelsUpdateAvailable,
-                detail: MacInterfaceText.modelsUpdateAvailableDetail
+                detail: message ?? MacInterfaceText.modelsUpdateAvailableDetail
             )
         case .updateRequired(let message):
             return ModelPackagePresentation(
@@ -597,7 +610,7 @@ final class ModelManagerViewModel {
         switch statuses[model.id] {
         case .downloaded(let sizeBytes),
              .repairAvailable(let sizeBytes, _, _),
-             .updateAvailable(let sizeBytes, _):
+             .updateAvailable(let sizeBytes, _, _):
             guard sizeBytes > 0 else { return nil }
             return Self.formattedFileSize(Int64(sizeBytes))
         case .notDownloaded, .updateRequired:
@@ -864,8 +877,8 @@ final class ModelManagerViewModel {
         ModelUpdateBannerState.derive(
             remaining: modelUpdateCandidates.map { model in
                 var fraction: Double?
-                if case .downloading(let progress) = statuses[model.id], let total = progress.totalBytes, total > 0 {
-                    fraction = Double(progress.downloadedBytes) / Double(total)
+                if case .downloading(let progress) = statuses[model.id] {
+                    fraction = progress.transferAccounting?.fraction
                 }
                 return ModelUpdateBannerState.Remaining(
                     paused: updatePlan.isPaused(model.mode), active: isDownloadActive(model.id), fraction: fraction
@@ -880,8 +893,8 @@ final class ModelManagerViewModel {
     func studioModelUpdate(for mode: GenerationMode) -> StudioModelUpdate? {
         guard let model = recommendedVariant(for: mode), needsModelUpdate(model) else { return nil }
         guard case .downloading(let progress) = statuses[model.id] else { return .required }
-        guard let total = progress.totalBytes, total > 0 else { return .updating(fraction: nil) }
-        return .updating(fraction: min(1, Double(progress.downloadedBytes) / Double(total)))
+        guard let accounting = progress.transferAccounting else { return .updating(fraction: nil) }
+        return .updating(fraction: min(1, accounting.fraction))
     }
 
     /// Studio's readiness title and detail while the mode has no usable model.
@@ -937,10 +950,15 @@ final class ModelManagerViewModel {
             return MacInterfaceText.modelsStalled
         }
         var details: [String] = []
-        if let totalBytes = progress.totalBytes, totalBytes > 0 {
-            let downloaded = Self.formattedFileSize(progress.downloadedBytes)
-            let total = Self.formattedFileSize(totalBytes)
+        if let accounting = progress.transferAccounting {
+            let downloaded = Self.formattedFileSize(accounting.completedBytes)
+            let total = Self.formattedFileSize(accounting.totalBytes)
             details.append(MacInterfaceText.modelsBytesProgress(downloaded, total))
+            if accounting.reusedBytes > 0 {
+                details.append(
+                    MacInterfaceText.presentation.downloadReusedShared(Self.formattedFileSize(accounting.reusedBytes))
+                )
+            }
         } else if let totalFiles = progress.totalFiles, totalFiles > 0 {
             details.append(MacInterfaceText.modelsFilesProgress(String(progress.completedFiles), String(totalFiles)))
         }
@@ -953,10 +971,13 @@ final class ModelManagerViewModel {
             details.append(MacInterfaceText.modelsEtaSeconds(String(max(1, Int(eta.rounded())))))
         }
         if progress.phase == .retrying, progress.retryCount > 0 {
-            details.append(MacInterfaceText.modelsRetryReuse(String(progress.retryCount)))
-        }
-        if let statusMessage = progress.statusMessage, !statusMessage.isEmpty {
-            details.append(statusMessage)
+            if let reason = progress.retryReason.flatMap(MacInterfaceText.presentation.downloadRetryReasonDetail) {
+                details.append(
+                    MacInterfaceText.presentation.downloadRetryReason(progress.retryCount, reason: reason)
+                )
+            } else {
+                details.append(MacInterfaceText.modelsRetryReuse(String(progress.retryCount)))
+            }
         }
         return details.isEmpty ? nil : details.joined(separator: " · ")
     }
@@ -1040,16 +1061,17 @@ final class ModelManagerViewModel {
         do {
             downloadPlan = try TTSContract.productionDownloadPlan(for: model)
         } catch {
-            lastFailureMessages[modelID] = error.localizedDescription
-            // No download ran, so no completion records it: recorded here.
             let failure = ModelUpdateFailure.classify(error)
+            let message = MacInterfaceText.modelDeliveryErrorMessage(error, failureClass: failure)
+            lastFailureMessages[modelID] = message
+            // No download ran, so no completion records it: recorded here.
             Task { await recordUpdateFailure(of: model, failure) }
             // Reuse the last full snapshot: a fresh main-actor snapshot is size-only
             // and would hide a digest failure the background pass already found.
             statuses[modelID] = status(
                 for: model,
                 info: modelInfoByID[modelID] ?? localModelInfo(for: model),
-                failureMessage: error.localizedDescription
+                failureMessage: message
             )
             startPendingDownloads()
             return
@@ -1067,7 +1089,6 @@ final class ModelManagerViewModel {
         staleTask?.cancel()
 
         try? fileManager.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
-        removeInstallMetadata(for: model)
 
         let diagnostics = ModelDownloadDiagnosticsStore(
             directory: modelsDirectory
@@ -1097,6 +1118,22 @@ final class ModelManagerViewModel {
                 await staleDownloader.cancel()
                 await staleTask?.value
             }
+            guard self.isCurrentEpoch(epoch, for: modelID) else { return }
+            let targetExistsBeforePlan = self.fileManager.fileExists(atPath: targetDir.path)
+            if targetExistsBeforePlan {
+                if self.isDeletionBlockedByAnotherEngineHost {
+                    self.lastFailureMessages[modelID] = MacInterfaceText.modelsUpdateBlockedEngineHost
+                    self.pendingUpdateFailures[modelID] = .other
+                    await self.handleMutationCompletion(for: modelID)
+                    return
+                }
+                if ModelDeletionSequence.gate(for: modelID, engine: self.engine) == .busy {
+                    self.lastFailureMessages[modelID] = MacInterfaceText.modelsUpdateBlockedBusy
+                    self.pendingUpdateFailures[modelID] = .other
+                    await self.handleMutationCompletion(for: modelID)
+                    return
+                }
+            }
             let delivery: ProductionModelCatalog.ArtifactDeliveryPlan
             do {
                 let catalog = downloadPlan.catalog
@@ -1115,8 +1152,50 @@ final class ModelManagerViewModel {
                 }.value
             } catch {
                 guard self.isCurrentEpoch(epoch, for: modelID) else { return }
-                self.lastFailureMessages[modelID] = error.localizedDescription
-                self.pendingUpdateFailures[modelID] = ModelUpdateFailure.classify(error)
+                let failure = ModelUpdateFailure.classify(error)
+                self.lastFailureMessages[modelID] = MacInterfaceText.modelDeliveryErrorMessage(
+                    error,
+                    failureClass: failure
+                )
+                self.pendingUpdateFailures[modelID] = failure
+                await self.handleMutationCompletion(for: modelID)
+                return
+            }
+            guard self.isCurrentEpoch(epoch, for: modelID) else { return }
+            let overwriteOutcome = await ModelDeletionSequence.prepareForOverwrite(
+                modelID: modelID,
+                targetExists: self.fileManager.fileExists(atPath: targetDir.path),
+                engine: self.engine,
+                externalHostBusy: { self.isDeletionBlockedByAnotherEngineHost },
+                unloadFailed: { error in
+                    if DebugMode.isEnabled {
+                        let summary = DiagnosticPrivacy.summary(of: error).description
+                        ModelManagerLog.logger.error(
+                            "[ModelManagerViewModel] unload before repair/update failed: \(summary, privacy: .public)"
+                        )
+                    }
+                }
+            )
+            guard self.isCurrentEpoch(epoch, for: modelID) else { return }
+            switch overwriteOutcome {
+            case .proceed:
+                break
+            case .cancelled:
+                await self.handleMutationCompletion(for: modelID)
+                return
+            case .blockedByExternalHost:
+                self.lastFailureMessages[modelID] = MacInterfaceText.modelsUpdateBlockedEngineHost
+                self.pendingUpdateFailures[modelID] = .other
+                await self.handleMutationCompletion(for: modelID)
+                return
+            case .blockedByActiveGeneration:
+                self.lastFailureMessages[modelID] = MacInterfaceText.modelsUpdateBlockedBusy
+                self.pendingUpdateFailures[modelID] = .other
+                await self.handleMutationCompletion(for: modelID)
+                return
+            case .failedEngineRelease:
+                self.lastFailureMessages[modelID] = MacInterfaceText.modelsUpdateBlockedUnloadFailed
+                self.pendingUpdateFailures[modelID] = .other
                 await self.handleMutationCompletion(for: modelID)
                 return
             }
@@ -1133,6 +1212,34 @@ final class ModelManagerViewModel {
         downloadTasks[modelID] = task
     }
 
+    private struct OverwriteBlockedError: Error {
+        let outcome: ModelDeletionSequence.OverwriteOutcome
+    }
+
+    private func prepareForPreInstallOverwrite(
+        modelID: String,
+        epoch: Int,
+        targetDir: URL
+    ) async -> ModelDeletionSequence.OverwriteOutcome {
+        guard isCurrentEpoch(epoch, for: modelID) else {
+            return .cancelled
+        }
+        return await ModelDeletionSequence.prepareForOverwrite(
+            modelID: modelID,
+            targetExists: fileManager.fileExists(atPath: targetDir.path),
+            engine: engine,
+            externalHostBusy: { self.isDeletionBlockedByAnotherEngineHost },
+            unloadFailed: { error in
+                if DebugMode.isEnabled {
+                    let summary = DiagnosticPrivacy.summary(of: error).description
+                    ModelManagerLog.logger.error(
+                        "[ModelManagerViewModel] pre-install unload failed: \(summary, privacy: .public)"
+                    )
+                }
+            }
+        )
+    }
+
     /// Runs one model's repo download to completion and reconciles status. The
     /// concurrency slot is released in `handleMutationCompletion` when this returns.
     private func runModelDownload(
@@ -1145,6 +1252,7 @@ final class ModelManagerViewModel {
         delivery: ProductionModelCatalog.ArtifactDeliveryPlan
     ) async {
         do {
+            let modelID = model.id
             let transferAccounting = try await downloader.downloadFiles(
                 delivery.filesToDownload,
                 repo: artifact.repo,
@@ -1152,11 +1260,27 @@ final class ModelManagerViewModel {
                 to: targetDir,
                 requestIdentity: ModelDownloadRequestIdentity(
                     logicalRequestID: UUID().uuidString,
-                    modelID: model.id,
+                    modelID: modelID,
                     artifactVersion: artifact.artifactVersion
                 ),
                 installedFiles: delivery.installedFiles,
-                sharedComponentPlan: delivery.sharedComponentPlan
+                sharedComponentPlan: delivery.sharedComponentPlan,
+                beforeInstall: { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    let gateOutcome = await self.prepareForPreInstallOverwrite(
+                        modelID: modelID,
+                        epoch: epoch,
+                        targetDir: targetDir
+                    )
+                    switch gateOutcome {
+                    case .proceed:
+                        return
+                    case .cancelled:
+                        throw CancellationError()
+                    case .blockedByExternalHost, .blockedByActiveGeneration, .failedEngineRelease:
+                        throw OverwriteBlockedError(outcome: gateOutcome)
+                    }
+                }
             )
             guard isCurrentEpoch(epoch, for: model.id) else { return }
             let postDownloadSnapshot = localModelInfo(for: model)
@@ -1164,6 +1288,7 @@ final class ModelManagerViewModel {
                 lastFailureMessages[model.id] = MacInterfaceText.modelsDownloadIncomplete
                 pendingUpdateFailures[model.id] = .verification
             } else {
+                lastFailureMessages.removeValue(forKey: model.id)
                 persistInstallMetadata(for: model, snapshot: postDownloadSnapshot)
                 diagnostics.recordSuccess(
                     expectedBytes: model.estimatedDownloadBytes ?? Int64(postDownloadSnapshot.sizeBytes),
@@ -1172,29 +1297,42 @@ final class ModelManagerViewModel {
             }
         } catch is CancellationError {
             guard isCurrentEpoch(epoch, for: model.id) else { return }
+        } catch let blocked as OverwriteBlockedError {
+            guard isCurrentEpoch(epoch, for: model.id) else { return }
+            switch blocked.outcome {
+            case .blockedByExternalHost:
+                lastFailureMessages[model.id] = MacInterfaceText.modelsUpdateBlockedEngineHost
+            case .blockedByActiveGeneration:
+                lastFailureMessages[model.id] = MacInterfaceText.modelsUpdateBlockedBusy
+            case .failedEngineRelease:
+                lastFailureMessages[model.id] = MacInterfaceText.modelsUpdateBlockedUnloadFailed
+            case .proceed, .cancelled:
+                break
+            }
+            pendingUpdateFailures[model.id] = .other
         } catch let dlError as HuggingFaceDownloader.DownloadError {
             guard isCurrentEpoch(epoch, for: model.id) else { return }
             switch dlError {
             case .cancelled:
                 lastFailureMessages.removeValue(forKey: model.id)
             default:
-                ModelDownloadDiagnosticsStore(
-                    directory: modelsDirectory
-                        .deletingLastPathComponent()
-                        .appendingPathComponent("diagnostics/model-downloads", isDirectory: true)
-                ).recordFailure(classification: "download", error: dlError)
-                lastFailureMessages[model.id] = dlError.localizedDescription
-                pendingUpdateFailures[model.id] = ModelUpdateFailure.classify(dlError)
+                diagnostics.recordFailure(classification: "download", error: dlError)
+                let failure = ModelUpdateFailure.classify(dlError)
+                lastFailureMessages[model.id] = MacInterfaceText.modelDeliveryErrorMessage(
+                    dlError,
+                    failureClass: failure
+                )
+                pendingUpdateFailures[model.id] = failure
             }
         } catch {
             guard isCurrentEpoch(epoch, for: model.id) else { return }
-            ModelDownloadDiagnosticsStore(
-                directory: modelsDirectory
-                    .deletingLastPathComponent()
-                    .appendingPathComponent("diagnostics/model-downloads", isDirectory: true)
-            ).recordFailure(classification: "download", error: error)
-            lastFailureMessages[model.id] = error.localizedDescription
-            pendingUpdateFailures[model.id] = ModelUpdateFailure.classify(error)
+            diagnostics.recordFailure(classification: "download", error: error)
+            let failure = ModelUpdateFailure.classify(error)
+            lastFailureMessages[model.id] = MacInterfaceText.modelDeliveryErrorMessage(
+                error,
+                failureClass: failure
+            )
+            pendingUpdateFailures[model.id] = failure
         }
         await handleMutationCompletion(for: model.id)
     }
@@ -1295,7 +1433,13 @@ final class ModelManagerViewModel {
         case .deleted:
             break
         case .failed(.fileRemoval):
-            lastFailureMessages[model.id] = removalError?.localizedDescription
+            if let removalError, DebugMode.isEnabled {
+                let summary = DiagnosticPrivacy.summary(of: removalError).description
+                ModelManagerLog.logger.error(
+                    "[ModelManagerViewModel] model file removal failed: \(summary, privacy: .public)"
+                )
+            }
+            lastFailureMessages[model.id] = MacInterfaceText.presentation.modelRemovalFailed
             await handleMutationCompletion(for: model.id)
             return outcome
         case .blockedByActiveGeneration, .failed(.engineRelease), .failed(.downloadStop):
@@ -1475,18 +1619,23 @@ final class ModelManagerViewModel {
             if case .downloading = statuses[id] { continue }
 
             let snapshot = snapshotByID[id] ?? localModelInfo(for: model)
-            let failureMessage = lastFailureMessages[id]
             if snapshot.complete {
-                lastFailureMessages.removeValue(forKey: id)
+                if !snapshot.updateAvailable {
+                    lastFailureMessages.removeValue(forKey: id)
+                }
                 persistInstallMetadata(for: model, snapshot: snapshot)
             }
-            statuses[id] = status(for: model, info: snapshot, failureMessage: failureMessage)
+            statuses[id] = status(for: model, info: snapshot, failureMessage: lastFailureMessages[id])
         }
     }
 
     private func status(for model: TTSModel, info: ModelInfo, failureMessage: String?) -> ModelStatus {
         if info.updateAvailable {
-            return .updateAvailable(sizeBytes: info.sizeBytes, stalePaths: info.staleCatalogPaths)
+            return .updateAvailable(
+                sizeBytes: info.sizeBytes,
+                stalePaths: info.staleCatalogPaths,
+                message: failureMessage
+            )
         }
         if info.complete {
             return .downloaded(sizeBytes: info.sizeBytes)
@@ -1683,7 +1832,9 @@ final class ModelManagerViewModel {
         let snapshot = localModelInfo(for: model)
         modelInfoByID[model.id] = snapshot
         if snapshot.complete {
-            lastFailureMessages.removeValue(forKey: model.id)
+            if !snapshot.updateAvailable {
+                lastFailureMessages.removeValue(forKey: model.id)
+            }
             persistInstallMetadata(for: model, snapshot: snapshot)
         } else if !snapshot.downloaded {
             removeInstallMetadata(for: model)
@@ -1826,13 +1977,14 @@ final class ModelManagerViewModel {
             progress: DownloadProgress(
                 downloadedBytes: progress.downloadedBytes,
                 totalBytes: progress.totalBytes > 0 ? progress.totalBytes : nil,
+                preverifiedBytes: progress.preverifiedBytes,
                 completedFiles: progress.completedFiles,
                 totalFiles: progress.totalFiles > 0 ? progress.totalFiles : nil,
                 bytesPerSecond: progress.bytesPerSecond,
                 isStalled: progress.isStalled,
                 estimatedSecondsRemaining: progress.estimatedSecondsRemaining,
                 retryCount: progress.retryCount,
-                statusMessage: progress.statusMessage,
+                retryReason: progress.retryReason,
                 phase: DownloadProgress.Phase(progress.phase)
             )
         )

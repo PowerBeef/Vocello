@@ -118,25 +118,63 @@ final class IOSSavedOutputsDestinationTests: XCTestCase {
         XCTAssertNil(IOSSavedOutputsDestination.exportIssue)
     }
 
-    /// IOS-25: a folder that went away is reported, not skipped in silence;
-    /// clearing the folder ends the report.
+    /// IOS-25 / R321-09 M-05: a folder that went away is resolved off the main actor
+    /// and recorded, not skipped in silence; clearing the folder ends the report.
     func testAFolderThatWentAwayIsRecorded() async throws {
         try IOSSavedOutputsDestination.setFolder(folder)
         try FileManager.default.removeItem(at: folder)
         let take = try clip("custom_take.wav")
-        let copy = IOSSavedOutputsDestination.exportIfConfigured(
+        let copy = try XCTUnwrap(IOSSavedOutputsDestination.exportIfConfigured(
             internalAudioPath: take.path, generationMode: "custom"
-        ) { _ in true }
-        if let copy {
-            // The bookmark still resolved to the old place; the copy cannot land there.
-            let copied = await copy.value
-            XCTAssertFalse(copied)
-            XCTAssertEqual(IOSSavedOutputsDestination.exportIssue, .copyFailed)
-        } else {
-            XCTAssertEqual(IOSSavedOutputsDestination.exportIssue, .folderUnavailable)
-        }
+        ) { _ in true })
+        let copied = await copy.value
+        XCTAssertFalse(copied)
+        XCTAssertTrue(
+            IOSSavedOutputsDestination.exportIssue == .folderUnavailable
+                || IOSSavedOutputsDestination.exportIssue == .copyFailed
+        )
         IOSSavedOutputsDestination.clearFolder()
         XCTAssertNil(IOSSavedOutputsDestination.exportIssue)
+    }
+
+    func testCorruptBookmarkResolvesOffMainActorToFolderUnavailableAndRespectsFolderClear() async throws {
+        try IOSSavedOutputsDestination.setFolder(folder)
+        IOSSavedOutputsDestination.storeRefreshedBookmark(Data("not-a-valid-bookmark".utf8))
+        let take = try clip("custom_corrupt_bookmark.wav")
+        let copy = try XCTUnwrap(IOSSavedOutputsDestination.exportIfConfigured(
+            internalAudioPath: take.path, generationMode: "custom"
+        ) { _ in true })
+        let copied = await copy.value
+        XCTAssertFalse(copied)
+        XCTAssertEqual(IOSSavedOutputsDestination.exportIssue, .folderUnavailable)
+
+        // Clearing the folder before the async failure lands drops the late `.folderUnavailable`.
+        try IOSSavedOutputsDestination.setFolder(folder)
+        IOSSavedOutputsDestination.storeRefreshedBookmark(Data("still-invalid".utf8))
+        let lateCopy = try XCTUnwrap(IOSSavedOutputsDestination.exportIfConfigured(
+            internalAudioPath: take.path, generationMode: "custom"
+        ) { _ in true })
+        IOSSavedOutputsDestination.clearFolder()
+        let lateCopied = await lateCopy.value
+        XCTAssertFalse(lateCopied)
+        XCTAssertNil(IOSSavedOutputsDestination.exportIssue)
+    }
+
+    func testClearingFolderWhileValidBookmarkResolvesOffMainActorSkipsCopy() async throws {
+        try IOSSavedOutputsDestination.setFolder(folder)
+        let take = try clip("custom_cleared_during_resolve.wav")
+        let copy = try XCTUnwrap(IOSSavedOutputsDestination.exportIfConfigured(
+            internalAudioPath: take.path, generationMode: "custom"
+        ) { _ in true })
+        // Clear on `@MainActor` before the detached bookmark resolution re-enters `@MainActor`.
+        IOSSavedOutputsDestination.clearFolder()
+        let copied = await copy.value
+        XCTAssertFalse(copied)
+        XCTAssertNil(IOSSavedOutputsDestination.exportIssue)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: folder.appendingPathComponent(take.lastPathComponent).path),
+            "Clearing Saved outputs while a valid bookmark resolves must not copy into the cleared folder"
+        )
     }
 
     /// A3-01: a copy that cannot land never costs the user a same-named file

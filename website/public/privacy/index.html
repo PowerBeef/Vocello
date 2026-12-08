@@ -33,8 +33,9 @@
         -webkit-font-smoothing: antialiased;
       }
       .wrap { max-width: 720px; margin: 0 auto; padding: 64px 24px 96px; }
-      a { color: var(--accent); text-decoration: none; }
-      a:hover { text-decoration: underline; }
+      a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+      a:hover { text-decoration-thickness: 2px; }
+      a:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
       .back { font-size: 14px; color: var(--faint); display: inline-block; margin-bottom: 28px; }
       h1 { font-size: clamp(30px, 6vw, 42px); line-height: 1.1; letter-spacing: -0.01em; margin: 0 0 6px; }
       .updated { color: var(--faint); font-size: 14px; margin: 0 0 8px; }

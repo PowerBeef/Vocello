@@ -137,7 +137,7 @@ export const EngineeringDetail = () => (
         <p className="section-note">Measured, not promised</p>
         <h1 id="eng-title" className="section-title page-title">A first-party engine, measured take by take.</h1>
         <p className="section-sub">
-          The speed chart pools two records on Vocello's benchmark host, a Mac mini M6
+          The speed chart pools three records on Vocello's benchmark host, a Mac mini M6
           with 16 GB: Vocello 3.2.0 (build 32) with each mode's one model, measured on
           November 26, 2026 on Xcode 27.2, matching the compiler that builds the release.
           The earlier streaming-reduction figures in the ledger come from records on the

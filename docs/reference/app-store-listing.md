@@ -1,8 +1,8 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-05
-summary: App Store listing draft for Vocello for iPhone 3.2.0 (en-US), reconciled from the 2026-11-01/10 App Store Connect 3.0.0 entry against the shipped attn hybrid baseline (retained unchanged for 3.2 under RF-70) and RF-73 App Store readiness safeguards. Pushing remaining updates to App Store Connect needs a separate explicit request.
+reviewed: 2026-12-07
+summary: Live App Store listing record for Vocello for iPhone 3.2.0 (en-US, READY_FOR_SALE since 2026-12-06 at 147 territories; EU-27 pending EU DSA trader verification under BKL-41). Any update to App Store Connect requires an explicit maintainer request.
 sourceOfTruth:
   - config/public-product-facts.json
   - Sources/Resources/qwenvoice_contract.json
@@ -14,7 +14,7 @@ sourceOfTruth:
 ---
 # App Store listing: Vocello for iPhone 3.2.0 (en-US)
 
-**Status: Submitted to App Store Review on `2026-12-05` (`RF-16` closed). Version `3.2.0` (`9b81e984-745c-4fa9-898b-3acd1fee09ea`, `MANUAL` release, build `34` / `v3.2.0-ios.4`) and `Design & Clone Export` (`6809878634`, `v1`) are both `WAITING_FOR_REVIEW` inside combined submission `958be849-7f34-4dfc-8bfc-500a69ff5cf6` at `147` territories (`CHN` excluded; EU-27 pending EU DSA Trader verification under `BKL-41`).**
+**Status: Live on the App Store since `2026-12-06` (`READY_FOR_SALE` / `READY_FOR_DISTRIBUTION`). First-try App Review approval (`958be849-7f34-4dfc-8bfc-500a69ff5cf6` `COMPLETE`) shipped iOS `3.2.0` (`9b81e984-745c-4fa9-898b-3acd1fee09ea`, build `34` / `v3.2.0-ios.4`) and `Design & Clone Export` (`6809878634`, `APPROVED`) across `147` territories (`CHN` excluded; EU-27 pending EU DSA Trader verification under `BKL-41`).**
 On 2026-11-01 (ASR-05), at the maintainer's request, the subtitle "Local AI voice studio", the
 promotional text, description, keywords and marketing URL, and the App Review contact and notes were
 entered in App Store Connect on version 3.0.0 and read back byte-identical. On 2026-11-02 (iPhone 15
@@ -45,7 +45,7 @@ Every claim below traces to a source listed above. Counts in parentheses are App
 | Privacy Policy URL | https://vocello.vercel.app/privacy/ | Matches the website canonical URL and in-app Settings link. |
 | Terms of Use URL | https://vocello.vercel.app/terms/ | Linked from onboarding, inline cloning consent, Export Purchase, and Settings → Privacy & Permissions. |
 | Age Rating | 13+ (`RF-62` closed 2026-11-27) | Raised from 4+ on 2026-11-25 (`THIRTEEN_PLUS`) and completed on 2026-11-27 with Apple's Nov 16 descriptors (`Shared Location = No`, `Dating and Relationships = No`), verified via read-only `asc age-rating view` readback. |
-| Territories | 147 live → 174 target (of 175) | Live ASC currently sits at 147 (27 EU + `CN` excluded, `KR` enabled). Maintainer decided 2026-11-29 to wait for EU DSA Trader verification (submitted 2026-11-29) and enable the 27 EU territories on both app and export IAP (`BKL-41`) before submitting `3.2.0` at **174 territories** (`CN` stays excluded). |
+| Territories | 147 live → 174 target (of 175) | Live on the App Store at 147 territories (27 EU + `CN` excluded, `KR` enabled). Once EU DSA Trader verification completes, enable the 27 EU territories on both app and export IAP (`BKL-41`) to reach **174 territories** (`CN` stays excluded). |
 
 ## Version 3.2.0
 

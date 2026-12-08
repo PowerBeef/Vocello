@@ -73,7 +73,7 @@ export const validateText = ({ indexHTML, sources, publicFacts, publicRoot }) =>
   for (const match of combined.matchAll(/href=["'`]#([^"'`]+)["'`]/g)) {
     if (!ids.has(match[1])) errors.push(`internal link #${match[1]} has no static target`);
   }
-  for (const match of combined.matchAll(/\b(?:src|shot)\s*(?::|=)\s*["'`]\/?(assets\/[^"'`]+)["'`]/g)) {
+  for (const match of combined.matchAll(/\b(?:src|shot|poster)\s*(?::|=)\s*["'`]\/?(assets\/[^"'`]+)["'`]/g)) {
     if (!fs.existsSync(path.join(publicRoot, match[1]))) errors.push(`missing public asset: ${match[1]}`);
     // WEB-02: a screenshot is served as AVIF with its PNG as the fallback.
     const avif = match[1].replace(/\.png$/, ".avif");
@@ -189,10 +189,12 @@ export const validateRepository = () => {
     name: path.relative(repositoryRoot, file),
     text: fs.readFileSync(file, "utf8"),
   }));
+  const publicFacts = JSON.parse(fs.readFileSync(path.join(repositoryRoot, "config/public-product-facts.json"), "utf8"));
+  const publicDisplayVersion = publicFacts?.stableMacRelease?.version?.replace(/\.0$/, "");
   const textErrors = validateText({
     indexHTML: fs.readFileSync(path.join(websiteRoot, "index.html"), "utf8"),
     sources,
-    publicFacts: JSON.parse(fs.readFileSync(path.join(repositoryRoot, "config/public-product-facts.json"), "utf8")),
+    publicFacts,
     publicRoot: path.join(websiteRoot, "public"),
   });
   const pageErrors = SITE_PAGES.flatMap(({ page, html, path: pagePath }) => {
@@ -202,6 +204,9 @@ export const validateRepository = () => {
     const errors = validatePageHead(text, html, pagePath);
     if (!text.includes(`<div id="root" data-page="${page}"></div>`)) {
       errors.push(`${html} does not name its page on the root element`);
+    }
+    if (!publicDisplayVersion || !text.includes(`Vocello ${publicDisplayVersion}`)) {
+      errors.push(`${html} metadata does not match the public stable Mac release`);
     }
     return errors;
   });

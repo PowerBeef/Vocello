@@ -37,7 +37,7 @@ export const Listen = () => {
   };
 
   return (
-    <section className="section listen-section" id="listen">
+    <section className="section listen-section" id="listen" aria-labelledby="listen-title">
       <audio
         ref={audioRef}
         preload="none"
@@ -47,7 +47,7 @@ export const Listen = () => {
       <div className="container">
         <div className="section-head listen-head">
           <p className="section-note">Listen first</p>
-          <h2 className="section-title">Hear it before you install.</h2>
+          <h2 id="listen-title" className="section-title">Hear it before you install.</h2>
           <p className="section-sub">
             Four takes made locally, from a built-in speaker or a voice described in words,
             including a Japanese line and a 31 second narration. They were made with versions
@@ -71,11 +71,12 @@ export const Listen = () => {
                   </span>
                   <span className="listen-voice" title={s.voice}>{s.voice}</span>
                 </div>
-                <blockquote className="listen-quote">
+                <blockquote className="listen-quote" lang={s.lang}>
                   &ldquo;{s.quote}&rdquo;
                 </blockquote>
                 <div className="listen-row-controls">
                   <button
+                    type="button"
                     className="play-btn"
                     aria-label={`Play ${s.mode} sample: ${s.name}`}
                     aria-pressed={isPlaying}

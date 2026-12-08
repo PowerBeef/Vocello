@@ -1,8 +1,8 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-05
-summary: The 3.2 release path (Mac/CLI 3.2.0 live public release under RF-71; iOS 3.2.0 build 34 + Design & Clone Export submitted to App Review on 2026-12-05 under RF-16, WAITING_FOR_REVIEW), the October 12 rebaseline, maintainer decisions, and focus-lock rules.
+reviewed: 2026-12-07
+summary: Historical 3.2 release path (Mac/CLI 3.2.0 live since 2026-11-26 under RF-71; iOS 3.2.0 build 34 + Design & Clone Export live on the App Store since 2026-12-06), October 12 rebaseline, maintainer decisions, and transition to release-3-2-1-2026-12 focus lock.
 sourceOfTruth:
   - config/roadmap.json
   - config/quality-promotion-contract.json
@@ -11,17 +11,15 @@ sourceOfTruth:
 ---
 # Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission
 
-**Decision of 2026-11-21 (updated through 2026-12-05).** Mac and CLI 3.1.0 shipped on 2026-11-17
-(`RF-61`) and **3.2.0** shipped live on 2026-11-26 (`v3.2.0`, `RF-71`, `33e65c15`). There are **no
-more 3.1 TestFlight builds** and no iOS 3.1 App Store release: on **2026-12-05**, **iOS `3.2.0`**
-(`v3.2.0-ios.4`, build **`34`**, `MANUAL` release) and **`Design & Clone Export`** (`6809878634`, `v1`)
-were submitted together in App Store Connect review submission **`958be849-7f34-4dfc-8bfc-500a69ff5cf6`**
-(`WAITING_FOR_REVIEW` at **`147` territories** — `CHN` excluded; EU-27 pending EU DSA Trader
-verification under `BKL-41`), closing **`RF-16`** after all prerequisite gates (`RF-02`, `RF-12`,
-`RF-15`, `RF-17`, `RF-35`, `RF-41`, `RF-42`, `RF-44`–`RF-48`, `RF-51`, `RF-52`, `RF-54`, `RF-55`,
-`RF-57`, `RF-59`, `RF-62`, `RF-63`, `RF-65`, `RF-66`, `RF-68`–`RF-70`, `RF-72`, `RF-73`, `ASR-02`,
-`ASR-04`–`ASR-06`, `ASR-09`, `ASR-11`, `AUD-01`, `AUD-02`, `AUD-07`, `AUD-09`) closed. Where
-historical notes or earlier items say 3.0.0 or 3.1.0 for the iPhone submission, read **3.2.0**.
+**Decision of 2026-11-21 (updated through 2026-12-07).** Mac and CLI 3.1.0 shipped on 2026-11-17
+(`RF-61`) and **3.2.0** shipped live on 2026-11-26 (`v3.2.0`, `RF-71`, `33e65c15`). **Vocello for
+iPhone `3.2.0`** (`v3.2.0-ios.4`, build **`34`**) and **`Design & Clone Export`** (`6809878634`,
+`APPROVED`) passed first-try App Store Review (`958be849-7f34-4dfc-8bfc-500a69ff5cf6` `COMPLETE`)
+and launched live on **2026-12-06** across **`147` territories** (`CHN` excluded; EU-27 pending EU
+DSA Trader verification under `BKL-41`). On **2026-12-07**, `config/roadmap.json`'s `focusLock`
+transitioned from `release-first-3-0-2026-09` (parked complete) to **`release-3-2-1-2026-12`** for
+the sample-preserving `3.2.1` maintenance release (`R321-01`–`R321-09`). Where historical notes or
+earlier items say 3.0.0 or 3.1.0 for the iPhone submission, read **3.2.0**.
 
 **Decision of 2026-11-14 (superseded for iOS by 2026-11-21).** There was no iOS 3.0 release: Mac and
 CLI 3.1 shipped first (`RF-61`), while iPhone-only checks waited for a phone window. The October 12

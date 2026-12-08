@@ -18,7 +18,7 @@ const FACTS = [
   {
     icon: "infinity",
     k: "No meter",
-    v: "No subscription, credits or price per character. Generate as much as your Mac can hold.",
+    v: "No subscription, credits or price per character. Generate as much as your device can hold.",
   },
   {
     icon: "github",
@@ -40,7 +40,7 @@ export const Privacy = () => (
     <div className="container">
       <header className="section-head section-head--center">
         <p className="section-note">Private by design</p>
-        <h2 id="privacy-title" className="section-title privacy-title">Your words stay on your Mac.</h2>
+        <h2 id="privacy-title" className="section-title privacy-title">Your words stay on your device.</h2>
         <p className="section-sub">
           Vocello generates speech on your own Apple Silicon. The privacy is not a setting:
           it is how the app is built.

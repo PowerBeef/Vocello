@@ -17,7 +17,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 | Plan | Status | Owner | Progress |
 | --- | --- | --- | --- |
-| `release-3-2-1-2026-12` | active | backend-and-platform | 0/9 (0%) |
+| `release-3-2-1-2026-12` | active | backend-and-platform | 8/9 (89%) |
 | `audit-remediation-2026-09` | parked | backend-and-platform | 3/8 (38%) |
 | `autonomous-validation-remediation-2026-08` | parked | release-qa | 13/17 (76%) |
 | `benchmark-telemetry-audit-2026-09` | parked | backend-and-platform | 2/6 (33%) |
@@ -29,8 +29,8 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 | `ios-generation-startup-reliability-2026-08` | parked | backend-and-platform | 4/6 (67%) |
 | `ios-settings-2026-08` | parked | ios | 3/5 (60%) |
 | `macos-ui-fidelity-2026-09` | parked | backend-and-platform | 7/8 (88%) |
-| `post-3-0-backlog-2026-10` | parked | release-qa | 62/97 (64%) |
-| `project-audit-2026-09` | parked | backend-and-platform | 25/32 (78%) |
+| `post-3-0-backlog-2026-10` | parked | release-qa | 68/97 (70%) |
+| `project-audit-2026-09` | parked | backend-and-platform | 26/32 (81%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
 | `release-first-3-0-2026-09` | parked | release-qa | 91/96 (95%) |
@@ -40,7 +40,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
 
-### Mac, remotely (77)
+### Mac, remotely (68)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
@@ -65,7 +65,6 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `BKL-91` (parked) macOS UI parity for iOS 3.2 AI consent and notice sheets
 - `BKL-92` (parked) Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app (also: At the keyboard)
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: At the keyboard)
-- `BKL-94` (parked) Pair IOSDeviceEligibilityPolicy's iPad16+ wildcard with a runtime RAM floor
 - `BKL-95` (parked) Replace residual try! default decodes and as! layer casts in VocelloQwen3Core
 - `BKL-96` (parked) Modularize publish_benchmark_history.py and benchmark_history.py
 - `BT-01` (parked) Trustworthy memory evidence
@@ -108,14 +107,6 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `QC-04` (parked) Lanes on QC v2
 - `QC-06` (parked) Product follow-ups surfaced by QC
 - `QC-08` (parked) In-app Fast QC v9: relative silence, ending fade and loudness
-- `R321-01` (in-flight) Harden CI, release pipeline, and supply-chain gates for 3.2.1
-- `R321-02` (planned) Gate iOS Metal submission budget to pre-NAX Apple GPU families
-- `R321-03` (planned) Shared Qwen3-TTS RoPE, clone-cache, and player-tick micro-optimizations
-- `R321-04` (planned) Fix core runtime, transcriber, recorder, player, and Mac batch reliability bugs
-- `R321-05` (planned) Harden CLI and 17-tool MCP stdout framing, concurrency, export, and parsing
-- `R321-06` (planned) Harden iOS audio teardown, consent gate, error privacy, offline export, and iPad floor
-- `R321-07` (planned) Polish iOS UX, 10-language localization, download Wi-Fi state, and dialogs
-- `R321-08` (planned) Polish website accessibility/performance and sync post-3.2.0 active documentation
 - `R321-09` (planned) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: At the keyboard, iPhone)
 - `RF-06` (parked) characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)
 - `RF-30` (parked) Cross-process History for the app and the CLI
@@ -138,7 +129,7 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `R321-09` (planned) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, iPhone)
 - `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
 
-### iPhone (38)
+### iPhone (32)
 
 Needs the paired iPhone, in a window the maintainer announces.
 
@@ -152,15 +143,10 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `BKL-08` (parked) iOS energy hygiene
 - `BKL-09` (parked) Privacy and security hygiene (also: Mac, remotely)
 - `BKL-16` (parked) iOS UI text replacement cannot clear an editor whose caret lands at the start
-- `BKL-35` (parked) A failed iPhone model download shows the raw system error, in the phone's language
-- `BKL-36` (parked) A short drag that starts on an iPhone Settings toggle row can flip the switch
-- `BKL-39` (parked) iPhone Voice Models shows a download that waits for Wi-Fi as Downloading, already at 33%
 - `BKL-42` (parked) The iPhone composer-typing perf test hangs restoring a non-System App Language under the keyboard
 - `BKL-43` (parked) The iPhone crash-baseline pull fails when a download journal is pruned mid-copy
 - `BKL-45` (parked) Compiles that share the iPhone lanes' DerivedData make the next iPhone lane rebuild
-- `BKL-59` (parked) Three small iPhone UI defects from the November 9 audit
 - `BKL-60` (parked) Studio's install request is dropped while the model's status is still checking
-- `BKL-68` (parked) The Cancel download dialog may show no Keep Download button on the iPhone
 - `BKL-69` (parked) The iPhone frame-health lane's player scenarios open whatever take is newest in History
 - `BKL-89` (parked) The iPhone Settings reveal cannot scroll a page whose only free text is its title
 - `BT-06` (parked) Timing attribution, profiles and device-lane observers (also: Mac, remotely)
@@ -175,7 +161,6 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `ISR-06` (parked) Complete exact-script and broader closure evidence
 - `ISU-4` (parked) Refine Settings hub and shared purchase sheet; qualify the new navigation
 - `ISU-5` (parked) AX-XXXL reachability: cap the tab dock's Dynamic Type growth, restore the switch role and adapt the App Language rows
-- `PA-18` (parked) Public claims match what each download ships
 - `PA-20` (parked) Accessibility and localization reach every surface (also: Mac, remotely)
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: Mac, remotely)
 - `R321-09` (planned) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, At the keyboard)
@@ -191,41 +176,9 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
-| `R321-01` | in-flight | Harden CI, release pipeline, and supply-chain gates for 3.2.1 | — |
-| `R321-02` | planned | Gate iOS Metal submission budget to pre-NAX Apple GPU families | — |
-| `R321-03` | planned | Shared Qwen3-TTS RoPE, clone-cache, and player-tick micro-optimizations | — |
-| `R321-04` | planned | Fix core runtime, transcriber, recorder, player, and Mac batch reliability bugs | — |
-| `R321-05` | planned | Harden CLI and 17-tool MCP stdout framing, concurrency, export, and parsing | — |
-| `R321-06` | planned | Harden iOS audio teardown, consent gate, error privacy, offline export, and iPad floor | — |
-| `R321-07` | planned | Polish iOS UX, 10-language localization, download Wi-Fi state, and dialogs | — |
-| `R321-08` | planned | Polish website accessibility/performance and sync post-3.2.0 active documentation | — |
 | `R321-09` | planned | Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates | `R321-01`, `R321-02`, `R321-03`, `R321-04`, `R321-05`, `R321-06`, `R321-07`, `R321-08` |
 
 ### Open items in detail
-
-- **`R321-01`** (in-flight) — Harden CI, release pipeline, and supply-chain gates for 3.2.1.
-  gate: check_release_notes.py accepts iPhone release sections and its test validates v3.2.0.md; release_build_number.py skips -ios tags only for the matching major.minor.patch so v3.2.1 demands build >= 35 above v3.2.0-ios.4 build 34; release.yml strengthens p12/keychain handling and deletes dist.p12 right after import; supply_chain_contract.py and contract_gate.py cover .github/actions/ and ci-python-requirements.txt; classify_changes.py classifies tsan-policy.json as Swift; readme_art.py decouples ios.version from Mac release version with public_facts_contract.py validation.
-
-- **`R321-02`** (planned) — Gate iOS Metal submission budget to pre-NAX Apple GPU families.
-  gate: IOSMLXMetalSubmissionBudget parses public MTLCreateSystemDefaultDevice()?.architecture.name and raises MLX's Metal batching budget to 160 ops / 400 MB only for pre-NAX iPhone GPUs (arch == 'p' && archGen < 18, failing closed on nil/unparsed), preserving A17 Pro / A18 / A18 Pro speedups while eliminating the A19 Pro NAX regression and protecting 8 GB A19 and M-series iPads, with deterministic unit tests.
-
-- **`R321-03`** (planned) — Shared Qwen3-TTS RoPE, clone-cache, and player-tick micro-optimizations.
-  gate: TalkerRotaryEmbedding caches eagerly evaluated _halfSwap/_sineSigns constants without polluting Module parameter verification and uses a direct 2-D bpos path when positionIds is nil; NativeCloneSupport checks the in-memory clone prompt cache before disk while preserving Saved Voice disk persistence and distinguishing runtime/allocation/cancel failures from corrupt artifacts; AudioPlayerViewModel skips redundant equal-time ticks; all verified bit-identical by unit tests.
-
-- **`R321-04`** (planned) — Fix core runtime, transcriber, recorder, player, and Mac batch reliability bugs.
-  gate: Cancelled post-generation trimMemory(.fullUnload) reconciles loadState against loadedModelID() and re-arms idle unload; VoiceClipTranscriber respects task cancellation with lock-safe cleanup and DesktopVoiceEnrollment propagates cancellation; ReferenceClipRecorder serializes permission reentrancy and uses UUID filenames; MacLineBatchRunner forwards cancellation on every line, calls beginFinalization only on the last line, and awaits cancelTask; AudioPlayerViewModel clears stale interruption resume flags without breaking .began auto-resume.
-
-- **`R321-05`** (planned) — Harden CLI and 17-tool MCP stdout framing, concurrency, export, and parsing.
-  gate: CLIEventStream fails closed on zero-byte writes, EAGAIN exhaustion, and unexpected write errors so MCPStdio stops cleanly; CLI/MCP list_voices and get_voice read voice metadata without acquiring an engine lease (with busy retry); export_history_item publishes atomically and exclusively when replace is false; models install checks live leases and unloads warm MCP models before replacing an existing targetDir while still allowing fresh installs; MCPTools schema and CLIParser option-value scanning are hardened with tests.
-
-- **`R321-06`** (planned) — Harden iOS audio teardown, consent gate, error privacy, offline export, and iPad floor.
-  gate: QVoiceiOSApp tears down playback/recording before entering background, IOSStudioInlinePlayerCard handles interruptions reliably, and IOSVoicePreviewPlayer generation-fences async activation; proactive Clone priming honors cloneConsentAcknowledged; savedVoiceErrorMessage fallback and all 9 UI catch sites emit localized path-free copy; IOSExportGate lets already-unlocked users export offline; IOSDeviceEligibilityPolicy pairs the iPad16+ wildcard with a >= 7 GB RAM floor in lockstep with scripts/ios_device_eligibility.py (BKL-94).
-
-- **`R321-07`** (planned) — Polish iOS UX, 10-language localization, download Wi-Fi state, and dialogs.
-  gate: IOSVoiceDesignBriefSheet wraps content in IOSScrollView for Dynamic Type; all 10 languages cover residual English strings, DA-07 A7-02 failed recording status, 3 OK buttons, and prune 3 dead xcstrings keys; Settings toggles resist scroll-drag flips while preserving accessibility identifiers (BKL-36); Cancel Download uses .alert and SettingsScreen delete-all includes .cancel (BKL-68); BKL-59 preview/chevron defects are fixed; IOSModelDownloadCoordinator observes NWPathMonitor to display waiting-for-Wi-Fi distinctly from preverified tokenizer bytes (BKL-39).
-
-- **`R321-08`** (planned) — Polish website accessibility/performance and sync post-3.2.0 active documentation.
-  gate: Website fixes AVIF credits, invalid lazy attribute on video, Engineering record count, /privacy/ WCAG focus/underline rules, CommandLine heading hierarchy, Listen a11y/lang/button type, single Hero priority image, Limitations/Privacy copy, and site-contract.mjs version checks; post-launch docs (app-store-listing.md, ios-appstore-submission.md, release-first-execution-2026-09.md, ARCHITECTURE.md, performance-guide.md) reflect live 3.2.0/3.2.1 truth; PA-18 closes.
 
 - **`R321-09`** (planned) — Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates.
   gate: With maintainer authorization: install pinned xcodegen 2.46.0 if needed, bump project.yml and regenerated project to 3.2.1 (build 35), empirically test signed Hardened Runtime entitlements (BKL-92), run exact-tag Mac and physical-iPhone qualification, and cut signed release tags on explicit request.
@@ -607,19 +560,14 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-09` | parked | Privacy and security hygiene | — |
 | `BKL-16` | parked | iOS UI text replacement cannot clear an editor whose caret lands at the start | — |
 | `BKL-27` | parked | Import the iOS signing identity non-extractable in the release workflow | — |
-| `BKL-35` | parked | A failed iPhone model download shows the raw system error, in the phone's language | — |
-| `BKL-36` | parked | A short drag that starts on an iPhone Settings toggle row can flip the switch | — |
-| `BKL-39` | parked | iPhone Voice Models shows a download that waits for Wi-Fi as Downloading, already at 33% | — |
 | `BKL-41` | parked | Release Vocello for iPhone in the EU with trader status | — |
 | `BKL-42` | parked | The iPhone composer-typing perf test hangs restoring a non-System App Language under the keyboard | — |
 | `BKL-43` | parked | The iPhone crash-baseline pull fails when a download journal is pruned mid-copy | — |
 | `BKL-45` | parked | Compiles that share the iPhone lanes' DerivedData make the next iPhone lane rebuild | — |
 | `BKL-54` | parked | A farm runner restart drops the test filter and reruns the whole UI bundle | — |
 | `BKL-57` | parked | Every iPhone candidate waits on Swift CodeQL and a website npm audit | — |
-| `BKL-59` | parked | Three small iPhone UI defects from the November 9 audit | — |
 | `BKL-60` | parked | Studio's install request is dropped while the model's status is still checking | — |
 | `BKL-65` | parked | The App Store privacy and support URLs sit on a vercel.app subdomain | — |
-| `BKL-68` | parked | The Cancel download dialog may show no Keep Download button on the iPhone | — |
 | `BKL-69` | parked | The iPhone frame-health lane's player scenarios open whatever take is newest in History | — |
 | `BKL-76` | parked | Notes from the 3.1 release review of the command line, the MCP server and the player | — |
 | `BKL-78` | parked | The tracker still shows two resolved issues open and has no review line | — |
@@ -634,7 +582,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-91` | parked | macOS UI parity for iOS 3.2 AI consent and notice sheets | — |
 | `BKL-92` | parked | Re-test and tighten macOS Hardened Runtime entitlements on Vocello.app | — |
 | `BKL-93` | parked | Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads | — |
-| `BKL-94` | parked | Pair IOSDeviceEligibilityPolicy's iPad16+ wildcard with a runtime RAM floor | — |
 | `BKL-95` | parked | Replace residual try! default decodes and as! layer casts in VocelloQwen3Core | — |
 | `BKL-96` | parked | Modularize publish_benchmark_history.py and benchmark_history.py | — |
 | `RF-06` | parked | characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred) | `RF-05` |
@@ -656,18 +603,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 - **`BKL-27`** (parked) — Import the iOS signing identity non-extractable in the release workflow.
   gate: release.yml's iOS distribution-certificate import passes -x like the macOS imports (RF-08 security review L5), with the credential-hygiene test covering it, and a signed iOS archive still exports.
   unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
-
-- **`BKL-35`** (parked) — A failed iPhone model download shows the raw system error, in the phone's language.
-  gate: A model download that fails on the iPhone explains the failure in Vocello's own copy, in the App Language, instead of the URL loading system's localized description and error code.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
-
-- **`BKL-36`** (parked) — A short drag that starts on an iPhone Settings toggle row can flip the switch.
-  gate: A drag that starts on a Settings toggle row's label never changes the switch, at any scroll position, while a tap on the row still does.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan, or the maintainer makes it a release blocker.
-
-- **`BKL-39`** (parked) — iPhone Voice Models shows a download that waits for Wi-Fi as Downloading, already at 33%.
-  gate: A model download that waits for a network says it is waiting, not Downloading, and the shared speech tokenizer reused from an installed model reads as already on the iPhone rather than as download progress, in all ten interface languages, with the byte accounting unchanged.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan, or the maintainer makes it a release blocker.
 
 - **`BKL-41`** (parked) — Release Vocello for iPhone in the EU with trader status.
   gate: The maintainer declares EU trader status in App Store Connect (address, phone and email verified, proof-of-address document accepted), Vocello's Digital Services Act status reads trader, and the 27 EU territories are available again, verified with an asc read of the app's territory availability. No personal detail enters Git.
@@ -693,20 +628,12 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
   gate: An -ios.N candidate's archive no longer waits on the full Security workflow, or the maintainer records that the exact-source rule keeps it.
   unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
 
-- **`BKL-59`** (parked) — Three small iPhone UI defects from the November 9 audit.
-  gate: A saved voice with no transcript shows no invented transcript; a voice whose audio file is missing says so when its preview is tapped; the delivery picker's back chevron has an accessibility label.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
-
 - **`BKL-60`** (parked) — Studio's install request is dropped while the model's status is still checking.
   gate: Tapping Studio's install button before Voice Models has a status for the model still presents the download prompt once the status arrives.
   unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
 
 - **`BKL-65`** (parked) — The App Store privacy and support URLs sit on a vercel.app subdomain.
   gate: The listing's privacy, support and marketing URLs are on a domain the maintainer controls, and the app's links match.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
-
-- **`BKL-68`** (parked) — The Cancel download dialog may show no Keep Download button on the iPhone.
-  gate: Cancelling a model download offers both Cancel Download and Keep Download on the iPhone, seen in a device screenshot.
   unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
 
 - **`BKL-69`** (parked) — The iPhone frame-health lane's player scenarios open whatever take is newest in History.
@@ -765,10 +692,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
   gate: The three immutable 1.7B hybrid-attn model bundles are mirrored to a maintainer-controlled object store (such as Cloudflare R2), IOSModelDeliverySupport and HuggingFaceDownloader allowlist and fall back to it using the same pinned SHA-256 digests, config/model-host-availability-policy.json and website/public/privacy/index.html are updated, and failover tests pass.
   unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock and the maintainer approves a secondary mirror host (target: 3.3).
 
-- **`BKL-94`** (parked) — Pair IOSDeviceEligibilityPolicy's iPad16+ wildcard with a runtime RAM floor.
-  gate: IOSDeviceEligibilityPolicy and IOSAppBootstrap pair the iPad16+ machine-identifier wildcard with a ProcessInfo.processInfo.physicalMemory floor (>= 7_000_000_000 bytes, cleanly separating 6 GB from 8 GB hardware), with deterministic unit tests covering sub-8 GB future iPad identifiers.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (target: iOS 3.2.1).
-
 - **`BKL-95`** (parked) — Replace residual try! default decodes and as! layer casts in VocelloQwen3Core.
   gate: The four compile-time empty-JSON try! default decodes in MLXAudioTTS and the as! casts in Qwen3TTSSpeechTokenizer.swift and MLXAudioCodecs/Mimi/Transformer.swift are replaced with explicit Swift defaults and typed layer dispatch, with Qwen3RuntimeTests passing.
   unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (alongside DW-03).
@@ -793,7 +716,6 @@ Narrative authority: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)
 | --- | --- | --- | --- |
 | `PA-08` | parked | Consolidate duplicated platform logic and misleading names | — |
 | `PA-10` | parked | Release signing is isolated from dispatch and build inputs | — |
-| `PA-18` | parked | Public claims match what each download ships | — |
 | `PA-20` | parked | Accessibility and localization reach every surface | — |
 | `PA-25` | parked | Docs and tooling stay proportional | — |
 | `PA-26` | parked | Low-severity backlog from the external audit | — |
@@ -808,10 +730,6 @@ Narrative authority: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)
 - **`PA-10`** (parked) — Release signing is isolated from dispatch and build inputs.
   gate: Signing jobs use a tag-restricted release environment, a dispatched release runs only from its own tag ref with a validated output name, the keychain grants codesign only, no Actions cache is restored after secrets exist, checkouts do not persist credentials, and signing material is removed right after release.sh.
   unparkWhen: After the first release run on the release-environment secrets succeeds (3.0): delete the 11 repository copies, then the build/sign split and signer pinning; under the focus lock until then.
-
-- **`PA-18`** (parked) — Public claims match what each download ships.
-  gate: README and website scope every feature claim to the build it names (AudioSeal marking, Article 50, seed pinning and the new UI marked as 3.0), facts match source (concurrent files, chart record, recommended variant), AudioSeal is attributed with the correct upstream revision, and the website sends basic security headers.
-  unparkWhen: A physical iPhone is available and the maintainer resumes genuine current-source screenshot capture/review; replace the historical assets before updating their disclosure.
 
 - **`PA-20`** (parked) — Accessibility and localization reach every surface.
   gate: macOS and iOS route computed English and typed errors through catalog keys with plural rules and the in-app locale, VoiceOver announces generation state changes, fixed fonts scale, timed banners with actions stay, and website text meets 4.5:1 contrast.

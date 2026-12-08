@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-05
+reviewed: 2026-12-07
 summary: Operator checklist for shipping Vocello for iPhone to TestFlight / the App Store — account prerequisites, App Store Connect privacy and compliance rows, App Review notes, and the credential-bound archive/upload steps.
 sourceOfTruth:
   - project.yml
@@ -25,20 +25,17 @@ XCUITest evidence. External TestFlight distribution, App Review submission, and 
 release require the exact-tag iOS manifest in
 [`quality-promotion.md`](quality-promotion.md).
 
-**Current state (2026-12-05):** Mac and `vocello` CLI shipped **3.1.0** (`v3.1.0`, `RF-61`) on
-2026-11-17 and **3.2.0** (`v3.2.0`, `RF-71`, `33e65c15`) on 2026-11-26. On **2026-12-05**, **Vocello
-for iPhone `3.2.0`** (`9b81e984-745c-4fa9-898b-3acd1fee09ea`, `v3.2.0-ios.4`, build **`34`**,
-`releaseType: MANUAL`) and **`Design & Clone Export`** (`6809878634`, `v1`) were submitted together
-in App Store Connect review submission **`958be849-7f34-4dfc-8bfc-500a69ff5cf6`** (`WAITING_FOR_REVIEW`
-at **`147` territories** — `CHN` excluded and EU-27 disabled pending EU DSA Trader verification under
-`BKL-41`), closing **`RF-16`** after all prerequisite gates (`RF-02`, `RF-12`, `RF-15`, `RF-17`,
-`RF-35`, `RF-41`, `RF-42`, `RF-44`–`RF-48`, `RF-51`, `RF-52`, `RF-54`, `RF-55`, `RF-57`, `RF-59`,
-`RF-62`, `RF-63`, `RF-65`, `RF-66`, `RF-68`–`RF-70`, `RF-72`, `RF-73`, `ASR-02`, `ASR-04`–`ASR-06`,
-`ASR-09`, `ASR-11`, `AUD-01`, `AUD-02`, `AUD-07`, `AUD-09`) passed and closed. The checkpoint
-([`../development-progress.md`](../development-progress.md), Resume now) owns the live post-submission
-state. Any future App Store Connect mutation (including enabling EU-27 on both App and IAP once EU DSA
-Trader verification clears, replying in Resolution Center, or manually releasing `3.2.0` after
-approval) still needs its own explicit maintainer request.
+**Current state (2026-12-07):** Mac and `vocello` CLI shipped **3.1.0** (`v3.1.0`, `RF-61`) on
+2026-11-17 and **3.2.0** (`v3.2.0`, `RF-71`, `33e65c15`) on 2026-11-26. **Vocello for iPhone
+`3.2.0`** (`9b81e984-745c-4fa9-898b-3acd1fee09ea`, `v3.2.0-ios.4`, build **`34`**) and **`Design &
+Clone Export`** (`6809878634`, `APPROVED`) passed App Store Review on first try (`958be849-7f34-4dfc-8bfc-500a69ff5cf6`
+`COMPLETE`) and went **live (`READY_FOR_SALE`) on 2026-12-06** across **`147` territories** (`CHN`
+excluded; EU-27 pending EU DSA Trader verification under `BKL-41`). Public TestFlight beta links
+were sunset on `2026-12-06`. Local `main` now carries the sample-preserving **`3.2.1`** maintenance
+fixes under `release-3-2-1-2026-12` (`R321-01`–`R321-08`), with version bump (`3.2.1` build `35`),
+on-device iPhone verification, tagging, and any App Store Connect mutation held for explicit
+maintainer permission (`R321-09`). The checkpoint
+([`../development-progress.md`](../development-progress.md), Resume now) owns the live state.
 Physical-device XCUITest runs separately at coherent checkpoints; CI and archive packaging are
 deterministic-only ([`testing-runbook.md`](testing-runbook.md)). Local development builds derive the
 signing team from the keychain's Apple Development certificate (`scripts/ios_device.sh`).

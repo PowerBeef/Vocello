@@ -537,9 +537,12 @@ limits, or until a synchronization point. `Device` sets those limits by GPU clas
 `MLX_MAX_OPS_PER_BUFFER` and `MLX_MAX_MB_PER_BUFFER` override them (`device.cpp:625-626`,
 `utils.h:182-191`). Batching
 amortizes submission cost; it does not merge kernels, which is `compile()`'s job (§12.3).
-Vocello sets neither key (RF-45): the default of 40 is the fastest on the M6, and on the iPhone
-17 Pro 40 operations measured 0.8% slower than its default of 20 on cooled fixed-seed takes, with
-identical samples and half the context switches per frame (2026-11-11).
+Vocello leaves both keys unset on macOS (`RF-45`: MLX's default of 40 ops/buffer is the fastest on
+Apple Silicon Macs). On iOS, `IOSMLXMetalSubmissionBudget` (`RF-65`, gated to pre-NAX phone GPUs in
+`R321-02`) sets `MLX_MAX_OPS_PER_BUFFER=160` and `MLX_MAX_MB_PER_BUFFER=400` (`overwrite: 0`) before
+`MTLDevice` init only on `applegpu_g<18>p` phones (A17 Pro / A18 / A18 Pro), leaving M-series iPads
+and NAX iPhones (`applegpu_g18p+`, such as iPhone 17 Pro / A19 Pro, where 40 ops measured 0.8%
+slower than MLX's default of 20 on cooled fixed-seed takes on 2026-11-11) at MLX defaults.
 
 ### 12.2 Kernel compilation and caching
 

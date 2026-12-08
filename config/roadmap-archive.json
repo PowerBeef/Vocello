@@ -7763,6 +7763,298 @@
         "run:45674571446",
         "run:45914974565"
       ]
+    },
+    {
+      "id": "R321-01",
+      "plan": "release-3-2-1-2026-12",
+      "title": "Harden CI, release pipeline, and supply-chain gates for 3.2.1",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "check_release_notes.py accepts iPhone release sections and its test validates v3.2.0.md; release_build_number.py skips -ios tags only for the matching major.minor.patch so v3.2.1 demands build >= 35 above v3.2.0-ios.4 build 34; release.yml strengthens p12/keychain handling and deletes dist.p12 right after import; supply_chain_contract.py and contract_gate.py cover .github/actions/ and ci-python-requirements.txt; classify_changes.py classifies tsan-policy.json as Swift; readme_art.py decouples ios.version from Mac release version with public_facts_contract.py validation.",
+      "sourceOfTruth": [
+        "scripts/check_release_notes.py",
+        "scripts/release_build_number.py",
+        ".github/workflows/release.yml",
+        "scripts/supply_chain_contract.py",
+        "scripts/lib/contract_gate.py",
+        "scripts/ci/classify_changes.py",
+        "scripts/lib/readme_art.py"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Opened 2026-12-07 from the counter-verified 3.2.1 audit. Opened release-3-2-1-2026-12, closed satisfied backlog items, and hardened release build-number monotonicity, release notes validation, P12 handling, supply-chain scanning, TSan CI routing, and iOS version decoupling.",
+      "evidence": [
+        "commit:fe3110e9",
+        "commit:58354a62"
+      ]
+    },
+    {
+      "id": "R321-02",
+      "plan": "release-3-2-1-2026-12",
+      "title": "Gate iOS Metal submission budget to pre-NAX Apple GPU families",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "IOSMLXMetalSubmissionBudget parses public MTLCreateSystemDefaultDevice()?.architecture.name and raises MLX's Metal batching budget to 160 ops / 400 MB only for pre-NAX iPhone GPUs (arch == 'p' && archGen < 18, failing closed on nil/unparsed), preserving A17 Pro / A18 / A18 Pro speedups while eliminating the A19 Pro NAX regression and protecting 8 GB A19 and M-series iPads, with deterministic unit tests.",
+      "sourceOfTruth": [
+        "Sources/iOSSupport/Services/IOSLiveGenerationPerformancePolicy.swift",
+        "Sources/iOS/QVoiceiOSApp.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "100% sample-preserving; uses public Metal API already used in IOSMemorySnapshot.swift. Gated IOSMLXMetalSubmissionBudget strictly to pre-NAX applegpu_g<18>p phone GPUs via MTLDevice.architecture.name; fail-closed on nil/malformed/M-series/applegpu_g18p+.",
+      "evidence": [
+        "commit:f4d6941f"
+      ]
+    },
+    {
+      "id": "R321-03",
+      "plan": "release-3-2-1-2026-12",
+      "title": "Shared Qwen3-TTS RoPE, clone-cache, and player-tick micro-optimizations",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "TalkerRotaryEmbedding caches eagerly evaluated _halfSwap/_sineSigns constants without polluting Module parameter verification and uses a direct 2-D bpos path when positionIds is nil; NativeCloneSupport checks the in-memory clone prompt cache before disk while preserving Saved Voice disk persistence and distinguishing runtime/allocation/cancel failures from corrupt artifacts; AudioPlayerViewModel skips redundant equal-time ticks; all verified bit-identical by unit tests.",
+      "sourceOfTruth": [
+        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift",
+        "Sources/QwenVoiceCore/NativeCloneSupport.swift",
+        "Sources/SharedSupport/ViewModels/AudioPlayerViewModel.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "100% sample-preserving across Mac, CLI, and iOS. Cached eagerly evaluated TalkerRotaryEmbedding phase tables with direct 2-D path (bit-identical across float32/float16/bfloat16), skipped redundant AudioPlayerViewModel ticks, and hardened NativeCloneSupport cache reuse and artifact preservation.",
+      "evidence": [
+        "commit:f4d6941f"
+      ]
+    },
+    {
+      "id": "R321-04",
+      "plan": "release-3-2-1-2026-12",
+      "title": "Fix core runtime, transcriber, recorder, player, and Mac batch reliability bugs",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "Cancelled post-generation trimMemory(.fullUnload) reconciles loadState against loadedModelID() and re-arms idle unload; VoiceClipTranscriber respects task cancellation with lock-safe cleanup and DesktopVoiceEnrollment propagates cancellation; ReferenceClipRecorder serializes permission reentrancy and uses UUID filenames; MacLineBatchRunner forwards cancellation on every line, calls beginFinalization only on the last line, and awaits cancelTask; AudioPlayerViewModel clears stale interruption resume flags without breaking .began auto-resume.",
+      "sourceOfTruth": [
+        "Sources/QwenVoiceCore/MLXTTSEngine.swift",
+        "Sources/QwenVoiceCore/NativeEngineRuntime.swift",
+        "Sources/SharedSupport/Services/VoiceClipTranscriber.swift",
+        "Sources/VocelloDesktopCore/DesktopVoiceEnrollment.swift",
+        "Sources/SharedSupport/ViewModels/ReferenceClipRecorder.swift",
+        "Sources/Services/MacLineBatchRunner.swift",
+        "Sources/SharedSupport/ViewModels/AudioPlayerViewModel.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Covers counter-verified H-2, H-4, M-5, M-6, and L-2. Fenced MLXTTSEngine memory-pressure trims, fixed VoiceClipTranscriber cancellation races, guarded ReferenceClipRecorder start reentrancy with UUID paths, fixed MacLineBatchRunner cancel ordering, and cleared stale AudioPlayerViewModel interruption resume state.",
+      "evidence": [
+        "commit:f4d6941f"
+      ]
+    },
+    {
+      "id": "R321-05",
+      "plan": "release-3-2-1-2026-12",
+      "title": "Harden CLI and 17-tool MCP stdout framing, concurrency, export, and parsing",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "CLIEventStream fails closed on zero-byte writes, EAGAIN exhaustion, and unexpected write errors so MCPStdio stops cleanly; CLI/MCP list_voices and get_voice read voice metadata without acquiring an engine lease (with busy retry); export_history_item publishes atomically and exclusively when replace is false; models install checks live leases and unloads warm MCP models before replacing an existing targetDir while still allowing fresh installs; MCPTools schema and CLIParser option-value scanning are hardened with tests.",
+      "sourceOfTruth": [
+        "Sources/VocelloCLI/Core/Contract/CLIEventStream.swift",
+        "Sources/VocelloCLI/Core/MCP/MCPStdio.swift",
+        "Sources/VocelloCLI/VoicesCommand.swift",
+        "Sources/QwenVoiceCore/DocumentIO.swift",
+        "Sources/VocelloCLI/HistoryCommand.swift",
+        "Sources/VocelloCLI/ModelsCommand.swift",
+        "Sources/VocelloCLI/Core/MCP/MCPTools.swift",
+        "Sources/VocelloCLI/Core/CommandModel/CLIParser.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Covers counter-verified H-3, M-7, M-8, M-9, and L-3. Failed closed on CLI stdout EAGAIN/zero-byte writes, routed read-only voices list/banks/show directly to MLXTTSEngine.readPreparedVoices, made non-replacing history export atomic via link(2), guarded existing model repairs with warm MCP unload through DesktopEngineHost, and tightened CLIParser and MCP schemas.",
+      "evidence": [
+        "commit:55124a73"
+      ]
+    },
+    {
+      "id": "R321-06",
+      "plan": "release-3-2-1-2026-12",
+      "title": "Harden iOS audio teardown, consent gate, error privacy, offline export, and iPad floor",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "QVoiceiOSApp tears down playback/recording before entering background, IOSStudioInlinePlayerCard handles interruptions reliably, and IOSVoicePreviewPlayer generation-fences async activation; proactive Clone priming honors cloneConsentAcknowledged; savedVoiceErrorMessage fallback and all 9 UI catch sites emit localized path-free copy; IOSExportGate lets already-unlocked users export offline; IOSDeviceEligibilityPolicy pairs the iPad16+ wildcard with a >= 7 GB RAM floor in lockstep with scripts/ios_device_eligibility.py (BKL-94).",
+      "sourceOfTruth": [
+        "Sources/iOS/QVoiceiOSApp.swift",
+        "Sources/iOS/IOSAudioSessionOwner.swift",
+        "Sources/iOS/Studio/IOSStudioInlinePlayerCard.swift",
+        "Sources/iOS/Sheets/IOSVoicePreviewPlayer.swift",
+        "Sources/iOS/Overlays/IOSRecordingOverlay.swift",
+        "Sources/iOS/IOSGenerationModeViews.swift",
+        "Sources/SharedSupport/Services/VocelloPresentationText.swift",
+        "Sources/iOS/Commerce/IOSExportGate.swift",
+        "Sources/iOSSupport/Services/IOSDeviceEligibilityPolicy.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Covers counter-verified H-5, M-1, M-2, L-1, and BKL-94. Stopped all registered players and ReferenceClipRecorder on backgrounding before session deactivation, fenced preview and inline players, gated proactive clone priming behind consent, unblocked unlocked offline export, sanitized UI catch sites to localized path-free copy, and made VoiceDesignBriefSheet scrollable.",
+      "evidence": [
+        "commit:3de602fb"
+      ]
+    },
+    {
+      "id": "R321-07",
+      "plan": "release-3-2-1-2026-12",
+      "title": "Polish iOS UX, 10-language localization, download Wi-Fi state, and dialogs",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "IOSVoiceDesignBriefSheet wraps content in IOSScrollView for Dynamic Type; all 10 languages cover residual English strings, DA-07 A7-02 failed recording status, 3 OK buttons, and prune 3 dead xcstrings keys; Settings toggles resist scroll-drag flips while preserving accessibility identifiers (BKL-36); Cancel Download uses .alert and SettingsScreen delete-all includes .cancel (BKL-68); BKL-59 preview/chevron defects are fixed; IOSModelDownloadCoordinator observes NWPathMonitor to display waiting-for-Wi-Fi distinctly from preverified tokenizer bytes (BKL-39).",
+      "sourceOfTruth": [
+        "Sources/iOS/Sheets/IOSVoiceDesignBriefSheet.swift",
+        "Sources/iOS/IOSSettingsViews.swift",
+        "Sources/iOS/Settings/VoiceModelsScreen.swift",
+        "Sources/iOS/Settings/SettingsScreen.swift",
+        "Sources/iOS/IOSModelDownloadCoordinator.swift",
+        "Sources/Resources/Localizable.xcstrings"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Covers counter-verified M-3, M-4, BKL-35 residual, DA-07 A7-02, BKL-36, BKL-39, BKL-59, and BKL-68. Closed BKL-35 residuals, BKL-36 switch-only toggle rows, BKL-39 NWPathMonitor waiting-for-Wi-Fi and reused-bytes clarity, BKL-59 UI fixes, BKL-68 Cancel Download alert and iOS 27 XCUITest update, BKL-94 iPad16+ 7 GB RAM floor, and DA-07 A7-02 failed recording status.",
+      "evidence": [
+        "commit:3de602fb"
+      ]
+    },
+    {
+      "id": "R321-08",
+      "plan": "release-3-2-1-2026-12",
+      "title": "Polish website accessibility/performance and sync post-3.2.0 active documentation",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "Website fixes AVIF credits, invalid lazy attribute on video, Engineering record count, /privacy/ WCAG focus/underline rules, CommandLine heading hierarchy, Listen a11y/lang/button type, single Hero priority image, Limitations/Privacy copy, and site-contract.mjs version checks; post-launch docs (app-store-listing.md, ios-appstore-submission.md, release-first-execution-2026-09.md, ARCHITECTURE.md, performance-guide.md) reflect live 3.2.0/3.2.1 truth; PA-18 closes.",
+      "sourceOfTruth": [
+        "website/src/data/credits.js",
+        "website/src/sections/Engineering.jsx",
+        "website/scripts/site-contract.mjs",
+        "docs/ARCHITECTURE.md",
+        "docs/reference/performance-guide.md"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Covers website fixes, post-launch doc sync, and PA-18 closure. Polished website accessibility, performance, and multi-page version contracts, synced post-3.2.0 active docs, and closed completed roadmap items.",
+      "evidence": [
+        "file:website/scripts/site-contract.mjs",
+        "doc:docs/development-progress.md"
+      ]
+    },
+    {
+      "id": "PA-18",
+      "title": "Public claims match what each download ships",
+      "status": "done",
+      "gate": "README and website scope every feature claim to the build it names (AudioSeal marking, Article 50, seed pinning and the new UI marked as 3.0), facts match source (concurrent files, chart record, recommended variant), AudioSeal is attributed with the correct upstream revision, and the website sends basic security headers.",
+      "sourceOfTruth": [
+        "README.md",
+        "website/src/sections/Engineering.jsx",
+        "config/public-product-facts.json"
+      ],
+      "notes": "Reviewed 2026-10-10 at 38d295c4. README/site claims are build-scoped, source facts and AudioSeal revision attribution are maintained, and website security-header configuration plus local browser/contracts checks pass. This does not prove deployed headers. The README and Hero explicitly disclose the historical 2.x iPhone capture. Open: replace those historical screenshots with genuine current-source physical-iPhone captures, then review the assets and update the disclosure. Keep the version-scoped claims and historical label until replacement; do not imply 3.0 device acceptance. Phone capture is deferred by the maintainer. Evidence: ORIGINS.md, NOTICES.md, generated attributions, website/vercel.json and the October 10 audit. 2026-11-10 review: the README and Hero no longer carry the historical-capture disclosure; the Hero still shows ios-studio.png from 2026-08-01. Verified website, privacy/terms/support pages, and active docs align with live 3.2.0 Mac, CLI, and iPhone App Store releases; extended site-contract.mjs to check subpage versions and video posters.",
+      "plan": "project-audit-2026-09",
+      "updated": "2026-12-07",
+      "evidence": [
+        "file:website/scripts/site-contract.mjs",
+        "doc:docs/development-progress.md"
+      ]
+    },
+    {
+      "id": "BKL-35",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "A failed iPhone model download shows the raw system error, in the phone's language",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "A model download that fails on the iPhone explains the failure in Vocello's own copy, in the App Language, instead of the URL loading system's localized description and error code.",
+      "sourceOfTruth": [
+        "Sources/iOS/IOSSettingsViews.swift",
+        "Sources/QwenVoiceCore/HuggingFaceDownloader.swift",
+        "Sources/iOS/IOSModelDownloadCoordinator.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Seen 2026-10-25 on build 25 (maintainer screenshot): after an XCUITest teardown force-quit the app one second into a Voice Design download, the row read \"Failed to download model.safetensors: L'opération n'a pas pu s'achever. (NSURLErrorDomain erreur -1.)\" under an English App Language. Retry is offered. Not investigated (focus rules). 2026-11-10 review: the 2026-11-04 readiness audit's G7 and the 2026-11-09 audit's A-6 belong here too: English literals in IOSModelDeliverySupport.swift, and refusal copy that says Settings → Privacy for the section named Privacy & Permissions. Localized residual model-delivery cancellation, stall, and unavailability literals in all 10 languages and reduced baselined direct localization literals from 12 to 9.",
+      "evidence": [
+        "commit:3de602fb"
+      ]
+    },
+    {
+      "id": "BKL-36",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "A short drag that starts on an iPhone Settings toggle row can flip the switch",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "A drag that starts on a Settings toggle row's label never changes the switch, at any scroll position, while a tap on the row still does.",
+      "sourceOfTruth": [
+        "Sources/iOS/IOSSettingsViews.swift",
+        "Sources/iOS/IOSScrollRefinements.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Seen 2026-10-25 on build 25 in XCUITest run 20261025-173415-0398b5f1: the whole IOSSettingsCompactToggleStyle row is a Button and IOSScrollView turns bounce off, so near the end of Voice Models a slow upward swipe on the Download over cellular caption landed as a tap and flipped the switch on each of 20 swipes (the network note above switched between its two copies). The same style serves Auto-play, Clone consent and the Accessibility toggles. Not investigated (focus rules). 2026-10-28: the candidate navigation row still swipes Settings natively (VocelloiOSCandidateAcceptanceUITests, app.swipeDown and VocelloUIScroll.reveal), the gesture that tapped the cellular switch; RF-35's gate depends on that row (item 24 of docs/audits/2026-10-25-ui-test-documentation-scan.md). Refactored IOSSettingsToggleRow so only the 44x44 switch button is interactive; caption text is plain non-button content so vertical scroll drags never flip toggles.",
+      "evidence": [
+        "commit:3de602fb"
+      ]
+    },
+    {
+      "id": "BKL-39",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "iPhone Voice Models shows a download that waits for Wi-Fi as Downloading, already at 33%",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "A model download that waits for a network says it is waiting, not Downloading, and the shared speech tokenizer reused from an installed model reads as already on the iPhone rather than as download progress, in all ten interface languages, with the byte accounting unchanged.",
+      "sourceOfTruth": [
+        "Sources/iOS/Settings/VoiceModelsScreen.swift",
+        "Sources/iOS/IOSModelInstallerViewModel.swift",
+        "Sources/QwenVoiceCore/HuggingFaceDownloader.swift",
+        "Sources/iOS/IOSSettingsViews.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Maintainer, 2026-10-27 on build 26: on 5G with no Wi-Fi and the cellular switch off, Voice Design showed Downloading, 33% · 682.3 MB of 2.05 GB, with Cancel, and the maintainer asked why a download never starts at zero. The 682.3 MB is speech_tokenizer/model.safetensors reused from another installed model (preverified bytes), with no network transfer. Not a release blocker: the download waits as designed and no data or privacy is affected (RF-35). Added main-queue NWPathMonitor connectivity projection, persisted request allowsCellular in IOSModelDownloadLedger, and separated preverified reused shared bytes from active transfer percentage.",
+      "evidence": [
+        "commit:3de602fb"
+      ]
+    },
+    {
+      "id": "BKL-59",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Three small iPhone UI defects from the November 9 audit",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "A saved voice with no transcript shows no invented transcript; a voice whose audio file is missing says so when its preview is tapped; the delivery picker's back chevron has an accessibility label.",
+      "sourceOfTruth": [
+        "Sources/iOS/Sheets/IOSPlayerSheet.swift",
+        "Sources/iOS/IOSVoicesView.swift",
+        "Sources/iOS/Sheets/IOSBottomSheets.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Parked 2026-11-10 from docs/audits/2026-11-09-project-audit.md, A-3 (IOSPlayerSheet shows an English \"Hi, I'm <name>. Cloned reference.\" fallback), A-4 (a silent return in IOSVoicesView) and A-5 (an identifier without a label in IOSBottomSheets). Added localized generic Back accessibility label on deliveryPickerSheet_customTone_back, missing-preview alert in IOSVoicesView, and omitted fabricated transcript in IOSPlayerSheet.",
+      "evidence": [
+        "commit:3de602fb"
+      ]
+    },
+    {
+      "id": "BKL-68",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "The Cancel download dialog may show no Keep Download button on the iPhone",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "Cancelling a model download offers both Cancel Download and Keep Download on the iPhone, seen in a device screenshot.",
+      "sourceOfTruth": [
+        "Sources/iOS/Settings/VoiceModelsScreen.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Parked 2026-11-10 from RF-41's device run: current iOS shows a confirmation dialog as a popover without its cancel-role button (ios-xcui-model-download-20261110-143248-035dcccd), which is why RF-41's prompt became an alert. The Cancel download dialog on the same screen is still a confirmation dialog, so Keep Download is probably hidden and the dialog is dismissed by tapping outside. Not checked on the device. Migrated VoiceModelsScreen Cancel Download from confirmationDialog to alert with both buttons visible, added explicit cancel button to Saved Outputs dialog, and updated VocelloiOSModelDownloadUITests for iOS 27 alerts.",
+      "evidence": [
+        "commit:3de602fb"
+      ]
+    },
+    {
+      "id": "BKL-94",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Pair IOSDeviceEligibilityPolicy's iPad16+ wildcard with a runtime RAM floor",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "IOSDeviceEligibilityPolicy and IOSAppBootstrap pair the iPad16+ machine-identifier wildcard with a ProcessInfo.processInfo.physicalMemory floor (>= 7_000_000_000 bytes, cleanly separating 6 GB from 8 GB hardware), with deterministic unit tests covering sub-8 GB future iPad identifiers.",
+      "sourceOfTruth": [
+        "Sources/iOSSupport/Services/IOSDeviceEligibilityPolicy.swift",
+        "Sources/iOS/IOSAppBootstrap.swift"
+      ],
+      "updated": "2026-12-07",
+      "notes": "Parked 2026-12-01 from counter-verified external v3.2.0 audit (AUD-F07). No sub-8 GB iPad16+ hardware ships today and UIRequiredDeviceCapabilities enforces iphone-performance-gaming-tier, but adding a runtime RAM floor prevents misclassifying a future 6 GB base iPad. Paired iPad16+ wildcard in IOSDeviceEligibilityPolicy with 7 GB minimumSupportedMemoryBytes enforced at runtime in IOSAppBootstrap and verified by scripts/ios_device_eligibility.py.",
+      "evidence": [
+        "commit:3de602fb"
+      ]
     }
   ]
 }

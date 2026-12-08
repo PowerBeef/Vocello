@@ -67,7 +67,6 @@ export const IphoneBeta = () => {
                 setStarted(true);
                 window.dispatchEvent(new CustomEvent(MEDIA_EVENT, { detail: { source: "iphone-video" } }));
               }}
-              {.../** @type {any} */ ({ loading: "lazy" })}
             >
               <track
                 kind="captions"

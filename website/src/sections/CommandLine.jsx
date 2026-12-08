@@ -46,7 +46,7 @@ export const CommandLineGuide = () => (
       <div className="cli-install">
         <ol className="cli-steps">
           <li className="cli-step">
-            <h3 className="cli-step-k">Install the package</h3>
+            <h2 className="cli-step-k">Install the package</h2>
             <p className="cli-step-v">
               <code className="cli-inline">Vocello-macos26-cli.pkg</code> installs{" "}
               <code className="cli-inline">vocello</code> in{" "}
@@ -71,7 +71,7 @@ export const CommandLineGuide = () => (
             </p>
           </li>
           <li className="cli-step">
-            <h3 className="cli-step-k">Or copy the folder</h3>
+            <h2 className="cli-step-k">Or copy the folder</h2>
             <p className="cli-step-v">
               Open <a className="cta-meta-link" href={CLI_DMG}>Vocello-macos26-cli.dmg</a> and copy
               the complete Vocello CLI folder to a folder you own, keeping its executable and
@@ -80,7 +80,7 @@ export const CommandLineGuide = () => (
             </p>
           </li>
           <li className="cli-step">
-            <h3 className="cli-step-k">Update</h3>
+            <h2 className="cli-step-k">Update</h2>
             <p className="cli-step-v">
               Vocello &gt; Check for Updates updates only the app. To update the command line,
               install the newer <code className="cli-inline">Vocello-macos26-cli.pkg</code> from
@@ -93,7 +93,7 @@ export const CommandLineGuide = () => (
             </p>
           </li>
           <li className="cli-step">
-            <h3 className="cli-step-k">Uninstall</h3>
+            <h2 className="cli-step-k">Uninstall</h2>
             <p className="cli-step-v">
               The package's uninstaller removes the command line and leaves your models, voices
               and History untouched.
@@ -114,7 +114,7 @@ export const CommandLineGuide = () => (
         </ol>
 
         <div className="cli-first">
-          <h3 className="cli-sub-title">First commands</h3>
+          <h2 className="cli-sub-title">First commands</h2>
           <p className="cli-sub-body">
             Model files are not bundled. Install one once, in the app or from the terminal, and
             both use it. These commands list the speakers and models, download the Built-in Voice
@@ -144,7 +144,7 @@ export const CommandLineGuide = () => (
 
       <div className="cli-bands">
         <div className="cli-band">
-          <h3 className="cli-sub-title">Built for scripts</h3>
+          <h2 className="cli-sub-title">Built for scripts</h2>
           <p className="cli-sub-body">
             <code className="cli-inline">--json</code> and <code className="cli-inline">--ndjson</code>{" "}
             give every command a stable machine contract: one envelope, typed error codes,
@@ -176,7 +176,7 @@ export const CommandLineGuide = () => (
         </div>
 
         <div className="cli-band">
-          <h3 className="cli-sub-title">For AI agents</h3>
+          <h2 className="cli-sub-title">For AI agents</h2>
           <p className="cli-sub-body">
             <code className="cli-inline">vocello mcp</code> serves Claude Code, Claude Desktop and
             other MCP clients over stdio. An agent can:
@@ -201,7 +201,7 @@ export const CommandLineGuide = () => (
         </div>
       </div>
 
-      <h3 className="cli-sub-title cli-limits-title">Limits to know</h3>
+      <h2 className="cli-sub-title cli-limits-title">Limits to know</h2>
       <dl className="cli-limits" aria-label="Command line limitations">
         {CLI_LIMITS.map((item) => (
           <div className="cli-limit" key={item.k}>

@@ -62,7 +62,6 @@ export const Hero = () => (
         <Screenshot
           src="/assets/screens/ios-studio.png"
           width={780} height={1696}
-          priority
           alt=""
         />
       </div>

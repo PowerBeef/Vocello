@@ -37,6 +37,7 @@ export const SAMPLES = [
     mode: "Built-in Voice",
     color: "var(--gold-300)",
     voice: "Ono Anna, Japanese native",
+    lang: "ja",
     quote: "音声はすべて、このMacの上で生成されます。台本も声も、どこにもアップロードされません。",
     duration: "0:09",
     delivery: "Neutral",

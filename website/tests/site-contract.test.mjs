@@ -89,4 +89,6 @@ test("a screenshot without its AVIF sibling fails", () => {
 test("data-module asset references are checked", () => {
   assert.ok(fixture('export const X = { shot: "assets/screens/none.png" };')
     .some((value) => value.includes("missing public asset: assets/screens/none.png")));
+  assert.ok(fixture('export const Y = { poster: "/assets/screens/missing.avif" };')
+    .some((value) => value.includes("missing public asset: assets/screens/missing.avif")));
 });

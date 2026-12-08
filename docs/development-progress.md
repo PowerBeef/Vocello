@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-06
+reviewed: 2026-12-07
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,6 +17,20 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
 through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every checkpoint before them.
 
 ## Resume now
+
+### December 7 (`3.2.1` local implementation landed for `R321-01`–`R321-08`; `R321-09` held for maintainer go-ahead)
+
+- **Active plan (`release-3-2-1-2026-12`, sample-preserving / `RF-57`-free):** Five scoped engineering commits plus the website/docs/roadmap commit landed on local `main` (unpushed, pending explicit maintainer authorization):
+  1. `fe3110e9` (`R321-01`): opened `release-3-2-1-2026-12` (`focusLock.plan`), parked `release-first-3-0-2026-09`, and closed five already-satisfied backlog items (`BKL-19`, `BKL-23`, `BKL-33`, `BKL-38`, `BKL-50`).
+  2. `58354a62` (`R321-01`): hardened release build-number monotonicity across `-ios` candidate series (`v3.2.0-ios.4` build `34` requires `3.2.1` at build `35+`), fixed `check_release_notes.py` heading validation, hardened `release.yml` P12 handling (random passphrase, `0600`, `-T /usr/bin/codesign`, immediate delete), extended `supply_chain_contract.py` to `.github/actions/**/*.yml`, routed `config/tsan-policy.json` into Swift CI, and decoupled `Release.ios_version` in `readme_art.py` / `public_facts_contract.py`.
+  3. `f4d6941f` (`R321-02`, `R321-03`, `R321-04`, `Reviewed-by: vocello-swift-review`): gated `IOSMLXMetalSubmissionBudget` strictly to pre-NAX `applegpu_g<18>p` phone GPUs (`MTLDevice.architecture.name`); cached eagerly evaluated `TalkerRotaryEmbedding` phase tables with a direct 2-D path (`CURRENT_INVENTORY.json` rebuilt, bit-identical across `float32`/`float16`/`bfloat16`); skipped equal-time `AudioPlayerViewModel` ticks; hardened `NativeCloneSupport` cache reuse and artifact preservation; fenced `MLXTTSEngine` memory-pressure trims; made `VoiceClipTranscriber` cancellation race-free; guarded `ReferenceClipRecorder` start reentrancy + UUID filenames; fixed `MacLineBatchRunner` cancel ordering and `AudioPlayerViewModel` interruption resume state.
+  4. `55124a73` (`R321-05`, `Reviewed-by: vocello-swift-review`): failed closed on stdout `EAGAIN`/zero-byte/I/O errors (`CLIStandardOutput`), routed read-only `vocello voices list|banks|show` directly to `MLXTTSEngine.readPreparedVoices` without booting an engine or taking a lease, made `history export` without `--replace` atomic via POSIX `link(2)` (`errno` captured inside `withUnsafeFileSystemRepresentation`), guarded `models install` repairs against live hosts while allowing fresh installs and self-unloading the warm MCP engine via `DesktopEngineHost`, and tightened `CLIParser` option-value skipping plus MCP `historyID` / scalar schemas.
+  5. `3de602fb` (`R321-06`, `R321-07`, `Reviewed-by: vocello-swift-review`): stopped all registered players and `ReferenceClipRecorder` on `.background` before `IOSAudioSessionOwner.enterBackground()`, fenced `IOSVoicePreviewPlayer` and `IOSStudioInlinePlayerCard`, gated proactive clone priming behind `cloneConsentAcknowledged`, kept unlocked `IOSExportPurchaseSheet` `Export Now` unblocked during offline metadata loads, sanitized UI error catch sites to localized path-free copy across all 10 languages, fixed `IOSVoiceDesignBriefSheet` scrolling, `IOSSettingsToggleRow` caption-drag toggles (`BKL-36`), Cancel Download `.alert` (`BKL-68` + iOS 27 `alertButton` XCUITest update), missing-preview alerts + `Back` label + empty transcript (`BKL-59`), `NWPathMonitor` Waiting-for-Wi-Fi projection + `reusedBytes` transfer accounting + persisted `allowsCellular` (`BKL-39`), failed recording status (`DA-07` `A7-02`), and `iPad16+` 7 GB runtime RAM floor (`BKL-94`).
+  6. `R321-08` (current commit): polished website accessibility/performance/contracts (`ios-studio.avif` poster, removed invalid video `loading`, reconciled 3-record engineering copy, WCAG focus/underline on `/privacy/`, semantic `h2` headings on `/cli/`, Listen `aria-labelledby`/`lang="ja"`/`type="button"`, single hero `priority`, updated Limitations/Privacy copy, subpage HTML version validation), synced post-3.2.0 docs, and closed completed roadmap items (`PA-18`, `BKL-35`, `BKL-36`, `BKL-39`, `BKL-59`, `BKL-68`, `BKL-94`, `R321-01`–`R321-08`).
+- **Held for explicit maintainer permission (`R321-09`):**
+  - Pin local `xcodegen` to `2.46.0` (local is `2.49.0`) before bumping `project.yml` to `3.2.1` (`build 35`) and regenerating `project.pbxproj` (and empirically testing signed Hardened Runtime entitlements for `BKL-92`).
+  - Run physical-iPhone on-device acceptance/XCUITest lanes and Mac UI smoke/perf lanes.
+  - Push `main` to `origin/main`, cut signed `v3.2.1` / `v3.2.1-ios.1` tags, or mutate App Store Connect (`3.2.1` listing / EU-27 `BKL-41`).
 
 ### December 6 (Vocello iOS `3.2.0` live on the App Store across `147` territories)
 

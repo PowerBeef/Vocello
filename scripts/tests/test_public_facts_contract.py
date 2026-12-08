@@ -36,6 +36,17 @@ class ReleaseIdentityTests(unittest.TestCase):
         errors = MODULE.validate_release_identity({"stableMacRelease": {"version": "2.4.0", "tag": "v2.4.1"}}, 'MARKETING_VERSION: "2.4.0"\n')
         self.assertTrue(any("tag/version" in e for e in errors), errors)
 
+    def test_ios_identity_validates_version_minimum_os_and_store_url(self) -> None:
+        valid = {"ios": {"version": "3.2.0", "minimumOS": "iOS 26.0", "distributionStatus": "app-store",
+                         "appStoreUrl": "https://apps.apple.com/app/vocello/id6794692745"}}
+        self.assertEqual(MODULE.validate_ios_identity(valid), [])
+        bad = {"ios": {"version": "v3.2", "minimumOS": "26.0", "distributionStatus": "app-store",
+                       "appStoreUrl": "https://example.com"}}
+        errors = MODULE.validate_ios_identity(bad)
+        self.assertTrue(any("ios.version" in e for e in errors), errors)
+        self.assertTrue(any("ios.minimumOS" in e for e in errors), errors)
+        self.assertTrue(any("ios.appStoreUrl" in e for e in errors), errors)
+
 
 class BenchmarkProfileTests(unittest.TestCase):
     def write_root(self, root: Path) -> None:

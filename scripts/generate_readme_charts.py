@@ -445,8 +445,9 @@ def release_facts(facts_path: Path | None = None) -> art.Release:
         return match.group(1) + (match.group(2) or "")
 
     mac = facts["stableMacRelease"]
+    ios = facts["ios"]
     return art.Release(version=mac["version"], mac_minimum=major(mac["minimumOS"], "macOS"),
-                       ios_minimum=major(facts["ios"]["minimumOS"], "iOS"))
+                       ios_minimum=major(ios["minimumOS"], "iOS"), ios_version=ios["version"])
 
 
 def render_all() -> dict[str, str]:

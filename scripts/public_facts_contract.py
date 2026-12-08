@@ -48,6 +48,28 @@ def validate_release_identity(public: dict, project: str) -> list[str]:
     return errors
 
 
+def validate_ios_identity(public: dict) -> list[str]:
+    """Validate public iOS release metadata declared in config/public-product-facts.json."""
+    ios = public.get("ios")
+    if not isinstance(ios, dict):
+        return ["public-product-facts: ios release section is missing"]
+    errors: list[str] = []
+    version = ios.get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        errors.append("public-product-facts: invalid ios.version")
+    minimum_os = ios.get("minimumOS")
+    if not isinstance(minimum_os, str) or not re.fullmatch(r"iOS \d+(?:\.\d+)*", minimum_os):
+        errors.append("public-product-facts: invalid ios.minimumOS")
+    status = ios.get("distributionStatus")
+    if status not in {"app-store", "testflight-public-beta", "unpublished"}:
+        errors.append("public-product-facts: invalid ios.distributionStatus")
+    elif status == "app-store":
+        url = ios.get("appStoreUrl")
+        if not isinstance(url, str) or not url.startswith("https://apps.apple.com/"):
+            errors.append("public-product-facts: ios.appStoreUrl must be an https://apps.apple.com/ URL when live")
+    return errors
+
+
 def validate_benchmark_profiles(root: Path, public: dict) -> list[str]:
     """Published canonical benchmark hosts name the registry's canonical profiles."""
     path = root / "benchmarks/hardware-profiles.json"
@@ -218,6 +240,7 @@ def validate(root: Path) -> list[str]:
     project = (root / "project.yml").read_text(encoding="utf-8") if (root / "project.yml").is_file() else ""
     errors: list[str] = []
     errors.extend(validate_release_identity(public, project))
+    errors.extend(validate_ios_identity(public))
     errors.extend(validate_benchmark_profiles(root, public))
     errors.extend(validate_public_guidance(root, public))
     errors.extend(validate_readme(root, public))

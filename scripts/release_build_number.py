@@ -49,15 +49,50 @@ def tag_key(tag: str) -> TagKey | None:
 def previous_tag(tags: list[str], current: str) -> str | None:
     """The highest version tag strictly below `current`; ties and non-version tags are ignored.
 
-    A Mac release never follows an iPhone TestFlight candidate (`-ios.<n>`, which App Store
-    Connect numbers on its own), so a Mac release at its candidate's build still passes."""
+    A Mac release skips iPhone TestFlight candidates (`-ios.<n>`) for its own `(major, minor, patch)`
+    series (so a Mac release at its same-version candidate's build still passes), while still
+    preserving earlier versions' `-ios.<n>` tags when no matching Mac tag exists."""
     current_key = tag_key(current)
     if current_key is None:
         raise ValueError(f"release tag {current!r} is not a vMAJOR.MINOR[.PATCH][-PRERELEASE] tag")
-    if "-ios" not in current.lower():
-        tags = [tag for tag in tags if "-ios" not in tag.lower()]
-    earlier = [(key, tag) for tag in tags if (key := tag_key(tag)) is not None and key < current_key]
+    skip_same_version_ios = "-ios" not in current.lower()
+    earlier = []
+    for tag in tags:
+        key = tag_key(tag)
+        if key is None or key >= current_key:
+            continue
+        if skip_same_version_ios and "-ios" in tag.lower() and key[:3] == current_key[:3]:
+            continue
+        earlier.append((key, tag))
     return max(earlier)[1] if earlier else None
+
+
+def previous_comparison_tags(tags: list[str], current: str) -> list[str]:
+    """The previous version tag, plus the latest `-ios` candidate in that same prior version series.
+
+    SemVer sorts `vX.Y.Z-ios.N` before `vX.Y.Z`, yet an iOS release candidate for `vX.Y.Z` may be
+    cut after `vX.Y.Z` with a higher build number (for example `v3.2.0-ios.4` build 34 after
+    `v3.2.0` build 32). Including the latest `-ios` tag of the previous version series guarantees
+    the next version (`v3.2.1` or `v3.2.1-ios.1`) stays strictly above every shipped build of that
+    prior series without reaching back to older version lines."""
+    previous = previous_tag(tags, current)
+    if previous is None:
+        return []
+    result = [previous]
+    previous_key = tag_key(previous)
+    current_key = tag_key(current)
+    if previous_key is not None and current_key is not None and "-ios" not in previous.lower():
+        same_prior_series_ios = [
+            (key, tag)
+            for tag in tags
+            if "-ios" in tag.lower()
+            and (key := tag_key(tag)) is not None
+            and key < current_key
+            and key[:3] == previous_key[:3]
+        ]
+        if same_prior_series_ios:
+            result.append(max(same_prior_series_ios)[1])
+    return result
 
 
 def build_number(value: str, label: str) -> tuple[int, int, int]:
@@ -80,19 +115,29 @@ def check(root: Path, tag: str) -> str:
     listing = _git(root, "tag", "--list", "v*")
     if listing.returncode != 0:
         raise ValueError(f"cannot list the v* tags: {listing.stderr.strip()}")
-    previous = previous_tag(listing.stdout.split(), tag)
-    if previous is None:
+    comparison_tags = previous_comparison_tags(listing.stdout.split(), tag)
+    if not comparison_tags:
         return f"no v* tag precedes {tag}: build {current} is the first and needs no comparison"
-    shown = _git(root, "show", f"refs/tags/{previous}^{{commit}}:project.yml")
-    if shown.returncode != 0:
-        raise ValueError(f"cannot read project.yml at the previous release tag {previous}: {shown.stderr.strip()}")
-    _, earlier = project_version_from_text(shown.stdout)
-    if current_number <= build_number(earlier, f"{previous}'s"):
+    highest_tag = ""
+    highest_raw = ""
+    highest_number: tuple[int, int, int] | None = None
+    for prior in comparison_tags:
+        shown = _git(root, "show", f"refs/tags/{prior}^{{commit}}:project.yml")
+        if shown.returncode != 0:
+            raise ValueError(f"cannot read project.yml at the previous release tag {prior}: {shown.stderr.strip()}")
+        _, earlier = project_version_from_text(shown.stdout)
+        earlier_number = build_number(earlier, f"{prior}'s")
+        if highest_number is None or earlier_number > highest_number:
+            highest_number = earlier_number
+            highest_raw = earlier
+            highest_tag = prior
+    assert highest_number is not None
+    if current_number <= highest_number:
         raise ValueError(
-            f"{tag} declares build {current}, which is not greater than {previous}'s build {earlier}: "
+            f"{tag} declares build {current}, which is not greater than {highest_tag}'s build {highest_raw}: "
             "raise CURRENT_PROJECT_VERSION in project.yml, or installed copies are never offered this update"
         )
-    return f"{tag} build {current} is greater than {previous}'s build {earlier}"
+    return f"{tag} build {current} is greater than {highest_tag}'s build {highest_raw}"
 
 
 def main(argv: list[str] | None = None) -> int:

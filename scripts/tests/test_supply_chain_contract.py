@@ -64,6 +64,29 @@ class SupplyChainContractTests(unittest.TestCase):
         path.write_text(path.read_text().replace(f"actions/checkout@{self.sha}", "actions/checkout@v4"))
         self.assertTrue(any("not pinned to a full SHA" in e for e in module.validate(self.root)))
 
+    def test_composite_actions_under_github_actions_are_validated_and_synced(self) -> None:
+        action_dir = self.root / ".github/actions/sample"
+        action_dir.mkdir(parents=True, exist_ok=True)
+        cache_sha = "c" * 40
+        action_file = action_dir / "action.yml"
+        action_file.write_text(
+            "runs:\n  using: composite\n  steps:\n"
+            f"    - uses: actions/cache@{cache_sha} # v6.1.0\n",
+            encoding="utf-8",
+        )
+        errors = module.validate(self.root)
+        self.assertTrue(any("absent from config/toolchain.json: actions/cache" in e for e in errors), errors)
+        changes, sync_errors = module.sync_actions(self.root)
+        self.assertEqual(sync_errors, [])
+        self.assertTrue(any("actions/cache" in c for c in changes), changes)
+        self.assertEqual(module.validate(self.root), [])
+        action_file.write_text(
+            "runs:\n  using: composite\n  steps:\n"
+            "    - uses: actions/cache@v6\n",
+            encoding="utf-8",
+        )
+        self.assertTrue(any("not pinned to a full SHA" in e for e in module.validate(self.root)))
+
     def test_sha_must_match_toolchain_manifest(self) -> None:
         self.write_toolchain({
             "actions/checkout": {"version": "v4", "sha": "b" * 40},

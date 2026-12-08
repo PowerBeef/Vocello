@@ -106,6 +106,33 @@ class ReleaseBuildNumberTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("than v2.4.0's", completed.stdout)
 
+    def test_next_version_compares_against_prior_series_ios_candidate_build(self) -> None:
+        self.release("3.2.0", "32", "v3.2.0")
+        self.release("3.2.0", "34", "v3.2.0-ios.4")
+        self.release("3.2.1", "34")
+        for tag in ("v3.2.1", "v3.2.1-ios.1"):
+            with self.subTest(tag=tag, build="34"):
+                failed = self.check(tag)
+                self.assertEqual(failed.returncode, 1)
+                self.assertIn("not greater than v3.2.0-ios.4's build 34", failed.stderr)
+        self.release("3.2.1", "35")
+        for tag in ("v3.2.1", "v3.2.1-ios.1"):
+            with self.subTest(tag=tag, build="35"):
+                passed = self.check(tag)
+                self.assertEqual(passed.returncode, 0, passed.stderr)
+                self.assertIn("is greater than v3.2.0-ios.4's build 34", passed.stdout)
+
+    def test_mac_release_does_not_skip_earlier_version_ios_only_tag(self) -> None:
+        self.release("3.2.0", "34", "v3.2.0-ios.4")
+        self.release("3.2.1", "34")
+        failed = self.check("v3.2.1")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("not greater than v3.2.0-ios.4's build 34", failed.stderr)
+        self.release("3.2.1", "35")
+        passed = self.check("v3.2.1")
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertIn("is greater than v3.2.0-ios.4's build 34", passed.stdout)
+
     def test_the_tag_being_built_is_not_its_own_predecessor(self) -> None:
         self.release("2.4.0", "23", "v2.4.0")
         self.release("3.0.0", "24", "v3.0.0")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 import tempfile
@@ -53,6 +54,13 @@ class ValidateNotesTests(unittest.TestCase):
         body = _passing_body().replace("## What's new", "## Headline themes")
         self.assertEqual(check_release_notes.validate_notes(body), [])
 
+    def test_iphone_heading_satisfies_ios_section(self) -> None:
+        body = _passing_body().replace(
+            "## TestFlight — What to Test (build 99)",
+            "## iPhone and iPad (9.9.9, build 99)",
+        )
+        self.assertEqual(check_release_notes.validate_notes(body), [])
+
     def test_placeholders_fail_closed(self) -> None:
         for token in ("PENDING-SMOKE-RUN-ID", "TBD", "TODO", "FIXME"):
             failures = check_release_notes.validate_notes(_passing_body() + f"\n{token}\n")
@@ -97,17 +105,17 @@ class CliTests(unittest.TestCase):
         self.assertEqual(check_release_notes.main(["not-a-tag"]), 1)
 
     def test_live_notes_pass_for_current_version(self) -> None:
-        # The tracked notes for the released version must satisfy the gate the
-        # release workflow now enforces, so a regression is caught locally.
+        # The tracked notes for the current stable release must satisfy the gate
+        # the release workflow enforces, so a regression is caught locally.
         root = pathlib.Path(__file__).resolve().parents[2]
-        released = sorted(
-            (root / "docs" / "releases").glob("v2.3.*.md"), reverse=True
+        facts = json.loads(
+            (root / "config" / "public-product-facts.json").read_text(encoding="utf-8")
         )
-        self.assertTrue(released, "expected at least one v2.3.x notes file")
-        failures = check_release_notes.validate_notes(
-            released[0].read_text(encoding="utf-8")
-        )
-        self.assertEqual(failures, [], f"{released[0].name}: {failures}")
+        tag = facts["stableMacRelease"]["tag"]
+        notes = root / "docs" / "releases" / f"{tag}.md"
+        self.assertTrue(notes.is_file(), f"expected release notes for {tag}: {notes}")
+        failures = check_release_notes.validate_notes(notes.read_text(encoding="utf-8"))
+        self.assertEqual(failures, [], f"{notes.name}: {failures}")
 
 
 if __name__ == "__main__":

@@ -74,6 +74,13 @@ class GenerateReadmeChartsTests(unittest.TestCase):
         readme = MODULE.README_PATH.read_text(encoding="utf-8")
         self.assertIn(f"releases/download/v{version}/Vocello-macos26.dmg", readme)
 
+    def test_iphone_button_uses_decoupled_ios_version(self) -> None:
+        buttons = MODULE.art.buttons(
+            MODULE.art.Release(version="3.2.0", mac_minimum="26", ios_minimum="26", ios_version="3.2.1")
+        )
+        self.assertIn("Vocello 3.2.0 for macOS", buttons["download-mac.svg"])
+        self.assertIn("Vocello 3.2.1 for iPhone on the App Store", buttons["download-iphone.svg"])
+
     def test_every_readme_image_exists(self) -> None:
         readme = MODULE.README_PATH.read_text(encoding="utf-8")
         paths = set(re.findall(r'(?:src|srcset)="(docs/[^"]+)"', readme))

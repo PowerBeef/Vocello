@@ -159,6 +159,18 @@ def _parse_hashed_requirements(path: Path) -> tuple[dict[str, str], list[str]]:
     return pinned, errors
 
 
+def _github_yaml_files(root: Path) -> list[Path]:
+    """Every workflow and local composite-action YAML file under .github/."""
+    files: list[Path] = []
+    workflows_dir = root / ".github/workflows"
+    if workflows_dir.is_dir():
+        files.extend(sorted(workflows_dir.glob("*.yml")))
+    actions_dir = root / ".github/actions"
+    if actions_dir.is_dir():
+        files.extend(sorted(actions_dir.rglob("*.yml")))
+    return files
+
+
 def python_requirements_errors(root: Path, manifest: dict) -> list[str]:
     """CI and signing runners install Python packages only with --require-hashes."""
     native = manifest.get("native", {}) if isinstance(manifest.get("native"), dict) else {}
@@ -168,10 +180,7 @@ def python_requirements_errors(root: Path, manifest: dict) -> list[str]:
         if isinstance(native.get(pkg), dict)
     }
     req_path = root / CI_PYTHON_REQUIREMENTS
-    ci_yaml_files: list[Path] = []
-    for base in (root / ".github/workflows", root / ".github/actions"):
-        if base.is_dir():
-            ci_yaml_files.extend(sorted(base.rglob("*.yml")))
+    ci_yaml_files = _github_yaml_files(root)
     pip_sites: list[tuple[Path, int, str]] = []
     for yaml_path in ci_yaml_files:
         for line_no, raw in enumerate(yaml_path.read_text(encoding="utf-8").splitlines(), 1):
@@ -219,8 +228,7 @@ def validate(root: Path, installed: str | None = None) -> list[str]:
         errors.append("config/toolchain.json: unsupported schemaVersion")
 
     configured_actions = manifest.get("actions", {})
-    workflows_dir = root / ".github/workflows"
-    workflows = sorted(workflows_dir.glob("*.yml")) if workflows_dir.is_dir() else []
+    workflows = _github_yaml_files(root)
     used_actions: set[str] = set()
     for workflow in workflows:
         text = workflow.read_text(encoding="utf-8")
@@ -307,8 +315,7 @@ def sync_actions(root: Path) -> tuple[list[str], list[str]]:
     actions = manifest.setdefault("actions", {})
     pins: dict[str, set[tuple[str, str]]] = {}
     errors: list[str] = []
-    workflows_dir = root / ".github/workflows"
-    workflows = sorted(workflows_dir.glob("*.yml")) if workflows_dir.is_dir() else []
+    workflows = _github_yaml_files(root)
     for workflow in workflows:
         for repository, reference, version in ACTION_WITH_VERSION.findall(workflow.read_text(encoding="utf-8")):
             if not re.fullmatch(r"[0-9a-f]{40}", reference):

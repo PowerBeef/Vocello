@@ -41,6 +41,10 @@ class RoutingTests(unittest.TestCase):
         lanes = MODULE.classify(["scripts/project_generation.py"])
         self.assertTrue(lanes["swift"] and lanes["ios"] and lanes["python"])
 
+    def test_tsan_policy_routes_to_swift_lane(self) -> None:
+        lanes = MODULE.classify(["config/tsan-policy.json"])
+        self.assertTrue(lanes["swift"])
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.repo = Path(self.temp.name)

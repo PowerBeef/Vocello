@@ -1150,15 +1150,17 @@ jobs:
           echo "IOS_KEYCHAIN_PATH=$KEYCHAIN" >> "$GITHUB_ENV"
           echo "IOS_API_KEY_PATH=$RUNNER_TEMP/asc/AuthKey_${ASC_API_KEY_ID}.p8" >> "$GITHUB_ENV"
           echo "IOS_API_KEY_COPY_PATH=$KEY_COPY_PATH" >> "$GITHUB_ENV"
-          KEYCHAIN_PW="$(uuidgen)"
+          KEYCHAIN_PW="$(openssl rand -base64 24)"
           security create-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
           security set-keychain-settings -lut 9000 "$KEYCHAIN"
           security unlock-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
 
           echo "$IOS_DIST_CERT_P12" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          chmod 600 "$RUNNER_TEMP/dist.p12"
           security import "$RUNNER_TEMP/dist.p12" -k "$KEYCHAIN" -P "$IOS_DIST_CERT_PASSWORD" \
-            -T /usr/bin/codesign
+            -x -t cert -f pkcs12 -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/dist.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PW" "$KEYCHAIN" >/dev/null
 
           mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles

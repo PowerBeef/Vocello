@@ -218,7 +218,8 @@ def _is_swift(path: str) -> bool:
     # Swift tests pin the shipping iPhone memory bands (V-4), the Fast QC
     # Stage 0 constants (audio QC audit 5.5) and the Stage 0 observational
     # measures (AQ-04) to these records.
-    if path in (*BUILD_CONFIGS, "config/test-quarantine.json", "config/ios-memory-budget-policy.json",
+    if path in (*BUILD_CONFIGS, "config/test-quarantine.json", "config/tsan-policy.json",
+                "config/ios-memory-budget-policy.json",
                 "config/audio-qc-stage0-calibration.json", "config/audio-qc-stage0-observations.json"):
         return True
     # Parity fixtures a Swift test scores beside its Python mirror (AQ-02).

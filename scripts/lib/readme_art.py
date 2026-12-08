@@ -94,6 +94,7 @@ class Release:
     version: str                  # "3.1.0"
     mac_minimum: str              # "26"
     ios_minimum: str              # "26"
+    ios_version: str = ""         # "3.2.0" (defaults to `version` when omitted)
 
 
 # --- primitives ------------------------------------------------------------
@@ -571,7 +572,7 @@ def buttons(release: Release) -> dict[str, str]:
                                         f"{release.mac_minimum} or newer",
                                    "Install the CLI", f"vocello {release.version} · {mac}", "terminal",
                                    primary=False),
-        "download-iphone.svg": _button(236, f"Download Vocello {release.version} for iPhone on the App Store, iOS "
+        "download-iphone.svg": _button(236, f"Download Vocello {release.ios_version or release.version} for iPhone on the App Store, iOS "
                                             f"{release.ios_minimum} or newer",
                                        "Download for iPhone", f"App Store · iOS {release.ios_minimum}+", "phone",
                                        primary=False),

@@ -9,7 +9,7 @@ work starts:
 
   * the file must exist for the exact tag and carry real substance (minimum
     size, a What's-new/Headline section, Requirements, Install, and a
-    TestFlight What-to-Test section);
+    TestFlight or iPhone section);
   * placeholder tokens (PENDING/TBD/TODO/FIXME) fail closed — they mark a
     file that was staged mid-flight and never finished;
   * markdown links must be absolute (https/mailto/intra-page anchors), because
@@ -33,7 +33,7 @@ REQUIRED_SECTIONS = (
     ("what's-new/headline substance", re.compile(r"(?mi)^##\s+(what|headline)")),
     ("requirements", re.compile(r"(?mi)^##\s+requirements")),
     ("install", re.compile(r"(?mi)^##\s+install")),
-    ("testflight what-to-test", re.compile(r"(?mi)^##\s+testflight")),
+    ("testflight/iphone notes", re.compile(r"(?mi)^##\s+(?:testflight|iphone\b)")),
 )
 
 PLACEHOLDER_PATTERN = re.compile(r"\b(PENDING(?:-[A-Z0-9-]+)?|TBD|TODO|FIXME)\b")

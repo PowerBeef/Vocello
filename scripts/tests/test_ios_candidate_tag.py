@@ -72,6 +72,9 @@ class CandidateTagTests(unittest.TestCase):
         patcher = patch.object(cut, "project_version_from_text", return_value=("3.0.0", "24"))
         patcher.start()
         self.addCleanup(patcher.stop)
+        build_patcher = patch.object(cut, "check_build_number", return_value="v3.0.0-ios.3 build 24 > 23")
+        self.check_build_number = build_patcher.start()
+        self.addCleanup(build_patcher.stop)
 
     def cut_with(self, fake: FakeCommands, *argv: str) -> int:
         with patch.object(cut, "run", fake), patch.object(cut.time, "sleep"), \
@@ -106,6 +109,16 @@ class CandidateTagTests(unittest.TestCase):
         self.assertEqual(self.cut_with(fake, "--dry-run"), 0)
         self.assertEqual(fake.wrote(), [])
         self.assertTrue(any(call[:2] == ["asc", "builds"] for call in fake.calls))
+        self.check_build_number.assert_called_once_with(cut.ROOT, "v3.0.0-ios.3")
+
+    def test_non_increasing_build_number_refuses_before_writing(self) -> None:
+        self.check_build_number.side_effect = ValueError(
+            "v3.0.0-ios.3 declares build 24, which is not greater than v3.0.0-ios.2's build 24"
+        )
+        fake = FakeCommands()
+        self.assertEqual(self.cut_with(fake), 1)
+        self.assertEqual(fake.wrote(), [])
+        self.check_build_number.assert_called_once_with(cut.ROOT, "v3.0.0-ios.3")
 
     def test_every_precondition_refuses_before_anything_is_written(self) -> None:
         for label, overrides in (

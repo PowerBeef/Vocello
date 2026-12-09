@@ -4,10 +4,11 @@
 On the maintainer's request this is the one route by which Antigravity writes a release tag
 (AGENTS.md: Hard boundaries); every other tag stays maintainer-run. It refuses unless the
 working tree is clean, HEAD is local `main` and exactly `origin/main`, the latest `CI required`
-check of a push to main succeeded on that commit, and App Store Connect has no iOS build with
-project.yml's build number. It then creates `v<MARKETING_VERSION>-ios.<N>` (the next free N)
-as an annotated tag signed with the configured SSH key, verifies it against the allowed
-signers and pushes that one ref. The push starts release.yml, whose iPhone path archives the
+check of a push to main succeeded on that commit, App Store Connect has no iOS build with
+project.yml's build number, and `CURRENT_PROJECT_VERSION` strictly exceeds the previous release
+or candidate tag's build number (`scripts/release_build_number.py`). It then creates
+`v<MARKETING_VERSION>-ios.<N>` (the next free N) as an annotated tag signed with the configured
+SSH key, verifies it against the allowed signers and pushes that one ref. The push starts release.yml, whose iPhone path archives the
 app, verifies the IPA and uploads it to TestFlight once the `release` environment is approved.
 `--dry-run` runs every check and creates nothing.
 """
@@ -22,6 +23,7 @@ import subprocess
 import sys
 import time
 
+from release_build_number import check as check_build_number
 from release_evidence import project_version_from_text
 from release_source_authority import _flatten_check_runs, _latest_required_check, _push_check_suites
 
@@ -108,6 +110,13 @@ def require_unused_build(build: str) -> None:
         raise Refusal(f"App Store Connect already has build {build}: raise CURRENT_PROJECT_VERSION in project.yml")
 
 
+def require_build_number(tag: str) -> None:
+    try:
+        check_build_number(ROOT, tag)
+    except (OSError, ValueError) as error:
+        raise Refusal(str(error)) from error
+
+
 def require_signing() -> None:
     if run(["git", "config", "--get", "gpg.format"]).strip() != "ssh":
         raise Refusal("git signs tags with gpg.format ssh here; it is not configured")
@@ -174,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
         tag = next_tag(version, [name for name, _ in tags])
         if not IOS_CANDIDATE.fullmatch(tag):
             raise Refusal(f"{tag} is not a v<x.y.z>-ios.<n> candidate tag; check MARKETING_VERSION")
+        require_build_number(tag)
         number = tag.rsplit(".", 1)[1]
         message = f"Vocello {version} for iPhone (TestFlight candidate {number}, build {build})"
         if arguments.dry_run:

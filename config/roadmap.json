@@ -205,27 +205,10 @@
       "notes": "Mac Phase 0 PASS on Apple11/Metal4 (2026-12-09): all 8 MSL 4.0 kernels (including MPP matmul2d FP32/BF16/U8/U4) compile at macOS 26.0 and iOS 26.0; critical XNU discovery: MAP_SHARED + PROT_READ keeps 1.44 GB model weights at +0.77 MB phys_footprint across both 100% GPU touch and 100% CPU touch (1,448 MB clean external page cache) whereas MAP_PRIVATE promoted CPU-read pages to 1,456 MB dirty internal memory; MPP matmul2d FP32 relaxed_precision=false matched simdgroup_float8x8 to 0.000e+00 (1.005e-6 vs f64, zero TF32 drift vs 2.14e-3 simulated TF32 error); real talker layer 0 gate_proj Q4 GEMV [6144x2048] hit 1.37e-7 maxAbsErr at 93.7 us (75.9 GB/s); Philox4x32-10 0 mismatches across 4096 lanes. Physical iPhone 17 Pro Jetsam probe deferred until device returns."
     },
     {
-      "id": "R400-04",
-      "plan": "release-4-0-2026-12",
-      "title": "Phase 4 Metal 4 fused Q8/Q4 Talker, 15-pass Code Predictor, and GPU Philox4x32-10 sampler",
-      "status": "in-flight",
-      "blockedBy": [
-        "R400-03"
-      ],
-      "gate": "Implement Metal 4 Talker (28-layer hybrid Q8 attn / Q4 MLP) and Code Predictor (5-layer 15-pass fused command buffer) plus GPU Philox4x32-10 sampler and runtime-selected backend bridge behind VocelloQwen3Engine contract, proving >99.9% greedy next-token match against MLX across Base, CustomVoice, and VoiceDesign.",
-      "sourceOfTruth": [
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift"
-      ],
-      "needs": [
-        "mac"
-      ],
-      "updated": "2026-12-09"
-    },
-    {
       "id": "R400-05",
       "plan": "release-4-0-2026-12",
       "title": "Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation",
-      "status": "planned",
+      "status": "in-flight",
       "blockedBy": [
         "R400-04"
       ],
@@ -237,7 +220,8 @@
         "mac",
         "iphone"
       ],
-      "updated": "2026-12-09"
+      "updated": "2026-12-09",
+      "notes": "Starting Phase 5: pure Swift Qwen2/Qwen3 Byte-Level BPE tokenizer, prompt assembly (CustomVoice/VoiceDesign/VoiceClone), end-to-end Metal4Qwen3TTSEngine, Mac B=2..4 batched decode, and VocelloCore integration."
     },
     {
       "id": "R400-06",

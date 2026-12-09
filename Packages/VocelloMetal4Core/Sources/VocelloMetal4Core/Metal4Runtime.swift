@@ -20,6 +20,7 @@ public final class Metal4Runtime {
 
     public let device: any MTLDevice
     public let capabilities: Metal4Capabilities
+    public let maxArgumentBuffers: Int
 
     private let queue: any MTL4CommandQueue
     private let allocator: any MTL4CommandAllocator
@@ -51,6 +52,7 @@ public final class Metal4Runtime {
         }
         self.device = resolvedDevice
         self.capabilities = caps
+        self.maxArgumentBuffers = max(1, maxArgumentBuffers)
 
         guard let queue = resolvedDevice.makeMTL4CommandQueue() else {
             throw Metal4Error.resourceCreationFailed("makeMTL4CommandQueue returned nil")
@@ -84,7 +86,7 @@ public final class Metal4Runtime {
         self.sharedEvent = event
 
         let argDesc = MTL4ArgumentTableDescriptor()
-        argDesc.maxBufferBindCount = maxArgumentBuffers
+        argDesc.maxBufferBindCount = self.maxArgumentBuffers
         do {
             self.argumentTable = try resolvedDevice.makeArgumentTable(descriptor: argDesc)
         } catch {

@@ -17,7 +17,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 | Plan | Status | Owner | Progress |
 | --- | --- | --- | --- |
-| `release-4-0-2026-12` | active | backend-and-platform | 3/7 (43%) |
+| `release-4-0-2026-12` | active | backend-and-platform | 4/7 (57%) |
 | `audit-remediation-2026-09` | parked | backend-and-platform | 3/8 (38%) |
 | `autonomous-validation-remediation-2026-08` | parked | release-qa | 13/17 (76%) |
 | `benchmark-telemetry-audit-2026-09` | parked | backend-and-platform | 2/6 (33%) |
@@ -41,7 +41,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
 
-### Mac, remotely (74)
+### Mac, remotely (73)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
@@ -112,8 +112,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `QC-08` (parked) In-app Fast QC v9: relative silence, ending fade and loudness
 - `R321-09` (parked) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: At the keyboard, iPhone)
 - `R400-00` (in-flight) Phase 0 hardware and Metal 4 toolchain proof gate (also: iPhone)
-- `R400-04` (in-flight) Phase 4 Metal 4 fused Q8/Q4 Talker, 15-pass Code Predictor, and GPU Philox4x32-10 sampler
-- `R400-05` (planned) Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation (also: iPhone)
+- `R400-05` (in-flight) Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation (also: iPhone)
 - `R400-06` (planned) Phase 6 RF-57 two-stage quality screens, MLX removal, App Store conformance, and 4.0.0 qualification (also: At the keyboard, iPhone)
 - `RF-06` (parked) characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)
 - `RF-30` (parked) Cross-process History for the app and the CLI
@@ -173,7 +172,7 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: Mac, remotely)
 - `R321-09` (parked) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, At the keyboard)
 - `R400-00` (in-flight) Phase 0 hardware and Metal 4 toolchain proof gate (also: Mac, remotely)
-- `R400-05` (planned) Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation (also: Mac, remotely)
+- `R400-05` (in-flight) Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation (also: Mac, remotely)
 - `R400-06` (planned) Phase 6 RF-57 two-stage quality screens, MLX removal, App Store conformance, and 4.0.0 qualification (also: Mac, remotely, At the keyboard)
 - `VLR-07` (parked) Complete physical-device closure and publish the privacy-safe report
 
@@ -188,8 +187,7 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
 | `R400-00` | in-flight | Phase 0 hardware and Metal 4 toolchain proof gate | — |
-| `R400-04` | in-flight | Phase 4 Metal 4 fused Q8/Q4 Talker, 15-pass Code Predictor, and GPU Philox4x32-10 sampler | `R400-03` |
-| `R400-05` | planned | Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation | `R400-04` |
+| `R400-05` | in-flight | Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation | `R400-04` |
 | `R400-06` | planned | Phase 6 RF-57 two-stage quality screens, MLX removal, App Store conformance, and 4.0.0 qualification | `R400-00`, `R400-05` |
 
 ### Open items in detail
@@ -197,10 +195,7 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 - **`R400-00`** (in-flight) — Phase 0 hardware and Metal 4 toolchain proof gate.
   gate: Empirically verify Metal 4.0 shader compilation for macOS 26.0 and iOS 26.0, zero-copy mmap + makeBuffer(bytesNoCopy:) + MTLResidencySet XNU phys_footprint accounting on both Mac and physical iPhone 17 Pro, strict IEEE FP32 NAX matmul2d precision (no F-17 TF32 drift), real unmodified safetensors Q4 affine GEMV parity, and bit-exact Philox4x32-10.
 
-- **`R400-04`** (in-flight) — Phase 4 Metal 4 fused Q8/Q4 Talker, 15-pass Code Predictor, and GPU Philox4x32-10 sampler.
-  gate: Implement Metal 4 Talker (28-layer hybrid Q8 attn / Q4 MLP) and Code Predictor (5-layer 15-pass fused command buffer) plus GPU Philox4x32-10 sampler and runtime-selected backend bridge behind VocelloQwen3Engine contract, proving >99.9% greedy next-token match against MLX across Base, CustomVoice, and VoiceDesign.
-
-- **`R400-05`** (planned) — Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation.
+- **`R400-05`** (in-flight) — Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation.
   gate: Implement NAX/simdgroup tiled prefill, Mac 16 GB+ B=2..4 parallel batched long-form and line-batch synthesis (row-keyed Philox seeds, ordered live preview, deterministic cancellation), and iOS MAP_SHARED residency-set hibernation + MADV_DONTNEED + critical thermal/memory shedding.
 
 - **`R400-06`** (planned) — Phase 6 RF-57 two-stage quality screens, MLX removal, App Store conformance, and 4.0.0 qualification.

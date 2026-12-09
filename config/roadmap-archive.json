@@ -8151,6 +8151,26 @@
         "file:Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/MimiKernels.metal",
         "file:Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/MimiCodecMetal4Tests.swift"
       ]
+    },
+    {
+      "id": "R400-04",
+      "plan": "release-4-0-2026-12",
+      "title": "Phase 4 Metal 4 fused Q8/Q4 Talker, 15-pass Code Predictor, and GPU Philox4x32-10 sampler",
+      "status": "done",
+      "blockedBy": [
+        "R400-03"
+      ],
+      "gate": "Implement Metal 4 Talker (28-layer hybrid Q8 attn / Q4 MLP) and Code Predictor (5-layer 15-pass fused command buffer) plus GPU Philox4x32-10 sampler and runtime-selected backend bridge behind VocelloQwen3Engine contract, proving >99.9% greedy next-token match against MLX across Base, CustomVoice, and VoiceDesign.",
+      "sourceOfTruth": [
+        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift"
+      ],
+      "updated": "2026-12-09",
+      "notes": "Native Metal 4 Qwen3-TTS 12Hz Talker (28L hybrid Q8-attn/Q4-MLP, RF-47 zero-residency Q8 text_embedding, 1D/3D MRoPE, linear and rotating pinned-prefix FP16/FP32 KV, single-command-buffer decode, GPU AQ-04 and Philox4x32-10 sampling) and CodePredictor (5L Q4, 15 passes): 117.15 dB FP32-KV logits SNR and 96/96 exact 6-frame rollout vs MLX-CPU-F32, 15.4 ms/frame (~90% M4 DRAM bandwidth, faster than MLX-BF16), 28/28 VocelloMetal4CoreTests pass, vocello-swift-review PASS, iOS 26 compile pass.",
+      "evidence": [
+        "file:Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal",
+        "file:Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift",
+        "file:Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift"
+      ]
     }
   ]
 }

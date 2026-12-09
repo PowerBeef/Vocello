@@ -4,20 +4,20 @@
 > Open work lives in `config/roadmap.json`; finished items and completed plans are in
 > `config/roadmap-archive.json` and only count toward progress here.
 
-**Current execution plan: Vocello 3.2.1 — cross-platform performance, reliability, and App Store conformance update** (`release-3-2-1-2026-12`).
+**Current execution plan: Vocello 4.0: native Metal 4 engine (VocelloMetal4Core) with zero-copy mmap and Mac batching** (`release-4-0-2026-12`).
 Follow its ordered milestones; the other plans retain the underlying defect records
 and deferred backlog. Milestone progress is not a release-readiness score.
 
-**Focus lock** (decided 2026-12-07): Vocello 3.2.0 shipped publicly on Mac, CLI (2026-11-26, RF-71) and the iOS App Store (2026-12-06, RF-16, 147 territories; EU-27 pending DSA under BKL-41). Maintainer decision of 2026-12-07: open release-3-2-1-2026-12 for the sample-preserving 3.2.1 maintenance update across iOS, macOS, CLI/MCP, website, and release/CI tooling (iPhone A19 Pro NAX Metal batching regression fix, shared engine/player optimizations, runtime/CLI/MCP/iOS reliability and App Store conformance fixes, and post-launch docs sync). All 3.2.1 code changes are 100% sample-preserving (zero RF-57 sample drift) and preserve App Store conformance. Freeze commit is 6dc08764 (pre-3.2.1 main); every subsequent commit names an R321-* item in its subject. Unfinished items in release-first-3-0-2026-09 (RF-23, RF-30, RF-31, DW-03, DW-04) remain parked alongside post-3-0-backlog-2026-10.
+**Focus lock** (decided 2026-12-09): Maintainer decision of 2026-12-09: develop Vocello 4.0 (native Metal 4 VocelloMetal4Core engine) on the dedicated v4.0 branch while iOS 3.2.1 (build 36) awaits App Review on main; merge into main only after iOS 3.2.1 approval. Locked architecture: proof-first staged migration (Phase 0-6), zero user model re-download (direct read-only mmap on existing unmodified SHA-256 safetensors), two-stage quality gate (Stage A exact numerical parity against MLX before Stage B pre-registered RF-57 machine screens for PA-16 72-frame Mimi window, A-02 split-half RoPE with G-03 speakerFeatureVersion bump, and Philox4x32-10), and Mac B=2..4 multi-segment batching on 16 GB+ Macs. Freeze commit is 4ef4db99 (v4.0 branch base from main); every v4.0 commit names an R400-* item in its subject.
 Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
-**Frozen** at `6dc08764f921aa6d1042a9f6a1eb5b20469c71cf`: every later commit names an item of this plan in its subject.
+**Frozen** at `4ef4db99a1fe8cbd2199c41a17001e91a7d723c9`: every later commit names an item of this plan in its subject.
 
 ## Plans
 
 | Plan | Status | Owner | Progress |
 | --- | --- | --- | --- |
-| `release-3-2-1-2026-12` | active | backend-and-platform | 8/9 (89%) |
+| `release-4-0-2026-12` | active | backend-and-platform | 0/7 (0%) |
 | `audit-remediation-2026-09` | parked | backend-and-platform | 3/8 (38%) |
 | `autonomous-validation-remediation-2026-08` | parked | release-qa | 13/17 (76%) |
 | `benchmark-telemetry-audit-2026-09` | parked | backend-and-platform | 2/6 (33%) |
@@ -33,6 +33,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 | `project-audit-2026-09` | parked | backend-and-platform | 26/32 (81%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
+| `release-3-2-1-2026-12` | parked | backend-and-platform | 8/9 (89%) |
 | `release-first-3-0-2026-09` | parked | release-qa | 91/96 (95%) |
 | `voice-identity-language-reliability-2026-08` | parked | backend-and-platform | 9/10 (90%) |
 
@@ -40,7 +41,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
 
-### Mac, remotely (70)
+### Mac, remotely (77)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
@@ -109,13 +110,20 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `QC-04` (parked) Lanes on QC v2
 - `QC-06` (parked) Product follow-ups surfaced by QC
 - `QC-08` (parked) In-app Fast QC v9: relative silence, ending fade and loudness
-- `R321-09` (in-flight) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: At the keyboard, iPhone)
+- `R321-09` (parked) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: At the keyboard, iPhone)
+- `R400-00` (in-flight) Phase 0 hardware and Metal 4 toolchain proof gate (also: iPhone)
+- `R400-01` (in-flight) Phase 1 VocelloMetal4Core scaffolding, MemoryPolicy facade, and zero-copy safetensors loader
+- `R400-02` (planned) Phase 2 Metal 4 AudioSeal watermark generator and ECAPA-TDNN speaker encoder with MLX parity
+- `R400-03` (planned) Phase 3 Metal 4 Mimi streaming decoder and encoder with PA-16 and A-02 feature switches
+- `R400-04` (planned) Phase 4 Metal 4 fused Q8/Q4 Talker, 15-pass Code Predictor, and GPU Philox4x32-10 sampler
+- `R400-05` (planned) Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation (also: iPhone)
+- `R400-06` (planned) Phase 6 RF-57 two-stage quality screens, MLX removal, App Store conformance, and 4.0.0 qualification (also: At the keyboard, iPhone)
 - `RF-06` (parked) characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)
 - `RF-30` (parked) Cross-process History for the app and the CLI
 - `RF-31` (parked) CLI parity record, documentation and qualification
 - `UIF-08` (parked) Native acceptance of the iOS-derived screens on current source
 
-### At the keyboard (9)
+### At the keyboard (10)
 
 Needs the maintainer present: a permission prompt, a keychain or password, a release or account action only they may perform.
 
@@ -126,10 +134,11 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: Mac, remotely)
 - `ER-07` (parked) iPhone memory budget from measured limits
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: Mac, remotely)
-- `R321-09` (in-flight) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, iPhone)
+- `R321-09` (parked) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, iPhone)
+- `R400-06` (planned) Phase 6 RF-57 two-stage quality screens, MLX removal, App Store conformance, and 4.0.0 qualification (also: Mac, remotely, iPhone)
 - `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
 
-### iPhone (34)
+### iPhone (37)
 
 Needs the paired iPhone, in a window the maintainer announces.
 
@@ -165,25 +174,52 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `ISU-5` (parked) AX-XXXL reachability: cap the tab dock's Dynamic Type growth, restore the switch role and adapt the App Language rows
 - `PA-20` (parked) Accessibility and localization reach every surface (also: Mac, remotely)
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: Mac, remotely)
-- `R321-09` (in-flight) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, At the keyboard)
+- `R321-09` (parked) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, At the keyboard)
+- `R400-00` (in-flight) Phase 0 hardware and Metal 4 toolchain proof gate (also: Mac, remotely)
+- `R400-05` (planned) Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation (also: Mac, remotely)
+- `R400-06` (planned) Phase 6 RF-57 two-stage quality screens, MLX removal, App Store conformance, and 4.0.0 qualification (also: Mac, remotely, At the keyboard)
 - `VLR-07` (parked) Complete physical-device closure and publish the privacy-safe report
 
-## Vocello 3.2.1 — cross-platform performance, reliability, and App Store conformance update
+## Vocello 4.0: native Metal 4 engine (VocelloMetal4Core) with zero-copy mmap and Mac batching
 
-`release-3-2-1-2026-12` · **active** · backend-and-platform · adopted 2026-12-07
+`release-4-0-2026-12` · **active** · backend-and-platform · adopted 2026-12-09
 
-Deliver the first post-launch 3.2.1 maintenance release across iOS, macOS, CLI/MCP, website, and release/CI tooling while keeping every code change 100% sample-preserving (zero RF-57 drift) and strictly App Store conformant. Recovers iPhone 17 Pro (A19 Pro NAX) Metal submission latency/memory regressions without giving back iPhone 15 Pro/16/16 Pro gains, adds shared engine and clone-cache wins, hardens runtime, CLI/MCP, and iOS audio/privacy/UX lifecycles, and reconciles release/CI gates and post-3.2.0 documentation.
+Replace the MLX/C++ inference stack with a pure Swift 6 + Metal 4 engine (Packages/VocelloMetal4Core) on macOS 26+ and iOS 26+ while keeping zero model re-download on existing unmodified SHA-256 safetensors, passing strict Stage A numerical parity against MLX and Stage B pre-registered RF-57 audio quality gates, adding Mac B=2..4 batched synthesis, and preserving full iOS App Store conformance.
 
 Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
-| `R321-09` | in-flight | Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates | `R321-01`, `R321-02`, `R321-03`, `R321-04`, `R321-05`, `R321-06`, `R321-07`, `R321-08` |
+| `R400-00` | in-flight | Phase 0 hardware and Metal 4 toolchain proof gate | — |
+| `R400-01` | in-flight | Phase 1 VocelloMetal4Core scaffolding, MemoryPolicy facade, and zero-copy safetensors loader | — |
+| `R400-02` | planned | Phase 2 Metal 4 AudioSeal watermark generator and ECAPA-TDNN speaker encoder with MLX parity | `R400-01` |
+| `R400-03` | planned | Phase 3 Metal 4 Mimi streaming decoder and encoder with PA-16 and A-02 feature switches | `R400-02` |
+| `R400-04` | planned | Phase 4 Metal 4 fused Q8/Q4 Talker, 15-pass Code Predictor, and GPU Philox4x32-10 sampler | `R400-03` |
+| `R400-05` | planned | Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation | `R400-04` |
+| `R400-06` | planned | Phase 6 RF-57 two-stage quality screens, MLX removal, App Store conformance, and 4.0.0 qualification | `R400-00`, `R400-05` |
 
 ### Open items in detail
 
-- **`R321-09`** (in-flight) — Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates.
-  gate: With maintainer authorization: install pinned xcodegen 2.46.0 if needed, bump project.yml and regenerated project to 3.2.1 (build 35), empirically test signed Hardened Runtime entitlements (BKL-92), run exact-tag Mac and physical-iPhone qualification, and cut signed release tags on explicit request.
+- **`R400-00`** (in-flight) — Phase 0 hardware and Metal 4 toolchain proof gate.
+  gate: Empirically verify Metal 4.0 shader compilation for macOS 26.0 and iOS 26.0, zero-copy mmap + makeBuffer(bytesNoCopy:) + MTLResidencySet XNU phys_footprint accounting on both Mac and physical iPhone 17 Pro, strict IEEE FP32 NAX matmul2d precision (no F-17 TF32 drift), real unmodified safetensors Q4 affine GEMV parity, and bit-exact Philox4x32-10.
+
+- **`R400-01`** (in-flight) — Phase 1 VocelloMetal4Core scaffolding, MemoryPolicy facade, and zero-copy safetensors loader.
+  gate: Create Packages/VocelloMetal4Core (Swift 6, macOS/iOS 26.0, warnings-as-errors) with Metal4RuntimeContext, MTLResidencySet lifecycle, MAP_SHARED PROT_READ zero-copy SafetensorsFile + aligned AudioSeal staging loader, and backend-neutral MemoryPolicy facade removing direct MLX.Memory calls from app/host layers; pass unit tests and generic iOS compile.
+
+- **`R400-02`** (planned) — Phase 2 Metal 4 AudioSeal watermark generator and ECAPA-TDNN speaker encoder with MLX parity.
+  gate: Implement resident Metal 4 AudioSeal generator (eliminating per-take reload and Swift LSTM loop) and Metal 4 ECAPA-TDNN speaker encoder (preserving exact FFT/mel/frame-centering and G-03 speakerFeatureVersion compatibility) in VocelloMetal4Core, proving >0.99 watermark bit accuracy / <1e-4 waveform error and >0.9999 speaker cosine parity against MLX on real installed weights.
+
+- **`R400-03`** (planned) — Phase 3 Metal 4 Mimi streaming decoder and encoder with PA-16 and A-02 feature switches.
+  gate: Implement Metal 4 Mimi RVQ + ConvNeXt + causal Transformer + SEANet decoder and encoder in VocelloMetal4Core with strict FP32 accumulation, proving SI-SDR >65 dB against MLX with PA-16 and A-02 OFF first, and wiring runtime-selectable switches for PA-16 (72-frame KV ring) and A-02 (split-half RoPE with bumped speakerFeatureVersion).
+
+- **`R400-04`** (planned) — Phase 4 Metal 4 fused Q8/Q4 Talker, 15-pass Code Predictor, and GPU Philox4x32-10 sampler.
+  gate: Implement Metal 4 Talker (28-layer hybrid Q8 attn / Q4 MLP) and Code Predictor (5-layer 15-pass fused command buffer) plus GPU Philox4x32-10 sampler and runtime-selected backend bridge behind VocelloQwen3Engine contract, proving >99.9% greedy next-token match against MLX across Base, CustomVoice, and VoiceDesign.
+
+- **`R400-05`** (planned) — Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation.
+  gate: Implement NAX/simdgroup tiled prefill, Mac 16 GB+ B=2..4 parallel batched long-form and line-batch synthesis (row-keyed Philox seeds, ordered live preview, deterministic cancellation), and iOS MAP_SHARED residency-set hibernation + MADV_DONTNEED + critical thermal/memory shedding.
+
+- **`R400-06`** (planned) — Phase 6 RF-57 two-stage quality screens, MLX removal, App Store conformance, and 4.0.0 qualification.
+  gate: Run pre-registered RF-57 two-family ASR + speaker-similarity + Fast QC screens for PA-16, A-02, and full Metal 4 (fail-closed per switch), remove MLX/C++ packages and update contracts/attributions, pass iOS App Store conformance audit and full exact-tag Mac + physical-iPhone 4.0.0 qualification before merging into main.
 
 ## Specialist-audit remediation
 
@@ -819,6 +855,24 @@ Narrative authority: [`docs/reference/qc.md`](reference/qc.md)
 - **`QC-08`** (parked) — In-app Fast QC v9: relative silence, ending fade and loudness.
   gate: Fast QC measures silence in 20 ms frames relative to the take's median speech level (20 dB under it), keeping the -60 dBFS floor for true dropouts, so a pause holding breath or low noise feeds the existing cadence:excess warning; single takes get a short fade and a fixed tail, and a loudness gain toward -23 LUFS. Each change is first measured on QC v2's human controls; fastqc@9 ships with a new calibration record, the Swift, Python mirror and record edited together, and a re-seeded benchmark lineage.
   unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+
+## Vocello 3.2.1 — cross-platform performance, reliability, and App Store conformance update
+
+`release-3-2-1-2026-12` · **parked** · backend-and-platform · adopted 2026-12-07
+
+Deliver the first post-launch 3.2.1 maintenance release across iOS, macOS, CLI/MCP, website, and release/CI tooling while keeping every code change 100% sample-preserving (zero RF-57 drift) and strictly App Store conformant. Recovers iPhone 17 Pro (A19 Pro NAX) Metal submission latency/memory regressions without giving back iPhone 15 Pro/16/16 Pro gains, adds shared engine and clone-cache wins, hardens runtime, CLI/MCP, and iOS audio/privacy/UX lifecycles, and reconciles release/CI gates and post-3.2.0 documentation.
+
+Narrative authority: [`docs/development-progress.md`](development-progress.md)
+
+| Item | Status | Title | Blocked by |
+| --- | --- | --- | --- |
+| `R321-09` | parked | Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates | `R321-01`, `R321-02`, `R321-03`, `R321-04`, `R321-05`, `R321-06`, `R321-07`, `R321-08` |
+
+### Open items in detail
+
+- **`R321-09`** (parked) — Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates.
+  gate: With maintainer authorization: install pinned xcodegen 2.46.0 if needed, bump project.yml and regenerated project to 3.2.1 (build 35), empirically test signed Hardened Runtime entitlements (BKL-92), run exact-tag Mac and physical-iPhone qualification, and cut signed release tags on explicit request.
+  unparkWhen: Apple approves iOS 3.2.1 (build 36) on App Store Connect and the maintainer releases it manually on main.
 
 ## Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission
 

@@ -1,21 +1,30 @@
 {
   "schemaVersion": 1,
-  "primaryPlan": "release-3-2-1-2026-12",
+  "primaryPlan": "release-4-0-2026-12",
   "focusLock": {
-    "plan": "release-3-2-1-2026-12",
-    "decided": "2026-12-07",
-    "decision": "Vocello 3.2.0 shipped publicly on Mac, CLI (2026-11-26, RF-71) and the iOS App Store (2026-12-06, RF-16, 147 territories; EU-27 pending DSA under BKL-41). Maintainer decision of 2026-12-07: open release-3-2-1-2026-12 for the sample-preserving 3.2.1 maintenance update across iOS, macOS, CLI/MCP, website, and release/CI tooling (iPhone A19 Pro NAX Metal batching regression fix, shared engine/player optimizations, runtime/CLI/MCP/iOS reliability and App Store conformance fixes, and post-launch docs sync). All 3.2.1 code changes are 100% sample-preserving (zero RF-57 sample drift) and preserve App Store conformance. Freeze commit is 6dc08764 (pre-3.2.1 main); every subsequent commit names an R321-* item in its subject. Unfinished items in release-first-3-0-2026-09 (RF-23, RF-30, RF-31, DW-03, DW-04) remain parked alongside post-3-0-backlog-2026-10.",
+    "plan": "release-4-0-2026-12",
+    "decided": "2026-12-09",
+    "decision": "Maintainer decision of 2026-12-09: develop Vocello 4.0 (native Metal 4 VocelloMetal4Core engine) on the dedicated v4.0 branch while iOS 3.2.1 (build 36) awaits App Review on main; merge into main only after iOS 3.2.1 approval. Locked architecture: proof-first staged migration (Phase 0-6), zero user model re-download (direct read-only mmap on existing unmodified SHA-256 safetensors), two-stage quality gate (Stage A exact numerical parity against MLX before Stage B pre-registered RF-57 machine screens for PA-16 72-frame Mimi window, A-02 split-half RoPE with G-03 speakerFeatureVersion bump, and Philox4x32-10), and Mac B=2..4 multi-segment batching on 16 GB+ Macs. Freeze commit is 4ef4db99 (v4.0 branch base from main); every v4.0 commit names an R400-* item in its subject.",
     "maxInFlight": 3,
     "freeze": {
-      "commit": "6dc08764f921aa6d1042a9f6a1eb5b20469c71cf"
+      "commit": "4ef4db99a1fe8cbd2199c41a17001e91a7d723c9"
     }
   },
   "description": "Single source of truth for open work: active plans and their unfinished items. Finished items and completed plans live in config/roadmap-archive.json (history and progress counts only). Validated by scripts/roadmap.py; rendered to docs/ROADMAP.md.",
   "plans": [
     {
+      "id": "release-4-0-2026-12",
+      "title": "Vocello 4.0: native Metal 4 engine (VocelloMetal4Core) with zero-copy mmap and Mac batching",
+      "status": "active",
+      "owner": "backend-and-platform",
+      "adopted": "2026-12-09",
+      "goal": "Replace the MLX/C++ inference stack with a pure Swift 6 + Metal 4 engine (Packages/VocelloMetal4Core) on macOS 26+ and iOS 26+ while keeping zero model re-download on existing unmodified SHA-256 safetensors, passing strict Stage A numerical parity against MLX and Stage B pre-registered RF-57 audio quality gates, adding Mac B=2..4 batched synthesis, and preserving full iOS App Store conformance.",
+      "authority": "docs/development-progress.md"
+    },
+    {
       "id": "release-3-2-1-2026-12",
       "title": "Vocello 3.2.1 — cross-platform performance, reliability, and App Store conformance update",
-      "status": "active",
+      "status": "parked",
       "owner": "backend-and-platform",
       "adopted": "2026-12-07",
       "goal": "Deliver the first post-launch 3.2.1 maintenance release across iOS, macOS, CLI/MCP, website, and release/CI tooling while keeping every code change 100% sample-preserving (zero RF-57 drift) and strictly App Store conformant. Recovers iPhone 17 Pro (A19 Pro NAX) Metal submission latency/memory regressions without giving back iPhone 15 Pro/16/16 Pro gains, adds shared engine and clone-cache wins, hardens runtime, CLI/MCP, and iOS audio/privacy/UX lifecycles, and reconciles release/CI gates and post-3.2.0 documentation.",
@@ -178,10 +187,138 @@
   ],
   "items": [
     {
+      "id": "R400-00",
+      "plan": "release-4-0-2026-12",
+      "title": "Phase 0 hardware and Metal 4 toolchain proof gate",
+      "status": "in-flight",
+      "blockedBy": [],
+      "gate": "Empirically verify Metal 4.0 shader compilation for macOS 26.0 and iOS 26.0, zero-copy mmap + makeBuffer(bytesNoCopy:) + MTLResidencySet XNU phys_footprint accounting on both Mac and physical iPhone 17 Pro, strict IEEE FP32 NAX matmul2d precision (no F-17 TF32 drift), real unmodified safetensors Q4 affine GEMV parity, and bit-exact Philox4x32-10.",
+      "sourceOfTruth": [
+        "docs/development-progress.md",
+        "scripts/hooks/commit_lint.sh"
+      ],
+      "needs": [
+        "mac",
+        "iphone"
+      ],
+      "updated": "2026-12-09",
+      "notes": "Mac Phase 0 PASS on Apple11/Metal4 (2026-12-09): all 8 MSL 4.0 kernels (including MPP matmul2d FP32/BF16/U8/U4) compile at macOS 26.0 and iOS 26.0; critical XNU discovery: MAP_SHARED + PROT_READ keeps 1.44 GB model weights at +0.77 MB phys_footprint across both 100% GPU touch and 100% CPU touch (1,448 MB clean external page cache) whereas MAP_PRIVATE promoted CPU-read pages to 1,456 MB dirty internal memory; MPP matmul2d FP32 relaxed_precision=false matched simdgroup_float8x8 to 0.000e+00 (1.005e-6 vs f64, zero TF32 drift vs 2.14e-3 simulated TF32 error); real talker layer 0 gate_proj Q4 GEMV [6144x2048] hit 1.37e-7 maxAbsErr at 93.7 us (75.9 GB/s); Philox4x32-10 0 mismatches across 4096 lanes. Physical iPhone 17 Pro Jetsam probe deferred until device returns."
+    },
+    {
+      "id": "R400-01",
+      "plan": "release-4-0-2026-12",
+      "title": "Phase 1 VocelloMetal4Core scaffolding, MemoryPolicy facade, and zero-copy safetensors loader",
+      "status": "in-flight",
+      "blockedBy": [],
+      "gate": "Create Packages/VocelloMetal4Core (Swift 6, macOS/iOS 26.0, warnings-as-errors) with Metal4RuntimeContext, MTLResidencySet lifecycle, MAP_SHARED PROT_READ zero-copy SafetensorsFile + aligned AudioSeal staging loader, and backend-neutral MemoryPolicy facade removing direct MLX.Memory calls from app/host layers; pass unit tests and generic iOS compile.",
+      "sourceOfTruth": [
+        "project.yml",
+        "Sources/QwenVoiceCore"
+      ],
+      "needs": [
+        "mac"
+      ],
+      "updated": "2026-12-09",
+      "notes": "Proceeding on Mac while physical iPhone Jetsam probe awaits device return (maintainer approval 2026-12-09)."
+    },
+    {
+      "id": "R400-02",
+      "plan": "release-4-0-2026-12",
+      "title": "Phase 2 Metal 4 AudioSeal watermark generator and ECAPA-TDNN speaker encoder with MLX parity",
+      "status": "planned",
+      "blockedBy": [
+        "R400-01"
+      ],
+      "gate": "Implement resident Metal 4 AudioSeal generator (eliminating per-take reload and Swift LSTM loop) and Metal 4 ECAPA-TDNN speaker encoder (preserving exact FFT/mel/frame-centering and G-03 speakerFeatureVersion compatibility) in VocelloMetal4Core, proving >0.99 watermark bit accuracy / <1e-4 waveform error and >0.9999 speaker cosine parity against MLX on real installed weights.",
+      "sourceOfTruth": [
+        "Packages/VocelloQwen3Core/Sources/MLXAudioMark/AudioSealGenerator.swift",
+        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeakerEncoder.swift"
+      ],
+      "needs": [
+        "mac"
+      ],
+      "updated": "2026-12-09"
+    },
+    {
+      "id": "R400-03",
+      "plan": "release-4-0-2026-12",
+      "title": "Phase 3 Metal 4 Mimi streaming decoder and encoder with PA-16 and A-02 feature switches",
+      "status": "planned",
+      "blockedBy": [
+        "R400-02"
+      ],
+      "gate": "Implement Metal 4 Mimi RVQ + ConvNeXt + causal Transformer + SEANet decoder and encoder in VocelloMetal4Core with strict FP32 accumulation, proving SI-SDR >65 dB against MLX with PA-16 and A-02 OFF first, and wiring runtime-selectable switches for PA-16 (72-frame KV ring) and A-02 (split-half RoPE with bumped speakerFeatureVersion).",
+      "sourceOfTruth": [
+        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift"
+      ],
+      "needs": [
+        "mac"
+      ],
+      "updated": "2026-12-09"
+    },
+    {
+      "id": "R400-04",
+      "plan": "release-4-0-2026-12",
+      "title": "Phase 4 Metal 4 fused Q8/Q4 Talker, 15-pass Code Predictor, and GPU Philox4x32-10 sampler",
+      "status": "planned",
+      "blockedBy": [
+        "R400-03"
+      ],
+      "gate": "Implement Metal 4 Talker (28-layer hybrid Q8 attn / Q4 MLP) and Code Predictor (5-layer 15-pass fused command buffer) plus GPU Philox4x32-10 sampler and runtime-selected backend bridge behind VocelloQwen3Engine contract, proving >99.9% greedy next-token match against MLX across Base, CustomVoice, and VoiceDesign.",
+      "sourceOfTruth": [
+        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift"
+      ],
+      "needs": [
+        "mac"
+      ],
+      "updated": "2026-12-09"
+    },
+    {
+      "id": "R400-05",
+      "plan": "release-4-0-2026-12",
+      "title": "Phase 5 Multi-row prefill, Mac B=2..4 batched synthesis, and iOS thermal/memory hibernation",
+      "status": "planned",
+      "blockedBy": [
+        "R400-04"
+      ],
+      "gate": "Implement NAX/simdgroup tiled prefill, Mac 16 GB+ B=2..4 parallel batched long-form and line-batch synthesis (row-keyed Philox seeds, ordered live preview, deterministic cancellation), and iOS MAP_SHARED residency-set hibernation + MADV_DONTNEED + critical thermal/memory shedding.",
+      "sourceOfTruth": [
+        "Sources/QwenVoiceCore"
+      ],
+      "needs": [
+        "mac",
+        "iphone"
+      ],
+      "updated": "2026-12-09"
+    },
+    {
+      "id": "R400-06",
+      "plan": "release-4-0-2026-12",
+      "title": "Phase 6 RF-57 two-stage quality screens, MLX removal, App Store conformance, and 4.0.0 qualification",
+      "status": "planned",
+      "blockedBy": [
+        "R400-00",
+        "R400-05"
+      ],
+      "gate": "Run pre-registered RF-57 two-family ASR + speaker-similarity + Fast QC screens for PA-16, A-02, and full Metal 4 (fail-closed per switch), remove MLX/C++ packages and update contracts/attributions, pass iOS App Store conformance audit and full exact-tag Mac + physical-iPhone 4.0.0 qualification before merging into main.",
+      "sourceOfTruth": [
+        "project.yml",
+        "config/public-product-facts.json",
+        "docs/reference/ios-appstore-submission.md"
+      ],
+      "needs": [
+        "mac",
+        "keyboard",
+        "iphone"
+      ],
+      "updated": "2026-12-09"
+    },
+    {
       "id": "R321-09",
       "plan": "release-3-2-1-2026-12",
       "title": "Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates",
-      "status": "in-flight",
+      "status": "parked",
+      "unparkWhen": "Apple approves iOS 3.2.1 (build 36) on App Store Connect and the maintainer releases it manually on main.",
       "blockedBy": [
         "R321-01",
         "R321-02",

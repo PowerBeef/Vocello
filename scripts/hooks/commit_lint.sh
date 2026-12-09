@@ -10,9 +10,10 @@
 # earlier `git checkout`/`switch`/`rebase` in the same command may move, fails
 # closed.
 #
-# Commits are allowed in exactly two places: the main checkout on `main`, and a
-# registered linked worktree on a `subagent-*`, `swarm-*`, or `worktree-*` branch
-# (an Antigravity shared-workspace subagent or swarm worktree), which the lead integrates.
+# Commits are allowed in exactly two places: the main checkout on `main` (or the
+# maintainer-authorized `v4.0` staging branch), and a registered linked worktree on
+# a `subagent-*`, `swarm-*`, or `worktree-*` branch (an Antigravity shared-workspace
+# subagent or swarm worktree), which the lead integrates.
 # Pushes are allowed only from the main checkout on `main`. Commits also need
 # clean whitespace in the staged diff and no private path or credential in the
 # staged blobs; a commit that takes more than the index holds when the hook runs
@@ -357,8 +358,8 @@ while IFS= read -r line; do
   fi
 
   if (( in_main_checkout )); then
-    [[ "$branch" == main ]] || block \
-      "commits in the main checkout are made directly on main (current: ${branch:-detached HEAD})." \
+    [[ "$branch" == main || "$branch" == v4.0 ]] || block \
+      "commits in the main checkout are made directly on main or v4.0 (current: ${branch:-detached HEAD})." \
       "Return to main without discarding work; subagent work belongs in a registered Antigravity shared worktree."
   elif (( in_agent_worktree )); then
     [[ "$branch" == subagent-* || "$branch" == swarm-* || "$branch" == worktree-* ]] || block \

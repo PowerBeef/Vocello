@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="500" viewBox="0 0 880 500" role="img" aria-labelledby="title desc">
 <title id="title">Speed by mode and script length</title>
-<desc id="desc">Bar chart: warm real-time factor of the Vocello 3.2 models by script length, lower is faster: Built-in Voice 0.29 to 0.36, Voice Design 0.29 to 0.34, Voice Cloning 0.29 to 0.38. Every bar sits below the real-time line at 1.0.</desc>
+<desc id="desc">Bar chart: warm real-time factor of the Vocello 3.2 models by script length, lower is faster: Built-in Voice 0.29 to 0.35, Voice Design 0.29 to 0.34, Voice Cloning 0.29 to 0.42. Every bar sits below the real-time line at 1.0.</desc>
 <defs><linearGradient id="canvas" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1C1E26"/><stop offset="1" stop-color="#111318"/></linearGradient><radialGradient id="glow0" cx="88" cy="0" r="528" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#EDCC8A" stop-opacity="0.1"/><stop offset="1" stop-color="#EDCC8A" stop-opacity="0"/></radialGradient></defs>
 <rect width="880" height="500" rx="24" fill="url(#canvas)"/><rect width="880" height="500" rx="24" fill="url(#glow0)"/><rect x="0.5" y="0.5" width="879" height="499" rx="23.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.07"/>
 <text x="36" y="50" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#8C8F9B" letter-spacing="1.3">SPEED BY MODE AND SCRIPT LENGTH</text>
@@ -18,35 +18,35 @@
 <circle cx="42" cy="183" r="6" fill="#BE8A24"/>
 <text x="56" y="188.5" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#F5F6F8">Built-in Voice</text>
 <text x="240" y="163.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#8C8F9B" text-anchor="end">short</text>
-<path d="M250 150 h174.5 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-174.5 z" fill="#BE8A24"/>
-<text x="436.5" y="163.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.36</text>
+<path d="M250 150 h170.66 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-170.66 z" fill="#BE8A24"/>
+<text x="432.66" y="163.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.35</text>
 <text x="240" y="187.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#8C8F9B" text-anchor="end">medium</text>
-<path d="M250 174 h148.93 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-148.93 z" fill="#BE8A24"/>
-<text x="410.93" y="187.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.30</text>
+<path d="M250 174 h148.23 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-148.23 z" fill="#BE8A24"/>
+<text x="410.23" y="187.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.30</text>
 <text x="240" y="211.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#8C8F9B" text-anchor="end">long</text>
-<path d="M250 198 h142.54 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-142.54 z" fill="#BE8A24"/>
-<text x="404.54" y="211.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.29</text>
+<path d="M250 198 h142.5 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-142.5 z" fill="#BE8A24"/>
+<text x="404.5" y="211.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.29</text>
 <circle cx="42" cy="279" r="6" fill="#9070E6"/>
 <text x="56" y="284.5" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#F5F6F8">Voice Design</text>
 <text x="240" y="259.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#8C8F9B" text-anchor="end">short</text>
-<path d="M250 246 h166.51 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-166.51 z" fill="#9070E6"/>
-<text x="428.51" y="259.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.34</text>
+<path d="M250 246 h166.3 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-166.3 z" fill="#9070E6"/>
+<text x="428.3" y="259.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.34</text>
 <text x="240" y="283.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#8C8F9B" text-anchor="end">medium</text>
-<path d="M250 270 h145.61 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-145.61 z" fill="#9070E6"/>
-<text x="407.61" y="283.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.30</text>
+<path d="M250 270 h144.63 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-144.63 z" fill="#9070E6"/>
+<text x="406.63" y="283.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.30</text>
 <text x="240" y="307.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#8C8F9B" text-anchor="end">long</text>
-<path d="M250 294 h139.46 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-139.46 z" fill="#9070E6"/>
-<text x="401.46" y="307.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.29</text>
+<path d="M250 294 h139.07 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-139.07 z" fill="#9070E6"/>
+<text x="401.07" y="307.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.29</text>
 <circle cx="42" cy="375" r="6" fill="#E26034"/>
 <text x="56" y="380.5" font-family="ui-rounded, 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#F5F6F8">Voice Cloning</text>
 <text x="240" y="355.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#8C8F9B" text-anchor="end">short</text>
-<path d="M250 342 h187.47 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-187.47 z" fill="#E26034"/>
-<text x="449.47" y="355.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.38</text>
+<path d="M250 342 h209.27 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-209.27 z" fill="#E26034"/>
+<text x="471.27" y="355.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.42</text>
 <text x="240" y="379.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#8C8F9B" text-anchor="end">medium</text>
-<path d="M250 366 h155.16 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-155.16 z" fill="#E26034"/>
-<text x="417.16" y="379.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.32</text>
+<path d="M250 366 h154.89 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-154.89 z" fill="#E26034"/>
+<text x="416.89" y="379.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.32</text>
 <text x="240" y="403.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#8C8F9B" text-anchor="end">long</text>
-<path d="M250 390 h142.29 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-142.29 z" fill="#E26034"/>
-<text x="404.29" y="403.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.29</text>
-<text x="844" y="476" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#8C8F9B" text-anchor="end">median of 3 records through 9759f6b1 · benchmarks/HISTORY.md</text>
+<path d="M250 390 h142.06 a4 4 0 0 1 4 4 v10 a4 4 0 0 1 -4 4 h-142.06 z" fill="#E26034"/>
+<text x="404.06" y="403.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#F5F6F8">0.29</text>
+<text x="844" y="476" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#8C8F9B" text-anchor="end">record 375ee3af · benchmarks/HISTORY.md</text>
 </svg>

@@ -37,9 +37,10 @@ export const IphoneBeta = () => {
             microphone recording and local history.
           </p>
           <p className="iphone-status">
-            Vocello 3.2 is live on the App Store, running the same local engine as the Mac app.
-            Generation, listening, History, Saved Voices and Built-in Voice export are free; an
-            optional one-time purchase unlocks exporting Voice Design and Voice Cloning audio.
+            Vocello 3.2.0 for iPhone is live on the App Store across 174 territories, including the
+            European Union, running the same local engine as the Mac app. Generation, listening,
+            History, Saved Voices and Built-in Voice export are free; an optional one-time purchase
+            unlocks exporting Voice Design and Voice Cloning audio.
           </p>
           <div className="hero-ctas iphone-ctas">
             <a className="btn btn-primary" href={APP_STORE} target="_blank" rel="noreferrer">
@@ -47,7 +48,7 @@ export const IphoneBeta = () => {
               Download on the App Store
             </a>
           </div>
-          <p className="iphone-meta">iPhone 15 Pro or newer (and eligible 8 GB+ iPads) · iOS 26 or later · EU availability pending Apple trader verification</p>
+          <p className="iphone-meta">iPhone 15 Pro or newer (and eligible 8 GB+ iPads) · iOS 26 or later · Available across 174 territories including the EU</p>
         </div>
         <figure className="iphone-stage">
           <div className="iphone-aura" aria-hidden="true" />

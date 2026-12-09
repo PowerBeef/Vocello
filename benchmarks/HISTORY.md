@@ -68,6 +68,12 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-11-03 | [`ios-engine-20261103-184249-911ada42`](runs/engine-generation/ios-engine-20261103-184249-911ada42.json) | focused | focused | passed | qualified | 1 | 0.51 | `a60dd2040b2b` | `59518c974f58` | baseline | rf17-ios8-engine-custom |
 
+## engine-generation / ios / iphone-17-pro / config `79f5b1307312`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-09 | [`ios-engine-20261209-065118-813d2a28`](runs/engine-generation/ios-engine-20261209-065118-813d2a28.json) | focused | focused | passed | qualified | 1 | 0.54 | `21f0e4832902` | `79f5b1307312` | baseline | ios-engine-20261209-065118-813d2a28 |
+
 ## engine-generation / ios / iphone-17-pro / config `92f77df00024`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
@@ -1055,6 +1061,7 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-11-26 | [`macos-engine-20261126-082625-fc1f5bbc`](runs/engine-generation/macos-engine-20261126-082625-fc1f5bbc.json) | focused | focused | passed | qualified | 5 | 0.30 | `56cdc23f4366` | `743236cbedc0` | baseline | promo-delivery |
 | 2026-11-27 | [`macos-engine-20261127-005201-141b516b`](runs/engine-generation/macos-engine-20261127-005201-141b516b.json) | focused | focused | passed | qualified | 5 | 0.30 | `33e65c15e0cd` | `743236cbedc0` | vs macos-engine-20261126-082625-fc1f5bbc: no cell with ≥3 takes (not trended), harness changed | promo-delivery |
+| 2026-12-09 | [`macos-engine-20261209-173457-5f34c519`](runs/engine-generation/macos-engine-20261209-173457-5f34c519.json) | focused | focused | passed | qualified | 5 | 0.29 | `1d0cd995cae3` | `743236cbedc0` | vs macos-engine-20261127-005201-141b516b: no cell with ≥3 takes (not trended), harness changed | promo-delivery |
 
 ## engine-generation / macos / mac-mini-m6-16gb / config `7ede380f740e`
 
@@ -1081,6 +1088,7 @@ their harness files differ from the baseline's.
 | 2026-11-26 | [`mac-gate-bench-20261126-081420-82ea58dd`](runs/engine-generation/mac-gate-bench-20261126-081420-82ea58dd.json) | focused | focused | passed | qualified | 6 | 0.29 | `90933c27c69a` | `f79e3edf5cbe` | vs mac-gate-bench-20261126-081131-c951cef8: RTF +0.0% (within noise), TTFC +2.5% (within noise), RAM -0.0% (within noise) | mac-gate-bench |
 | 2026-11-26 | [`mac-gate-bench-20261126-081917-fa2d5c2c`](runs/engine-generation/mac-gate-bench-20261126-081917-fa2d5c2c.json) | focused | focused | passed | qualified | 6 | 0.29 | `7ca406b1bf3b` | `f79e3edf5cbe` | vs mac-gate-bench-20261126-081420-82ea58dd: RTF +0.1% (within noise), TTFC -0.0% (within noise), RAM +2.6% (within noise) | mac-gate-bench |
 | 2026-11-27 | [`mac-gate-bench-20261127-004224-611b9e40`](runs/engine-generation/mac-gate-bench-20261127-004224-611b9e40.json) | focused | focused | passed | qualified | 6 | 0.29 | `33e65c15e0cd` | `f79e3edf5cbe` | vs mac-gate-bench-20261126-081917-fa2d5c2c: RTF -0.3% (within noise), TTFC -2.5% (within noise), RAM -0.1% (within noise), harness changed | mac-gate-bench |
+| 2026-12-09 | [`mac-gate-bench-20261209-173306-9167352b`](runs/engine-generation/mac-gate-bench-20261209-173306-9167352b.json) | focused | focused | passed | qualified | 6 | 0.29 | `1d0cd995cae3` | `f79e3edf5cbe` | vs mac-gate-bench-20261127-004224-611b9e40: RTF -0.6% (within noise), TTFC +2.4% (within noise), RAM -2.5% (within noise), harness changed | mac-gate-bench |
 
 ## instrument-profile / ios / iphone-17-pro / config `1259c1914031`
 
@@ -1154,6 +1162,12 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-07-16 | [`ios-lang-bench-20260716-164248-1ecf8361`](runs/language/ios-lang-bench-20260716-164248-1ecf8361.json) | focused | exploratory | passedWithWarnings | qualified-with-warnings | 19 | — | `7fdec9124a45` dirty | `excluded` | baseline | owned-core-language-full |
 
+## language / ios / iphone-17-pro / config `32fac2ceaed7`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-09 | [`ios-lang-bench-20261209-071730-b59d5704`](runs/language/ios-lang-bench-20261209-071730-b59d5704.json) | focused | focused | passedWithWarnings | qualified | 23 | 0.61 | `21f0e4832902` | `32fac2ceaed7` | baseline | ios-lang-bench-20261209-071730-b59d5704 |
+
 ## language / ios / iphone-17-pro / config `b79ed611e84b`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
@@ -1218,6 +1232,7 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-11-26 | [`mac-lang-bench-20261126-082230-51d3f1ff`](runs/language/mac-lang-bench-20261126-082230-51d3f1ff.json) | focused | focused | passedWithWarnings | qualified | 23 | 0.29 | `77a9a15810be` | `fb223fa1cf9f` | baseline | mac-lang-bench-20261126-082230-51d3f1ff |
 | 2026-11-27 | [`mac-lang-bench-20261127-004622-0c1e793d`](runs/language/mac-lang-bench-20261127-004622-0c1e793d.json) | focused | focused | passedWithWarnings | qualified | 23 | 0.29 | `33e65c15e0cd` | `fb223fa1cf9f` | vs mac-lang-bench-20261126-082230-51d3f1ff: no cell with ≥3 takes (not trended), harness changed | mac-lang-bench-20261127-004622-0c1e793d |
+| 2026-12-09 | [`mac-lang-bench-20261209-173635-d0cc4e24`](runs/language/mac-lang-bench-20261209-173635-d0cc4e24.json) | focused | focused | passedWithWarnings | qualified | 23 | 0.29 | `1d0cd995cae3` | `fb223fa1cf9f` | vs mac-lang-bench-20261127-004622-0c1e793d: no cell with ≥3 takes (not trended), harness changed | mac-lang-bench-20261209-173635-d0cc4e24 |
 
 ## memory-qualification / ios / iphone-17-pro / config `051fab1a9b47`
 
@@ -1227,6 +1242,12 @@ their harness files differ from the baseline's.
 | 2026-11-28 | [`ios-memory-qualification-20261128-084623-d8b1154e`](runs/memory-qualification/ios-memory-qualification-20261128-084623-d8b1154e.json) | focused | focused | passed | qualified | 9 | 0.55 | `e530fd43b075` | `051fab1a9b47` | vs ios-memory-qualification-20261126-191012-6d5ced96: RTF +6.6% (within noise), TTFC +2.8% (within noise), RAM +25.5% (higher), harness changed | ios-memory-qualification-20261128-084623-d8b1154e |
 | 2026-11-29 | [`ios-memory-qualification-20261129-085001-bf0b4681`](runs/memory-qualification/ios-memory-qualification-20261129-085001-bf0b4681.json) | focused | focused | passed | qualified | 9 | 0.51 | `149ee951ab57` | `051fab1a9b47` | vs ios-memory-qualification-20261128-084623-d8b1154e: RTF -5.5% (faster), TTFC -3.8% (within noise), RAM -4.2% (within noise) | ios-memory-qualification-20261129-085001-bf0b4681 |
 | 2026-11-29 | [`ios-memory-qualification-20261129-192907-01346013`](runs/memory-qualification/ios-memory-qualification-20261129-192907-01346013.json) | focused | focused | passed | qualified | 9 | 0.56 | `a906011f5312` | `051fab1a9b47` | vs ios-memory-qualification-20261129-085001-bf0b4681: RTF +6.8% (slower), TTFC +3.8% (within noise), RAM +23.4% (within noise) | ios-memory-qualification-20261129-192907-01346013 |
+
+## memory-qualification / ios / iphone-17-pro / config `2165f06e9661`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-09 | [`ios-memory-qualification-20261209-064756-c3414917`](runs/memory-qualification/ios-memory-qualification-20261209-064756-c3414917.json) | focused | focused | passed | qualified | 9 | 0.52 | `21f0e4832902` | `2165f06e9661` | baseline | ios-memory-qualification-20261209-064756-c3414917 |
 
 ## memory-qualification / ios / iphone-17-pro / config `538f1168d01a`
 
@@ -1379,6 +1400,7 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-11-26 | [`mac-memory-qualification-20261126-082054-c3f4d2b1`](runs/memory-qualification/mac-memory-qualification-20261126-082054-c3f4d2b1.json) | focused | focused | passed | qualified | 11 | 0.29 | `234caabca4bd` | `e9f16927eb73` | baseline | memory-qualification |
 | 2026-11-27 | [`mac-memory-qualification-20261127-004504-77299416`](runs/memory-qualification/mac-memory-qualification-20261127-004504-77299416.json) | focused | focused | passed | qualified | 11 | 0.29 | `33e65c15e0cd` | `e9f16927eb73` | vs mac-memory-qualification-20261126-082054-c3f4d2b1: RTF -1.2% (within noise), TTFC -1.6% (within noise), RAM -0.9% (within noise), harness changed | memory-qualification |
+| 2026-12-09 | [`mac-memory-qualification-20261209-172820-55a9f8a6`](runs/memory-qualification/mac-memory-qualification-20261209-172820-55a9f8a6.json) | focused | focused | passed | qualified | 11 | 0.29 | `1d0cd995cae3` | `e9f16927eb73` | vs mac-memory-qualification-20261127-004504-77299416: RTF -0.2% (within noise), TTFC +0.1% (within noise), RAM +2.4% (within noise), harness changed | memory-qualification |
 
 ## memory-qualification / macos / mac-mini-m6-16gb / config `ec7c210e293f`
 
@@ -1513,6 +1535,12 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-11-03 | [`ios-xcui-benchmark-20261103-181710-c657e53a`](runs/ui-generation/ios-xcui-benchmark-20261103-181710-c657e53a.json) | canonical | canonical | passed | qualified | 29 | 0.53 | `a60dd2040b2b` | `aa7af8ff16b8` | baseline | rf17-ios8-ui-benchmark |
 | 2026-11-11 | [`ios-xcui-benchmark-20261111-172017-636b2dd5`](runs/ui-generation/ios-xcui-benchmark-20261111-172017-636b2dd5.json) | canonical | canonical | passed | qualified | 29 | 0.52 | `3f8fa1441b48` | `aa7af8ff16b8` | vs ios-xcui-benchmark-20261103-181710-c657e53a: RTF -0.8% (within noise), TTFC +1.0% (within noise), RAM -13.9% (lower), harness changed | overhaul-ui-benchmark-2 |
+
+## ui-generation / ios / iphone-17-pro / config `afc06301b532`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-09 | [`ios-xcui-benchmark-20261209-060848-6c976fed`](runs/ui-generation/ios-xcui-benchmark-20261209-060848-6c976fed.json) | canonical | canonical | passed | qualified | 29 | 0.56 | `21f0e4832902` | `afc06301b532` | baseline | ios-xcui-benchmark-20261209-060848-6c976fed |
 
 ## ui-generation / ios / iphone-17-pro / config `b618272db7b3`
 
@@ -1907,6 +1935,7 @@ their harness files differ from the baseline's.
 | 2026-11-26 | [`macos-xcui-benchmark-20261126-092027-a9057aef`](runs/ui-generation/macos-xcui-benchmark-20261126-092027-a9057aef.json) | canonical | canonical | passed | qualified | 29 | 0.30 | `7e20e0707b81` | `d8fe962e95df` | baseline | macos-xcui-benchmark-20261126-092027-a9057aef |
 | 2026-11-26 | [`macos-xcui-benchmark-20261126-154113-ea3610e8`](runs/ui-generation/macos-xcui-benchmark-20261126-154113-ea3610e8.json) | canonical | canonical | passed | qualified | 29 | 0.30 | `072d1bd7a11c` | `d8fe962e95df` | vs macos-xcui-benchmark-20261126-092027-a9057aef: RTF +0.3% (within noise), TTFC +1.7% (within noise), RAM +0.5% (within noise) | macos-xcui-benchmark-20261126-154113-ea3610e8 |
 | 2026-11-27 | [`macos-xcui-benchmark-20261127-001032-9759f6b1`](runs/ui-generation/macos-xcui-benchmark-20261127-001032-9759f6b1.json) | canonical | canonical | passed | qualified | 29 | 0.30 | `33e65c15e0cd` | `d8fe962e95df` | vs macos-xcui-benchmark-20261126-154113-ea3610e8: RTF -1.7% (within noise), TTFC -2.0% (within noise), RAM +0.2% (within noise) | macos-xcui-benchmark-20261127-001032-9759f6b1 |
+| 2026-12-09 | [`macos-xcui-benchmark-20261209-165600-375ee3af`](runs/ui-generation/macos-xcui-benchmark-20261209-165600-375ee3af.json) | canonical | canonical | passed | qualified | 29 | 0.30 | `1d0cd995cae3` | `d8fe962e95df` | vs macos-xcui-benchmark-20261127-001032-9759f6b1: RTF +1.2% (within noise), TTFC +0.5% (within noise), RAM -0.4% (within noise), harness changed | macos-xcui-benchmark-20261209-165600-375ee3af |
 
 ## ui-perf / ios / iphone-17-pro / config `0aff6a5bd9c4`
 
@@ -1924,6 +1953,7 @@ their harness files differ from the baseline's.
 | 2026-11-28 | [`ios-xcui-perf-20261128-092600-01602575`](runs/ui-perf/ios-xcui-perf-20261128-092600-01602575.json) | canonical | canonical | passedWithWarnings | not-applicable | 12 | — | `e530fd43b075` | `0cf3d74b2e01` | vs ios-xcui-perf-20261126-191957-2f1ecfc4: compatible | rf17-v320-ios2-perf-cool |
 | 2026-11-29 | [`ios-xcui-perf-20261129-083649-3105d131`](runs/ui-perf/ios-xcui-perf-20261129-083649-3105d131.json) | canonical | canonical | passedWithWarnings | not-applicable | 12 | — | `149ee951ab57` | `0cf3d74b2e01` | vs ios-xcui-perf-20261128-092600-01602575: harness changed | ios-xcui-perf-20261129-083649-3105d131 |
 | 2026-11-29 | [`ios-xcui-perf-20261129-191548-063b4b9b`](runs/ui-perf/ios-xcui-perf-20261129-191548-063b4b9b.json) | canonical | canonical | passedWithWarnings | not-applicable | 12 | — | `a906011f5312` | `0cf3d74b2e01` | vs ios-xcui-perf-20261129-083649-3105d131: compatible | ios-xcui-perf-20261129-191548-063b4b9b |
+| 2026-12-09 | [`ios-xcui-perf-20261209-063333-5afd0857`](runs/ui-perf/ios-xcui-perf-20261209-063333-5afd0857.json) | canonical | canonical | passedWithWarnings | not-applicable | 12 | — | `21f0e4832902` | `0cf3d74b2e01` | vs ios-xcui-perf-20261129-191548-063b4b9b: harness changed | ios-xcui-perf-20261209-063333-5afd0857 |
 
 ## ui-perf / ios / iphone-17-pro / config `42ae56926af0`
 
@@ -2108,6 +2138,7 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-11-26 | [`macos-xcui-perf-20261126-155321-3e754107`](runs/ui-perf/macos-xcui-perf-20261126-155321-3e754107.json) | canonical | canonical | passed | not-applicable | 12 | — | `706497c61c9f` | `6f2ebd09a505` | baseline | macos-xcui-perf-20261126-155321-3e754107 |
 | 2026-11-27 | [`macos-xcui-perf-20261127-002225-ddd74c0d`](runs/ui-perf/macos-xcui-perf-20261127-002225-ddd74c0d.json) | canonical | canonical | passed | not-applicable | 12 | — | `33e65c15e0cd` | `6f2ebd09a505` | vs macos-xcui-perf-20261126-155321-3e754107: compatible | macos-xcui-perf-20261127-002225-ddd74c0d |
+| 2026-12-09 | [`macos-xcui-perf-20261209-170849-1e1b0106`](runs/ui-perf/macos-xcui-perf-20261209-170849-1e1b0106.json) | canonical | canonical | passed | not-applicable | 12 | — | `1d0cd995cae3` | `6f2ebd09a505` | vs macos-xcui-perf-20261127-002225-ddd74c0d: harness changed | macos-xcui-perf-20261209-170849-1e1b0106 |
 
 ## ui-perf / macos / mac-mini-m6-16gb / config `bfddc9ec378c`
 

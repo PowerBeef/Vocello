@@ -6,10 +6,9 @@ import React from "react";
     over up to five canonical records that share the comparison key and app build of the newest
     one (the anchor). The provenance line below mirrors the chart footer, as the generator prints
     it: "Record <anchor>" for one record, "Median of N records through <anchor>" for more. Today
-    the pool is three records of app 3.2.0 build 32,
-    benchmarks/runs/ui-generation/macos-xcui-benchmark-20261126-092027-a9057aef.json,
-    macos-xcui-benchmark-20261126-154113-ea3610e8.json, and the anchor,
-    macos-xcui-benchmark-20261127-001032-9759f6b1.json (a new app build resets the pool);
+    the pool is one record of app 3.2.1 build 35,
+    benchmarks/runs/ui-generation/macos-xcui-benchmark-20261209-165600-375ee3af.json
+    (a new app build resets the pool);
     the generator's `--check` fails when a new canonical record changes the charts.
     RTF is the standard real-time factor: seconds of generation per second of audio, lower is
     faster, below 1.0 audio is produced quicker than it plays. This record was published after the
@@ -24,17 +23,17 @@ import React from "react";
   This section is a maintained whole-package surface (docs/reference/macos-release-qa.md
   "Technical sections are maintained surfaces"): refresh facts each release, never a
   single-release billboard.
-  Release 3.2.0: the pooled records (sources 7e20e070 and 072d1bd7; app 3.2.0 build 32) measure
-  each mode's one model, the hybrid introduced in 3.1 (RF-55, RF-59) and retained unchanged in 3.2;
+  Release 3.2.1: the canonical record (source 1d0cd995; app 3.2.1 build 35) measures
+  each mode's one model, the hybrid introduced in 3.1 (RF-55, RF-59) and retained unchanged in 3.2.1;
   its takes carry the variant id `speed`, which public copy never uses as the model's name. Both
   the benchmarked builds and the released Mac app compile with Xcode 27.2 (Swift 6.4.2).
   The translucency gate (+33.6% warm RTF, 9b6f267b to d02005ae) was measured on the Mac mini M2.
   The memory figures are OPTIMIZATION.md §F.1 and long-form smoke run 8f15c1fd, both on the M2.
 */
 const MODES = [
-  { name: "Built-in Voice", tone: "var(--mode-custom)", takes: [0.36, 0.31, 0.29] },
+  { name: "Built-in Voice", tone: "var(--mode-custom)", takes: [0.35, 0.30, 0.29] },
   { name: "Voice Design", tone: "var(--mode-design)", takes: [0.34, 0.30, 0.29] },
-  { name: "Voice Cloning", tone: "var(--mode-clone)", takes: [0.38, 0.32, 0.29] },
+  { name: "Voice Cloning", tone: "var(--mode-clone)", takes: [0.42, 0.32, 0.29] },
 ];
 const LENGTHS = ["short", "medium", "long"];
 const RTF_SCALE_MAX = 1.2;
@@ -59,7 +58,7 @@ const LEDGER = [
   },
   {
     k: "Reproducible by construction",
-    v: "Every request carries its own seed and sampler state, so the same request and seed reproduce a take on the same model. Performance changes are checked against fixed-seed takes, so a speed change that alters the audio shows up before it merges. A seed pinned in 3.1 reproduces its take in 3.2; a seed from 3.0 or earlier does not, because the model changed in 3.1.",
+    v: "Every request carries its own seed and sampler state, so the same request and seed reproduce a take on the same model. Performance changes are checked against fixed-seed takes, so a speed change that alters the audio shows up before it merges. A seed pinned in 3.1 or 3.2.0 reproduces its take in 3.2.1; a seed from 3.0 or earlier does not, because the model changed in 3.1.",
   },
   {
     k: "Honest benchmarks",
@@ -77,7 +76,7 @@ const RtfChart = () => (
   <div
     className="rtf-chart"
     role="img"
-    aria-label="Warm real-time factor of each mode's model by script length, lower is faster, measured on a Mac mini M6 with 16 GB. Built-in Voice 0.29 to 0.36, Voice Design 0.29 to 0.34, Voice Cloning 0.29 to 0.38. Every bar sits below the real-time line at 1.0."
+    aria-label="Warm real-time factor of each mode's model by script length, lower is faster, measured on a Mac mini M6 with 16 GB. Built-in Voice 0.29 to 0.35, Voice Design 0.29 to 0.34, Voice Cloning 0.29 to 0.42. Every bar sits below the real-time line at 1.0."
   >
     {MODES.map((mode) => (
       <div className="rtf-group" key={mode.name} style={{ "--bar-tone": mode.tone }}>
@@ -122,7 +121,7 @@ const SpeedPanel = () => (
     <RtfChart />
     <figcaption className="perf-caption">
       Warm generation by mode and script length, take medians, with each
-      mode's one model in Vocello 3.2.0 (build 32). Translucent app surfaces
+      mode's one model in Vocello 3.2.1 (build 35). Translucent app surfaces
       render solid while audio generates; on the 8 GB Mac mini M2, that change
       sped up the same take by about a third.
     </figcaption>
@@ -137,9 +136,9 @@ export const EngineeringDetail = () => (
         <p className="section-note">Measured, not promised</p>
         <h1 id="eng-title" className="section-title page-title">A first-party engine, measured take by take.</h1>
         <p className="section-sub">
-          The speed chart pools three records on Vocello's benchmark host, a Mac mini M6
-          with 16 GB: Vocello 3.2.0 (build 32) with each mode's one model, measured on
-          November 26, 2026 on Xcode 27.2, matching the compiler that builds the release.
+          The speed chart comes from a canonical record on Vocello's benchmark host, a Mac mini M6
+          with 16 GB: Vocello 3.2.1 (build 35) with each mode's one model, measured on
+          December 9, 2026 on Xcode 27.2, matching the compiler that builds the release.
           The earlier streaming-reduction figures in the ledger come from records on the
           8 GB Mac mini M2, the support floor.
           Speed is the real-time factor: seconds of generation per second of audio.
@@ -159,7 +158,7 @@ export const EngineeringDetail = () => (
         </dl>
       </div>
       <p className="perf-provenance">
-        Median of 3 records through <span className="perf-mono">9759f6b1</span> in{" "}
+        Record <span className="perf-mono">375ee3af</span> in{" "}
         <a href="https://github.com/PowerBeef/Vocello/blob/main/benchmarks/HISTORY.md" target="_blank" rel="noreferrer">
           benchmarks/HISTORY.md
         </a>

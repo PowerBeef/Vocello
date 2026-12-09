@@ -33,15 +33,15 @@ const LIMITATIONS = [
   },
   {
     k: "Against 3.0's models",
-    v: "Each mode's model (introduced in 3.1 and kept unchanged in 3.2) clones a voice about as closely as the 3.0 Speed model, not as closely as Quality, and its long-form error rate sits between the two.",
+    v: "Each mode's model (introduced in 3.1 and kept unchanged in 3.2.1) clones a voice about as closely as the 3.0 Speed model, not as closely as Quality, and its long-form error rate sits between the two.",
   },
   {
     k: "Seeds from earlier versions",
-    v: "A seed pinned in 3.1 reproduces its take in 3.2; a seed pinned with 3.0 or earlier does not, because the model changed in 3.1.",
+    v: "A seed pinned in 3.1 or 3.2.0 reproduces its take in 3.2.1; a seed pinned with 3.0 or earlier does not, because the model changed in 3.1.",
   },
   {
     k: "iPhone requirements and export",
-    v: "Vocello 3.2 for iPhone is on the App Store (EU availability follows Apple's trader verification). It needs an iPhone 15 Pro or newer (or an eligible Apple silicon or A17 Pro iPad with 8 GB+ memory in portrait compatibility mode) with iOS 26 or later. Generation, listening, History, Saved Voices and Built-in Voice export are free; an optional one-time purchase unlocks exporting Voice Design and Voice Cloning audio.",
+    v: "Vocello 3.2.0 for iPhone is on the App Store across 174 territories, including the European Union. It needs an iPhone 15 Pro or newer (or an eligible Apple silicon or A17 Pro iPad with 8 GB+ memory in portrait compatibility mode) with iOS 26 or later. Generation, listening, History, Saved Voices and Built-in Voice export are free; an optional one-time purchase unlocks exporting Voice Design and Voice Cloning audio.",
   },
   {
     k: "Cloning varies",

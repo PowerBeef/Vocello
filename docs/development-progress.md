@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-08
+reviewed: 2026-12-09
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,6 +17,30 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
 through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every checkpoint before them.
 
 ## Resume now
+
+### December 9 (`v3.2.1` macOS + CLI live, iOS `3.2.1` build `36` in App Review, EU-27 live across `174` territories)
+
+- **macOS + `vocello` CLI `v3.2.1` (`1d0cd995`, build `35`) LIVE & PUBLIC (`2026-12-09T18:57:33Z`):**
+  - Signed/notarized/attested candidate built by `Release` (`48202916743`, tightened 2-key `BKL-92` Hardened Runtime entitlements), qualified on exact tag `v3.2.1` (`Xcode 27.2`) across all **7/7** required promotion lanes (`quality-promotion.json` digest `ea202a9b...`, **PASS**):
+    1. `macos-ui-benchmark`: `macos-xcui-benchmark-20261209-165600-375ee3af` (29/29, 0 refused, stall gate max `224 ms`, 3/3 screenshots clean)
+    2. `macos-ui-performance`: `macos-xcui-perf-20261209-170849-1e1b0106` (12/12, `idle-baseline` `0.0 ms/s`)
+    3. `macos-model-download-lifecycle`: clean-tree receipt (`12145fff...`, `pro_custom_speed` 2.23 GB verified)
+    4. `macos-engine-benchmark`: `mac-gate-bench-20261209-173306-9167352b` (full gate + baseline bench PASS)
+    5. `macos-retained-memory`: `mac-memory-qualification-20261209-172820-55a9f8a6` (11/11 PASS)
+    6. `macos-delivery-benchmark`: `macos-engine-20261209-173457-5f34c519` (5/5, `calm.normal` `+2.81`, `happy.strong` `+1.53`, `whisper.normal` `+0.65`)
+    7. `macos-language-benchmark`: `mac-lang-bench-20261209-173635-d0cc4e24` (23/23 across 10 languages, 2-family QC v2 ASR PASS; 2 allowlisted advisory `cadence:excess` notices)
+  - Promoted publicly via `Promote verified release` (`48379620861` **PASS**, 13/13 verified assets at `https://github.com/PowerBeef/Vocello/releases/tag/v3.2.1`; Sparkle `/releases/latest/download/appcast.xml` verified serving `3.2.1` build `35`).
+- **iOS `3.2.1` (`v3.2.1-ios.3`, `21f0e483`, build `36`) QUALIFIED & SUBMITTED (`WAITING_FOR_REVIEW`):**
+  - `Release` (`48237550027`, build `36` `3f33caec-8892-49bc-94d7-d4e885175e79`, `VALID`, `APP_STORE_ELIGIBLE`) passed `verify_ios_release_artifacts.py` (`2.5.19`) and TestFlight upload.
+  - All **6/6** exact-tag iPhone 17 Pro promotion lanes passed (`quality-promotion.json` digest `011d39a1...`, **PASS**): `ios-xcui-benchmark-20261209-060848-6c976fed` (29/29, 0 refused), `ios-xcui-model-download-20261209-062741-c1663ebf` (receipt `c76502c1...`, 51/51 screenshots clean), `ios-xcui-perf-20261209-063333-5afd0857` (12/12), `ios-memory-qualification-20261209-064756-c3414917` (9/9), `ios-engine-20261209-065118-813d2a28`, and `ios-lang-bench-20261209-071730-b59d5704` (23/23 across 10 languages, 2-family QC v2 ASR PASS).
+  - Staged on App Store Connect (`f9ab64b0-9ebc-4e65-9579-cb7d3e914d68`, `MANUAL` release) across all 12 App Info, 12 Version, and 12 IAP (`6809878634` v2 `d8599274-ee32-47e5-8182-b250fd4733b8`) locales with updated `3,894 B` Review Notes and `RF-66` demo video (`80e63562-c42c-48f8-ba54-9edbbc53a7d6`); `asc validate` reported `0` errors / `0` blocking; combined submission `d61904bc-01c4-4702-9a25-c1c02a7f1562` submitted (`2026-12-09T16:47:25Z`, `WAITING_FOR_REVIEW`).
+- **EU DSA Verified & EU-27 Live (`BKL-41` CLOSED):**
+  - Apple verified EU Digital Services Act trader contact info (`2026-12-09T16:13:21Z`). All 27 EU territories were enabled via `asc` on both Vocello iOS (`6794692745`) and `Design & Clone Export` (`6809878634`); live readback confirmed **`174/175` territories active** (`27/27` EU `AVAILABLE`, only `CHN` excluded).
+- **Public Surfaces Flipped & Post-`3.2.1` Backlog Parked:**
+  - Recorded all 11 exact-tag `3.2.1` benchmark records (`6` Mac + `5` iOS) in `benchmarks/runs/` and rebuilt `benchmarks/HISTORY.md` (`464` validated records).
+  - Flipped `config/public-product-facts.json` (`stableMacRelease` -> `3.2.1`, `candidateRelease` removed, `ios.version` stays `3.2.0` until App Review clears), regenerated all 23 `docs/readme/` SVGs (`anchor 375ee3af`, `memory 55a9f8a6`), updated `README.md` and `website/` (`release.js`, `whatsnew.js`, `Engineering.jsx`, `IphoneBeta.jsx`, `Limitations.jsx`, `FinalCTA.jsx`, `support/index.html`, `PRODUCT.md`, page metadata) for `3.2.1` and EU-27 availability.
+  - Closed `BKL-41`, updated `R321-09` (stays `in-flight` until Apple approves iOS `3.2.1` and maintainer releases it manually), and parked `BKL-97`, `BKL-98`, and `BKL-99`.
+  - **Next:** push `main` when requested (deploys updated Vercel website), then once Apple approves iOS `3.2.1` (build `36`), release manually, flip `config/public-product-facts.json` `ios.version` to `3.2.1`, and close `R321-09`.
 
 ### December 8 (`3.2.1` full engineering, deterministic, website, and Mac/iPhone hardware verification complete; ready for `R321-09` release cut)
 

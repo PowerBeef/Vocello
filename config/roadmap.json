@@ -203,8 +203,8 @@
         "keyboard",
         "iphone"
       ],
-      "updated": "2026-12-08",
-      "notes": "Completed Wave 1 external-audit hardening (H-01, M-01..M-05, L-01..L-04) and closed BKL-92 (empirical Developer ID hardened-runtime entitlement tightening to app-sandbox=false + device.audio-input=true); verified by vocello-swift-review APPROVE, tsan-20261208-184723, release-readiness-20261208-184858, UI bundles, and iOS Release conformance audit (0 blocking, 0 warnings). Pushing main to replace unpublished v3.2.1 and cut v3.2.1-ios.2 (build 35)."
+      "updated": "2026-12-09",
+      "notes": "macOS + CLI v3.2.1 (1d0cd995, build 35) passed 7/7 exact-tag qualification lanes (quality-promotion digest ea202a9b) and published publicly (Promote verified release 48379620861 PASS, Sparkle appcast live). iOS v3.2.1-ios.3 (21f0e483, build 36) passed 6/6 exact-tag lanes (digest 011d39a1), staged across 12 App Info/Version/IAP locales (0 blocking), and submitted to App Review (WAITING_FOR_REVIEW, d61904bc, MANUAL release). EU DSA cleared (BKL-41 done, 174/175 territories live on App + IAP). Public surfaces (public-product-facts, README, charts, benchmarks, website) flipped to 3.2.1 + EU. Close R321-09 after Apple approves iOS 3.2.1 and maintainer releases it manually."
     },
     {
       "id": "RF-06",
@@ -1374,24 +1374,6 @@
       "notes": "Found 2026-10-21 by the RF-08 security review: the macOS Application and Installer imports gained -x in 2d3ed9e5; the iOS import was left unchanged so the release path the 3.0 submission uses does not move before it."
     },
     {
-      "id": "BKL-41",
-      "plan": "post-3-0-backlog-2026-10",
-      "title": "Release Vocello for iPhone in the EU with trader status",
-      "status": "parked",
-      "blockedBy": [],
-      "gate": "The maintainer declares EU trader status in App Store Connect (address, phone and email verified, proof-of-address document accepted), Vocello's Digital Services Act status reads trader, and the 27 EU territories are available again, verified with an asc read of the app's territory availability. No personal detail enters Git.",
-      "sourceOfTruth": [
-        "docs/reference/ios-appstore-submission.md",
-        "docs/reference/content-rights-review.md"
-      ],
-      "needs": [
-        "keyboard"
-      ],
-      "updated": "2026-12-05",
-      "unparkWhen": "Apple approves EU DSA Trader verification in App Store Connect so all 27 EU territories can be enabled on both App and Design & Clone Export (147 -> 174, CHN excluded).",
-      "notes": "Maintainer decision, 2026-10-27: initial iOS release (now 3.2.0) ships outside the EU; 27 EU territories removed (account EU status in maintainer's private record, RF-02). 2026-11-25: China Mainland (CHN) also excluded, bringing both app and export IAP to 147 of 175 territories (ASR-11). Adding the EU back later requires trader verification first, then enabling the 27 EU territories on both app and export IAP; no new build or review needed. 2026-11-29: EU DSA Trader verification submitted (En cours de verification); maintainer decided to wait 1-3 business days for EU DSA approval and enable all 27 EU territories on both app and export IAP (174 territories, keeping CHN excluded) before submitting 3.2.0. 2026-12-05: EU DSA still TRADER_STATUS_VERIFICATION_STATUS_MISSING across all 27 EU territories; 3.2.0 + Design & Clone Export submitted at 147 territories under MANUAL release (RF-16, 958be849-7f34-4dfc-8bfc-500a69ff5cf6). Enable EU-27 (147 -> 174, CHN excluded) on both App and IAP once DSA clears."
-    },
-    {
       "id": "BKL-42",
       "plan": "post-3-0-backlog-2026-10",
       "title": "The iPhone composer-typing perf test hangs restoring a non-System App Language under the keyboard",
@@ -1792,6 +1774,61 @@
       "updated": "2026-12-01",
       "unparkWhen": "After the 3.2 iOS App Store submission lifts the focus lock.",
       "notes": "Parked 2026-12-01 from counter-verified external v3.2.0 audit (AUD-F08). Keep tracked pre-3.0 JSON benchmark records intact so roadmap.py archive evidence continues resolving, and keep PR CI Linux-only (PA-23); focus cleanup on splitting the two ~5k-line benchmark scripts."
+    },
+    {
+      "id": "BKL-97",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench",
+      "status": "parked",
+      "blockedBy": [],
+      "gate": "scripts/ios_device.sh cmd_bench pulls --subtree engine --subtree app after the diagnostics sentinel (matching cmd_lang_bench), covered by a unit test and verified on a physical iPhone bench run.",
+      "sourceOfTruth": [
+        "scripts/ios_device.sh"
+      ],
+      "needs": [
+        "mac",
+        "iphone"
+      ],
+      "updated": "2026-12-09",
+      "unparkWhen": "After 3.2.1 closes, before the next iPhone engine qualification pass.",
+      "notes": "Found 2026-12-09 during exact-tag v3.2.1-ios.3 qualification: IOSDeviceDiagnosticsRunner writes engine/generations.jsonl to pullableRoot/engine/ while cmd_bench only pulled the run directory; cmd_lang_bench already pulls both subtrees."
+    },
+    {
+      "id": "BKL-98",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest",
+      "status": "parked",
+      "blockedBy": [],
+      "gate": ".github/workflows/promote-release.yml runs on ubuntu-latest (pinned Python and gh, no Xcode dependency), passes scripts/supply_chain_contract.py and scripts/release_source_contract.py, and promotes a rehearsal or release cleanly.",
+      "sourceOfTruth": [
+        ".github/workflows/promote-release.yml"
+      ],
+      "needs": [
+        "mac"
+      ],
+      "updated": "2026-12-09",
+      "unparkWhen": "After 3.2.1 closes, before cutting the next macOS release.",
+      "notes": "Found 2026-12-09 during v3.2.1 promotion: run 48371636630 failed after 35m37s waiting to acquire a GitHub-hosted xcode-27 runner even though promote-release.yml only runs Python validators, gh attestation verify, and gh release edit."
+    },
+    {
+      "id": "BKL-99",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad",
+      "status": "parked",
+      "blockedBy": [],
+      "gate": "IOSRecordingOverlay surfaces explicit Settings recovery feedback on first-time .undetermined microphone denial, the remaining secondary .confirmationDialog sites under Sources/iOS/ are audited/migrated to .alert where appropriate for iPad compatibility mode, and iOS smoke/localization pass.",
+      "sourceOfTruth": [
+        "Sources/iOS/Overlays/IOSRecordingOverlay.swift",
+        "Sources/iOS/Settings/SettingsScreen.swift",
+        "Sources/iOS/History/HistoryScreen.swift"
+      ],
+      "needs": [
+        "mac",
+        "iphone"
+      ],
+      "updated": "2026-12-09",
+      "unparkWhen": "After 3.2.1 closes, in the next iOS UX maintenance cycle.",
+      "notes": "Parked 2026-12-09 from the 2026-12-08 exhaustive 3.2.1 App Store conformance audit (two non-blocking advisory WARNs: first-time .undetermined microphone denial state in IOSRecordingOverlay and 4 secondary .confirmationDialog sites in iPad compatibility mode)."
     },
     {
       "id": "ER-01",

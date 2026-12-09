@@ -8075,6 +8075,24 @@
         "file:config/macos-entitlement-policy.json",
         "doc:docs/decisions/runtime-hardening-and-trust-boundary.md"
       ]
+    },
+    {
+      "id": "BKL-41",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Release Vocello for iPhone in the EU with trader status",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "The maintainer declares EU trader status in App Store Connect (address, phone and email verified, proof-of-address document accepted), Vocello's Digital Services Act status reads trader, and the 27 EU territories are available again, verified with an asc read of the app's territory availability. No personal detail enters Git.",
+      "sourceOfTruth": [
+        "docs/reference/ios-appstore-submission.md",
+        "docs/reference/content-rights-review.md"
+      ],
+      "updated": "2026-12-09",
+      "notes": "Initial iOS 3.2.0 shipped at 147 territories (CHN excluded, EU-27 pending DSA). 2026-12-09: Apple verified EU Digital Services Act trader contact information (16:13 UTC). Enabled all 27 EU territories on both Vocello iOS app (6794692745) and Design & Clone Export IAP (6809878634); live asc readback confirmed 174/175 territories available (27/27 EU AVAILABLE, only CHN disabled). Updated README.md and website/ for EU availability.",
+      "evidence": [
+        "doc:docs/development-progress.md",
+        "file:README.md"
+      ]
     }
   ]
 }

@@ -29,7 +29,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 | `ios-generation-startup-reliability-2026-08` | parked | backend-and-platform | 4/6 (67%) |
 | `ios-settings-2026-08` | parked | ios | 3/5 (60%) |
 | `macos-ui-fidelity-2026-09` | parked | backend-and-platform | 7/8 (88%) |
-| `post-3-0-backlog-2026-10` | parked | release-qa | 69/97 (71%) |
+| `post-3-0-backlog-2026-10` | parked | release-qa | 70/100 (70%) |
 | `project-audit-2026-09` | parked | backend-and-platform | 26/32 (81%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
@@ -40,7 +40,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
 
-### Mac, remotely (67)
+### Mac, remotely (70)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
@@ -66,6 +66,9 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: At the keyboard)
 - `BKL-95` (parked) Replace residual try! default decodes and as! layer casts in VocelloQwen3Core
 - `BKL-96` (parked) Modularize publish_benchmark_history.py and benchmark_history.py
+- `BKL-97` (parked) Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench (also: iPhone)
+- `BKL-98` (parked) Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest
+- `BKL-99` (parked) Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad (also: iPhone)
 - `BT-01` (parked) Trustworthy memory evidence
 - `BT-03` (parked) UI benchmark and ui-perf lanes ready for the M6
 - `BT-04` (parked) Lineage identity, history and CI evidence tests
@@ -112,12 +115,11 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `RF-31` (parked) CLI parity record, documentation and qualification
 - `UIF-08` (parked) Native acceptance of the iOS-derived screens on current source
 
-### At the keyboard (10)
+### At the keyboard (9)
 
 Needs the maintainer present: a permission prompt, a keychain or password, a release or account action only they may perform.
 
 - `BKL-27` (parked) Import the iOS signing identity non-extractable in the release workflow
-- `BKL-41` (parked) Release Vocello for iPhone in the EU with trader status
 - `BKL-54` (parked) A farm runner restart drops the test filter and reruns the whole UI bundle
 - `BKL-65` (parked) The App Store privacy and support URLs sit on a vercel.app subdomain
 - `BKL-86` (parked) Attended check of the output-device change under a paused live preview
@@ -127,7 +129,7 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `R321-09` (in-flight) Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates (also: Mac, remotely, iPhone)
 - `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
 
-### iPhone (32)
+### iPhone (34)
 
 Needs the paired iPhone, in a window the maintainer announces.
 
@@ -147,6 +149,8 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `BKL-60` (parked) Studio's install request is dropped while the model's status is still checking
 - `BKL-69` (parked) The iPhone frame-health lane's player scenarios open whatever take is newest in History
 - `BKL-89` (parked) The iPhone Settings reveal cannot scroll a page whose only free text is its title
+- `BKL-97` (parked) Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench (also: Mac, remotely)
+- `BKL-99` (parked) Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad (also: Mac, remotely)
 - `BT-06` (parked) Timing attribution, profiles and device-lane observers (also: Mac, remotely)
 - `DA-03` (parked) Accessibility, localization and glass gating
 - `DA-07` (parked) Playback and recording defects that need a device (also: Mac, remotely)
@@ -558,7 +562,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-09` | parked | Privacy and security hygiene | — |
 | `BKL-16` | parked | iOS UI text replacement cannot clear an editor whose caret lands at the start | — |
 | `BKL-27` | parked | Import the iOS signing identity non-extractable in the release workflow | — |
-| `BKL-41` | parked | Release Vocello for iPhone in the EU with trader status | — |
 | `BKL-42` | parked | The iPhone composer-typing perf test hangs restoring a non-System App Language under the keyboard | — |
 | `BKL-43` | parked | The iPhone crash-baseline pull fails when a download journal is pruned mid-copy | — |
 | `BKL-45` | parked | Compiles that share the iPhone lanes' DerivedData make the next iPhone lane rebuild | — |
@@ -581,6 +584,9 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-93` | parked | Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads | — |
 | `BKL-95` | parked | Replace residual try! default decodes and as! layer casts in VocelloQwen3Core | — |
 | `BKL-96` | parked | Modularize publish_benchmark_history.py and benchmark_history.py | — |
+| `BKL-97` | parked | Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench | — |
+| `BKL-98` | parked | Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest | — |
+| `BKL-99` | parked | Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad | — |
 | `RF-06` | parked | characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred) | `RF-05` |
 
 ### Open items in detail
@@ -600,10 +606,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 - **`BKL-27`** (parked) — Import the iOS signing identity non-extractable in the release workflow.
   gate: release.yml's iOS distribution-certificate import passes -x like the macOS imports (RF-08 security review L5), with the credential-hygiene test covering it, and a signed iOS archive still exports.
   unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
-
-- **`BKL-41`** (parked) — Release Vocello for iPhone in the EU with trader status.
-  gate: The maintainer declares EU trader status in App Store Connect (address, phone and email verified, proof-of-address document accepted), Vocello's Digital Services Act status reads trader, and the 27 EU territories are available again, verified with an asc read of the app's territory availability. No personal detail enters Git.
-  unparkWhen: Apple approves EU DSA Trader verification in App Store Connect so all 27 EU territories can be enabled on both App and Design & Clone Export (147 -> 174, CHN excluded).
 
 - **`BKL-42`** (parked) — The iPhone composer-typing perf test hangs restoring a non-System App Language under the keyboard.
   gate: VocelloiOSPerfUITests.test06ComposerTyping passes, and its teardown restores a non-System App Language, with the composer keyboard up: the session dismisses the keyboard before navigating to Settings, as it already does for History search.
@@ -692,6 +694,18 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 - **`BKL-96`** (parked) — Modularize publish_benchmark_history.py and benchmark_history.py.
   gate: scripts/publish_benchmark_history.py (~5,205 lines) and scripts/benchmark_history.py (~4,803 lines) are split into focused tested modules under scripts/lib/ with no schema or output drift and their full pytest suites passing.
   unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock.
+
+- **`BKL-97`** (parked) — Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench.
+  gate: scripts/ios_device.sh cmd_bench pulls --subtree engine --subtree app after the diagnostics sentinel (matching cmd_lang_bench), covered by a unit test and verified on a physical iPhone bench run.
+  unparkWhen: After 3.2.1 closes, before the next iPhone engine qualification pass.
+
+- **`BKL-98`** (parked) — Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest.
+  gate: .github/workflows/promote-release.yml runs on ubuntu-latest (pinned Python and gh, no Xcode dependency), passes scripts/supply_chain_contract.py and scripts/release_source_contract.py, and promotes a rehearsal or release cleanly.
+  unparkWhen: After 3.2.1 closes, before cutting the next macOS release.
+
+- **`BKL-99`** (parked) — Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad.
+  gate: IOSRecordingOverlay surfaces explicit Settings recovery feedback on first-time .undetermined microphone denial, the remaining secondary .confirmationDialog sites under Sources/iOS/ are audited/migrated to .alert where appropriate for iPad compatibility mode, and iOS smoke/localization pass.
+  unparkWhen: After 3.2.1 closes, in the next iOS UX maintenance cycle.
 
 - **`RF-06`** (parked) — characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred).
   gate: Per the September 7 scheduling amendment in docs/reference/release-first-execution-2026-09.md: keep the English long-form generated-code failure as an open known limitation with its original code/audio/seed/receipt evidence and uncertainty preserved; verify explicit rejection, recovery and accepted-output preservation on current source; measure incidence and workflow impact through RF-11's frozen 201-take campaign rather than a new research matrix. The separate French interior-gap and Chinese trailing-silence/cadence findings stay open under VLR-07/ICA-15. QC, seeds, prompts, token caps and model pins stay unchanged absent causal proof; no sampled-output pathology becomes harness PASS, and shipping with an unresolved required failure needs a separately recorded risk decision.

@@ -8131,6 +8131,26 @@
         "file:Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4AudioSealGenerator.swift",
         "file:Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4SpeakerEncoder.swift"
       ]
+    },
+    {
+      "id": "R400-03",
+      "plan": "release-4-0-2026-12",
+      "title": "Phase 3 Metal 4 Mimi streaming decoder and encoder with PA-16 and A-02 feature switches",
+      "status": "done",
+      "blockedBy": [
+        "R400-02"
+      ],
+      "gate": "Implement Metal 4 Mimi RVQ + ConvNeXt + causal Transformer + SEANet decoder and encoder in VocelloMetal4Core with strict FP32 accumulation, proving SI-SDR >65 dB against MLX with PA-16 and A-02 OFF first, and wiring runtime-selectable switches for PA-16 (72-frame KV ring) and A-02 (split-half RoPE with bumped speakerFeatureVersion).",
+      "sourceOfTruth": [
+        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift"
+      ],
+      "updated": "2026-12-09",
+      "evidence": [
+        "file:Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift",
+        "file:Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift",
+        "file:Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/MimiKernels.metal",
+        "file:Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/MimiCodecMetal4Tests.swift"
+      ]
     }
   ]
 }

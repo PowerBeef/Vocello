@@ -1,0 +1,637 @@
+import Darwin
+import Foundation
+import Metal
+import XCTest
+@testable import VocelloMetal4Core
+
+final class VocelloMetal4CoreTests: XCTestCase {
+    private static var localModelsRoot: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/QwenVoice/models")
+    }
+
+    private func requireMetal4Runtime() throws -> Metal4Runtime {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              device.supportsFamily(.metal4) else {
+            throw XCTSkip("Metal 4 GPU device unavailable in this environment.")
+        }
+        return try Metal4Runtime(device: device)
+    }
+
+    // MARK: - Synthetic Safetensors Helper
+
+    private func writeSyntheticSafetensors(
+        to url: URL,
+        tensors: [(name: String, dtype: String, shape: [Int], data: Data)],
+        padHeaderToMisaligned8: Bool = false
+    ) throws {
+        var header: [String: Any] = [:]
+        var payload = Data()
+        for item in tensors {
+            let start = payload.count
+            payload.append(item.data)
+            let end = payload.count
+            header[item.name] = [
+                "dtype": item.dtype,
+                "shape": item.shape,
+                "data_offsets": [start, end],
+            ]
+        }
+        var headerData = try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys])
+        if padHeaderToMisaligned8 {
+            while (8 + headerData.count) % 16 != 8 {
+                headerData.append(0x20)
+            }
+        } else {
+            while (8 + headerData.count) % 16 != 0 {
+                headerData.append(0x20)
+            }
+        }
+        var fileData = Data()
+        var headerLen = UInt64(headerData.count).littleEndian
+        withUnsafeBytes(of: &headerLen) { unsafe fileData.append(contentsOf: $0) }
+        fileData.append(headerData)
+        fileData.append(payload)
+        try fileData.write(to: url)
+    }
+
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vocello-m4-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    // MARK: - Core Runtime, Error Branches & Telemetry
+
+    func testMetal4RuntimeCompilesBundledShadersAndHandlesErrors() throws {
+        let runtime = try requireMetal4Runtime()
+        let names = runtime.availableFunctionNames()
+        XCTAssertTrue(names.contains("vocello_page_checksum"))
+        XCTAssertTrue(names.contains("vocello_philox4x32_10"))
+        XCTAssertTrue(names.contains("vocello_mpp_matmul_f32"))
+        XCTAssertTrue(names.contains("vocello_simdgroup_matmul_f32"))
+        XCTAssertTrue(names.contains("vocello_q4_affine_gemv_g64"))
+        XCTAssertTrue(names.contains("vocello_q8_affine_gemv_g64"))
+
+        // Missing shader function throws typed error.
+        XCTAssertThrowsError(try runtime.pipeline(named: "vocello_nonexistent_kernel")) { err in
+            guard case Metal4Error.missingShaderFunction("vocello_nonexistent_kernel") = err else {
+                return XCTFail("Unexpected error: \(err)")
+            }
+        }
+
+        // Encode-closure throw cleanly ends command buffer without poisoning subsequent submissions.
+        struct SyntheticEncodeError: Error {}
+        let dummy = try runtime.makeSharedBuffer(byteCount: 64, label: "err.dummy")
+        XCTAssertThrowsError(
+            try runtime.submitAndWait(temporaryBuffers: [dummy]) { _, _ in
+                throw SyntheticEncodeError()
+            }
+        ) { err in
+            XCTAssertTrue(err is SyntheticEncodeError)
+        }
+        // Subsequent valid submission must succeed.
+        let pipe = try runtime.pipeline(named: "vocello_philox4x32_10")
+        let outBuf = try runtime.makeSharedBuffer(byteCount: 64 * 16, label: "recover.out")
+        let seedBuf = try runtime.makeConstantBuffer(UInt64(0))
+        let countBuf = try runtime.makeConstantBuffer(UInt32(1))
+        try runtime.submitAndWait(temporaryBuffers: [outBuf, seedBuf, countBuf]) { encoder, args in
+            args.setAddress(outBuf.gpuAddress, index: 0)
+            args.setAddress(seedBuf.gpuAddress, index: 1)
+            args.setAddress(countBuf.gpuAddress, index: 2)
+            encoder.setComputePipelineState(pipe)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: 1, height: 1, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
+            )
+        }
+
+        // Explicit missing metallib URL throws sanitized shaderLibraryUnavailable without full path.
+        let missingURL = URL(fileURLWithPath: "/nonexistent/private_dir/missing.metallib")
+        XCTAssertThrowsError(try Metal4Runtime(device: runtime.device, precompiledLibraryURL: missingURL)) { err in
+            guard case Metal4Error.shaderLibraryUnavailable(let detail) = err else {
+                return XCTFail("Unexpected error: \(err)")
+            }
+            XCTAssertFalse(detail.contains("private_dir"))
+        }
+
+        let snap = runtime.memorySnapshot()
+        XCTAssertGreaterThan(snap.physFootprintBytes, 0)
+    }
+
+    // MARK: - Safetensors Zero-Copy, Aligned Staging & Failure Modes
+
+    func testMappedAndAlignedStagedSafetensorsRoundTripAndModes() throws {
+        let runtime = try requireMetal4Runtime()
+        let tempDir = try makeTempDir()
+
+        let f32Values: [Float] = [1.5, -2.25, 0.0, 42.125]
+        let f16Values: [Float16] = [1.0, -0.5, 3.25, 0.125]
+        let bf16Values: [UInt16] = [0x3F80, 0xC000, 0x3F00, 0x4040] // 1.0, -2.0, 0.5, 3.0
+
+        let fileURL = tempDir.appendingPathComponent("misaligned.safetensors")
+        try writeSyntheticSafetensors(
+            to: fileURL,
+            tensors: [
+                ("a_f32", "F32", [2, 2], f32Values.withUnsafeBytes { unsafe Data($0) }),
+                ("b_f16", "F16", [4], f16Values.withUnsafeBytes { unsafe Data($0) }),
+                ("c_bf16", "BF16", [4], bf16Values.withUnsafeBytes { unsafe Data($0) }),
+            ],
+            padHeaderToMisaligned8: true
+        )
+
+        let mapped = try MappedSafetensors(url: fileURL, device: runtime.device)
+        XCTAssertEqual(mapped.dataStart % 16, 8)
+        XCTAssertEqual(try mapped.readFloatArray(named: "a_f32"), f32Values)
+        XCTAssertEqual(try mapped.readFloatArray(named: "b_f16"), [1.0, -0.5, 3.25, 0.125])
+        XCTAssertEqual(try mapped.readFloatArray(named: "c_bf16"), [1.0, -2.0, 0.5, 3.0])
+        XCTAssertEqual(mapped.adviseDontNeed(), 0)
+        XCTAssertEqual(mapped.adviseWillNeed(), 0)
+
+        // Checksum must match CPU XOR and leave residency set detached after returning.
+        XCTAssertFalse(runtime.isResidencySetAttached(mapped.residencySet))
+        let gpuXor = try runtime.verifyZeroCopyPageChecksum(for: mapped)
+        XCTAssertFalse(runtime.isResidencySetAttached(mapped.residencySet))
+        let wordCount = (mapped.fileByteLength / 16) * 4
+        let cpuPtr = unsafe mapped.buffer.contents().bindMemory(to: UInt32.self, capacity: max(1, wordCount))
+        var cpuXor: UInt32 = 0
+        for i in 0 ..< wordCount {
+            cpuXor ^= unsafe cpuPtr[i]
+        }
+        XCTAssertEqual(gpuXor, cpuXor)
+
+        // Staged with upcastHalfToFloat32 = true: verify ALL 3 tensors (F32, F16->F32, BF16->F32).
+        let staged = try AlignedStagedSafetensors(url: fileURL, device: runtime.device, upcastHalfToFloat32: true)
+        for (_, view) in staged.tensors {
+            XCTAssertTrue(view.isAligned(to: 256), "Expected 256B alignment for \(view.name)")
+            XCTAssertEqual(view.dtype, .f32)
+        }
+        func readStagedFloats(_ name: String) throws -> [Float] {
+            let v = try staged.tensor(name)
+            let p = unsafe staged.buffer.contents().advanced(by: v.byteOffset)
+                .bindMemory(to: Float.self, capacity: v.elementCount)
+            return unsafe Array(UnsafeBufferPointer(start: p, count: v.elementCount))
+        }
+        XCTAssertEqual(try readStagedFloats("a_f32"), f32Values)
+        XCTAssertEqual(try readStagedFloats("b_f16"), [1.0, -0.5, 3.25, 0.125])
+        XCTAssertEqual(try readStagedFloats("c_bf16"), [1.0, -2.0, 0.5, 3.0])
+
+        // Staged with upcastHalfToFloat32 = false preserves F16 / BF16 dtypes.
+        let stagedRaw = try AlignedStagedSafetensors(url: fileURL, device: runtime.device, upcastHalfToFloat32: false)
+        XCTAssertEqual(try stagedRaw.tensor("a_f32").dtype, .f32)
+        XCTAssertEqual(try stagedRaw.tensor("b_f16").dtype, .f16)
+        XCTAssertEqual(try stagedRaw.tensor("c_bf16").dtype, .bf16)
+    }
+
+    func testSafetensorsRejectsMalformedFilesOverflowsAndInvalidAlignment() throws {
+        let runtime = try requireMetal4Runtime()
+        let tempDir = try makeTempDir()
+
+        // 1. Missing file throws ioFailed with basename only (no full path leak).
+        let missing = tempDir.appendingPathComponent("does_not_exist.safetensors")
+        XCTAssertThrowsError(try MappedSafetensors(url: missing, device: runtime.device)) { err in
+            guard case Metal4Error.ioFailed(let fileName, _) = err else {
+                return XCTFail("Unexpected error: \(err)")
+            }
+            XCTAssertEqual(fileName, "does_not_exist.safetensors")
+        }
+
+        // 2. Directory (non-regular file) is rejected.
+        XCTAssertThrowsError(try MappedSafetensors(url: tempDir, device: runtime.device)) { err in
+            guard case Metal4Error.invalidSafetensors = err else {
+                return XCTFail("Unexpected error: \(err)")
+            }
+        }
+
+        // 3. Truncated (< 8 bytes) file is rejected.
+        let tiny = tempDir.appendingPathComponent("tiny.safetensors")
+        try Data([1, 2, 3]).write(to: tiny)
+        XCTAssertThrowsError(try MappedSafetensors(url: tiny, device: runtime.device))
+
+        // 4. Header length with bit 63 set (would trap Int(UInt64) without overflow guard) is rejected.
+        let badLen = tempDir.appendingPathComponent("badlen.safetensors")
+        var badLenData = Data()
+        var huge = UInt64(0xFFFF_FFFF_FFFF_FFFF).littleEndian
+        withUnsafeBytes(of: &huge) { unsafe badLenData.append(contentsOf: $0) }
+        badLenData.append(contentsOf: [0x7B, 0x7D])
+        try badLenData.write(to: badLen)
+        XCTAssertThrowsError(try MappedSafetensors(url: badLen, device: runtime.device))
+
+        // 5. Negative dimensions [-2, -2] (whose product would be +4) are rejected.
+        let negHeader = #"{"bad":{"dtype":"F32","shape":[-2,-2],"data_offsets":[0,16]}}"#.data(using: .utf8)!
+        XCTAssertThrowsError(
+            try MappedSafetensors.parseHeader(
+                headerData: negHeader,
+                dataStart: 8 + negHeader.count,
+                fileLength: 8 + negHeader.count + 16,
+                fileName: "neg.safetensors"
+            )
+        ) { err in
+            guard case Metal4Error.shapeMismatch = err else {
+                return XCTFail("Expected shapeMismatch, got \(err)")
+            }
+        }
+
+        // 6. Shape element-count overflow is rejected without trapping.
+        let ovfHeader = #"{"big":{"dtype":"F32","shape":[10000000000,10000000000],"data_offsets":[0,16]}}"#.data(using: .utf8)!
+        XCTAssertThrowsError(
+            try MappedSafetensors.parseHeader(
+                headerData: ovfHeader,
+                dataStart: 8 + ovfHeader.count,
+                fileLength: 8 + ovfHeader.count + 16,
+                fileName: "ovf.safetensors"
+            )
+        )
+
+        // 7. Invalid non-power-of-two or <4 alignment is rejected by AlignedStagedSafetensors.
+        let validURL = tempDir.appendingPathComponent("valid.safetensors")
+        let vals: [Float] = [1, 2]
+        try writeSyntheticSafetensors(
+            to: validURL,
+            tensors: [("w", "F32", [2], vals.withUnsafeBytes { unsafe Data($0) })]
+        )
+        XCTAssertThrowsError(
+            try AlignedStagedSafetensors(url: validURL, device: runtime.device, alignment: 12)
+        )
+        XCTAssertThrowsError(
+            try AlignedStagedSafetensors(url: validURL, device: runtime.device, upcastHalfToFloat32: true, alignment: 2)
+        )
+    }
+
+    // MARK: - Philox4x32-10 Canonical Random123 KAT + GPU vs CPU Bit-Exact
+
+    func testPhilox4x3210CanonicalKATAndGPUvsCPUBitExact() throws {
+        let runtime = try requireMetal4Runtime()
+        let pipe = try runtime.pipeline(named: "vocello_philox4x32_10")
+
+        // Canonical Salmon et al. (SC11) Random123 Philox4x32-10 known-answer test vector:
+        // counter = (0, 0, 0, 0), key = (0, 0) -> (0x6627e8d5, 0xe169c58d, 0xbc57ac4c, 0x9b00dbd8).
+        let katExpected = SIMD4<UInt32>(0x6627_E8D5, 0xE169_C58D, 0xBC57_AC4C, 0x9B00_DBD8)
+        XCTAssertEqual(
+            Self.cpuPhilox4x32_10(counter: SIMD4<UInt32>(0, 0, 0, 0), key: SIMD2<UInt32>(0, 0)),
+            katExpected,
+            "CPU Philox4x32-10 failed Random123 KAT vector"
+        )
+
+        let katOut = try runtime.makeSharedBuffer(byteCount: 64, label: "philox.kat")
+        let zeroSeed = try runtime.makeConstantBuffer(UInt64(0))
+        let oneCount = try runtime.makeConstantBuffer(UInt32(1))
+        try runtime.submitAndWait(temporaryBuffers: [katOut, zeroSeed, oneCount]) { encoder, args in
+            args.setAddress(katOut.gpuAddress, index: 0)
+            args.setAddress(zeroSeed.gpuAddress, index: 1)
+            args.setAddress(oneCount.gpuAddress, index: 2)
+            encoder.setComputePipelineState(pipe)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: 1, height: 1, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
+            )
+        }
+        let katPtr = unsafe katOut.contents().bindMemory(to: SIMD4<UInt32>.self, capacity: 1)
+        XCTAssertEqual(unsafe katPtr[0], katExpected, "GPU Philox4x32-10 failed Random123 KAT vector")
+
+        // Full 1024-lane sweep with non-zero seed.
+        let count: UInt32 = 1024
+        let seed: UInt64 = 0x564F_4345_4C4C_4F34
+        let outBuf = try runtime.makeSharedBuffer(
+            byteCount: Int(count) * MemoryLayout<SIMD4<UInt32>>.stride,
+            label: "philox.out"
+        )
+        let seedBuf = try runtime.makeConstantBuffer(seed, label: "philox.seed")
+        let countBuf = try runtime.makeConstantBuffer(count, label: "philox.count")
+
+        try runtime.submitAndWait(temporaryBuffers: [outBuf, seedBuf, countBuf]) { encoder, args in
+            args.setAddress(outBuf.gpuAddress, index: 0)
+            args.setAddress(seedBuf.gpuAddress, index: 1)
+            args.setAddress(countBuf.gpuAddress, index: 2)
+            encoder.setComputePipelineState(pipe)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: Int(count) / 64, height: 1, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)
+            )
+        }
+
+        let ptr = unsafe outBuf.contents().bindMemory(to: SIMD4<UInt32>.self, capacity: Int(count))
+        let key = SIMD2<UInt32>(UInt32(truncatingIfNeeded: seed), UInt32(truncatingIfNeeded: seed >> 32))
+        for idx in 0 ..< Int(count) {
+            let expected = Self.cpuPhilox4x32_10(counter: SIMD4<UInt32>(UInt32(idx), 0, 0, 0), key: key)
+            XCTAssertEqual(unsafe ptr[idx], expected, "Mismatch at counter \(idx)")
+        }
+    }
+
+    private static func cpuPhilox4x32_10(counter: SIMD4<UInt32>, key: SIMD2<UInt32>) -> SIMD4<UInt32> {
+        let m0: UInt32 = 0xD251_1F53
+        let m1: UInt32 = 0xCD9E_8D57
+        let w0: UInt32 = 0x9E37_79B9
+        let w1: UInt32 = 0xBB67_AE85
+        var c = counter
+        var k = key
+        for _ in 0 ..< 10 {
+            let p0 = m0.multipliedFullWidth(by: c.x)
+            let p1 = m1.multipliedFullWidth(by: c.z)
+            c = SIMD4<UInt32>(p1.high ^ c.y ^ k.x, p1.low, p0.high ^ c.w ^ k.y, p0.low)
+            k.x &+= w0
+            k.y &+= w1
+        }
+        return c
+    }
+
+    // MARK: - Deterministic Model-Free Synthetic Q4 & Q8 Affine GEMV Tests
+
+    func testSyntheticQ4AndQ8AffineGEMVParity() throws {
+        let runtime = try requireMetal4Runtime()
+        let tempDir = try makeTempDir()
+
+        let inDim = 256
+        let outDim = 32
+        let numGroups = inDim / 64
+        let q4PackedCols = inDim / 8
+        let q8PackedCols = inDim / 4
+
+        var q4Weights = [UInt32](repeating: 0, count: outDim * q4PackedCols)
+        var q8Weights = [UInt32](repeating: 0, count: outDim * q8PackedCols)
+        var scales = [UInt16](repeating: 0, count: outDim * numGroups)
+        var biases = [UInt16](repeating: 0, count: outDim * numGroups)
+
+        func toBF16(_ v: Float) -> UInt16 {
+            let bits = v.bitPattern
+            return UInt16((bits &+ (0x7FFF &+ ((bits >> 16) & 1))) >> 16)
+        }
+
+        for r in 0 ..< outDim {
+            for g in 0 ..< numGroups {
+                scales[r * numGroups + g] = toBF16(Float((r + g) % 5 + 1) * 0.03125)
+                biases[r * numGroups + g] = toBF16(Float(((r * 3 + g) % 7) - 3) * 0.0625)
+            }
+            for c in 0 ..< q4PackedCols {
+                var w: UInt32 = 0
+                for nib in 0 ..< 8 {
+                    let q = UInt32((r * 13 + c * 7 + nib * 3) & 0xF)
+                    w |= (q << UInt32(nib * 4))
+                }
+                q4Weights[r * q4PackedCols + c] = w
+            }
+            for c in 0 ..< q8PackedCols {
+                var w: UInt32 = 0
+                for b in 0 ..< 4 {
+                    let q = UInt32((r * 17 + c * 11 + b * 5) & 0xFF)
+                    w |= (q << UInt32(b * 8))
+                }
+                q8Weights[r * q8PackedCols + c] = w
+            }
+        }
+
+        let fileURL = tempDir.appendingPathComponent("synth_quant.safetensors")
+        try writeSyntheticSafetensors(
+            to: fileURL,
+            tensors: [
+                ("q4.weight", "U32", [outDim, q4PackedCols], q4Weights.withUnsafeBytes { unsafe Data($0) }),
+                ("q4.scales", "BF16", [outDim, numGroups], scales.withUnsafeBytes { unsafe Data($0) }),
+                ("q4.biases", "BF16", [outDim, numGroups], biases.withUnsafeBytes { unsafe Data($0) }),
+                ("q8.weight", "U32", [outDim, q8PackedCols], q8Weights.withUnsafeBytes { unsafe Data($0) }),
+                ("q8.scales", "BF16", [outDim, numGroups], scales.withUnsafeBytes { unsafe Data($0) }),
+                ("q8.biases", "BF16", [outDim, numGroups], biases.withUnsafeBytes { unsafe Data($0) }),
+            ]
+        )
+
+        let mapped = try MappedSafetensors(url: fileURL, device: runtime.device)
+        runtime.attachResidencySet(mapped.residencySet)
+        defer { runtime.detachResidencySet(mapped.residencySet) }
+        try assertQuantizedGEMV(runtime: runtime, mapped: mapped, prefix: "q4", bits: 4)
+        try assertQuantizedGEMV(runtime: runtime, mapped: mapped, prefix: "q8", bits: 8)
+    }
+
+    // MARK: - Hostile-Dynamic-Range FP32 NAX Anti-TF32 Precision Gate (F-17)
+
+    func testStrictFP32MatMulNoTF32Drift() throws {
+        let runtime = try requireMetal4Runtime()
+        let m: Int32 = 128
+        let n: Int32 = 128
+        let k: Int32 = 128
+
+        var a = [Float](repeating: 0, count: Int(m * k))
+        var b = [Float](repeating: 0, count: Int(k * n))
+        for i in 0 ..< Int(m) {
+            for col in 0 ..< Int(k) {
+                if col == 0 {
+                    a[i * Int(k) + col] = 1024.0
+                } else if col == 1 {
+                    a[i * Int(k) + col] = -1024.0
+                } else {
+                    let v: Float = 1.0 + Float((i * 7 + col * 13) % 19) * (1.0 / 32768.0)
+                    a[i * Int(k) + col] = (col % 2 == 0) ? v : -v
+                }
+            }
+        }
+        for row in 0 ..< Int(k) {
+            for j in 0 ..< Int(n) {
+                b[row * Int(n) + j] = row < 2 ? 1.0 : (1.0 + Float((row * 11 + j * 5) % 23) * (1.0 / 65536.0))
+            }
+        }
+
+        var ref = [Double](repeating: 0, count: Int(m * n))
+        for i in 0 ..< Int(m) {
+            for j in 0 ..< Int(n) {
+                var acc = 0.0
+                for col in 0 ..< Int(k) {
+                    acc += Double(a[i * Int(k) + col]) * Double(b[col * Int(n) + j])
+                }
+                ref[i * Int(n) + j] = acc
+            }
+        }
+
+        let aBuf = try runtime.makeSharedBuffer(copying: a, label: "fp32.A")
+        let bBuf = try runtime.makeSharedBuffer(copying: b, label: "fp32.B")
+        let cMppBuf = try runtime.makeSharedBuffer(byteCount: Int(m * n) * 4, label: "fp32.C.mpp")
+        let cSimdBuf = try runtime.makeSharedBuffer(byteCount: Int(m * n) * 4, label: "fp32.C.simd")
+        let mBuf = try runtime.makeConstantBuffer(m)
+        let nBuf = try runtime.makeConstantBuffer(n)
+        let kBuf = try runtime.makeConstantBuffer(k)
+
+        let mppPipe = try runtime.pipeline(named: "vocello_mpp_matmul_f32")
+        let simdPipe = try runtime.pipeline(named: "vocello_simdgroup_matmul_f32")
+
+        try runtime.submitAndWait(
+            temporaryBuffers: [aBuf, bBuf, cMppBuf, cSimdBuf, mBuf, nBuf, kBuf]
+        ) { encoder, args in
+            args.setAddress(aBuf.gpuAddress, index: 0)
+            args.setAddress(bBuf.gpuAddress, index: 1)
+            args.setAddress(cMppBuf.gpuAddress, index: 2)
+            args.setAddress(mBuf.gpuAddress, index: 3)
+            args.setAddress(nBuf.gpuAddress, index: 4)
+            args.setAddress(kBuf.gpuAddress, index: 5)
+            encoder.setComputePipelineState(mppPipe)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: Int(n / 32), height: Int(m / 64), depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+            )
+
+            args.setAddress(cSimdBuf.gpuAddress, index: 2)
+            args.setAddress(kBuf.gpuAddress, index: 3)
+            args.setAddress(nBuf.gpuAddress, index: 4)
+            encoder.setComputePipelineState(simdPipe)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: Int(n / 8), height: Int(m / 8), depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
+            )
+        }
+
+        let elemCount = Int(m * n)
+        let mppPtr = unsafe cMppBuf.contents().bindMemory(to: Float.self, capacity: elemCount)
+        let simdPtr = unsafe cSimdBuf.contents().bindMemory(to: Float.self, capacity: elemCount)
+        var maxMppErr = 0.0
+        var maxSimdErr = 0.0
+        for idx in 0 ..< elemCount {
+            maxMppErr = max(maxMppErr, abs(Double(unsafe mppPtr[idx]) - ref[idx]))
+            maxSimdErr = max(maxSimdErr, abs(Double(unsafe simdPtr[idx]) - ref[idx]))
+        }
+        XCTAssertLessThan(maxMppErr, 5e-6, "MPP matmul2d FP32 drifted (TF32 trap): \(maxMppErr)")
+        XCTAssertLessThan(maxSimdErr, 5e-6, "simdgroup matmul FP32 drifted: \(maxSimdErr)")
+    }
+
+    // MARK: - Local Installed Shipped Weights Tests (Skipped in Model-Free CI)
+
+    func testRealInstalledCustomVoiceZeroCopyFootprintAndQ4Q8Parity() throws {
+        let modelURL = Self.localModelsRoot
+            .appendingPathComponent("Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn/model.safetensors")
+        guard FileManager.default.isReadableFile(atPath: modelURL.path) else {
+            throw XCTSkip("Installed CustomVoice safetensors not present in this environment.")
+        }
+
+        let runtime = try requireMetal4Runtime()
+        let before = runtime.memorySnapshot()
+        let mapped = try MappedSafetensors(url: modelURL, device: runtime.device)
+        let gpuXor = try runtime.verifyZeroCopyPageChecksum(for: mapped)
+
+        let wordCount = (mapped.fileByteLength / 16) * 4
+        let u32Ptr = unsafe mapped.buffer.contents().bindMemory(to: UInt32.self, capacity: wordCount)
+        var cpuXor: UInt32 = 0
+        for i in 0 ..< wordCount {
+            cpuXor ^= unsafe u32Ptr[i]
+        }
+        XCTAssertEqual(gpuXor, cpuXor, "Zero-copy GPU/CPU checksum mismatch")
+
+        let afterBoth = runtime.memorySnapshot()
+        let footprintDeltaMB = afterBoth.physFootprintMB - before.physFootprintMB
+        XCTAssertLessThan(
+            footprintDeltaMB,
+            128.0,
+            "MAP_SHARED zero-copy phys_footprint grew unexpectedly by \(footprintDeltaMB) MB."
+        )
+
+        runtime.attachResidencySet(mapped.residencySet)
+        defer { runtime.detachResidencySet(mapped.residencySet) }
+
+        try assertQuantizedGEMV(
+            runtime: runtime,
+            mapped: mapped,
+            prefix: "talker.model.layers.0.mlp.gate_proj",
+            bits: 4
+        )
+        try assertQuantizedGEMV(
+            runtime: runtime,
+            mapped: mapped,
+            prefix: "talker.model.layers.0.self_attn.q_proj",
+            bits: 8
+        )
+        XCTAssertEqual(mapped.adviseDontNeed(), 0)
+    }
+
+    private func assertQuantizedGEMV(
+        runtime: Metal4Runtime,
+        mapped: MappedSafetensors,
+        prefix: String,
+        bits: Int
+    ) throws {
+        let wView = try mapped.tensor("\(prefix).weight")
+        let sView = try mapped.tensor("\(prefix).scales")
+        let bView = try mapped.tensor("\(prefix).biases")
+        XCTAssertTrue(wView.isAligned(to: 4), "\(prefix).weight must be 4-byte aligned")
+        XCTAssertTrue(sView.isAligned(to: 2), "\(prefix).scales must be 2-byte aligned")
+        XCTAssertTrue(bView.isAligned(to: 2), "\(prefix).biases must be 2-byte aligned")
+
+        let outDim = UInt32(wView.shape[0])
+        let packedCols = UInt32(wView.shape[1])
+        let perWord: UInt32 = bits == 4 ? 8 : 4
+        let inDim = packedCols * perWord
+
+        var x = [Float](repeating: 0, count: Int(inDim))
+        for i in 0 ..< Int(inDim) {
+            x[i] = sin(Float(i) * 0.03125) * 0.5
+        }
+        let xBuf = try runtime.makeSharedBuffer(copying: x, label: "\(prefix).x")
+        let yBuf = try runtime.makeSharedBuffer(byteCount: Int(outDim) * 4, label: "\(prefix).y")
+        let inBuf = try runtime.makeConstantBuffer(inDim)
+        let outBuf = try runtime.makeConstantBuffer(outDim)
+
+        let kernelName = bits == 4 ? "vocello_q4_affine_gemv_g64" : "vocello_q8_affine_gemv_g64"
+        let pipe = try runtime.pipeline(named: kernelName)
+
+        try runtime.submitAndWait(temporaryBuffers: [xBuf, yBuf, inBuf, outBuf]) { encoder, args in
+            args.setAddress(xBuf.gpuAddress, index: 0)
+            args.setAddress(mapped.gpuAddress(for: wView), index: 1)
+            args.setAddress(mapped.gpuAddress(for: sView), index: 2)
+            args.setAddress(mapped.gpuAddress(for: bView), index: 3)
+            args.setAddress(yBuf.gpuAddress, index: 4)
+            args.setAddress(inBuf.gpuAddress, index: 5)
+            args.setAddress(outBuf.gpuAddress, index: 6)
+            encoder.setComputePipelineState(pipe)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: Int((outDim + 7) / 8), height: 1, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+            )
+        }
+
+        let wRaw = unsafe mapped.buffer.contents().advanced(by: wView.byteOffset)
+            .bindMemory(to: UInt32.self, capacity: wView.elementCount)
+        let sRaw = unsafe mapped.buffer.contents().advanced(by: sView.byteOffset)
+            .bindMemory(to: UInt16.self, capacity: sView.elementCount)
+        let bRaw = unsafe mapped.buffer.contents().advanced(by: bView.byteOffset)
+            .bindMemory(to: UInt16.self, capacity: bView.elementCount)
+        let yPtr = unsafe yBuf.contents().bindMemory(to: Float.self, capacity: Int(outDim))
+        let numGroups = Int(inDim / 64)
+        let wordsPerGroup = Int(64 / perWord)
+        let mask: UInt32 = bits == 4 ? 0xF : 0xFF
+
+        var maxAbsErr = 0.0
+        for row in stride(from: 0, to: Int(outDim), by: max(1, Int(outDim) / 256)) {
+            var acc = 0.0
+            for g in 0 ..< numGroups {
+                let sc = Double(Float(bitPattern: UInt32(unsafe sRaw[row * numGroups + g]) << 16))
+                let bi = Double(Float(bitPattern: UInt32(unsafe bRaw[row * numGroups + g]) << 16))
+                for w in 0 ..< wordsPerGroup {
+                    let word = unsafe wRaw[row * Int(packedCols) + g * wordsPerGroup + w]
+                    let baseCol = (g * wordsPerGroup + w) * Int(perWord)
+                    for elem in 0 ..< Int(perWord) {
+                        let q = Double((word >> UInt32(elem * bits)) & mask)
+                        acc += Double(x[baseCol + elem]) * (q * sc + bi)
+                    }
+                }
+            }
+            maxAbsErr = max(maxAbsErr, abs(Double(unsafe yPtr[row]) - acc))
+        }
+        XCTAssertLessThan(maxAbsErr, 1e-4, "\(prefix) Q\(bits) GEMV parity failed: maxAbsErr=\(maxAbsErr)")
+    }
+
+    func testRealInstalledAudioSealAlignedStaging() throws {
+        let audioSealURL = Self.localModelsRoot
+            .appendingPathComponent("Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn/marking/audioseal_wm16_generator_fp16.safetensors")
+        guard FileManager.default.isReadableFile(atPath: audioSealURL.path) else {
+            throw XCTSkip("Installed AudioSeal safetensors not present in this environment.")
+        }
+        let runtime = try requireMetal4Runtime()
+        let staged = try AlignedStagedSafetensors(url: audioSealURL, device: runtime.device, upcastHalfToFloat32: true)
+        XCTAssertEqual(staged.tensors.count, 73)
+        for (_, view) in staged.tensors {
+            XCTAssertTrue(view.isAligned(to: 256))
+            XCTAssertEqual(view.dtype, .f32)
+        }
+    }
+}

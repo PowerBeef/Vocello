@@ -32,7 +32,8 @@
   ],
   "scannedSourceRoots": [
     "Sources",
-    "Packages/VocelloQwen3Core/Sources"
+    "Packages/VocelloQwen3Core/Sources",
+    "Packages/VocelloMetal4Core/Sources"
   ],
   "mlxExceptionReview": {
     "reviewedAt": "2026-12-08",

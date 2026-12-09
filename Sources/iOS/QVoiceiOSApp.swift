@@ -1,7 +1,6 @@
 import Combine
 import Dispatch
 import Metal
-import MLX
 import SwiftUI
 import UIKit
 import QwenVoiceCore
@@ -460,7 +459,7 @@ struct QVoiceiOSApp: App {
     }
 
     private func clearNativeRuntimeCacheIfAvailable() {
-        Memory.clearCache()
+        NativeMemoryPolicyResolver.clearAllocatorCache()
     }
 
     private func performRuntimeRelease(reason: String, wasDeferred: Bool) {

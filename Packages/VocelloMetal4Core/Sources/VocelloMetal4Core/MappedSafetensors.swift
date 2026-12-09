@@ -1,0 +1,503 @@
+import Darwin
+import Foundation
+import Metal
+
+/// Element data types serialized in Hugging Face / MLX safetensors archives.
+public enum SafetensorsDType: String, Sendable, Equatable {
+    case f32 = "F32"
+    case f16 = "F16"
+    case bf16 = "BF16"
+    case f64 = "F64"
+    case u8 = "U8"
+    case i8 = "I8"
+    case u16 = "U16"
+    case i16 = "I16"
+    case u32 = "U32"
+    case i32 = "I32"
+    case u64 = "U64"
+    case i64 = "I64"
+    case bool = "BOOL"
+
+    public var byteWidth: Int {
+        switch self {
+        case .u8, .i8, .bool: return 1
+        case .f16, .bf16, .u16, .i16: return 2
+        case .f32, .u32, .i32: return 4
+        case .f64, .u64, .i64: return 8
+        }
+    }
+}
+
+/// Immutable descriptor for one tensor payload inside a safetensors file or aligned staging buffer.
+public struct SafetensorsTensorView: Sendable, Equatable {
+    public let name: String
+    public let dtype: SafetensorsDType
+    public let shape: [Int]
+    /// Absolute byte offset from the start of the backing `MTLBuffer`.
+    public let byteOffset: Int
+    public let byteLength: Int
+    public let elementCount: Int
+
+    public init(
+        name: String,
+        dtype: SafetensorsDType,
+        shape: [Int],
+        byteOffset: Int,
+        byteLength: Int,
+        elementCount: Int
+    ) {
+        self.name = name
+        self.dtype = dtype
+        self.shape = shape
+        self.byteOffset = byteOffset
+        self.byteLength = byteLength
+        self.elementCount = elementCount
+    }
+
+    public func isAligned(to alignment: Int) -> Bool {
+        alignment > 0 && (byteOffset % alignment) == 0
+    }
+}
+
+/// Zero-copy read-only safetensors mapping backed by `mmap(PROT_READ, MAP_SHARED)` and
+/// `MTLDevice.makeBuffer(bytesNoCopy:)`.
+///
+/// Phase 0 empirical proof (2026-12-09): on Darwin XNU + Metal 4, `MAP_SHARED` with
+/// `O_RDONLY` keeps the mapped pages in clean, kernel-reclaimable file-backed page cache
+/// (`external`), maintaining near-zero `phys_footprint` across both 100% GPU touch and
+/// 100% CPU reads. In contrast, `MAP_PRIVATE` promotes CPU-touched pages into dirty
+/// `internal` memory that `MADV_DONTNEED` cannot reclaim.
+///
+/// Lifetime rule for Metal 4: `MTL4CommandBuffer` does not strongly retain referenced
+/// buffers. Callers must ensure all GPU submissions referencing `buffer` have completed
+/// (and `residencySet` has been detached from any `MTL4CommandQueue`) before releasing
+/// `MappedSafetensors`.
+public final class MappedSafetensors {
+    /// Hard cap on JSON header size (64 MiB) to reject corrupt or hostile files early.
+    private static let maxHeaderBytes: UInt64 = 64 * 1024 * 1024
+
+    public let url: URL
+    public let fileByteLength: Int
+    public let mappedByteLength: Int
+    public let dataStart: Int
+    public let buffer: any MTLBuffer
+    public let residencySet: any MTLResidencySet
+    public let tensors: [String: SafetensorsTensorView]
+
+    public init(url: URL, device: any MTLDevice) throws {
+        self.url = url
+        let fileName = url.lastPathComponent
+        let fd = unsafe open(url.path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else {
+            throw Metal4Error.ioFailed(fileName: fileName, posixErrno: errno)
+        }
+        // POSIX/Darwin mmap retains the underlying vnode independently of fd.
+        defer { _ = close(fd) }
+
+        var st = stat()
+        guard unsafe fstat(fd, &st) == 0 else {
+            throw Metal4Error.ioFailed(fileName: fileName, posixErrno: errno)
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG else {
+            throw Metal4Error.invalidSafetensors("\(fileName) is not a regular file.")
+        }
+        guard st.st_size >= 8, let fileLen = Int(exactly: st.st_size) else {
+            throw Metal4Error.invalidSafetensors("\(fileName) has invalid size \(st.st_size).")
+        }
+        self.fileByteLength = fileLen
+
+        let pageSize = max(1, Int(getpagesize()))
+        let (sumWithPad, padOverflow) = fileLen.addingReportingOverflow(pageSize - 1)
+        guard !padOverflow else {
+            throw Metal4Error.invalidSafetensors("\(fileName) size overflows page rounding.")
+        }
+        let pageCount = sumWithPad / pageSize
+        let (alignedLen, alignOverflow) = pageCount.multipliedReportingOverflow(by: pageSize)
+        guard !alignOverflow, alignedLen > 0 else {
+            throw Metal4Error.invalidSafetensors("\(fileName) page-aligned size overflows Int.")
+        }
+        self.mappedByteLength = alignedLen
+
+        guard let mappedPtr = unsafe mmap(nil, alignedLen, PROT_READ, MAP_SHARED, fd, 0),
+              unsafe mappedPtr != MAP_FAILED else {
+            throw Metal4Error.ioFailed(fileName: fileName, posixErrno: errno)
+        }
+
+        guard let mtlBuf = unsafe device.makeBuffer(
+            bytesNoCopy: mappedPtr,
+            length: alignedLen,
+            options: [.storageModeShared, .hazardTrackingModeUntracked],
+            deallocator: { pointer, length in
+                _ = unsafe munmap(pointer, length)
+            }
+        ) else {
+            _ = unsafe munmap(mappedPtr, alignedLen)
+            throw Metal4Error.resourceCreationFailed(
+                "makeBuffer(bytesNoCopy:) returned nil for \(fileName) (\(alignedLen) bytes)"
+            )
+        }
+        mtlBuf.label = "Vocello.MappedSafetensors.\(fileName)"
+        self.buffer = mtlBuf
+
+        let resDesc = MTLResidencySetDescriptor()
+        resDesc.label = "Vocello.Residency.\(fileName)"
+        resDesc.initialCapacity = 2
+        let resSet: any MTLResidencySet
+        do {
+            resSet = try device.makeResidencySet(descriptor: resDesc)
+        } catch {
+            throw Metal4Error.resourceCreationFailed("makeResidencySet failed for \(fileName)")
+        }
+        resSet.addAllocation(mtlBuf)
+        resSet.commit()
+        self.residencySet = resSet
+
+        let rawHeaderLen = UInt64(littleEndian: unsafe mappedPtr.loadUnaligned(as: UInt64.self))
+        let maxRemaining = UInt64(fileLen - 8)
+        guard rawHeaderLen > 0,
+              rawHeaderLen <= Self.maxHeaderBytes,
+              rawHeaderLen <= maxRemaining,
+              let headerByteCount = Int(exactly: rawHeaderLen) else {
+            throw Metal4Error.invalidSafetensors(
+                "\(fileName) has invalid header length \(rawHeaderLen) for file size \(fileLen)."
+            )
+        }
+        let dataStartOffset = 8 + headerByteCount
+        self.dataStart = dataStartOffset
+
+        let headerData = unsafe Data(bytes: mappedPtr.advanced(by: 8), count: headerByteCount)
+        self.tensors = try Self.parseHeader(
+            headerData: headerData,
+            dataStart: dataStartOffset,
+            fileLength: fileLen,
+            fileName: fileName
+        )
+    }
+
+    public func tensor(_ name: String) throws -> SafetensorsTensorView {
+        guard let view = tensors[name] else {
+            throw Metal4Error.missingTensor(name)
+        }
+        return view
+    }
+
+    public func gpuAddress(for name: String) throws -> UInt64 {
+        let view = try tensor(name)
+        return buffer.gpuAddress + UInt64(view.byteOffset)
+    }
+
+    public func gpuAddress(for view: SafetensorsTensorView) -> UInt64 {
+        buffer.gpuAddress + UInt64(view.byteOffset)
+    }
+
+    /// Advises the kernel that clean file-backed pages may be evicted from the page cache.
+    /// Call after removing `residencySet` from the `MTL4CommandQueue`.
+    @discardableResult
+    public func adviseDontNeed() -> Int32 {
+        unsafe madvise(buffer.contents(), mappedByteLength, MADV_DONTNEED)
+    }
+
+    /// Advises the kernel to prefetch file-backed pages ahead of an upcoming synthesis pass.
+    @discardableResult
+    public func adviseWillNeed() -> Int32 {
+        unsafe madvise(buffer.contents(), mappedByteLength, MADV_WILLNEED)
+    }
+
+    /// Reads an aligned FP32 copy of any F32, F16, or BF16 tensor on CPU (for small configs/tests).
+    public func readFloatArray(named name: String) throws -> [Float] {
+        let view = try tensor(name)
+        let count = view.elementCount
+        guard view.byteOffset >= 0,
+              view.byteLength >= 0,
+              view.byteLength <= fileByteLength - view.byteOffset else {
+            throw Metal4Error.invalidSafetensors("Tensor \(name) exceeds file bounds.")
+        }
+        let raw = unsafe buffer.contents().advanced(by: view.byteOffset)
+        var out = [Float](repeating: 0, count: count)
+        switch view.dtype {
+        case .f32:
+            guard view.byteLength == count * 4 else {
+                throw Metal4Error.shapeMismatch("\(name): expected \(count * 4) bytes, got \(view.byteLength)")
+            }
+            if view.byteLength > 0 {
+                out.withUnsafeMutableBytes { dst in
+                    if let base = dst.baseAddress {
+                        _ = unsafe memcpy(base, raw, view.byteLength)
+                    }
+                }
+            }
+        case .f16:
+            guard view.byteLength == count * 2 else {
+                throw Metal4Error.shapeMismatch("\(name): expected \(count * 2) bytes, got \(view.byteLength)")
+            }
+            var rawU16 = [UInt16](repeating: 0, count: count)
+            if view.byteLength > 0 {
+                rawU16.withUnsafeMutableBytes { dst in
+                    if let base = dst.baseAddress {
+                        _ = unsafe memcpy(base, raw, view.byteLength)
+                    }
+                }
+            }
+            for i in 0 ..< count {
+                out[i] = Float(Float16(bitPattern: rawU16[i]))
+            }
+        case .bf16:
+            guard view.byteLength == count * 2 else {
+                throw Metal4Error.shapeMismatch("\(name): expected \(count * 2) bytes, got \(view.byteLength)")
+            }
+            var rawU16 = [UInt16](repeating: 0, count: count)
+            if view.byteLength > 0 {
+                rawU16.withUnsafeMutableBytes { dst in
+                    if let base = dst.baseAddress {
+                        _ = unsafe memcpy(base, raw, view.byteLength)
+                    }
+                }
+            }
+            for i in 0 ..< count {
+                out[i] = Float(bitPattern: UInt32(rawU16[i]) << 16)
+            }
+        default:
+            throw Metal4Error.invalidInput("Cannot read dtype \(view.dtype.rawValue) as Float32 for \(name).")
+        }
+        return out
+    }
+
+    static func parseHeader(
+        headerData: Data,
+        dataStart: Int,
+        fileLength: Int,
+        fileName: String
+    ) throws -> [String: SafetensorsTensorView] {
+        let jsonObj: Any
+        do {
+            jsonObj = try JSONSerialization.jsonObject(with: headerData)
+        } catch {
+            throw Metal4Error.invalidSafetensors("Failed to parse JSON header in \(fileName).")
+        }
+        guard let root = jsonObj as? [String: Any] else {
+            throw Metal4Error.invalidSafetensors("Safetensors header in \(fileName) is not a JSON object.")
+        }
+
+        let payloadBytes = fileLength - dataStart
+        var result: [String: SafetensorsTensorView] = [:]
+        result.reserveCapacity(root.count)
+        for (name, value) in root where name != "__metadata__" {
+            guard let entry = value as? [String: Any],
+                  let dtypeStr = entry["dtype"] as? String,
+                  let dtype = SafetensorsDType(rawValue: dtypeStr),
+                  let shape = entry["shape"] as? [Int],
+                  let offsets = entry["data_offsets"] as? [Int],
+                  offsets.count == 2 else {
+                throw Metal4Error.invalidSafetensors("Malformed tensor entry '\(name)' in \(fileName).")
+            }
+            let relStart = offsets[0]
+            let relEnd = offsets[1]
+            guard relStart >= 0, relEnd >= relStart, relEnd <= payloadBytes else {
+                throw Metal4Error.invalidSafetensors(
+                    "Out-of-bounds offsets [\(relStart), \(relEnd)] for '\(name)' in \(fileName)."
+                )
+            }
+            let byteLen = relEnd - relStart
+
+            var expectedElements = 1
+            for dim in shape {
+                guard dim >= 0 else {
+                    throw Metal4Error.shapeMismatch("Negative dimension \(dim) in '\(name)' in \(fileName).")
+                }
+                let (next, overflow) = expectedElements.multipliedReportingOverflow(by: dim)
+                guard !overflow else {
+                    throw Metal4Error.shapeMismatch("Shape \(shape) overflows element count for '\(name)' in \(fileName).")
+                }
+                expectedElements = next
+            }
+            let (expectedBytes, byteOverflow) = expectedElements.multipliedReportingOverflow(by: dtype.byteWidth)
+            guard !byteOverflow, expectedBytes == byteLen else {
+                throw Metal4Error.shapeMismatch(
+                    "'\(name)' shape \(shape) x \(dtype.rawValue) != \(byteLen) bytes in \(fileName)."
+                )
+            }
+            let (absOffset, offsetOverflow) = dataStart.addingReportingOverflow(relStart)
+            guard !offsetOverflow else {
+                throw Metal4Error.invalidSafetensors("Absolute offset overflow for '\(name)' in \(fileName).")
+            }
+            result[name] = SafetensorsTensorView(
+                name: name,
+                dtype: dtype,
+                shape: shape,
+                byteOffset: absOffset,
+                byteLength: byteLen,
+                elementCount: expectedElements
+            )
+        }
+        return result
+    }
+}
+
+/// Copies a small safetensors archive (such as the 29.4 MB AudioSeal generator whose on-disk
+/// `dataStart` is `8296`, `mod 16 == 8`) once at load time into a single power-of-two aligned
+/// shared `MTLBuffer`, optionally upcasting `F16` / `BF16` tensors to `F32`.
+///
+/// The source file on disk remains completely unmodified so SHA-256 verification and
+/// hard-link deduplication stay intact.
+public final class AlignedStagedSafetensors {
+    public let url: URL
+    public let buffer: any MTLBuffer
+    public let residencySet: any MTLResidencySet
+    public let tensors: [String: SafetensorsTensorView]
+
+    public init(
+        url: URL,
+        device: any MTLDevice,
+        upcastHalfToFloat32: Bool = true,
+        alignment: Int = 256
+    ) throws {
+        guard alignment > 0, (alignment & (alignment - 1)) == 0 else {
+            throw Metal4Error.invalidInput("Alignment \(alignment) must be a positive power of two.")
+        }
+        if upcastHalfToFloat32 {
+            guard alignment >= MemoryLayout<Float>.alignment else {
+                throw Metal4Error.invalidInput(
+                    "Alignment \(alignment) must be >= \(MemoryLayout<Float>.alignment) when upcasting to Float32."
+                )
+            }
+        }
+        self.url = url
+        let fileName = url.lastPathComponent
+        let mapped = try MappedSafetensors(url: url, device: device)
+        let sortedNames = mapped.tensors.keys.sorted()
+
+        func checkedAlignUp(_ value: Int, to align: Int) throws -> Int {
+            let mask = align - 1
+            let (sum, overflow) = value.addingReportingOverflow(mask)
+            guard !overflow else {
+                throw Metal4Error.invalidSafetensors("Staging buffer alignment overflow in \(fileName).")
+            }
+            return sum & ~mask
+        }
+
+        var planned: [(name: String, src: SafetensorsTensorView, dstDType: SafetensorsDType, dstOffset: Int, dstBytes: Int)] = []
+        planned.reserveCapacity(sortedNames.count)
+        var cursor = 0
+        for name in sortedNames {
+            guard let src = mapped.tensors[name] else { continue }
+            let dstDType: SafetensorsDType
+            if upcastHalfToFloat32 && (src.dtype == .f16 || src.dtype == .bf16) {
+                dstDType = .f32
+            } else {
+                dstDType = src.dtype
+            }
+            let (dstBytes, mulOverflow) = src.elementCount.multipliedReportingOverflow(by: dstDType.byteWidth)
+            guard !mulOverflow else {
+                throw Metal4Error.shapeMismatch("Staged byte size overflow for '\(name)' in \(fileName).")
+            }
+            let offset = try checkedAlignUp(cursor, to: alignment)
+            let (nextCursor, addOverflow) = offset.addingReportingOverflow(dstBytes)
+            guard !addOverflow else {
+                throw Metal4Error.invalidSafetensors("Staging buffer total size overflow in \(fileName).")
+            }
+            planned.append((name, src, dstDType, offset, dstBytes))
+            cursor = nextCursor
+        }
+
+        let totalBytes = max(alignment, try checkedAlignUp(cursor, to: alignment))
+        guard let stagedBuf = device.makeBuffer(
+            length: totalBytes,
+            options: [.storageModeShared, .hazardTrackingModeUntracked]
+        ) else {
+            throw Metal4Error.resourceCreationFailed(
+                "Failed to allocate \(totalBytes)-byte aligned staging buffer for \(fileName)."
+            )
+        }
+        stagedBuf.label = "Vocello.StagedSafetensors.\(fileName)"
+
+        let srcBase = unsafe mapped.buffer.contents()
+        let dstBase = unsafe stagedBuf.contents()
+        var outViews: [String: SafetensorsTensorView] = [:]
+        outViews.reserveCapacity(planned.count)
+
+        for item in planned {
+            let srcPtr = unsafe srcBase.advanced(by: item.src.byteOffset)
+            let dstPtr = unsafe dstBase.advanced(by: item.dstOffset)
+            if item.dstDType == item.src.dtype {
+                if item.dstBytes > 0 {
+                    _ = unsafe memcpy(dstPtr, srcPtr, item.dstBytes)
+                }
+            } else if item.src.dtype == .f16 && item.dstDType == .f32 {
+                let count = item.src.elementCount
+                var rawU16 = [UInt16](repeating: 0, count: count)
+                if item.src.byteLength > 0 {
+                    rawU16.withUnsafeMutableBytes { tmp in
+                        if let tmpBase = tmp.baseAddress {
+                            _ = unsafe memcpy(tmpBase, srcPtr, item.src.byteLength)
+                        }
+                    }
+                }
+                let f32Out = unsafe dstPtr.bindMemory(to: Float.self, capacity: count)
+                for i in 0 ..< count {
+                    unsafe f32Out[i] = Float(Float16(bitPattern: rawU16[i]))
+                }
+            } else if item.src.dtype == .bf16 && item.dstDType == .f32 {
+                let count = item.src.elementCount
+                var rawU16 = [UInt16](repeating: 0, count: count)
+                if item.src.byteLength > 0 {
+                    rawU16.withUnsafeMutableBytes { tmp in
+                        if let tmpBase = tmp.baseAddress {
+                            _ = unsafe memcpy(tmpBase, srcPtr, item.src.byteLength)
+                        }
+                    }
+                }
+                let f32Out = unsafe dstPtr.bindMemory(to: Float.self, capacity: count)
+                for i in 0 ..< count {
+                    unsafe f32Out[i] = Float(bitPattern: UInt32(rawU16[i]) << 16)
+                }
+            } else {
+                throw Metal4Error.invalidInput(
+                    "Unsupported staging conversion \(item.src.dtype.rawValue) -> \(item.dstDType.rawValue) for \(item.name)."
+                )
+            }
+            outViews[item.name] = SafetensorsTensorView(
+                name: item.name,
+                dtype: item.dstDType,
+                shape: item.src.shape,
+                byteOffset: item.dstOffset,
+                byteLength: item.dstBytes,
+                elementCount: item.src.elementCount
+            )
+        }
+
+        // Advise the kernel it can drop the temporary mmap file pages immediately.
+        mapped.adviseDontNeed()
+
+        let resDesc = MTLResidencySetDescriptor()
+        resDesc.label = "Vocello.StagedResidency.\(fileName)"
+        resDesc.initialCapacity = 2
+        let resSet: any MTLResidencySet
+        do {
+            resSet = try device.makeResidencySet(descriptor: resDesc)
+        } catch {
+            throw Metal4Error.resourceCreationFailed("makeResidencySet failed for \(fileName)")
+        }
+        resSet.addAllocation(stagedBuf)
+        resSet.commit()
+
+        self.buffer = stagedBuf
+        self.residencySet = resSet
+        self.tensors = outViews
+    }
+
+    public func tensor(_ name: String) throws -> SafetensorsTensorView {
+        guard let view = tensors[name] else {
+            throw Metal4Error.missingTensor(name)
+        }
+        return view
+    }
+
+    public func gpuAddress(for name: String) throws -> UInt64 {
+        let view = try tensor(name)
+        return buffer.gpuAddress + UInt64(view.byteOffset)
+    }
+
+    public func gpuAddress(for view: SafetensorsTensorView) -> UInt64 {
+        buffer.gpuAddress + UInt64(view.byteOffset)
+    }
+}

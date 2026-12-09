@@ -3,8 +3,81 @@ import MLX
 import os
 import VocelloQwen3Core
 
+/// Raw byte counters exposed by the active inference memory backend (MLX during
+/// 4.0 transition, Metal 4 once MLX is retired).
+public struct NativeAllocatorRawSnapshot: Sendable, Equatable {
+    public let activeBytes: Int
+    public let cacheBytes: Int
+    public let peakBytes: Int
+    public let cacheLimitBytes: Int
+
+    public init(activeBytes: Int, cacheBytes: Int, peakBytes: Int, cacheLimitBytes: Int) {
+        self.activeBytes = activeBytes
+        self.cacheBytes = cacheBytes
+        self.peakBytes = peakBytes
+        self.cacheLimitBytes = cacheLimitBytes
+    }
+}
+
+/// Backend-neutral allocator control surface owned by `NativeMemoryPolicyResolver`
+/// so host and runtime callers never import MLX directly (R400-01).
+public protocol NativeMemoryAllocatorBackend: Sendable {
+    func apply(cacheLimitBytes: Int, memoryLimitBytes: Int?)
+    func clearCache()
+    func rawSnapshot() -> NativeAllocatorRawSnapshot
+    func resetPeakMemory() -> Int
+}
+
+private struct MLXMemoryAllocatorBackend: NativeMemoryAllocatorBackend {
+    func apply(cacheLimitBytes: Int, memoryLimitBytes: Int?) {
+        Memory.cacheLimit = cacheLimitBytes
+        if let memoryLimitBytes {
+            Memory.memoryLimit = memoryLimitBytes
+        }
+    }
+
+    func clearCache() {
+        Memory.clearCache()
+    }
+
+    func rawSnapshot() -> NativeAllocatorRawSnapshot {
+        let snapshot = Memory.snapshot()
+        return NativeAllocatorRawSnapshot(
+            activeBytes: snapshot.activeMemory,
+            cacheBytes: snapshot.cacheMemory,
+            peakBytes: snapshot.peakMemory,
+            cacheLimitBytes: Memory.cacheLimit
+        )
+    }
+
+    func resetPeakMemory() -> Int {
+        Memory.peakMemory = 0
+        return Memory.activeMemory
+    }
+}
+
 public enum NativeMemoryPolicyResolver {
     private static let oneGB = 1_024 * 1_024 * 1_024
+    private static let allocatorBackend = OSAllocatedUnfairLock<any NativeMemoryAllocatorBackend>(
+        initialState: MLXMemoryAllocatorBackend()
+    )
+
+    /// Replaces the active process allocator backend and returns the previous backend
+    /// (used during the Vocello 4.0 Metal 4 backend cutover and in isolated unit tests).
+    @discardableResult
+    public static func swapAllocatorBackend(
+        _ backend: any NativeMemoryAllocatorBackend
+    ) -> any NativeMemoryAllocatorBackend {
+        allocatorBackend.withLock { current in
+            let previous = current
+            current = backend
+            return previous
+        }
+    }
+
+    private static var currentAllocatorBackend: any NativeMemoryAllocatorBackend {
+        allocatorBackend.withLock { $0 }
+    }
 
     /// The tier for a machine with `physicalMemoryBytes` of RAM. The default is
     /// the machine policy reads: the real RAM, or the smaller Mac that
@@ -184,13 +257,23 @@ public enum NativeMemoryPolicyResolver {
     }
 
     public static func apply(_ policy: NativeMemoryPolicy) {
-        // MLX exposes process-wide allocator limits. Resolve these once at the
-        // host boundary before model preparation; request-varying Qwen cache
-        // behavior is carried separately by `memoryConfiguration(for:)`.
-        Memory.cacheLimit = policy.cacheLimitBytes
-        if let memoryLimitBytes = policy.memoryLimitBytes {
-            Memory.memoryLimit = memoryLimitBytes
-        }
+        // Resolve process-wide allocator limits once at the host boundary before
+        // model preparation; request-varying cache behavior travels separately
+        // via `memoryConfiguration(for:)`.
+        currentAllocatorBackend.apply(
+            cacheLimitBytes: policy.cacheLimitBytes,
+            memoryLimitBytes: policy.memoryLimitBytes
+        )
+    }
+
+    /// Clears the active backend's transient allocator cache.
+    public static func clearAllocatorCache() {
+        currentAllocatorBackend.clearCache()
+    }
+
+    /// Returns raw byte-level allocator counters for diagnostic telemetry.
+    public static func rawAllocatorSnapshot() -> NativeAllocatorRawSnapshot {
+        currentAllocatorBackend.rawSnapshot()
     }
 
     public static func memoryConfiguration(
@@ -305,11 +388,11 @@ public enum NativeMemoryPolicyResolver {
     }
 
     public static func snapshot() -> NativeMLXMemorySnapshot {
-        let snapshot = Memory.snapshot()
+        let snapshot = currentAllocatorBackend.rawSnapshot()
         return NativeMLXMemorySnapshot(
-            activeMB: bytesToMB(snapshot.activeMemory),
-            cacheMB: bytesToMB(snapshot.cacheMemory),
-            peakMB: bytesToMB(snapshot.peakMemory)
+            activeMB: bytesToMB(snapshot.activeBytes),
+            cacheMB: bytesToMB(snapshot.cacheBytes),
+            peakMB: bytesToMB(snapshot.peakBytes)
         )
     }
 
@@ -346,9 +429,10 @@ public enum NativeMemoryPolicyResolver {
     private static let stagePeakState = OSAllocatedUnfairLock(initialState: StagePeakState())
 
     public static func resetPeakMemory() {
+        let backend = currentAllocatorBackend
         stagePeakState.withLock { state in
-            Memory.peakMemory = 0
-            state = StagePeakState(cumulativePeakBytes: 0, activeAtResetBytes: Memory.activeMemory)
+            let activeBytes = backend.resetPeakMemory()
+            state = StagePeakState(cumulativePeakBytes: 0, activeAtResetBytes: activeBytes)
         }
     }
 
@@ -356,19 +440,19 @@ public enum NativeMemoryPolicyResolver {
     /// plain `snapshot()` unless `stagePeaksEnabled`.
     public static func stageSnapshot() -> NativeMLXMemorySnapshot {
         guard stagePeaksEnabled else { return snapshot() }
+        let backend = currentAllocatorBackend
         return stagePeakState.withLock { state in
-            let current = Memory.snapshot()
+            let current = backend.rawSnapshot()
             let stagePeak = Self.stagePeak(
-                peakSinceReset: current.peakMemory,
+                peakSinceReset: current.peakBytes,
                 activeAtReset: state.activeAtResetBytes,
-                activeNow: current.activeMemory
+                activeNow: current.activeBytes
             )
             state.cumulativePeakBytes = max(state.cumulativePeakBytes, stagePeak)
-            Memory.peakMemory = 0
-            state.activeAtResetBytes = Memory.activeMemory
+            state.activeAtResetBytes = backend.resetPeakMemory()
             return NativeMLXMemorySnapshot(
-                activeMB: bytesToMB(current.activeMemory),
-                cacheMB: bytesToMB(current.cacheMemory),
+                activeMB: bytesToMB(current.activeBytes),
+                cacheMB: bytesToMB(current.cacheBytes),
                 peakMB: bytesToMB(state.cumulativePeakBytes),
                 stagePeakMB: bytesToMB(stagePeak)
             )
@@ -428,7 +512,7 @@ struct NativeMLXAllocatorControl: Sendable {
 
     static let live = NativeMLXAllocatorControl(
         applyPolicy: { NativeMemoryPolicyResolver.apply($0) },
-        clearCache: { Memory.clearCache() },
+        clearCache: { NativeMemoryPolicyResolver.clearAllocatorCache() },
         runtimeCacheClear: .live
     )
 

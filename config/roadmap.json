@@ -205,27 +205,10 @@
       "notes": "Mac Phase 0 PASS on Apple11/Metal4 (2026-12-09): all 8 MSL 4.0 kernels (including MPP matmul2d FP32/BF16/U8/U4) compile at macOS 26.0 and iOS 26.0; critical XNU discovery: MAP_SHARED + PROT_READ keeps 1.44 GB model weights at +0.77 MB phys_footprint across both 100% GPU touch and 100% CPU touch (1,448 MB clean external page cache) whereas MAP_PRIVATE promoted CPU-read pages to 1,456 MB dirty internal memory; MPP matmul2d FP32 relaxed_precision=false matched simdgroup_float8x8 to 0.000e+00 (1.005e-6 vs f64, zero TF32 drift vs 2.14e-3 simulated TF32 error); real talker layer 0 gate_proj Q4 GEMV [6144x2048] hit 1.37e-7 maxAbsErr at 93.7 us (75.9 GB/s); Philox4x32-10 0 mismatches across 4096 lanes. Physical iPhone 17 Pro Jetsam probe deferred until device returns."
     },
     {
-      "id": "R400-01",
-      "plan": "release-4-0-2026-12",
-      "title": "Phase 1 VocelloMetal4Core scaffolding, MemoryPolicy facade, and zero-copy safetensors loader",
-      "status": "in-flight",
-      "blockedBy": [],
-      "gate": "Create Packages/VocelloMetal4Core (Swift 6, macOS/iOS 26.0, warnings-as-errors) with Metal4RuntimeContext, MTLResidencySet lifecycle, MAP_SHARED PROT_READ zero-copy SafetensorsFile + aligned AudioSeal staging loader, and backend-neutral MemoryPolicy facade removing direct MLX.Memory calls from app/host layers; pass unit tests and generic iOS compile.",
-      "sourceOfTruth": [
-        "project.yml",
-        "Sources/QwenVoiceCore"
-      ],
-      "needs": [
-        "mac"
-      ],
-      "updated": "2026-12-09",
-      "notes": "Proceeding on Mac while physical iPhone Jetsam probe awaits device return (maintainer approval 2026-12-09)."
-    },
-    {
       "id": "R400-02",
       "plan": "release-4-0-2026-12",
       "title": "Phase 2 Metal 4 AudioSeal watermark generator and ECAPA-TDNN speaker encoder with MLX parity",
-      "status": "planned",
+      "status": "in-flight",
       "blockedBy": [
         "R400-01"
       ],

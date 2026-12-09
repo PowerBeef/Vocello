@@ -86,6 +86,8 @@ packages:
   SwiftHuggingFace:
     url: https://github.com/huggingface/swift-huggingface.git
     exactVersion: "1.0.0"
+  VocelloMetal4Core:
+    path: Packages/VocelloMetal4Core
 
 schemes:
   QwenVoice:
@@ -517,6 +519,8 @@ targets:
         product: VocelloQwen3Core
       - package: MLXSwift
         product: MLX
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
 
   QwenVoiceBackendCore:
     type: framework.static
@@ -716,6 +720,8 @@ targets:
         product: VocelloQwen3Core
       - package: MLXSwift
         product: MLX
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
 
   # Pure logic unit tests for QwenVoiceCore language/model-delivery semantics and
   # platform-neutral iOS policies (no models, no network, no Simulator, no XPC).
@@ -869,6 +875,8 @@ targets:
       # RF-26: the CLI's read-only History, settings and catalogs, through their public API.
       - target: VocelloDesktopCore
       - package: GRDB
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.qwenvoice.core.tests

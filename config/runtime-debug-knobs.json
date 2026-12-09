@@ -18,7 +18,8 @@
   },
   "sourceRoots": [
     "Sources",
-    "Packages/VocelloQwen3Core/Sources"
+    "Packages/VocelloQwen3Core/Sources",
+    "Packages/VocelloMetal4Core/Sources"
   ],
   "groups": [
     {

@@ -8093,6 +8093,24 @@
         "doc:docs/development-progress.md",
         "file:README.md"
       ]
+    },
+    {
+      "id": "R400-01",
+      "plan": "release-4-0-2026-12",
+      "title": "Phase 1 VocelloMetal4Core scaffolding, MemoryPolicy facade, and zero-copy safetensors loader",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "Create Packages/VocelloMetal4Core (Swift 6, macOS/iOS 26.0, warnings-as-errors) with Metal4RuntimeContext, MTLResidencySet lifecycle, MAP_SHARED PROT_READ zero-copy SafetensorsFile + aligned AudioSeal staging loader, and backend-neutral MemoryPolicy facade removing direct MLX.Memory calls from app/host layers; pass unit tests and generic iOS compile.",
+      "sourceOfTruth": [
+        "project.yml",
+        "Sources/QwenVoiceCore"
+      ],
+      "updated": "2026-12-09",
+      "notes": "Proceeding on Mac while physical iPhone Jetsam probe awaits device return (maintainer approval 2026-12-09). Phase 1 landed on v4.0: created dependency-free Swift 6.2 Packages/VocelloMetal4Core (.strictMemorySafety, warnings-as-errors, Metal 4 runtime with MTL4CommitFeedback and timeout resource retention, MAP_SHARED PROT_READ zero-copy MappedSafetensors + AlignedStagedSafetensors, CorePrimitives.metal with strict IEEE FP32 NAX/simdgroup/Q4/Q8/Philox4x32-10), added backend-neutral NativeMemoryAllocatorBackend facade removing direct MLX imports from app/runtime files, wired into project.yml and security/concurrency contracts, passed vocello-swift-review, 8/8 VocelloMetal4CoreTests, and iOS 26.0 generic compile + executable scan.",
+      "evidence": [
+        "file:Packages/VocelloMetal4Core/Package.swift",
+        "file:Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift"
+      ]
     }
   ]
 }

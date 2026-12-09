@@ -1,0 +1,442 @@
+import Darwin
+import Dispatch
+import Foundation
+import Metal
+import os
+
+/// Single-isolation-domain Metal 4 GPU execution context owning the command queue, command
+/// allocator, reusable command buffer, compiler, shader library, pipeline cache, and event
+/// synchronization.
+///
+/// Intentionally non-`Sendable` so callers hold it inside a single Swift 6 `actor` (such as
+/// `Metal4AudioSealEngine` or `Metal4TalkerEngine`), giving zero-overhead synchronous kernel
+/// encoding inside hot loops with zero `@unchecked Sendable` or `@preconcurrency` escapes.
+public final class Metal4Runtime {
+    private struct RetainedInFlightSubmission {
+        let targetEvent: UInt64
+        let buffers: [any MTLBuffer]
+        let residencySet: (any MTLResidencySet)?
+    }
+
+    public let device: any MTLDevice
+    public let capabilities: Metal4Capabilities
+
+    private let queue: any MTL4CommandQueue
+    private let allocator: any MTL4CommandAllocator
+    private let commandBuffer: any MTL4CommandBuffer
+    private let compiler: any MTL4Compiler
+    private let library: any MTLLibrary
+    private let sharedEvent: any MTLSharedEvent
+    private let argumentTable: any MTL4ArgumentTable
+    private var eventValue: UInt64 = 0
+    private var lastCommittedEventValue: UInt64 = 0
+    private var inFlightSubmissions: [RetainedInFlightSubmission] = []
+    private var pipelines: [String: any MTLComputePipelineState] = [:]
+    private var attachedResidencySets: [ObjectIdentifier: any MTLResidencySet] = [:]
+
+    /// Initializes the Metal 4 runtime from either a precompiled `.metallib` or the bundled
+    /// `.metal` shader sources compiled strictly with Metal 4.0 and IEEE-safe math mode.
+    public init(
+        device: (any MTLDevice)? = nil,
+        precompiledLibraryURL: URL? = nil,
+        maxArgumentBuffers: Int = 16
+    ) throws {
+        guard let resolvedDevice = device ?? MTLCreateSystemDefaultDevice() else {
+            throw Metal4Error.noMetalDevice
+        }
+        let caps = Metal4Capabilities(device: resolvedDevice)
+        guard caps.supportsMetal4 else {
+            throw Metal4Error.metal4Unsupported
+        }
+        self.device = resolvedDevice
+        self.capabilities = caps
+
+        guard let queue = resolvedDevice.makeMTL4CommandQueue() else {
+            throw Metal4Error.resourceCreationFailed("makeMTL4CommandQueue returned nil")
+        }
+        self.queue = queue
+
+        guard let allocator = resolvedDevice.makeCommandAllocator() else {
+            throw Metal4Error.resourceCreationFailed("makeCommandAllocator returned nil")
+        }
+        self.allocator = allocator
+
+        guard let cmdBuf = resolvedDevice.makeCommandBuffer() else {
+            throw Metal4Error.resourceCreationFailed("makeCommandBuffer returned nil")
+        }
+        self.commandBuffer = cmdBuf
+
+        do {
+            self.compiler = try resolvedDevice.makeCompiler(descriptor: MTL4CompilerDescriptor())
+        } catch {
+            throw Metal4Error.resourceCreationFailed("makeCompiler failed (\(Self.sanitizedErrorTag(error)))")
+        }
+
+        self.library = try Self.loadShaderLibrary(
+            device: resolvedDevice,
+            precompiledLibraryURL: precompiledLibraryURL
+        )
+
+        guard let event = resolvedDevice.makeSharedEvent() else {
+            throw Metal4Error.resourceCreationFailed("makeSharedEvent returned nil")
+        }
+        self.sharedEvent = event
+
+        let argDesc = MTL4ArgumentTableDescriptor()
+        argDesc.maxBufferBindCount = maxArgumentBuffers
+        do {
+            self.argumentTable = try resolvedDevice.makeArgumentTable(descriptor: argDesc)
+        } catch {
+            throw Metal4Error.resourceCreationFailed("makeArgumentTable failed (\(Self.sanitizedErrorTag(error)))")
+        }
+    }
+
+    public func availableFunctionNames() -> [String] {
+        library.functionNames.sorted()
+    }
+
+    public func memorySnapshot() -> Metal4MemorySnapshot {
+        Metal4MemorySnapshot.capture(device: device)
+    }
+
+    public func pipeline(named name: String) throws -> any MTLComputePipelineState {
+        if let cached = pipelines[name] {
+            return cached
+        }
+        guard library.functionNames.contains(name) else {
+            throw Metal4Error.missingShaderFunction(name)
+        }
+        let fnDesc = MTL4LibraryFunctionDescriptor()
+        fnDesc.library = library
+        fnDesc.name = name
+
+        let pipeDesc = MTL4ComputePipelineDescriptor()
+        pipeDesc.computeFunctionDescriptor = fnDesc
+
+        let state: any MTLComputePipelineState
+        do {
+            state = try compiler.makeComputePipelineState(
+                descriptor: pipeDesc,
+                compilerTaskOptions: nil
+            )
+        } catch {
+            throw Metal4Error.pipelineCreationFailed(name: name, detail: Self.sanitizedErrorTag(error))
+        }
+        pipelines[name] = state
+        return state
+    }
+
+    /// Creates a shared untracked `MTLBuffer` with zeroed bytes.
+    public func makeSharedBuffer(byteCount: Int, label: String? = nil) throws -> any MTLBuffer {
+        let clamped = max(16, byteCount)
+        guard let buffer = device.makeBuffer(
+            length: clamped,
+            options: [.storageModeShared, .hazardTrackingModeUntracked]
+        ) else {
+            throw Metal4Error.resourceCreationFailed("makeBuffer(\(clamped) bytes) returned nil")
+        }
+        buffer.label = label
+        return buffer
+    }
+
+    /// Creates a shared untracked `MTLBuffer` initialized with a copy of `values`.
+    public func makeSharedBuffer<T>(copying values: [T], label: String? = nil) throws -> any MTLBuffer {
+        let byteCount = max(16, values.count * MemoryLayout<T>.stride)
+        let buffer = try makeSharedBuffer(byteCount: byteCount, label: label)
+        if !values.isEmpty {
+            values.withUnsafeBytes { src in
+                if let base = src.baseAddress {
+                    _ = unsafe memcpy(buffer.contents(), base, src.count)
+                }
+            }
+        }
+        return buffer
+    }
+
+    /// Creates a shared untracked `MTLBuffer` initialized with a single scalar/struct value.
+    public func makeConstantBuffer<T>(_ value: T, label: String? = nil) throws -> any MTLBuffer {
+        let byteCount = max(16, MemoryLayout<T>.stride)
+        let buffer = try makeSharedBuffer(byteCount: byteCount, label: label)
+        withUnsafeBytes(of: value) { src in
+            if let base = src.baseAddress {
+                _ = unsafe memcpy(buffer.contents(), base, src.count)
+            }
+        }
+        return buffer
+    }
+
+    /// Creates a committed `MTLResidencySet` holding the provided buffers.
+    public func makeResidencySet(
+        buffers: [any MTLBuffer],
+        label: String? = nil
+    ) throws -> any MTLResidencySet {
+        let desc = MTLResidencySetDescriptor()
+        desc.label = label
+        desc.initialCapacity = max(1, buffers.count)
+        let set: any MTLResidencySet
+        do {
+            set = try device.makeResidencySet(descriptor: desc)
+        } catch {
+            throw Metal4Error.resourceCreationFailed("makeResidencySet failed (\(Self.sanitizedErrorTag(error)))")
+        }
+        for buffer in buffers {
+            set.addAllocation(buffer)
+        }
+        set.commit()
+        return set
+    }
+
+    public func isResidencySetAttached(_ set: any MTLResidencySet) -> Bool {
+        attachedResidencySets[ObjectIdentifier(set as AnyObject)] != nil
+    }
+
+    public func attachResidencySet(_ set: any MTLResidencySet) {
+        let id = ObjectIdentifier(set as AnyObject)
+        guard attachedResidencySets[id] == nil else { return }
+        queue.addResidencySet(set)
+        attachedResidencySets[id] = set
+    }
+
+    public func detachResidencySet(_ set: any MTLResidencySet) {
+        let id = ObjectIdentifier(set as AnyObject)
+        guard attachedResidencySets.removeValue(forKey: id) != nil else { return }
+        queue.removeResidencySet(set)
+    }
+
+    /// Releases any temporarily retained submissions whose GPU work has finished.
+    private func drainCompletedInFlightResources() {
+        let completed = sharedEvent.signaledValue
+        guard !inFlightSubmissions.isEmpty else { return }
+        var remaining: [RetainedInFlightSubmission] = []
+        remaining.reserveCapacity(inFlightSubmissions.count)
+        for item in inFlightSubmissions {
+            if completed >= item.targetEvent {
+                if let set = item.residencySet {
+                    queue.removeResidencySet(set)
+                }
+            } else {
+                remaining.append(item)
+            }
+        }
+        inFlightSubmissions = remaining
+    }
+
+    /// Encodes a single Metal 4 command buffer, commits it with `MTL4CommitFeedback` error
+    /// tracking, and waits on `MTLSharedEvent`.
+    ///
+    /// - Refuses `allocator.reset()` if a previously timed-out GPU command buffer is still in flight.
+    /// - Retains `temporaryBuffers` and their temporary `MTLResidencySet` until `sharedEvent`
+    ///   reaches the submission's signal value (preventing Metal 4 unretained-resource faults on timeout).
+    /// - Drains an autorelease pool around every submission so transient ObjC objects never accumulate.
+    public func submitAndWait(
+        temporaryBuffers: [any MTLBuffer] = [],
+        timeoutMS: UInt64 = 30_000,
+        encode: (any MTL4ComputeCommandEncoder, any MTL4ArgumentTable) throws -> Void
+    ) throws {
+        drainCompletedInFlightResources()
+        guard sharedEvent.signaledValue >= lastCommittedEventValue else {
+            throw Metal4Error.gpuStillBusy(eventValue: lastCommittedEventValue)
+        }
+
+        var tempResidency: (any MTLResidencySet)?
+        if !temporaryBuffers.isEmpty {
+            let set = try makeResidencySet(buffers: temporaryBuffers, label: "Vocello.TempSubmission")
+            queue.addResidencySet(set)
+            tempResidency = set
+        }
+
+        var caughtError: (any Error)?
+        var retainedInFlight = false
+        let feedbackErrorBox = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let feedbackDone = DispatchSemaphore(value: 0)
+
+        autoreleasepool {
+            allocator.reset()
+            commandBuffer.beginCommandBuffer(allocator: allocator)
+            guard let encoder = commandBuffer.makeComputeCommandEncoder() else {
+                commandBuffer.endCommandBuffer()
+                caughtError = Metal4Error.resourceCreationFailed("makeComputeCommandEncoder returned nil")
+                return
+            }
+            do {
+                try encode(encoder, argumentTable)
+            } catch {
+                encoder.endEncoding()
+                commandBuffer.endCommandBuffer()
+                caughtError = error
+                return
+            }
+            encoder.endEncoding()
+            commandBuffer.endCommandBuffer()
+
+            eventValue &+= 1
+            let target = eventValue
+            lastCommittedEventValue = target
+
+            let commitOptions = MTL4CommitOptions()
+            commitOptions.addFeedbackHandler { feedback in
+                if let gpuError = feedback.error {
+                    feedbackErrorBox.withLock { slot in
+                        if slot == nil {
+                            slot = Self.sanitizedErrorTag(gpuError)
+                        }
+                    }
+                }
+                feedbackDone.signal()
+            }
+
+            queue.commit([commandBuffer], options: commitOptions)
+            queue.signalEvent(sharedEvent, value: target)
+            if sharedEvent.signaledValue < target {
+                let signaled = sharedEvent.wait(untilSignaledValue: target, timeoutMS: timeoutMS)
+                if !signaled && sharedEvent.signaledValue < target {
+                    // Keep temporary residency and buffers alive until the GPU catches up.
+                    retainedInFlight = true
+                    inFlightSubmissions.append(
+                        RetainedInFlightSubmission(
+                            targetEvent: target,
+                            buffers: temporaryBuffers,
+                            residencySet: tempResidency
+                        )
+                    )
+                    caughtError = Metal4Error.gpuExecutionTimeout(eventValue: target)
+                    return
+                }
+            }
+            // Wait briefly for the commit feedback handler so any GPU fault error is observed
+            // synchronously before returning to the caller.
+            _ = feedbackDone.wait(timeout: .now() + .milliseconds(min(Int(timeoutMS), 250)))
+        }
+
+        if let tempResidency, !retainedInFlight {
+            queue.removeResidencySet(tempResidency)
+        }
+
+        if let caughtError {
+            throw caughtError
+        }
+        if let gpuFailure = feedbackErrorBox.withLock({ $0 }) {
+            throw Metal4Error.gpuExecutionFailed(gpuFailure)
+        }
+    }
+
+    /// Computes a GPU 128-bit XOR checksum across every 16-byte chunk of `mapped`,
+    /// touching 100% of its VM pages through the Metal 4 command queue.
+    public func verifyZeroCopyPageChecksum(for mapped: MappedSafetensors) throws -> UInt32 {
+        let alreadyAttached = isResidencySetAttached(mapped.residencySet)
+        if !alreadyAttached {
+            attachResidencySet(mapped.residencySet)
+        }
+        defer {
+            if !alreadyAttached && sharedEvent.signaledValue >= lastCommittedEventValue {
+                detachResidencySet(mapped.residencySet)
+            }
+        }
+
+        let pipe = try pipeline(named: "vocello_page_checksum")
+        let blockCount = 1024
+        let outBuf = try makeSharedBuffer(
+            byteCount: blockCount * MemoryLayout<UInt32>.stride,
+            label: "pageChecksum.out"
+        )
+        let numVec4 = UInt64(mapped.fileByteLength / 16)
+        let countBuf = try makeConstantBuffer(numVec4, label: "pageChecksum.count")
+
+        try submitAndWait(temporaryBuffers: [outBuf, countBuf]) { encoder, args in
+            args.setAddress(mapped.buffer.gpuAddress, index: 0)
+            args.setAddress(outBuf.gpuAddress, index: 1)
+            args.setAddress(countBuf.gpuAddress, index: 2)
+            encoder.setComputePipelineState(pipe)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: blockCount, height: 1, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+            )
+        }
+
+        let ptr = unsafe outBuf.contents().bindMemory(to: UInt32.self, capacity: blockCount)
+        var acc: UInt32 = 0
+        for i in 0 ..< blockCount {
+            acc ^= unsafe ptr[i]
+        }
+        return acc
+    }
+
+    // MARK: - Library loading & privacy-safe error formatting
+
+    private static func sanitizedErrorTag(_ error: any Error) -> String {
+        let nsError = error as NSError
+        return "\(nsError.domain) code \(nsError.code)"
+    }
+
+    private static func loadShaderLibrary(
+        device: any MTLDevice,
+        precompiledLibraryURL: URL?
+    ) throws -> any MTLLibrary {
+        if let explicitURL = precompiledLibraryURL {
+            do {
+                return try device.makeLibrary(URL: explicitURL)
+            } catch {
+                throw Metal4Error.shaderLibraryUnavailable(
+                    "Explicit metallib \(explicitURL.lastPathComponent) failed (\(sanitizedErrorTag(error)))"
+                )
+            }
+        }
+
+        // Prefer a precompiled metallib shipped in the module bundle when present.
+        if let bundledMetallib = Bundle.module.url(forResource: "vocello_metal4", withExtension: "metallib") {
+            do {
+                return try device.makeLibrary(URL: bundledMetallib)
+            } catch {
+                throw Metal4Error.shaderLibraryUnavailable(
+                    "Bundled metallib failed (\(sanitizedErrorTag(error)))"
+                )
+            }
+        }
+
+        // Otherwise compile the bundled MSL 4.0 sources in deterministic filename order
+        // with strict IEEE math (mathMode = .safe, no fast-math).
+        guard let shadersDir = Bundle.module.url(forResource: "Shaders", withExtension: nil) else {
+            throw Metal4Error.shaderLibraryUnavailable("Bundled Shaders directory missing from Bundle.module.")
+        }
+        let fileURLs: [URL]
+        do {
+            fileURLs = try FileManager.default.contentsOfDirectory(
+                at: shadersDir,
+                includingPropertiesForKeys: nil
+            )
+            .filter { $0.pathExtension == "metal" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        } catch {
+            throw Metal4Error.shaderLibraryUnavailable(
+                "Failed to enumerate Shaders directory (\(sanitizedErrorTag(error)))"
+            )
+        }
+        guard !fileURLs.isEmpty else {
+            throw Metal4Error.shaderLibraryUnavailable("No .metal shader sources found in \(shadersDir.lastPathComponent).")
+        }
+
+        var combinedSource = ""
+        for url in fileURLs {
+            do {
+                let text = try String(contentsOf: url, encoding: .utf8)
+                combinedSource += "\n// === \(url.lastPathComponent) ===\n"
+                combinedSource += text
+                combinedSource += "\n"
+            } catch {
+                throw Metal4Error.shaderLibraryUnavailable(
+                    "Failed to read \(url.lastPathComponent) (\(sanitizedErrorTag(error)))"
+                )
+            }
+        }
+
+        let options = MTLCompileOptions()
+        options.languageVersion = .version4_0
+        options.mathMode = .safe
+        do {
+            return try device.makeLibrary(source: combinedSource, options: options)
+        } catch {
+            throw Metal4Error.shaderCompilationFailed(sanitizedErrorTag(error))
+        }
+    }
+}

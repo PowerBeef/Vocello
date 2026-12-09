@@ -8111,6 +8111,26 @@
         "file:Packages/VocelloMetal4Core/Package.swift",
         "file:Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift"
       ]
+    },
+    {
+      "id": "R400-02",
+      "plan": "release-4-0-2026-12",
+      "title": "Phase 2 Metal 4 AudioSeal watermark generator and ECAPA-TDNN speaker encoder with MLX parity",
+      "status": "done",
+      "blockedBy": [
+        "R400-01"
+      ],
+      "gate": "Implement resident Metal 4 AudioSeal generator (eliminating per-take reload and Swift LSTM loop) and Metal 4 ECAPA-TDNN speaker encoder (preserving exact FFT/mel/frame-centering and G-03 speakerFeatureVersion compatibility) in VocelloMetal4Core, proving >0.99 watermark bit accuracy / <1e-4 waveform error and >0.9999 speaker cosine parity against MLX on real installed weights.",
+      "sourceOfTruth": [
+        "Packages/VocelloQwen3Core/Sources/MLXAudioMark/AudioSealGenerator.swift",
+        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeakerEncoder.swift"
+      ],
+      "updated": "2026-12-09",
+      "notes": "Metal 4 AudioSeal (125.37 dB vs MLX-CPU, 4.44x-4.83x faster warm, 84.8 ms vs 376.7 ms on 23s, single-submit batched windowing) and zero-copy BF16 ECAPA-TDNN + Accelerate mel frontend (cos=1.00000000, 103.11 dB vs MLX-CPU, 0 staged bytes, 6.01 ms on 10s = 2.52x faster). 15/15 VocelloMetal4Core release tests, iOS 26.0 compile + executable scan, strict SwiftLint, and vocello-swift-review PASS.",
+      "evidence": [
+        "file:Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4AudioSealGenerator.swift",
+        "file:Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4SpeakerEncoder.swift"
+      ]
     }
   ]
 }

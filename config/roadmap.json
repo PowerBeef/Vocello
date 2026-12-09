@@ -205,28 +205,10 @@
       "notes": "Mac Phase 0 PASS on Apple11/Metal4 (2026-12-09): all 8 MSL 4.0 kernels (including MPP matmul2d FP32/BF16/U8/U4) compile at macOS 26.0 and iOS 26.0; critical XNU discovery: MAP_SHARED + PROT_READ keeps 1.44 GB model weights at +0.77 MB phys_footprint across both 100% GPU touch and 100% CPU touch (1,448 MB clean external page cache) whereas MAP_PRIVATE promoted CPU-read pages to 1,456 MB dirty internal memory; MPP matmul2d FP32 relaxed_precision=false matched simdgroup_float8x8 to 0.000e+00 (1.005e-6 vs f64, zero TF32 drift vs 2.14e-3 simulated TF32 error); real talker layer 0 gate_proj Q4 GEMV [6144x2048] hit 1.37e-7 maxAbsErr at 93.7 us (75.9 GB/s); Philox4x32-10 0 mismatches across 4096 lanes. Physical iPhone 17 Pro Jetsam probe deferred until device returns."
     },
     {
-      "id": "R400-02",
-      "plan": "release-4-0-2026-12",
-      "title": "Phase 2 Metal 4 AudioSeal watermark generator and ECAPA-TDNN speaker encoder with MLX parity",
-      "status": "in-flight",
-      "blockedBy": [
-        "R400-01"
-      ],
-      "gate": "Implement resident Metal 4 AudioSeal generator (eliminating per-take reload and Swift LSTM loop) and Metal 4 ECAPA-TDNN speaker encoder (preserving exact FFT/mel/frame-centering and G-03 speakerFeatureVersion compatibility) in VocelloMetal4Core, proving >0.99 watermark bit accuracy / <1e-4 waveform error and >0.9999 speaker cosine parity against MLX on real installed weights.",
-      "sourceOfTruth": [
-        "Packages/VocelloQwen3Core/Sources/MLXAudioMark/AudioSealGenerator.swift",
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeakerEncoder.swift"
-      ],
-      "needs": [
-        "mac"
-      ],
-      "updated": "2026-12-09"
-    },
-    {
       "id": "R400-03",
       "plan": "release-4-0-2026-12",
       "title": "Phase 3 Metal 4 Mimi streaming decoder and encoder with PA-16 and A-02 feature switches",
-      "status": "planned",
+      "status": "in-flight",
       "blockedBy": [
         "R400-02"
       ],

@@ -120,6 +120,38 @@ final class VocelloMetal4CoreTests: XCTestCase {
 
         let snap = runtime.memorySnapshot()
         XCTAssertGreaterThan(snap.physFootprintBytes, 0)
+
+        // Negative byteCount fails closed instead of silently clamping to 16 bytes.
+        XCTAssertThrowsError(try runtime.makeSharedBuffer(byteCount: -1)) { err in
+            guard case Metal4Error.invalidInput = err else {
+                return XCTFail("Expected Metal4Error.invalidInput, got \(err)")
+            }
+        }
+
+        // attachResidencySet / detachResidencySet idempotency and UInt64.max timeout safety.
+        let testBuf = try runtime.makeSharedBuffer(byteCount: 64, label: "residency.idempotent")
+        let resSet = try runtime.makeResidencySet(buffers: [testBuf], label: "residency.idempotent.set")
+        runtime.attachResidencySet(resSet)
+        runtime.attachResidencySet(resSet)
+        XCTAssertTrue(runtime.isResidencySetAttached(resSet))
+        try runtime.submitAndWait(
+            temporaryBuffers: [outBuf, seedBuf, countBuf],
+            retainedBuffers: [testBuf],
+            timeoutMS: UInt64.max
+        ) { encoder, args in
+            args.setAddress(outBuf.gpuAddress, index: 0)
+            args.setAddress(seedBuf.gpuAddress, index: 1)
+            args.setAddress(countBuf.gpuAddress, index: 2)
+            encoder.setComputePipelineState(pipe)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: 1, height: 1, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
+            )
+        }
+        runtime.detachResidencySet(resSet)
+        runtime.detachResidencySet(resSet)
+        XCTAssertFalse(runtime.isResidencySetAttached(resSet))
     }
 
     // MARK: - Safetensors Zero-Copy, Aligned Staging & Failure Modes

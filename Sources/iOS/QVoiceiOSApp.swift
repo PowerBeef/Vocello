@@ -493,10 +493,14 @@ struct QVoiceiOSApp: App {
                     engine.clearVisibleError()
                 }
             }
-            do {
-                try await engine.unloadModel()
-            } catch {
-                engine.clearVisibleError()
+            if reason == IOSBackgroundGenerationPolicy.releaseReason, engine.supportsFastHibernation {
+                await engine.hibernateModel(reason: reason)
+            } else {
+                do {
+                    try await engine.unloadModel()
+                } catch {
+                    engine.clearVisibleError()
+                }
             }
             audioPlayer.abortLivePreviewIfNeeded()
             engine.clearGenerationActivity()

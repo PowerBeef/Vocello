@@ -60,6 +60,39 @@ final class MacStudioSingleTakeGenerationHooks: MacStudioSingleTakeHooks {
         audioPlayer.setLivePreviewEstimate(nil)
     }
 
+    /// Persists a parallel-batch line that was not the wave's live-streamed
+    /// lead line, recording its History row and timeline without disrupting
+    /// the active preview playback.
+    func batchLineSubmitted(_ plan: IOSSingleTakeGenerationPlan) async {
+        await AppGenerationTimeline.shared.recordSubmitted(
+            id: plan.generationID,
+            mode: plan.request.mode.rawValue
+        )
+    }
+
+    func batchLineCompleted(
+        _ result: GenerationResult,
+        plan: IOSSingleTakeGenerationPlan,
+        handsOffPlayback: Bool
+    ) async {
+        if handsOffPlayback {
+            await generationCompleted(result, plan: plan)
+            return
+        }
+        await GenerationPersistence.persist(
+            makeGeneration(result, plan: plan),
+            caller: plan.persistenceCaller
+        )
+        await AppGenerationTimeline.shared.recordCompleted(
+            id: plan.generationID,
+            mode: plan.request.mode.rawValue,
+            usedStreaming: result.usedStreaming,
+            finishReason: result.finishReason?.rawValue,
+            summary: result.telemetrySummary
+        )
+        GenerationTelemetryMerger.scheduleMerge(generationID: plan.generationID)
+    }
+
     func generationCancelled(materializedResult: GenerationResult?, plan: IOSSingleTakeGenerationPlan) async {
         if let materializedResult {
             try? FileManager.default.removeItem(atPath: materializedResult.audioPath)
@@ -77,10 +110,24 @@ final class MacStudioSingleTakeGenerationHooks: MacStudioSingleTakeHooks {
         audioPlayer.abortLivePreviewIfNeeded()
     }
 
-    /// The completed take as the Studio dock shows it; the shared player
-    /// already owns its playback (live preview → final file), so the card
-    /// mirrors it instead of starting a second player.
-    func inlinePlayerItem(for result: GenerationResult, plan: IOSSingleTakeGenerationPlan) -> IOSStudioInlinePlayerItem {
+    /// The completed take as the Studio dock shows it; when `ownedBySharedPlayer`
+    /// is true, the shared player already owns its playback (live preview -> final
+    /// file), so the card mirrors it instead of starting a second player. Parallel
+    /// batch lines that did not hand off live playback pass `ownedBySharedPlayer: false`
+    /// so tapping Play on the card plays that line's own audio file rather than a
+    /// stale earlier line.
+    func inlinePlayerItem(
+        for result: GenerationResult,
+        plan: IOSSingleTakeGenerationPlan
+    ) -> IOSStudioInlinePlayerItem {
+        inlinePlayerItem(for: result, plan: plan, ownedBySharedPlayer: true)
+    }
+
+    func inlinePlayerItem(
+        for result: GenerationResult,
+        plan: IOSSingleTakeGenerationPlan,
+        ownedBySharedPlayer: Bool
+    ) -> IOSStudioInlinePlayerItem {
         IOSStudioInlinePlayerItem(
             generationID: plan.generationID,
             audioURL: URL(fileURLWithPath: result.audioPath),
@@ -91,7 +138,7 @@ final class MacStudioSingleTakeGenerationHooks: MacStudioSingleTakeHooks {
             waveformSeed: plan.waveformSeed,
             autoplay: false,
             cadenceNotice: IOSStudioCadenceNotice(audioQC: result.audioQC),
-            ownedBySharedPlayer: true
+            ownedBySharedPlayer: ownedBySharedPlayer
         )
     }
 

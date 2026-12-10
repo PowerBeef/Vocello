@@ -28,7 +28,7 @@ public protocol NativeMemoryAllocatorBackend: Sendable {
     func resetPeakMemory() -> Int
 }
 
-private struct MLXMemoryAllocatorBackend: NativeMemoryAllocatorBackend {
+struct MLXMemoryAllocatorBackend: NativeMemoryAllocatorBackend {
     func apply(cacheLimitBytes: Int, memoryLimitBytes: Int?) {
         Memory.cacheLimit = cacheLimitBytes
         if let memoryLimitBytes {

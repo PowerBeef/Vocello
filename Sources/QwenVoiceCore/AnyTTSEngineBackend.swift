@@ -21,6 +21,12 @@ public final class AnyTTSEngineBackend {
     public let stateDidChange: AnyPublisher<Void, Never>
     /// Full ordered per-generation stream with preview PCM intact.
     public let supportsGenerationEventStreaming: Bool
+    /// Preferred parallel batch width for multi-segment synthesis (`4` on
+    /// 16 GB+ Macs under Metal 4; `1` on 8 GB Macs, iOS, and MLX).
+    public let preferredParallelBatchSize: Int
+    /// Whether this engine supports fast GPU residency hibernation on
+    /// backgrounding (`~5 ms` detach, `~22 ms` wake) instead of full unload.
+    public let supportsFastHibernation: Bool
     private let eventsBlock: (UUID) -> AsyncStream<GenerationEvent>?
 
     private let snapshotBlock: () -> TTSEngineFrontendState
@@ -40,6 +46,11 @@ public final class AnyTTSEngineBackend {
     private let cancelProactiveModelWorkBlock: @concurrent () async -> Void
     private let cancelActiveGenerationBlock: @concurrent (GenerationCancellationReason) async throws -> Void
     private let generateBlock: @concurrent (GenerationRequest) async throws -> GenerationResult
+    private let generateBatchBlock: @concurrent (
+        [GenerationRequest],
+        (@MainActor @Sendable (Int, GenerationResult) async throws -> Void)?
+    ) async throws -> [GenerationResult]
+    private let hibernateModelBlock: @concurrent (String) async -> Void
     #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
     private let replayStartupReliabilityCodecTraceBlock: @concurrent (
         GenerationRequest,
@@ -146,6 +157,41 @@ public final class AnyTTSEngineBackend {
             }
         }
         self.generateBlock = { try await engine.generate($0) }
+        if let batchEngine = engine as? any TTSEngineBatchGenerating {
+            self.preferredParallelBatchSize = max(1, batchEngine.preferredParallelBatchSize)
+            self.generateBatchBlock = { requests, onSegmentCompleted in
+                try await batchEngine.generateBatch(
+                    requests,
+                    onSegmentCompleted: onSegmentCompleted
+                )
+            }
+        } else {
+            self.preferredParallelBatchSize = 1
+            self.generateBatchBlock = { requests, onSegmentCompleted in
+                var results: [GenerationResult] = []
+                results.reserveCapacity(requests.count)
+                for (index, request) in requests.enumerated() {
+                    try Task.checkCancellation()
+                    let result = try await engine.generate(request)
+                    results.append(result)
+                    if let onSegmentCompleted {
+                        try await onSegmentCompleted(index, result)
+                    }
+                }
+                return results
+            }
+        }
+        if let hibernatingEngine = engine as? any TTSEngineHibernating {
+            self.supportsFastHibernation = hibernatingEngine.supportsFastHibernation
+            self.hibernateModelBlock = { reason in
+                await hibernatingEngine.hibernateModel(reason: reason)
+            }
+        } else {
+            self.supportsFastHibernation = false
+            self.hibernateModelBlock = { _ in
+                try? await engine.unloadModel()
+            }
+        }
         #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
         if let engine = engine as? any StartupReliabilityCodecReplaying {
             self.replayStartupReliabilityCodecTraceBlock = { request, frames, ranges in
@@ -298,6 +344,23 @@ public final class AnyTTSEngineBackend {
     public func generate(_ request: GenerationRequest) async throws -> GenerationResult {
         try admitVoiceCloning(for: request)
         return try await generateBlock(request)
+    }
+
+    /// Synthesizes multiple requests in a single engine batch (`B = 2..4` on
+    /// 16 GB+ Macs under Metal 4; sequential fallback otherwise). Enforces
+    /// voice-cloning consent (PA-17) on every request before the engine runs.
+    public func generateBatch(
+        _ requests: [GenerationRequest],
+        onSegmentCompleted: (@MainActor @Sendable (Int, GenerationResult) async throws -> Void)? = nil
+    ) async throws -> [GenerationResult] {
+        for request in requests {
+            try admitVoiceCloning(for: request)
+        }
+        return try await generateBatchBlock(requests, onSegmentCompleted)
+    }
+
+    public func hibernateModel(reason: String) async {
+        await hibernateModelBlock(reason)
     }
     #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
     public func replayStartupReliabilityCodecTrace(

@@ -76,7 +76,8 @@ public enum NativeRuntimeFactory {
         storeVersionSeed: String,
         telemetryRecorder: NativeTelemetryRecorder? = nil,
         customPrewarmPolicy: NativeCustomPrewarmPolicy = .eager,
-        qwenPreparedLoadProfile: NativeQwenPreparedLoadProfile = .fullCapabilities
+        qwenPreparedLoadProfile: NativeQwenPreparedLoadProfile = .fullCapabilities,
+        inferenceBackend: NativeInferenceBackend = NativeInferenceBackend.resolved()
     ) throws -> NativeRuntimeComponents {
         let registry = try ContractBackedModelRegistry(manifestURL: manifestURL)
         return try make(
@@ -85,7 +86,8 @@ public enum NativeRuntimeFactory {
             storeVersionSeed: storeVersionSeed,
             telemetryRecorder: telemetryRecorder,
             customPrewarmPolicy: customPrewarmPolicy,
-            qwenPreparedLoadProfile: qwenPreparedLoadProfile
+            qwenPreparedLoadProfile: qwenPreparedLoadProfile,
+            inferenceBackend: inferenceBackend
         )
     }
 
@@ -95,8 +97,18 @@ public enum NativeRuntimeFactory {
         storeVersionSeed: String,
         telemetryRecorder: NativeTelemetryRecorder? = nil,
         customPrewarmPolicy: NativeCustomPrewarmPolicy = .eager,
-        qwenPreparedLoadProfile: NativeQwenPreparedLoadProfile = .fullCapabilities
+        qwenPreparedLoadProfile: NativeQwenPreparedLoadProfile = .fullCapabilities,
+        inferenceBackend: NativeInferenceBackend = NativeInferenceBackend.resolved()
     ) throws -> NativeRuntimeComponents {
+        // Swap the process allocator backend symmetrically so alternating
+        // `.metal4` and `.mlx` runtimes in the same process (diagnostics or
+        // unit tests) never leave MLX running with a Metal 4 no-op cache clear.
+        switch inferenceBackend {
+        case .metal4:
+            NativeMemoryPolicyResolver.swapAllocatorBackend(Metal4MemoryAllocatorBackend())
+        case .mlx:
+            NativeMemoryPolicyResolver.swapAllocatorBackend(MLXMemoryAllocatorBackend())
+        }
         let modelAssetStore = LocalModelAssetStore(
             modelRegistry: registry,
             rootDirectory: paths.modelsDirectory,
@@ -117,7 +129,8 @@ public enum NativeRuntimeFactory {
             streamSessionsDirectory: paths.streamSessionsDirectory,
             telemetryRecorder: telemetryRecorder,
             customPrewarmPolicy: customPrewarmPolicy,
-            qwenPreparedLoadProfile: qwenPreparedLoadProfile
+            qwenPreparedLoadProfile: qwenPreparedLoadProfile,
+            inferenceBackend: inferenceBackend
         )
         return NativeRuntimeComponents(
             modelRegistry: registry,

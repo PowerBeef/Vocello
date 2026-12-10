@@ -55,6 +55,7 @@ final class NativeMemoryPolicyFacadeTests: XCTestCase {
             isBatch: false
         )
         let boundedPolicy = NativeMemoryPolicy(
+            name: iPhonePolicy.name,
             deviceClass: iPhonePolicy.deviceClass,
             cacheLimitBytes: 128 * 1_048_576,
             memoryLimitBytes: 2_048 * 1_048_576,
@@ -76,13 +77,13 @@ final class NativeMemoryPolicyFacadeTests: XCTestCase {
         XCTAssertEqual(raw.cacheLimitBytes, 256 * 1_048_576)
 
         let snap = NativeMemoryPolicyResolver.snapshot()
-        XCTAssertEqual(snap.activeMB, 64.0, accuracy: 0.01)
-        XCTAssertEqual(snap.cacheMB, 16.0, accuracy: 0.01)
-        XCTAssertEqual(snap.peakMB, 128.0, accuracy: 0.01)
+        XCTAssertEqual(snap.activeMB ?? -1, 64.0, accuracy: 0.01)
+        XCTAssertEqual(snap.cacheMB ?? -1, 16.0, accuracy: 0.01)
+        XCTAssertEqual(snap.peakMB ?? -1, 128.0, accuracy: 0.01)
 
         let stageSnap = NativeMemoryPolicyResolver.stageSnapshot()
-        XCTAssertEqual(stageSnap.activeMB, 64.0, accuracy: 0.01)
-        XCTAssertEqual(stageSnap.peakMB, 128.0, accuracy: 0.01)
+        XCTAssertEqual(stageSnap.activeMB ?? -1, 64.0, accuracy: 0.01)
+        XCTAssertEqual(stageSnap.peakMB ?? -1, 128.0, accuracy: 0.01)
 
         fake.state.withLock { st in
             XCTAssertEqual(st.appliedCacheLimits, [iPhonePolicy.cacheLimitBytes, boundedPolicy.cacheLimitBytes])

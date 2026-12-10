@@ -2677,7 +2677,7 @@ struct StreamingExecutionContext: Sendable {
         }
     }
 
-    private static func isReadableWAV(at url: URL) -> Bool {
+    static func isReadableWAV(at url: URL) -> Bool {
         guard let file = try? AVAudioFile(forReading: url) else { return false }
         return file.fileFormat.sampleRate > 0 && file.length > 0
     }

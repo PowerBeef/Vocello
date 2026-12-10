@@ -298,3 +298,30 @@ public extension ActiveGenerationCancellable {
         try await cancelActiveGeneration(reason: .user)
     }
 }
+
+/// Optional capability implemented by engines that support native parallel
+/// multi-segment synthesis (`B = 2..4` continuous batching on 16 GB+ Macs
+/// under Metal 4; `R400-05`).
+@MainActor
+public protocol TTSEngineBatchGenerating: AnyObject {
+    /// Preferred parallel batch width for this host (`4` on 16 GB+ Macs under
+    /// Metal 4; `1` on 8 GB Macs, iOS, and MLX).
+    var preferredParallelBatchSize: Int { get }
+
+    /// Synthesizes `requests` in parallel up to `preferredParallelBatchSize`,
+    /// preserving per-segment bit-identity with `B = 1` and delivering
+    /// published results in strict original order `0..<requests.count`.
+    func generateBatch(
+        _ requests: [GenerationRequest],
+        onSegmentCompleted: (@MainActor @Sendable (Int, GenerationResult) async throws -> Void)?
+    ) async throws -> [GenerationResult]
+}
+
+/// Optional capability implemented by engines that support fast GPU residency
+/// hibernation (`~5 ms` detach + `MADV_DONTNEED`, `~22 ms` wake on next take;
+/// `R400-05`).
+@MainActor
+public protocol TTSEngineHibernating: AnyObject {
+    var supportsFastHibernation: Bool { get }
+    func hibernateModel(reason: String) async
+}

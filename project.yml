@@ -86,6 +86,9 @@ packages:
   SwiftHuggingFace:
     url: https://github.com/huggingface/swift-huggingface.git
     exactVersion: "1.0.0"
+  SwiftTransformers:
+    url: https://github.com/huggingface/swift-transformers.git
+    exactVersion: "1.3.5"
   VocelloMetal4Core:
     path: Packages/VocelloMetal4Core
 
@@ -300,6 +303,12 @@ targets:
       - target: VocelloSharedPolicies
       - package: MLXAudio
         product: VocelloQwen3Core
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
       - package: MLXSwift
         product: MLX
       - package: Sparkle
@@ -377,6 +386,12 @@ targets:
       - target: QwenVoiceCore
       - package: MLXAudio
         product: VocelloQwen3Core
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
       - package: MLXSwift
         product: MLX
 
@@ -489,6 +504,12 @@ targets:
       - target: QwenVoiceCore
       - package: MLXAudio
         product: VocelloQwen3Core
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
       - package: MLXSwift
         product: MLX
       - package: GRDB
@@ -521,6 +542,10 @@ targets:
         product: MLX
       - package: VocelloMetal4Core
         product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
 
   QwenVoiceBackendCore:
     type: framework.static
@@ -609,6 +634,12 @@ targets:
       - target: QwenVoiceCore
       - package: MLXAudio
         product: VocelloQwen3Core
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
       - package: MLXSwift
         product: MLX
 
@@ -722,6 +753,10 @@ targets:
         product: MLX
       - package: VocelloMetal4Core
         product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
 
   # Pure logic unit tests for QwenVoiceCore language/model-delivery semantics and
   # platform-neutral iOS policies (no models, no network, no Simulator, no XPC).
@@ -877,6 +912,10 @@ targets:
       - package: GRDB
       - package: VocelloMetal4Core
         product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.qwenvoice.core.tests
@@ -924,6 +963,12 @@ targets:
       - target: QwenVoiceCore
       - target: VocelloSharedPolicies
       - target: VocelloiOSPolicies
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.patricedery.vocello.logic-tests

@@ -178,14 +178,166 @@ final class MacLineBatchRunner {
             )
         }
 
-        for index in items.indices {
-            let line = items[index].line
+        let parallelWidth = max(1, ttsEngine.preferredParallelBatchSize)
+        var index = 0
+        while index < items.count {
             let cancellationRequested = await cancellation.wasRequested()
             if Task.isCancelled || cancellationRequested {
                 markCancelled(startingAt: index)
                 return (.cancelled(items: items, restartFailedMessage: nil), lastSaved)
             }
 
+            let waveEnd = parallelWidth > 1
+                ? min(index + parallelWidth, items.count)
+                : index + 1
+            let waveCount = waveEnd - index
+
+            if waveCount >= 2 {
+                var wavePlans: [IOSSingleTakeGenerationPlan] = []
+                var waveRequests: [GenerationRequest] = []
+                wavePlans.reserveCapacity(waveCount)
+                waveRequests.reserveCapacity(waveCount)
+
+                var constructingOffset = 0
+                do {
+                    for offset in 0 ..< waveCount {
+                        constructingOffset = offset
+                        let lineIndex = index + offset
+                        let line = items[lineIndex].line
+                        let outputPath = makeOutputPath(subfolder: request.outputSubfolder)
+                        guard let rawRequest = request.generationRequest(
+                            line: line,
+                            outputPath: outputPath,
+                            lineIndex: lineIndex
+                        ) else {
+                            throw MacLineBatchError.requestConstructionFailed(request.mode)
+                        }
+                        let streamRequest = GenerationRequest(
+                            mode: rawRequest.mode,
+                            modelID: rawRequest.modelID,
+                            text: rawRequest.text,
+                            outputPath: rawRequest.outputPath,
+                            shouldStream: offset == 0 ? rawRequest.shouldStream : false,
+                            streamingInterval: rawRequest.streamingInterval,
+                            languageHint: rawRequest.languageHint,
+                            payload: rawRequest.payload,
+                            generationID: rawRequest.generationID,
+                            seed: rawRequest.seed,
+                            deliveryInstructionCellID: rawRequest.deliveryInstructionCellID,
+                            longFormSegment: rawRequest.longFormSegment
+                        )
+                        let waveformSeed = VocelloStableVisualHash.int(line)
+                        let plan = try IOSSingleTakeGenerationPlan(
+                            request: streamRequest,
+                            modelTier: request.modelTier,
+                            historyVoice: request.historyVoice,
+                            historyEmotion: request.historyEmotion,
+                            displayVoiceName: request.displayVoiceName,
+                            modeLabel: request.modeLabel,
+                            waveformSeed: waveformSeed,
+                            persistenceCaller: "MacLineBatchRunner"
+                        )
+                        wavePlans.append(plan)
+                        waveRequests.append(plan.request)
+                    }
+                } catch {
+                    let message = MacInterfaceText.generationFailureMessage(error)
+                    items[index + constructingOffset].status = .failed(message: message)
+                    return (.failed(items: items, message: message), lastSaved)
+                }
+
+                for offset in 0 ..< waveCount {
+                    items[index + offset].status = .running
+                }
+                let leadLine = items[index].line
+                publish(active: index, message: MacInterfaceText.batchGeneratingItem(String(index + 1), String(total)))
+                studioCoordinator.updateLiveItem(IOSStudioLivePreviewItem(
+                    voiceName: request.displayVoiceName,
+                    modeLabel: request.modeLabel,
+                    mode: request.mode,
+                    transcript: leadLine,
+                    waveformSeed: wavePlans[0].waveformSeed,
+                    estimatedAudioDuration: LivePreviewEstimate(text: leadLine)?.estimatedAudioDuration ?? 0
+                ), attempt: attempt)
+
+                await hooks.generationSubmitted(wavePlans[0])
+                for offset in 1 ..< waveCount {
+                    await hooks.batchLineSubmitted(wavePlans[offset])
+                }
+
+                let capturedWavePlans = wavePlans
+                let capturedWaveStart = index
+                var savedOffsets: Set<Int> = []
+                var handledOffsets: Set<Int> = []
+                do {
+                    _ = try await ttsEngine.generateBatch(waveRequests) { [weak self] offset, result in
+                        guard let self else { throw CancellationError() }
+                        let lineIndex = capturedWaveStart + offset
+                        let plan = capturedWavePlans[offset]
+                        let cancellationFlagged = await cancellation.wasRequested()
+                        let isCancelledNow = studioCoordinator.isCancellationRequested(for: attempt)
+                            || self.isCancelling
+                            || Task.isCancelled
+                            || cancellationFlagged
+                        let isLastOverallLine = lineIndex == self.items.indices.last
+                        let admittedFinalization = isLastOverallLine
+                            ? studioCoordinator.beginFinalization(attempt: attempt)
+                            : !studioCoordinator.isCancellationRequested(for: attempt)
+                        if isCancelledNow || !admittedFinalization {
+                            handledOffsets.insert(offset)
+                            await hooks.generationCancelled(materializedResult: result, plan: plan)
+                            throw CancellationError()
+                        }
+                        let handsOffPlayback = (offset == 0)
+                        await hooks.batchLineCompleted(
+                            result,
+                            plan: plan,
+                            handsOffPlayback: handsOffPlayback
+                        )
+                        savedOffsets.insert(offset)
+                        handledOffsets.insert(offset)
+                        self.items[lineIndex].generationID = plan.generationID
+                        self.items[lineIndex].status = .saved(audioPath: result.audioPath)
+                        lastSaved = hooks.inlinePlayerItem(
+                            for: result,
+                            plan: plan,
+                            ownedBySharedPlayer: handsOffPlayback
+                        )
+                        publish(
+                            active: lineIndex,
+                            message: MacInterfaceText.batchGeneratingItem(String(lineIndex + 1), String(total))
+                        )
+                    }
+                } catch {
+                    let cancellationRequestedNow = await cancellation.wasRequested()
+                    let isCancelled = error is CancellationError
+                        || Task.isCancelled
+                        || cancellationRequestedNow
+                        || studioCoordinator.isCancellationRequested(for: attempt)
+                    if isCancelled {
+                        for offset in 0 ..< waveCount where !handledOffsets.contains(offset) {
+                            await hooks.generationCancelled(materializedResult: nil, plan: wavePlans[offset])
+                        }
+                        markCancelled(startingAt: index)
+                        return (.cancelled(items: items, restartFailedMessage: nil), lastSaved)
+                    }
+                    let message = MacInterfaceText.generationFailureMessage(error)
+                    for offset in 0 ..< waveCount where !handledOffsets.contains(offset) {
+                        await hooks.generationFailed(wavePlans[offset])
+                    }
+                    let failedOffset = (0 ..< waveCount).first { !savedOffsets.contains($0) } ?? 0
+                    items[index + failedOffset].status = .failed(message: message)
+                    for offset in (failedOffset + 1) ..< waveCount where !savedOffsets.contains(offset) {
+                        items[index + offset].status = .pending
+                    }
+                    return (.failed(items: items, message: message), lastSaved)
+                }
+
+                index = waveEnd
+                continue
+            }
+
+            let line = items[index].line
             items[index].status = .running
             publish(active: index, message: MacInterfaceText.batchGeneratingItem(String(index + 1), String(total)))
             let waveformSeed = VocelloStableVisualHash.int(line)
@@ -245,6 +397,7 @@ final class MacLineBatchRunner {
                 items[index].status = .failed(message: message)
                 return (.failed(items: items, message: message), lastSaved)
             }
+            index += 1
         }
 
         publish(active: nil, message: MacInterfaceText.done)

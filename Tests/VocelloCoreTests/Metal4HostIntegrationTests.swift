@@ -1,4 +1,5 @@
 import Combine
+import CryptoKit
 import Foundation
 import os
 import XCTest
@@ -511,6 +512,125 @@ final class Metal4HostIntegrationTests: XCTestCase {
             record.backendMetrics?.counters.first(where: { $0.key == .generatedCodes })?.value,
             121
         )
+    }
+
+    func testMetal4ModelRuntimeIdentityPopulatesCanonicalQuantizationAndFixtureDigest() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("metal4-identity-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let registry = try ContractBackedModelRegistry(manifestURL: contractURL)
+        let store = LocalModelAssetStore(
+            modelRegistry: registry,
+            rootDirectory: tempDir,
+            storeVersionSeed: "test"
+        )
+        let designDescriptor = try XCTUnwrap(store.descriptor(id: "pro_design"))
+        let cloneDescriptor = try XCTUnwrap(store.descriptor(id: "pro_clone"))
+        let customDescriptor = try XCTUnwrap(store.descriptor(id: "pro_custom"))
+
+        let customReq = GenerationRequest(
+            modelID: "pro_custom",
+            text: "Hello world.",
+            outputPath: tempDir.appendingPathComponent("custom.wav").path,
+            payload: .custom(speakerID: "aiden", deliveryStyle: nil)
+        )
+        let customIdent = Metal4GenerationBridge.makeModelRuntimeIdentity(
+            for: customDescriptor,
+            modelDirectory: tempDir,
+            capabilityProfile: .customOnly,
+            request: customReq
+        )
+        XCTAssertEqual(customIdent.quantization, "hybrid")
+        XCTAssertNil(customIdent.fixtureDigest)
+
+        // Synthetic non-hybrid descriptor reads config.json quantization bits into canonical "4-bit".
+        let fourBitDir = tempDir.appendingPathComponent("synthetic-4bit", isDirectory: true)
+        try FileManager.default.createDirectory(at: fourBitDir, withIntermediateDirectories: true)
+        try Data("{\"quantization\":{\"bits\":4,\"group_size\":64}}".utf8)
+            .write(to: fourBitDir.appendingPathComponent("config.json"))
+        let syntheticBase = customDescriptor.model
+        let fourBitModel = ModelDescriptor(
+            id: "synthetic_custom",
+            name: "Synthetic Custom",
+            tier: syntheticBase.tier,
+            folder: "Qwen3-TTS-CustomVoice-Base",
+            mode: syntheticBase.mode,
+            huggingFaceRepo: "example/Qwen3-TTS-CustomVoice-Base",
+            huggingFaceRevision: syntheticBase.huggingFaceRevision,
+            artifactVersion: syntheticBase.artifactVersion,
+            iosDownloadEligible: syntheticBase.iosDownloadEligible,
+            estimatedDownloadBytes: syntheticBase.estimatedDownloadBytes,
+            outputSubfolder: syntheticBase.outputSubfolder,
+            requiredRelativePaths: syntheticBase.requiredRelativePaths,
+            variants: [],
+            qwen3Capabilities: syntheticBase.qwen3Capabilities
+        )
+        let fourBitAsset = ModelAssetDescriptor(
+            model: fourBitModel,
+            version: "test",
+            artifacts: []
+        )
+        let fourBitIdent = Metal4GenerationBridge.makeModelRuntimeIdentity(
+            for: fourBitAsset,
+            modelDirectory: fourBitDir,
+            capabilityProfile: .customOnly,
+            request: customReq
+        )
+        XCTAssertEqual(fourBitIdent.quantization, "4-bit")
+
+        let brief = "A warm, friendly narrator."
+        let expectedBriefSHA = SHA256.hash(data: Data(brief.utf8))
+            .map { unsafe String(format: "%02x", $0) }.joined()
+        let designReq = GenerationRequest(
+            modelID: "pro_design",
+            text: "Hello world.",
+            outputPath: tempDir.appendingPathComponent("design.wav").path,
+            payload: .design(voiceDescription: brief, deliveryStyle: nil)
+        )
+        let designIdent = Metal4GenerationBridge.makeModelRuntimeIdentity(
+            for: designDescriptor,
+            modelDirectory: tempDir,
+            capabilityProfile: .designOnly,
+            request: designReq
+        )
+        XCTAssertEqual(designIdent.fixtureDigest, expectedBriefSHA)
+
+        let refFileURL = tempDir.appendingPathComponent("ref.wav")
+        let refBytes = Data("synthetic-reference-wav-bytes".utf8)
+        try refBytes.write(to: refFileURL)
+        let expectedDiskRefSHA = SHA256.hash(data: refBytes)
+            .map { unsafe String(format: "%02x", $0) }.joined()
+        let explicitRefDigest = String(repeating: "a", count: 64)
+        let cloneReq = GenerationRequest(
+            modelID: "pro_clone",
+            text: "Hello world.",
+            outputPath: tempDir.appendingPathComponent("clone.wav").path,
+            payload: .clone(
+                reference: CloneReference(
+                    audioPath: refFileURL.path,
+                    transcript: "Sample."
+                )
+            )
+        )
+        let clonePassthroughIdent = Metal4GenerationBridge.makeModelRuntimeIdentity(
+            for: cloneDescriptor,
+            modelDirectory: tempDir,
+            capabilityProfile: .fullCapabilities,
+            request: cloneReq,
+            referenceAudioDigest: explicitRefDigest
+        )
+        XCTAssertEqual(clonePassthroughIdent.fixtureDigest, explicitRefDigest)
+
+        let cloneFallbackIdent = Metal4GenerationBridge.makeModelRuntimeIdentity(
+            for: cloneDescriptor,
+            modelDirectory: tempDir,
+            capabilityProfile: .fullCapabilities,
+            request: cloneReq,
+            referenceAudioDigest: nil
+        )
+        XCTAssertEqual(cloneFallbackIdent.fixtureDigest, expectedDiskRefSHA)
     }
 
     func testParallelBatchSizePolicyMatchesDeviceTiers() {
@@ -1112,7 +1232,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
         XCTAssertNotNil(receipt.samplingPolicy)
         XCTAssertEqual(receipt.samplingPolicy?.effectiveSeed, 12345)
         XCTAssertEqual(receipt.modelRuntimeIdentity?.resolvedModelID, descriptor.id)
-        XCTAssertEqual(receipt.modelRuntimeIdentity?.quantization, "4bit")
+        XCTAssertEqual(receipt.modelRuntimeIdentity?.quantization, "hybrid")
         XCTAssertEqual(receipt.modelRuntimeIdentity?.speechTokenizerDigest, expectedTokenizerSHA)
         XCTAssertEqual(receipt.modelRuntimeIdentity?.nativeLoadCapabilityProfile, NativeLoadCapabilityProfile.customOnly.rawValue)
         XCTAssertNotNil(receipt.modelRuntimeIdentity?.integrityManifestDigest)

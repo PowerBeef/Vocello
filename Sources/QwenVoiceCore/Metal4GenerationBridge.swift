@@ -495,7 +495,9 @@ enum Metal4GenerationBridge {
         let modelRuntimeIdentity = Self.makeModelRuntimeIdentity(
             for: modelDescriptor,
             modelDirectory: modelDirectory,
-            capabilityProfile: loadCapabilityProfile
+            capabilityProfile: loadCapabilityProfile,
+            request: request,
+            referenceAudioDigest: referenceAudioDigest
         )
         let receipt = GenerationRequestReceipt(
             request: request,
@@ -1595,7 +1597,9 @@ enum Metal4GenerationBridge {
     static func makeModelRuntimeIdentity(
         for descriptor: ModelAssetDescriptor,
         modelDirectory: URL,
-        capabilityProfile: NativeLoadCapabilityProfile
+        capabilityProfile: NativeLoadCapabilityProfile,
+        request: GenerationRequest? = nil,
+        referenceAudioDigest: String? = nil
     ) -> ModelRuntimeIdentity {
         let model = descriptor.model
         let variant = model.variants.first(where: {
@@ -1618,15 +1622,39 @@ enum Metal4GenerationBridge {
                 .first(where: { $0.path == "speech_tokenizer/model.safetensors" })?
                 .sha256
         }
-        let quantization: String? = {
+        let configObject: [String: Any] = {
             let configURL = modelDirectory.appendingPathComponent("config.json", isDirectory: false)
             guard let data = try? Data(contentsOf: configURL),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let quant = object["quantization"] as? [String: Any],
-                  let bits = quant["bits"] as? Int else {
-                return nil
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return [:]
             }
-            return "\(bits)bit"
+            return object
+        }()
+        let quantizationTier = Qwen3TTSRuntimeProfile.quantizationTier(
+            descriptor: model,
+            config: configObject
+        )
+        let quantization = MLXModelLoadCoordinator.telemetryQuantization(for: quantizationTier)
+        let fixtureDigest: String? = {
+            guard let request else { return nil }
+            switch request.payload {
+            case .custom:
+                return nil
+            case .design(let voiceDescription, _):
+                return SHA256.hash(data: Data(voiceDescription.utf8))
+                    .map { unsafe String(format: "%02x", $0) }.joined()
+            case .clone(let reference):
+                if let referenceAudioDigest {
+                    return referenceAudioDigest
+                }
+                guard let data = try? Data(
+                    contentsOf: URL(fileURLWithPath: reference.audioPath),
+                    options: .mappedIfSafe
+                ) else {
+                    return nil
+                }
+                return SHA256.hash(data: data).map { unsafe String(format: "%02x", $0) }.joined()
+            }
         }()
         return ModelRuntimeIdentity(
             resolvedModelID: descriptor.id,
@@ -1638,7 +1666,8 @@ enum Metal4GenerationBridge {
             integrityManifestDigest: integrityManifestDigest,
             speechTokenizerDigest: speechTokenizerDigest,
             runtimeProfileSignature: "metal4-native",
-            nativeLoadCapabilityProfile: capabilityProfile.rawValue
+            nativeLoadCapabilityProfile: capabilityProfile.rawValue,
+            fixtureDigest: fixtureDigest
         )
     }
 

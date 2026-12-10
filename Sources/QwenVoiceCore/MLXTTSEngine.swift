@@ -3410,8 +3410,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             await genTelemetrySampler?.captureBoundary("after_model_load")
             let warmState: EngineWarmState = didColdLoad ? .cold : .warm
             let parity = Metal4GenerationBridge.ReferenceParityOptions.resolved()
-            await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.prewarmStarted.telemetryStage)
             await genTelemetrySampler?.captureBoundary("before_mode_preparation")
+            await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.prewarmStarted.telemetryStage)
             item = try await Metal4GenerationBridge.prepareItem(
                 request: request,
                 modelDescriptor: descriptor,
@@ -3435,9 +3435,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 diagnosticAppSupportBox: diagnosticAppSupportBox,
                 skipOneOffValidation: true
             )
-            await genTelemetrySampler?.captureBoundary("after_mode_preparation")
             await genTelemetrySampler?.captureBoundary("prewarm_skipped")
             await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.prewarmCompleted.telemetryStage)
+            await genTelemetrySampler?.captureBoundary("after_mode_preparation")
             await genTelemetrySampler?.captureBoundary("after_preparation")
         } catch {
             let isCancelled = Self.isCancelledGenerationTerminal(
@@ -3558,8 +3558,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 await itemSampler?.captureBoundary("before_model_load")
                 await itemRecorder?.mark(stage: GenerationStartupBoundary.modelLoaded.telemetryStage)
                 await itemSampler?.captureBoundary("after_model_load")
-                await itemRecorder?.mark(stage: GenerationStartupBoundary.prewarmStarted.telemetryStage)
                 await itemSampler?.captureBoundary("before_mode_preparation")
+                await itemRecorder?.mark(stage: GenerationStartupBoundary.prewarmStarted.telemetryStage)
                 do {
                     let item = try await Metal4GenerationBridge.prepareItem(
                         request: request,
@@ -3583,9 +3583,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                         streamingOverride: index == 0 ? request.shouldStream : false,
                         skipOneOffValidation: true
                     )
-                    await itemSampler?.captureBoundary("after_mode_preparation")
                     await itemSampler?.captureBoundary("prewarm_skipped")
                     await itemRecorder?.mark(stage: GenerationStartupBoundary.prewarmCompleted.telemetryStage)
+                    await itemSampler?.captureBoundary("after_mode_preparation")
                     await itemSampler?.captureBoundary("after_preparation")
                     preparedItems.append(item)
                 } catch {

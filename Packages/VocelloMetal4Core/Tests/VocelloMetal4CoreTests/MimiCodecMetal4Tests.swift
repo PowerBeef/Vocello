@@ -12,7 +12,7 @@ final class MimiCodecMetal4Tests: XCTestCase {
         return try Metal4Runtime(device: device)
     }
 
-    private func writeF32Safetensors(entries: [(String, [Int], [Float])], filename: String) throws -> URL {
+    static func writeF32Safetensors(entries: [(String, [Int], [Float])], filename: String) throws -> URL {
         var headerMap: [String: Any] = [:]
         var payload = Data()
         for (name, shape, values) in entries {
@@ -46,6 +46,18 @@ final class MimiCodecMetal4Tests: XCTestCase {
     }
 
     private func writeSyntheticDecoderSafetensors(
+        omitting omittedKey: String? = nil,
+        injectNaNIn nanKey: String? = nil,
+        upsampleStageCount: Int = 2
+    ) throws -> URL {
+        try Self.makeSyntheticDecoderSafetensors(
+            omitting: omittedKey,
+            injectNaNIn: nanKey,
+            upsampleStageCount: upsampleStageCount
+        )
+    }
+
+    static func makeSyntheticDecoderSafetensors(
         omitting omittedKey: String? = nil,
         injectNaNIn nanKey: String? = nil,
         upsampleStageCount: Int = 2
@@ -152,6 +164,13 @@ final class MimiCodecMetal4Tests: XCTestCase {
     }
 
     private func writeSyntheticEncoderSafetensors(
+        omitting omittedKey: String? = nil,
+        injectNaNIn nanKey: String? = nil
+    ) throws -> URL {
+        try Self.makeSyntheticEncoderSafetensors(omitting: omittedKey, injectNaNIn: nanKey)
+    }
+
+    static func makeSyntheticEncoderSafetensors(
         omitting omittedKey: String? = nil,
         injectNaNIn nanKey: String? = nil
     ) throws -> URL {

@@ -116,6 +116,66 @@ struct TalkerSampleParams {
     uint32_t codebookIndex;
 };
 
+struct TalkerBatchQKNormRoPEKVParams {
+    uint32_t batchSize;         // 1..4
+    uint32_t seqPerRow;         // 1 or 2
+    uint32_t numQHeads;
+    uint32_t numKVHeads;
+    uint32_t headDim;
+    float ropeTheta;
+    float rmsNormEps;
+    uint32_t kvCapacity;        // slots per batch row
+    uint32_t kvKeep;            // 0: linear; >0: pinned prefix
+    uint32_t kvWindow;          // 0: linear; >0: rotating window
+    uint32_t flags;             // bit 0: normIsBF16, bit 2: kvIsFP32
+    uint32_t activeMask;        // bit b = 1 if slot b is active
+    uint32_t posOffsets[4];     // per-slot absolute position offset
+}; // 64 bytes exact
+
+struct TalkerBatchSDPAParams {
+    uint32_t batchSize;         // 1..4
+    uint32_t seqPerRow;         // 1 or 2
+    uint32_t numQHeads;
+    uint32_t numKVHeads;
+    uint32_t headDim;
+    uint32_t kvCapacity;        // slots per batch row
+    uint32_t kvKeep;
+    uint32_t kvWindow;
+    float scale;
+    uint32_t kvIsFP32;
+    uint32_t activeMask;
+    uint32_t reserved;
+    uint32_t posOffsets[4];
+}; // 64 bytes exact
+
+struct TalkerBatchEmbedDenseParams {
+    uint32_t batchSize;         // 1..4
+    uint32_t dim;
+    uint32_t vocabSize;
+    uint32_t codeGroupStride;   // numCodeGroups (16)
+    uint32_t codeOffset;        // index within slot's codes (0 for Talker, passIdx for CP)
+    uint32_t dstRowStride;      // 2 for CP pass 0, 1 for CP passes 1..14
+    uint32_t dstRowBase;        // 1 for CP pass 0, 0 for CP passes 1..14
+    uint32_t flags;             // bit 0: accumulate (+=), bit 1: weightIsF32
+};
+
+struct TalkerBatchSumCodecEmbedsParams {
+    uint32_t batchSize;         // 1..4
+    uint32_t dim;
+    uint32_t numGroups;
+    uint32_t talkerVocab;
+    uint32_t cpVocab;
+    uint32_t flags;             // bit 0: talkerIsF32, bit 1: cpIsF32
+    uint32_t activeMask;
+};
+
+struct TalkerBatchSampleMeta {
+    uint32_t batchSize;         // 1..4
+    uint32_t activeMask;        // bit b = 1 if slot b is active
+    uint32_t codeGroupStride;   // numCodeGroups
+    uint32_t seenMaskStride;    // >= vocabSize (aligned)
+};
+
 inline float talker_silu(float x) {
     if (x >= 0.0f) {
         return x / (1.0f + exp(-x));
@@ -1445,18 +1505,25 @@ kernel void vocello_talker_gqa_sdpa_f32(
 
 // ---------------------------------------------------------------------------
 // 5. GPU-Resident Sampler + AQ-04 Introspection + Philox4x32-10 Categorical
-//    Single threadgroup (256 threads = 8 simdgroups) over vocabSize <= 4096.
-//    Fails closed on any non-finite logit (writes token = -1, entropy = NAN).
+//    Shared body used identically by both B=1 and B=1..4 batched kernels for
+//    bit-exact single-source-of-truth parity.
 // ---------------------------------------------------------------------------
-kernel void vocello_talker_sample_and_introspect_f32(
-    device const float* logits [[buffer(0)]],      // [vocabSize]
-    device uint8_t* seenMask [[buffer(1)]],        // [vocabSize] (optional repetition mask)
-    device int32_t* outCodes [[buffer(2)]],        // writes outCodes[p.outCodeOffset]
-    device float* outIntrospect [[buffer(3)]],     // [2]: entropy, eosProbability (when computeIntrospect != 0)
-    constant TalkerSampleParams& p [[buffer(4)]],
-    uint tid [[thread_index_in_threadgroup]],
-    uint sgid [[simdgroup_index_in_threadgroup]],
-    uint lane [[thread_index_in_simdgroup]]
+inline void talker_sample_and_introspect_body(
+    device const float* logits,
+    device uint8_t* seenMask,
+    device int32_t* outCodes,
+    device float* outIntrospect,
+    TalkerSampleParams p,
+    threadgroup float* tgLogits,
+    threadgroup float* sgFloat,
+    threadgroup uint* sgUint,
+    threadgroup uint& anyNonFiniteShared,
+    threadgroup float* sharedScalars,
+    threadgroup float* tVals,
+    threadgroup uint* tIdxs,
+    uint tid,
+    uint sgid,
+    uint lane
 ) {
     const uint V = p.vocabSize;
     if (V == 0u || V > 4096u) {
@@ -1468,12 +1535,6 @@ kernel void vocello_talker_sample_and_introspect_f32(
     const bool reinsertsEOS = (p.flags & 4u) != 0u;
     const bool updateSeenMask = (p.flags & 8u) != 0u;
     const bool computeIntrospect = (p.flags & 16u) != 0u;
-
-    threadgroup float tgLogits[4096];
-    threadgroup float sgFloat[8];
-    threadgroup uint sgUint[8];
-    threadgroup uint anyNonFiniteShared;
-    threadgroup float sharedScalars[2];
 
     if (tid == 0u) anyNonFiniteShared = 0u;
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -1597,8 +1658,6 @@ kernel void vocello_talker_sample_and_introspect_f32(
             }
         }
         // Reduce within threadgroup cleanly on thread 0 via 8 simdgroups -> 256 -> 1
-        threadgroup float tVals[256];
-        threadgroup uint tIdxs[256];
         tVals[tid] = bestVal;
         tIdxs[tid] = bestIdx;
         threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -1828,4 +1887,980 @@ kernel void vocello_talker_sample_and_introspect_f32(
             seenMask[uint(chosen)] = 1u;
         }
     }
+}
+
+kernel void vocello_talker_sample_and_introspect_f32(
+    device const float* logits [[buffer(0)]],
+    device uint8_t* seenMask [[buffer(1)]],
+    device int32_t* outCodes [[buffer(2)]],
+    device float* outIntrospect [[buffer(3)]],
+    constant TalkerSampleParams& p [[buffer(4)]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    threadgroup float tgLogits[4096];
+    threadgroup float sgFloat[8];
+    threadgroup uint sgUint[8];
+    threadgroup uint anyNonFiniteShared;
+    threadgroup float sharedScalars[2];
+    threadgroup float tVals[256];
+    threadgroup uint tIdxs[256];
+    talker_sample_and_introspect_body(
+        logits, seenMask, outCodes, outIntrospect, p,
+        tgLogits, sgFloat, sgUint, anyNonFiniteShared, sharedScalars, tVals, tIdxs,
+        tid, sgid, lane
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 6. Mac B = 1..4 Weight-Sharing Batched Decode Kernels (R400-05)
+//    Compile-time unrolled template<uint R> (R = 1, 2, 3, 4) keeps ALL row
+//    accumulators in pure scalar FP32 registers (0 stack spills, 0 TG SRAM,
+//    100% occupancy) while reading every Q4/Q8/Dense weight word ONCE from
+//    DRAM across R rows in the EXACT same K-order as B=1 -> 0-ULP bit-exact!
+// ---------------------------------------------------------------------------
+
+template <uint R>
+inline void talker_batch_q4_gemv_impl(
+    device const float* x,
+    device const uint32_t* wPacked,
+    device const bfloat* scales,
+    device const bfloat* biases,
+    device const void* addBias,
+    device float* y,
+    device const float* residual,
+    constant TalkerLinearParams& p,
+    uint2 tgid,
+    uint sgid,
+    uint lane
+) {
+    uint outIdx = tgid.x * 8u + sgid;
+    uint rowBase = tgid.y * R;
+    if (outIdx >= p.outFeatures || rowBase >= p.rows) return;
+
+    uint inF = p.inFeatures;
+    uint packedCols = inF >> 3;
+    uint numGroups = inF / p.groupSize;
+    device const uint32_t* wRow = wPacked + uint64_t(outIdx) * uint64_t(packedCols);
+    device const bfloat* sRow = scales + uint64_t(outIdx) * uint64_t(numGroups);
+    device const bfloat* bRow = biases + uint64_t(outIdx) * uint64_t(numGroups);
+
+    device const float* xR0 = x + uint64_t(rowBase + 0u) * uint64_t(inF);
+    device const float* xR1 = (R >= 2u && rowBase + 1u < p.rows) ? (x + uint64_t(rowBase + 1u) * uint64_t(inF)) : xR0;
+    device const float* xR2 = (R >= 3u && rowBase + 2u < p.rows) ? (x + uint64_t(rowBase + 2u) * uint64_t(inF)) : xR0;
+    device const float* xR3 = (R >= 4u && rowBase + 3u < p.rows) ? (x + uint64_t(rowBase + 3u) * uint64_t(inF)) : xR0;
+
+    float sum0 = 0.0f, sum1 = 0.0f, sum2 = 0.0f, sum3 = 0.0f;
+    uint blocks = packedCols >> 2;
+    uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
+    for (uint blk = lane; blk < blocks; blk += 32u) {
+        uint groupIdx = blk >> blockShift;
+        float sc = float(sRow[groupIdx]);
+        float bi = float(bRow[groupIdx]);
+        uint baseW = blk << 2;
+        uint baseCol = baseW << 3;
+
+        float qDot0 = 0.0f, xSum0 = 0.0f;
+        float qDot1 = 0.0f, xSum1 = 0.0f;
+        float qDot2 = 0.0f, xSum2 = 0.0f;
+        float qDot3 = 0.0f, xSum3 = 0.0f;
+        #pragma unroll
+        for (uint u = 0; u < 4u; ++u) {
+            uint32_t packed = wRow[baseW + u];
+            float4 q0 = float4(float((packed >> 0) & 0xFu), float((packed >> 4) & 0xFu), float((packed >> 8) & 0xFu), float((packed >> 12) & 0xFu));
+            float4 q1 = float4(float((packed >> 16) & 0xFu), float((packed >> 20) & 0xFu), float((packed >> 24) & 0xFu), float((packed >> 28) & 0xFu));
+            uint colOff = baseCol + u * 8u;
+            {
+                float4 x0 = *(device const float4*)(xR0 + colOff);
+                float4 x1 = *(device const float4*)(xR0 + colOff + 4u);
+                qDot0 += dot(x0, q0) + dot(x1, q1);
+                float4 xs = x0 + x1;
+                xSum0 += (xs.x + xs.y) + (xs.z + xs.w);
+            }
+            if (R >= 2u) {
+                float4 x0 = *(device const float4*)(xR1 + colOff);
+                float4 x1 = *(device const float4*)(xR1 + colOff + 4u);
+                qDot1 += dot(x0, q0) + dot(x1, q1);
+                float4 xs = x0 + x1;
+                xSum1 += (xs.x + xs.y) + (xs.z + xs.w);
+            }
+            if (R >= 3u) {
+                float4 x0 = *(device const float4*)(xR2 + colOff);
+                float4 x1 = *(device const float4*)(xR2 + colOff + 4u);
+                qDot2 += dot(x0, q0) + dot(x1, q1);
+                float4 xs = x0 + x1;
+                xSum2 += (xs.x + xs.y) + (xs.z + xs.w);
+            }
+            if (R >= 4u) {
+                float4 x0 = *(device const float4*)(xR3 + colOff);
+                float4 x1 = *(device const float4*)(xR3 + colOff + 4u);
+                qDot3 += dot(x0, q0) + dot(x1, q1);
+                float4 xs = x0 + x1;
+                xSum3 += (xs.x + xs.y) + (xs.z + xs.w);
+            }
+        }
+        sum0 += qDot0 * sc + xSum0 * bi;
+        if (R >= 2u) sum1 += qDot1 * sc + xSum1 * bi;
+        if (R >= 3u) sum2 += qDot2 * sc + xSum2 * bi;
+        if (R >= 4u) sum3 += qDot3 * sc + xSum3 * bi;
+    }
+    float ab = (lane == 0u) ? load_bias_val(addBias, outIdx, p.flags) : 0.0f;
+    auto emitRow = [&](uint rOff, float val) {
+        float tot = simd_sum(val);
+        if (lane == 0u && (rowBase + rOff) < p.rows) {
+            tot += ab;
+            if ((p.flags & 4u) != 0u) tot = talker_silu(tot);
+            uint64_t outOff = uint64_t(rowBase + rOff) * uint64_t(p.outFeatures) + uint64_t(outIdx);
+            if ((p.flags & 8u) != 0u) tot += residual[outOff];
+            y[outOff] = tot;
+        }
+    };
+    emitRow(0u, sum0);
+    if (R >= 2u) emitRow(1u, sum1);
+    if (R >= 3u) emitRow(2u, sum2);
+    if (R >= 4u) emitRow(3u, sum3);
+}
+
+#define DEFINE_BATCH_Q4_KERNEL(R) \
+kernel void vocello_talker_batch_q4_gemv_r##R##_f32( \
+    device const float* x [[buffer(0)]], \
+    device const uint32_t* wPacked [[buffer(1)]], \
+    device const bfloat* scales [[buffer(2)]], \
+    device const bfloat* biases [[buffer(3)]], \
+    device const void* addBias [[buffer(4)]], \
+    device float* y [[buffer(5)]], \
+    device const float* residual [[buffer(6)]], \
+    constant TalkerLinearParams& p [[buffer(7)]], \
+    uint2 tgid [[threadgroup_position_in_grid]], \
+    uint sgid [[simdgroup_index_in_threadgroup]], \
+    uint lane [[thread_index_in_simdgroup]] \
+) { talker_batch_q4_gemv_impl<R>(x, wPacked, scales, biases, addBias, y, residual, p, tgid, sgid, lane); }
+
+DEFINE_BATCH_Q4_KERNEL(1)
+DEFINE_BATCH_Q4_KERNEL(2)
+DEFINE_BATCH_Q4_KERNEL(3)
+DEFINE_BATCH_Q4_KERNEL(4)
+#undef DEFINE_BATCH_Q4_KERNEL
+
+template <uint R>
+inline void talker_batch_q8_gemv_impl(
+    device const float* x,
+    device const uint32_t* wPacked,
+    device const bfloat* scales,
+    device const bfloat* biases,
+    device const void* addBias,
+    device float* y,
+    device const float* residual,
+    constant TalkerLinearParams& p,
+    uint2 tgid,
+    uint sgid,
+    uint lane
+) {
+    uint outIdx = tgid.x * 8u + sgid;
+    uint rowBase = tgid.y * R;
+    if (outIdx >= p.outFeatures || rowBase >= p.rows) return;
+
+    uint inF = p.inFeatures;
+    uint packedCols = inF >> 2;
+    uint numGroups = inF / p.groupSize;
+    device const uint32_t* wRow = wPacked + uint64_t(outIdx) * uint64_t(packedCols);
+    device const bfloat* sRow = scales + uint64_t(outIdx) * uint64_t(numGroups);
+    device const bfloat* bRow = biases + uint64_t(outIdx) * uint64_t(numGroups);
+
+    device const float* xR0 = x + uint64_t(rowBase + 0u) * uint64_t(inF);
+    device const float* xR1 = (R >= 2u && rowBase + 1u < p.rows) ? (x + uint64_t(rowBase + 1u) * uint64_t(inF)) : xR0;
+    device const float* xR2 = (R >= 3u && rowBase + 2u < p.rows) ? (x + uint64_t(rowBase + 2u) * uint64_t(inF)) : xR0;
+    device const float* xR3 = (R >= 4u && rowBase + 3u < p.rows) ? (x + uint64_t(rowBase + 3u) * uint64_t(inF)) : xR0;
+
+    float sum0 = 0.0f, sum1 = 0.0f, sum2 = 0.0f, sum3 = 0.0f;
+    uint blocks = packedCols >> 2;
+    uint blockShift = (p.groupSize == 64u) ? 2u : 1u;
+    for (uint blk = lane; blk < blocks; blk += 32u) {
+        uint groupIdx = blk >> blockShift;
+        float sc = float(sRow[groupIdx]);
+        float bi = float(bRow[groupIdx]);
+        uint baseW = blk << 2;
+        uint baseCol = baseW << 2;
+
+        float qDot0 = 0.0f, xSum0 = 0.0f;
+        float qDot1 = 0.0f, xSum1 = 0.0f;
+        float qDot2 = 0.0f, xSum2 = 0.0f;
+        float qDot3 = 0.0f, xSum3 = 0.0f;
+        #pragma unroll
+        for (uint u = 0; u < 4u; ++u) {
+            uint32_t packed = wRow[baseW + u];
+            float4 qv = float4(float((packed >> 0) & 0xFFu), float((packed >> 8) & 0xFFu), float((packed >> 16) & 0xFFu), float((packed >> 24) & 0xFFu));
+            uint colOff = baseCol + u * 4u;
+            {
+                float4 xv = *(device const float4*)(xR0 + colOff);
+                qDot0 += dot(xv, qv);
+                xSum0 += (xv.x + xv.y) + (xv.z + xv.w);
+            }
+            if (R >= 2u) {
+                float4 xv = *(device const float4*)(xR1 + colOff);
+                qDot1 += dot(xv, qv);
+                xSum1 += (xv.x + xv.y) + (xv.z + xv.w);
+            }
+            if (R >= 3u) {
+                float4 xv = *(device const float4*)(xR2 + colOff);
+                qDot2 += dot(xv, qv);
+                xSum2 += (xv.x + xv.y) + (xv.z + xv.w);
+            }
+            if (R >= 4u) {
+                float4 xv = *(device const float4*)(xR3 + colOff);
+                qDot3 += dot(xv, qv);
+                xSum3 += (xv.x + xv.y) + (xv.z + xv.w);
+            }
+        }
+        sum0 += qDot0 * sc + xSum0 * bi;
+        if (R >= 2u) sum1 += qDot1 * sc + xSum1 * bi;
+        if (R >= 3u) sum2 += qDot2 * sc + xSum2 * bi;
+        if (R >= 4u) sum3 += qDot3 * sc + xSum3 * bi;
+    }
+    float ab = (lane == 0u) ? load_bias_val(addBias, outIdx, p.flags) : 0.0f;
+    auto emitRow = [&](uint rOff, float val) {
+        float tot = simd_sum(val);
+        if (lane == 0u && (rowBase + rOff) < p.rows) {
+            tot += ab;
+            if ((p.flags & 4u) != 0u) tot = talker_silu(tot);
+            uint64_t outOff = uint64_t(rowBase + rOff) * uint64_t(p.outFeatures) + uint64_t(outIdx);
+            if ((p.flags & 8u) != 0u) tot += residual[outOff];
+            y[outOff] = tot;
+        }
+    };
+    emitRow(0u, sum0);
+    if (R >= 2u) emitRow(1u, sum1);
+    if (R >= 3u) emitRow(2u, sum2);
+    if (R >= 4u) emitRow(3u, sum3);
+}
+
+#define DEFINE_BATCH_Q8_KERNEL(R) \
+kernel void vocello_talker_batch_q8_gemv_r##R##_f32( \
+    device const float* x [[buffer(0)]], \
+    device const uint32_t* wPacked [[buffer(1)]], \
+    device const bfloat* scales [[buffer(2)]], \
+    device const bfloat* biases [[buffer(3)]], \
+    device const void* addBias [[buffer(4)]], \
+    device float* y [[buffer(5)]], \
+    device const float* residual [[buffer(6)]], \
+    constant TalkerLinearParams& p [[buffer(7)]], \
+    uint2 tgid [[threadgroup_position_in_grid]], \
+    uint sgid [[simdgroup_index_in_threadgroup]], \
+    uint lane [[thread_index_in_simdgroup]] \
+) { talker_batch_q8_gemv_impl<R>(x, wPacked, scales, biases, addBias, y, residual, p, tgid, sgid, lane); }
+
+DEFINE_BATCH_Q8_KERNEL(1)
+DEFINE_BATCH_Q8_KERNEL(2)
+DEFINE_BATCH_Q8_KERNEL(3)
+DEFINE_BATCH_Q8_KERNEL(4)
+#undef DEFINE_BATCH_Q8_KERNEL
+
+// Fused Weight-Sharing Q/K/V GEMV (Q4 or Q8) across R rows in ONE single dispatch (zero TG SRAM)!
+template <uint R>
+inline void talker_batch_qkv_gemv_impl(
+    device const float* x,
+    device const uint32_t* qW,
+    device const bfloat* qS,
+    device const bfloat* qB,
+    device const uint32_t* kW,
+    device const bfloat* kS,
+    device const bfloat* kB,
+    device const uint32_t* vW,
+    device const bfloat* vS,
+    device const bfloat* vB,
+    device float* qOut,
+    device float* kOut,
+    device float* vOut,
+    constant TalkerFusedQKVParams& p,
+    uint2 tgid,
+    uint sgid,
+    uint lane
+) {
+    uint rowBase = tgid.y * R;
+    uint gOutIdx = tgid.x * 8u + sgid;
+    uint totalOut = p.qOutFeatures + p.kOutFeatures + p.vOutFeatures;
+    if (gOutIdx >= totalOut || rowBase >= p.rows) return;
+
+    device const uint32_t* wPtr;
+    device const bfloat* sPtr;
+    device const bfloat* bPtr;
+    device float* dstPtr;
+    uint localIdx;
+    uint dstStride;
+    if (gOutIdx < p.qOutFeatures) {
+        localIdx = gOutIdx;
+        wPtr = qW; sPtr = qS; bPtr = qB; dstPtr = qOut; dstStride = p.qOutFeatures;
+    } else if (gOutIdx < p.qOutFeatures + p.kOutFeatures) {
+        localIdx = gOutIdx - p.qOutFeatures;
+        wPtr = kW; sPtr = kS; bPtr = kB; dstPtr = kOut; dstStride = p.kOutFeatures;
+    } else {
+        localIdx = gOutIdx - p.qOutFeatures - p.kOutFeatures;
+        wPtr = vW; sPtr = vS; bPtr = vB; dstPtr = vOut; dstStride = p.vOutFeatures;
+    }
+
+    uint inF = p.inFeatures;
+    uint numGroups = inF / p.groupSize;
+    device const bfloat* sRow = sPtr + uint64_t(localIdx) * uint64_t(numGroups);
+    device const bfloat* bRow = bPtr + uint64_t(localIdx) * uint64_t(numGroups);
+
+    device const float* xR0 = x + uint64_t(rowBase + 0u) * uint64_t(inF);
+    device const float* xR1 = (R >= 2u && rowBase + 1u < p.rows) ? (x + uint64_t(rowBase + 1u) * uint64_t(inF)) : xR0;
+    device const float* xR2 = (R >= 3u && rowBase + 2u < p.rows) ? (x + uint64_t(rowBase + 2u) * uint64_t(inF)) : xR0;
+    device const float* xR3 = (R >= 4u && rowBase + 3u < p.rows) ? (x + uint64_t(rowBase + 3u) * uint64_t(inF)) : xR0;
+
+    float sum0 = 0.0f, sum1 = 0.0f, sum2 = 0.0f, sum3 = 0.0f;
+    if ((p.flags & 2u) != 0u) {
+        uint packedCols = inF >> 2;
+        device const uint32_t* wRow = wPtr + uint64_t(localIdx) * uint64_t(packedCols);
+        uint blocks = packedCols >> 2;
+        uint blockShift = (p.groupSize == 64u) ? 2u : 1u;
+        for (uint blk = lane; blk < blocks; blk += 32u) {
+            uint groupIdx = blk >> blockShift;
+            float sc = float(sRow[groupIdx]);
+            float bi = float(bRow[groupIdx]);
+            uint baseW = blk << 2;
+            uint baseCol = baseW << 2;
+
+            float qDot0 = 0.0f, xSum0 = 0.0f;
+            float qDot1 = 0.0f, xSum1 = 0.0f;
+            float qDot2 = 0.0f, xSum2 = 0.0f;
+            float qDot3 = 0.0f, xSum3 = 0.0f;
+            #pragma unroll
+            for (uint u = 0; u < 4u; ++u) {
+                uint32_t packed = wRow[baseW + u];
+                float4 qv = float4(float((packed >> 0) & 0xFFu), float((packed >> 8) & 0xFFu), float((packed >> 16) & 0xFFu), float((packed >> 24) & 0xFFu));
+                uint colOff = baseCol + u * 4u;
+                {
+                    float4 xv = *(device const float4*)(xR0 + colOff);
+                    qDot0 += dot(xv, qv);
+                    xSum0 += (xv.x + xv.y) + (xv.z + xv.w);
+                }
+                if (R >= 2u) {
+                    float4 xv = *(device const float4*)(xR1 + colOff);
+                    qDot1 += dot(xv, qv);
+                    xSum1 += (xv.x + xv.y) + (xv.z + xv.w);
+                }
+                if (R >= 3u) {
+                    float4 xv = *(device const float4*)(xR2 + colOff);
+                    qDot2 += dot(xv, qv);
+                    xSum2 += (xv.x + xv.y) + (xv.z + xv.w);
+                }
+                if (R >= 4u) {
+                    float4 xv = *(device const float4*)(xR3 + colOff);
+                    qDot3 += dot(xv, qv);
+                    xSum3 += (xv.x + xv.y) + (xv.z + xv.w);
+                }
+            }
+            sum0 += qDot0 * sc + xSum0 * bi;
+            if (R >= 2u) sum1 += qDot1 * sc + xSum1 * bi;
+            if (R >= 3u) sum2 += qDot2 * sc + xSum2 * bi;
+            if (R >= 4u) sum3 += qDot3 * sc + xSum3 * bi;
+        }
+    } else {
+        uint packedCols = inF >> 3;
+        device const uint32_t* wRow = wPtr + uint64_t(localIdx) * uint64_t(packedCols);
+        uint blocks = packedCols >> 2;
+        uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
+        for (uint blk = lane; blk < blocks; blk += 32u) {
+            uint groupIdx = blk >> blockShift;
+            float sc = float(sRow[groupIdx]);
+            float bi = float(bRow[groupIdx]);
+            uint baseW = blk << 2;
+            uint baseCol = baseW << 3;
+
+            float qDot0 = 0.0f, xSum0 = 0.0f;
+            float qDot1 = 0.0f, xSum1 = 0.0f;
+            float qDot2 = 0.0f, xSum2 = 0.0f;
+            float qDot3 = 0.0f, xSum3 = 0.0f;
+            #pragma unroll
+            for (uint u = 0; u < 4u; ++u) {
+                uint32_t packed = wRow[baseW + u];
+                float4 q0 = float4(float((packed >> 0) & 0xFu), float((packed >> 4) & 0xFu), float((packed >> 8) & 0xFu), float((packed >> 12) & 0xFu));
+                float4 q1 = float4(float((packed >> 16) & 0xFu), float((packed >> 20) & 0xFu), float((packed >> 24) & 0xFu), float((packed >> 28) & 0xFu));
+                uint colOff = baseCol + u * 8u;
+                {
+                    float4 x0 = *(device const float4*)(xR0 + colOff);
+                    float4 x1 = *(device const float4*)(xR0 + colOff + 4u);
+                    qDot0 += dot(x0, q0) + dot(x1, q1);
+                    float4 xs = x0 + x1;
+                    xSum0 += (xs.x + xs.y) + (xs.z + xs.w);
+                }
+                if (R >= 2u) {
+                    float4 x0 = *(device const float4*)(xR1 + colOff);
+                    float4 x1 = *(device const float4*)(xR1 + colOff + 4u);
+                    qDot1 += dot(x0, q0) + dot(x1, q1);
+                    float4 xs = x0 + x1;
+                    xSum1 += (xs.x + xs.y) + (xs.z + xs.w);
+                }
+                if (R >= 3u) {
+                    float4 x0 = *(device const float4*)(xR2 + colOff);
+                    float4 x1 = *(device const float4*)(xR2 + colOff + 4u);
+                    qDot2 += dot(x0, q0) + dot(x1, q1);
+                    float4 xs = x0 + x1;
+                    xSum2 += (xs.x + xs.y) + (xs.z + xs.w);
+                }
+                if (R >= 4u) {
+                    float4 x0 = *(device const float4*)(xR3 + colOff);
+                    float4 x1 = *(device const float4*)(xR3 + colOff + 4u);
+                    qDot3 += dot(x0, q0) + dot(x1, q1);
+                    float4 xs = x0 + x1;
+                    xSum3 += (xs.x + xs.y) + (xs.z + xs.w);
+                }
+            }
+            sum0 += qDot0 * sc + xSum0 * bi;
+            if (R >= 2u) sum1 += qDot1 * sc + xSum1 * bi;
+            if (R >= 3u) sum2 += qDot2 * sc + xSum2 * bi;
+            if (R >= 4u) sum3 += qDot3 * sc + xSum3 * bi;
+        }
+    }
+
+    auto emitRow = [&](uint rOff, float val) {
+        float tot = simd_sum(val);
+        if (lane == 0u && (rowBase + rOff) < p.rows) {
+            dstPtr[uint64_t(rowBase + rOff) * uint64_t(dstStride) + uint64_t(localIdx)] = tot;
+        }
+    };
+    emitRow(0u, sum0);
+    if (R >= 2u) emitRow(1u, sum1);
+    if (R >= 3u) emitRow(2u, sum2);
+    if (R >= 4u) emitRow(3u, sum3);
+}
+
+#define DEFINE_BATCH_QKV_KERNEL(R) \
+kernel void vocello_talker_batch_qkv_gemv_r##R##_f32( \
+    device const float* x [[buffer(0)]], \
+    device const uint32_t* qW [[buffer(1)]], \
+    device const bfloat* qS [[buffer(2)]], \
+    device const bfloat* qB [[buffer(3)]], \
+    device const uint32_t* kW [[buffer(4)]], \
+    device const bfloat* kS [[buffer(5)]], \
+    device const bfloat* kB [[buffer(6)]], \
+    device const uint32_t* vW [[buffer(7)]], \
+    device const bfloat* vS [[buffer(8)]], \
+    device const bfloat* vB [[buffer(9)]], \
+    device float* qOut [[buffer(10)]], \
+    device float* kOut [[buffer(11)]], \
+    device float* vOut [[buffer(12)]], \
+    constant TalkerFusedQKVParams& p [[buffer(13)]], \
+    uint2 tgid [[threadgroup_position_in_grid]], \
+    uint sgid [[simdgroup_index_in_threadgroup]], \
+    uint lane [[thread_index_in_simdgroup]] \
+) { talker_batch_qkv_gemv_impl<R>(x, qW, qS, qB, kW, kS, kB, vW, vS, vB, qOut, kOut, vOut, p, tgid, sgid, lane); }
+
+DEFINE_BATCH_QKV_KERNEL(1)
+DEFINE_BATCH_QKV_KERNEL(2)
+DEFINE_BATCH_QKV_KERNEL(3)
+DEFINE_BATCH_QKV_KERNEL(4)
+#undef DEFINE_BATCH_QKV_KERNEL
+
+template <uint R>
+inline void talker_batch_dense_gemv_impl(
+    device const float* x,
+    device const void* weight,
+    device const void* addBias,
+    device float* y,
+    device const float* residual,
+    constant TalkerLinearParams& p,
+    uint2 tgid,
+    uint sgid,
+    uint lane
+) {
+    uint outIdx = tgid.x * 8u + sgid;
+    uint rowBase = tgid.y * R;
+    if (outIdx >= p.outFeatures || rowBase >= p.rows) return;
+
+    uint inF = p.inFeatures;
+    device const float* xR0 = x + uint64_t(rowBase + 0u) * uint64_t(inF);
+    device const float* xR1 = (R >= 2u && rowBase + 1u < p.rows) ? (x + uint64_t(rowBase + 1u) * uint64_t(inF)) : xR0;
+    device const float* xR2 = (R >= 3u && rowBase + 2u < p.rows) ? (x + uint64_t(rowBase + 2u) * uint64_t(inF)) : xR0;
+    device const float* xR3 = (R >= 4u && rowBase + 3u < p.rows) ? (x + uint64_t(rowBase + 3u) * uint64_t(inF)) : xR0;
+
+    bool isF32 = (p.flags & 16u) != 0u;
+    float sum0 = 0.0f, sum1 = 0.0f, sum2 = 0.0f, sum3 = 0.0f;
+    if (isF32) {
+        device const float* wRow = ((device const float*)weight) + uint64_t(outIdx) * uint64_t(inF);
+        for (uint k = lane; k < inF; k += 32u) {
+            float wv = wRow[k];
+            sum0 += xR0[k] * wv;
+            if (R >= 2u) sum1 += xR1[k] * wv;
+            if (R >= 3u) sum2 += xR2[k] * wv;
+            if (R >= 4u) sum3 += xR3[k] * wv;
+        }
+    } else {
+        device const bfloat* wRow = ((device const bfloat*)weight) + uint64_t(outIdx) * uint64_t(inF);
+        for (uint k = lane; k < inF; k += 32u) {
+            float wv = float(wRow[k]);
+            sum0 += xR0[k] * wv;
+            if (R >= 2u) sum1 += xR1[k] * wv;
+            if (R >= 3u) sum2 += xR2[k] * wv;
+            if (R >= 4u) sum3 += xR3[k] * wv;
+        }
+    }
+    float ab = (lane == 0u) ? load_bias_val(addBias, outIdx, p.flags) : 0.0f;
+    auto emitRow = [&](uint rOff, float val) {
+        float tot = simd_sum(val);
+        if (lane == 0u && (rowBase + rOff) < p.rows) {
+            tot += ab;
+            if ((p.flags & 4u) != 0u) tot = talker_silu(tot);
+            uint64_t outOff = uint64_t(rowBase + rOff) * uint64_t(p.outFeatures) + uint64_t(outIdx);
+            if ((p.flags & 8u) != 0u) tot += residual[outOff];
+            y[outOff] = tot;
+        }
+    };
+    emitRow(0u, sum0);
+    if (R >= 2u) emitRow(1u, sum1);
+    if (R >= 3u) emitRow(2u, sum2);
+    if (R >= 4u) emitRow(3u, sum3);
+}
+
+#define DEFINE_BATCH_DENSE_KERNEL(R) \
+kernel void vocello_talker_batch_dense_gemv_r##R##_f32( \
+    device const float* x [[buffer(0)]], \
+    device const void* weight [[buffer(1)]], \
+    device const void* addBias [[buffer(2)]], \
+    device float* y [[buffer(3)]], \
+    device const float* residual [[buffer(4)]], \
+    constant TalkerLinearParams& p [[buffer(5)]], \
+    uint2 tgid [[threadgroup_position_in_grid]], \
+    uint sgid [[simdgroup_index_in_threadgroup]], \
+    uint lane [[thread_index_in_simdgroup]] \
+) { talker_batch_dense_gemv_impl<R>(x, weight, addBias, y, residual, p, tgid, sgid, lane); }
+
+DEFINE_BATCH_DENSE_KERNEL(1)
+DEFINE_BATCH_DENSE_KERNEL(2)
+DEFINE_BATCH_DENSE_KERNEL(3)
+DEFINE_BATCH_DENSE_KERNEL(4)
+#undef DEFINE_BATCH_DENSE_KERNEL
+
+// Weight-sharing Q4 Gate + Up + SwiGLU GEMV across R rows in pure scalar registers!
+template <uint R>
+inline void talker_batch_q4_gate_up_swiglu_gemv_impl(
+    device const float* x,
+    device const uint32_t* gateW,
+    device const bfloat* gateS,
+    device const bfloat* gateB,
+    device const uint32_t* upW,
+    device const bfloat* upS,
+    device const bfloat* upB,
+    device float* y,
+    constant TalkerLinearParams& p,
+    uint2 tgid,
+    uint sgid,
+    uint lane
+) {
+    uint outIdx = tgid.x * 8u + sgid;
+    uint rowBase = tgid.y * R;
+    if (outIdx >= p.outFeatures || rowBase >= p.rows) return;
+
+    uint inF = p.inFeatures;
+    uint packedCols = inF >> 3;
+    uint numGroups = inF / p.groupSize;
+    uint64_t wOff = uint64_t(outIdx) * uint64_t(packedCols);
+    uint64_t gOff = uint64_t(outIdx) * uint64_t(numGroups);
+
+    device const uint32_t* gwRow = gateW + wOff;
+    device const bfloat* gsRow = gateS + gOff;
+    device const bfloat* gbRow = gateB + gOff;
+    device const uint32_t* uwRow = upW + wOff;
+    device const bfloat* usRow = upS + gOff;
+    device const bfloat* ubRow = upB + gOff;
+
+    device const float* xR0 = x + uint64_t(rowBase + 0u) * uint64_t(inF);
+    device const float* xR1 = (R >= 2u && rowBase + 1u < p.rows) ? (x + uint64_t(rowBase + 1u) * uint64_t(inF)) : xR0;
+    device const float* xR2 = (R >= 3u && rowBase + 2u < p.rows) ? (x + uint64_t(rowBase + 2u) * uint64_t(inF)) : xR0;
+    device const float* xR3 = (R >= 4u && rowBase + 3u < p.rows) ? (x + uint64_t(rowBase + 3u) * uint64_t(inF)) : xR0;
+
+    float gSum0 = 0.0f, gSum1 = 0.0f, gSum2 = 0.0f, gSum3 = 0.0f;
+    float uSum0 = 0.0f, uSum1 = 0.0f, uSum2 = 0.0f, uSum3 = 0.0f;
+    uint blocks = packedCols >> 2;
+    uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
+    for (uint blk = lane; blk < blocks; blk += 32u) {
+        uint groupIdx = blk >> blockShift;
+        float gsc = float(gsRow[groupIdx]);
+        float gbi = float(gbRow[groupIdx]);
+        float usc = float(usRow[groupIdx]);
+        float ubi = float(ubRow[groupIdx]);
+        uint baseW = blk << 2;
+        uint baseCol = baseW << 3;
+
+        float gDot0 = 0.0f, uDot0 = 0.0f, xSum0 = 0.0f;
+        float gDot1 = 0.0f, uDot1 = 0.0f, xSum1 = 0.0f;
+        float gDot2 = 0.0f, uDot2 = 0.0f, xSum2 = 0.0f;
+        float gDot3 = 0.0f, uDot3 = 0.0f, xSum3 = 0.0f;
+        #pragma unroll
+        for (uint u = 0; u < 4u; ++u) {
+            uint32_t gp = gwRow[baseW + u];
+            float4 gq0 = float4(float((gp >> 0) & 0xFu), float((gp >> 4) & 0xFu), float((gp >> 8) & 0xFu), float((gp >> 12) & 0xFu));
+            float4 gq1 = float4(float((gp >> 16) & 0xFu), float((gp >> 20) & 0xFu), float((gp >> 24) & 0xFu), float((gp >> 28) & 0xFu));
+
+            uint32_t up = uwRow[baseW + u];
+            float4 uq0 = float4(float((up >> 0) & 0xFu), float((up >> 4) & 0xFu), float((up >> 8) & 0xFu), float((up >> 12) & 0xFu));
+            float4 uq1 = float4(float((up >> 16) & 0xFu), float((up >> 20) & 0xFu), float((up >> 24) & 0xFu), float((up >> 28) & 0xFu));
+
+            uint colOff = baseCol + u * 8u;
+            {
+                float4 x0 = *(device const float4*)(xR0 + colOff);
+                float4 x1 = *(device const float4*)(xR0 + colOff + 4u);
+                float4 xs = x0 + x1;
+                xSum0 += (xs.x + xs.y) + (xs.z + xs.w);
+                gDot0 += dot(x0, gq0) + dot(x1, gq1);
+                uDot0 += dot(x0, uq0) + dot(x1, uq1);
+            }
+            if (R >= 2u) {
+                float4 x0 = *(device const float4*)(xR1 + colOff);
+                float4 x1 = *(device const float4*)(xR1 + colOff + 4u);
+                float4 xs = x0 + x1;
+                xSum1 += (xs.x + xs.y) + (xs.z + xs.w);
+                gDot1 += dot(x0, gq0) + dot(x1, gq1);
+                uDot1 += dot(x0, uq0) + dot(x1, uq1);
+            }
+            if (R >= 3u) {
+                float4 x0 = *(device const float4*)(xR2 + colOff);
+                float4 x1 = *(device const float4*)(xR2 + colOff + 4u);
+                float4 xs = x0 + x1;
+                xSum2 += (xs.x + xs.y) + (xs.z + xs.w);
+                gDot2 += dot(x0, gq0) + dot(x1, gq1);
+                uDot2 += dot(x0, uq0) + dot(x1, uq1);
+            }
+            if (R >= 4u) {
+                float4 x0 = *(device const float4*)(xR3 + colOff);
+                float4 x1 = *(device const float4*)(xR3 + colOff + 4u);
+                float4 xs = x0 + x1;
+                xSum3 += (xs.x + xs.y) + (xs.z + xs.w);
+                gDot3 += dot(x0, gq0) + dot(x1, gq1);
+                uDot3 += dot(x0, uq0) + dot(x1, uq1);
+            }
+        }
+        gSum0 += gDot0 * gsc + xSum0 * gbi;
+        uSum0 += uDot0 * usc + xSum0 * ubi;
+        if (R >= 2u) { gSum1 += gDot1 * gsc + xSum1 * gbi; uSum1 += uDot1 * usc + xSum1 * ubi; }
+        if (R >= 3u) { gSum2 += gDot2 * gsc + xSum2 * gbi; uSum2 += uDot2 * usc + xSum2 * ubi; }
+        if (R >= 4u) { gSum3 += gDot3 * gsc + xSum3 * gbi; uSum3 += uDot3 * usc + xSum3 * ubi; }
+    }
+    auto emitRow = [&](uint rOff, float gv, float uv) {
+        float gt = simd_sum(gv);
+        float ut = simd_sum(uv);
+        if (lane == 0u && (rowBase + rOff) < p.rows) {
+            y[uint64_t(rowBase + rOff) * uint64_t(p.outFeatures) + uint64_t(outIdx)] = talker_silu(gt) * ut;
+        }
+    };
+    emitRow(0u, gSum0, uSum0);
+    if (R >= 2u) emitRow(1u, gSum1, uSum1);
+    if (R >= 3u) emitRow(2u, gSum2, uSum2);
+    if (R >= 4u) emitRow(3u, gSum3, uSum3);
+}
+
+#define DEFINE_BATCH_GATE_UP_KERNEL(R) \
+kernel void vocello_talker_batch_q4_gate_up_swiglu_gemv_r##R##_f32( \
+    device const float* x [[buffer(0)]], \
+    device const uint32_t* gateW [[buffer(1)]], \
+    device const bfloat* gateS [[buffer(2)]], \
+    device const bfloat* gateB [[buffer(3)]], \
+    device const uint32_t* upW [[buffer(4)]], \
+    device const bfloat* upS [[buffer(5)]], \
+    device const bfloat* upB [[buffer(6)]], \
+    device float* y [[buffer(7)]], \
+    constant TalkerLinearParams& p [[buffer(8)]], \
+    uint2 tgid [[threadgroup_position_in_grid]], \
+    uint sgid [[simdgroup_index_in_threadgroup]], \
+    uint lane [[thread_index_in_simdgroup]] \
+) { talker_batch_q4_gate_up_swiglu_gemv_impl<R>(x, gateW, gateS, gateB, upW, upS, upB, y, p, tgid, sgid, lane); }
+
+DEFINE_BATCH_GATE_UP_KERNEL(1)
+DEFINE_BATCH_GATE_UP_KERNEL(2)
+DEFINE_BATCH_GATE_UP_KERNEL(3)
+DEFINE_BATCH_GATE_UP_KERNEL(4)
+#undef DEFINE_BATCH_GATE_UP_KERNEL
+
+// Batched Per-Head Q/K RMSNorm + 1D RoPE + Per-Slot KV Cache Write.
+// Grid: (numQHeads + numKVHeads, seqPerRow, batchSize), TG: (32, 1, 1)
+kernel void vocello_talker_batch_qk_norm_rope_kv_f32(
+    device float* q [[buffer(0)]],
+    device const float* kIn [[buffer(1)]],
+    device const float* vIn [[buffer(2)]],
+    device const void* qNormW [[buffer(3)]],
+    device const void* kNormW [[buffer(4)]],
+    device void* kCacheRaw [[buffer(5)]],     // [batchSize, kvCapacity, numKVHeads * headDim]
+    device void* vCacheRaw [[buffer(6)]],     // [batchSize, kvCapacity, numKVHeads * headDim]
+    constant TalkerBatchQKNormRoPEKVParams& p [[buffer(7)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    uint headSlot = tgid.x;
+    uint t = tgid.y;
+    uint b = tgid.z;
+    if (b >= p.batchSize || t >= p.seqPerRow || headSlot >= (p.numQHeads + p.numKVHeads)) return;
+    if ((p.activeMask & (1u << b)) == 0u) return;
+
+    const uint D = p.headDim;
+    const uint halfD = D >> 1;
+    const bool isQ = (headSlot < p.numQHeads);
+    const uint h = isQ ? headSlot : (headSlot - p.numQHeads);
+    const bool normIsBF16 = (p.flags & 1u) != 0u;
+    const bool kvIsFP32 = (p.flags & 4u) != 0u;
+
+    threadgroup float hBuf[128];
+
+    uint flatRow = b * p.seqPerRow + t;
+    uint64_t inBase = isQ
+        ? (uint64_t(flatRow) * uint64_t(p.numQHeads * D) + uint64_t(h * D))
+        : (uint64_t(flatRow) * uint64_t(p.numKVHeads * D) + uint64_t(h * D));
+
+    float sumSq = 0.0f;
+    for (uint d = lane; d < D; d += 32u) {
+        float v = isQ ? q[inBase + d] : kIn[inBase + d];
+        hBuf[d] = v;
+        sumSq += v * v;
+    }
+    sumSq = simd_sum(sumSq);
+    float invRms = rsqrt(sumSq / float(D) + p.rmsNormEps);
+
+    device const void* nw = isQ ? qNormW : kNormW;
+    for (uint d = lane; d < D; d += 32u) {
+        float w = normIsBF16 ? float(((device const bfloat*)nw)[d]) : ((device const float*)nw)[d];
+        hBuf[d] = hBuf[d] * invRms * w;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    uint absPos = p.posOffsets[b] + t;
+    uint cacheSlot = absPos;
+    if (p.kvKeep > 0u && p.kvWindow > 0u && absPos >= p.kvKeep) {
+        cacheSlot = p.kvKeep + ((absPos - p.kvKeep) % p.kvWindow);
+    }
+    if (!isQ && cacheSlot >= p.kvCapacity) return;
+
+    uint64_t kvBatchBase = uint64_t(b) * uint64_t(p.kvCapacity) * uint64_t(p.numKVHeads * D);
+    uint64_t kvBase = kvBatchBase + uint64_t(cacheSlot) * uint64_t(p.numKVHeads * D) + uint64_t(h * D);
+
+    for (uint pair = lane; pair < halfD; pair += 32u) {
+        float exponent = float(2u * pair) / float(D);
+        float invFreq = 1.0f / pow(p.ropeTheta, exponent);
+        float angle = float(absPos) * invFreq;
+        float c = cos(angle);
+        float s = sin(angle);
+
+        float x0 = hBuf[pair];
+        float x1 = hBuf[pair + halfD];
+        float y0 = x0 * c - x1 * s;
+        float y1 = x1 * c + x0 * s;
+
+        if (isQ) {
+            q[inBase + pair] = y0;
+            q[inBase + pair + halfD] = y1;
+        } else if (kvIsFP32) {
+            device float* kCache = (device float*)kCacheRaw;
+            device float* vCache = (device float*)vCacheRaw;
+            kCache[kvBase + pair] = y0;
+            kCache[kvBase + pair + halfD] = y1;
+            vCache[kvBase + pair] = vIn[inBase + pair];
+            vCache[kvBase + pair + halfD] = vIn[inBase + pair + halfD];
+        } else {
+            device half* kCache = (device half*)kCacheRaw;
+            device half* vCache = (device half*)vCacheRaw;
+            kCache[kvBase + pair] = half(y0);
+            kCache[kvBase + pair + halfD] = half(y1);
+            vCache[kvBase + pair] = half(vIn[inBase + pair]);
+            vCache[kvBase + pair + halfD] = half(vIn[inBase + pair + halfD]);
+        }
+    }
+}
+
+// Batched GQA FlashAttention SDPA with independent per-slot posOffsets & KV slices.
+// Uses the exact same `sdpa_attend_slot` helper as B=1 for 0-ULP bit-exactness & zero spills.
+// Grid: (numQHeads, seqPerRow, batchSize), TG: (32, 1, 1)
+kernel void vocello_talker_batch_gqa_sdpa_f32(
+    device const float* q [[buffer(0)]],
+    device const void* kCacheRaw [[buffer(1)]],
+    device const void* vCacheRaw [[buffer(2)]],
+    device float* out [[buffer(3)]],
+    constant TalkerBatchSDPAParams& p [[buffer(4)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    uint qh = tgid.x;
+    uint t = tgid.y;
+    uint b = tgid.z;
+    if (b >= p.batchSize || t >= p.seqPerRow || qh >= p.numQHeads) return;
+
+    const uint D = p.headDim;
+    const uint flatRow = b * p.seqPerRow + t;
+    const uint64_t qBase = uint64_t(flatRow) * uint64_t(p.numQHeads * D) + uint64_t(qh * D);
+    if ((p.activeMask & (1u << b)) == 0u) {
+        if (lane       < D) out[qBase + lane      ] = 0.0f;
+        if (lane + 32u < D) out[qBase + lane + 32u] = 0.0f;
+        if (lane + 64u < D) out[qBase + lane + 64u] = 0.0f;
+        if (lane + 96u < D) out[qBase + lane + 96u] = 0.0f;
+        return;
+    }
+
+    const uint gqaRatio = p.numQHeads / p.numKVHeads;
+    const uint kvh = qh / gqaRatio;
+    const uint kvStride = p.numKVHeads * D;
+    const bool kvIsFP32 = (p.kvIsFP32 != 0u);
+    const uint64_t kvElemBytes = kvIsFP32 ? 4ULL : 2ULL;
+    const uint64_t kvBatchByteOffset = uint64_t(b) * uint64_t(p.kvCapacity) * uint64_t(kvStride) * kvElemBytes;
+    device const void* kSlice = ((device const uint8_t*)kCacheRaw) + kvBatchByteOffset;
+    device const void* vSlice = ((device const uint8_t*)vCacheRaw) + kvBatchByteOffset;
+
+    float q0 = (lane       < D) ? q[qBase + lane      ] : 0.0f;
+    float q1 = (lane + 32u < D) ? q[qBase + lane + 32u] : 0.0f;
+    float q2 = (lane + 64u < D) ? q[qBase + lane + 64u] : 0.0f;
+    float q3 = (lane + 96u < D) ? q[qBase + lane + 96u] : 0.0f;
+
+    uint qPos = p.posOffsets[b] + t;
+    uint kEnd = qPos + 1u;
+
+    float runningMax = -INFINITY;
+    float runningSum = 0.0f;
+    float acc0 = 0.0f;
+    float acc1 = 0.0f;
+    float acc2 = 0.0f;
+    float acc3 = 0.0f;
+
+    const bool rotating = (p.kvKeep > 0u && p.kvWindow > 0u && kEnd > p.kvKeep + p.kvWindow);
+
+    uint phaseAEnd = rotating ? p.kvKeep : kEnd;
+    for (uint kPos = 0u; kPos < phaseAEnd; ++kPos) {
+        uint slot = kPos;
+        if (p.kvKeep > 0u && p.kvWindow > 0u && kPos >= p.kvKeep) {
+            slot = p.kvKeep + ((kPos - p.kvKeep) % p.kvWindow);
+        }
+        if (slot < p.kvCapacity) {
+            sdpa_attend_slot(slot, kvStride, kvh, D, lane, p.scale, kvIsFP32, kSlice, vSlice, q0, q1, q2, q3, runningMax, runningSum, acc0, acc1, acc2, acc3);
+        }
+    }
+
+    if (rotating) {
+        uint tailStart = kEnd - p.kvWindow;
+        for (uint kPos = tailStart; kPos < kEnd; ++kPos) {
+            uint slot = p.kvKeep + ((kPos - p.kvKeep) % p.kvWindow);
+            if (slot < p.kvCapacity) {
+                sdpa_attend_slot(slot, kvStride, kvh, D, lane, p.scale, kvIsFP32, kSlice, vSlice, q0, q1, q2, q3, runningMax, runningSum, acc0, acc1, acc2, acc3);
+            }
+        }
+    }
+
+    float invSum = 1.0f / runningSum;
+    if (lane       < D) out[qBase + lane      ] = acc0 * invSum;
+    if (lane + 32u < D) out[qBase + lane + 32u] = acc1 * invSum;
+    if (lane + 64u < D) out[qBase + lane + 64u] = acc2 * invSum;
+    if (lane + 96u < D) out[qBase + lane + 96u] = acc3 * invSum;
+}
+
+// Batched dense BF16/F32 codec embedding lookup across B slots.
+// Grid: (ceil(dim / 256), batchSize, 1), TG: (256, 1, 1)
+kernel void vocello_talker_batch_embed_dense_f32(
+    device const int32_t* codes [[buffer(0)]],
+    device const void* table [[buffer(1)]],
+    device float* out [[buffer(2)]],
+    constant TalkerBatchEmbedDenseParams& p [[buffer(3)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint d = gid.x;
+    uint b = gid.y;
+    if (d >= p.dim || b >= p.batchSize) return;
+    int32_t tok = codes[uint64_t(b) * uint64_t(p.codeGroupStride) + uint64_t(p.codeOffset)];
+    uint dstRow = b * p.dstRowStride + p.dstRowBase;
+    uint64_t dstIdx = uint64_t(dstRow) * uint64_t(p.dim) + uint64_t(d);
+    if (tok < 0 || uint(tok) >= p.vocabSize) {
+        out[dstIdx] = NAN;
+        return;
+    }
+    float val;
+    if ((p.flags & 2u) != 0u) {
+        val = ((device const float*)table)[uint64_t(tok) * uint64_t(p.dim) + uint64_t(d)];
+    } else {
+        val = float(((device const bfloat*)table)[uint64_t(tok) * uint64_t(p.dim) + uint64_t(d)]);
+    }
+    if ((p.flags & 1u) != 0u) {
+        out[dstIdx] += val;
+    } else {
+        out[dstIdx] = val;
+    }
+}
+
+// Batched single-dispatch sum of all 16 codec embeddings across B slots!
+// Grid: (ceil(dim / 256), batchSize, 1), TG: (256, 1, 1)
+kernel void vocello_talker_batch_sum_codec_embeds_f32(
+    device const int32_t* codes [[buffer(0)]],
+    device const uint8_t* weightsBase [[buffer(1)]],
+    device const uint64_t* byteOffsets [[buffer(2)]],
+    device float* out [[buffer(3)]],
+    constant TalkerBatchSumCodecEmbedsParams& p [[buffer(4)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint d = gid.x;
+    uint b = gid.y;
+    if (d >= p.dim || b >= p.batchSize) return;
+    if ((p.activeMask & (1u << b)) == 0u) return;
+
+    device const int32_t* rowCodes = codes + uint64_t(b) * uint64_t(p.numGroups);
+    uint64_t dstIdx = uint64_t(b) * uint64_t(p.dim) + uint64_t(d);
+    float acc = 0.0f;
+    for (uint g = 0; g < p.numGroups; ++g) {
+        int32_t tok = rowCodes[g];
+        uint vocab = (g == 0u) ? p.talkerVocab : p.cpVocab;
+        if (tok < 0 || uint(tok) >= vocab) {
+            out[dstIdx] = NAN;
+            return;
+        }
+        bool isF32 = (g == 0u) ? ((p.flags & 1u) != 0u) : ((p.flags & 2u) != 0u);
+        device const uint8_t* tbl = weightsBase + byteOffsets[g];
+        uint64_t idx = uint64_t(tok) * uint64_t(p.dim) + uint64_t(d);
+        if (isF32) {
+            acc += ((device const float*)tbl)[idx];
+        } else {
+            acc += float(((device const bfloat*)tbl)[idx]);
+        }
+    }
+    out[dstIdx] = acc;
+}
+
+// Batched GPU Sampler + AQ-04 Introspection + Philox4x32-10 across B slots (1 TG per slot).
+// Grid: (batchSize, 1, 1), TG: (256, 1, 1)
+kernel void vocello_talker_batch_sample_and_introspect_f32(
+    device const float* logits [[buffer(0)]],
+    device uint8_t* seenMasks [[buffer(1)]],
+    device int32_t* outCodes [[buffer(2)]],
+    device float* outIntrospect [[buffer(3)]],
+    device const uint8_t* paramsSlots [[buffer(4)]],
+    constant TalkerBatchSampleMeta& meta [[buffer(5)]],
+    uint b [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    if (b >= meta.batchSize) return;
+    TalkerSampleParams p = *(device const TalkerSampleParams*)(paramsSlots + uint64_t(b) * 64u);
+    device int32_t* rowCodes = outCodes + uint64_t(b) * uint64_t(meta.codeGroupStride);
+    device float* rowIntrospect = outIntrospect + uint64_t(b) * 2u;
+    if ((meta.activeMask & (1u << b)) == 0u) {
+        if (tid == 0u) {
+            rowCodes[p.outCodeOffset] = 0;
+            if ((p.flags & 16u) != 0u) {
+                rowIntrospect[0] = 0.0f;
+                rowIntrospect[1] = 0.0f;
+            }
+        }
+        return;
+    }
+
+    threadgroup float tgLogits[4096];
+    threadgroup float sgFloat[8];
+    threadgroup uint sgUint[8];
+    threadgroup uint anyNonFiniteShared;
+    threadgroup float sharedScalars[2];
+    threadgroup float tVals[256];
+    threadgroup uint tIdxs[256];
+
+    talker_sample_and_introspect_body(
+        logits + uint64_t(b) * uint64_t(p.vocabSize),
+        seenMasks + uint64_t(b) * uint64_t(meta.seenMaskStride),
+        rowCodes,
+        rowIntrospect,
+        p,
+        tgLogits, sgFloat, sgUint, anyNonFiniteShared, sharedScalars, tVals, tIdxs,
+        tid, sgid, lane
+    );
 }

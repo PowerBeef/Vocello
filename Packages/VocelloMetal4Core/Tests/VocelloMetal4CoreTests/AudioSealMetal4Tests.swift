@@ -211,6 +211,20 @@ final class AudioSealMetal4Tests: XCTestCase {
         corruptShapeFor: String? = nil,
         overrideDtypeFor: (name: String, dtype: String)? = nil
     ) throws -> URL {
+        let url = try Self.makeSyntheticAudioSealSafetensors(
+            omitting: omitted,
+            corruptShapeFor: corruptShapeFor,
+            overrideDtypeFor: overrideDtypeFor
+        )
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    static func makeSyntheticAudioSealSafetensors(
+        omitting omitted: String? = nil,
+        corruptShapeFor: String? = nil,
+        overrideDtypeFor: (name: String, dtype: String)? = nil
+    ) throws -> URL {
         var state: UInt64 = 0x56C0_2026_4000_0001
         func nextF16(scale: Float) -> UInt16 {
             state = state &* 6364136223846793005 &+ 1442695040888963407
@@ -308,11 +322,8 @@ final class AudioSealMetal4Tests: XCTestCase {
         fileData.append(headerData)
         fileData.append(payload)
 
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("VocelloM4AudioSeal-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("synthetic_audioseal.safetensors")
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VocelloM4AudioSeal-\(UUID().uuidString).safetensors")
         try fileData.write(to: url)
         return url
     }

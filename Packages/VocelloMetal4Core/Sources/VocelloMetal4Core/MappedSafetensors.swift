@@ -84,6 +84,12 @@ public final class MappedSafetensors {
     public let residencySet: any MTLResidencySet
     public let tensors: [String: SafetensorsTensorView]
 
+    /// Number of awake engines currently keeping this mapped weight buffer attached to a GPU residency set.
+    public private(set) var activeResidentOwnerCount: Int = 0
+    /// Whether `MADV_DONTNEED` has been issued for this mapping since its last active resident wake.
+    public private(set) var isAdvisedDontNeed: Bool = false
+    private var needsDeferredDontNeed: Bool = false
+
     public init(url: URL, device: any MTLDevice) throws {
         self.url = url
         let fileName = url.lastPathComponent
@@ -194,13 +200,57 @@ public final class MappedSafetensors {
     /// Call after removing `residencySet` from the `MTL4CommandQueue`.
     @discardableResult
     public func adviseDontNeed() -> Int32 {
-        unsafe madvise(buffer.contents(), mappedByteLength, MADV_DONTNEED)
+        let rc = unsafe madvise(buffer.contents(), mappedByteLength, MADV_DONTNEED)
+        if rc == 0 {
+            isAdvisedDontNeed = true
+        }
+        return rc
     }
 
     /// Advises the kernel to prefetch file-backed pages ahead of an upcoming synthesis pass.
     @discardableResult
     public func adviseWillNeed() -> Int32 {
-        unsafe madvise(buffer.contents(), mappedByteLength, MADV_WILLNEED)
+        isAdvisedDontNeed = false
+        return unsafe madvise(buffer.contents(), mappedByteLength, MADV_WILLNEED)
+    }
+
+    /// Records an awake engine owning GPU residency on this mapping (e.g. shared between
+    /// `Metal4MimiDecoder` and `Metal4MimiEncoder`, or `Metal4TalkerEngine` and `Metal4SpeakerEncoder`).
+    /// Advises `MADV_WILLNEED` only on the `0 -> 1` transition when requested.
+    func retainResidency(adviseIfFirst: Bool = false) {
+        activeResidentOwnerCount += 1
+        needsDeferredDontNeed = false
+        if activeResidentOwnerCount == 1 {
+            if adviseIfFirst {
+                adviseWillNeed()
+            } else {
+                isAdvisedDontNeed = false
+            }
+        }
+    }
+
+    /// Releases one engine's GPU residency ownership on this mapping. Issues `MADV_DONTNEED`
+    /// only on the `1 -> 0` transition when no GPU submission is in flight; otherwise records
+    /// a deferred advice to be flushed once the queue drains.
+    func releaseResidency(canAdviseDontNeed: Bool) {
+        if activeResidentOwnerCount > 0 {
+            activeResidentOwnerCount -= 1
+        }
+        if activeResidentOwnerCount == 0 {
+            if canAdviseDontNeed {
+                adviseDontNeed()
+                needsDeferredDontNeed = false
+            } else {
+                needsDeferredDontNeed = true
+            }
+        }
+    }
+
+    /// Flushes a deferred `MADV_DONTNEED` once all resident owners are hibernated and the GPU is idle.
+    func flushDeferredDontNeedIfIdle(canAdviseDontNeed: Bool) {
+        guard activeResidentOwnerCount == 0, needsDeferredDontNeed, canAdviseDontNeed else { return }
+        adviseDontNeed()
+        needsDeferredDontNeed = false
     }
 
     /// Reads an aligned FP32 copy of any F32, F16, or BF16 tensor on CPU (for small configs/tests).
@@ -344,6 +394,12 @@ public final class AlignedStagedSafetensors {
     public let buffer: any MTLBuffer
     public let residencySet: any MTLResidencySet
     public let tensors: [String: SafetensorsTensorView]
+
+    /// Number of awake engines currently keeping this mapped weight buffer attached to a GPU residency set.
+    public private(set) var activeResidentOwnerCount: Int = 0
+    /// Whether `MADV_DONTNEED` has been issued for this mapping since its last active resident wake.
+    public private(set) var isAdvisedDontNeed: Bool = false
+    private var needsDeferredDontNeed: Bool = false
 
     public init(
         url: URL,

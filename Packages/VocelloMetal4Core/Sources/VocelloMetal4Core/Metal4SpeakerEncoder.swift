@@ -88,9 +88,11 @@ public final class Metal4SpeakerEncoder {
 
     /// Number of bytes copied into a fallback staging buffer (0 when all tensors are read zero-copy from `MAP_SHARED`).
     public var stagedWeightBytes: Int { stagedBuffer?.length ?? 0 }
+    public private(set) var isHibernated: Bool = false
 
     private let runtime: Metal4Runtime
     private let mapped: MappedSafetensors
+    private let usesZeroCopyMappedBuffer: Bool
     private let stagedBuffer: (any MTLBuffer)?
     private let persistentBuffers: [any MTLBuffer]
     private let residencySet: any MTLResidencySet
@@ -373,11 +375,10 @@ public final class Metal4SpeakerEncoder {
         self.aspConv = finalizeConv(pAspConv)
         self.fc = finalizeConv(pFC)
 
+        self.usesZeroCopyMappedBuffer = usesZeroCopy
         var residentBuffers: [any MTLBuffer] = []
         if usesZeroCopy {
             residentBuffers.append(mapped.buffer)
-        } else {
-            mapped.adviseDontNeed()
         }
         if let stagedBuf {
             residentBuffers.append(stagedBuf)
@@ -385,10 +386,50 @@ public final class Metal4SpeakerEncoder {
         self.persistentBuffers = residentBuffers
         self.residencySet = try runtime.makeResidencySet(buffers: residentBuffers, label: "Vocello.ECAPA.Residency")
         runtime.attachResidencySet(self.residencySet)
+        if usesZeroCopy {
+            mapped.retainResidency()
+        } else if mapped.activeResidentOwnerCount == 0 && !runtime.hasInFlightSubmissions {
+            mapped.adviseDontNeed()
+        }
     }
 
     deinit {
+        runtime.drainCompletedSubmissions()
+        if !isHibernated {
+            runtime.detachResidencySet(residencySet)
+            if usesZeroCopyMappedBuffer {
+                mapped.releaseResidency(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+            }
+        } else if usesZeroCopyMappedBuffer {
+            mapped.flushDeferredDontNeedIfIdle(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+        }
+    }
+
+    /// Detaches weight residency and advises Darwin VM (`MADV_DONTNEED`) to reclaim clean weight pages
+    /// when no sibling engine shares residency on the underlying mapping.
+    public func hibernate() {
+        runtime.drainCompletedSubmissions()
+        if isHibernated {
+            if usesZeroCopyMappedBuffer {
+                mapped.flushDeferredDontNeedIfIdle(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+            }
+            return
+        }
         runtime.detachResidencySet(residencySet)
+        if usesZeroCopyMappedBuffer {
+            mapped.releaseResidency(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+        }
+        isHibernated = true
+    }
+
+    /// Re-attaches weight residency ahead of speaker encoding (also invoked automatically on demand).
+    public func wake() {
+        guard isHibernated else { return }
+        runtime.attachResidencySet(residencySet)
+        if usesZeroCopyMappedBuffer {
+            mapped.retainResidency(adviseIfFirst: true)
+        }
+        isHibernated = false
     }
 
     /// End-to-end speaker embedding extraction from mono 24 kHz reference audio.
@@ -411,6 +452,7 @@ public final class Metal4SpeakerEncoder {
         guard melFeatures.allSatisfy(\.isFinite) else {
             throw Metal4Error.invalidInput("ECAPA melFeatures contain non-finite values.")
         }
+        wake()
 
         let H = configuration.hiddenChannels     // 512
         let chunkC = H / configuration.res2netScale // 64

@@ -746,7 +746,7 @@ final class TalkerMetal4Tests: XCTestCase {
 
     // MARK: - Deterministic Synthetic Safetensors Builder
 
-    private static func writeSyntheticTalker(
+    static func writeSyntheticTalker(
         withMTP: Bool,
         seed: UInt64,
         corruptTensorWithNaN: String? = nil,
@@ -754,7 +754,8 @@ final class TalkerMetal4Tests: XCTestCase {
         denseLinears: Bool = false,
         mixedCPCodecDtypes: Bool = false,
         q8CodecEmbedding: Bool = false,
-        boostEOSBias: Float? = nil
+        boostEOSBias: Float? = nil,
+        corruptTensorRow: (name: String, row: Int)? = nil
     ) throws -> URL {
         var st = seed
         func nextU64() -> UInt64 {
@@ -774,12 +775,20 @@ final class TalkerMetal4Tests: XCTestCase {
             if name == corruptTensorWithNaN, !bits.isEmpty {
                 bits[0] = 0x7FC0 // quiet NaN in BF16
             }
+            if let cr = corruptTensorRow, cr.name == name, shape.count == 2 {
+                let idx = cr.row * shape[1]
+                if idx >= 0 && idx < bits.count { bits[idx] = 0x7FC0 }
+            }
             entries.append((name, "BF16", shape, bits.withUnsafeBytes { unsafe Data($0) }))
         }
         func addF32(_ name: String, _ shape: [Int], _ vals: [Float]) {
             var copy = vals
             if name == corruptTensorWithNaN, !copy.isEmpty {
                 copy[0] = .nan
+            }
+            if let cr = corruptTensorRow, cr.name == name, shape.count == 2 {
+                let idx = cr.row * shape[1]
+                if idx >= 0 && idx < copy.count { copy[idx] = .nan }
             }
             entries.append((name, "F32", shape, copy.withUnsafeBytes { unsafe Data($0) }))
         }

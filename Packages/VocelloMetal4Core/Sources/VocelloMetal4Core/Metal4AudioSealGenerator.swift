@@ -82,6 +82,8 @@ public final class Metal4AudioSealGenerator {
         let hidden: Int
     }
 
+    public private(set) var isHibernated: Bool = false
+
     private let runtime: Metal4Runtime
     private let weightBuffer: any MTLBuffer
     private let residencySet: any MTLResidencySet
@@ -381,7 +383,25 @@ public final class Metal4AudioSealGenerator {
     }
 
     deinit {
+        runtime.drainCompletedSubmissions()
+        if !isHibernated {
+            runtime.detachResidencySet(residencySet)
+        }
+    }
+
+    /// Detaches GPU weight residency for fast idle/background hibernation without discarding weights.
+    public func hibernate() {
+        runtime.drainCompletedSubmissions()
+        guard !isHibernated else { return }
         runtime.detachResidencySet(residencySet)
+        isHibernated = true
+    }
+
+    /// Re-attaches GPU weight residency ahead of inference (also invoked automatically on demand).
+    public func wake() {
+        guard isHibernated else { return }
+        runtime.attachResidencySet(residencySet)
+        isHibernated = false
     }
 
     /// Exact P09-04 finite guard matching `AudioSealGenerator.markedSample`.
@@ -428,6 +448,7 @@ public final class Metal4AudioSealGenerator {
 
     public func watermarkDelta(pcm: [Float]) throws -> [Float] {
         guard !pcm.isEmpty else { return [] }
+        wake()
         let encBottleneck = try runEncoderConvs(samples: pcm)
         let frameOut = try runFrameStages(bottleneck: encBottleneck.values, frames: encBottleneck.frames)
         let rawDelta = try runDecoderConvs(sequence: frameOut, frames: encBottleneck.frames)
@@ -461,6 +482,7 @@ public final class Metal4AudioSealGenerator {
         guard !pcm.isEmpty else {
             return ([], StageTimingBreakdown(encoderMs: 0, frameStagesMs: 0, decoderMs: 0))
         }
+        wake()
         let stride = Self.totalStride
         let totalFrames = (pcm.count + stride - 1) / stride
         let (twoMargins, mOverflow) = marginFrames.multipliedReportingOverflow(by: 2)

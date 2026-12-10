@@ -266,6 +266,28 @@ final class SpeakerEncoderMetal4Tests: XCTestCase {
         misalignFirstTensorBy2Bytes: Bool = false,
         omitting omitted: String? = nil
     ) throws -> URL {
+        let url = try Self.makeSyntheticSpeakerEncoder(
+            encDim: encDim,
+            hiddenChannels: hiddenChannels,
+            seChannels: seChannels,
+            attnChannels: attnChannels,
+            torchLayout: torchLayout,
+            misalignFirstTensorBy2Bytes: misalignFirstTensorBy2Bytes,
+            omitting: omitted
+        )
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    static func makeSyntheticSpeakerEncoder(
+        encDim: Int,
+        hiddenChannels: Int,
+        seChannels: Int,
+        attnChannels: Int,
+        torchLayout: Bool,
+        misalignFirstTensorBy2Bytes: Bool = false,
+        omitting omitted: String? = nil
+    ) throws -> URL {
         var state: UInt64 = 0xEC4A_2026_4000_0002
         func nextBF16Float(scale: Float) -> Float {
             state = state &* 6364136223846793005 &+ 1442695040888963407
@@ -363,11 +385,8 @@ final class SpeakerEncoderMetal4Tests: XCTestCase {
         fileData.append(headerData)
         fileData.append(payload)
 
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("VocelloM4ECAPA-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("synthetic_ecapa.safetensors")
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VocelloM4ECAPA-\(UUID().uuidString).safetensors")
         try fileData.write(to: url)
         return url
     }

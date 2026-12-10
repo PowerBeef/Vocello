@@ -210,6 +210,7 @@ public final class Metal4MimiDecoder {
     }
 
     public let configuration: Configuration
+    public private(set) var isHibernated: Bool = false
 
     private let runtime: Metal4Runtime
     private let mapped: MappedSafetensors
@@ -565,13 +566,42 @@ public final class Metal4MimiDecoder {
         self.persistentBuffers = [mapped.buffer, rvqRefsBuf]
         self.residencySet = try runtime.makeResidencySet(buffers: persistentBuffers, label: "Vocello.MimiDec.Residency")
         runtime.attachResidencySet(self.residencySet)
+        mapped.retainResidency()
     }
 
     deinit {
+        runtime.drainCompletedSubmissions()
         if let kvRes = streamState?.kvResidency {
             runtime.detachResidencySet(kvRes)
         }
+        if !isHibernated {
+            runtime.detachResidencySet(residencySet)
+            mapped.releaseResidency(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+        } else {
+            mapped.flushDeferredDontNeedIfIdle(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+        }
+    }
+
+    /// Releases streaming state, detaches GPU weight residency, and advises `MADV_DONTNEED`
+    /// when no sibling engine shares residency on the underlying mapping.
+    public func hibernate() {
+        runtime.drainCompletedSubmissions()
+        resetStreamingState()
+        if isHibernated {
+            mapped.flushDeferredDontNeedIfIdle(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+            return
+        }
         runtime.detachResidencySet(residencySet)
+        mapped.releaseResidency(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+        isHibernated = true
+    }
+
+    /// Re-attaches weight residency ahead of Mimi decoding (also invoked automatically on demand).
+    public func wake() {
+        guard isHibernated else { return }
+        runtime.attachResidencySet(residencySet)
+        mapped.retainResidency(adviseIfFirst: true)
+        isHibernated = false
     }
 
     // MARK: - Public Decode APIs
@@ -589,6 +619,7 @@ public final class Metal4MimiDecoder {
         }
         try validateCodes(codes, frameCount: frameCount)
         if frameCount == 0 { return [] }
+        wake()
 
         let nQ = configuration.numQuantizers
         let up = configuration.totalUpsample
@@ -624,6 +655,7 @@ public final class Metal4MimiDecoder {
     public func decodeWhole(codes: [Int32], frameCount: Int) throws -> [Float] {
         try validateCodes(codes, frameCount: frameCount)
         if frameCount == 0 { return [] }
+        wake()
         return try runForward(codes: codes, frameCount: frameCount, state: nil)
     }
 
@@ -632,6 +664,7 @@ public final class Metal4MimiDecoder {
     public func streamingStep(codes: [Int32], frameCount: Int) throws -> [Float] {
         try validateCodes(codes, frameCount: frameCount)
         if frameCount == 0 { return [] }
+        wake()
         let isNewState = (streamState == nil)
         let state = streamState ?? StreamingState(upsampleCount: upsampleStages.count, blockCount: decoderBlocks.count)
         do {

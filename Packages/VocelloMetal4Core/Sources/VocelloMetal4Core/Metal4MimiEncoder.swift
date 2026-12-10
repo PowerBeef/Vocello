@@ -140,6 +140,7 @@ public final class Metal4MimiEncoder {
     }
 
     public let configuration: Configuration
+    public private(set) var isHibernated: Bool = false
 
     private let runtime: Metal4Runtime
     private let mapped: MappedSafetensors
@@ -451,10 +452,38 @@ public final class Metal4MimiEncoder {
 
         self.residencySet = try runtime.makeResidencySet(buffers: [mapped.buffer], label: "Vocello.MimiEnc.Residency")
         runtime.attachResidencySet(self.residencySet)
+        mapped.retainResidency()
     }
 
     deinit {
+        runtime.drainCompletedSubmissions()
+        if !isHibernated {
+            runtime.detachResidencySet(residencySet)
+            mapped.releaseResidency(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+        } else {
+            mapped.flushDeferredDontNeedIfIdle(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+        }
+    }
+
+    /// Detaches weight residency and advises `MADV_DONTNEED` when no sibling engine shares
+    /// residency on the underlying mapping.
+    public func hibernate() {
+        runtime.drainCompletedSubmissions()
+        if isHibernated {
+            mapped.flushDeferredDontNeedIfIdle(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+            return
+        }
         runtime.detachResidencySet(residencySet)
+        mapped.releaseResidency(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+        isHibernated = true
+    }
+
+    /// Re-attaches weight residency ahead of Mimi encoding (also invoked automatically on demand).
+    public func wake() {
+        guard isHibernated else { return }
+        runtime.attachResidencySet(residencySet)
+        mapped.retainResidency(adviseIfFirst: true)
+        isHibernated = false
     }
 
     // MARK: - Public Encode API
@@ -468,6 +497,7 @@ public final class Metal4MimiEncoder {
         guard monoPCM.allSatisfy(\.isFinite) else {
             throw Metal4Error.invalidInput("Mimi encoder input contains NaN or infinite samples.")
         }
+        wake()
 
         let cfg = configuration
 

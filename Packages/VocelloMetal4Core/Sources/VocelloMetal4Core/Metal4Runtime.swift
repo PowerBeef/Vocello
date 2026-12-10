@@ -203,6 +203,25 @@ public final class Metal4Runtime {
         return set
     }
 
+    public var hasInFlightSubmissions: Bool {
+        sharedEvent.signaledValue < lastCommittedEventValue
+    }
+
+    public var attachedResidencySetCount: Int {
+        attachedResidencySets.count
+    }
+
+    public func drainCompletedSubmissions() {
+        drainCompletedInFlightResources()
+    }
+
+    public func requireIdle() throws {
+        drainCompletedInFlightResources()
+        guard sharedEvent.signaledValue >= lastCommittedEventValue else {
+            throw Metal4Error.gpuStillBusy(eventValue: lastCommittedEventValue)
+        }
+    }
+
     public func isResidencySetAttached(_ set: any MTLResidencySet) -> Bool {
         attachedResidencySets[ObjectIdentifier(set as AnyObject)] != nil
     }

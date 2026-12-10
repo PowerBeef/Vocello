@@ -103,7 +103,7 @@ public final class Metal4TalkerEngine {
     }
 
     // Mirror structs matching TalkerKernels.metal exactly.
-    private struct TalkerLinearParams: BitwiseCopyable {
+    struct TalkerLinearParams: BitwiseCopyable {
         var rows: UInt32
         var inFeatures: UInt32
         var outFeatures: UInt32
@@ -111,14 +111,14 @@ public final class Metal4TalkerEngine {
         var flags: UInt32
     }
 
-    private struct TalkerNormParams: BitwiseCopyable {
+    struct TalkerNormParams: BitwiseCopyable {
         var rows: UInt32
         var dim: UInt32
         var eps: Float
         var weightIsBF16: UInt32
     }
 
-    private struct TalkerQKNormRoPEKVParams: BitwiseCopyable {
+    struct TalkerQKNormRoPEKVParams: BitwiseCopyable {
         var seqLen: UInt32
         var numQHeads: UInt32
         var numKVHeads: UInt32
@@ -134,7 +134,7 @@ public final class Metal4TalkerEngine {
         var mropeW: UInt32
     }
 
-    private struct TalkerSDPAParams: BitwiseCopyable {
+    struct TalkerSDPAParams: BitwiseCopyable {
         var seqLen: UInt32
         var numQHeads: UInt32
         var numKVHeads: UInt32
@@ -154,7 +154,7 @@ public final class Metal4TalkerEngine {
         var groupSize: UInt32
     }
 
-    private struct TalkerEmbedBF16Params: BitwiseCopyable {
+    struct TalkerEmbedBF16Params: BitwiseCopyable {
         var count: UInt32
         var dim: UInt32
         var vocabSize: UInt32
@@ -163,7 +163,7 @@ public final class Metal4TalkerEngine {
         var flags: UInt32
     }
 
-    private struct TalkerFusedQKVParams: BitwiseCopyable {
+    struct TalkerFusedQKVParams: BitwiseCopyable {
         var rows: UInt32
         var inFeatures: UInt32
         var qOutFeatures: UInt32
@@ -174,7 +174,7 @@ public final class Metal4TalkerEngine {
         var flags: UInt32
     }
 
-    private struct TalkerFusedGateUpParams: BitwiseCopyable {
+    struct TalkerFusedGateUpParams: BitwiseCopyable {
         var rows: UInt32
         var inFeatures: UInt32
         var outFeatures: UInt32
@@ -183,7 +183,7 @@ public final class Metal4TalkerEngine {
         var normIsBF16: UInt32
     }
 
-    private struct TalkerSumCodecEmbedsParams: BitwiseCopyable {
+    struct TalkerSumCodecEmbedsParams: BitwiseCopyable {
         var dim: UInt32
         var numGroups: UInt32
         var talkerVocab: UInt32
@@ -191,7 +191,7 @@ public final class Metal4TalkerEngine {
         var flags: UInt32
     }
 
-    private struct TalkerSampleParams: BitwiseCopyable {
+    struct TalkerSampleParams: BitwiseCopyable {
         var vocabSize: UInt32
         var codecVocabSize: UInt32
         var eosTokenId: UInt32
@@ -208,13 +208,13 @@ public final class Metal4TalkerEngine {
         var codebookIndex: UInt32
     }
 
-    private enum LinearEncoding {
+    enum LinearEncoding {
         case q4(weightAddr: UInt64, scalesAddr: UInt64, biasesAddr: UInt64, groupSize: Int)
         case q8(weightAddr: UInt64, scalesAddr: UInt64, biasesAddr: UInt64, groupSize: Int)
         case dense(weightAddr: UInt64, isF32: Bool)
     }
 
-    private struct LinearWeights {
+    struct LinearWeights {
         let encoding: LinearEncoding
         let addBiasAddr: UInt64 // 0 if none
         let addBiasIsBF16: Bool
@@ -223,24 +223,24 @@ public final class Metal4TalkerEngine {
         var hasAddBias: Bool { addBiasAddr != 0 }
     }
 
-    private struct NormWeights {
+    struct NormWeights {
         let addr: UInt64
         let isBF16: Bool
         let dim: Int
     }
 
-    private enum EmbeddingEncoding {
+    enum EmbeddingEncoding {
         case q8(weightAddr: UInt64, scalesAddr: UInt64, biasesAddr: UInt64, groupSize: Int)
         case dense(weightAddr: UInt64, isF32: Bool)
     }
 
-    private struct EmbeddingWeights {
+    struct EmbeddingWeights {
         let encoding: EmbeddingEncoding
         let vocabSize: Int
         let dim: Int
     }
 
-    private struct DecoderLayerWeights {
+    struct DecoderLayerWeights {
         let inputNorm: NormWeights
         let qProj: LinearWeights
         let kProj: LinearWeights
@@ -378,47 +378,65 @@ public final class Metal4TalkerEngine {
         }
     }
 
-    public let configuration: Configuration
+    private struct WeakBatchSession {
+        weak var session: Metal4TalkerBatchSession?
+    }
 
-    private let runtime: Metal4Runtime
-    private let mapped: MappedSafetensors
+    public let configuration: Configuration
+    public private(set) var isHibernated: Bool = false
+
+    let runtime: Metal4Runtime
+    let mapped: MappedSafetensors
     private let residencySet: any MTLResidencySet
-    private let codecEmbedTablePtrsBuf: (any MTLBuffer)?
-    private let codecEmbedSumFlags: UInt32
+    private var liveBatchSessions: [WeakBatchSession] = []
+    let codecEmbedTablePtrsBuf: (any MTLBuffer)?
+    let codecEmbedSumFlags: UInt32
 
     private let textEmbedding: EmbeddingWeights
     private let textProjFC1: LinearWeights
     private let textProjFC2: LinearWeights
-    private let codecEmbedding: EmbeddingWeights
-    private let talkerLayers: [DecoderLayerWeights]
-    private let talkerNorm: NormWeights
-    private let codecHead: LinearWeights
+    let codecEmbedding: EmbeddingWeights
+    let talkerLayers: [DecoderLayerWeights]
+    let talkerNorm: NormWeights
+    let codecHead: LinearWeights
 
-    private let mtpProjection: LinearWeights?
-    private let cpCodecEmbeddings: [EmbeddingWeights]
-    private let cpLayers: [DecoderLayerWeights]
-    private let cpNorm: NormWeights
-    private let cpLMHeads: [LinearWeights]
+    let mtpProjection: LinearWeights?
+    let cpCodecEmbeddings: [EmbeddingWeights]
+    let cpLayers: [DecoderLayerWeights]
+    let cpNorm: NormWeights
+    let cpLMHeads: [LinearWeights]
 
-    private let q4GemvPipe: any MTLComputePipelineState
-    private let q8GemvPipe: any MTLComputePipelineState
-    private let denseGemvPipe: any MTLComputePipelineState
-    private let q4GateUpSwigluPipe: any MTLComputePipelineState
-    private let rmsnormQKVGemvPipe: any MTLComputePipelineState
-    private let rmsnormQ4GateUpSwigluPipe: any MTLComputePipelineState
-    private let rmsnormQ4GemvPipe: any MTLComputePipelineState
-    private let sumCodecEmbedsPipe: any MTLComputePipelineState
-    private let q4GemmTiledPipe: any MTLComputePipelineState
-    private let q8GemmTiledPipe: any MTLComputePipelineState
-    private let denseGemmTiledPipe: any MTLComputePipelineState
-    private let rmsNormPipe: any MTLComputePipelineState
-    private let swigluPipe: any MTLComputePipelineState
-    private let vecAddPipe: any MTLComputePipelineState
-    private let embedQ8Pipe: any MTLComputePipelineState
-    private let embedDensePipe: any MTLComputePipelineState
-    private let qkNormRopeKVPipe: any MTLComputePipelineState
-    private let gqaSDPAPipe: any MTLComputePipelineState
-    private let samplePipe: any MTLComputePipelineState
+    let q4GemvPipe: any MTLComputePipelineState
+    let q8GemvPipe: any MTLComputePipelineState
+    let denseGemvPipe: any MTLComputePipelineState
+    let q4GateUpSwigluPipe: any MTLComputePipelineState
+    let rmsnormQKVGemvPipe: any MTLComputePipelineState
+    let rmsnormQ4GateUpSwigluPipe: any MTLComputePipelineState
+    let rmsnormQ4GemvPipe: any MTLComputePipelineState
+    let sumCodecEmbedsPipe: any MTLComputePipelineState
+    let q4GemmTiledPipe: any MTLComputePipelineState
+    let q8GemmTiledPipe: any MTLComputePipelineState
+    let denseGemmTiledPipe: any MTLComputePipelineState
+    let rmsNormPipe: any MTLComputePipelineState
+    let swigluPipe: any MTLComputePipelineState
+    let vecAddPipe: any MTLComputePipelineState
+    let embedQ8Pipe: any MTLComputePipelineState
+    let embedDensePipe: any MTLComputePipelineState
+    let qkNormRopeKVPipe: any MTLComputePipelineState
+    let gqaSDPAPipe: any MTLComputePipelineState
+    let samplePipe: any MTLComputePipelineState
+
+    // Weight-sharing B=1..4 batched decode pipelines (specialized for R = 1, 2, 3, 4; zero spills)
+    let batchQ4GemvPipes: [any MTLComputePipelineState]
+    let batchQ8GemvPipes: [any MTLComputePipelineState]
+    let batchQKVGemvPipes: [any MTLComputePipelineState]
+    let batchDenseGemvPipes: [any MTLComputePipelineState]
+    let batchQ4GateUpSwigluPipes: [any MTLComputePipelineState]
+    let batchQKNormRopeKVPipe: any MTLComputePipelineState
+    let batchGQASDPAPipe: any MTLComputePipelineState
+    let batchEmbedDensePipe: any MTLComputePipelineState
+    let batchSumCodecEmbedsPipe: any MTLComputePipelineState
+    let batchSamplePipe: any MTLComputePipelineState
 
     private var decodeState: DecodeState?
 
@@ -496,6 +514,17 @@ public final class Metal4TalkerEngine {
         self.qkNormRopeKVPipe = try runtime.pipeline(named: "vocello_talker_qk_norm_rope_kv_f32")
         self.gqaSDPAPipe = try runtime.pipeline(named: "vocello_talker_gqa_sdpa_f32")
         self.samplePipe = try runtime.pipeline(named: "vocello_talker_sample_and_introspect_f32")
+
+        self.batchQ4GemvPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_q4_gemv_r\($0)_f32") }
+        self.batchQ8GemvPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_q8_gemv_r\($0)_f32") }
+        self.batchQKVGemvPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_qkv_gemv_r\($0)_f32") }
+        self.batchDenseGemvPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_dense_gemv_r\($0)_f32") }
+        self.batchQ4GateUpSwigluPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_q4_gate_up_swiglu_gemv_r\($0)_f32") }
+        self.batchQKNormRopeKVPipe = try runtime.pipeline(named: "vocello_talker_batch_qk_norm_rope_kv_f32")
+        self.batchGQASDPAPipe = try runtime.pipeline(named: "vocello_talker_batch_gqa_sdpa_f32")
+        self.batchEmbedDensePipe = try runtime.pipeline(named: "vocello_talker_batch_embed_dense_f32")
+        self.batchSumCodecEmbedsPipe = try runtime.pipeline(named: "vocello_talker_batch_sum_codec_embeds_f32")
+        self.batchSamplePipe = try runtime.pipeline(named: "vocello_talker_batch_sample_and_introspect_f32")
 
         let baseAddr = mapped.buffer.gpuAddress
 
@@ -866,16 +895,23 @@ public final class Metal4TalkerEngine {
         }
         self.residencySet = try runtime.makeResidencySet(buffers: residentBuffers, label: "Vocello.Talker.WeightsRes")
         runtime.attachResidencySet(self.residencySet)
+        mapped.retainResidency()
     }
 
     deinit {
+        runtime.drainCompletedSubmissions()
         if let state = decodeState {
             if let kvRes = state.kvResidency {
                 runtime.detachResidencySet(kvRes)
             }
             runtime.detachResidencySet(state.scratchResidency)
         }
-        runtime.detachResidencySet(residencySet)
+        if !isHibernated {
+            runtime.detachResidencySet(residencySet)
+            mapped.releaseResidency(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+        } else {
+            mapped.flushDeferredDontNeedIfIdle(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+        }
     }
 
     /// Releases all persistent KV caches, decode scratch buffers, and repetition state immediately.
@@ -888,6 +924,51 @@ public final class Metal4TalkerEngine {
             runtime.detachResidencySet(state.scratchResidency)
         }
         decodeState = nil
+    }
+
+    /// Releases decode KV/scratch caches (including any live batch sessions), detaches GPU weight
+    /// residency, and advises Darwin VM (`MADV_DONTNEED`) when no sibling engine shares residency
+    /// on the underlying mapping.
+    public func hibernate() {
+        runtime.drainCompletedSubmissions()
+        resetState()
+        liveBatchSessions = liveBatchSessions.filter { $0.session != nil }
+        for box in liveBatchSessions {
+            box.session?.hibernate()
+        }
+        if isHibernated {
+            mapped.flushDeferredDontNeedIfIdle(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+            return
+        }
+        runtime.detachResidencySet(residencySet)
+        mapped.releaseResidency(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
+        isHibernated = true
+    }
+
+    /// Re-attaches weight residency ahead of synthesis (also invoked automatically on demand).
+    public func wake() {
+        guard isHibernated else { return }
+        runtime.attachResidencySet(residencySet)
+        mapped.retainResidency(adviseIfFirst: true)
+        isHibernated = false
+    }
+
+    /// Creates a weight-sharing `B = 1..4` batched decode session backed by this engine's zero-copy weights.
+    /// Each slot maintains independent KV history, repetition state, and Philox4x32-10 seed while
+    /// producing bit-identical tokens to `B = 1` decode.
+    public func makeBatchSession(
+        batchSize: Int,
+        cacheMode: KVCacheMode = .linear
+    ) throws -> Metal4TalkerBatchSession {
+        guard batchSize >= 1 && batchSize <= 4 else {
+            throw Metal4Error.invalidInput("Metal4TalkerBatchSession requires batchSize in 1...4 (got \(batchSize)).")
+        }
+        try validateCacheMode(cacheMode)
+        wake()
+        let session = try Metal4TalkerBatchSession(engine: self, batchSize: batchSize, cacheMode: cacheMode)
+        liveBatchSessions = liveBatchSessions.filter { $0.session != nil }
+        liveBatchSessions.append(WeakBatchSession(session: session))
+        return session
     }
 
     public var currentPositionOffset: Int {
@@ -905,6 +986,7 @@ public final class Metal4TalkerEngine {
                 throw Metal4Error.invalidInput("Text token ID \(tok) out of bounds [0, \(textEmbedding.vocabSize)).")
             }
         }
+        wake()
         let count = tokenIDs.count
         let outElems = try checkedMul(count, textEmbedding.dim, label: "Talker.TextEmbedRaw")
         let tokBuf = try runtime.makeSharedBuffer(copying: tokenIDs, label: "Talker.TextIDs")
@@ -925,6 +1007,7 @@ public final class Metal4TalkerEngine {
                 throw Metal4Error.invalidInput("Text token ID \(tok) out of bounds [0, \(textEmbedding.vocabSize)).")
             }
         }
+        wake()
         let count = tokenIDs.count
         let rawElems = try checkedMul(count, textEmbedding.dim, label: "Talker.TextProjRaw")
         let outElems = try checkedMul(count, configuration.hiddenSize, label: "Talker.TextProjOut")
@@ -959,6 +1042,7 @@ public final class Metal4TalkerEngine {
                 throw Metal4Error.invalidInput("Codec token ID \(tok) out of bounds [0, \(codecEmbedding.vocabSize)).")
             }
         }
+        wake()
         let count = tokenIDs.count
         let outElems = try checkedMul(count, codecEmbedding.dim, label: "Talker.CodecEmbed")
         let tokBuf = try runtime.makeSharedBuffer(copying: tokenIDs, label: "Talker.CodecIDs")
@@ -981,7 +1065,7 @@ public final class Metal4TalkerEngine {
     ) throws -> (lastLogits: [Float], lastHidden: [Float]) {
         try validateInputs(inputEmbeddings: inputEmbeddings, seqLen: seqLen, positionIDs3D: positionIDs3D)
         try validateCacheMode(cacheMode)
-
+        wake()
         let isNewState = (decodeState == nil)
         let state = try decodeState ?? makeDecodeState(cacheMode: cacheMode)
         var didSubmitRotatingWraparound = false
@@ -1031,6 +1115,7 @@ public final class Metal4TalkerEngine {
             throw Metal4Error.invalidInput("CodePredictor stepIndex must be in 0...UInt32.max.")
         }
         try validateSampling(sampling)
+        wake()
 
         let isTempState = (decodeState == nil)
         let state = try decodeState ?? makeDecodeState(cacheMode: .linear)
@@ -1127,6 +1212,7 @@ public final class Metal4TalkerEngine {
         }
 
         let isNewState = (decodeState == nil)
+        wake()
         let state = try decodeState ?? makeDecodeState(cacheMode: cacheMode)
         var didSubmitRotatingWraparound = false
 
@@ -1800,7 +1886,9 @@ public final class Metal4TalkerEngine {
                 encodeRMSNorm(encoder, args, inBuf: actA, norm: layer.inputNorm, outBuf: actB, rows: seqLen, paramAddr: normBase + (layer.inputNorm.isBF16 ? 0 : 64))
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 encodeLinear(encoder, args, inAddr: actB.gpuAddress, w: layer.qProj, outBuf: qBuf, rows: seqLen, paramAddr: linBase + offs.q)
+                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 encodeLinear(encoder, args, inAddr: actB.gpuAddress, w: layer.kProj, outBuf: kBuf, rows: seqLen, paramAddr: linBase + offs.k)
+                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 encodeLinear(encoder, args, inAddr: actB.gpuAddress, w: layer.vProj, outBuf: vBuf, rows: seqLen, paramAddr: linBase + offs.v)
             }
 
@@ -1886,6 +1974,7 @@ public final class Metal4TalkerEngine {
                     )
                 } else {
                     encodeLinear(encoder, args, inAddr: actB.gpuAddress, w: layer.gateProj, outBuf: gateBuf, rows: seqLen, paramAddr: linBase + offs.gate)
+                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     encodeLinear(encoder, args, inAddr: actB.gpuAddress, w: layer.upProj, outBuf: upBuf, rows: seqLen, paramAddr: linBase + offs.up)
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     let total = seqLen * cfg.intermediateSize
@@ -2174,6 +2263,7 @@ public final class Metal4TalkerEngine {
             threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
         )
         if let targetBuf = nextCodecTargetBuf, !useFusedSum {
+            encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             args.setAddress(state.codesOutBuf.gpuAddress, index: 0)
             args.setAddress(denseAddr(codecEmbedding), index: 1)
             args.setAddress(targetBuf.gpuAddress, index: 2)
@@ -2268,7 +2358,9 @@ public final class Metal4TalkerEngine {
                     encodeRMSNorm(encoder, args, inBuf: state.cpActA, norm: layer.inputNorm, outBuf: state.cpActB, rows: sLen, paramAddr: normBase + normRowBase + (layer.inputNorm.isBF16 ? 0 : 64))
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     encodeLinear(encoder, args, inAddr: state.cpActB.gpuAddress, w: layer.qProj, outBuf: state.cpQBuf, rows: sLen, paramAddr: linBase + offs.q)
+                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     encodeLinear(encoder, args, inAddr: state.cpActB.gpuAddress, w: layer.kProj, outBuf: state.cpKBuf, rows: sLen, paramAddr: linBase + offs.k)
+                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     encodeLinear(encoder, args, inAddr: state.cpActB.gpuAddress, w: layer.vProj, outBuf: state.cpVBuf, rows: sLen, paramAddr: linBase + offs.v)
                 }
 
@@ -2350,6 +2442,7 @@ public final class Metal4TalkerEngine {
                         )
                     } else {
                         encodeLinear(encoder, args, inAddr: state.cpActB.gpuAddress, w: layer.gateProj, outBuf: state.cpGateBuf, rows: sLen, paramAddr: linBase + offs.gate)
+                        encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         encodeLinear(encoder, args, inAddr: state.cpActB.gpuAddress, w: layer.upProj, outBuf: state.cpUpBuf, rows: sLen, paramAddr: linBase + offs.up)
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         let total = sLen * cfg.cpIntermediateSize
@@ -2450,7 +2543,7 @@ public final class Metal4TalkerEngine {
         }
     }
 
-    private struct FusedQKVInfo {
+    struct FusedQKVInfo {
         let isQ8: Bool
         let groupSize: Int
         let qw: UInt64, qs: UInt64, qb: UInt64
@@ -2458,7 +2551,7 @@ public final class Metal4TalkerEngine {
         let vw: UInt64, vs: UInt64, vb: UInt64
     }
 
-    private func fusedQKVInfo(_ layer: DecoderLayerWeights) -> FusedQKVInfo? {
+    func fusedQKVInfo(_ layer: DecoderLayerWeights) -> FusedQKVInfo? {
         guard !layer.qProj.hasAddBias, !layer.kProj.hasAddBias, !layer.vProj.hasAddBias else { return nil }
         switch (layer.qProj.encoding, layer.kProj.encoding, layer.vProj.encoding) {
         case (.q8(let qw, let qs, let qb, let qg), .q8(let kw, let ks, let kb, let kg), .q8(let vw, let vs, let vb, let vg))
@@ -2484,7 +2577,7 @@ public final class Metal4TalkerEngine {
 
     // MARK: - Low-Level Dispatch Encoders
 
-    private func encodeLinear(
+    func encodeLinear(
         _ encoder: any MTL4ComputeCommandEncoder,
         _ args: any MTL4ArgumentTable,
         inBuf: any MTLBuffer,
@@ -2497,7 +2590,7 @@ public final class Metal4TalkerEngine {
         encodeLinear(encoder, args, inAddr: inBuf.gpuAddress, w: w, outBuf: outBuf, resBuf: resBuf, rows: rows, paramAddr: paramAddr)
     }
 
-    private func encodeLinear(
+    func encodeLinear(
         _ encoder: any MTL4ComputeCommandEncoder,
         _ args: any MTL4ArgumentTable,
         inAddr: UInt64,
@@ -2587,7 +2680,7 @@ public final class Metal4TalkerEngine {
         }
     }
 
-    private func encodeRMSNorm(
+    func encodeRMSNorm(
         _ encoder: any MTL4ComputeCommandEncoder,
         _ args: any MTL4ArgumentTable,
         inBuf: any MTLBuffer,
@@ -2712,7 +2805,7 @@ public final class Metal4TalkerEngine {
 
     // MARK: - Param Builders & Validation
 
-    private func makeLinearParams(rows: Int, w: LinearWeights, postSilu: Bool = false, addResidual: Bool = false) -> TalkerLinearParams {
+    func makeLinearParams(rows: Int, w: LinearWeights, postSilu: Bool = false, addResidual: Bool = false) -> TalkerLinearParams {
         var flags: UInt32 = 0
         if w.hasAddBias { flags |= 1 }
         if w.addBiasIsBF16 { flags |= 2 }
@@ -2750,7 +2843,7 @@ public final class Metal4TalkerEngine {
         }
     }
 
-    private func makeSampleParams(
+    func makeSampleParams(
         vocabSize: Int,
         codecVocabSize: Int,
         eosTokenId: UInt32,
@@ -2787,7 +2880,7 @@ public final class Metal4TalkerEngine {
         )
     }
 
-    private func validateInputs(inputEmbeddings: [Float], seqLen: Int, positionIDs3D: [Int32]?) throws {
+    func validateInputs(inputEmbeddings: [Float], seqLen: Int, positionIDs3D: [Int32]?) throws {
         guard seqLen > 0 else {
             throw Metal4Error.invalidInput("Talker seqLen must be > 0.")
         }
@@ -2806,7 +2899,7 @@ public final class Metal4TalkerEngine {
         }
     }
 
-    private func validateSampling(_ s: SamplingConfig) throws {
+    func validateSampling(_ s: SamplingConfig) throws {
         guard s.temperature.isFinite,
               s.topP.isFinite, s.topP >= 0.0, s.topP <= 1.0,
               s.minP.isFinite, s.minP >= 0.0, s.minP <= 1.0,
@@ -2816,7 +2909,7 @@ public final class Metal4TalkerEngine {
         }
     }
 
-    private func validateCacheMode(_ mode: KVCacheMode) throws {
+    func validateCacheMode(_ mode: KVCacheMode) throws {
         if case .rotating(let keep, let window) = mode {
             guard keep > 0, window > 0 else {
                 throw Metal4Error.invalidInput("Rotating KV cache requires keep > 0 and window > 0.")
@@ -2841,7 +2934,7 @@ public final class Metal4TalkerEngine {
         return out
     }
 
-    private func checkedMul(_ a: Int, _ b: Int, label: String) throws -> Int {
+    func checkedMul(_ a: Int, _ b: Int, label: String) throws -> Int {
         let (prod, ovf) = a.multipliedReportingOverflow(by: b)
         guard !ovf, prod >= 0 else {
             throw Metal4Error.invalidInput("\(label) size overflowed (\(a) * \(b)).")
@@ -2849,7 +2942,7 @@ public final class Metal4TalkerEngine {
         return prod
     }
 
-    private func checkedFloatBytes(_ elements: Int, label: String) throws -> Int {
+    func checkedFloatBytes(_ elements: Int, label: String) throws -> Int {
         guard elements >= 0, elements <= Int(Int32.max) else {
             throw Metal4Error.invalidInput("\(label) element count \(elements) out of bounds.")
         }
@@ -2860,7 +2953,7 @@ public final class Metal4TalkerEngine {
         return bytes
     }
 
-    private func makeAlignedParamsBuffer<T: BitwiseCopyable>(_ items: [T], label: String) throws -> any MTLBuffer {
+    func makeAlignedParamsBuffer<T: BitwiseCopyable>(_ items: [T], label: String) throws -> any MTLBuffer {
         let slotSize = 64
         precondition(MemoryLayout<T>.stride <= slotSize)
         let buf = try runtime.makeSharedBuffer(byteCount: max(slotSize, items.count * slotSize), label: label)

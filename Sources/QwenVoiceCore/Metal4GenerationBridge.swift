@@ -1,9 +1,48 @@
 import AVFoundation
 import CryptoKit
 import Foundation
+import os
 import Synchronization
 internal import VocelloMetal4Core
 import VocelloQwen3Core
+
+/// `os_signpost` correlation for Metal 4 generation matching the exact
+/// subsystem, interval names, and `runID/generationID/takeIndex/cell` payload
+/// expected by `scripts/publish_benchmark_history.py` and `trace_intervals.py`.
+enum Metal4RuntimeSignposts {
+    static let signposter = OSSignposter(
+        subsystem: "com.qwenvoice.engine",
+        category: "NativeRuntime"
+    )
+
+    struct Correlation: Sendable, Equatable {
+        let runID: String
+        let generationID: String
+        let takeIndex: String
+        let cell: String
+
+        static func current(
+            generationID: UUID,
+            benchNotes: [String: String] = BenchRunContext.telemetryNotes()
+        ) -> Correlation {
+            Correlation(
+                runID: benchNotes["benchRunID"] ?? "not-bench",
+                generationID: generationID.uuidString,
+                takeIndex: benchNotes["benchTakeIndex"] ?? "not-bench",
+                cell: benchNotes["benchCell"] ?? "not-bench"
+            )
+        }
+
+        var nativeCorrelation: NativeSignpostCorrelation {
+            NativeSignpostCorrelation(
+                runID: runID,
+                generationID: generationID,
+                takeIndex: takeIndex,
+                cell: cell
+            )
+        }
+    }
+}
 
 /// Bridges `GenerationRequest` and the production `QwenVoiceCore` publication
 /// pipeline (limiter, runaway-silence stop, atomic hidden staging WAV,
@@ -306,6 +345,7 @@ enum Metal4GenerationBridge {
     /// `actor` when `request.payload` is `.clone`.
     @concurrent static func prepareItem(
         request: GenerationRequest,
+        resolvedGenerationID: UUID? = nil,
         modelDescriptor: ModelAssetDescriptor,
         modelDirectory: URL,
         actor: Metal4SpeechEngineActor,
@@ -337,7 +377,7 @@ enum Metal4GenerationBridge {
         ) {
             throw NativeRuntimeError.scriptTooLongForTake()
         }
-        let generationID = request.generationID ?? UUID()
+        let generationID = resolvedGenerationID ?? request.generationID ?? UUID()
         let spokenText: String
         do {
             spokenText = try SpokenTextPlanner.plan(originalText: request.text).spokenText
@@ -558,6 +598,22 @@ enum Metal4GenerationBridge {
         emitEvent: @escaping @Sendable @concurrent (UUID, GenerationEvent) async -> Void
     ) async throws -> GenerationResult {
         NativeMemoryPolicyResolver.resetPeakMemory()
+        let signpostCorrelation = Metal4RuntimeSignposts.Correlation.current(
+            generationID: item.generationID
+        )
+        let generationSignpostID = Metal4RuntimeSignposts.signposter.makeSignpostID()
+        let generationSignpost = Metal4RuntimeSignposts.signposter.beginInterval(
+            "Native Generation Stream",
+            id: generationSignpostID,
+            "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
+        )
+        defer {
+            Metal4RuntimeSignposts.signposter.endInterval(
+                "Native Generation Stream",
+                generationSignpost,
+                "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
+            )
+        }
         let sampleRate = await actor.sampleRate()
         let outputURL = URL(fileURLWithPath: item.request.outputPath)
         let previewDataPolicy = NativeStreamingPreviewDataPolicy.current()
@@ -574,7 +630,11 @@ enum Metal4GenerationBridge {
                 withIntermediateDirectories: true
             )
 
-            let writer = try IncrementalPCM16WAVFileWriter(sampleRate: sampleRate, outputURL: outputURL)
+            let writer = try IncrementalPCM16WAVFileWriter(
+                sampleRate: sampleRate,
+                outputURL: outputURL,
+                signpostCorrelation: signpostCorrelation.nativeCorrelation
+            )
             let scratch = PCM16ScratchBuffer()
             if item.request.mode == .clone {
                 scratch.configureLeadingSilenceGate(.cloneEdgeV1, sampleRate: sampleRate)
@@ -713,7 +773,8 @@ enum Metal4GenerationBridge {
                 actor: actor,
                 cancellationIngress: cancellationIngress,
                 telemetryTerminalGate: telemetryTerminalGate,
-                allocatorStages: allocatorStages
+                allocatorStages: allocatorStages,
+                signpostCorrelation: signpostCorrelation
             )
             await emitEvent(item.generationID, .completed(result))
             return result
@@ -758,6 +819,35 @@ enum Metal4GenerationBridge {
     ) async throws -> [GenerationResult] {
         guard !items.isEmpty else { return [] }
         NativeMemoryPolicyResolver.resetPeakMemory()
+        let batchSignpostCorrelations = items.map {
+            Metal4RuntimeSignposts.Correlation.current(generationID: $0.generationID)
+        }
+        // Note: `trace_intervals.py` decode-loop completeness applies to single-take
+        // `B = 1` profiles. For `B = 2..4` parallel batches, each segment's stream
+        // signpost closes as soon as that segment finishes publishing (or on exit).
+        var batchSignpostStates: [OSSignpostIntervalState?] = batchSignpostCorrelations.map { correlation in
+            let id = Metal4RuntimeSignposts.signposter.makeSignpostID()
+            return Metal4RuntimeSignposts.signposter.beginInterval(
+                "Native Generation Stream",
+                id: id,
+                "runID=\(correlation.runID, privacy: .public) generationID=\(correlation.generationID, privacy: .public) takeIndex=\(correlation.takeIndex, privacy: .public) cell=\(correlation.cell, privacy: .public)"
+            )
+        }
+        func closeBatchStreamSignpost(at index: Int) {
+            guard let state = batchSignpostStates[index] else { return }
+            batchSignpostStates[index] = nil
+            let correlation = batchSignpostCorrelations[index]
+            Metal4RuntimeSignposts.signposter.endInterval(
+                "Native Generation Stream",
+                state,
+                "runID=\(correlation.runID, privacy: .public) generationID=\(correlation.generationID, privacy: .public) takeIndex=\(correlation.takeIndex, privacy: .public) cell=\(correlation.cell, privacy: .public)"
+            )
+        }
+        defer {
+            for idx in batchSignpostStates.indices {
+                closeBatchStreamSignpost(at: idx)
+            }
+        }
         let sampleRate = await actor.sampleRate()
         let previewDataPolicy = NativeStreamingPreviewDataPolicy.current()
         let terminalGates = items.map { _ in NativeTelemetryTerminalGate() }
@@ -784,7 +874,8 @@ enum Metal4GenerationBridge {
                 || seg0Item.request.suppressStreamingPreview == true
             let seg0Writer = try IncrementalPCM16WAVFileWriter(
                 sampleRate: sampleRate,
-                outputURL: URL(fileURLWithPath: seg0Item.request.outputPath)
+                outputURL: URL(fileURLWithPath: seg0Item.request.outputPath),
+                signpostCorrelation: batchSignpostCorrelations[0].nativeCorrelation
             )
             let seg0Scratch = PCM16ScratchBuffer()
             if seg0Item.request.mode == .clone {
@@ -945,7 +1036,8 @@ enum Metal4GenerationBridge {
                         actor: actor,
                         cancellationIngress: cancellationIngress,
                         telemetryTerminalGate: terminalGates[idx],
-                        allocatorStages: allocatorStageTrackers[idx]
+                        allocatorStages: allocatorStageTrackers[idx],
+                        signpostCorrelation: batchSignpostCorrelations[idx]
                     )
                 } else {
                     let segScratch = PCM16ScratchBuffer()
@@ -971,7 +1063,11 @@ enum Metal4GenerationBridge {
                         throw VocelloQwen3GenerationOutputFailure.noAudioProduced
                     }
                     let outputURL = URL(fileURLWithPath: item.request.outputPath)
-                    let segWriter = try IncrementalPCM16WAVFileWriter(sampleRate: sampleRate, outputURL: outputURL)
+                    let segWriter = try IncrementalPCM16WAVFileWriter(
+                        sampleRate: sampleRate,
+                        outputURL: outputURL,
+                        signpostCorrelation: batchSignpostCorrelations[idx].nativeCorrelation
+                    )
                     defer { segWriter.discard() }
                     try segWriter.append(pcmSamples: pcm)
                     result = try await finalizeAndPublishStagedWAV(
@@ -986,9 +1082,11 @@ enum Metal4GenerationBridge {
                         actor: actor,
                         cancellationIngress: cancellationIngress,
                         telemetryTerminalGate: terminalGates[idx],
-                        allocatorStages: allocatorStageTrackers[idx]
+                        allocatorStages: allocatorStageTrackers[idx],
+                        signpostCorrelation: batchSignpostCorrelations[idx]
                     )
                 }
+                closeBatchStreamSignpost(at: idx)
                 await emitEvent(item.generationID, .completed(result))
                 publishedResults.append(result)
                 publishedCount += 1
@@ -1042,9 +1140,27 @@ enum Metal4GenerationBridge {
         actor: Metal4SpeechEngineActor,
         cancellationIngress: GenerationCancellationIngress,
         telemetryTerminalGate: NativeTelemetryTerminalGate,
-        allocatorStages: AllocatorStageTracker
+        allocatorStages: AllocatorStageTracker,
+        signpostCorrelation: Metal4RuntimeSignposts.Correlation
     ) async throws -> GenerationResult {
         await item.telemetry.telemetrySampler?.captureBoundary("before_final_wav")
+        let finalWriteSignpostID = Metal4RuntimeSignposts.signposter.makeSignpostID()
+        let finalWriteSignpost = Metal4RuntimeSignposts.signposter.beginInterval(
+            "Native Final WAV Finish",
+            id: finalWriteSignpostID,
+            "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
+        )
+        var finalWriteSignpostClosed = false
+        func closeFinalWriteSignpost() {
+            guard !finalWriteSignpostClosed else { return }
+            finalWriteSignpostClosed = true
+            Metal4RuntimeSignposts.signposter.endInterval(
+                "Native Final WAV Finish",
+                finalWriteSignpost,
+                "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
+            )
+        }
+        defer { closeFinalWriteSignpost() }
         let stagingURL = try writer.finishStaging()
         guard StreamingExecutionContext.isReadableWAV(at: stagingURL) else {
             throw MLXTTSEngineError.generationFailed(
@@ -1076,15 +1192,30 @@ enum Metal4GenerationBridge {
                     await item.telemetry.telemetrySampler?.captureBoundary("before_marking")
                     NativeMemoryPolicyResolver.clearAllocatorCache()
                     allocatorStages.record("before_marking")
-                    let layout = try WAVDataLayout(contentsOf: stagingURL)
-                    let rawPCM = try layout.readSamples(from: stagingURL)
-                    let markedPCM = try await actor.markPCM(rawPCM, weightsURL: config.weightsURL)
-                    try cancellationIngress.checkCancellation()
-                    try AudioPublicationMarker.markStagedWAV(
-                        at: stagingURL,
-                        configuration: config,
-                        transform: { _ in markedPCM }
-                    )
+                    do {
+                        let markingSignpostID = Metal4RuntimeSignposts.signposter.makeSignpostID()
+                        let markingSignpost = Metal4RuntimeSignposts.signposter.beginInterval(
+                            "Native Final WAV Marking",
+                            id: markingSignpostID,
+                            "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
+                        )
+                        defer {
+                            Metal4RuntimeSignposts.signposter.endInterval(
+                                "Native Final WAV Marking",
+                                markingSignpost,
+                                "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
+                            )
+                        }
+                        let layout = try WAVDataLayout(contentsOf: stagingURL)
+                        let rawPCM = try layout.readSamples(from: stagingURL)
+                        let markedPCM = try await actor.markPCM(rawPCM, weightsURL: config.weightsURL)
+                        try cancellationIngress.checkCancellation()
+                        try AudioPublicationMarker.markStagedWAV(
+                            at: stagingURL,
+                            configuration: config,
+                            transform: { _ in markedPCM }
+                        )
+                    }
                     NativeMemoryPolicyResolver.clearAllocatorCache()
                     allocatorStages.record("after_marking")
                     await item.telemetry.telemetrySampler?.captureBoundary("after_marking")
@@ -1120,6 +1251,7 @@ enum Metal4GenerationBridge {
         // B-08: final cancellation barrier immediately before atomic publication.
         try cancellationIngress.checkCancellation()
         try writer.publish()
+        closeFinalWriteSignpost()
         allocatorStages.record("after_final_write")
         await item.telemetry.telemetrySampler?.captureBoundary("after_final_wav")
         await item.telemetry.telemetryRecorder?.mark(stage: .streamCompleted)

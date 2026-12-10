@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import Foundation
 @unsafe @preconcurrency import MLX
+import os
 import Synchronization
 internal import VocelloMetal4Core
 import VocelloQwen3Core
@@ -3395,6 +3396,27 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.memoryAdmitted.telemetryStage)
 
         let item: Metal4GenerationBridge.PreparedSynthesisItem
+        let resolvedGenerationID = request.generationID ?? UUID()
+        let prepareCorrelation = Metal4RuntimeSignposts.Correlation.current(
+            generationID: resolvedGenerationID
+        )
+        let prepareSignpostID = Metal4RuntimeSignposts.signposter.makeSignpostID()
+        let prepareSignpost = Metal4RuntimeSignposts.signposter.beginInterval(
+            "Native Prepare Generation",
+            id: prepareSignpostID,
+            "runID=\(prepareCorrelation.runID, privacy: .public) generationID=\(prepareCorrelation.generationID, privacy: .public) takeIndex=\(prepareCorrelation.takeIndex, privacy: .public) cell=\(prepareCorrelation.cell, privacy: .public)"
+        )
+        var prepareIntervalClosed = false
+        func closePrepareInterval() {
+            guard !prepareIntervalClosed else { return }
+            prepareIntervalClosed = true
+            Metal4RuntimeSignposts.signposter.endInterval(
+                "Native Prepare Generation",
+                prepareSignpost,
+                "runID=\(prepareCorrelation.runID, privacy: .public) generationID=\(prepareCorrelation.generationID, privacy: .public) takeIndex=\(prepareCorrelation.takeIndex, privacy: .public) cell=\(prepareCorrelation.cell, privacy: .public)"
+            )
+        }
+        defer { closePrepareInterval() }
         let initialWarmState: EngineWarmState = loadState.currentModelID == request.modelID ? .warm : .cold
         do {
             if case .clone(let reference) = request.payload {
@@ -3424,6 +3446,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.prewarmStarted.telemetryStage)
             item = try await Metal4GenerationBridge.prepareItem(
                 request: request,
+                resolvedGenerationID: resolvedGenerationID,
                 modelDescriptor: descriptor,
                 modelDirectory: modelDirectory,
                 actor: actor,
@@ -3450,7 +3473,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.prewarmCompleted.telemetryStage)
             await genTelemetrySampler?.captureBoundary("after_mode_preparation")
             await genTelemetrySampler?.captureBoundary("after_preparation")
+            closePrepareInterval()
         } catch {
+            closePrepareInterval()
             let isCancelled = Self.isCancelledGenerationTerminal(
                 error,
                 cancellationReason: cancellationIngress.reason,
@@ -3458,7 +3483,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             )
             await Metal4GenerationBridge.writePreparationFailureTelemetry(
                 request: request,
-                generationID: request.generationID ?? UUID(),
+                generationID: resolvedGenerationID,
                 samplingConfiguration: samplingConfiguration,
                 warmState: initialWarmState,
                 telemetryRecorder: genTelemetryRecorder,
@@ -3571,9 +3596,31 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 await itemSampler?.captureBoundary("after_model_load")
                 await itemSampler?.captureBoundary("before_mode_preparation")
                 await itemRecorder?.mark(stage: GenerationStartupBoundary.prewarmStarted.telemetryStage)
+                let resolvedItemGenID = request.generationID ?? UUID()
+                let itemPrepareCorrelation = Metal4RuntimeSignposts.Correlation.current(
+                    generationID: resolvedItemGenID
+                )
+                let itemPrepareID = Metal4RuntimeSignposts.signposter.makeSignpostID()
+                let itemPrepareState = Metal4RuntimeSignposts.signposter.beginInterval(
+                    "Native Prepare Generation",
+                    id: itemPrepareID,
+                    "runID=\(itemPrepareCorrelation.runID, privacy: .public) generationID=\(itemPrepareCorrelation.generationID, privacy: .public) takeIndex=\(itemPrepareCorrelation.takeIndex, privacy: .public) cell=\(itemPrepareCorrelation.cell, privacy: .public)"
+                )
+                var itemPrepareClosed = false
+                func closeItemPrepare() {
+                    guard !itemPrepareClosed else { return }
+                    itemPrepareClosed = true
+                    Metal4RuntimeSignposts.signposter.endInterval(
+                        "Native Prepare Generation",
+                        itemPrepareState,
+                        "runID=\(itemPrepareCorrelation.runID, privacy: .public) generationID=\(itemPrepareCorrelation.generationID, privacy: .public) takeIndex=\(itemPrepareCorrelation.takeIndex, privacy: .public) cell=\(itemPrepareCorrelation.cell, privacy: .public)"
+                    )
+                }
+                defer { closeItemPrepare() }
                 do {
                     let item = try await Metal4GenerationBridge.prepareItem(
                         request: request,
+                        resolvedGenerationID: resolvedItemGenID,
                         modelDescriptor: descriptor,
                         modelDirectory: modelDirectory,
                         actor: actor,
@@ -3599,8 +3646,10 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                     await itemRecorder?.mark(stage: GenerationStartupBoundary.prewarmCompleted.telemetryStage)
                     await itemSampler?.captureBoundary("after_mode_preparation")
                     await itemSampler?.captureBoundary("after_preparation")
+                    closeItemPrepare()
                     preparedItems.append(item)
                 } catch {
+                    closeItemPrepare()
                     let isCancelled = Self.isCancelledGenerationTerminal(
                         error,
                         cancellationReason: cancellationIngress.reason,
@@ -3608,7 +3657,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                     )
                     await Metal4GenerationBridge.writePreparationFailureTelemetry(
                         request: request,
-                        generationID: request.generationID ?? UUID(),
+                        generationID: resolvedItemGenID,
                         samplingConfiguration: samplingConfig,
                         warmState: warmState,
                         telemetryRecorder: itemRecorder,

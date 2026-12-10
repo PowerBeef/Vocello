@@ -1,5 +1,22 @@
 import CryptoKit
 import Foundation
+import os
+
+private enum Metal4Qwen3Signposts {
+    static let subsystem = "com.qwenvoice.engine.qwen3"
+    static let category = "generation"
+
+    static func makeStepLog() -> OSLog {
+        OSLog(subsystem: subsystem, category: category)
+    }
+
+    @inline(__always)
+    static func measure<T>(_ name: StaticString, log: OSLog, _ body: () throws -> T) rethrows -> T {
+        unsafe os_signpost(.begin, log: log, name: name, signpostID: .exclusive)
+        defer { unsafe os_signpost(.end, log: log, name: name, signpostID: .exclusive) }
+        return try body()
+    }
+}
 
 /// End-to-end native Metal 4 Qwen3-TTS synthesizer coordinating zero-copy shared-mapping weights
 /// (`Metal4TalkerEngine`, `Metal4MimiDecoder`, optional `Metal4MimiEncoder` & `Metal4SpeakerEncoder`,
@@ -444,6 +461,7 @@ public final class Metal4Qwen3Synthesizer {
         if isCancelled?() == true { throw CancellationError() }
 
         let totalStart = ContinuousClock.now
+        let stepLog = Metal4Qwen3Signposts.makeStepLog()
         wake()
         let prompt = try assemblePrompt(for: request)
         if isCancelled?() == true { throw CancellationError() }
@@ -462,11 +480,13 @@ public final class Metal4Qwen3Synthesizer {
             mimiDecoder.resetStreamingState()
             if request.primeCloneDecoder, let refCodes = prompt.refCodes, prompt.refFrameCount > 0 {
                 let mimiStart = ContinuousClock.now
-                try primeStreamingDecoderReusingCache(
-                    refCodes: refCodes,
-                    refFrameCount: prompt.refFrameCount,
-                    isCancelled: isCancelled
-                )
+                try Metal4Qwen3Signposts.measure("Audio Decoder", log: stepLog) {
+                    try primeStreamingDecoderReusingCache(
+                        refCodes: refCodes,
+                        refFrameCount: prompt.refFrameCount,
+                        isCancelled: isCancelled
+                    )
+                }
                 mimiDuration += mimiStart.elapsed
             }
         }
@@ -499,26 +519,30 @@ public final class Metal4Qwen3Synthesizer {
             let stepStart = ContinuousClock.now
             let frame: Metal4TalkerEngine.FrameResult
             if step == 0 {
-                frame = try talker.generateFrame(
-                    inputEmbeddings: prompt.inputEmbeddings,
-                    seqLen: prompt.seqLen,
-                    cacheMode: cacheMode,
-                    talkerSampling: request.talkerSampling,
-                    subtalkerSampling: request.subtalkerSampling,
-                    stepIndex: 0,
-                    allowsEOS: allowsEOS,
-                    suppressFirstEOS: watchesForFirstEOS
-                )
+                frame = try Metal4Qwen3Signposts.measure("Metal4 Prefill Frame", log: stepLog) {
+                    try talker.generateFrame(
+                        inputEmbeddings: prompt.inputEmbeddings,
+                        seqLen: prompt.seqLen,
+                        cacheMode: cacheMode,
+                        talkerSampling: request.talkerSampling,
+                        subtalkerSampling: request.subtalkerSampling,
+                        stepIndex: 0,
+                        allowsEOS: allowsEOS,
+                        suppressFirstEOS: watchesForFirstEOS
+                    )
+                }
                 prefillDuration = stepStart.elapsed
             } else {
-                frame = try talker.generateFrame(
-                    nextTextEmbed: prompt.textEmbedding(forDecodeStep: step),
-                    talkerSampling: request.talkerSampling,
-                    subtalkerSampling: request.subtalkerSampling,
-                    stepIndex: step,
-                    allowsEOS: allowsEOS,
-                    suppressFirstEOS: watchesForFirstEOS
-                )
+                frame = try Metal4Qwen3Signposts.measure("Metal4 Decode Frame", log: stepLog) {
+                    try talker.generateFrame(
+                        nextTextEmbed: prompt.textEmbedding(forDecodeStep: step),
+                        talkerSampling: request.talkerSampling,
+                        subtalkerSampling: request.subtalkerSampling,
+                        stepIndex: step,
+                        allowsEOS: allowsEOS,
+                        suppressFirstEOS: watchesForFirstEOS
+                    )
+                }
                 decodeDuration += stepStart.elapsed
             }
             if frame.didSuppressEOS {
@@ -540,7 +564,9 @@ public final class Metal4Qwen3Synthesizer {
                 if pendingStreamFrames >= required {
                     if isCancelled?() == true { throw CancellationError() }
                     let mStart = ContinuousClock.now
-                    let chunk = try mimiDecoder.streamingStep(codes: pendingStreamFlat, frameCount: pendingStreamFrames)
+                    let chunk = try Metal4Qwen3Signposts.measure("Audio Decoder", log: stepLog) {
+                        try mimiDecoder.streamingStep(codes: pendingStreamFlat, frameCount: pendingStreamFrames)
+                    }
                     mimiDuration += mStart.elapsed
                     audio.append(contentsOf: chunk)
                     pendingStreamFlat.removeAll(keepingCapacity: true)
@@ -556,20 +582,24 @@ public final class Metal4Qwen3Synthesizer {
         if request.streaming {
             if pendingStreamFrames > 0 {
                 let mStart = ContinuousClock.now
-                let tail = try mimiDecoder.streamingStep(codes: pendingStreamFlat, frameCount: pendingStreamFrames)
+                let tail = try Metal4Qwen3Signposts.measure("Audio Decoder", log: stepLog) {
+                    try mimiDecoder.streamingStep(codes: pendingStreamFlat, frameCount: pendingStreamFrames)
+                }
                 mimiDuration += mStart.elapsed
                 audio.append(contentsOf: tail)
                 try onAudioChunk?(tail)
             }
         } else if !codes.isEmpty {
             let mStart = ContinuousClock.now
-            let decoded = try decodeNonStreaming(
-                codes: codes,
-                primeCloneDecoder: request.primeCloneDecoder,
-                refCodes: prompt.refCodes,
-                refFrameCount: prompt.refFrameCount,
-                isCancelled: isCancelled
-            )
+            let decoded = try Metal4Qwen3Signposts.measure("Audio Decoder", log: stepLog) {
+                try decodeNonStreaming(
+                    codes: codes,
+                    primeCloneDecoder: request.primeCloneDecoder,
+                    refCodes: prompt.refCodes,
+                    refFrameCount: prompt.refFrameCount,
+                    isCancelled: isCancelled
+                )
+            }
             mimiDuration += mStart.elapsed
             audio = decoded
             if !audio.isEmpty {

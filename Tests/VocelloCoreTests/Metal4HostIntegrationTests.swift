@@ -1566,4 +1566,77 @@ final class Metal4HostIntegrationTests: XCTestCase {
         let observed = unsafe outBuf.contents().load(as: UInt32.self)
         XCTAssertEqual(observed, expected)
     }
+
+    func testMetal4RuntimeSignpostCorrelationUsesBenchNotesOrStableFallbacks() {
+        let genID = UUID()
+        let fallback = Metal4RuntimeSignposts.Correlation.current(
+            generationID: genID,
+            benchNotes: [:]
+        )
+        XCTAssertEqual(fallback.runID, "not-bench")
+        XCTAssertEqual(fallback.generationID, genID.uuidString)
+        XCTAssertEqual(fallback.takeIndex, "not-bench")
+        XCTAssertEqual(fallback.cell, "not-bench")
+
+        let bench = Metal4RuntimeSignposts.Correlation.current(
+            generationID: genID,
+            benchNotes: [
+                "benchRunID": "ios-metal-profile-01",
+                "benchTakeIndex": "2",
+                "benchCell": "custom/speed/medium/warm#0",
+            ]
+        )
+        XCTAssertEqual(bench.runID, "ios-metal-profile-01")
+        XCTAssertEqual(bench.generationID, genID.uuidString)
+        XCTAssertEqual(bench.takeIndex, "2")
+        XCTAssertEqual(bench.cell, "custom/speed/medium/warm#0")
+        XCTAssertEqual(
+            bench.nativeCorrelation.message,
+            "runID=ios-metal-profile-01 generationID=\(genID.uuidString) takeIndex=2 cell=custom/speed/medium/warm#0"
+        )
+    }
+
+    func testMetal4PrepareItemHonorsResolvedGenerationIDWhenRequestGenerationIDIsNil() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Metal4ResolvedGenID-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let registry = try ContractBackedModelRegistry(manifestURL: contractURL)
+        let model = try XCTUnwrap(registry.models.first { $0.mode == .custom })
+        let descriptor = ModelAssetDescriptor(
+            model: model,
+            version: model.artifactVersion,
+            artifacts: []
+        )
+        let request = GenerationRequest(
+            mode: .custom,
+            modelID: model.id,
+            text: "Checking correlated generation ID.",
+            outputPath: root.appendingPathComponent("out.wav").path,
+            shouldStream: true,
+            payload: .custom(speakerID: "serena", deliveryStyle: nil),
+            generationID: nil,
+            seed: 12345
+        )
+        let resolvedGenID = UUID()
+        let actor = Metal4SpeechEngineActor()
+        let item = try await Metal4GenerationBridge.prepareItem(
+            request: request,
+            resolvedGenerationID: resolvedGenID,
+            modelDescriptor: descriptor,
+            modelDirectory: root,
+            actor: actor,
+            audioPreparationService: SpyAudioPreparationService(),
+            normalizedCloneReferenceDirectory: root,
+            voicesDirectory: root,
+            speakerNativeLanguages: [:],
+            samplingConfiguration: Qwen3TalkerSamplingOverride.samplingConfiguration(for: request),
+            parityOptions: .production,
+            warmState: .warm,
+            operationGeneration: 1
+        )
+        XCTAssertEqual(item.generationID, resolvedGenID)
+        XCTAssertEqual(item.requestReceipt.generationID, resolvedGenID.uuidString)
+    }
 }

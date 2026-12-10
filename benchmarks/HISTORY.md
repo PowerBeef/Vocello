@@ -1308,6 +1308,12 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-07-29 | [`ios-memory-qualification-20260729-053501-857a9d2c`](runs/memory-qualification/ios-memory-qualification-20260729-053501-857a9d2c.json) | focused | focused | passedWithWarnings | qualified-with-warnings | 9 | — | `fcb4f66f669b` | `e08611b860f6` | baseline | ios-memory-qualification-20260729-053501-857a9d2c |
 
+## memory-qualification / ios / iphone-17-pro / config `ee71740f832c`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-10 | [`ios-memory-qualification-20261210-172909-d36c7344`](runs/memory-qualification/ios-memory-qualification-20261210-172909-d36c7344.json) | focused | focused | passed | qualified | 9 | 0.61 | `93434b98b28d` | `ee71740f832c` | baseline | ios-memory-qualification-20261210-172909-d36c7344 |
+
 ## memory-qualification / macos / mac-mini-m2-8gb / config `0efe7c615c69`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |

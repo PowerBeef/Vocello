@@ -1406,6 +1406,12 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-11-14 | [`mac-memory-qualification-20261114-174519-39bd0268`](runs/memory-qualification/mac-memory-qualification-20261114-174519-39bd0268.json) | focused | focused | passed | qualified | 11 | 0.30 | `27af0c0e7999` | `cf6c6ba219d0` | baseline | hybrid-attn-retained |
 
+## memory-qualification / macos / mac-mini-m6-16gb / config `d89ff9ba02df`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-10 | [`mac-memory-qualification-20261210-190717-c753f735`](runs/memory-qualification/mac-memory-qualification-20261210-190717-c753f735.json) | focused | focused | passed | qualified | 11 | 0.28 | `b214eefb8452` | `d89ff9ba02df` | baseline | v40-b37-mac-mem |
+
 ## memory-qualification / macos / mac-mini-m6-16gb / config `e9f16927eb73`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |

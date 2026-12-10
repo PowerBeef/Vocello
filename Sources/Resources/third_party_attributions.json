@@ -172,7 +172,7 @@
       "scope": "owned",
       "sourceURL": "https://github.com/PowerBeef/Vocello",
       "upstreamLicenseSHA256": "91332fae4ac60b9ace81f08ab678e0286317f335e99f7020df9f0152e766d2c8",
-      "version": "3.2.1"
+      "version": "4.0.0"
     },
     {
       "copyrightNotice": null,
@@ -231,7 +231,7 @@
   "generatedFrom": {
     "applicationPackageResolutionSHA256": "4d2783427289c92b7e75c8d8db6d6cf56dc765fa978963cc09cb2d1cee3503e7",
     "ownedRuntimePackageResolutionSHA256": "d2d4206018993c63fc5777c71527239db519d42d71094c1a983e38b14aaff771",
-    "policySHA256": "85e31ad38113b7281fea3bc6388218ddae9775ec28fa5c81a196fac683812839",
+    "policySHA256": "96034daed6582847d8df3a8a70be45f99071310c35ac5c855e3bc8bfe1e672c4",
     "productionModelCatalogSHA256": "fd2bd3b9b82b54d4cac593acb2327e961a2f7d9905d6c7810616bf9d47217c8d"
   },
   "licenses": [

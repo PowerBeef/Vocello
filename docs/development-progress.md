@@ -18,12 +18,14 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### December 10 (`v3.2.1` live across macOS, CLI, and iOS App Store; `release-3-2-1-2026-12` complete)
+### December 10 (`v3.2.1` live across macOS, CLI, and iOS App Store; `v4.0` Metal 4 merged to local `main` and bumped to `4.0.0` build `37`)
 
 - **iOS `3.2.1` (build `36`, `f9ab64b0-9ebc-4e65-9579-cb7d3e914d68`) APPROVED & RELEASED (`READY_FOR_DISTRIBUTION`):**
   - Apple approved iOS `3.2.1` (`PENDING_DEVELOPER_RELEASE`); released manually on App Store Connect via `asc versions release --version-id f9ab64b0-9ebc-4e65-9579-cb7d3e914d68 --confirm` (`READY_FOR_DISTRIBUTION` across `174` territories, including all 27 EU member states).
-  - Flipped `config/public-product-facts.json` (`ios.version` -> `3.2.1`), regenerated `docs/readme/download-iphone.svg`, updated `README.md` and `website/` (`index.html`, `PRODUCT.md`, `whatsnew.js`, `IphoneBeta.jsx`, `Limitations.jsx`) so every public surface reflects `3.2.1` across Mac, CLI, and iPhone, and closed `R321-09`.
-- **Next:** push `main` when requested (triggers Vercel website deploy for iOS `3.2.1` live), then decide on merging the strictly local `v4.0` Metal 4 branch into `main` for `R400-09`.
+  - Flipped `config/public-product-facts.json` (`ios.version` -> `3.2.1`), regenerated `docs/readme/download-iphone.svg`, updated `README.md` and `website/` (`index.html`, `PRODUCT.md`, `whatsnew.js`, `IphoneBeta.jsx`, `Limitations.jsx`) so every public surface reflects `3.2.1` across Mac, CLI, and iPhone, archived `release-3-2-1-2026-12` (`R321-09` closed), and pushed `35ddd301` to `origin/main` (triggering Vercel website deploy).
+- **Vocello 4.0 (`VocelloMetal4Core`, zero MLX) merged into local `main` (`c81eb123`, unpushed) & bumped to `4.0.0` build `37` (`R400-09`):**
+  - Merged the 21-commit `v4.0` branch (`5c19a395..d60d7a7d`) into local `main` and deleted the merged local `v4.0` branch, removed the temporary `v4.0` branch commit-lint exception, removed the retired `Packages/VocelloQwen3Core/Sources/**/README.md` unrouted glob in `config/quality-promotion-contract.json`, bumped `MARKETING_VERSION` to `4.0.0` and `CURRENT_PROJECT_VERSION` to `37`, set unpublished `candidateRelease` (`4.0.0`) in `config/public-product-facts.json` (keeping public `3.2.1` links truthful until promotion), regenerated `QwenVoice.xcodeproj`, `third_party_attributions.json`, and `docs/INDEX.md`, and curated `docs/releases/v4.0.0.md`.
+- **Next (`R400-09`):** run full deterministic + native Mac + physical-iPhone `4.0.0` build `37` verification on local `main`, then obtain explicit maintainer confirmation before pushing `main` and cutting `v4.0.0` / `v4.0.0-ios.1` release tags.
 
 ### December 9 (`v3.2.1` macOS + CLI live, iOS `3.2.1` build `36` in App Review, EU-27 live across `174` territories)
 

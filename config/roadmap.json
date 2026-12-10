@@ -189,6 +189,7 @@
       "sourceOfTruth": [
         "project.yml",
         "config/public-product-facts.json",
+        "docs/releases/v4.0.0.md",
         "docs/development-progress.md"
       ],
       "needs": [

@@ -634,12 +634,6 @@
           "Sources/VocelloDesktopCore/**"
         ],
         "reason": "The CLI and its shared desktop core have no promotion lane; its downloadable package is qualified separately (RF-10). Its generation and model commands route through their classes."
-      },
-      {
-        "paths": [
-          "Packages/VocelloQwen3Core/Sources/**/README.md"
-        ],
-        "reason": "Engine documentation, already excluded from engine-runtime."
       }
     ]
   },

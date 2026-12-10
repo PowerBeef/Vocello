@@ -26,7 +26,7 @@
   "error": null,
   "warnings": [],
   "meta": {
-    "vocelloVersion": "3.2.1",
+    "vocelloVersion": "4.0.0",
     "build": "24",
     "contractRevision": 1,
     "durationMs": 12,

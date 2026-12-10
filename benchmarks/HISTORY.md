@@ -1048,6 +1048,12 @@ their harness files differ from the baseline's.
 | 2026-09-25 | [`mac-gate-bench-20260925-172329-a73cdc6a`](runs/engine-generation/mac-gate-bench-20260925-172329-a73cdc6a.json) | focused | focused | passed | qualified | 6 | 0.27 | `848e140a24aa` | `1be7d302eadb` | vs mac-gate-bench-20260925-172105-c3bfdf05: RTF +0.1% (within noise), TTFC -0.1% (within noise), RAM -1.9% (within noise) | mac-gate-bench |
 | 2026-09-25 | [`mac-gate-bench-20260925-200552-0c056a16`](runs/engine-generation/mac-gate-bench-20260925-200552-0c056a16.json) | focused | focused | passed | qualified | 6 | 0.27 | `2871108b28aa` | `1be7d302eadb` | vs mac-gate-bench-20260925-172329-a73cdc6a: RTF +1.8% (within noise), TTFC +1.9% (within noise), RAM +3.5% (within noise), harness changed | mac-gate-bench |
 
+## engine-generation / macos / mac-mini-m6-16gb / config `3958ccb2f941`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-10 | [`macos-engine-20261210-193155-fc2b6a5e`](runs/engine-generation/macos-engine-20261210-193155-fc2b6a5e.json) | focused | focused | passed | qualified | 5 | 0.28 | `496744351e48` | `3958ccb2f941` | baseline | v40-b37-delivery |
+
 ## engine-generation / macos / mac-mini-m6-16gb / config `5450b2687f95`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
@@ -1079,6 +1085,14 @@ their harness files differ from the baseline's.
 | 2026-11-14 | [`mac-gate-bench-20261114-175506-9d5c0487`](runs/engine-generation/mac-gate-bench-20261114-175506-9d5c0487.json) | focused | focused | passed | qualified | 6 | 0.29 | `7a0506863f97` | `860db4679490` | vs mac-gate-bench-20261114-175243-f2d075fe: RTF -0.9% (within noise), TTFC +0.0% (within noise), RAM -0.3% (within noise) | mac-gate-bench |
 | 2026-11-16 | [`mac-gate-bench-20261116-024328-2dc84ba4`](runs/engine-generation/mac-gate-bench-20261116-024328-2dc84ba4.json) | focused | focused | passed | qualified | 6 | 0.29 | `e397d3023fd6` | `860db4679490` | vs mac-gate-bench-20261114-175506-9d5c0487: RTF +2.0% (within noise), TTFC +0.9% (within noise), RAM +0.0% (within noise), harness changed | mac-gate-bench |
 | 2026-11-16 | [`mac-gate-bench-20261116-220213-9eace02f`](runs/engine-generation/mac-gate-bench-20261116-220213-9eace02f.json) | focused | focused | passed | qualified | 6 | 0.29 | `693f13d164da` | `860db4679490` | vs mac-gate-bench-20261116-024328-2dc84ba4: RTF -0.2% (within noise), TTFC +0.0% (within noise), RAM +0.3% (within noise) | mac-gate-bench |
+
+## engine-generation / macos / mac-mini-m6-16gb / config `b71b62f0d356`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-10 | [`mac-gate-bench-20261210-193440-29dabbb1`](runs/engine-generation/mac-gate-bench-20261210-193440-29dabbb1.json) | focused | focused | passed | qualified | 6 | 0.28 | `496744351e48` | `b71b62f0d356` | baseline | mac-gate-bench |
+| 2026-12-10 | [`mac-gate-bench-20261210-193649-2dbc82cf`](runs/engine-generation/mac-gate-bench-20261210-193649-2dbc82cf.json) | focused | focused | passed | qualified | 6 | 0.30 | `496744351e48` | `b71b62f0d356` | vs mac-gate-bench-20261210-193440-29dabbb1: RTF +6.0% (slower), TTFC +7.7% (slower), RAM +1.2% (within noise) | mac-gate-bench |
+| 2026-12-10 | [`mac-gate-bench-20261210-193900-7e91e287`](runs/engine-generation/mac-gate-bench-20261210-193900-7e91e287.json) | focused | focused | passed | qualified | 6 | 0.27 | `496744351e48` | `b71b62f0d356` | vs mac-gate-bench-20261210-193649-2dbc82cf: RTF -7.8% (faster), TTFC -8.9% (faster), RAM -1.2% (within noise) | mac-gate-bench |
 
 ## engine-generation / macos / mac-mini-m6-16gb / config `f79e3edf5cbe`
 

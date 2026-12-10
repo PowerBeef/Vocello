@@ -41,7 +41,9 @@
       "state": "active",
       "files": [
         ".gitignore",
-        "Package.swift"
+        "Package.swift",
+        "Sources/VocelloQwen3Core/PreparedDirectoryPreparation.swift",
+        "Sources/VocelloQwen3Core/RuntimeDebugGate.swift"
       ],
       "tests": [
         "Tests/Qwen3RuntimeTests/**"
@@ -60,7 +62,7 @@
       "id": "CORE-001",
       "title": "Product generation contracts and structured completion",
       "category": "api",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioCore/AudioUtils.swift",
         "Sources/MLXAudioCore/Generation/GenerationTypes.swift",
@@ -75,7 +77,7 @@
       ],
       "evidenceClass": "static",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "upstreamable",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove after upstream exposes equivalent typed finish, cancellation, and mode contracts."
     },
@@ -83,7 +85,7 @@
       "id": "LOAD-001",
       "title": "Revision-aware prepared loading and bounded component caches",
       "category": "loading",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioCore/ModelUtils.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
@@ -97,13 +99,13 @@
       "documentation": [
         "PERFORMANCE.md"
       ],
-      "evidenceClass": "benchmark",
+      "evidenceClass": "historical",
       "benchmarkRecordIDs": [
         "macos-xcui-benchmark-20260716-181853-b4c2e299"
       ],
       "benchmarkEvidenceStatus": "diagnostic",
       "benchmarkEvidenceReason": "Runtime convergence changed the measured source identity; the historical record remains a control, not verification of the current runtime.",
-      "upstreamDisposition": "local-only",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove only when an upstream loader provides the same revision, capability, trust, and cache contracts."
     },
@@ -111,7 +113,7 @@
       "id": "LOAD-002",
       "title": "Text embedding read by row from the checkpoint file instead of loaded as a parameter",
       "category": "loading",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCaches.swift",
@@ -129,7 +131,7 @@
       "benchmarkRecordIDs": [],
       "benchmarkEvidenceStatus": "diagnostic",
       "benchmarkEvidenceReason": "Local fixed-seed A/B on the M6 (scripts/pcm_identity.py, seed 19790615; no published record): all 14 takes of the custom, design and clone matrix are PCM-identical on the Speed models and all 14 on the Quality models. One telemetry-on run each way: MLX active memory after load 1,271.6 MB to 956.3 MB (-315.3 MB, the table's size in the Speed checkpoint), the take's MLX peak 2,374.8 MB to 2,059.5 MB on Built-in Voice and 3,265.7 MB to 2,950.4 MB on Voice Cloning, the process footprint after a take 1,870 MB to 1,595 MB. No iPhone measurement exists yet.",
-      "upstreamDisposition": "upstreamable",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove if MLX gains file-backed or lazily paged parameters that keep an unread embedding table out of the process footprint, or if the text embedding stops being a pure row lookup."
     },
@@ -137,7 +139,7 @@
       "id": "SAMPLER-001",
       "title": "Official talker and subtalker sampling with reusable hot-loop state",
       "category": "sampling",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCodePredictor.swift",
@@ -151,13 +153,13 @@
       "documentation": [
         "PERFORMANCE.md"
       ],
-      "evidenceClass": "benchmark",
+      "evidenceClass": "historical",
       "benchmarkRecordIDs": [
         "macos-xcui-benchmark-20260716-181853-b4c2e299"
       ],
       "benchmarkEvidenceStatus": "diagnostic",
       "benchmarkEvidenceReason": "Sampling algorithm v2 changes random-state ownership and requires fresh fixed-seed quality evidence.",
-      "upstreamDisposition": "upstreamable",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove individual optimizations only after upstream parity and deterministic waveform tests."
     },
@@ -165,7 +167,7 @@
       "id": "SAMPLER-002",
       "title": "Request-local versioned MLX random state and independent subtalker policy",
       "category": "sampling",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Generation.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
@@ -182,7 +184,7 @@
       "documentation": [
         "PERFORMANCE.md"
       ],
-      "evidenceClass": "benchmark",
+      "evidenceClass": "historical",
       "benchmarkRecordIDs": [
         "macos-xcui-benchmark-20260717-192747-0ae9d73c",
         "macos-xcui-benchmark-20260717-193323-f8506265",
@@ -193,7 +195,7 @@
       ],
       "benchmarkEvidenceStatus": "diagnostic",
       "benchmarkEvidenceReason": "Focused macOS and physical-iPhone Custom, Design, and Clone runs exercised request-local sampling v2 on the exact dirty worktree fingerprints; clean fixed-seed repeat controls and full-matrix promotion remain pending.",
-      "upstreamDisposition": "upstreamable",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove only after an upstream API carries versioned talker/subtalker policy and request-local reproducible random state without process-global mutation."
     },
@@ -201,7 +203,7 @@
       "id": "SAMPLER-003",
       "title": "Float32 sampling logits and request-local reference-parity arms (RF-14)",
       "category": "sampling",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Generation.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
@@ -219,7 +221,7 @@
       ],
       "evidenceClass": "diagnostic",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "upstreamable",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove the float32 cast only if upstream samples from float32 logits itself; full-text conditioning (D1, single streamed takes, RF-21) and EOS filtered like any token (D2, RF-18) are adopted, and each keeps its knob as the reverting arm; remove a knob once a recorded decision retires its comparison."
     },
@@ -227,7 +229,7 @@
       "id": "STREAM-001",
       "title": "Bounded production streaming and final-audio barrier",
       "category": "streaming",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Generation.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3StreamingMemoryTuning.swift",
@@ -242,7 +244,7 @@
       "documentation": [
         "PERFORMANCE.md"
       ],
-      "evidenceClass": "benchmark",
+      "evidenceClass": "historical",
       "benchmarkRecordIDs": [
         "macos-xcui-benchmark-20260717-192747-0ae9d73c",
         "macos-xcui-benchmark-20260717-193323-f8506265",
@@ -253,7 +255,7 @@
       ],
       "benchmarkEvidenceStatus": "diagnostic",
       "benchmarkEvidenceReason": "Focused macOS and physical-iPhone Custom, Design, and Clone classified-session runs passed on the exact dirty worktree fingerprints; clean repeated controls and full-matrix promotion remain pending.",
-      "upstreamDisposition": "upstreamable",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove only after upstream proves bounded retention, cancellation, ordering, and final barrier parity."
     },
@@ -263,8 +265,7 @@
       "category": "clone-artifact",
       "state": "active",
       "files": [
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSVoiceClonePrompt.swift",
+        "Sources/VocelloQwen3Core/LoadedModel.swift",
         "Tests/Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests.swift"
       ],
       "tests": [
@@ -283,7 +284,7 @@
       "id": "CLONE-002",
       "title": "Official Qwen speaker-feature frontend, mono-audio, and artifact-version contract",
       "category": "clone-conditioning",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSPromptAssembly.swift",
@@ -301,7 +302,7 @@
       ],
       "evidenceClass": "diagnostic",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "upstreamable",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove only after the runtime dependency provides numerically equivalent official Qwen speaker features, strict mono reference-audio normalization, validated embeddings, and version-bound artifact invalidation."
     },
@@ -309,7 +310,7 @@
       "id": "CLONE-003",
       "title": "Clone reference encoded unpadded, as upstream; the half second restorable",
       "category": "clone-conditioning",
-      "state": "diagnostic",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSVoiceClonePrompt.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
@@ -326,7 +327,7 @@
       ],
       "evidenceClass": "diagnostic",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "local-only",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "The default encodes the reference as it is since 2026-11-11 (the clone screen's rule reference-padding-none adopted it, raising codecEncodeConditioningVersion to icl-ref-unpadded-v3). Remove the half-second restore key once no screen needs it."
     },
@@ -334,7 +335,7 @@
       "id": "CONC-001",
       "title": "Single-owner generation gate and cancellation transfer",
       "category": "concurrency",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
         "Tests/Qwen3RuntimeTests/Qwen3GenerationGateTests.swift"
@@ -347,7 +348,7 @@
       ],
       "evidenceClass": "static",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "upstreamable",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove after upstream has equivalent FIFO ownership and transfer-race coverage."
     },
@@ -355,7 +356,7 @@
       "id": "CODEC-001",
       "title": "Partition-invariant Mimi decoder and reset isolation",
       "category": "codec",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift",
         "Tests/Qwen3RuntimeTests/Qwen3DecoderPartitionTests.swift"
@@ -368,7 +369,7 @@
       ],
       "evidenceClass": "static",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "upstreamable",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove only after exact partition, reset, and timing parity passes against an upstream replacement."
     },
@@ -376,7 +377,7 @@
       "id": "CODEC-002",
       "title": "Speech-tokenizer encoder rotary convention, selectable",
       "category": "codec",
-      "state": "diagnostic",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioCodecs/Mimi/Transformer.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift",
@@ -392,7 +393,7 @@
       ],
       "evidenceClass": "diagnostic",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "local-only",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove the selection once the clone screen has decided A-02: keep only the adopted convention, with an encoder version in the speaker-feature identifier if the split-half convention becomes the default."
     },
@@ -400,7 +401,7 @@
       "id": "CODEC-003",
       "title": "Speech-tokenizer decoder attention window, selectable",
       "category": "codec",
-      "state": "diagnostic",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSLoading.swift",
@@ -416,7 +417,7 @@
       ],
       "evidenceClass": "diagnostic",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "local-only",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove the selection once a screen of takes longer than the window has decided RF-54; if the window is adopted, bound the decoder's KV cache to the window as a separate, PCM-identical change."
     },
@@ -424,7 +425,7 @@
       "id": "TEL-001",
       "title": "Typed Qwen3 runtime diagnostics and signpost attribution",
       "category": "telemetry",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioCore/Generation/GenerationTypes.swift",
         "Sources/MLXAudioTTS/ModelDiagnostics.swift",
@@ -439,7 +440,7 @@
       ],
       "evidenceClass": "diagnostic",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "local-only",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove individual probes only after their validators and profile consumers are retired."
     },
@@ -458,10 +459,12 @@
         "Sources/VocelloQwen3Core/ProductOutputAdapter.swift",
         "Sources/VocelloQwen3Core/Runtime.swift",
         "Tests/Qwen3RuntimeTests/ClassifiedGenerationSessionTests.swift",
+        "Tests/Qwen3RuntimeTests/RuntimeFailureCaptureTests.swift",
         "Tests/Qwen3RuntimeTests/VocelloQwen3FacadeTests.swift"
       ],
       "tests": [
         "Tests/Qwen3RuntimeTests/ClassifiedGenerationSessionTests.swift",
+        "Tests/Qwen3RuntimeTests/RuntimeFailureCaptureTests.swift",
         "Tests/Qwen3RuntimeTests/VocelloQwen3FacadeTests.swift"
       ],
       "documentation": [
@@ -480,7 +483,7 @@
       "id": "ARCH-001",
       "title": "The Qwen3 runtime's largest file split by concern (pure moves)",
       "category": "architecture",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCaches.swift",
@@ -501,7 +504,7 @@
       "benchmarkRecordIDs": [],
       "benchmarkEvidenceStatus": "unverified",
       "benchmarkEvidenceReason": "No behaviour change to measure: Qwen3TTS.swift's 6,806 lines were moved, unchanged, into eight files (the generate loop and the model's core stay in Qwen3TTS.swift; loading, prompt assembly, sampling, the caches, the generation profiles, the voice-clone prompt and the diagnostic records each get a file), and 31 declarations went from private to internal because their users are now in another file. A script verified that every original line is present after the split; the fixed-seed PCM digests are unchanged.",
-      "upstreamDisposition": "local-only",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Not a behaviour delta: drop this entry only if the files are merged again or the per-file coverage rule no longer needs it."
     },
@@ -509,7 +512,7 @@
       "id": "COMPAT-001",
       "title": "Checkpoint configuration and text-processing compatibility",
       "category": "compatibility",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSConfig.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/README.md",
@@ -523,7 +526,7 @@
       ],
       "evidenceClass": "static",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "blocked",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove only when all pinned model artifacts adopt one verified upstream representation."
     },
@@ -531,7 +534,7 @@
       "id": "DECODE-001",
       "title": "Per-pass compiled code-predictor execution for the streaming decode loop",
       "category": "decoding",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCodePredictor.swift",
@@ -543,14 +546,14 @@
       "documentation": [
         "PERFORMANCE.md"
       ],
-      "evidenceClass": "benchmark",
+      "evidenceClass": "historical",
       "benchmarkRecordIDs": [
         "macos-engine-20260726-055949-8e3c8639",
         "macos-engine-20260726-063621-2378350e"
       ],
       "benchmarkEvidenceStatus": "diagnostic",
       "benchmarkEvidenceReason": "Same-day A/B on the exact pre-commit worktree: +8.3% to +10.6% warm RTF on every custom/clone cell with 12/12 fixed-seed byte-identity and a clean 12-seed QC soak; a clean canonical matrix can upgrade this status.",
-      "upstreamDisposition": "local-only",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove only if the streaming loop stops replaying a fixed per-frame code-predictor position sequence (which the pass-indexed traces require) or an upstream compiled equivalent ships."
     },
@@ -558,7 +561,7 @@
       "id": "DECODE-002",
       "title": "Quality-first decode keeps every generated frame (explicit frame-count sample window)",
       "category": "decoding",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
         "Tests/Qwen3RuntimeTests/Qwen3QualityFirstDecodeWindowTests.swift"
@@ -571,7 +574,7 @@
       ],
       "evidenceClass": "static",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "upstreamable",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove only after upstream quality-first decode, in-context reference cut and codec replay derive their sample window from explicit reference and generated frame counts instead of counting non-zero first-group codes."
     },
@@ -579,7 +582,7 @@
       "id": "DECODE-003",
       "title": "Talker rotary step in a sign-folded gather form (two kernel launches fewer per tensor per layer)",
       "category": "decoding",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift"
       ],
@@ -593,7 +596,7 @@
       "benchmarkRecordIDs": [],
       "benchmarkEvidenceStatus": "diagnostic",
       "benchmarkEvidenceReason": "Local fixed-seed A/B on the M6 against the optimized CLI of 3cf36192 (scripts/pcm_identity.py, seed 19790615; no published record): all 14 takes of the custom, design and clone matrix are PCM-identical on the Speed (4-bit) models, and all 14 on the Quality (8-bit) models. With the bench clamped to the efficiency cores, where the host bounds a frame, the rotary step alone is 1.8% faster and both launch reductions together 4.0% (three paired rounds: -3.8%, -4.5%, -3.0%; baseline round spread 0.1%). Unclamped, where the GPU bounds a frame, they are neutral (-0.4%, spread 0.3%) with 1.6% less host CPU. No iPhone measurement exists yet.",
-      "upstreamDisposition": "upstreamable",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove only if the talker's rotation moves to one fused kernel whose output is proven equal, or the talker stops applying rotary embeddings per layer."
     },
@@ -601,7 +604,7 @@
       "id": "DECODE-004",
       "title": "One fused quantized product for the projections that share an input, on one-row steps",
       "category": "decoding",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCodePredictor.swift",
@@ -620,7 +623,7 @@
       "benchmarkRecordIDs": [],
       "benchmarkEvidenceStatus": "diagnostic",
       "benchmarkEvidenceReason": "Local fixed-seed A/B on the M6 against the optimized CLI of 3cf36192 (scripts/pcm_identity.py, seed 19790615; no published record): all 14 takes of the custom, design and clone matrix are PCM-identical on the Speed (4-bit) models, and all 14 on the Quality (8-bit) models. With the bench clamped to the efficiency cores, where the host bounds a frame, the rotary step alone is 1.8% faster and both launch reductions together 4.0% (three paired rounds: -3.8%, -4.5%, -3.0%; baseline round spread 0.1%). Unclamped, where the GPU bounds a frame, they are neutral (-0.4%, spread 0.3%) with 1.6% less host CPU. No iPhone measurement exists yet.",
-      "upstreamDisposition": "local-only",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove if MLX's one-row quantized kernel stops computing each output row independently of the output width (the fixed-seed PCM digests would then differ), or if the pinned MLX gains a fused multi-projection product."
     },
@@ -628,7 +631,7 @@
       "id": "DECODE-005",
       "title": "The code predictor's frame runs as one compiled function that samples, on keys the request resolves",
       "category": "decoding",
-      "state": "active",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCodePredictor.swift",
@@ -645,7 +648,7 @@
       "benchmarkRecordIDs": [],
       "benchmarkEvidenceStatus": "diagnostic",
       "benchmarkEvidenceReason": "Local fixed-seed A/B on the M6 (scripts/pcm_identity.py, seed 19790615; no published record). PCM-identical on 39 takes (14 Speed, 14 Quality, 8 with instruct-bearing deliveries, 3 long). Two steps, each against the build before it. Sampling inside the passes (0dc10a5a): 6.3% faster with the bench clamped to the efficiency cores, where the host bounds a frame (three paired rounds: -6.6%, -6.1%, -5.9%), and 0.5% faster unclamped with 5.3% less host CPU. The frame as one function, with the embedding sum: a further 2.3% clamped (-0.4%, -3.0%, -2.6%; baseline spread 1.1%) and 0.3% unclamped (-0.4%, -0.6%, +0.3%; spread 0.2%). Warm first-chunk latency unchanged. Identity is measured, not proven: MLX fuses elementwise chains into one kernel, which could round differently on another MLX or GPU; the digests are the guard. No iPhone measurement exists yet.",
-      "upstreamDisposition": "local-only",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove if the fixed-seed PCM digests differ from the eager sampler's on a supported device or after an MLX move, or if the subtalker stage stops being the plain temperature and top-k sampler."
     },
@@ -655,11 +658,10 @@
       "category": "architecture",
       "state": "active",
       "files": [
-        "Sources/MLXAudioMark/AudioSealGenerator.swift",
         "Sources/VocelloQwen3Core/AudioMarking.swift"
       ],
       "tests": [
-        "Tests/Qwen3RuntimeTests/AudioSealParityTests.swift"
+        "Tests/Qwen3RuntimeTests/VocelloQwen3FacadeTests.swift"
       ],
       "documentation": [
         "SEMANTIC_DELTAS.json",
@@ -677,7 +679,7 @@
       "id": "CLONE-004",
       "title": "Streamed clone decoder primed with the reference, as upstream; cold restorable",
       "category": "clone-conditioning",
-      "state": "diagnostic",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSLoading.swift",
@@ -696,7 +698,7 @@
       ],
       "evidenceClass": "diagnostic",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "local-only",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Production primes since 2026-11-12 (clone-decoder-history-primed-confirm adopted it), and since A-26 the first streamed take of a reference keeps a copy of the primed state that later streamed takes restore, PCM-identical; quality-first clones still decode the reference every take. Remove the cold restore key once no screen needs it; with the decoder window adopted, priming could keep only the frames the window reaches."
     },
@@ -704,7 +706,7 @@
       "id": "CLONE-005",
       "title": "Clone target text begins with one space except before Han and kana, as upstream; every target restorable",
       "category": "clone-conditioning",
-      "state": "diagnostic",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSPromptAssembly.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
@@ -724,7 +726,7 @@
       ],
       "evidenceClass": "diagnostic",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "local-only",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "A-11. Since 2026-11-12 a target whose first letter is Han or kana joins the reference transcript with no separator, as upstream does (the clone-cjk screen's rule icl-target-space-unspaced-scripts adopted it); every other target keeps one leading space, a fix for French first words that glued to the transcript. QWENVOICE_ICL_TARGET_SPACE=every-target restores the space before every target; remove that key once no screen needs it."
     },
@@ -732,21 +734,13 @@
       "id": "CLONE-006",
       "title": "Transcript-backed clone reference trimmed and faded at its edges; as given restorable",
       "category": "clone-conditioning",
-      "state": "diagnostic",
+      "state": "active",
       "files": [
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSVoiceClonePrompt.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSLoading.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3StreamingMemoryTuning.swift",
-        "Tests/Qwen3RuntimeTests/Qwen3SpeakerMelFrontendTests.swift",
-        "Tests/Qwen3RuntimeTests/Qwen3SpeechTokenizerResidencyTests.swift",
-        "Tests/Qwen3RuntimeTests/Qwen3TalkerGenerateLoopTests.swift",
+        "Sources/VocelloQwen3Core/CloneReferenceConditioning.swift",
         "Sources/VocelloQwen3Core/Runtime.swift"
       ],
       "tests": [
-        "Tests/Qwen3RuntimeTests/Qwen3SpeakerMelFrontendTests.swift",
-        "Tests/Qwen3RuntimeTests/Qwen3SpeechTokenizerResidencyTests.swift",
-        "Tests/Qwen3RuntimeTests/Qwen3TalkerGenerateLoopTests.swift"
+        "Tests/Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests.swift"
       ],
       "documentation": [
         "UPSTREAM.md"
@@ -761,7 +755,7 @@
       "id": "QUANT-001",
       "title": "Code predictor or named talker tensors from the installed 8-bit sibling, selectable",
       "category": "quantization",
-      "state": "diagnostic",
+      "state": "removed",
       "files": [
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSLoading.swift",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3StreamingMemoryTuning.swift",
@@ -775,7 +769,7 @@
       ],
       "evidenceClass": "diagnostic",
       "benchmarkRecordIDs": [],
-      "upstreamDisposition": "local-only",
+      "upstreamDisposition": "obsolete",
       "upstreamEquivalentCommit": null,
       "removalCriteria": "Remove once RF-55 and RF-70 are decided: QWENVOICE_CODE_PREDICTOR_BITS=8 takes the code predictor and QWENVOICE_MIXED_PRECISION=<recipe> (down, attn, attn-down, mlp, talker, attn-io, attn-io-edge) takes the talker modules a recipe names from the installed 8-bit sibling. Once the final mixed-precision artifact is published (carrying the recipe in its per-layer quantization), retire the diagnostic overrides."
     }

@@ -1,441 +1,265 @@
-import CryptoKit
 import Foundation
-import MLX
-@testable import MLXAudioTTS
+import VocelloMetal4Core
 @testable import VocelloQwen3Core
 import XCTest
 
 final class Qwen3CloneArtifactIntegrityTests: XCTestCase {
-    func testNonEmptyTensorRoundTripPreservesShapeDTypeAndValues() throws {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let prompt = tensorPrompt(refText: "fixture")
-
-        try prompt.write(to: directory)
-        let loaded = try Qwen3TTSVoiceClonePrompt.load(from: directory)
-        let manifest = try JSONDecoder().decode(
-            Qwen3TTSVoiceClonePrompt.Manifest.self,
-            from: Data(contentsOf: directory.appendingPathComponent("manifest.json"))
+    func testSpeakerFeatureVersionNamesMetal4Numerics() {
+        XCTAssertTrue(
+            VocelloQwen3CloneArtifactSchema.speakerFeatureVersion.hasSuffix("+metal4-v1"),
+            VocelloQwen3CloneArtifactSchema.speakerFeatureVersion
         )
-
-        XCTAssertEqual(manifest.schemaVersion, 3)
-        XCTAssertEqual(
-            manifest.speakerFeatureVersion,
-            "qwen-speaker-mel-v1+icl-ref-edges-trimmed-v4+mlx-swift-0.32.3"
+        XCTAssertFalse(
+            VocelloQwen3CloneArtifactSchema.speakerFeatureVersion.contains("mlx-swift"),
+            VocelloQwen3CloneArtifactSchema.speakerFeatureVersion
         )
-        XCTAssertEqual(loaded.refCodes?.shape, [1, 2, 2])
-        XCTAssertEqual(loaded.refCodes?.dtype, .int32)
-        XCTAssertEqual(loaded.refCodes?.asArray(Int32.self), [1, 2, 3, 4])
-        XCTAssertEqual(loaded.speakerEmbedding?.shape, [1, 3])
-        XCTAssertEqual(loaded.speakerEmbedding?.dtype, .float32)
-        XCTAssertEqual(loaded.speakerEmbedding?.asArray(Float.self), [0.25, -0.5, 0.75])
     }
 
-    func testAtomicReplacementPublishesOnlyCompleteNewArtifact() throws {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try tensorPrompt(refText: "old").writeAtomically(to: directory)
-        try tensorPrompt(refText: "new").writeAtomically(to: directory)
+    func testClonePromptRoundTripAndIntegrityTamperDetection() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VocelloCloneArtifact-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
 
-        let loaded = try Qwen3TTSVoiceClonePrompt.load(from: directory)
-        XCTAssertEqual(loaded.refText, "new")
-        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)), Set([
-            "manifest.json", "ref_codes.safetensors", "speaker_embedding.safetensors", "integrity.json",
-        ]))
-    }
-
-    func testInterruptedStagingPreservesPriorArtifactAndRemovesStaging() throws {
-        enum FixtureError: Error { case interrupt }
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try tensorPrompt(refText: "old").writeAtomically(to: directory)
-
-        XCTAssertThrowsError(
-            try tensorPrompt(refText: "new").writeAtomically(to: directory) {
-                throw FixtureError.interrupt
-            }
+        let metadata = VocelloQwen3CloneArtifactMetadata(
+            modelID: "qwen3_clone_speed",
+            modelRepository: "PowerBeef02/Qwen3-TTS-12Hz-1.7B-Base-hybrid-attn",
+            modelRevision: "0123456789abcdef0123456789abcdef01234567",
+            modelArtifactVersion: "4.0.0",
+            language: "English",
+            sourceAudioFingerprint: "fp-1",
+            hasTranscript: true,
+            xVectorOnlyMode: false
         )
-        XCTAssertEqual(try Qwen3TTSVoiceClonePrompt.load(from: directory).refText, "old")
-        let siblings = try FileManager.default.contentsOfDirectory(atPath: directory.deletingLastPathComponent().path)
-        XCTAssertFalse(siblings.contains { $0.hasPrefix(".\(directory.lastPathComponent).staging.") })
-    }
-
-    func testStaleConditioningVersionFailsClosedAtLoad() throws {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try tensorPrompt(refText: "fixture").write(to: directory)
-
-        // A pre-silence-append artifact carries the bare mel-frontend version.
-        // Rewrite the manifest to that stale identity with a re-signed
-        // integrity entry so the version gate (not digest validation) decides.
-        let manifestURL = directory.appendingPathComponent("manifest.json")
-        var manifestJSON = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any]
-        )
-        manifestJSON["speakerFeatureVersion"] = "qwen-speaker-mel-v1"
-        let rewritten = try JSONSerialization.data(
-            withJSONObject: manifestJSON,
-            options: [.prettyPrinted, .sortedKeys]
-        )
-        try rewritten.write(to: manifestURL)
-
-        let integrityURL = directory.appendingPathComponent("integrity.json")
-        var integrityJSON = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: Data(contentsOf: integrityURL)) as? [String: Any]
-        )
-        var files = try XCTUnwrap(integrityJSON["files"] as? [String: [String: Any]])
-        files["manifest.json"]?["byteCount"] = rewritten.count
-        files["manifest.json"]?["sha256"] = SHA256.hash(data: rewritten)
-            .map { String(format: "%02x", $0) }
-            .joined()
-        integrityJSON["files"] = files
-        try JSONSerialization.data(withJSONObject: integrityJSON).write(to: integrityURL)
-
-        XCTAssertThrowsError(try Qwen3TTSVoiceClonePrompt.load(from: directory)) { error in
-            XCTAssertTrue(
-                "\(error)".contains("speaker-feature version"),
-                "expected the conditioning-version gate to reject the stale artifact, got: \(error)"
-            )
-        }
-    }
-
-    /// BG-01 / F-01: the speaker embedding's finite check runs on the CPU stream
-    /// (adoption submits no Metal work) and still rejects every non-finite value,
-    /// on write and on its own, while a finite embedding passes unchanged.
-    func testSpeakerEmbeddingFiniteCheckRejectsNonFiniteValues() throws {
-        for bad in [Float.nan, Float.infinity, -Float.infinity] {
-            let embedding = MLXArray([Float(0.25), bad, 0.75]).reshaped(1, 3)
-            XCTAssertThrowsError(
-                try Qwen3TTSVoiceClonePrompt.validateSpeakerEmbedding(
-                    embedding, expectedDimension: 3, allowOfficialVectorShape: false
-                ),
-                "\(bad)"
-            )
-            let directory = temporaryDirectory()
-            defer { try? FileManager.default.removeItem(at: directory) }
-            let prompt = Qwen3TTSVoiceClonePrompt(
-                refCodes: MLXArray([Int32(1), 2, 3, 4]).reshaped(1, 2, 2),
-                speakerEmbedding: embedding,
-                refText: "fixture",
-                xVectorOnlyMode: false,
-                iclMode: true
-            )
-            XCTAssertThrowsError(try prompt.write(to: directory), "\(bad) must not persist")
-        }
-        let finite = try Qwen3TTSVoiceClonePrompt.validateSpeakerEmbedding(
-            MLXArray([Float(0.25), -0.5, 0.75]), expectedDimension: 3, allowOfficialVectorShape: true
-        )
-        XCTAssertEqual(finite.shape, [1, 3])
-        XCTAssertEqual(finite.asArray(Float.self), [0.25, -0.5, 0.75])
-    }
-
-    func testDigestCorruptionFailsClosed() throws {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try tensorPrompt(refText: "fixture").write(to: directory)
-        try Data("tampered".utf8).write(to: directory.appendingPathComponent("manifest.json"))
-        XCTAssertThrowsError(try Qwen3TTSVoiceClonePrompt.load(from: directory))
-    }
-
-    func testMissingAndExtraFilesFailClosed() throws {
-        let missing = temporaryDirectory()
-        let extra = temporaryDirectory()
-        defer {
-            try? FileManager.default.removeItem(at: missing)
-            try? FileManager.default.removeItem(at: extra)
-        }
-        try tensorPrompt(refText: "missing").write(to: missing)
-        try FileManager.default.removeItem(at: missing.appendingPathComponent("ref_codes.safetensors"))
-        XCTAssertThrowsError(try Qwen3TTSVoiceClonePrompt.load(from: missing))
-
-        try tensorPrompt(refText: "extra").write(to: extra)
-        try Data([0]).write(to: extra.appendingPathComponent("unexpected.bin"))
-        XCTAssertThrowsError(try Qwen3TTSVoiceClonePrompt.load(from: extra))
-    }
-
-    func testShapeAndDTypeMetadataMismatchFailsClosed() throws {
-        let directory = temporaryDirectory()
-        let alternate = temporaryDirectory()
-        defer {
-            try? FileManager.default.removeItem(at: directory)
-            try? FileManager.default.removeItem(at: alternate)
-        }
-        try tensorPrompt(refText: "fixture").write(to: directory)
-        let alternatePrompt = Qwen3TTSVoiceClonePrompt(
-            refCodes: MLXArray([Float(1), 2, 3, 4]).reshaped(1, 4),
-            speakerEmbedding: MLXArray([Float(1)]).reshaped(1, 1),
-            refText: "alternate",
+        let prompt = VocelloQwen3ClonePrompt(
+            speakerEmbedding: [0.25, -0.5, 0.75, 1.0],
+            refCodes: [[1, 2, 3], [4, 5, 6]],
+            referenceText: "Hello world.",
             xVectorOnlyMode: false,
-            iclMode: true
-        )
-        try alternatePrompt.write(to: alternate)
-        try FileManager.default.removeItem(at: directory.appendingPathComponent("ref_codes.safetensors"))
-        try FileManager.default.copyItem(
-            at: alternate.appendingPathComponent("ref_codes.safetensors"),
-            to: directory.appendingPathComponent("ref_codes.safetensors")
-        )
-
-        let decoder = JSONDecoder()
-        let encoder = JSONEncoder()
-        let original = try decoder.decode(
-            Qwen3TTSVoiceClonePrompt.IntegrityManifest.self,
-            from: Data(contentsOf: directory.appendingPathComponent("integrity.json"))
-        )
-        let replacement = try decoder.decode(
-            Qwen3TTSVoiceClonePrompt.IntegrityManifest.self,
-            from: Data(contentsOf: alternate.appendingPathComponent("integrity.json"))
-        )
-        var files = original.files
-        let newFile = try XCTUnwrap(replacement.files["ref_codes.safetensors"])
-        let oldFile = try XCTUnwrap(original.files["ref_codes.safetensors"])
-        files["ref_codes.safetensors"] = .init(
-            byteCount: newFile.byteCount,
-            sha256: newFile.sha256,
-            tensorKey: oldFile.tensorKey,
-            shape: oldFile.shape,
-            dataType: oldFile.dataType
-        )
-        try encoder.encode(
-            Qwen3TTSVoiceClonePrompt.IntegrityManifest(schemaVersion: 1, files: files)
-        ).write(to: directory.appendingPathComponent("integrity.json"))
-
-        XCTAssertThrowsError(try Qwen3TTSVoiceClonePrompt.load(from: directory))
-    }
-
-    func testModeRequirementsRejectIncompleteArtifacts() throws {
-        let xVector = temporaryDirectory()
-        let icl = temporaryDirectory()
-        defer {
-            try? FileManager.default.removeItem(at: xVector)
-            try? FileManager.default.removeItem(at: icl)
-        }
-        try Qwen3TTSVoiceClonePrompt(
-            refCodes: nil, speakerEmbedding: nil, refText: nil,
-            xVectorOnlyMode: true, iclMode: false
-        ).write(to: xVector)
-        try Qwen3TTSVoiceClonePrompt(
-            refCodes: nil, speakerEmbedding: MLXArray([Float(1)]).reshaped(1, 1), refText: nil,
-            xVectorOnlyMode: false, iclMode: true
-        ).write(to: icl)
-        XCTAssertThrowsError(try Qwen3TTSVoiceClonePrompt.load(from: xVector))
-        XCTAssertThrowsError(try Qwen3TTSVoiceClonePrompt.load(from: icl))
-    }
-
-    func testXVectorOnlyArtifactRoundTripContainsOnlySpeakerConditioning() throws {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let metadata = Qwen3TTSVoiceClonePrompt.ArtifactMetadata(
-            modelID: "pro_clone_speed",
-            language: "english",
-            sourceAudioFingerprint: "fixture-audio",
-            transcriptHash: nil,
-            hasTranscript: false,
-            xVectorOnlyMode: true,
-            qwen3RuntimeProfileSignature: "fixture-runtime"
-        )
-        let prompt = Qwen3TTSVoiceClonePrompt(
-            refCodes: nil,
-            speakerEmbedding: MLXArray([Float(0.25), -0.5, 0.75]).reshaped(1, 3),
-            refText: nil,
-            xVectorOnlyMode: true,
-            iclMode: false,
             artifactMetadata: metadata
         )
+        try prompt.writeAtomically(to: dir)
 
-        try prompt.write(to: directory)
-        let loaded = try Qwen3TTSVoiceClonePrompt.load(
-            from: directory,
-            expectedMetadata: metadata
+        let loaded = try VocelloQwen3ClonePrompt.load(from: dir, expectedMetadata: metadata)
+        XCTAssertEqual(loaded.speakerEmbedding, prompt.speakerEmbedding)
+        XCTAssertEqual(loaded.refCodes, prompt.refCodes)
+        XCTAssertEqual(loaded.referenceText, prompt.referenceText)
+        XCTAssertFalse(loaded.xVectorOnlyMode)
+        XCTAssertTrue(loaded.inContextLearningMode)
+
+        let wrongMeta = VocelloQwen3CloneArtifactMetadata(modelID: "other-model")
+        XCTAssertThrowsError(try VocelloQwen3ClonePrompt.load(from: dir, expectedMetadata: wrongMeta)) { error in
+            XCTAssertEqual(error as? VocelloQwen3CloneArtifactError, .metadataMismatch)
+        }
+
+        // Extra unexpected file in the artifact directory must fail closed.
+        let extraURL = dir.appendingPathComponent("injected.bin")
+        try Data([0xDE, 0xAD]).write(to: extraURL)
+        XCTAssertThrowsError(try VocelloQwen3ClonePrompt.load(from: dir, expectedMetadata: metadata)) { error in
+            XCTAssertEqual(error as? VocelloQwen3CloneArtifactError, .unexpectedFile("injected.bin"))
+        }
+        try FileManager.default.removeItem(at: extraURL)
+
+        // Tamper with ref_codes.json and verify SHA-256 integrity fails closed.
+        let refCodesURL = dir.appendingPathComponent(VocelloQwen3ClonePrompt.refCodesFilename)
+        let originalRefCodes = try Data(contentsOf: refCodesURL)
+        try Data("[[9,9,9]]".utf8).write(to: refCodesURL, options: .atomic)
+        XCTAssertThrowsError(try VocelloQwen3ClonePrompt.load(from: dir, expectedMetadata: metadata)) { error in
+            XCTAssertEqual(
+                error as? VocelloQwen3CloneArtifactError,
+                .integrityVerificationFailed(VocelloQwen3ClonePrompt.refCodesFilename)
+            )
+        }
+        try originalRefCodes.write(to: refCodesURL, options: .atomic)
+
+        // Tamper with speaker_embedding.bin and verify SHA-256 integrity fails closed.
+        let embURL = dir.appendingPathComponent(VocelloQwen3ClonePrompt.speakerEmbeddingFilename)
+        let originalEmb = try Data(contentsOf: embURL)
+        var bytes = originalEmb
+        bytes[0] ^= 0xFF
+        try bytes.write(to: embURL, options: .atomic)
+        XCTAssertThrowsError(try VocelloQwen3ClonePrompt.load(from: dir, expectedMetadata: metadata)) { error in
+            XCTAssertEqual(
+                error as? VocelloQwen3CloneArtifactError,
+                .integrityVerificationFailed(VocelloQwen3ClonePrompt.speakerEmbeddingFilename)
+            )
+        }
+        try originalEmb.write(to: embURL, options: .atomic)
+
+        // Missing required file must fail closed.
+        try FileManager.default.removeItem(at: embURL)
+        XCTAssertThrowsError(try VocelloQwen3ClonePrompt.load(from: dir, expectedMetadata: metadata)) { error in
+            XCTAssertEqual(
+                error as? VocelloQwen3CloneArtifactError,
+                .missingRequiredFile(VocelloQwen3ClonePrompt.speakerEmbeddingFilename)
+            )
+        }
+    }
+
+    func testSchemaAndManifestInvariantsFailClosedOnLoad() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VocelloCloneManifest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let prompt = VocelloQwen3ClonePrompt(
+            speakerEmbedding: [0.5, -0.5],
+            refCodes: nil,
+            referenceText: nil,
+            xVectorOnlyMode: true
         )
+        try prompt.writeAtomically(to: dir)
 
+        func rewriteManifest(_ transform: (inout [String: Any]) -> Void) throws {
+            let manifestURL = dir.appendingPathComponent(VocelloQwen3ClonePrompt.manifestFilename)
+            let integrityURL = dir.appendingPathComponent(VocelloQwen3ClonePrompt.integrityFilename)
+            var manifestObj = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any]
+            )
+            transform(&manifestObj)
+            let manifestData = try JSONSerialization.data(withJSONObject: manifestObj, options: [.sortedKeys])
+            try manifestData.write(to: manifestURL, options: .atomic)
+
+            // Re-sign integrity.json so we specifically exercise manifest invariant checks.
+            var integrityObj = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(contentsOf: integrityURL)) as? [String: Any]
+            )
+            var files = try XCTUnwrap(integrityObj["files"] as? [String: [String: Any]])
+            files[VocelloQwen3ClonePrompt.manifestFilename] = [
+                "byteCount": manifestData.count,
+                "sha256": VocelloQwen3ClonePrompt.sha256HexForTesting(manifestData),
+            ]
+            integrityObj["files"] = files
+            let integrityData = try JSONSerialization.data(withJSONObject: integrityObj, options: [.sortedKeys])
+            try integrityData.write(to: integrityURL, options: .atomic)
+        }
+
+        // Contradictory iclMode == xVectorOnlyMode must fail closed.
+        try rewriteManifest { $0["iclMode"] = true }
+        XCTAssertThrowsError(try VocelloQwen3ClonePrompt.load(from: dir)) { error in
+            guard case .invalidModeRequirements? = error as? VocelloQwen3CloneArtifactError else {
+                XCTFail("Expected invalidModeRequirements, got \(error)")
+                return
+            }
+        }
+
+        // Stale MLX speakerFeatureVersion must trigger rebuild via speakerFeatureVersionMismatch.
+        try prompt.writeAtomically(to: dir)
+        try rewriteManifest { $0["speakerFeatureVersion"] = "qwen-speaker-mel-v1+icl-ref-edges-trimmed-v4+mlx-swift-0.32.3" }
+        XCTAssertThrowsError(try VocelloQwen3ClonePrompt.load(from: dir)) { error in
+            guard case .speakerFeatureVersionMismatch? = error as? VocelloQwen3CloneArtifactError else {
+                XCTFail("Expected speakerFeatureVersionMismatch, got \(error)")
+                return
+            }
+        }
+
+        // Unsupported schemaVersion must fail closed.
+        try prompt.writeAtomically(to: dir)
+        try rewriteManifest { $0["schemaVersion"] = 2 }
+        XCTAssertThrowsError(try VocelloQwen3ClonePrompt.load(from: dir)) { error in
+            XCTAssertEqual(error as? VocelloQwen3CloneArtifactError, .unsupportedSchemaVersion(2))
+        }
+    }
+
+    func testXVectorOnlyRoundTripAndModeRequirementEnforcement() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VocelloCloneModes-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let xvec = VocelloQwen3ClonePrompt(
+            speakerEmbedding: [0.1, 0.2, 0.3],
+            refCodes: nil,
+            referenceText: nil,
+            xVectorOnlyMode: true
+        )
+        try xvec.writeAtomically(to: dir)
+        let loaded = try VocelloQwen3ClonePrompt.load(from: dir)
         XCTAssertTrue(loaded.xVectorOnlyMode)
-        XCTAssertFalse(loaded.iclMode)
+        XCTAssertEqual(loaded.speakerEmbedding, [0.1, 0.2, 0.3])
         XCTAssertNil(loaded.refCodes)
-        XCTAssertNil(loaded.refText)
-        XCTAssertEqual(
-            loaded.speakerEmbedding?.asArray(Float.self),
-            [0.25, -0.5, 0.75]
-        )
-        XCTAssertEqual(
-            Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)),
-            Set(["manifest.json", "speaker_embedding.safetensors", "integrity.json"])
-        )
-    }
 
-    func testExpectedRuntimeContractSignatureRejectsStaleArtifact() throws {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let staleMetadata = Qwen3TTSVoiceClonePrompt.ArtifactMetadata(
-            modelID: "pro_clone_speed",
-            language: "english",
-            sourceAudioFingerprint: "fixture-audio",
-            transcriptHash: nil,
-            hasTranscript: false,
-            xVectorOnlyMode: true,
-            qwen3RuntimeProfileSignature: "qv-clone-prompt-runtime-v2-stale"
-        )
-        let prompt = Qwen3TTSVoiceClonePrompt(
-            refCodes: nil,
-            speakerEmbedding: MLXArray([Float(0.25), -0.5, 0.75]).reshaped(1, 3),
-            refText: nil,
-            xVectorOnlyMode: true,
-            iclMode: false,
-            artifactMetadata: staleMetadata
-        )
-        try prompt.write(to: directory)
-
-        let currentMetadata = Qwen3TTSVoiceClonePrompt.ArtifactMetadata(
-            modelID: "pro_clone_speed",
-            language: "english",
-            sourceAudioFingerprint: "fixture-audio",
-            transcriptHash: nil,
-            hasTranscript: false,
-            xVectorOnlyMode: true,
-            qwen3RuntimeProfileSignature: "qv-clone-prompt-runtime-v2-current"
-        )
-
-        XCTAssertThrowsError(
-            try Qwen3TTSVoiceClonePrompt.load(
-                from: directory,
-                expectedMetadata: currentMetadata
-            )
-        )
-    }
-
-    func testExpectedModelArtifactIdentityRejectsEachChangedField() throws {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let baseline = artifactMetadata()
-        try Qwen3TTSVoiceClonePrompt(
-            refCodes: nil,
-            speakerEmbedding: MLXArray([Float(0.25), -0.5, 0.75]).reshaped(1, 3),
-            refText: nil,
-            xVectorOnlyMode: true,
-            iclMode: false,
-            artifactMetadata: baseline
-        ).write(to: directory)
-
-        let changedIdentities = [
-            artifactMetadata(modelRepository: "other/model"),
-            artifactMetadata(modelRevision: String(repeating: "b", count: 40)),
-            artifactMetadata(modelArtifactVersion: "artifact-v2"),
-            artifactMetadata(modelIntegrityManifestDigest: String(repeating: "b", count: 64)),
+        let invalidPrompts: [VocelloQwen3ClonePrompt] = [
+            // xVectorOnly without embedding
+            VocelloQwen3ClonePrompt(speakerEmbedding: nil, refCodes: nil, referenceText: nil, xVectorOnlyMode: true),
+            // ICL without refText
+            VocelloQwen3ClonePrompt(speakerEmbedding: [0.1], refCodes: [[1, 2]], referenceText: "   ", xVectorOnlyMode: false),
+            // ICL without refCodes
+            VocelloQwen3ClonePrompt(speakerEmbedding: [0.1], refCodes: nil, referenceText: "Hello", xVectorOnlyMode: false),
+            // ICL with ragged refCodes
+            VocelloQwen3ClonePrompt(speakerEmbedding: [0.1], refCodes: [[1, 2], [3]], referenceText: "Hello", xVectorOnlyMode: false),
         ]
-        for expected in changedIdentities {
-            XCTAssertThrowsError(
-                try Qwen3TTSVoiceClonePrompt.load(
-                    from: directory,
-                    expectedMetadata: expected
-                )
-            )
+        for bad in invalidPrompts {
+            XCTAssertThrowsError(try bad.writeAtomically(to: dir.appendingPathComponent(UUID().uuidString))) { error in
+                guard case .invalidModeRequirements? = error as? VocelloQwen3CloneArtifactError else {
+                    XCTFail("Expected invalidModeRequirements, got \(error)")
+                    return
+                }
+            }
         }
-
-        XCTAssertNoThrow(
-            try Qwen3TTSVoiceClonePrompt.load(
-                from: directory,
-                expectedMetadata: baseline
-            )
-        )
     }
 
-    func testSchemaTwoArtifactFailsClosedThroughLowLevelAndFacadeReaders() throws {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try tensorPrompt(refText: "legacy").write(to: directory)
+    func testNonFiniteSpeakerEmbeddingRefusesPersistence() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VocelloCloneNonFinite-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
 
-        try rewriteManifest(in: directory) { manifest in
-            manifest["schemaVersion"] = 2
-            manifest.removeValue(forKey: "speakerFeatureVersion")
+        let badPrompt = VocelloQwen3ClonePrompt(
+            speakerEmbedding: [0.1, .nan, 0.2],
+            refCodes: nil,
+            referenceText: nil,
+            xVectorOnlyMode: true
+        )
+        XCTAssertThrowsError(try badPrompt.writeAtomically(to: dir)) { error in
+            XCTAssertEqual(error as? VocelloQwen3CloneArtifactError, .nonFiniteSpeakerEmbedding)
         }
-
-        XCTAssertThrowsError(try Qwen3TTSVoiceClonePrompt.load(from: directory))
-        XCTAssertThrowsError(try VocelloQwen3ClonePrompt.load(from: directory))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
     }
 
-    func testCurrentSchemaRejectsMismatchedSpeakerFeatureVersionUnconditionally() throws {
-        let directory = temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try tensorPrompt(refText: "stale-frontend").write(to: directory)
-
-        try rewriteManifest(in: directory) { manifest in
-            manifest["speakerFeatureVersion"] = "legacy-generic-mel"
+    func testCloneReferenceEdgeTrimmingExactMarginsFadeAndDiagnosticGate() {
+        var samples = [Float](repeating: 0, count: 24_000)
+        // Put 0.2 s of 0.5-amplitude tone in the middle [10_080 ..< 14_880] (aligned to 240-sample 10 ms windows).
+        for i in 10_080 ..< 14_880 {
+            samples[i] = 0.5 * sin(2.0 * Float.pi * 440.0 * Float(i) / 24_000.0)
         }
-
-        XCTAssertThrowsError(try Qwen3TTSVoiceClonePrompt.load(from: directory))
-        XCTAssertThrowsError(try VocelloQwen3ClonePrompt.load(from: directory))
-    }
-
-    private func tensorPrompt(refText: String) -> Qwen3TTSVoiceClonePrompt {
-        Qwen3TTSVoiceClonePrompt(
-            refCodes: MLXArray([Int32(1), 2, 3, 4]).reshaped(1, 2, 2),
-            speakerEmbedding: MLXArray([Float(0.25), -0.5, 0.75]).reshaped(1, 3),
-            refText: refText,
-            xVectorOnlyMode: false,
-            iclMode: true
+        let trimmed = VocelloQwen3CloneReference.conditionedSamples(
+            samples,
+            internalDiagnosticsAvailable: false
         )
-    }
+        // Expected span: 100 ms (2,400) margin on both sides of 4,800-sample tone = 9,600 samples.
+        XCTAssertEqual(trimmed.count, 9_600)
+        XCTAssertEqual(trimmed.first ?? 1, 0, accuracy: 1e-6)
+        XCTAssertEqual(trimmed.last ?? 1, 0, accuracy: 1e-6)
 
-    private func artifactMetadata(
-        modelRepository: String = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-4bit",
-        modelRevision: String = String(repeating: "a", count: 40),
-        modelArtifactVersion: String = "artifact-v1",
-        modelIntegrityManifestDigest: String = String(repeating: "a", count: 64)
-    ) -> Qwen3TTSVoiceClonePrompt.ArtifactMetadata {
-        Qwen3TTSVoiceClonePrompt.ArtifactMetadata(
-            modelID: "pro_clone_speed",
-            modelRepository: modelRepository,
-            modelRevision: modelRevision,
-            modelArtifactVersion: modelArtifactVersion,
-            modelIntegrityManifestDigest: modelIntegrityManifestDigest,
-            language: "english",
-            sourceAudioFingerprint: "fixture-audio",
-            hasTranscript: false,
-            xVectorOnlyMode: true,
-            qwen3RuntimeProfileSignature: "qv-clone-prompt-runtime-v2-fixture"
-        )
-    }
+        // Sample-exact parity with VocelloMetal4Core's reference edge trimmer.
+        let metal4Trimmed = Metal4Qwen3ReferenceAudio.edgesTrimmedAndFaded(samples)
+        XCTAssertEqual(trimmed, metal4Trimmed)
 
-    private func rewriteManifest(
-        in directory: URL,
-        transform: (inout [String: Any]) -> Void
-    ) throws {
-        let manifestURL = directory.appendingPathComponent("manifest.json")
-        var manifest = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any]
-        )
-        transform(&manifest)
-        let manifestData = try JSONSerialization.data(
-            withJSONObject: manifest,
-            options: [.prettyPrinted, .sortedKeys]
-        )
-        try manifestData.write(to: manifestURL, options: .atomic)
+        // Short and all-zero clips pass through unchanged.
+        let shortClip: [Float] = [0.1, 0.2, 0.3]
+        XCTAssertEqual(VocelloQwen3ReferenceAudioConditioning.edgesTrimmedAndFaded(shortClip), shortClip)
+        let silentClip = [Float](repeating: 0, count: 4_800)
+        XCTAssertEqual(VocelloQwen3ReferenceAudioConditioning.edgesTrimmedAndFaded(silentClip), silentClip)
 
-        let integrityURL = directory.appendingPathComponent(Qwen3TTSVoiceClonePrompt.integrityFilename)
-        let decoder = JSONDecoder()
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let integrity = try decoder.decode(
-            Qwen3TTSVoiceClonePrompt.IntegrityManifest.self,
-            from: Data(contentsOf: integrityURL)
+        #if !os(iOS)
+        // Diagnostic gate: only exact "as-given" with capability + QWENVOICE_DEBUG=1 skips trimming.
+        let asGiven = VocelloQwen3ReferenceAudioConditioning.conditionedSamples(
+            samples,
+            internalDiagnosticsAvailable: true,
+            environment: ["QWENVOICE_DEBUG": "1", "QWENVOICE_REFERENCE_EDGES": "as-given"]
         )
-        var files = integrity.files
-        files["manifest.json"] = .init(
-            byteCount: manifestData.count,
-            sha256: SHA256.hash(data: manifestData).map { String(format: "%02x", $0) }.joined(),
-            tensorKey: nil,
-            shape: nil,
-            dataType: nil
-        )
-        try encoder.encode(
-            Qwen3TTSVoiceClonePrompt.IntegrityManifest(
-                schemaVersion: Qwen3TTSVoiceClonePrompt.integritySchemaVersion,
-                files: files
-            )
-        ).write(to: integrityURL, options: .atomic)
-    }
+        XCTAssertEqual(asGiven, samples)
 
-    private func temporaryDirectory() -> URL {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("qwen3-clone-integrity-\(UUID().uuidString)", isDirectory: true)
+        let unacceptedAlias = VocelloQwen3ReferenceAudioConditioning.conditionedSamples(
+            samples,
+            internalDiagnosticsAvailable: true,
+            environment: ["QWENVOICE_DEBUG": "1", "QWENVOICE_REFERENCE_EDGES": "off"]
+        )
+        XCTAssertEqual(unacceptedAlias, trimmed)
+
+        let withoutCapability = VocelloQwen3ReferenceAudioConditioning.conditionedSamples(
+            samples,
+            internalDiagnosticsAvailable: false,
+            environment: ["QWENVOICE_DEBUG": "1", "QWENVOICE_REFERENCE_EDGES": "as-given"]
+        )
+        XCTAssertEqual(withoutCapability, trimmed)
+        #endif
     }
 }

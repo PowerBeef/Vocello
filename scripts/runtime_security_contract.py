@@ -26,11 +26,10 @@ LEGACY_COMPATIBILITY_SPI_PATTERN = re.compile(
 )
 VOCELLO_QWEN3_CORE_IMPORT_PATTERN = re.compile(r"\bimport\s+VocelloQwen3Core\b")
 PACKAGE_SOURCE_ROOT = "Packages/VocelloQwen3Core/Sources/"
-PACKAGE_DEBUG_GATE = PACKAGE_SOURCE_ROOT + "MLXAudioTTS/RuntimeDebugGate.swift"
+PACKAGE_DEBUG_GATE = PACKAGE_SOURCE_ROOT + "VocelloQwen3Core/RuntimeDebugGate.swift"
 PACKAGE_DEBUG_GATE_CALL = "VocelloQwen3ImplementationDebugGate.value("
 PACKAGE_CAPABILITY = "internalDiagnosticsAvailable"
 PACKAGE_LOAD_BEHAVIOR_SOURCES = (
-    PACKAGE_SOURCE_ROOT + "MLXAudioTTS/TTSModel.swift",
     PACKAGE_SOURCE_ROOT + "VocelloQwen3Core/LoadedModel.swift",
 )
 PRODUCT_CAPABILITY_ATTESTATION = (

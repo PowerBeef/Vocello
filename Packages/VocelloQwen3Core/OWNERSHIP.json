@@ -6,73 +6,13 @@
     "VocelloQwen3Core": {
       "sourceRoot": "Sources/VocelloQwen3Core",
       "allowedImports": [
-        "Foundation",
-        "HuggingFace",
-        "MLX",
-        "MLXAudioCore",
-        "MLXAudioMark",
-        "MLXAudioTTS",
-        "MLXLMCommon",
-        "os"
-      ],
-      "allowedRuntimeTargetDependencies": [
-        "MLXAudioCore",
-        "MLXAudioMark",
-        "MLXAudioTTS"
-      ]
-    },
-    "MLXAudioCore": {
-      "sourceRoot": "Sources/MLXAudioCore",
-      "allowedRuntimeTargetDependencies": [],
-      "allowedImports": [
-        "AVFoundation",
-        "Foundation",
-        "HuggingFace",
-        "MLX",
-        "OSLog"
-      ]
-    },
-    "MLXAudioCodecs": {
-      "sourceRoot": "Sources/MLXAudioCodecs",
-      "allowedRuntimeTargetDependencies": [
-        "MLXAudioCore"
-      ],
-      "allowedImports": [
-        "Foundation",
-        "MLX",
-        "MLXAudioCore",
-        "MLXLMCommon",
-        "MLXNN"
-      ]
-    },
-    "MLXAudioMark": {
-      "sourceRoot": "Sources/MLXAudioMark",
-      "allowedRuntimeTargetDependencies": [],
-      "allowedImports": [
-        "Foundation",
-        "MLX"
-      ]
-    },
-    "MLXAudioTTS": {
-      "sourceRoot": "Sources/MLXAudioTTS",
-      "allowedRuntimeTargetDependencies": [
-        "MLXAudioCore",
-        "MLXAudioCodecs"
-      ],
-      "allowedImports": [
-        "AVFoundation",
         "CryptoKit",
+        "Darwin",
         "Foundation",
-        "Hub",
-        "HuggingFace",
-        "MLX",
-        "MLXAudioCodecs",
-        "MLXAudioCore",
-        "MLXLMCommon",
-        "MLXNN",
-        "Tokenizers",
+        "VocelloMetal4Core",
         "os"
-      ]
+      ],
+      "allowedRuntimeTargetDependencies": []
     }
   },
   "forbiddenRepositoryImports": [

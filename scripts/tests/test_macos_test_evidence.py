@@ -212,7 +212,7 @@ class WatermarkParityOutcomeTests(unittest.TestCase):
             "esac\nexit 0",
         )
         body = f"""QVOICE_ARTIFACTS_MACOS={shlex.quote(str(root))}
-mkdir -p "$QVOICE_XCODE_MACOS_DERIVED/Build/Products/Release/mlx-swift_Cmlx.bundle" {shlex.quote(str(products))}
+mkdir -p {shlex.quote(str(products))}
 qv_stub build_mac_test_bundles
 run_mac_test_bundle() {{ cp {shlex.quote(str(core))} "$2"; }}
 qv_stub acquire_native_lock

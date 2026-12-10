@@ -1,6 +1,9 @@
 import Dispatch
 import Foundation
 internal import VocelloMetal4Core
+#if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
+import VocelloQwen3Core
+#endif
 
 /// Single-owner Swift 6 actor encapsulating `Metal4Runtime`, the active
 /// `Metal4Qwen3Synthesizer`, bounded voice-clone prompt cache, and on-demand
@@ -300,6 +303,172 @@ actor Metal4SpeechEngineActor {
         try Task.checkCancellation()
         return try generator.watermark(pcm: pcm)
     }
+
+    #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
+    /// Diagnostics-only Mimi codec round trip (audio QC population N2):
+    /// encodes 24 kHz mono PCM through `Metal4MimiEncoder` and decodes via the
+    /// production non-streaming 25-frame schedule on `Metal4MimiDecoder`,
+    /// trimmed to `samples.count`.
+    func codecRoundTrip(
+        samples: [Float],
+        trailingSilenceSamples: Int = 0
+    ) throws -> (codes: [[Int32]], audio: [Float], sampleRate: Int) {
+        try Task.checkCancellation()
+        let maxSamples = 24_000 * 60
+        guard !samples.isEmpty,
+              trailingSilenceSamples >= 0,
+              samples.allSatisfy(\.isFinite) else {
+            throw VocelloQwen3EngineError.invalidCodecRoundTripInput
+        }
+        let (totalInputSamples, overflow) = samples.count.addingReportingOverflow(trailingSilenceSamples)
+        guard !overflow, totalInputSamples <= maxSamples else {
+            throw VocelloQwen3EngineError.invalidCodecRoundTripInput
+        }
+        guard let synth = synthesizer else {
+            throw VocelloQwen3EngineError.noLoadedModel
+        }
+        guard let mimiEncoder = synth.mimiEncoder else {
+            throw VocelloQwen3EngineError.speechTokenizerEncoderUnavailable
+        }
+        if synth.isHibernated {
+            synth.wake()
+        }
+        let encInput: [Float]
+        if trailingSilenceSamples > 0 {
+            encInput = samples + [Float](repeating: 0, count: trailingSilenceSamples)
+        } else {
+            encInput = samples
+        }
+        try Task.checkCancellation()
+        let encoded = try mimiEncoder.encode(monoPCM: encInput)
+        try Task.checkCancellation()
+        let qCount = encoded.numQuantizers
+        guard encoded.frameCount > 0, qCount > 0 else {
+            throw VocelloQwen3EngineError.invalidCodecRoundTripOutput
+        }
+        let (expectedCodeCount, codeOverflow) = encoded.frameCount.multipliedReportingOverflow(by: qCount)
+        guard !codeOverflow, encoded.codes.count >= expectedCodeCount else {
+            throw VocelloQwen3EngineError.invalidCodecRoundTripOutput
+        }
+        var codes: [[Int32]] = []
+        codes.reserveCapacity(encoded.frameCount)
+        for frame in 0 ..< encoded.frameCount {
+            let base = frame * qCount
+            codes.append(Array(encoded.codes[base ..< (base + qCount)]))
+        }
+        let decoded = try decodeProductionNonStreaming25Frame(
+            mimiDecoder: synth.mimiDecoder,
+            frames: codes
+        )
+        guard decoded.count >= samples.count else {
+            throw VocelloQwen3EngineError.invalidCodecRoundTripOutput
+        }
+        return (codes, Array(decoded.prefix(samples.count)), synth.config.sampleRate)
+    }
+
+    /// Diagnostics-only startup-reliability codec trace replay: decodes
+    /// `frames` both incrementally along `incrementalRanges` and via the
+    /// production non-streaming 25-frame schedule.
+    func replayCodecTrace(
+        frames: [[Int32]],
+        incrementalRanges: [StartupReliabilityCodecFrameRange]
+    ) throws -> StartupReliabilityCodecReplayResult {
+        try Task.checkCancellation()
+        guard !frames.isEmpty, let width = frames.first?.count, width > 0,
+              frames.allSatisfy({ $0.count == width }) else {
+            throw VocelloQwen3EngineError.invalidCodecRoundTripInput
+        }
+        for range in incrementalRanges {
+            guard range.start >= 0,
+                  range.start <= range.endExclusive,
+                  range.endExclusive <= frames.count else {
+                throw VocelloQwen3EngineError.invalidCodecRoundTripInput
+            }
+        }
+        guard let synth = synthesizer else {
+            throw VocelloQwen3EngineError.noLoadedModel
+        }
+        let mimiDecoder = synth.mimiDecoder
+        let totalUpsample = max(1, mimiDecoder.configuration.totalUpsample)
+        let maxSamples = 24_000 * 60
+        let (estimatedSamples, sampleOverflow) = frames.count.multipliedReportingOverflow(by: totalUpsample)
+        guard !sampleOverflow, estimatedSamples <= maxSamples else {
+            throw VocelloQwen3EngineError.invalidCodecRoundTripInput
+        }
+        if synth.isHibernated {
+            synth.wake()
+        }
+        mimiDecoder.resetStreamingState()
+        defer { mimiDecoder.resetStreamingState() }
+
+        var incrementalAudio: [Float] = []
+        incrementalAudio.reserveCapacity(estimatedSamples)
+        for range in incrementalRanges {
+            try Task.checkCancellation()
+            let count = range.endExclusive - range.start
+            guard count > 0 else { continue }
+            let (flatCount, flatOverflow) = count.multipliedReportingOverflow(by: width)
+            guard !flatOverflow else {
+                throw VocelloQwen3EngineError.invalidCodecRoundTripInput
+            }
+            var flat: [Int32] = []
+            flat.reserveCapacity(flatCount)
+            for idx in range.start ..< range.endExclusive {
+                flat.append(contentsOf: frames[idx])
+            }
+            let chunk = try mimiDecoder.streamingStep(codes: flat, frameCount: count)
+            incrementalAudio.append(contentsOf: chunk)
+        }
+
+        try Task.checkCancellation()
+        let fullAudio = try decodeProductionNonStreaming25Frame(
+            mimiDecoder: mimiDecoder,
+            frames: frames
+        )
+        return StartupReliabilityCodecReplayResult(
+            incrementalAudio: incrementalAudio,
+            fullAudio: fullAudio,
+            sampleRate: synth.config.sampleRate
+        )
+    }
+
+    private func decodeProductionNonStreaming25Frame(
+        mimiDecoder: Metal4MimiDecoder,
+        frames: [[Int32]]
+    ) throws -> [Float] {
+        guard let width = frames.first?.count, width > 0 else { return [] }
+        let totalUpsample = max(1, mimiDecoder.configuration.totalUpsample)
+        let maxSamples = 24_000 * 60
+        let (estimatedSamples, sampleOverflow) = frames.count.multipliedReportingOverflow(by: totalUpsample)
+        guard !sampleOverflow, estimatedSamples <= maxSamples else {
+            throw VocelloQwen3EngineError.invalidCodecRoundTripInput
+        }
+        mimiDecoder.resetStreamingState()
+        defer { mimiDecoder.resetStreamingState() }
+        var audio: [Float] = []
+        audio.reserveCapacity(estimatedSamples)
+        let chunkFrames = 25
+        var offset = 0
+        while offset < frames.count {
+            try Task.checkCancellation()
+            let end = min(frames.count, offset + chunkFrames)
+            let count = end - offset
+            let (flatCount, flatOverflow) = count.multipliedReportingOverflow(by: width)
+            guard !flatOverflow else {
+                throw VocelloQwen3EngineError.invalidCodecRoundTripInput
+            }
+            var flat: [Int32] = []
+            flat.reserveCapacity(flatCount)
+            for idx in offset ..< end {
+                flat.append(contentsOf: frames[idx])
+            }
+            let decoded = try mimiDecoder.streamingStep(codes: flat, frameCount: count)
+            audio.append(contentsOf: decoded)
+            offset = end
+        }
+        return audio
+    }
+    #endif
 
     private func touchClonePromptKey(_ key: String) {
         clonePromptLRUOrder.removeAll { $0 == key }

@@ -45,6 +45,7 @@
 		081E2175E321F9639FD1F88D /* GenerationTerminalCleanupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D45A3D918C86E01DF5F6E8BF /* GenerationTerminalCleanupTests.swift */; };
 		08486459C17A114B5104D1B2 /* VocelloDesktopCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 12054801EFA7717B7C561CC8 /* VocelloDesktopCore.framework */; };
 		084BD168AB3E8F8B35A09B78 /* GenerationHistoryRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C3529E0076F8FBE3E3D0E22 /* GenerationHistoryRecovery.swift */; };
+		08683F11BE9B0436C5880DBD /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = 7AD51CB78B9CD0A677BD9DA7 /* Tokenizers */; };
 		08B80B32880C4F598A8135AD /* ReferenceClipRecordingStash.swift in Sources */ = {isa = PBXBuildFile; fileRef = D26D256158C37672A02CAE3E /* ReferenceClipRecordingStash.swift */; };
 		08C43C25CD34B67245B7E513 /* VocelloStaticWaveformThumbnail.swift in Sources */ = {isa = PBXBuildFile; fileRef = D738D05E515954D25851533F /* VocelloStaticWaveformThumbnail.swift */; };
 		097BE3A680EE3E035ADE1FD7 /* MacLineBatchRunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11FE87D00BB328C3E121D000 /* MacLineBatchRunnerTests.swift */; };
@@ -139,7 +140,7 @@
 		1F82F2EB497CD657E48CB444 /* VoiceCloningReferenceAudioSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B4E314CA682B131C91D12CB /* VoiceCloningReferenceAudioSupport.swift */; };
 		200691F0CDF3BF0C7286F15E /* GenerationFailureDiagnosticLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29D979743A0A9E50AEE7FFBA /* GenerationFailureDiagnosticLogger.swift */; };
 		204643A72777F3DAE52AAE69 /* WaveformServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08A465A52594293507B6397E /* WaveformServiceTests.swift */; };
-		204995EE6E17D7F1DDFA02FB /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = B01DAE3D94C6EE22B9F1CDD0 /* Tokenizers */; };
+		204995EE6E17D7F1DDFA02FB /* Hub in Frameworks */ = {isa = PBXBuildFile; productRef = 87E87CE2AE0C10958AF891DC /* Hub */; };
 		208B0189596B32BBF4BA00EC /* VocelloLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 662E97138F8905F59604826E /* VocelloLocalization.swift */; };
 		20D1D3FAE3935020D9C292CF /* IOSBackgroundTime.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7133D9DA656F805C4FA2466 /* IOSBackgroundTime.swift */; };
 		20E608D9AF2E397F97C5EB23 /* IOSVoiceDesignBriefSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFBD634CD77E118C1D065EEB /* IOSVoiceDesignBriefSheet.swift */; };
@@ -224,7 +225,7 @@
 		38B07AAA652FF501F6AD9A52 /* VocelloSettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0775D911A50AC7B22CF43E82 /* VocelloSettingsViews.swift */; };
 		38BB6B55503BE1C81A2AE84A /* Voice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52366063C24E9986B37D2A32 /* Voice.swift */; };
 		395754D9F306584D67CEC5CB /* VocelloModeBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = F87F88546CEA3F1D4D7828C5 /* VocelloModeBackdrop.swift */; };
-		39A0EF5E0230EED06B24B64C /* VocelloMetal4Core in Frameworks */ = {isa = PBXBuildFile; productRef = 43EAC4307641C92A03A912E8 /* VocelloMetal4Core */; };
+		39A0EF5E0230EED06B24B64C /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = FC4C2E32CE5079208994F4FA /* Tokenizers */; };
 		39CF5461CC02AEBCDDCF645B /* TTSEngineStore+Mac.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BD4CAE1FD0AFC7B324C1424 /* TTSEngineStore+Mac.swift */; };
 		3A299D9F5B02DD1C56ABD409 /* StudioScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2973FD83F484459B2553C31 /* StudioScreen.swift */; };
 		3A50D57C28462EFFF7B5A9D4 /* IOSModelInstallerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25754DDE2D371248A6202B30 /* IOSModelInstallerViewModel.swift */; };
@@ -244,11 +245,11 @@
 		3CE592022F2DACDFA325C6BB /* StudioGenerationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBACD7CE4960D2A1D82438E0 /* StudioGenerationCoordinator.swift */; };
 		3D14964484822370235ACB87 /* DesktopModelSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4244D2A34127DC8DD87D92DB /* DesktopModelSelection.swift */; };
 		3D27BF4E18824016B5234F6A /* IOSStudioDraftPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61017BDE1B88E2EEC0FDEF1F /* IOSStudioDraftPersistence.swift */; };
-		3D461E2C0D7B80A66EBC8A79 /* Hub in Frameworks */ = {isa = PBXBuildFile; productRef = 85A8DD0B1BB1806FE7F825C1 /* Hub */; };
 		3D9ED0AB70767961DCDA445B /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CD3C30F9C8657A992658341 /* SettingsScreen.swift */; };
 		3E444C927389EB2A594792C0 /* dylan.wav in Resources */ = {isa = PBXBuildFile; fileRef = EDAF51C92D6D16B455C573AC /* dylan.wav */; };
 		3E472543AC31EF6D12773BF0 /* MacScriptTextEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 887B0463D3BA99AF3C069AF6 /* MacScriptTextEditor.swift */; };
 		3E9D877577D80323DB58FB66 /* IOSVoicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AAB5083B765ADFFFD3DCEC0 /* IOSVoicesView.swift */; };
+		3F71B30E00E1B6F6C4596976 /* Hub in Frameworks */ = {isa = PBXBuildFile; productRef = B825A41A92F134A1B0A6F1F2 /* Hub */; };
 		3FB0DF80DAEB1860EB676D74 /* CodecRoundTripEvidenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D91F48B74F890BB01B578AB /* CodecRoundTripEvidenceTests.swift */; };
 		3FF5C79F27EA846B7D2FA242 /* CLICommandSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E4AD56CFDE12E80181215A /* CLICommandSpec.swift */; };
 		3FFC79A2BEB073C96D264251 /* IOSStudioInlinePlayerCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF905CFA61F88AE6918422EE /* IOSStudioInlinePlayerCard.swift */; };
@@ -295,7 +296,7 @@
 		48809282DE53CFD4F1DF4572 /* VocelloThemeTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 039DD229D9A6C4AD2070ED91 /* VocelloThemeTokens.swift */; };
 		48FA9E2519E0947699BEBA3B /* MacModelRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF1BEDA61B75DFCBDF991276 /* MacModelRow.swift */; };
 		48FF10E5C3A51EEB7A9BC424 /* GenerationHistoryOutbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C20129DE23EACB4D6D48BA3 /* GenerationHistoryOutbox.swift */; };
-		496A115B44858758BFCDEE9B /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = DA662A93B5FC56B54CAA0A2E /* MLX */; };
+		496A115B44858758BFCDEE9B /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 9323A4931B2C0DA71897251A /* Sparkle */; };
 		49CB65E1E40DB609F9E626D7 /* EngineHostPrimitives.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AAA80DDD80C39EFBA6341A5 /* EngineHostPrimitives.swift */; };
 		49CC9274688C35A79FBEE48F /* VocelloStableVisualHash.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3121C0CDFF6009D3C705D9F8 /* VocelloStableVisualHash.swift */; };
 		4A110AC447E18B2BC3374A54 /* IOSGenerateFlowViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB12B05668D60930BB2F6B0D /* IOSGenerateFlowViews.swift */; };
@@ -399,7 +400,6 @@
 		64531299DDEF9DB9352ED082 /* MainThreadStallWatchdog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C66191A5DDE964FBA36052A3 /* MainThreadStallWatchdog.swift */; };
 		647E4B74E1B6B4665147F43A /* VocelloiOSLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E40AE57658CEF455185AA1A /* VocelloiOSLogicTests.swift */; };
 		6483DE96030D1284AA18A41F /* IOSModelProgressPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04346EAEF575CC455FCF412B /* IOSModelProgressPresentation.swift */; };
-		64B23565747DEA2413C480D5 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = F357F27C4079754B368723D9 /* MLX */; };
 		659189E590EB147D389D037C /* MacStudioSingleTakeRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6A7C4DEBFDE85441628D95A /* MacStudioSingleTakeRunner.swift */; };
 		65B03D8F61BF9B92C99166A4 /* VocelloCapsuleSelector.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDDF67208F5C558BC3D5E806 /* VocelloCapsuleSelector.swift */; };
 		65B0C94AB52B9A1B62986C5B /* IOSSettingsModelNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5778D09F855549AD2A46C4F /* IOSSettingsModelNavigation.swift */; };
@@ -487,7 +487,7 @@
 		7BED7D9694FB23C6AAB5CBE2 /* CLIVoiceCloningConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AC2F1E610ECDC5BD32AA96B /* CLIVoiceCloningConsent.swift */; };
 		7D03D989EE55E8E630CCB17E /* dylan.wav in Resources */ = {isa = PBXBuildFile; fileRef = EDAF51C92D6D16B455C573AC /* dylan.wav */; };
 		7D077BFDC5F5FC62AE2ABBF1 /* third_party_attributions.json in Resources */ = {isa = PBXBuildFile; fileRef = 8774668822C7CF9D228AC44A /* third_party_attributions.json */; };
-		7D35EB27923ADA33612FC11B /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = EE802A86988D9385E8D63DC5 /* MLX */; };
+		7D35EB27923ADA33612FC11B /* VocelloMetal4Core in Frameworks */ = {isa = PBXBuildFile; productRef = 3B663552B807445BB026CB0C /* VocelloMetal4Core */; };
 		7D4FFC2823270CDE097145A4 /* TTSEngineStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DA0554FA907DC7E30FFBD11 /* TTSEngineStore.swift */; };
 		7E7A8A8A13D3FFE32AE2F01B /* CLIRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0315341E992DB966644295CF /* CLIRuntime.swift */; };
 		7E7AF73F2D3D00E1DCB44903 /* StudioGenerationItems.swift in Sources */ = {isa = PBXBuildFile; fileRef = A278715BF4A5226FF31561C6 /* StudioGenerationItems.swift */; };
@@ -552,7 +552,7 @@
 		8E0A92F14FE1736096D3C863 /* VocelloThemeTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 039DD229D9A6C4AD2070ED91 /* VocelloThemeTokens.swift */; };
 		8E58C8B66D50E91F66308EB7 /* ReferenceTranscriptionReviewState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CA65A29AAE6AFA83197DE7 /* ReferenceTranscriptionReviewState.swift */; };
 		8E5B3CD4E2DE21EAAA72A64C /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = E8941C6B2CEBC4E641A04256 /* Localizable.xcstrings */; };
-		8E880D294471C6103D96F009 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = E699EC11D5DE2586F314CAF1 /* GRDB */; };
+		8E880D294471C6103D96F009 /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = 141BF82309DABEC9F434822A /* Tokenizers */; };
 		8EA523B29B6F72AE2FBACFD1 /* IOSModelDownloadAdmissionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 806EA143B7F958E0BD973ACD /* IOSModelDownloadAdmissionTests.swift */; };
 		8EB1B0AF6EA5F96BA3E2E334 /* TTSEngineStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DA0554FA907DC7E30FFBD11 /* TTSEngineStore.swift */; };
 		8EC1C24105DDBC6956F3533A /* GenerationMigrations.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB8833440B1C4055104BE1C4 /* GenerationMigrations.swift */; };
@@ -590,7 +590,6 @@
 		97BA82AB989CB8C072235E50 /* MacStudioGenerationRequestFactoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD81AE42C4BEFE7DCE893A82 /* MacStudioGenerationRequestFactoryTests.swift */; };
 		9817201A2EEF7689B03769BE /* IOSModelDownloadCancellationSequence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 172E152B1E35E1B98284FF23 /* IOSModelDownloadCancellationSequence.swift */; };
 		981F5E48A0C2E64A93D7BE11 /* NativeTelemetryMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D47E9B03FB9CF51E91823B0 /* NativeTelemetryMetadata.swift */; };
-		983F844C4A47B79402AA20D8 /* Hub in Frameworks */ = {isa = PBXBuildFile; productRef = 87E87CE2AE0C10958AF891DC /* Hub */; };
 		99A842A2E74E3AAFBC3B35BB /* IOSModelDownloadLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB96FA8853894B17652F5AA0 /* IOSModelDownloadLedger.swift */; };
 		99BE8A8BC1D2B90DFB0BEDE2 /* GenerateCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79DD4B7DFA485AD1890AAE74 /* GenerateCommand.swift */; };
 		99DDF8C93894B0827B3AC378 /* Hub in Frameworks */ = {isa = PBXBuildFile; productRef = 563A7F1762AAB7354502288A /* Hub */; };
@@ -623,6 +622,7 @@
 		A2D793FE8BD874E748634C04 /* VocelloSharedPolicies.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 07AD0118760C4CE4A54EE522 /* VocelloSharedPolicies.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A2E1468B8BCDD2D6993FD73A /* MacStudioChips.swift in Sources */ = {isa = PBXBuildFile; fileRef = 518688149A585660DD07A5E5 /* MacStudioChips.swift */; };
 		A2FE131F3CCFC1FC20A7E3A2 /* VocelloStaticWaveformThumbnail.swift in Sources */ = {isa = PBXBuildFile; fileRef = D738D05E515954D25851533F /* VocelloStaticWaveformThumbnail.swift */; };
+		A309840607542FF25C240D27 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = E699EC11D5DE2586F314CAF1 /* GRDB */; };
 		A38FA37A154A9028E2019114 /* ProductionModelCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B4F9703CEC45EA93A3AA624 /* ProductionModelCatalogTests.swift */; };
 		A3C4F402C90F0223E856967B /* VocelloVoiceAvatar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B17B7ACEB297C82DC674A027 /* VocelloVoiceAvatar.swift */; };
 		A3CC0C656C00705B7909D968 /* MacFileSaveCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 917EC933816CEDA7A4F80E85 /* MacFileSaveCopy.swift */; };
@@ -642,7 +642,7 @@
 		A4DC28FA1890CDC163CF61AF /* IOSDeviceDiagnosticsRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63551F5BB4006AFB6012047F /* IOSDeviceDiagnosticsRecorder.swift */; };
 		A4DEFD619691F61AD98D556C /* IOSModelUpdateAutoStartPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51BC6BC8A9CC1D7F496F21C4 /* IOSModelUpdateAutoStartPolicy.swift */; };
 		A4E357A2A47229F3664A3DDD /* GenerationOutputFileNameTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB43F06E605CF2BD2B7C3E3 /* GenerationOutputFileNameTests.swift */; };
-		A58B8DBAF187FA30DB1202D9 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = 08D21813095DF3A8924648A7 /* MLX */; };
+		A58B8DBAF187FA30DB1202D9 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 89D4638BB2991C112353DCA0 /* GRDB */; };
 		A5FCB457AEFE22DC910CBC24 /* MCPCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3E9B276D6E4EB3BD93A64EE /* MCPCommand.swift */; };
 		A60856B3C554341C7CB96EE2 /* WaveformService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 902038E2BAE3E5AC81612EFD /* WaveformService.swift */; };
 		A61A0DC4EED6B93DA6180086 /* ModelAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CDC7C6F92F600B62B77DDD9 /* ModelAssets.swift */; };
@@ -675,6 +675,7 @@
 		AFF010455EC6679F24A048C4 /* DesktopModelAliases.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AC3F56FBE8D6312A33BFDC8 /* DesktopModelAliases.swift */; };
 		AFFB407EF6E1A1C2CE3D1E7E /* VocelloTypography.swift in Sources */ = {isa = PBXBuildFile; fileRef = F86C5B46D13E9F964D52774E /* VocelloTypography.swift */; };
 		B03552F3823AFAD7425C8F3D /* GenerationPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 220CFD2739290441DB6C2732 /* GenerationPersistence.swift */; };
+		B0469FEE4D110D97198E45B0 /* Hub in Frameworks */ = {isa = PBXBuildFile; productRef = 10EA74000DA217B24EFB5D99 /* Hub */; };
 		B0BFDEAB996713BC3A9827DD /* MacCustomVoiceScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 770AAC16F155F57937319C48 /* MacCustomVoiceScreen.swift */; };
 		B1496502E435C09BE8AEF2B6 /* VocelloLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 662E97138F8905F59604826E /* VocelloLocalization.swift */; };
 		B16FF3AD0C2F6996EEE3C60F /* MacWindowToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19981680D9E792DC767B656F /* MacWindowToolbar.swift */; };
@@ -684,9 +685,9 @@
 		B227C605A24397649BD79C3D /* IOSDeviceEligibilityPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ED906EA64883AC81435953A /* IOSDeviceEligibilityPolicy.swift */; };
 		B29711DB2111D3986AD0F31E /* FileStreamIOTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BED98C727A27319BF5EBC1A /* FileStreamIOTests.swift */; };
 		B2BDFCDAF175657848BC0620 /* GenerationTerminalDiagnosticEvidence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B31814EB1D8865EEC73EF000 /* GenerationTerminalDiagnosticEvidence.swift */; };
-		B2E1E501403C086265F01AAA /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = E953D49F6C0C15B160C1C030 /* MLX */; };
+		B2E1E501403C086265F01AAA /* VocelloMetal4Core in Frameworks */ = {isa = PBXBuildFile; productRef = 5ED9EC344FEC64338B79C201 /* VocelloMetal4Core */; };
 		B30EB265F484F4FED6A5E082 /* MacFileSaveCopyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9034637CF5B676D269BD292B /* MacFileSaveCopyTests.swift */; };
-		B31137314ACEE72E40E469CC /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = 040444BEBB6ECEEBD1514C41 /* MLX */; };
+		B31137314ACEE72E40E469CC /* VocelloMetal4Core in Frameworks */ = {isa = PBXBuildFile; productRef = 767A84252A20426B02928278 /* VocelloMetal4Core */; };
 		B316F995115D57CE5CE40D12 /* GenerationHistoryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31AD4A1BC60EB81630398FBC /* GenerationHistoryPage.swift */; };
 		B32F94C80713C55BAFACCDFE /* GenerationOutputVerifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B31FA4FAD84410F74EB19EB /* GenerationOutputVerifier.swift */; };
 		B39B50B341AF1639E9196A3B /* VocelloSetupChipPill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 502FFC4850553C7A898324D4 /* VocelloSetupChipPill.swift */; };
@@ -709,7 +710,7 @@
 		B8D48C0B66DE72FE89624E94 /* MacInterfaceText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BABBA7A7BD639B7281CDF97 /* MacInterfaceText.swift */; };
 		B9264A4BAA8215A68AD903DC /* GenerationHistoryPageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B7F835EE52E0E38520D4EE3 /* GenerationHistoryPageTests.swift */; };
 		B98933702A7AE0E0F7F73A8F /* GenerationTelemetryMerger.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB46CEB7DE369F4E1B24668E /* GenerationTelemetryMerger.swift */; };
-		B9A145D1A1D4BBB90F2ED8BA /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = FC4C2E32CE5079208994F4FA /* Tokenizers */; };
+		B9A145D1A1D4BBB90F2ED8BA /* Hub in Frameworks */ = {isa = PBXBuildFile; productRef = 85A8DD0B1BB1806FE7F825C1 /* Hub */; };
 		B9E910DF560104F3E54B6317 /* GenerationTextLimitPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBE77E3E45F2B4B04CDB73DF /* GenerationTextLimitPolicy.swift */; };
 		BA203D3347D60E226159B823 /* VocelloErrorCode.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8A21F58C60EDCFA89A6CF1C /* VocelloErrorCode.swift */; };
 		BA3036CB72EF6FBAF5CA32AC /* HistoryScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E59840E28660829CD45436E /* HistoryScreen.swift */; };
@@ -733,7 +734,6 @@
 		BF9F99CB7C2E9457EF791EB1 /* IOSAttributionManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A6276ED92265D000EEB726 /* IOSAttributionManifest.swift */; };
 		BFA8BB74661857939FE7F8B3 /* IOSShutdownCancellationReasonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A406F685402BCDA56E8D6336 /* IOSShutdownCancellationReasonTests.swift */; };
 		C03695C033B15440728B5C19 /* VocelloiOSPolicies.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = D6DF8391A0939A18ABDBEFFD /* VocelloiOSPolicies.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
-		C05B3830CD1B734D62DC1053 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = 39EB137F1E02BDF05CCE4CB1 /* MLX */; };
 		C08A848CD742BB6A60749C64 /* IOSAppDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20FFBFA4EAD51CFC4125B56A /* IOSAppDefaults.swift */; };
 		C0925ED3D78BDE0ECF91B5D2 /* IOSExportGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E833885AA7495043BA64697 /* IOSExportGate.swift */; };
 		C0B8ABDBF4D2F4410D0EEAD7 /* MacInterfaceLanguageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FD0A521942FCEF65189436A /* MacInterfaceLanguageTests.swift */; };
@@ -764,7 +764,7 @@
 		C7614DCEA3F190692321161D /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 4BA2E12FB2E8DADF0D68B35C /* GRDB */; };
 		C76387BD1EC234E2B768D1D6 /* Generation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 161127EEB014DBA8BE62C53C /* Generation.swift */; };
 		C8B26D2CA65603E2CBF62F2B /* LongFormPlanningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A776FC8178F53F85E19239E3 /* LongFormPlanningTests.swift */; };
-		C8B7F513336ADCF7C6508D74 /* VocelloMetal4Core in Frameworks */ = {isa = PBXBuildFile; productRef = 767A84252A20426B02928278 /* VocelloMetal4Core */; };
+		C8B7F513336ADCF7C6508D74 /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = B01DAE3D94C6EE22B9F1CDD0 /* Tokenizers */; };
 		C8CA3F56461272F3536B34E9 /* StartupReliabilityDiagnosticEvidence.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1568F2196788FE3F8B7257C /* StartupReliabilityDiagnosticEvidence.swift */; };
 		C92EC6BD3149673CB9DF2974 /* VocelloProductTitleLockup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9042AABFFF1929AA6DEB3663 /* VocelloProductTitleLockup.swift */; };
 		C982C9A9D4069C80D9D146D8 /* IOSCommerceErrorDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80D47CCCABE96BE4A972A597 /* IOSCommerceErrorDiagnostics.swift */; };
@@ -916,7 +916,6 @@
 		F266C15FA07029E30CE44C0E /* AudioService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 006AC6BD98420562AC6A931C /* AudioService.swift */; };
 		F2C773BFBF80F91D4DA9694C /* QwenVoiceCore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = C1CD42CBFA3E0E68EDA48DEA /* QwenVoiceCore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		F3043A2FD1787BA4265A381A /* MacLineBatchRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0CC2006AEA4AFD71AE708C2 /* MacLineBatchRunner.swift */; };
-		F339B64C8702659FF47D6213 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 9323A4931B2C0DA71897251A /* Sparkle */; };
 		F3699420C8266666D1790711 /* MacMemoryBudgetPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57AE623767698B51848E3388 /* MacMemoryBudgetPolicy.swift */; };
 		F39B9E49E9D5230FCDCC076D /* NativeMemoryPressureMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCD10C0013396624FA8E21B5 /* NativeMemoryPressureMonitor.swift */; };
 		F3B426492B65F43B982FEB11 /* BenchForceColdPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F113147553C6802114906803 /* BenchForceColdPolicy.swift */; };
@@ -936,7 +935,6 @@
 		F77FC800A77DBCAA3ED27C3A /* ModelDeletionSequence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 731806AD2E661F625043EC13 /* ModelDeletionSequence.swift */; };
 		F78CB6C2CBB9D72BB9543D76 /* VocelloiOSPolicies.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D6DF8391A0939A18ABDBEFFD /* VocelloiOSPolicies.framework */; };
 		F7AAAE37FEA7CA7A25C3F59A /* GenerationDrafts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B94E958EE265E4B6C414783 /* GenerationDrafts.swift */; };
-		F7D0BD17DA0A705B693F06F4 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 89D4638BB2991C112353DCA0 /* GRDB */; };
 		F7FA7337D12CAF8485DF159B /* GenerationHistoryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31AD4A1BC60EB81630398FBC /* GenerationHistoryPage.swift */; };
 		F8669B96A0F514C976D7BA60 /* IOSGenerationTextLimitPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBEA6F7E3A9A447FE7F611C0 /* IOSGenerationTextLimitPolicy.swift */; };
 		F9052EE4C6450C78BC280861 /* AudioPublicationMarkingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88F0B33ABD7C56A24A5CACCB /* AudioPublicationMarkingTests.swift */; };
@@ -953,7 +951,7 @@
 		FB094496E4667327357A38CF /* QwenVoiceCore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = C1CD42CBFA3E0E68EDA48DEA /* QwenVoiceCore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		FB1F4C6E82FEC29CD5E1941A /* DeliveriesCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92B939AEE19A73CF0FF77D0D /* DeliveriesCommand.swift */; };
 		FB64E1E33E4F5E92CB8CBFB5 /* IOSModelDownloadAdmissionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 806EA143B7F958E0BD973ACD /* IOSModelDownloadAdmissionTests.swift */; };
-		FBA22CF9311D87EFF7EAEC4F /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = C82CD07ADC45103BD5C2BB0B /* MLX */; };
+		FBA22CF9311D87EFF7EAEC4F /* VocelloMetal4Core in Frameworks */ = {isa = PBXBuildFile; productRef = 43EAC4307641C92A03A912E8 /* VocelloMetal4Core */; };
 		FBA48470C310BFE41510F83E /* ScriptTextState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D258F35C47E33A7A503ABC4 /* ScriptTextState.swift */; };
 		FC073C50DC666370180E6024 /* IOSReferenceAudioImportPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C17781A0832BA366A0C951E /* IOSReferenceAudioImportPolicy.swift */; };
 		FC68B2EF5F11F65C94E20339 /* DesktopModelInventory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 067CE0A376255EE8C3362CFC /* DesktopModelInventory.swift */; };
@@ -1954,8 +1952,7 @@
 				0CF0F58510A8660B4271B74E /* VocelloMetal4Core in Frameworks */,
 				4EC0A4406C6A83061B2D8C91 /* Tokenizers in Frameworks */,
 				1F36AEB15D5E59DE2BE99B63 /* Hub in Frameworks */,
-				496A115B44858758BFCDEE9B /* MLX in Frameworks */,
-				F339B64C8702659FF47D6213 /* Sparkle in Frameworks */,
+				496A115B44858758BFCDEE9B /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1983,7 +1980,6 @@
 				E6A83FA2D777E4FFC5221EC6 /* VocelloMetal4Core in Frameworks */,
 				9EA117DEBC5F27237704DEAD /* Tokenizers in Frameworks */,
 				0D5E8E836ABF05480B5F3F8D /* Hub in Frameworks */,
-				C05B3830CD1B734D62DC1053 /* MLX in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2011,7 +2007,6 @@
 				87842E23241E14B305983D5D /* VocelloMetal4Core in Frameworks */,
 				E306E8DB1359CE5CB62B36D1 /* Tokenizers in Frameworks */,
 				A010B76B5DED42201C4C4261 /* Hub in Frameworks */,
-				64B23565747DEA2413C480D5 /* MLX in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2023,8 +2018,7 @@
 				0A5B8DFEA067E05B13EA5C01 /* VocelloMetal4Core in Frameworks */,
 				4B17A03FAB88559859A89F43 /* Tokenizers in Frameworks */,
 				2A24FFAF3EE4EC5A63636D67 /* Hub in Frameworks */,
-				A58B8DBAF187FA30DB1202D9 /* MLX in Frameworks */,
-				F7D0BD17DA0A705B693F06F4 /* GRDB in Frameworks */,
+				A58B8DBAF187FA30DB1202D9 /* GRDB in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2033,7 +2027,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				D67CC3D781FE92CE320A8B74 /* VocelloQwen3Core in Frameworks */,
-				7D35EB27923ADA33612FC11B /* MLX in Frameworks */,
+				7D35EB27923ADA33612FC11B /* VocelloMetal4Core in Frameworks */,
+				08683F11BE9B0436C5880DBD /* Tokenizers in Frameworks */,
+				B0469FEE4D110D97198E45B0 /* Hub in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2042,10 +2038,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				51250E1F1F94E164B9702E30 /* VocelloQwen3Core in Frameworks */,
-				B31137314ACEE72E40E469CC /* MLX in Frameworks */,
-				C8B7F513336ADCF7C6508D74 /* VocelloMetal4Core in Frameworks */,
-				204995EE6E17D7F1DDFA02FB /* Tokenizers in Frameworks */,
-				983F844C4A47B79402AA20D8 /* Hub in Frameworks */,
+				B31137314ACEE72E40E469CC /* VocelloMetal4Core in Frameworks */,
+				C8B7F513336ADCF7C6508D74 /* Tokenizers in Frameworks */,
+				204995EE6E17D7F1DDFA02FB /* Hub in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2058,10 +2053,9 @@
 				A17183743F5A04F5B444C11E /* VocelloSharedPolicies.framework in Frameworks */,
 				2A319480824E970F58EE8811 /* VocelloiOSPolicies.framework in Frameworks */,
 				1C601DB930D64AF476028A59 /* VocelloQwen3Core in Frameworks */,
-				FBA22CF9311D87EFF7EAEC4F /* MLX in Frameworks */,
-				39A0EF5E0230EED06B24B64C /* VocelloMetal4Core in Frameworks */,
-				B9A145D1A1D4BBB90F2ED8BA /* Tokenizers in Frameworks */,
-				3D461E2C0D7B80A66EBC8A79 /* Hub in Frameworks */,
+				FBA22CF9311D87EFF7EAEC4F /* VocelloMetal4Core in Frameworks */,
+				39A0EF5E0230EED06B24B64C /* Tokenizers in Frameworks */,
+				B9A145D1A1D4BBB90F2ED8BA /* Hub in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2070,8 +2064,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				CC905A0C3DB93B0589F5C379 /* VocelloQwen3Core in Frameworks */,
-				B2E1E501403C086265F01AAA /* MLX in Frameworks */,
-				8E880D294471C6103D96F009 /* GRDB in Frameworks */,
+				B2E1E501403C086265F01AAA /* VocelloMetal4Core in Frameworks */,
+				8E880D294471C6103D96F009 /* Tokenizers in Frameworks */,
+				3F71B30E00E1B6F6C4596976 /* Hub in Frameworks */,
+				A309840607542FF25C240D27 /* GRDB in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3241,7 +3237,6 @@
 			name = QwenVoiceCore;
 			packageProductDependencies = (
 				7309F5AAFADB165524F081F3 /* VocelloQwen3Core */,
-				040444BEBB6ECEEBD1514C41 /* MLX */,
 				767A84252A20426B02928278 /* VocelloMetal4Core */,
 				B01DAE3D94C6EE22B9F1CDD0 /* Tokenizers */,
 				87E87CE2AE0C10958AF891DC /* Hub */,
@@ -3290,7 +3285,6 @@
 				D4D9C5D26602B2D386677A59 /* VocelloMetal4Core */,
 				5D86BE98B7E36995769BF2CC /* Tokenizers */,
 				B136051ECC49929A86731277 /* Hub */,
-				39EB137F1E02BDF05CCE4CB1 /* MLX */,
 			);
 			productName = VocelloCLI;
 			productReference = F6181B9B0E2199424A1D530B /* VocelloCLI */;
@@ -3382,7 +3376,6 @@
 				E2A60259D5935BCD9784F91F /* VocelloMetal4Core */,
 				E01BBE99B4813DC62497ED6D /* Tokenizers */,
 				70E73DDD9C4C993902C2824A /* Hub */,
-				F357F27C4079754B368723D9 /* MLX */,
 			);
 			productName = VocelloiOSPolicies;
 			productReference = D6DF8391A0939A18ABDBEFFD /* VocelloiOSPolicies.framework */;
@@ -3404,7 +3397,9 @@
 			name = VocelloDesktopCore;
 			packageProductDependencies = (
 				FC0F6C21DA4AF76F687B036F /* VocelloQwen3Core */,
-				E953D49F6C0C15B160C1C030 /* MLX */,
+				5ED9EC344FEC64338B79C201 /* VocelloMetal4Core */,
+				141BF82309DABEC9F434822A /* Tokenizers */,
+				B825A41A92F134A1B0A6F1F2 /* Hub */,
 				E699EC11D5DE2586F314CAF1 /* GRDB */,
 			);
 			productName = VocelloDesktopCore;
@@ -3450,7 +3445,6 @@
 			packageProductDependencies = (
 				F3C3BE74B8A198E25C3557BF /* GRDB */,
 				8139A1718AAB15681C47BF78 /* VocelloQwen3Core */,
-				C82CD07ADC45103BD5C2BB0B /* MLX */,
 				43EAC4307641C92A03A912E8 /* VocelloMetal4Core */,
 				FC4C2E32CE5079208994F4FA /* Tokenizers */,
 				85A8DD0B1BB1806FE7F825C1 /* Hub */,
@@ -3484,7 +3478,6 @@
 				95A8CEF4CCFB264F3AEC46A5 /* VocelloMetal4Core */,
 				F4E94A60C7FD33E25E8D4E71 /* Tokenizers */,
 				8228D8A225C5022E4616B55F /* Hub */,
-				DA662A93B5FC56B54CAA0A2E /* MLX */,
 				9323A4931B2C0DA71897251A /* Sparkle */,
 			);
 			productName = QwenVoice;
@@ -3527,7 +3520,6 @@
 				78BBE3D7A7D7A166EFF9FD90 /* VocelloMetal4Core */,
 				FD02C0D9D6BAC913C4DFBD3A /* Tokenizers */,
 				5F769CE32F78E41609CD9192 /* Hub */,
-				08D21813095DF3A8924648A7 /* MLX */,
 				89D4638BB2991C112353DCA0 /* GRDB */,
 			);
 			productName = VocelloCLICore;
@@ -3594,7 +3586,9 @@
 			name = VocelloSharedPolicies;
 			packageProductDependencies = (
 				7478F9DE0FEFF4E36E56D867 /* VocelloQwen3Core */,
-				EE802A86988D9385E8D63DC5 /* MLX */,
+				3B663552B807445BB026CB0C /* VocelloMetal4Core */,
+				7AD51CB78B9CD0A677BD9DA7 /* Tokenizers */,
+				10EA74000DA217B24EFB5D99 /* Hub */,
 			);
 			productName = VocelloSharedPolicies;
 			productReference = 07AD0118760C4CE4A54EE522 /* VocelloSharedPolicies.framework */;
@@ -3656,7 +3650,6 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				7DBAD106D74E98B952A55524 /* XCRemoteSwiftPackageReference "GRDB.swift" */,
-				32E79430CFED0938C03DCC61 /* XCRemoteSwiftPackageReference "mlx-swift" */,
 				276A86E6C1DF08A9CD5D6FE8 /* XCRemoteSwiftPackageReference "Sparkle" */,
 				50F552015729986D9C4DD1EE /* XCRemoteSwiftPackageReference "swift-huggingface" */,
 				489C6671671189B6BD3633CB /* XCRemoteSwiftPackageReference "swift-transformers" */,
@@ -5590,14 +5583,6 @@
 				version = 2.10.0;
 			};
 		};
-		32E79430CFED0938C03DCC61 /* XCRemoteSwiftPackageReference "mlx-swift" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/ml-explore/mlx-swift.git";
-			requirement = {
-				kind = exactVersion;
-				version = 0.32.3;
-			};
-		};
 		489C6671671189B6BD3633CB /* XCRemoteSwiftPackageReference "swift-transformers" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/huggingface/swift-transformers.git";
@@ -5625,24 +5610,23 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		040444BEBB6ECEEBD1514C41 /* MLX */ = {
+		10EA74000DA217B24EFB5D99 /* Hub */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 32E79430CFED0938C03DCC61 /* XCRemoteSwiftPackageReference "mlx-swift" */;
-			productName = MLX;
+			package = 489C6671671189B6BD3633CB /* XCRemoteSwiftPackageReference "swift-transformers" */;
+			productName = Hub;
 		};
-		08D21813095DF3A8924648A7 /* MLX */ = {
+		141BF82309DABEC9F434822A /* Tokenizers */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 32E79430CFED0938C03DCC61 /* XCRemoteSwiftPackageReference "mlx-swift" */;
-			productName = MLX;
+			package = 489C6671671189B6BD3633CB /* XCRemoteSwiftPackageReference "swift-transformers" */;
+			productName = Tokenizers;
 		};
 		3005FF4C6BDA5B27FFCBD767 /* VocelloQwen3Core */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = VocelloQwen3Core;
 		};
-		39EB137F1E02BDF05CCE4CB1 /* MLX */ = {
+		3B663552B807445BB026CB0C /* VocelloMetal4Core */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 32E79430CFED0938C03DCC61 /* XCRemoteSwiftPackageReference "mlx-swift" */;
-			productName = MLX;
+			productName = VocelloMetal4Core;
 		};
 		43EAC4307641C92A03A912E8 /* VocelloMetal4Core */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -5667,6 +5651,10 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 489C6671671189B6BD3633CB /* XCRemoteSwiftPackageReference "swift-transformers" */;
 			productName = Tokenizers;
+		};
+		5ED9EC344FEC64338B79C201 /* VocelloMetal4Core */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = VocelloMetal4Core;
 		};
 		5F769CE32F78E41609CD9192 /* Hub */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -5693,6 +5681,11 @@
 		78BBE3D7A7D7A166EFF9FD90 /* VocelloMetal4Core */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = VocelloMetal4Core;
+		};
+		7AD51CB78B9CD0A677BD9DA7 /* Tokenizers */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 489C6671671189B6BD3633CB /* XCRemoteSwiftPackageReference "swift-transformers" */;
+			productName = Tokenizers;
 		};
 		8139A1718AAB15681C47BF78 /* VocelloQwen3Core */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -5749,10 +5742,10 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = VocelloQwen3Core;
 		};
-		C82CD07ADC45103BD5C2BB0B /* MLX */ = {
+		B825A41A92F134A1B0A6F1F2 /* Hub */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 32E79430CFED0938C03DCC61 /* XCRemoteSwiftPackageReference "mlx-swift" */;
-			productName = MLX;
+			package = 489C6671671189B6BD3633CB /* XCRemoteSwiftPackageReference "swift-transformers" */;
+			productName = Hub;
 		};
 		D4787185F6668A7FAF173B12 /* GRDB */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -5771,11 +5764,6 @@
 		D86ACFE4A9161F3EA9C79D9B /* VocelloMetal4Core */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = VocelloMetal4Core;
-		};
-		DA662A93B5FC56B54CAA0A2E /* MLX */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 32E79430CFED0938C03DCC61 /* XCRemoteSwiftPackageReference "mlx-swift" */;
-			productName = MLX;
 		};
 		DAC31B5891280545446B100C /* Tokenizers */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -5799,21 +5787,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 7DBAD106D74E98B952A55524 /* XCRemoteSwiftPackageReference "GRDB.swift" */;
 			productName = GRDB;
-		};
-		E953D49F6C0C15B160C1C030 /* MLX */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 32E79430CFED0938C03DCC61 /* XCRemoteSwiftPackageReference "mlx-swift" */;
-			productName = MLX;
-		};
-		EE802A86988D9385E8D63DC5 /* MLX */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 32E79430CFED0938C03DCC61 /* XCRemoteSwiftPackageReference "mlx-swift" */;
-			productName = MLX;
-		};
-		F357F27C4079754B368723D9 /* MLX */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 32E79430CFED0938C03DCC61 /* XCRemoteSwiftPackageReference "mlx-swift" */;
-			productName = MLX;
 		};
 		F3C3BE74B8A198E25C3557BF /* GRDB */ = {
 			isa = XCSwiftPackageProductDependency;

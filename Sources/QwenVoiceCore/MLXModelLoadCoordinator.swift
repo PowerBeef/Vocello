@@ -1,5 +1,4 @@
 import Foundation
-@unsafe @preconcurrency import MLX
 import VocelloQwen3Core
 import CoreFoundation
 import CryptoKit

@@ -228,27 +228,26 @@ final class VocelloiOSLogicTests: XCTestCase {
         XCTAssertEqual(policy.trimLevelForPressureEvent(snapshot: healthy, isBackgroundTransition: true), .fullUnload)
     }
 
-    /// RB-05: the clone-capability launch gate must be derived from
-    /// `IOSMemoryBudgetPolicy.iPhoneShippingDefault` so hybrid Clone's working
-    /// peak (~3,500 MiB) stays `.healthy` at the threshold instead of colliding
-    /// with proportionally scaled `.guarded`/`.critical` bands (as the legacy
-    /// 4.5 GB threshold did).
+    /// RB-05 / R400-07: the clone-capability launch gate must be derived from
+    /// `IOSMemoryBudgetPolicy.iPhoneShippingDefault` so Metal 4 hybrid Clone's
+    /// working peak (`768 MiB`, 1.76x binary margin above the measured `458.4 MB` /
+    /// `437.2 MiB` physical iPhone 17 Pro peak) stays `.healthy` at the threshold and
+    /// preserves the scaled-footprint invariant for larger hypothetical peaks.
     func testCloneCapableMinimumProcessLimitAlignsWithScaledFootprintBands() {
         let policy = IOSMemoryBudgetPolicy.iPhoneShippingDefault
         let mebibyte = UInt64(1_048_576)
         let threshold = policy.minimumCloneCapableProcessLimitBytes()
         let peakBytes = IOSMemoryBudgetPolicy.hybridCloneWorkingPeakMiB * mebibyte
 
-        // Rejects the legacy 4.5 GB limit (~4,291.5 MiB) and 6 GB class (3,600 MiB).
-        XCTAssertEqual(threshold, 4_779 * mebibyte)
-        XCTAssertGreaterThan(threshold, 4_500_000_000)
-        XCTAssertLessThan(3_600 * mebibyte, threshold)
+        // Metal 4 default: 768 MiB peak + 768 MiB healthy headroom = 1,536 MiB.
+        XCTAssertEqual(IOSMemoryBudgetPolicy.hybridCloneWorkingPeakMiB, 768)
+        XCTAssertEqual(threshold, 1_536 * mebibyte)
         // Admits the 5,000 MiB `iphone15pro` floor and real 6,144 MiB entitled iPhones.
         XCTAssertLessThanOrEqual(threshold, 5_000 * mebibyte)
         XCTAssertLessThanOrEqual(threshold, 6_144 * mebibyte)
 
-        // At the threshold, a hybrid Clone peak classifies `.healthy` under both
-        // headroom and scaled aggregate footprint bands; 1 MiB below trips `.guarded`.
+        // At the threshold, a Metal 4 Clone peak classifies `.healthy` under both
+        // headroom and aggregate footprint bands; 1 MiB below trips `.guarded`.
         let atThreshold = snapshot(headroom: threshold - peakBytes, footprint: peakBytes)
         let atThresholdContext = policy.context(appSnapshot: atThreshold, reason: "rb05", source: "test")
         XCTAssertEqual(policy.band(for: atThreshold), .healthy)
@@ -258,14 +257,21 @@ final class VocelloiOSLogicTests: XCTestCase {
         let belowThresholdBudget = threshold - mebibyte
         let belowThreshold = snapshot(headroom: belowThresholdBudget - peakBytes, footprint: peakBytes)
         let belowThresholdContext = policy.context(appSnapshot: belowThreshold, reason: "rb05", source: "test")
-        XCTAssertEqual(belowThresholdContext.aggregatePressureBand, .guarded)
+        XCTAssertEqual(policy.band(for: belowThreshold), .guarded)
+        XCTAssertEqual(belowThresholdContext.pressureBand, .guarded)
 
-        // Contrast: at the legacy 4.5 GB budget, the same 3,500 MiB peak tripped
-        // `.guarded` because the scaled guarded band dropped to 3,143 MiB.
-        let legacyBudget: UInt64 = 4_500_000_000
-        let atLegacy = snapshot(headroom: legacyBudget - peakBytes, footprint: peakBytes)
-        let atLegacyContext = policy.context(appSnapshot: atLegacy, reason: "rb05", source: "test")
-        XCTAssertEqual(atLegacyContext.aggregatePressureBand, .guarded)
+        // When a hypothetical heavier working peak binds the proportionally scaled
+        // `.guarded` footprint band (e.g., 3,500 MiB), the gate still scales up
+        // to 4,779 MiB so the peak stays strictly `.healthy` and 1 MiB below trips
+        // `.guarded` on the aggregate footprint band.
+        let heavyPeakMiB: UInt64 = 3_500
+        let heavyThreshold = policy.minimumCloneCapableProcessLimitBytes(workingPeakMiB: heavyPeakMiB)
+        let heavyPeakBytes = heavyPeakMiB * mebibyte
+        XCTAssertEqual(heavyThreshold, 4_779 * mebibyte)
+        let atHeavy = snapshot(headroom: heavyThreshold - heavyPeakBytes, footprint: heavyPeakBytes)
+        XCTAssertEqual(policy.context(appSnapshot: atHeavy, reason: "rb05", source: "test").aggregatePressureBand, .healthy)
+        let belowHeavy = snapshot(headroom: heavyThreshold - mebibyte - heavyPeakBytes, footprint: heavyPeakBytes)
+        XCTAssertEqual(policy.context(appSnapshot: belowHeavy, reason: "rb05", source: "test").aggregatePressureBand, .guarded)
 
         // Unscaled fallback policy (referenceProcessBudgetBytes == nil) still clears peak + healthy headroom.
         let unscaled = IOSMemoryBudgetPolicy(
@@ -276,7 +282,7 @@ final class VocelloiOSLogicTests: XCTestCase {
             aggregateCriticalFootprintBytes: 5_200 * mebibyte,
             referenceProcessBudgetBytes: nil
         )
-        XCTAssertEqual(unscaled.minimumCloneCapableProcessLimitBytes(), (3_500 + 768) * mebibyte)
+        XCTAssertEqual(unscaled.minimumCloneCapableProcessLimitBytes(), (768 + 768) * mebibyte)
     }
 
     /// RB-11: `IOSAttributionManifest` must decode `additionalBases` (8-bit hybrid attention
@@ -323,7 +329,9 @@ final class VocelloiOSLogicTests: XCTestCase {
         XCTAssertFalse(manifest.iosComponents.contains(where: { $0.id == "sparkle" }))
         XCTAssertEqual(manifest.iosComponents.count, manifest.components.count - 1)
         XCTAssertTrue(manifest.iosComponents.contains(where: { $0.id == "vocello" }))
-        XCTAssertTrue(manifest.iosComponents.contains(where: { $0.id == "mlx-swift" }))
+        XCTAssertTrue(manifest.iosComponents.contains(where: { $0.id == "grdb.swift" }))
+        XCTAssertFalse(manifest.components.contains(where: { $0.id == "mlx-swift" }))
+        XCTAssertFalse(manifest.components.contains(where: { $0.id == "mlx-swift-lm" }))
 
         let iosOnlyJSON = """
         {"id":"ios-only","displayName":"iOS Only","version":"1.0","revision":null,"sourceURL":"https://example.com","licenseID":"MIT","copyrightNotice":null,"notice":null,"origins":null,"licenseTextOverride":null,"platforms":["iOS"]}

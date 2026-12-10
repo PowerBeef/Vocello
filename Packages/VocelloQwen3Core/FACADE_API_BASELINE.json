@@ -104,11 +104,9 @@
     "Sources/VocelloQwen3Core/Contracts.swift::public init( algorithmVersion: Int = Self.currentAlgorithmVersion, effectiveSeed: UInt64, talker: VocelloQwen3SamplingStage, subtalker: VocelloQwen3SamplingStage, repetitionPenalty: Float, maxNewTokens: Int, requestedSeed: UInt64? = nil, eosSuppressionFrames: Int? = nil, referenceParity: VocelloQwen3ReferenceParity? = nil )",
     "Sources/VocelloQwen3Core/Contracts.swift::public func validated() throws -> Self",
     "Sources/VocelloQwen3Core/Contracts.swift::public struct VocelloQwen3MemoryConfiguration: Codable, Hashable, Sendable",
-    "Sources/VocelloQwen3Core/Contracts.swift::public static let compatibilityDefault = Self( clearCacheOnStreamChunk: true, tokenMemoryClearCadence: 50, talkerKVGeneratedWindow: nil )",
-    "Sources/VocelloQwen3Core/Contracts.swift::public let clearCacheOnStreamChunk: Bool",
-    "Sources/VocelloQwen3Core/Contracts.swift::public let tokenMemoryClearCadence: Int",
+    "Sources/VocelloQwen3Core/Contracts.swift::public static let compatibilityDefault = Self( talkerKVGeneratedWindow: nil )",
     "Sources/VocelloQwen3Core/Contracts.swift::public let talkerKVGeneratedWindow: Int?",
-    "Sources/VocelloQwen3Core/Contracts.swift::public init( clearCacheOnStreamChunk: Bool, tokenMemoryClearCadence: Int, talkerKVGeneratedWindow: Int? = nil )",
+    "Sources/VocelloQwen3Core/Contracts.swift::public init( talkerKVGeneratedWindow: Int? = nil )",
     "Sources/VocelloQwen3Core/Contracts.swift::public func validated() throws -> Self",
     "Sources/VocelloQwen3Core/Contracts.swift::public enum VocelloQwen3StreamEvaluationPolicy: String, Codable, Hashable, Sendable",
     "Sources/VocelloQwen3Core/Contracts.swift::public struct VocelloQwen3StreamChunkConfiguration: Codable, Hashable, Sendable",
@@ -305,6 +303,7 @@
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let generateTime: TimeInterval",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let tokensPerSecond: Double",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let peakMemoryUsage: Double",
+    "Sources/VocelloQwen3Core/LoadedModel.swift::public init( promptTokenCount: Int, generationTokenCount: Int, prefillTime: TimeInterval, generateTime: TimeInterval, tokensPerSecond: Double, peakMemoryUsage: Double )",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public struct VocelloQwen3GenerationDiagnostics: Codable, Hashable, Sendable",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let timingsMilliseconds: [String: Int]",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let booleanFlags: [String: Bool]",
@@ -330,6 +329,7 @@
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let eosFirstLikelyStep: Int?",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let eosLikelyStepsWithoutStop: Int",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let seamCodecFrames: [Int]",
+    "Sources/VocelloQwen3Core/LoadedModel.swift::public init( algorithmVersion: Int = Self.currentAlgorithmVersion, codecFrameCount: Int, longestRepeatedTokenRunFrames: Int, tokenCyclePeriod: Int? = nil, tokenCycleSpanFrames: Int? = nil, tokenCycleRepeats: Int? = nil, tokenCycleStartFrame: Int? = nil, observedStepCount: Int, entropyMeanNats: Double? = nil, entropyP95Nats: Double? = nil, longestHighEntropyRunSteps: Int, eosProbabilityFinal: Double? = nil, eosProbabilityMax: Double? = nil, eosProbabilityMaxStep: Int? = nil, eosFirstLikelyStep: Int? = nil, eosLikelyStepsWithoutStop: Int, seamCodecFrames: [Int] )",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public struct VocelloQwen3KVCacheDiagnostics: Codable, Hashable, Sendable",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let cacheType: String",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let effectiveSeqLength: Int",
@@ -339,6 +339,7 @@
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let headDim: Int",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let dtypeBytes: Int",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let estimatedFootprintMB: Double",
+    "Sources/VocelloQwen3Core/LoadedModel.swift::public init( cacheType: String, effectiveSeqLength: Int, layerCount: Int, headCount: Int, kvHeadCount: Int, headDim: Int, dtypeBytes: Int, estimatedFootprintMB: Double )",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public struct VocelloQwen3MimiDecoderTimings: Codable, Hashable, Sendable",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let quantizerMS: Double",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let preConvMS: Double",
@@ -349,6 +350,7 @@
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let outputSnakeMS: Double",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let outputConvMS: Double",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let totalMS: Double",
+    "Sources/VocelloQwen3Core/LoadedModel.swift::public init( quantizerMS: Double, preConvMS: Double, preTransformerMS: Double, upsampleMS: Double, initConvMS: Double, decoderBlocksMS: Double, outputSnakeMS: Double, outputConvMS: Double, totalMS: Double )",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public struct VocelloQwen3ChunkTimings: Codable, Hashable, Sendable",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let talkerForwardMS: Double",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let codePredictorMS: Double",
@@ -362,9 +364,7 @@
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let mimiDecoderBreakdownMS: VocelloQwen3MimiDecoderTimings?",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let codecStartFrame: UInt64?",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let codecEndFrameExclusive: UInt64?",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public let audio: [Float]",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public let info: VocelloQwen3GenerationInfo?",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public let finishReason: VocelloQwen3GenerationFinishReason",
+    "Sources/VocelloQwen3Core/LoadedModel.swift::public init( talkerForwardMS: Double, codePredictorMS: Double, audioDecoderMS: Double, streamStepEvalMS: Double, streamStepEvalEnqueueMS: Double, streamStepEvalWaitMS: Double, streamStepEOSReadMS: Double, audioChunkEvalMS: Double, kvCacheDiagnostics: VocelloQwen3KVCacheDiagnostics? = nil, mimiDecoderBreakdownMS: VocelloQwen3MimiDecoderTimings? = nil, codecStartFrame: UInt64? = nil, codecEndFrameExclusive: UInt64? = nil )",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public struct VocelloQwen3CloneArtifactMetadata: Codable, Hashable, Sendable",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let modelID: String?",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let modelRepository: String?",
@@ -380,33 +380,8 @@
     "Sources/VocelloQwen3Core/LoadedModel.swift::public let createdAt: String?",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public init( modelID: String? = nil, modelRepository: String? = nil, modelRevision: String? = nil, modelArtifactVersion: String? = nil, modelIntegrityManifestDigest: String? = nil, language: String? = nil, sourceAudioFingerprint: String? = nil, transcriptHash: String? = nil, hasTranscript: Bool? = nil, xVectorOnlyMode: Bool? = nil, runtimeProfileSignature: String? = nil, createdAt: String? = nil )",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public func fillingCreatedAtIfNeeded() -> Self",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public static var speakerFeatureVersion: String",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public var referenceText: String?",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public var xVectorOnlyMode: Bool",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public var inContextLearningMode: Bool",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public var artifactMetadata: VocelloQwen3CloneArtifactMetadata?",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public func withArtifactMetadata( _ metadata: VocelloQwen3CloneArtifactMetadata? ) -> Self",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public func writeAtomically(to directory: URL) throws",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public static func load( from directory: URL, expectedMetadata: VocelloQwen3CloneArtifactMetadata? = nil ) throws -> Self",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public enum VocelloQwen3CloneArtifactSchema",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public static var speakerFeatureVersion: String",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public let timingsMilliseconds: [String: Int]",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public let booleanFlags: [String: Bool]",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public let stringFlags: [String: String]",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public init( timingsMilliseconds: [String: Int] = [:], booleanFlags: [String: Bool] = [:], stringFlags: [String: String] = [:] )",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public let identity: VocelloQwen3ModelIdentity",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public let capabilities: VocelloQwen3CapabilitySet",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public var sampleRate: Int",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public var loadDiagnostics: VocelloQwen3CompatibilityDiagnostics",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public var latestPreparationDiagnostics: VocelloQwen3CompatibilityDiagnostics",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public func resetPreparationDiagnostics()",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public func prewarmCustomVoice( text: String, language: String, speaker: String, instruction: String?, sampling: VocelloQwen3SamplingConfiguration, memory: VocelloQwen3MemoryConfiguration = .compatibilityDefault, depth: String?, isolation: isolated (any Actor)? = #isolation ) async throws",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public func generateCustomVoice( text: String, language: String, speaker: String, instruction: String?, sampling: VocelloQwen3SamplingConfiguration, memory: VocelloQwen3MemoryConfiguration = .compatibilityDefault ) async throws -> VocelloQwen3GenerationCompletion",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public func prewarmVoiceDesign( text: String, language: String, description: String, sampling: VocelloQwen3SamplingConfiguration, memory: VocelloQwen3MemoryConfiguration = .compatibilityDefault, isolation: isolated (any Actor)? = #isolation ) async throws",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public func generateVoiceDesign( text: String, language: String, description: String, sampling: VocelloQwen3SamplingConfiguration, memory: VocelloQwen3MemoryConfiguration = .compatibilityDefault ) async throws -> VocelloQwen3GenerationCompletion",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public func makeClonePrompt( referenceSamples: [Float], referenceText: String?, xVectorOnlyMode: Bool ) throws -> VocelloQwen3ClonePrompt",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public func prewarmVoiceClone( text: String, language: String, prompt: VocelloQwen3ClonePrompt, sampling: VocelloQwen3SamplingConfiguration, memory: VocelloQwen3MemoryConfiguration = .compatibilityDefault, isolation: isolated (any Actor)? = #isolation ) async throws",
-    "Sources/VocelloQwen3Core/LoadedModel.swift::public func generateVoiceClone( text: String, language: String, prompt: VocelloQwen3ClonePrompt, sampling: VocelloQwen3SamplingConfiguration, memory: VocelloQwen3MemoryConfiguration = .compatibilityDefault ) async throws -> VocelloQwen3GenerationCompletion",
     "Sources/VocelloQwen3Core/ProductOutputAdapter.swift::public enum VocelloQwen3ProductOutputAdapterError: Error, Equatable, Sendable",
     "Sources/VocelloQwen3Core/ProductOutputAdapter.swift::public struct VocelloQwen3PreviewAudioChunk: Hashable, Sendable",
     "Sources/VocelloQwen3Core/ProductOutputAdapter.swift::public let generationID: UUID",
@@ -429,11 +404,10 @@
     "Sources/VocelloQwen3Core/Runtime.swift::public enum VocelloQwen3CachePolicy: Hashable, Sendable",
     "Sources/VocelloQwen3Core/Runtime.swift::public enum VocelloQwen3Runtime",
     "Sources/VocelloQwen3Core/Runtime.swift::public static func prepareModelBundle(_ bundle: VocelloQwen3PreparedModelBundle) throws",
-    "Sources/VocelloQwen3Core/Runtime.swift::public static func prepareModelDirectory( at directory: URL, repositoryID: String, modelType: String? ) throws",
-    "Sources/VocelloQwen3Core/Runtime.swift::public static func clearRuntimeCaches( isolation: isolated (any Actor)? = #isolation ) async",
+    "Sources/VocelloQwen3Core/Runtime.swift::public static func prepareModelDirectory( at directory: URL, repositoryID _: String, modelType _: String? ) throws",
+    "Sources/VocelloQwen3Core/Runtime.swift::public static func clearRuntimeCaches( isolation _: isolated (any Actor)? = #isolation ) async",
     "Sources/VocelloQwen3Core/Runtime.swift::public enum VocelloQwen3RuntimeFailure: Error, Equatable, Sendable",
     "Sources/VocelloQwen3Core/Runtime.swift::public var failureCode: VocelloQwen3FailureCode",
-    "Sources/VocelloQwen3Core/Runtime.swift::public init?(mlxError error: any Error)",
     "Sources/VocelloQwen3Core/Runtime.swift::public enum VocelloQwen3CloneReference",
     "Sources/VocelloQwen3Core/Runtime.swift::public static func conditionedSamples(_ samples: [Float], internalDiagnosticsAvailable: Bool) -> [Float]"
   ],
@@ -441,23 +415,27 @@
   "sourceFiles": [
     {
       "path": "Sources/VocelloQwen3Core/AudioMarking.swift",
-      "sha256": "8bab1a60125a691f70a0fbb33bd2d3ce9a59308abb3dc7857a89afdf1f005887"
+      "sha256": "ef6b8ce12b9ec7c4ff73624b0590e4c3fd28e034dcd4ac4be79126fbb81df900"
     },
     {
       "path": "Sources/VocelloQwen3Core/ClassifiedGenerationSession.swift",
       "sha256": "0448721212ea4f743faf709c9ae3118c8c8373cca6ef9786e6ba20e7f704b8a7"
     },
     {
+      "path": "Sources/VocelloQwen3Core/CloneReferenceConditioning.swift",
+      "sha256": "863206a5206b4f96a8fe472c4d72b6d9fc75d9add781e9f3cff6098b0750eb0d"
+    },
+    {
       "path": "Sources/VocelloQwen3Core/CompatibilityExports.swift",
-      "sha256": "21ed46299b217d2e2c4e91c30fbb77d1b1facd6b728b638a85f825e530e9973b"
+      "sha256": "e4ed5a3bfaada115155ceb230076d41fc4c2366633cd2f94ec9f9b0a0c19ff3a"
     },
     {
       "path": "Sources/VocelloQwen3Core/Contracts.swift",
-      "sha256": "586a8674cb46aac128407c8a7710ce25f8e51d6a053674f46d1a54d5625705e4"
+      "sha256": "968fa80d1efbb598dbf44affb0077e287ef6ead0855f43245f18eb39fd2f4c08"
     },
     {
       "path": "Sources/VocelloQwen3Core/Engine.swift",
-      "sha256": "8c8380b2b343c1346d1867959d07521b66a7f00dec93a57f740e795c03c7315e"
+      "sha256": "f1f7548d344abc44fad174a3d747e1ce10e3a3a059696fcd615cc7cc31ad9b10"
     },
     {
       "path": "Sources/VocelloQwen3Core/GenerationSession.swift",
@@ -465,7 +443,11 @@
     },
     {
       "path": "Sources/VocelloQwen3Core/LoadedModel.swift",
-      "sha256": "8825afea3c3340e38b4be00875945242acb5f2a80bf5749eea4c0da22e1c718d"
+      "sha256": "eb11bf84fd8f324dd1fd831b53dbadb40e66e92c5da94735a6e828cd688a16ad"
+    },
+    {
+      "path": "Sources/VocelloQwen3Core/PreparedDirectoryPreparation.swift",
+      "sha256": "1f75633db283b90708059f840c3fe3125964427d41ba425a2b23a3c000323f42"
     },
     {
       "path": "Sources/VocelloQwen3Core/ProductOutputAdapter.swift",
@@ -473,7 +455,11 @@
     },
     {
       "path": "Sources/VocelloQwen3Core/Runtime.swift",
-      "sha256": "55527d9486b1b1a5aafe02f6d0fc90544a7d87f4c3b96514a5c87ca601213239"
+      "sha256": "107c0a4157f6685e7d4720c6e339019b07be815ae9ce5e54d210119677317f34"
+    },
+    {
+      "path": "Sources/VocelloQwen3Core/RuntimeDebugGate.swift",
+      "sha256": "7fd6245aae972c09b7a6fec2bbc7b6bdad1d71d73318cb8e09d1f641cc96edef"
     }
   ],
   "sourceRoot": "Sources/VocelloQwen3Core"

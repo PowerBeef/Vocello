@@ -285,8 +285,7 @@
       ],
       "gate": "Per the September 7 scheduling amendment in docs/reference/release-first-execution-2026-09.md: keep the English long-form generated-code failure as an open known limitation with its original code/audio/seed/receipt evidence and uncertainty preserved; verify explicit rejection, recovery and accepted-output preservation on current source; measure incidence and workflow impact through RF-11's frozen 201-take campaign rather than a new research matrix. The separate French interior-gap and Chinese trailing-silence/cadence findings stay open under VLR-07/ICA-15. QC, seeds, prompts, token caps and model pins stay unchanged absent causal proof; no sampled-output pathology becomes harness PASS, and shipping with an unresolved required failure needs a separately recorded risk decision.",
       "sourceOfTruth": [
-        "Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3TalkerReplayDiagnosticTests.swift",
-        "Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3SamplerBoundaryTests.swift",
+        "Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift",
         "Tests/VocelloCoreTests/DiagnosticMemoryPolicyExportTests.swift",
         "Sources/VocelloCLI/BenchCodecReplay.swift",
         "Sources/QwenVoiceCore/StartupReliabilityDiagnosticEvidence.swift",
@@ -828,7 +827,7 @@
       "gate": "Preserve the exact custom-005 Eric, Calm Strong, Italian, Consistent request and independently reproduce its sampled-output failure across warm/cold and streaming/non-streaming paths. The retained codec traces, full and incremental decoder replays, final model counters, EOS/token-cap state, AudioQC, memory, and publication outcome must identify the first divergent layer. Evaluate any continuation-budget candidate on a pre-registered representative CustomVoice corpus spanning script lengths, languages, deliveries, speakers, seeds, and both output modes. A production change qualifies only if it prevents the reproduced pathological continuation without converting valid speech to token-cap/incomplete failures, worsening WER/CER or delivery evidence, changing sampling defaults, or weakening mandatory QC. If no candidate qualifies, preserve fail-closed rejection and explicit user-controlled retry; never trim, silently regenerate, or substitute a seed.",
       "sourceOfTruth": [
         "Sources/QwenVoiceCore/GenerationOutputAdapter.swift",
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift",
         "config/ios-startup-reliability-result-schema-v2.json",
         "scripts/ios_startup_reliability.py",
         "docs/reference/ios-device-testing.md"
@@ -1027,7 +1026,7 @@
       "status": "parked",
       "gate": "The per-step token dedup is a set membership test; runtime parity is proven by the seeded runtime tests and the gate bench shows no regression.",
       "sourceOfTruth": [
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift",
         "docs/audits/2026-10-13-core-engine-review.md"
       ],
       "needs": [
@@ -1120,7 +1119,7 @@
       "status": "parked",
       "gate": "The decoder transformer applies its 72-frame sliding window with a bounded KV cache; the encoder keeps full causal attention, as the reference runs it (corrected 2026-11-11: the codec guide and the model research say not to add its 250-frame window); a reference-parity fixture against the upstream tokenizer passes, and the fixed-seed QC battery and gate bench show no regression.",
       "sourceOfTruth": [
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift",
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift",
         "docs/reference/mimi-codec-guide.md",
         "docs/audits/2026-10-13-core-engine-review.md"
       ],
@@ -1197,7 +1196,7 @@
         "Sources/iOS/History/HistoryScreen.swift",
         "Sources/SharedSupport/Database/LongFormHistoryAcceptance.swift",
         "Sources/SharedSupport/Database/GenerationHistoryOutbox.swift",
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift"
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift"
       ],
       "needs": [
         "mac",
@@ -1815,9 +1814,9 @@
       "blockedBy": [],
       "gate": "The four compile-time empty-JSON try! default decodes in MLXAudioTTS and the as! casts in Qwen3TTSSpeechTokenizer.swift and MLXAudioCodecs/Mimi/Transformer.swift are replaced with explicit Swift defaults and typed layer dispatch, with Qwen3RuntimeTests passing.",
       "sourceOfTruth": [
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
-        "Packages/VocelloQwen3Core/Sources/MLXAudioCodecs/Mimi/Transformer.swift",
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift"
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift",
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift",
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift"
       ],
       "needs": [
         "mac"
@@ -2082,7 +2081,7 @@
       "gate": "PERF-1, the decoder mask and chunked encoder (A-27, A-28), the decode-cost levers (D-10, D-11), the per-chunk clear (PERF-7) and a talker KV window, allowed only with the full-text layout (A-05), each land with a pre-registered machine screen and the gate bench.",
       "sourceOfTruth": [
         "docs/audits/2026-10-16-engine-runtime-audit.md",
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift"
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift"
       ],
       "needs": [
         "mac"

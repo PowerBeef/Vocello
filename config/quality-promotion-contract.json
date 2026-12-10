@@ -580,12 +580,12 @@
           "Sources/QwenVoiceBackendCore/**",
           "Sources/QwenVoiceCore/**",
           "Packages/VocelloQwen3Core/**",
+          "Packages/VocelloMetal4Core/**",
           "Sources/Services/LongTextGenerationRouter.swift"
         ],
         "exclude": [
           "Packages/VocelloQwen3Core/README.md",
-          "Packages/VocelloQwen3Core/PERFORMANCE.md",
-          "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/README.md"
+          "Packages/VocelloQwen3Core/PERFORMANCE.md"
         ],
         "requiredEvidence": [
           "macos-ui-benchmark",
@@ -621,6 +621,7 @@
       {
         "paths": [
           "Sources/Info.plist",
+          "Sources/VocelloMetal4Shaders-Info.plist",
           "Sources/PrivacyInfo.xcprivacy",
           "Sources/QwenVoice.entitlements",
           "project.yml"

@@ -41,10 +41,10 @@ from lib import vocello_cli_json  # noqa: E402
 from lib import jsonio  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLES = ("VocelloMetal4Shaders.bundle", "mlx-swift_Cmlx.bundle",
+BUNDLES = ("VocelloMetal4Shaders.bundle",
            "swift-transformers_Hub.bundle", "swift-crypto_Crypto.bundle",
            "GRDB_GRDB.bundle")
-SHADER_BUNDLES = ("VocelloMetal4Shaders.bundle", "mlx-swift_Cmlx.bundle")
+SHADER_BUNDLES = ("VocelloMetal4Shaders.bundle",)
 CATALOGS = ("qwenvoice_contract.json", "qwenvoice_production_model_catalog.json")
 COMPLETION = "_vocello"
 UNINSTALLER = "uninstall.sh"

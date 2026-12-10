@@ -51,10 +51,9 @@ PROHIBITED_RELEASE_STRING_PATTERNS = (
     re.compile(r"vocello-ui-bench-seed"),
 )
 # dlopen loads code at run time, which an App Store app may not do with code it
-# did not ship. dlsym and dladdr only look up symbols in images already loaded:
-# Apple's metal-cpp (inside mlx-swift) resolves public Metal functions with
-# dlsym(RTLD_DEFAULT, ...), and MLX's Metal backend finds its own image with
-# dladdr. Without dlopen they cannot load anything, so they stay allowed.
+# did not ship. dlsym and dladdr only look up symbols in images already loaded
+# by system or statically linked libraries. Without dlopen they cannot load
+# anything, so they stay allowed.
 PROHIBITED_DYNAMIC_SYMBOLS = {"_dlopen"}
 REQUIRED_DEVICE_CAPABILITIES = ("arm64", "iphone-performance-gaming-tier")
 

@@ -5,32 +5,19 @@
     "name": "MLXAudio",
     "swiftToolsVersion": "6.2",
     "minimumPlatforms": {
-      "macOS": "14",
-      "iOS": "17"
+      "macOS": "26",
+      "iOS": "26"
     },
     "products": [
-      "VocelloQwen3Core",
-      "MLXAudioCore",
-      "MLXAudioCodecs",
-      "MLXAudioTTS"
+      "VocelloQwen3Core"
     ],
     "targets": [
       "VocelloQwen3Core",
-      "MLXAudioCore",
-      "MLXAudioCodecs",
-      "MLXAudioMark",
-      "MLXAudioTTS",
       "Qwen3RuntimeTests"
     ],
-    "directDependencies": {
-      "mlx-swift": "0.32.3",
-      "mlx-swift-lm": "3.32.3",
-      "swift-huggingface": "1.0.0",
-      "swift-transformers": "1.3.5"
-    },
-    "benchmarkNeutralResolvedDependencies": {
-      "swift-nio": "Transitive EventSource transport primitives do not participate in prepared Qwen model loading, tokenization, or synthesis; lockstep, security-baseline, and deterministic build checks still apply."
-    }
+    "directDependencies": {},
+    "backendNumericsVersion": "metal4-v1",
+    "benchmarkNeutralResolvedDependencies": {}
   },
   "sourceCompatibility": {
     "preferredProduct": "VocelloQwen3Core",
@@ -55,12 +42,8 @@
       "policy": "Phase 14b retired the named SPI. Prepared-model loading, post-load metadata, preparation diagnostics, priming, and schema-3 clone-artifact persistence/adoption are actor-owned public surfaces; the previously SPI-gated symbols are internal to the package and the empty inventories are enforced fail-closed."
     },
     "internalCharacterizationSurfaces": [],
-    "preservedImportModules": [
-      "MLXAudioCore",
-      "MLXAudioCodecs",
-      "MLXAudioTTS"
-    ],
-    "policy": "Vocello product generation, loading, prewarm, and schema-3 conditioning consume actor-owned public contracts; the named legacy SPI is retired with no consumers. The MLXAudio package, products, targets, modules, and public APIs remain available as implementation compatibility surfaces, not product generation authority."
+    "preservedImportModules": [],
+    "policy": "Vocello product generation, loading, prewarm, AudioSeal marking, and schema-3 conditioning consume actor-owned public contracts over VocelloMetal4Core (R400-07); MLX, mlx-swift-lm, and all MLXAudio* compatibility modules are permanently retired."
   },
   "modelContract": "../../Sources/Resources/qwenvoice_contract.json",
   "validation": [

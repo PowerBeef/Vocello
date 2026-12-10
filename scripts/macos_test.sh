@@ -1537,15 +1537,10 @@ cmd_test() {
   if swift build --help 2>/dev/null | grep -q -- '--build-system'; then
     swiftpm_engine=(--build-system native)
   fi
-  # The runtime package's build: debug with TF32 off normally (the fp32 parity contracts below need
-  # full-float matmuls, and TF32 also avoids MLX's NAX float32 GEMM path, whose runtime-compiled
-  # kernel the Metal compiler bundled with Xcode 26.5 on GitHub's macOS 26 runner rejects); release
-  # with TF32 on, as shipped, under --shipped-config, which therefore skips those contracts: decoder
-  # partition invariance, the compiled code-predictor plan against the eager path (with and without
-  # projection), and incremental KV-cached talker steps against a full pass (TF32's 10-bit mantissa
-  # moves them by about 1e-4, against fp32 tolerances of 2e-6). Instrumentation only under --coverage.
+  # The runtime package's build: debug normally, release with -enable-testing under
+  # --shipped-config. Instrumentation only under --coverage.
   local runtime_configuration=debug runtime_optimization=Onone
-  local -a runtime_flags=() runtime_env=(MLX_ENABLE_TF32=0) runtime_selection=(--filter Qwen3RuntimeTests)
+  local -a runtime_flags=() runtime_selection=(--filter Qwen3RuntimeTests)
   if (( coverage )); then
     runtime_flags+=(--enable-code-coverage)
   fi
@@ -1553,16 +1548,8 @@ cmd_test() {
     runtime_configuration=release
     runtime_optimization=O
     runtime_flags+=(-Xswiftc -enable-testing)
-    runtime_env=()
-    runtime_selection+=(
-      --skip Qwen3DecoderPartitionTests
-      --skip 'Qwen3CodePredictorCompiledTests/testCompiledPlanMatchesEagerPath'
-      --skip 'Qwen3TalkerGenerateLoopTests/(testAMultiTokenStepOnANonEmptyCacheMatchesStepByStepDecoding|testIncrementalKVCachedTalkerStepsMatchAFullSequencePass)'
-    )
   fi
-  local mlx_bundle="$QVOICE_XCODE_MACOS_DERIVED/Build/Products/Release/mlx-swift_Cmlx.bundle"
-  # The SwiftPM build and test compile MLX too, so they hold the host-wide
-  # native lock like every xcodebuild does.
+  # Hold the host-wide native lock like every xcodebuild does.
   local runtime_locked=0
   if acquire_native_lock "macos-test:swiftpm-runtime"; then
     runtime_locked=1
@@ -1573,63 +1560,52 @@ cmd_test() {
       && ensure_swiftpm_scratch_location "$runtime_package" "$QVOICE_SWIFTPM_RUNTIME_CACHE" \
       && swift build --package-path "$runtime_package" \
       --scratch-path "$QVOICE_SWIFTPM_RUNTIME_CACHE" --configuration "$runtime_configuration" \
-      --force-resolved-versions ${swiftpm_engine[@]+"${swiftpm_engine[@]}"} \
+      ${swiftpm_engine[@]+"${swiftpm_engine[@]}"} \
       --build-tests \
       ${runtime_flags[@]+"${runtime_flags[@]}"} \
       > "$artifacts/runtime-build.log" 2>&1; then
-    local runtime_bin runtime_resources
+    local runtime_bin
     runtime_bin="$(swift build --package-path "$runtime_package" \
       --scratch-path "$QVOICE_SWIFTPM_RUNTIME_CACHE" --configuration "$runtime_configuration" \
-      --force-resolved-versions ${swiftpm_engine[@]+"${swiftpm_engine[@]}"} \
+      ${swiftpm_engine[@]+"${swiftpm_engine[@]}"} \
       ${runtime_flags[@]+"${runtime_flags[@]}"} \
       --show-bin-path 2>/dev/null)"
-    runtime_resources="$runtime_bin/MLXAudioPackageTests.xctest/Contents/Resources"
-    if [[ -d "$mlx_bundle" ]]; then
-      mkdir -p "$runtime_resources"
-      rm -rf "$runtime_resources/mlx-swift_Cmlx.bundle"
-      cp -R "$mlx_bundle" "$runtime_resources/"
-      if assert_macho_arm64_only \
-          "$runtime_bin/MLXAudioPackageTests.xctest/Contents/MacOS/MLXAudioPackageTests" \
-          "MLXAudioPackageTests"; then
-        # No test moves off Metal; only --shipped-config skips the TF32-off contract (above).
-        run_with_deadline "$(mac_test_deadline_seconds)" "$artifacts/runtime.log" \
-          run_runtime_test_command "$artifacts/runtime.log" \
-          env ${runtime_env[@]+"${runtime_env[@]}"} swift test --package-path "$runtime_package" \
-          --scratch-path "$QVOICE_SWIFTPM_RUNTIME_CACHE" --configuration "$runtime_configuration" \
-          --force-resolved-versions ${swiftpm_engine[@]+"${swiftpm_engine[@]}"} \
-          --skip-build \
-          ${runtime_flags[@]+"${runtime_flags[@]}"} \
-          "${runtime_selection[@]}" || runtime_st=$?
-        write_mac_test_summary "$artifacts/runtime.log" || runtime_summary_st=$?
-        if (( coverage )); then
-          local codecov_path
-          codecov_path="$(swift test --package-path "$runtime_package" \
-            --scratch-path "$QVOICE_SWIFTPM_RUNTIME_CACHE" --configuration debug \
-            ${swiftpm_engine[@]+"${swiftpm_engine[@]}"} \
-            --force-resolved-versions --show-codecov-path 2>/dev/null || true)"
-          if [[ -n "$codecov_path" && -f "$codecov_path" ]]; then
-            cp "$codecov_path" "$artifacts/coverage-runtime.json"
-          else
-            warn "coverage: SwiftPM codecov export not found"
-            coverage_st=1
-          fi
+    if assert_macho_arm64_only \
+        "$runtime_bin/MLXAudioPackageTests.xctest/Contents/MacOS/MLXAudioPackageTests" \
+        "MLXAudioPackageTests"; then
+      run_with_deadline "$(mac_test_deadline_seconds)" "$artifacts/runtime.log" \
+        run_runtime_test_command "$artifacts/runtime.log" \
+        swift test --package-path "$runtime_package" \
+        --scratch-path "$QVOICE_SWIFTPM_RUNTIME_CACHE" --configuration "$runtime_configuration" \
+        ${swiftpm_engine[@]+"${swiftpm_engine[@]}"} \
+        --skip-build \
+        ${runtime_flags[@]+"${runtime_flags[@]}"} \
+        "${runtime_selection[@]}" || runtime_st=$?
+      write_mac_test_summary "$artifacts/runtime.log" || runtime_summary_st=$?
+      if (( coverage )); then
+        local codecov_path
+        codecov_path="$(swift test --package-path "$runtime_package" \
+          --scratch-path "$QVOICE_SWIFTPM_RUNTIME_CACHE" --configuration debug \
+          ${swiftpm_engine[@]+"${swiftpm_engine[@]}"} \
+          --show-codecov-path 2>/dev/null || true)"
+        if [[ -n "$codecov_path" && -f "$codecov_path" ]]; then
+          cp "$codecov_path" "$artifacts/coverage-runtime.json"
+        else
+          warn "coverage: SwiftPM codecov export not found"
+          coverage_st=1
         fi
-      else
-        runtime_st=1
-      fi
-      if (( runtime_st == 0 && runtime_summary_st == 0 )); then
-        local runtime_configuration_label=Debug
-        (( shipped )) && runtime_configuration_label=Release
-        write_build_provenance "$QVOICE_SWIFTPM_RUNTIME_CACHE/last-build.json" \
-          "scripts/macos_test.sh runtime" Qwen3RuntimeTests "$runtime_configuration_label" \
-          "platform=macOS,arch=arm64" arm64 "$runtime_optimization" unsigned \
-          "$QVOICE_SWIFTPM_RUNTIME_CACHE" "$QVOICE_SWIFTPM_RUNTIME_CACHE" \
-          || runtime_st=$?
       fi
     else
-      echo "missing MLX Metal resource bundle after Xcode test build: $mlx_bundle" \
-        > "$artifacts/runtime.log"
       runtime_st=1
+    fi
+    if (( runtime_st == 0 && runtime_summary_st == 0 )); then
+      local runtime_configuration_label=Debug
+      (( shipped )) && runtime_configuration_label=Release
+      write_build_provenance "$QVOICE_SWIFTPM_RUNTIME_CACHE/last-build.json" \
+        "scripts/macos_test.sh runtime" Qwen3RuntimeTests "$runtime_configuration_label" \
+        "platform=macOS,arch=arm64" arm64 "$runtime_optimization" unsigned \
+        "$QVOICE_SWIFTPM_RUNTIME_CACHE" "$QVOICE_SWIFTPM_RUNTIME_CACHE" \
+        || runtime_st=$?
     fi
   else
     runtime_st=1

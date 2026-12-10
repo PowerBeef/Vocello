@@ -66,13 +66,13 @@ class DiagnosticsLaunchEnvironmentTests(unittest.TestCase):
 
     def test_forwards_the_tuning_prefixes_and_the_three_named_mlx_keys(self) -> None:
         environment = self.launch_environment({
-            "QWENVOICE_STREAM_CHUNK_CACHE_CLEAR": "off",
+            "QWENVOICE_TALKER_TEMP": "0.8",
             "QVOICE_IOS_MEMORY_PROFILE": "iphone15pro",
             "MLX_MAX_OPS_PER_BUFFER": "40",
             "MLX_MAX_MB_PER_BUFFER": "40",
             "MLX_ENABLE_TF32": "0",
         })
-        self.assertEqual(environment["QWENVOICE_STREAM_CHUNK_CACHE_CLEAR"], "off")
+        self.assertEqual(environment["QWENVOICE_TALKER_TEMP"], "0.8")
         self.assertEqual(environment["QVOICE_IOS_MEMORY_PROFILE"], "iphone15pro")
         self.assertEqual(environment["MLX_MAX_OPS_PER_BUFFER"], "40")
         self.assertEqual(environment["MLX_MAX_MB_PER_BUFFER"], "40")

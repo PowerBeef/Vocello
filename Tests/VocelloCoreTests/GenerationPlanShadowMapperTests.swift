@@ -99,7 +99,7 @@ final class GenerationPlanShadowMapperTests: XCTestCase {
         )
 
         let changedMemory = try GenerationPlanShadowMapper.makePlan(
-            makeInputs(mode: .custom, memoryCadence: 75)
+            makeInputs(mode: .custom, talkerKVGeneratedWindow: 256)
         )
         assertOnlyChanged(
             baseline.dependencyIdentities,
@@ -230,7 +230,7 @@ final class GenerationPlanShadowMapperTests: XCTestCase {
         mode: GenerationMode,
         outputPath: String = "/private/output.wav",
         effectiveSeed: UInt64 = 42,
-        memoryCadence: Int = 50
+        talkerKVGeneratedWindow: Int? = 512
     ) -> GenerationPlanShadowInputs {
         let generationID = UUID(uuidString: "01234567-89AB-CDEF-0123-456789ABCDEF")!
         let modelID: String
@@ -289,11 +289,9 @@ final class GenerationPlanShadowMapperTests: XCTestCase {
                 deviceClass: .floor8GBMac,
                 cacheLimitBytes: 256 * 1_024 * 1_024,
                 clearCacheAfterGeneration: true,
-                clearMLXCacheOnStreamChunkEmit: true,
-                mlxTokenMemoryClearCadence: memoryCadence,
                 unloadAfterIdleSeconds: 120
             ),
-            talkerKVGeneratedWindow: 512,
+            talkerKVGeneratedWindow: talkerKVGeneratedWindow,
             chunkPolicy: .currentConstrainedTierDefault(for: mode),
             samplingPolicy: Qwen3SamplingPolicy(
                 algorithmVersion: 2,

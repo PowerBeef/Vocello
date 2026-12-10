@@ -74,7 +74,7 @@ enum Metal4GenerationBridge {
         static func resolved(
             environment: [String: String] = ProcessInfo.processInfo.environment
         ) -> ReferenceParityOptions {
-            #if os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS
+            #if os(iOS)
             _ = environment
             return .production
             #else

@@ -38,22 +38,32 @@ class VendorRuntimeContractTests(unittest.TestCase):
     def test_repository_contract_is_valid(self) -> None:
         self.assertEqual(MODULE.validate(ROOT), [])
 
-    def test_clone_numerics_version_tracks_the_mlx_swift_pin(self) -> None:
+    def test_clone_numerics_version_tracks_backend_and_legacy_pins(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             runtime = Path(raw)
             source = runtime / MODULE.CLONE_NUMERICS_SOURCE
             source.parent.mkdir(parents=True)
-            contract = {"directDependencies": {"mlx-swift": "0.31.6"}}
+            metal4_contract = {"backendNumericsVersion": "metal4-v1"}
             self.assertEqual(
-                MODULE.clone_numerics_version_errors(runtime, contract),
-                ["clone artifact MLX numerics version is missing (F-06)"],
+                MODULE.clone_numerics_version_errors(runtime, metal4_contract),
+                ["clone artifact backend numerics version is missing (F-06)"],
             )
-            source.write_text('    static let mlxNumericsVersion = "mlx-swift-0.31.6"\n', encoding="utf-8")
-            self.assertEqual(MODULE.clone_numerics_version_errors(runtime, contract), [])
-            moved = {"directDependencies": {"mlx-swift": "0.32.3"}}
-            errors = MODULE.clone_numerics_version_errors(runtime, moved)
+            source.write_text('    static let backendNumericsVersion = "metal4-v1"\n', encoding="utf-8")
+            self.assertEqual(MODULE.clone_numerics_version_errors(runtime, metal4_contract), [])
+            moved_metal4 = {"backendNumericsVersion": "metal4-v2"}
+            errors = MODULE.clone_numerics_version_errors(runtime, moved_metal4)
             self.assertEqual(len(errors), 1)
-            self.assertIn("0.32.3", errors[0])
+            self.assertIn("metal4-v2", errors[0])
+
+            legacy_source = runtime / MODULE.LEGACY_CLONE_NUMERICS_SOURCE
+            legacy_source.parent.mkdir(parents=True)
+            legacy_contract = {"directDependencies": {"mlx-swift": "0.31.6"}}
+            legacy_source.write_text('    static let mlxNumericsVersion = "mlx-swift-0.31.6"\n', encoding="utf-8")
+            self.assertEqual(MODULE.clone_numerics_version_errors(runtime, legacy_contract), [])
+            moved = {"directDependencies": {"mlx-swift": "0.32.3"}}
+            legacy_errors = MODULE.clone_numerics_version_errors(runtime, moved)
+            self.assertEqual(len(legacy_errors), 1)
+            self.assertIn("0.32.3", legacy_errors[0])
 
     def test_facade_api_baseline_is_canonical_and_hides_raw_runtime_types(self) -> None:
         runtime = ROOT / MODULE.RUNTIME_RELATIVE
@@ -291,9 +301,10 @@ public func stableFacadeEntryPoint() -> Bool { true }
             self.assertIn(entry["state"], states)
             self.assertIn(entry["upstreamDisposition"], dispositions)
             self.assertIn(entry["evidenceClass"], evidence_classes)
-            self.assertTrue(MODULE.expanded(runtime, entry["files"]))
-            self.assertTrue(MODULE.expanded(runtime, entry["tests"]))
-            self.assertTrue(MODULE.expanded(runtime, entry["documentation"]))
+            if entry["state"] in MODULE.LIVE_PATCH_STATES:
+                self.assertTrue(MODULE.expanded(runtime, entry["files"]), entry["id"])
+                self.assertTrue(MODULE.expanded(runtime, entry["tests"]), entry["id"])
+                self.assertTrue(MODULE.expanded(runtime, entry["documentation"]), entry["id"])
             self.assertTrue(entry["removalCriteria"].strip())
 
     def test_lineage_digest_pins_immutable_import_inventory(self) -> None:
@@ -356,13 +367,19 @@ public func stableFacadeEntryPoint() -> Bool { true }
         runtime = ROOT / MODULE.RUNTIME_RELATIVE
         baseline = MODULE.load_json(runtime / MODULE.BASELINE_NAME)
         paths = [entry["path"] for entry in baseline["entries"]]
-        rebuilt = MODULE.make_baseline(
-            runtime,
-            runtime,
-            baseline["upstreamCommit"],
-            baseline["componentID"],
-            paths,
-        )
+        with tempfile.TemporaryDirectory() as raw:
+            upstream = Path(raw)
+            for rel in paths:
+                target = upstream / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(f"// {rel}\n", encoding="utf-8")
+            rebuilt = MODULE.make_baseline(
+                upstream,
+                runtime,
+                baseline["upstreamCommit"],
+                baseline["componentID"],
+                paths,
+            )
         self.assertEqual([entry["path"] for entry in rebuilt["entries"]], paths)
 
     def test_current_benchmark_records_have_truthful_runtime_capability_status(self) -> None:
@@ -375,7 +392,10 @@ public func stableFacadeEntryPoint() -> Bool { true }
         self.assertTrue(measured_capabilities)
         for item in measured_capabilities:
             fresh = MODULE.capability_benchmark_is_fresh(ROOT, runtime, item, records)
-            if item["evidenceClass"] == "benchmark":
+            if item["state"] == "retired":
+                self.assertEqual(item["evidenceClass"], "historical")
+                self.assertFalse(fresh)
+            elif item["evidenceClass"] == "benchmark":
                 self.assertEqual(item["benchmarkEvidenceStatus"], "verified")
                 self.assertTrue(fresh)
             else:
@@ -453,91 +473,158 @@ public func stableFacadeEntryPoint() -> Bool { true }
         record = records[macos_ui_record_ids(records)[-1]]
         git_blob = MODULE.git_blob
 
-        # Tree-independence: synthesize the "historical" package manifest and
-        # lockfile from the CURRENT tree so the only difference is the injected
-        # neutral drift. Reading them from the record's real commit made the
-        # test break on every legitimate non-neutral pin bump (first hit:
-        # swift-transformers 1.3.3), which is the contract working — not the
-        # property under test here.
-        def blob_with_neutral_drift(repo_root: Path, commit: str, path: Path) -> bytes | None:
-            if path.name == "Package.swift":
-                return (runtime / "Package.swift").read_bytes()
-            if path.name == "Package.resolved":
-                payload = json.loads((runtime / "Package.resolved").read_bytes())
-                for pin in payload["pins"]:
-                    if pin["identity"] == "swift-nio":
-                        pin["state"] = {"revision": "0" * 40, "version": "2.99.0"}
-                        break
-                return json.dumps(payload, sort_keys=True).encode("utf-8")
-            if path.as_posix().endswith("Sources/MLXAudioCore/ModelUtils.swift"):
-                return (runtime / "Sources/MLXAudioCore/ModelUtils.swift").read_bytes()
-            return git_blob(repo_root, commit, path)
-
-        with mock.patch.object(MODULE, "git_blob", side_effect=blob_with_neutral_drift):
-            self.assertTrue(
-                MODULE.benchmark_record_matches_sources(
-                    ROOT,
-                    runtime,
-                    ["Sources/MLXAudioCore/ModelUtils.swift"],
-                    record,
-                )
+        with tempfile.TemporaryDirectory() as raw:
+            fixture_runtime = Path(raw)
+            (fixture_runtime / "Sources/VocelloQwen3Core").mkdir(parents=True)
+            (fixture_runtime / "Sources/VocelloQwen3Core/Runtime.swift").write_text("// runtime\n", encoding="utf-8")
+            (fixture_runtime / "Package.swift").write_text("// package\n", encoding="utf-8")
+            base_lock = {
+                "version": 3,
+                "pins": [
+                    {
+                        "identity": "swift-nio",
+                        "kind": "remoteSourceControl",
+                        "location": "https://github.com/apple/swift-nio.git",
+                        "state": {"revision": "a" * 40, "version": "2.98.0"},
+                    }
+                ],
+            }
+            (fixture_runtime / "Package.resolved").write_text(json.dumps(base_lock), encoding="utf-8")
+            (fixture_runtime / MODULE.COMPATIBILITY_NAME).write_text(
+                json.dumps({
+                    "package": {
+                        "directDependencies": {},
+                        "benchmarkNeutralResolvedDependencies": {"swift-nio": "transport only"},
+                    }
+                }),
+                encoding="utf-8",
             )
 
+            def blob_with_neutral_drift(repo_root: Path, commit: str, path: Path) -> bytes | None:
+                if path.name == "Package.swift":
+                    return (fixture_runtime / "Package.swift").read_bytes()
+                if path.name == "Package.resolved":
+                    payload = copy.deepcopy(base_lock)
+                    payload["pins"][0]["state"] = {"revision": "0" * 40, "version": "2.99.0"}
+                    return json.dumps(payload, sort_keys=True).encode("utf-8")
+                if path.as_posix().endswith("Sources/VocelloQwen3Core/Runtime.swift"):
+                    return (fixture_runtime / "Sources/VocelloQwen3Core/Runtime.swift").read_bytes()
+                return git_blob(repo_root, commit, path)
+
+            with (
+                mock.patch.object(MODULE, "git_blob", side_effect=blob_with_neutral_drift),
+                mock.patch.object(
+                    MODULE,
+                    "git_tree_relative_paths",
+                    return_value={"Package.swift", "Sources/VocelloQwen3Core/Runtime.swift"},
+                ),
+            ):
+                self.assertTrue(
+                    MODULE.benchmark_record_matches_sources(
+                        ROOT,
+                        fixture_runtime,
+                        ["Sources/VocelloQwen3Core/Runtime.swift"],
+                        record,
+                    )
+                )
+
     def test_benchmark_neutral_dependency_source_drift_invalidates_evidence(self) -> None:
-        runtime = ROOT / MODULE.RUNTIME_RELATIVE
         records = MODULE.benchmark_records(ROOT)
         record = records[macos_ui_record_ids(records)[-1]]
         git_blob = MODULE.git_blob
 
-        for field, value in (
-            ("kind", "localSourceControl"),
-            ("location", "https://example.invalid/swift-nio.git"),
-        ):
-            with self.subTest(field=field):
-                def blob_with_source_drift(
-                    repo_root: Path,
-                    commit: str,
-                    path: Path,
-                ) -> bytes | None:
-                    # Same tree-independence as the neutral-drift test above.
-                    if path.name == "Package.swift":
-                        return (runtime / "Package.swift").read_bytes()
-                    if path.name == "Package.resolved":
-                        payload = json.loads((runtime / "Package.resolved").read_bytes())
-                        for pin in payload["pins"]:
-                            if pin["identity"] == "swift-nio":
-                                pin[field] = value
-                                break
-                        return json.dumps(payload, sort_keys=True).encode("utf-8")
-                    if path.as_posix().endswith("Sources/MLXAudioCore/ModelUtils.swift"):
-                        return (runtime / "Sources/MLXAudioCore/ModelUtils.swift").read_bytes()
-                    return git_blob(repo_root, commit, path)
+        with tempfile.TemporaryDirectory() as raw:
+            fixture_runtime = Path(raw)
+            (fixture_runtime / "Sources/VocelloQwen3Core").mkdir(parents=True)
+            (fixture_runtime / "Sources/VocelloQwen3Core/Runtime.swift").write_text("// runtime\n", encoding="utf-8")
+            (fixture_runtime / "Package.swift").write_text("// package\n", encoding="utf-8")
+            base_lock = {
+                "version": 3,
+                "pins": [
+                    {
+                        "identity": "swift-nio",
+                        "kind": "remoteSourceControl",
+                        "location": "https://github.com/apple/swift-nio.git",
+                        "state": {"revision": "a" * 40, "version": "2.98.0"},
+                    }
+                ],
+            }
+            (fixture_runtime / "Package.resolved").write_text(json.dumps(base_lock), encoding="utf-8")
+            (fixture_runtime / MODULE.COMPATIBILITY_NAME).write_text(
+                json.dumps({
+                    "package": {
+                        "directDependencies": {},
+                        "benchmarkNeutralResolvedDependencies": {"swift-nio": "transport only"},
+                    }
+                }),
+                encoding="utf-8",
+            )
 
-                with mock.patch.object(MODULE, "git_blob", side_effect=blob_with_source_drift):
-                    self.assertFalse(
-                        MODULE.benchmark_record_matches_sources(
-                            ROOT,
-                            runtime,
-                            ["Sources/MLXAudioCore/ModelUtils.swift"],
-                            record,
+            for field, value in (
+                ("kind", "localSourceControl"),
+                ("location", "https://example.invalid/swift-nio.git"),
+            ):
+                with self.subTest(field=field):
+                    def blob_with_source_drift(
+                        repo_root: Path,
+                        commit: str,
+                        path: Path,
+                    ) -> bytes | None:
+                        if path.name == "Package.swift":
+                            return (fixture_runtime / "Package.swift").read_bytes()
+                        if path.name == "Package.resolved":
+                            payload = copy.deepcopy(base_lock)
+                            payload["pins"][0][field] = value
+                            return json.dumps(payload, sort_keys=True).encode("utf-8")
+                        if path.as_posix().endswith("Sources/VocelloQwen3Core/Runtime.swift"):
+                            return (fixture_runtime / "Sources/VocelloQwen3Core/Runtime.swift").read_bytes()
+                        return git_blob(repo_root, commit, path)
+
+                    with (
+                        mock.patch.object(MODULE, "git_blob", side_effect=blob_with_source_drift),
+                        mock.patch.object(
+                            MODULE,
+                            "git_tree_relative_paths",
+                            return_value={"Package.swift", "Sources/VocelloQwen3Core/Runtime.swift"},
+                        ),
+                    ):
+                        self.assertFalse(
+                            MODULE.benchmark_record_matches_sources(
+                                ROOT,
+                                fixture_runtime,
+                                ["Sources/VocelloQwen3Core/Runtime.swift"],
+                                record,
+                            )
                         )
-                    )
 
     def test_benchmark_neutral_dependency_must_resolve_and_cannot_be_direct(self) -> None:
-        runtime = ROOT / MODULE.RUNTIME_RELATIVE
-        compatibility = MODULE.load_json(runtime / MODULE.COMPATIBILITY_NAME)
-        pin_descriptors = MODULE.resolved_pin_descriptors(
-            (runtime / "Package.resolved").read_bytes()
-        )
+        fixture_package = {
+            "directDependencies": {"direct-pkg": "1.0.0"},
+            "benchmarkNeutralResolvedDependencies": {"swift-nio": "transport only"},
+        }
+        pin_descriptors = MODULE.resolved_pin_descriptors({
+            "version": 3,
+            "pins": [
+                {
+                    "identity": "direct-pkg",
+                    "kind": "remoteSourceControl",
+                    "location": "https://github.com/example/direct-pkg.git",
+                    "state": {"revision": "a" * 40, "version": "1.0.0"},
+                },
+                {
+                    "identity": "swift-nio",
+                    "kind": "remoteSourceControl",
+                    "location": "https://github.com/apple/swift-nio.git",
+                    "state": {"revision": "b" * 40, "version": "2.98.0"},
+                },
+            ],
+        })
         self.assertEqual(
-            MODULE.benchmark_neutral_dependency_errors(
-                compatibility["package"],
-                pin_descriptors,
-            ),
+            MODULE.benchmark_neutral_dependency_errors(fixture_package, pin_descriptors),
             [],
         )
 
-        unknown = copy.deepcopy(compatibility["package"])
+        unknown = copy.deepcopy(fixture_package)
         unknown["benchmarkNeutralResolvedDependencies"]["missing-package"] = "transport only"
         self.assertTrue(
             any(
@@ -546,8 +633,8 @@ public func stableFacadeEntryPoint() -> Bool { true }
             )
         )
 
-        direct = copy.deepcopy(compatibility["package"])
-        direct["benchmarkNeutralResolvedDependencies"]["mlx-swift"] = "not permitted"
+        direct = copy.deepcopy(fixture_package)
+        direct["benchmarkNeutralResolvedDependencies"]["direct-pkg"] = "not permitted"
         self.assertTrue(
             any(
                 "direct runtime dependency cannot be benchmark-neutral" in error

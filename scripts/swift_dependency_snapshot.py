@@ -239,7 +239,17 @@ def build_snapshot(
         ):
             raise ValueError("job-url must be an HTTPS github.com URL")
         job["html_url"] = job_url
-    manifests = {spec.correlator: _manifest(root, spec) for spec in MANIFEST_SPECS}
+    manifests: dict[str, Any] = {}
+    for spec in MANIFEST_SPECS:
+        lock_path = root / spec.lock_path
+        if spec.lock_path == OWNED_CORE_LOCK and not lock_path.is_file():
+            declaration_path = root / spec.declaration_path
+            if declaration_path.is_file() and re.search(
+                r"\.package\s*\(\s*url\s*:", declaration_path.read_text(encoding="utf-8")
+            ):
+                raise ValueError(f"{spec.lock_path}: missing lockfile for remote Swift package declarations")
+            continue
+        manifests[spec.correlator] = _manifest(root, spec)
     return {
         "version": 0,
         "sha": sha,

@@ -1,7 +1,6 @@
 import AVFoundation
 import Combine
 import Foundation
-@unsafe @preconcurrency import MLX
 import os
 import Synchronization
 internal import VocelloMetal4Core
@@ -748,7 +747,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         telemetryRecorder: NativeTelemetryRecorder? = nil,
         customPrewarmPolicy: NativeCustomPrewarmPolicy = .eager,
         qwenPreparedLoadProfile: NativeQwenPreparedLoadProfile = .fullCapabilities,
-        inferenceBackend: NativeInferenceBackend = .mlx
+        inferenceBackend: NativeInferenceBackend = .metal4
     ) {
         let diagnosticAppSupportBox = DiagnosticAppSupportBox()
         let loadCoordinator = MLXModelLoadCoordinator(
@@ -833,7 +832,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             ),
             qwenPreparedLoadProfile: qwenPreparedLoadProfile,
             hubCacheDirectory: hubCacheDirectory,
-            inferenceBackend: inferenceBackend
+            inferenceBackend: inferenceBackend,
+            useMetal4Backend: true
         )
     }
 
@@ -885,7 +885,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         allocatorControl: NativeMLXAllocatorControl = .live,
         qwenPreparedLoadProfile: NativeQwenPreparedLoadProfile = .fullCapabilities,
         hubCacheDirectory: URL = FileManager.default.temporaryDirectory,
-        inferenceBackend: NativeInferenceBackend = .mlx
+        inferenceBackend: NativeInferenceBackend = .metal4,
+        useMetal4Backend: Bool = false
     ) {
         self.modelRegistry = modelRegistry
         self.modelAssetStore = modelAssetStore
@@ -907,7 +908,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             uniquingKeysWith: { first, _ in first }
         )
         self.speakerNativeLanguages = speakerLanguages
-        self.metal4Engine = inferenceBackend == .metal4 ? Metal4SpeechEngineActor() : nil
+        self.metal4Engine = useMetal4Backend ? Metal4SpeechEngineActor() : nil
         self.runtime = NativeEngineRuntime(
             loadCoordinator: loadCoordinator,
             audioPreparationService: audioPreparationService,
@@ -1697,21 +1698,41 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 "Codec replay is available only to gated startup-reliability diagnostics."
             )
         }
-        cancelIdleUnload()
         let operationID = try await beginUserModelOperation(.diagnosticCodecReplay)
         defer { finishModelOperation(id: operationID) }
+        cancelIdleUnload()
         let wasLoaded = loadState == .loaded(modelID: request.modelID)
-        let replay = try await runtime.replayStartupReliabilityCodecTrace(
-            request: request,
-            frames: frames,
-            incrementalRanges: incrementalRanges
-        )
-        loadState = .loaded(modelID: request.modelID)
-        // A replay that loaded its model dropped any primed clone reference,
-        // as loadModel does; a stale state would keep idle unload refused.
-        if !wasLoaded { clonePreparationState = .idle }
-        scheduleIdleUnloadIfNeeded(modelID: request.modelID, mode: request.mode, isBatch: false)
-        return replay
+        do {
+            let replay: StartupReliabilityCodecReplayResult
+            if let metal4Engine {
+                let capabilityProfile = loadCapabilityProfile(forModelID: request.modelID)
+                _ = try await ensureMetal4ModelLoaded(
+                    id: request.modelID,
+                    capabilityProfile: capabilityProfile
+                )
+                replay = try await metal4Engine.replayCodecTrace(
+                    frames: frames,
+                    incrementalRanges: incrementalRanges
+                )
+            } else {
+                replay = try await runtime.replayStartupReliabilityCodecTrace(
+                    request: request,
+                    frames: frames,
+                    incrementalRanges: incrementalRanges
+                )
+            }
+            loadState = .loaded(modelID: request.modelID)
+            // A replay that loaded its model dropped any primed clone reference,
+            // as loadModel does; a stale state would keep idle unload refused.
+            if !wasLoaded { clonePreparationState = .idle }
+            scheduleIdleUnloadIfNeeded(modelID: request.modelID, mode: request.mode, isBatch: false)
+            return replay
+        } catch {
+            await unloadAfterCapturedRuntimeFailureIfNeeded(error)
+            await settleCancelledModelOperation()
+            if Self.isModelOperationCancellation(error) { throw CancellationError() }
+            throw error
+        }
     }
 
     /// Diagnostics-only codec round trip (audio QC population N2): mono 24 kHz
@@ -1733,7 +1754,26 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         defer { finishModelOperation(id: operationID) }
         cancelIdleUnload()
         do {
-            let result = try await runtime.codecRoundTrip(modelID: modelID, samples: samples)
+            let result: DiagnosticCodecRoundTripResult
+            if let metal4Engine {
+                let loadResult = try await ensureMetal4ModelLoaded(
+                    id: modelID,
+                    capabilityProfile: .cloneOnly
+                )
+                let parity = Metal4GenerationBridge.ReferenceParityOptions.resolved()
+                let roundTrip = try await metal4Engine.codecRoundTrip(
+                    samples: samples,
+                    trailingSilenceSamples: parity.referenceTrailingSilenceSamples
+                )
+                result = DiagnosticCodecRoundTripResult(
+                    codes: roundTrip.codes,
+                    audio: roundTrip.audio,
+                    sampleRate: roundTrip.sampleRate,
+                    didLoadModel: loadResult.didColdLoad
+                )
+            } else {
+                result = try await runtime.codecRoundTrip(modelID: modelID, samples: samples)
+            }
             loadState = .loaded(modelID: modelID)
             // Loading the model dropped any primed clone reference, as loadModel
             // does; a stale state would keep idle unload refused.
@@ -1741,7 +1781,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             scheduleIdleUnloadIfNeeded(modelID: modelID, mode: .clone, isBatch: false)
             return result
         } catch {
-            // A diagnostic publishes no visible error. A captured MLX failure
+            // A diagnostic publishes no visible error. A captured runtime failure
             // unloads the model it may have left half-evaluated; otherwise the
             // model stays resident and gets back the idle unload this
             // operation cancelled, as a cancelled warm or prime does (AUD-10).

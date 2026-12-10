@@ -60,8 +60,6 @@ final class NativeMemoryPolicyFacadeTests: XCTestCase {
             cacheLimitBytes: 128 * 1_048_576,
             memoryLimitBytes: 2_048 * 1_048_576,
             clearCacheAfterGeneration: iPhonePolicy.clearCacheAfterGeneration,
-            clearMLXCacheOnStreamChunkEmit: iPhonePolicy.clearMLXCacheOnStreamChunkEmit,
-            mlxTokenMemoryClearCadence: iPhonePolicy.mlxTokenMemoryClearCadence,
             unloadAfterIdleSeconds: iPhonePolicy.unloadAfterIdleSeconds
         )
 

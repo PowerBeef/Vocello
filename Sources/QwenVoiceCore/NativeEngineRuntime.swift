@@ -2584,9 +2584,7 @@ actor NativeEngineRuntime {
             )
             let shadowMemoryPolicy = RuntimeMemoryPolicy(
                 tier: memoryPolicy.deviceClass,
-                clearCacheOnStreamChunk: memoryPolicy.clearMLXCacheOnStreamChunkEmit,
                 clearCacheAfterGeneration: memoryPolicy.clearCacheAfterGeneration,
-                tokenMemoryClearCadence: memoryPolicy.mlxTokenMemoryClearCadence,
                 talkerKVGeneratedWindow: talkerKVWindow,
                 retentionPolicy: memoryPolicy.unloadAfterIdleSeconds == nil
                     ? .retainUntilPressure

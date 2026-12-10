@@ -782,7 +782,7 @@ final class ActiveGenerationCoordinatorTests: XCTestCase {
     func testTheTwoMinuteTiersShortenTheirIdleWindowUnderPressure() {
         func delay(_ tier: NativeDeviceMemoryClass, _ level: NativeMemoryTrimLevel?) -> Double {
             let policy = NativeMemoryPolicyResolver.policy(
-                deviceClass: tier, mode: .custom, isBatch: false, streamChunkCacheClearOverride: nil
+                deviceClass: tier, mode: .custom, isBatch: false
             )
             return MLXTTSEngine.adaptiveIdleUnloadDelay(
                 policyDelay: policy.unloadAfterIdleSeconds ?? -1, deviceClass: tier, pressureLevel: level

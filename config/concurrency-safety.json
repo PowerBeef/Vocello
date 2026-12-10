@@ -3,7 +3,7 @@
   "owner": "backend-runtime",
   "policy": "Every unchecked Sendable or nonisolated(unsafe) declaration in owned production Swift requires a registry entry, explicit owner, synchronization invariant, review date, removal condition, deterministic evidence where applicable, and room within the no-unreviewed-growth budget.",
   "budget": {
-    "maximumUncheckedSendableDeclarations": 28,
+    "maximumUncheckedSendableDeclarations": 13,
     "maximumNonisolatedUnsafeDeclarations": 2,
     "reviewCadenceDays": 365
   },
@@ -52,84 +52,6 @@
       ]
     },
     {
-      "id": "qwen3-model-caches",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
-      "types": [
-        "Qwen3TTSModel"
-      ],
-      "owner": "Qwen3 model generation gate and cache locks",
-      "invariant": "Mutable MLX values, and the checkpoint file cursor of the text-embedding row reader a loaded talker holds, are accessed only by the single generation owner or their documented lock-protected cache.",
-      "reviewedAt": "2026-08-26",
-      "removalCondition": "Remove each unchecked model/cache box when MLX arrays gain checked sendability or the corresponding value no longer crosses the single-owner generation boundary.",
-      "tests": [
-        "Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3GenerationGateTests.swift"
-      ]
-    },
-    {
-      "id": "qwen3-component-caches",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCaches.swift",
-      "types": [
-        "CachedTokenizerBox",
-        "CachedSpeechTokenizerBox",
-        "CachedConditioningPrefix",
-        "CachedConditioningPrefixBox",
-        "Qwen3TTSConditioningPrefixCache",
-        "Qwen3TTSStreamingDecoderBucketCache",
-        "Qwen3TTSPrimedDecoderStateCache"
-      ],
-      "owner": "Qwen3 model generation gate and cache locks",
-      "invariant": "Mutable MLX values, and the checkpoint file cursor of the text-embedding row reader a loaded talker holds, are accessed only by the single generation owner or their documented lock-protected cache.",
-      "reviewedAt": "2026-11-12",
-      "removalCondition": "Remove each unchecked model/cache box when MLX arrays gain checked sendability or the corresponding value no longer crosses the single-owner generation boundary.",
-      "tests": [
-        "Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3GenerationGateTests.swift",
-        "Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3QualityFirstDecodeWindowTests.swift"
-      ]
-    },
-    {
-      "id": "qwen3-loaded-components",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSLoading.swift",
-      "types": [
-        "LoadedTalkerComponents",
-        "LoadedSpeechTokenizerComponent"
-      ],
-      "owner": "Qwen3 model generation gate and cache locks",
-      "invariant": "Mutable MLX values, and the checkpoint file cursor of the text-embedding row reader a loaded talker holds, are accessed only by the single generation owner or their documented lock-protected cache.",
-      "reviewedAt": "2026-08-26",
-      "removalCondition": "Remove each unchecked model/cache box when MLX arrays gain checked sendability or the corresponding value no longer crosses the single-owner generation boundary.",
-      "tests": [
-        "Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3GenerationGateTests.swift"
-      ]
-    },
-    {
-      "id": "qwen3-clone-prompt",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSVoiceClonePrompt.swift",
-      "types": [
-        "Qwen3TTSVoiceClonePrompt"
-      ],
-      "owner": "Qwen3 model generation gate and cache locks",
-      "invariant": "Mutable MLX values, and the checkpoint file cursor of the text-embedding row reader a loaded talker holds, are accessed only by the single generation owner or their documented lock-protected cache.",
-      "reviewedAt": "2026-08-26",
-      "removalCondition": "Remove each unchecked model/cache box when MLX arrays gain checked sendability or the corresponding value no longer crosses the single-owner generation boundary.",
-      "tests": [
-        "Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3GenerationGateTests.swift"
-      ]
-    },
-    {
-      "id": "audio-converter-provider",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioCore/AudioUtils.swift",
-      "types": [
-        "AudioConverterInputProvider"
-      ],
-      "owner": "AudioConverter callback lifetime",
-      "invariant": "The provider is retained for one converter invocation and callback mutation is serialized by AudioToolbox.",
-      "reviewedAt": "2026-08-26",
-      "removalCondition": "Remove when AudioToolbox exposes a Sendable callback context or conversion input can be provided without a mutable cross-callback reference box.",
-      "tests": [
-        "Tests/VocelloCoreTests/AtomicWAVPublicationTests.swift"
-      ]
-    },
-    {
       "id": "download-bridges",
       "source": "Sources/QwenVoiceCore/HuggingFaceDownloader.swift",
       "types": [
@@ -142,25 +64,6 @@
       "removalCondition": "Remove when URLSession delegate callbacks can deliver file and cancellation state through checked Sendable values without mutable bridge boxes.",
       "tests": [
         "Tests/VocelloCoreTests/ModelDownloadLifecycleTests.swift"
-      ]
-    },
-    {
-      "id": "owned-qwen3-facade-runtime",
-      "sources": [
-        "Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/LoadedModel.swift"
-      ],
-      "types": [
-        "ModelBox",
-        "VocelloQwen3ClonePrompt",
-        "VocelloQwen3LoadedModel"
-      ],
-      "owner": "VocelloQwen3 loaded-model generation gate",
-      "invariant": "Opaque MLX model and clone tensors remain behind the package facade; one generation task owns mutation through the loaded-model generation gate.",
-      "reviewedAt": "2026-08-26",
-      "removalCondition": "Remove each facade escape when the opaque MLX model and clone tensors become checked Sendable or stop crossing package concurrency boundaries.",
-      "tests": [
-        "Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/VocelloQwen3FacadeTests.swift",
-        "Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3StreamingContractTests.swift"
       ]
     },
     {

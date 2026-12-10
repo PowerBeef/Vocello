@@ -69,12 +69,14 @@
     },
     {
       "id": "package-surface",
-      "title": "Stable Qwen3-only Swift package surface",
+      "title": "Stable Qwen3-only Swift package surface and pure-Swift preparation/gate helpers",
       "state": "production",
       "sourcePatterns": [
         ".gitignore",
         "Package.swift",
-        "Examples/**"
+        "Examples/**",
+        "Sources/VocelloQwen3Core/PreparedDirectoryPreparation.swift",
+        "Sources/VocelloQwen3Core/RuntimeDebugGate.swift"
       ],
       "testPatterns": [
         "Tests/Qwen3RuntimeTests/**"
@@ -91,8 +93,8 @@
     },
     {
       "id": "generation-contracts",
-      "title": "Typed generation, completion, and output contracts",
-      "state": "production",
+      "title": "Legacy MLXAudioCore/MLXAudioTTS generation contracts (retired in R400-07)",
+      "state": "retired",
       "sourcePatterns": [
         "Sources/MLXAudioCore/**",
         "Sources/MLXAudioTTS/Generation.swift",
@@ -104,26 +106,26 @@
       "documentation": [
         "PERFORMANCE.md"
       ],
-      "evidenceClass": "static",
+      "evidenceClass": "historical",
       "upstreamDeltaIDs": [
         "CORE-001"
       ]
     },
     {
       "id": "mimi-codec",
-      "title": "Mimi codec primitives and partition-invariant streaming decode",
-      "state": "production",
+      "title": "Legacy MLX Mimi codec primitives (replaced by VocelloMetal4Core in R400-07)",
+      "state": "retired",
       "sourcePatterns": [
         "Sources/MLXAudioCodecs/**",
         "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift"
       ],
       "testPatterns": [
-        "Tests/Qwen3RuntimeTests/Qwen3DecoderPartitionTests.swift"
+        "Tests/Qwen3RuntimeTests/**"
       ],
       "documentation": [
         "PERFORMANCE.md"
       ],
-      "evidenceClass": "static",
+      "evidenceClass": "historical",
       "upstreamDeltaIDs": [
         "CODEC-001",
         "CODEC-002",
@@ -132,8 +134,8 @@
     },
     {
       "id": "qwen3-loading-and-sampling",
-      "title": "Revision-aware Qwen3 loading, checkpoint compatibility, and sampling",
-      "state": "production",
+      "title": "Legacy MLX Qwen3 loading and sampling (replaced by VocelloMetal4Core in R400-07)",
+      "state": "retired",
       "sourcePatterns": [
         "Sources/MLXAudioCore/ModelUtils.swift",
         "Sources/MLXAudioTTS/ModelDiagnostics.swift",
@@ -147,7 +149,7 @@
         "PERFORMANCE.md",
         "UPSTREAM.md"
       ],
-      "evidenceClass": "diagnostic",
+      "evidenceClass": "historical",
       "benchmarkRecordIDs": [
         "macos-xcui-benchmark-20260717-192747-0ae9d73c",
         "macos-xcui-benchmark-20260717-193323-f8506265",
@@ -156,8 +158,6 @@
         "ios-xcui-benchmark-20260719-134041-9653f7cf",
         "ios-xcui-benchmark-20260719-134646-d90db984"
       ],
-      "benchmarkEvidenceStatus": "diagnostic",
-      "benchmarkEvidenceReason": "Focused macOS and physical-iPhone Custom, Design, and Clone runs exercised request-local sampling v2 on the exact dirty worktree fingerprints; clean fixed-seed repeat controls and full-matrix promotion remain pending.",
       "upstreamDeltaIDs": [
         "LOAD-001",
         "LOAD-002",
@@ -172,30 +172,18 @@
     },
     {
       "id": "bounded-streaming",
-      "title": "Bounded streaming, generation ownership, and final-audio barrier",
-      "state": "production",
+      "title": "Legacy MLX bounded streaming loop (replaced by VocelloMetal4Core in R400-07)",
+      "state": "retired",
       "sourcePatterns": [
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3StreamingMemoryTuning.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCodePredictor.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCodePredictorCompiled.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSFusedProjection.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSGenerationProfiles.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSampling.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift",
-        "Sources/MLXAudioTTS/RuntimeDebugGate.swift"
+        "Sources/MLXAudioTTS/Models/Qwen3TTS/**"
       ],
       "testPatterns": [
-        "Tests/Qwen3RuntimeTests/Qwen3GenerationGateTests.swift",
-        "Tests/Qwen3RuntimeTests/Qwen3StreamingContractTests.swift",
-        "Tests/Qwen3RuntimeTests/Qwen3QualityFirstDecodeWindowTests.swift",
-        "Tests/Qwen3RuntimeTests/Qwen3FusedProjectionTests.swift",
-        "Tests/Qwen3RuntimeTests/Qwen3TalkerRotaryPhaseTests.swift"
+        "Tests/Qwen3RuntimeTests/**"
       ],
       "documentation": [
         "PERFORMANCE.md"
       ],
-      "evidenceClass": "diagnostic",
+      "evidenceClass": "historical",
       "benchmarkRecordIDs": [
         "macos-xcui-benchmark-20260717-192747-0ae9d73c",
         "macos-xcui-benchmark-20260717-193323-f8506265",
@@ -204,8 +192,6 @@
         "ios-xcui-benchmark-20260719-134041-9653f7cf",
         "ios-xcui-benchmark-20260719-134646-d90db984"
       ],
-      "benchmarkEvidenceStatus": "diagnostic",
-      "benchmarkEvidenceReason": "Focused macOS and physical-iPhone Custom, Design, and Clone classified-session runs passed on the exact dirty worktree fingerprints; clean repeated controls and full-matrix promotion remain pending.",
       "upstreamDeltaIDs": [
         "CONC-001",
         "STREAM-001",
@@ -219,23 +205,21 @@
     },
     {
       "id": "clone-artifacts",
-      "title": "Official mono speaker conditioning and version-bound verified clone artifacts",
+      "title": "Version-bound verified schema-3 clone artifacts and pure-Swift reference edge conditioning",
       "state": "production",
       "sourcePatterns": [
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSPromptAssembly.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeakerMelFrontend.swift",
-        "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSVoiceClonePrompt.swift"
+        "Sources/VocelloQwen3Core/CloneReferenceConditioning.swift",
+        "Sources/VocelloQwen3Core/LoadedModel.swift",
+        "Sources/VocelloQwen3Core/Runtime.swift"
       ],
       "testPatterns": [
-        "Tests/Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests.swift",
-        "Tests/Qwen3RuntimeTests/Qwen3SpeakerMelFrontendTests.swift"
+        "Tests/Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests.swift"
       ],
       "documentation": [
         "CLONE_ARTIFACT_FORMAT.md",
         "PERFORMANCE.md"
       ],
-      "evidenceClass": "diagnostic",
+      "evidenceClass": "static",
       "upstreamDeltaIDs": [
         "CLONE-001",
         "CLONE-002",
@@ -264,14 +248,13 @@
     },
     {
       "id": "audio-marking",
-      "title": "AudioSeal watermark generator (Article 50 machine-readable marking)",
+      "title": "Metal 4 AudioSeal watermark generator facade (Article 50 machine-readable marking)",
       "state": "production",
       "sourcePatterns": [
-        "Sources/MLXAudioMark/**",
         "Sources/VocelloQwen3Core/AudioMarking.swift"
       ],
       "testPatterns": [
-        "Tests/Qwen3RuntimeTests/AudioSealParityTests.swift"
+        "Tests/Qwen3RuntimeTests/VocelloQwen3FacadeTests.swift"
       ],
       "documentation": [
         "SEMANTIC_DELTAS.json"

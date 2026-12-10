@@ -29,11 +29,11 @@ final class LongFormPlanningTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(
             contentsOf: root.appendingPathComponent(
-                "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSPromptAssembly.swift"
+                "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift"
             ),
             encoding: .utf8
         )
-        let declaration = "static let controlTokenPattern =\n        #\"\(SingleTakeScriptBudget.chatControlTokenPattern)\"#"
+        let declaration = "public static let controlTokenPattern =\n        #\"\(SingleTakeScriptBudget.chatControlTokenPattern)\"#"
         XCTAssertTrue(source.contains(declaration), "the package's controlTokenPattern changed; update SingleTakeScriptBudget's copy")
     }
 

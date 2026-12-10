@@ -196,31 +196,24 @@ public enum RuntimeRetentionPolicy: String, Codable, Hashable, Sendable {
 
 public struct RuntimeMemoryPolicy: Codable, Hashable, Sendable {
     public let tier: NativeDeviceMemoryClass
-    public let clearCacheOnStreamChunk: Bool
     public let clearCacheAfterGeneration: Bool
-    public let tokenMemoryClearCadence: Int
     public let talkerKVGeneratedWindow: Int?
     public let retentionPolicy: RuntimeRetentionPolicy
 
     public init(
         tier: NativeDeviceMemoryClass,
-        clearCacheOnStreamChunk: Bool,
         clearCacheAfterGeneration: Bool,
-        tokenMemoryClearCadence: Int,
         talkerKVGeneratedWindow: Int?,
         retentionPolicy: RuntimeRetentionPolicy
     ) {
         self.tier = tier
-        self.clearCacheOnStreamChunk = clearCacheOnStreamChunk
         self.clearCacheAfterGeneration = clearCacheAfterGeneration
-        self.tokenMemoryClearCadence = tokenMemoryClearCadence
         self.talkerKVGeneratedWindow = talkerKVGeneratedWindow
         self.retentionPolicy = retentionPolicy
     }
 
     public func validated() throws -> Self {
-        guard tokenMemoryClearCadence > 0,
-              talkerKVGeneratedWindow.map({ $0 > 0 }) ?? true else {
+        guard talkerKVGeneratedWindow.map({ $0 > 0 }) ?? true else {
             throw RuntimeRefactorPlanError.invalidPolicy("memory")
         }
         return self
@@ -231,9 +224,7 @@ public struct RuntimeMemoryPolicy: Codable, Hashable, Sendable {
             namespace: "runtime-memory-policy",
             components: [
                 tier.rawValue,
-                String(clearCacheOnStreamChunk),
                 String(clearCacheAfterGeneration),
-                String(tokenMemoryClearCadence),
                 talkerKVGeneratedWindow.map(String.init) ?? "",
                 retentionPolicy.rawValue,
             ]

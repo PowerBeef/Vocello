@@ -491,12 +491,13 @@ class IOSReleaseArtifactVerificationTests(unittest.TestCase):
                     module._validate_dsym_uuid_match(archive, "Vocello", (uuid,))
 
     def test_owned_runtime_does_not_emit_raw_model_paths(self) -> None:
-        source = (
-            SCRIPTS.parent
-            / "Packages/VocelloQwen3Core/Sources/MLXAudioCore/ModelUtils.swift"
-        ).read_text(encoding="utf-8")
-        self.assertNotRegex(source, r'print\([^\n]*(modelDir|hubRepoDir)\.path')
-        self.assertIn("Logger(subsystem:", source)
+        for directory in (
+            SCRIPTS.parent / "Packages/VocelloQwen3Core/Sources/VocelloQwen3Core",
+            SCRIPTS.parent / "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core",
+        ):
+            for swift_file in sorted(directory.glob("*.swift")):
+                source = swift_file.read_text(encoding="utf-8")
+                self.assertNotRegex(source, r'print\([^\n]*(modelDir|hubRepoDir|modelDirectory)\.path')
 
 
 if __name__ == "__main__":

@@ -299,86 +299,13 @@ final class Metal4HostIntegrationTests: XCTestCase {
             .appendingPathComponent("Sources/Resources/qwenvoice_contract.json")
     }
 
-    func testInferenceBackendResolutionHonorsDebugGateAndHardwareCapability() {
-        // Default on Metal 4 hardware selects `.metal4`; non-Metal-4 hosts fall back to `.mlx`.
+    func testInferenceBackendResolutionAlwaysSelectsMetal4() {
         XCTAssertEqual(
             NativeInferenceBackend.resolved(environment: [:], metal4Available: true),
             .metal4
         )
         XCTAssertEqual(
             NativeInferenceBackend.resolved(environment: [:], metal4Available: false),
-            .mlx
-        )
-        // Without QWENVOICE_DEBUG=1, production-affecting MLX opt-out knob stays inert.
-        XCTAssertEqual(
-            NativeInferenceBackend.resolved(
-                environment: ["QWENVOICE_INFERENCE_BACKEND": "mlx"],
-                metal4Available: true
-            ),
-            .metal4
-        )
-        // With debug gate + explicit MLX opt-out, resolves to `.mlx` for side-by-side comparison.
-        XCTAssertEqual(
-            NativeInferenceBackend.resolved(
-                environment: [
-                    "QWENVOICE_DEBUG": "1",
-                    "QWENVOICE_INFERENCE_BACKEND": "mlx",
-                ],
-                metal4Available: true
-            ),
-            .mlx
-        )
-        // With debug gate + explicit Metal 4 + hardware, resolves to `.metal4`.
-        XCTAssertEqual(
-            NativeInferenceBackend.resolved(
-                environment: [
-                    "QWENVOICE_DEBUG": "1",
-                    "QWENVOICE_INFERENCE_BACKEND": "metal4",
-                ],
-                metal4Available: true
-            ),
-            .metal4
-        )
-        // Without Metal 4 hardware, falls back safely to `.mlx` even when Metal 4 is requested.
-        XCTAssertEqual(
-            NativeInferenceBackend.resolved(
-                environment: [
-                    "QWENVOICE_DEBUG": "1",
-                    "QWENVOICE_INFERENCE_BACKEND": "metal4",
-                ],
-                metal4Available: false
-            ),
-            .mlx
-        )
-        // Shorthand "m4", whitespace/case normalization, unrecognized fallback, and nil device probe.
-        XCTAssertEqual(
-            NativeInferenceBackend.resolved(
-                environment: [
-                    "QWENVOICE_DEBUG": "1",
-                    "QWENVOICE_INFERENCE_BACKEND": " M4 ",
-                ],
-                metal4Available: true
-            ),
-            .metal4
-        )
-        XCTAssertEqual(
-            NativeInferenceBackend.resolved(
-                environment: [
-                    "QWENVOICE_DEBUG": "1",
-                    "QWENVOICE_INFERENCE_BACKEND": " MLX ",
-                ],
-                metal4Available: true
-            ),
-            .mlx
-        )
-        XCTAssertEqual(
-            NativeInferenceBackend.resolved(
-                environment: [
-                    "QWENVOICE_DEBUG": "1",
-                    "QWENVOICE_INFERENCE_BACKEND": "unknown-backend",
-                ],
-                metal4Available: true
-            ),
             .metal4
         )
         XCTAssertFalse(NativeInferenceBackend.supportsMetal4Hardware(device: nil))
@@ -717,14 +644,6 @@ final class Metal4HostIntegrationTests: XCTestCase {
         )
         XCTAssertEqual(
             NativeInferenceBackend.resolvedParallelBatchSize(deviceClass: .iPhonePro, backend: .metal4),
-            1
-        )
-        XCTAssertEqual(
-            NativeInferenceBackend.resolvedParallelBatchSize(deviceClass: .highMemoryMac, backend: .mlx),
-            1
-        )
-        XCTAssertEqual(
-            NativeInferenceBackend.resolvedParallelBatchSize(deviceClass: .mid16GBMac, backend: .mlx),
             1
         )
     }
@@ -1638,5 +1557,104 @@ final class Metal4HostIntegrationTests: XCTestCase {
         )
         XCTAssertEqual(item.generationID, resolvedGenID)
         XCTAssertEqual(item.requestReceipt.generationID, resolvedGenID.uuidString)
+    }
+
+    func testMetal4CodecRoundTripAndReplayTraceValidationAndCancellation() async throws {
+        let actor = Metal4SpeechEngineActor()
+
+        // Invalid codecRoundTrip inputs fail closed before needing a loaded synthesizer.
+        do {
+            _ = try await actor.codecRoundTrip(samples: [])
+            XCTFail("Expected empty samples rejection")
+        } catch let error as VocelloQwen3EngineError {
+            XCTAssertEqual(error, .invalidCodecRoundTripInput)
+        }
+
+        do {
+            _ = try await actor.codecRoundTrip(samples: [0.1, 0.2], trailingSilenceSamples: -1)
+            XCTFail("Expected negative trailing silence rejection")
+        } catch let error as VocelloQwen3EngineError {
+            XCTAssertEqual(error, .invalidCodecRoundTripInput)
+        }
+
+        do {
+            _ = try await actor.codecRoundTrip(samples: [0.1, .nan])
+            XCTFail("Expected non-finite sample rejection")
+        } catch let error as VocelloQwen3EngineError {
+            XCTAssertEqual(error, .invalidCodecRoundTripInput)
+        }
+
+        do {
+            _ = try await actor.codecRoundTrip(samples: [0.1], trailingSilenceSamples: Int.max)
+            XCTFail("Expected overflow rejection")
+        } catch let error as VocelloQwen3EngineError {
+            XCTAssertEqual(error, .invalidCodecRoundTripInput)
+        }
+
+        do {
+            _ = try await actor.codecRoundTrip(samples: [0.1, 0.2], trailingSilenceSamples: 0)
+            XCTFail("Expected noLoadedModel when unloaded")
+        } catch let error as VocelloQwen3EngineError {
+            XCTAssertEqual(error, .noLoadedModel)
+        }
+
+        // Invalid replayCodecTrace inputs fail closed instead of silently clamping.
+        do {
+            _ = try await actor.replayCodecTrace(frames: [], incrementalRanges: [])
+            XCTFail("Expected empty frames rejection")
+        } catch let error as VocelloQwen3EngineError {
+            XCTAssertEqual(error, .invalidCodecRoundTripInput)
+        }
+
+        do {
+            _ = try await actor.replayCodecTrace(frames: [[1, 2], [3]], incrementalRanges: [])
+            XCTFail("Expected ragged frames rejection")
+        } catch let error as VocelloQwen3EngineError {
+            XCTAssertEqual(error, .invalidCodecRoundTripInput)
+        }
+
+        do {
+            _ = try await actor.replayCodecTrace(
+                frames: [[1, 2], [3, 4]],
+                incrementalRanges: [StartupReliabilityCodecFrameRange(start: 0, endExclusive: 5)]
+            )
+            XCTFail("Expected out-of-bounds range rejection")
+        } catch let error as VocelloQwen3EngineError {
+            XCTAssertEqual(error, .invalidCodecRoundTripInput)
+        }
+
+        do {
+            _ = try await actor.replayCodecTrace(
+                frames: [[1, 2], [3, 4]],
+                incrementalRanges: [StartupReliabilityCodecFrameRange(start: 2, endExclusive: 1)]
+            )
+            XCTFail("Expected inverted range rejection")
+        } catch let error as VocelloQwen3EngineError {
+            XCTAssertEqual(error, .invalidCodecRoundTripInput)
+        }
+
+        do {
+            _ = try await actor.replayCodecTrace(
+                frames: [[1, 2]],
+                incrementalRanges: [StartupReliabilityCodecFrameRange(start: 0, endExclusive: 1)]
+            )
+            XCTFail("Expected noLoadedModel when unloaded")
+        } catch let error as VocelloQwen3EngineError {
+            XCTAssertEqual(error, .noLoadedModel)
+        }
+
+        // Pre-cancelled task throws CancellationError deterministically before checking model state.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.cancelAll()
+            group.addTask {
+                _ = try await actor.codecRoundTrip(samples: [0.1, 0.2])
+            }
+            do {
+                try await group.next()
+                XCTFail("Expected CancellationError")
+            } catch is CancellationError {
+                // Expected
+            }
+        }
     }
 }

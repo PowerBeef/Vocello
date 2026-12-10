@@ -21,6 +21,7 @@ from pathlib import Path
 # hosts the iOS logic tests, which the compile-only VocelloiOSLogicTests bundle never runs.
 TEST_ROOTS = {
     "Qwen3RuntimeTests": (Path("Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests"),),
+    "VocelloMetal4CoreTests": (Path("Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests"),),
     "VocelloCoreTests": (Path("Tests/VocelloCoreTests"), Path("Tests/VocelloiOSLogicTests")),
 }
 RUNTIME_CHECKS = {
@@ -33,7 +34,7 @@ SEVERITIES = {"S1", "S2", "S3"}
 # end that class's region; `class func` and `class var` declare members, not classes.
 ATTRIBUTES = r"(?:@[A-Za-z_][A-Za-z0-9_.]*(?:\([^)\n]*\))?\s+)*"
 DECLARATION = re.compile(
-    rf"(?m)^(?:\s*{ATTRIBUTES}(?:(?:final|private|fileprivate|internal|public|open)\s+)*class"
+    rf"(?m)^(?:[ \t]*{ATTRIBUTES}(?:(?:final|private|fileprivate|internal|public|open)\s+)*class"
     rf"|{ATTRIBUTES}(?:(?:private|fileprivate|internal|public)\s+)*struct)"
     r"\s+(?!(?:func|var|let|subscript)\b)([A-Za-z_][A-Za-z0-9_]*)\b"
 )
@@ -43,12 +44,24 @@ def _swift_sources(path: Path) -> list[Path]:
     return sorted(path.rglob("*.swift")) if path.is_dir() else []
 
 
+def _leading_indent(text: str, start: int) -> int:
+    end = start
+    while end < len(text) and text[end] in " \t":
+        end += 1
+    return end - start
+
+
 def _class_contains_test(text: str, class_name: str, test_name: str) -> bool:
     declarations = list(DECLARATION.finditer(text))
     for index, declaration in enumerate(declarations):
         if declaration.group(1) != class_name:
             continue
-        end = declarations[index + 1].start() if index + 1 < len(declarations) else len(text)
+        indent = _leading_indent(text, declaration.start())
+        end = len(text)
+        for following in declarations[index + 1:]:
+            if _leading_indent(text, following.start()) <= indent:
+                end = following.start()
+                break
         class_region = text[declaration.start():end]
         if re.search(rf"\bfunc\s+{re.escape(test_name)}\s*\(", class_region):
             return True

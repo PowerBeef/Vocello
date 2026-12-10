@@ -92,7 +92,7 @@ ATTRIBUTION = (
     "scripts/attribution_manifest.py", *JSONIO, "config/third-party-attribution-policy.json",
     "config/licenses/", "config/notices/", "config/language-normalization/", "LICENSE", "project.yml",
     "Packages/VocelloQwen3Core/LICENSE", "Packages/VocelloQwen3Core/NOTICES.md",
-    "Packages/VocelloQwen3Core/ORIGINS.md", "Packages/VocelloQwen3Core/Package.resolved", SWIFT_LOCK,
+    "Packages/VocelloQwen3Core/ORIGINS.md", "Packages/VocelloQwen3Core/Package.swift", SWIFT_LOCK,
     "Sources/Resources/qwenvoice_production_model_catalog.json",
     "Sources/Resources/third_party_attributions.json",
 )

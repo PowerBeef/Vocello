@@ -165,8 +165,18 @@ def build(root: Path) -> dict:
 
     resolved_bytes = read_bytes(root, RESOLVED)
     resolved = resolved_pins(json.loads(resolved_bytes), "application resolution")
-    owned_bytes = read_bytes(root, OWNED_RESOLVED)
-    owned = resolved_pins(json.loads(owned_bytes), "owned-runtime resolution")
+    owned_path = root / OWNED_RESOLVED
+    if owned_path.is_file():
+        owned_bytes = read_bytes(root, OWNED_RESOLVED)
+        owned = resolved_pins(json.loads(owned_bytes), "owned-runtime resolution")
+    else:
+        package_swift_rel = Path("Packages/VocelloQwen3Core/Package.swift")
+        owned_bytes = read_bytes(root, package_swift_rel)
+        if re.search(r"\.package\s*\(\s*url\s*:", owned_bytes.decode("utf-8")):
+            raise ContractError(
+                f"missing {OWNED_RESOLVED} while {package_swift_rel} declares remote packages"
+            )
+        owned = {}
     unexpected_owned = sorted(set(owned) - set(resolved))
     if unexpected_owned:
         raise ContractError(f"owned runtime introduces unregistered resolution pins: {unexpected_owned}")

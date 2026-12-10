@@ -40,8 +40,7 @@ class IOSReleaseAnalyzerWarningPolicyTests(unittest.TestCase):
 
     def test_registered_warning_passes_without_leaking_absolute_path(self) -> None:
         log = (
-            "/opt/work/QwenVoice/Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Generation.swift:194:16: "
-            "warning: stored property has non-Sendable type 'MLXArray'\n"
+            "libtool: warning: file /opt/work/QwenVoice/build/CNIOWindows.o has no symbols\n"
         )
         result = module.analyze_log(log, self.policy)
         self.assertEqual(result["status"], "PASS")
@@ -74,13 +73,22 @@ class IOSReleaseAnalyzerWarningPolicyTests(unittest.TestCase):
 
     def test_package_checkout_warning_is_a_dependency_not_repository_source(self) -> None:
         checkouts = "/opt/work/QwenVoice/build/cache/xcode/source-packages/checkouts"
+        policy = copy.deepcopy(self.policy)
+        policy["allowedWarnings"].append({
+            "id": "fixture-dependency-warning",
+            "source": "dependency:yyjson",
+            "messageContains": "a C++17 extension [-Wc++17-extensions]",
+            "maximumCount": 1,
+            "reason": "Synthetic fixture verifying dependency-scoped allowance matching.",
+            "removalCondition": "Fixture only.",
+        })
         result = module.analyze_log(
-            f"{checkouts}/mlx-swift/Source/Cmlx/mlx-generated/metal/utils.h:80:3: "
+            f"{checkouts}/yyjson/src/yyjson.c:80:3: "
             "warning: inline variables are a C++17 extension [-Wc++17-extensions]\n"
             f"{checkouts}/swift-transformers/Sources/Hub/Hub.swift:3:1: warning: unsafe behavior\n",
-            self.policy,
+            policy,
         )
-        self.assertEqual(result["registeredCounts"]["mlx-metal-header-cxx17-extensions"], 1)
+        self.assertEqual(result["registeredCounts"]["fixture-dependency-warning"], 1)
         self.assertEqual(result["unexpected"], [
             {"source": "dependency:swift-transformers", "message": "unsafe behavior"},
         ])
@@ -100,7 +108,7 @@ class IOSReleaseAnalyzerWarningPolicyTests(unittest.TestCase):
         self.assertEqual(result["status"], "FAIL")
         self.assertEqual(len(result["unexpected"]), 1)
 
-    def test_legacy_audio_event_warning_is_not_covered_by_completion_allowance(self) -> None:
+    def test_retired_mlx_warnings_are_no_longer_allowed(self) -> None:
         result = module.analyze_log(
             "/opt/work/QwenVoice/Packages/VocelloQwen3Core/Sources/MLXAudioCore/Generation/GenerationTypes.swift:272:10: "
             "warning: associated value 'audio' of 'Sendable'-conforming enum 'AudioGeneration' "
@@ -109,14 +117,11 @@ class IOSReleaseAnalyzerWarningPolicyTests(unittest.TestCase):
         )
         self.assertEqual(result["status"], "FAIL")
         self.assertEqual(len(result["unexpected"]), 1)
-        self.assertEqual(result["registeredCounts"]["mlx-completion-tensor-sendability"], 0)
+        self.assertNotIn("mlx-completion-tensor-sendability", result["registeredCounts"])
 
     def test_allowance_count_cannot_grow_silently(self) -> None:
         row = self.policy["allowedWarnings"][0]
-        line = (
-            "/opt/work/QwenVoice/Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Generation.swift:1:1: "
-            "warning: non-Sendable type 'MLXArray'\n"
-        )
+        line = "libtool: warning: file /opt/work/QwenVoice/build/CNIOWindows.o has no symbols\n"
         result = module.analyze_log(line * (row["maximumCount"] + 1), self.policy)
         self.assertEqual(result["status"], "FAIL")
         self.assertEqual(result["exceeded"][0]["id"], row["id"])

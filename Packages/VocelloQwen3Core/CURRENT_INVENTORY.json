@@ -8,177 +8,12 @@
     },
     {
       "path": "Package.swift",
-      "sha256": "fbc022009182009e6d9b884d66e0f76ec3cf5e121d2fbfa71b1fb9ca436f8849",
+      "sha256": "d2d4206018993c63fc5777c71527239db519d42d71094c1a983e38b14aaff771",
       "upstreamStatus": "modified"
-    },
-    {
-      "path": "Sources/MLXAudioCodecs/Mimi/Conv.swift",
-      "sha256": "045c353b67b80795dee51f52932b3a69afa34f7b7da2e3a2d712266447bb9b30",
-      "upstreamStatus": "identical"
-    },
-    {
-      "path": "Sources/MLXAudioCodecs/Mimi/Quantization.swift",
-      "sha256": "4b24a3dea185d37db5d1b59107a8d77355cde6e5f0ef3beaa4345ec4a54fecb9",
-      "upstreamStatus": "identical"
-    },
-    {
-      "path": "Sources/MLXAudioCodecs/Mimi/Seanet.swift",
-      "sha256": "0317eb61f620c994799aca52976a569cb3fe96ec1a3b1948002865d6f50ba056",
-      "upstreamStatus": "identical"
-    },
-    {
-      "path": "Sources/MLXAudioCodecs/Mimi/Transformer.swift",
-      "sha256": "fb551af92c7b4ac6a1ce60757dfb09195a8c951d0ca5f86e7c09cdb6482aef91",
-      "upstreamStatus": "modified"
-    },
-    {
-      "path": "Sources/MLXAudioCore/AudioUtils.swift",
-      "sha256": "7f525a52c2c4be20e14cda57cb0d4211a84b2cdce5cbfc44f159d3cb51489c5e",
-      "upstreamStatus": "modified"
-    },
-    {
-      "path": "Sources/MLXAudioCore/DSP.swift",
-      "sha256": "b52445db37233397670a6691c9efcce9405d2c9eb08acc2729d0f51f222fe88b",
-      "upstreamStatus": "identical"
-    },
-    {
-      "path": "Sources/MLXAudioCore/Generation/GenerationTypes.swift",
-      "sha256": "7404d46696eb2deb3bffafeeff7f5c4b6ffe3325665f5c5c8bd823b5b3f5983c",
-      "upstreamStatus": "modified"
-    },
-    {
-      "path": "Sources/MLXAudioCore/ModelUtils.swift",
-      "sha256": "c70ae7fd2537d4cbea94435bee9d8938e4a58597dacac4f0025230ed709899f8",
-      "upstreamStatus": "modified"
-    },
-    {
-      "path": "Sources/MLXAudioMark/AudioSealGenerator.swift",
-      "sha256": "496f4d53a1ad2ac37c7d4fa6626a07525212b103b49bc1ef184a9d8762eeb3c1",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Generation.swift",
-      "sha256": "983a2e07c7ed2048ae9ff0dd9f93faaa7fbf8eb189f71732c3778ef507724ef2",
-      "upstreamStatus": "modified"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/ModelDiagnostics.swift",
-      "sha256": "d0f2f1dc00f1c85ff2227c0fb5a63b1ca2b113a68c6cb501d6ce41a108f7eb2f",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3StreamingMemoryTuning.swift",
-      "sha256": "78863f3575d24211aa6b70456ade123c3e7742998c0819cf53436bd6c7efcbbd",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
-      "sha256": "54134fcf3a7220d7006d4ae3179d3ec067e12e01492175634439c5344b3b5a71",
-      "upstreamStatus": "modified"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCaches.swift",
-      "sha256": "7a3024c8045bdc8cc93280909a63bf5296c372ea571fec1ec281d46cd82e09f4",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCodePredictor.swift",
-      "sha256": "b09761593911914493aa36105a23a2b48dc98ad391690cfb69f713106465fdc5",
-      "upstreamStatus": "modified"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCodePredictorCompiled.swift",
-      "sha256": "8f19a7a62048c78e95d4c19abe2f5e26e317c2afc17ebcf38b06d541178e5390",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSConfig.swift",
-      "sha256": "d07b25572087b376f7573d3e5ffd31d3038cb4def3241aadb2e730fc530faf2b",
-      "upstreamStatus": "modified"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSDiagnostics.swift",
-      "sha256": "53c4d3ffe3859effd2a16498a299a19a6b5be55f7b00ff8397ad363c2e64f923",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSFusedProjection.swift",
-      "sha256": "79cc5acb0cfc60816fccd0a1a4f553ef33e4331ba9c7da009990f3188295f5f4",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSGenerationProfiles.swift",
-      "sha256": "569949f06b7155ceb8ea22b183cacce326afa2f47648189d1a59512221ee6b26",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSLoading.swift",
-      "sha256": "0de7801a68ed8abd99dfea5c29be4256ce69bfe8f5782e4ea54123d93e6fe54b",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSPromptAssembly.swift",
-      "sha256": "f9e683418355851adfffaaf0d7644f28c971b649b58a2231e81ae91eb6b8468a",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSampling.swift",
-      "sha256": "8a0997f6eef43e1e92da89d8d878188c1f2f6d3673ee9f9c687794b1c7083f32",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeakerEncoder.swift",
-      "sha256": "3d98586ab5349240768bc6c3b844a0e3042aa682d29076fd815bdc4ba5798284",
-      "upstreamStatus": "identical"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeakerMelFrontend.swift",
-      "sha256": "63295b007f55277f64ea9cb8597febb0ab27d1b34ba9680be86650f6d6b25cec",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift",
-      "sha256": "3f219ad2aef5465773f61cfe59463939db66a413599127f15f3632dfc693644c",
-      "upstreamStatus": "modified"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift",
-      "sha256": "77cf93d3e0a0a8904bfe646f659b9673e058bef5c4a5bf76ff8750e050b34675",
-      "upstreamStatus": "modified"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSVoiceClonePrompt.swift",
-      "sha256": "f84bb61f77144fb2a8d5b6d82b69761a5eddfcb2ebd1eeb17814c3b748e73cbc",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TextEmbeddingRows.swift",
-      "sha256": "570eaecb7ddca8432e4a2637f1620f67c258e34b5a2842b8756601370309bc72",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/Models/Qwen3TTS/README.md",
-      "sha256": "3044addfa90d1e8a93c7eb3167bad221110c11e4f1bd9f7e275eb9cd0a3bf3c3",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/RuntimeDebugGate.swift",
-      "sha256": "010f5251f0f52315c3bdc2650339a3313d411a62f267f88b88bb4d2f7511b600",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/TTSModel.swift",
-      "sha256": "71a7ce0ad0aecbe66fb7c160153e2b6b5fd450ae4818e209036a933212dacf72",
-      "upstreamStatus": "modified"
-    },
-    {
-      "path": "Sources/MLXAudioTTS/TextProcessor.swift",
-      "sha256": "23b1b9049c2c45ec7ac85b0ea41d0f4c60bcdb5ac73ac5e0f93c849a4fdd1513",
-      "upstreamStatus": "added"
     },
     {
       "path": "Sources/VocelloQwen3Core/AudioMarking.swift",
-      "sha256": "8bab1a60125a691f70a0fbb33bd2d3ce9a59308abb3dc7857a89afdf1f005887",
+      "sha256": "ef6b8ce12b9ec7c4ff73624b0590e4c3fd28e034dcd4ac4be79126fbb81df900",
       "upstreamStatus": "added"
     },
     {
@@ -187,18 +22,23 @@
       "upstreamStatus": "added"
     },
     {
+      "path": "Sources/VocelloQwen3Core/CloneReferenceConditioning.swift",
+      "sha256": "863206a5206b4f96a8fe472c4d72b6d9fc75d9add781e9f3cff6098b0750eb0d",
+      "upstreamStatus": "added"
+    },
+    {
       "path": "Sources/VocelloQwen3Core/CompatibilityExports.swift",
-      "sha256": "21ed46299b217d2e2c4e91c30fbb77d1b1facd6b728b638a85f825e530e9973b",
+      "sha256": "e4ed5a3bfaada115155ceb230076d41fc4c2366633cd2f94ec9f9b0a0c19ff3a",
       "upstreamStatus": "added"
     },
     {
       "path": "Sources/VocelloQwen3Core/Contracts.swift",
-      "sha256": "586a8674cb46aac128407c8a7710ce25f8e51d6a053674f46d1a54d5625705e4",
+      "sha256": "968fa80d1efbb598dbf44affb0077e287ef6ead0855f43245f18eb39fd2f4c08",
       "upstreamStatus": "added"
     },
     {
       "path": "Sources/VocelloQwen3Core/Engine.swift",
-      "sha256": "8c8380b2b343c1346d1867959d07521b66a7f00dec93a57f740e795c03c7315e",
+      "sha256": "f1f7548d344abc44fad174a3d747e1ce10e3a3a059696fcd615cc7cc31ad9b10",
       "upstreamStatus": "added"
     },
     {
@@ -208,7 +48,12 @@
     },
     {
       "path": "Sources/VocelloQwen3Core/LoadedModel.swift",
-      "sha256": "8825afea3c3340e38b4be00875945242acb5f2a80bf5749eea4c0da22e1c718d",
+      "sha256": "eb11bf84fd8f324dd1fd831b53dbadb40e66e92c5da94735a6e828cd688a16ad",
+      "upstreamStatus": "added"
+    },
+    {
+      "path": "Sources/VocelloQwen3Core/PreparedDirectoryPreparation.swift",
+      "sha256": "1f75633db283b90708059f840c3fe3125964427d41ba425a2b23a3c000323f42",
       "upstreamStatus": "added"
     },
     {
@@ -218,12 +63,12 @@
     },
     {
       "path": "Sources/VocelloQwen3Core/Runtime.swift",
-      "sha256": "55527d9486b1b1a5aafe02f6d0fc90544a7d87f4c3b96514a5c87ca601213239",
+      "sha256": "107c0a4157f6685e7d4720c6e339019b07be815ae9ce5e54d210119677317f34",
       "upstreamStatus": "added"
     },
     {
-      "path": "Tests/Qwen3RuntimeTests/AudioSealParityTests.swift",
-      "sha256": "ee731248bf189e5d4b1abf366ebb5445ca0054584aa4af649c508dc10bf193d9",
+      "path": "Sources/VocelloQwen3Core/RuntimeDebugGate.swift",
+      "sha256": "7fd6245aae972c09b7a6fec2bbc7b6bdad1d71d73318cb8e09d1f641cc96edef",
       "upstreamStatus": "added"
     },
     {
@@ -233,111 +78,38 @@
     },
     {
       "path": "Tests/Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests.swift",
-      "sha256": "59f58e39ea163418b41a6b8e0cd3e548ff9ee46c6cdee2f7a9a9eede2d976909",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3CodePredictorCompiledTests.swift",
-      "sha256": "44fadf60e161cd2e8cc51311851107c128847f3474886a5429691d7096c9db1e",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3ConditioningPrefixCacheKeyTests.swift",
-      "sha256": "f3298136c0ee603a6e819b0c654c456509b7f4bd214eed027e6c1260a7f26f02",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3DecoderPartitionTests.swift",
-      "sha256": "37e831a64556b9dcc05c23cfd8670c0a11f5238799d650a89d2ee66a3b8026d4",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3FusedProjectionTests.swift",
-      "sha256": "f179df679d5e95227cfce50cfb55dafe29fb889e894b6ccc483a8e7f1c40047c",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3GenerationGateTests.swift",
-      "sha256": "ffd4969bb548b0e0d7419c1eb5b3fc10fabfc7ae3d17a32a4edbad4e5090a503",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3GenerationIntrospectionTests.swift",
-      "sha256": "f66e4d9cffe07dda7095222290fedfd433bb753a3ad2ad8920e981aa9b19a398",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3PropertyInvariantTests.swift",
-      "sha256": "63a0e0b9a13489178c24aa053282909c0069b296ab118b4f283e22803c10170e",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3QualityFirstDecodeWindowTests.swift",
-      "sha256": "22a6ee7cbe8b8d3ce0f9f807e1e39a67175e8f2b0842df9f938e8b027d89dcc8",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3RequestSamplingTests.swift",
-      "sha256": "5fb6f136f22715587fc275b08c83bda67e63c01f02cdda49964c468950ade48a",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3SamplerBoundaryTests.swift",
-      "sha256": "b527b9b85c5c47f31268970aad1ebdf53b90c40a09666ce2674d20c1d546dbaa",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3SpeakerMelFrontendTests.swift",
-      "sha256": "527f7f390b68f74b47e6de700ec1dc29362bd19e43451449c41a6713a6436f2e",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3SpeechTokenizerResidencyTests.swift",
-      "sha256": "2d9614154c7769f1b89baef0daf32257a7e21a86e3da1993b049922ef7fb2e8f",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3StreamChunkFramesTests.swift",
-      "sha256": "ac73f413bd0f4be1b973249cddeba41cf1d1a08780d9535509be51128d6f02f1",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3StreamingContractTests.swift",
-      "sha256": "11b74fda7d704c3cc00bb3b481d6f6351e383c4bb232e26f49f40bfee20989c1",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3TalkerGenerateLoopTests.swift",
-      "sha256": "1c2745ab3d00edfa4d3f7e67970fced5ffba3743c32c375d03e8cda85135254c",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3TalkerReplayDiagnosticTests.swift",
-      "sha256": "7f712fe8823a5edf83f1be415c75e49fa67a1f0da53f04cbcf71ccff8619f38f",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3TalkerRotaryPhaseTests.swift",
-      "sha256": "ba75c560fd4f5c446df9465d9f700cb9e344b453eabb0dae2dc69383e84a9df9",
-      "upstreamStatus": "added"
-    },
-    {
-      "path": "Tests/Qwen3RuntimeTests/Qwen3TextEmbeddingRowsTests.swift",
-      "sha256": "e089cd4a0c8202d0816bb4caa44c0fd26918d0fd13fdfa8c6e666309244fea32",
+      "sha256": "6f42568602cc3e43d8d025ca0dc97b2a5b34c0b4166d8baf558d88da23744a06",
       "upstreamStatus": "added"
     },
     {
       "path": "Tests/Qwen3RuntimeTests/RuntimeFailureCaptureTests.swift",
-      "sha256": "6e6a144ae4d6c116362495e684f29f865583f7a484e76c628971d2bb12532d95",
+      "sha256": "6b14d45bbc23391834b2d1a8648dbba940d72ad58edb3528697c8d7cf946bcb7",
       "upstreamStatus": "added"
     },
     {
       "path": "Tests/Qwen3RuntimeTests/VocelloQwen3FacadeTests.swift",
-      "sha256": "f33a91d01926aa86191404f0827799237042910dc8d1734e4f576ced25aa34d7",
+      "sha256": "8264cb69ad400562d3149437d487812c017d9f7bcc99711dfc49a030497b9d59",
       "upstreamStatus": "added"
     }
   ],
-  "removedBaselinePaths": [],
+  "removedBaselinePaths": [
+    "Sources/MLXAudioCodecs/Mimi/Conv.swift",
+    "Sources/MLXAudioCodecs/Mimi/Quantization.swift",
+    "Sources/MLXAudioCodecs/Mimi/Seanet.swift",
+    "Sources/MLXAudioCodecs/Mimi/Transformer.swift",
+    "Sources/MLXAudioCore/AudioUtils.swift",
+    "Sources/MLXAudioCore/DSP.swift",
+    "Sources/MLXAudioCore/Generation/GenerationTypes.swift",
+    "Sources/MLXAudioCore/ModelUtils.swift",
+    "Sources/MLXAudioTTS/Generation.swift",
+    "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+    "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCodePredictor.swift",
+    "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSConfig.swift",
+    "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeakerEncoder.swift",
+    "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift",
+    "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift",
+    "Sources/MLXAudioTTS/TTSModel.swift"
+  ],
   "schemaVersion": 1,
   "scope": [
     ".gitignore",
@@ -347,11 +119,11 @@
     "Examples/**"
   ],
   "summary": {
-    "added": 49,
-    "identical": 5,
-    "modified": 13,
-    "removed": 0,
-    "retained": 67
+    "added": 16,
+    "identical": 0,
+    "modified": 2,
+    "removed": 16,
+    "retained": 18
   },
   "upstreamBaselineSHA256": "6136a2c2b2d56590deca279ef4ae809a11aff41132916a73619caf2012ef362a"
 }

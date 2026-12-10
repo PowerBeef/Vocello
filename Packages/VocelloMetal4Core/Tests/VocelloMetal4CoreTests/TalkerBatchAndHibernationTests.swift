@@ -1292,12 +1292,14 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
         XCTAssertEqual(runtime.attachedResidencySetCount, baselineResSets + 1)
         let asPCM: [Float] = (0 ..< 640).map { cos(Float($0) * 0.04) * 0.2 }
         let preAS = try audioSeal.watermark(pcm: asPCM)
+        // Weights residency set + pooled AudioSeal scratch residency set are both resident once warmed.
+        XCTAssertEqual(runtime.attachedResidencySetCount, baselineResSets + 2)
         audioSeal.hibernate()
         XCTAssertTrue(audioSeal.isHibernated)
         XCTAssertEqual(runtime.attachedResidencySetCount, baselineResSets)
         let postAS = try audioSeal.watermark(pcm: asPCM)
         XCTAssertFalse(audioSeal.isHibernated)
-        XCTAssertEqual(runtime.attachedResidencySetCount, baselineResSets + 1)
+        XCTAssertEqual(runtime.attachedResidencySetCount, baselineResSets + 2)
         XCTAssertEqual(postAS, preAS, "AudioSeal post-hibernate watermark diverged")
         audioSeal.hibernate()
         XCTAssertEqual(runtime.attachedResidencySetCount, baselineResSets)

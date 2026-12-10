@@ -1,10 +1,8 @@
 import Foundation
-import MLX
 import os
 import VocelloQwen3Core
 
-/// Raw byte counters exposed by the active inference memory backend (MLX during
-/// 4.0 transition, Metal 4 once MLX is retired).
+/// Raw byte counters exposed by the active Metal 4 inference memory backend.
 public struct NativeAllocatorRawSnapshot: Sendable, Equatable {
     public let activeBytes: Int
     public let cacheBytes: Int
@@ -19,8 +17,7 @@ public struct NativeAllocatorRawSnapshot: Sendable, Equatable {
     }
 }
 
-/// Backend-neutral allocator control surface owned by `NativeMemoryPolicyResolver`
-/// so host and runtime callers never import MLX directly (R400-01).
+/// Backend-neutral allocator control surface owned by `NativeMemoryPolicyResolver`.
 public protocol NativeMemoryAllocatorBackend: Sendable {
     func apply(cacheLimitBytes: Int, memoryLimitBytes: Int?)
     func clearCache()
@@ -28,38 +25,10 @@ public protocol NativeMemoryAllocatorBackend: Sendable {
     func resetPeakMemory() -> Int
 }
 
-struct MLXMemoryAllocatorBackend: NativeMemoryAllocatorBackend {
-    func apply(cacheLimitBytes: Int, memoryLimitBytes: Int?) {
-        Memory.cacheLimit = cacheLimitBytes
-        if let memoryLimitBytes {
-            Memory.memoryLimit = memoryLimitBytes
-        }
-    }
-
-    func clearCache() {
-        Memory.clearCache()
-    }
-
-    func rawSnapshot() -> NativeAllocatorRawSnapshot {
-        let snapshot = Memory.snapshot()
-        return NativeAllocatorRawSnapshot(
-            activeBytes: snapshot.activeMemory,
-            cacheBytes: snapshot.cacheMemory,
-            peakBytes: snapshot.peakMemory,
-            cacheLimitBytes: Memory.cacheLimit
-        )
-    }
-
-    func resetPeakMemory() -> Int {
-        Memory.peakMemory = 0
-        return Memory.activeMemory
-    }
-}
-
 public enum NativeMemoryPolicyResolver {
     private static let oneGB = 1_024 * 1_024 * 1_024
     private static let allocatorBackend = OSAllocatedUnfairLock<any NativeMemoryAllocatorBackend>(
-        initialState: MLXMemoryAllocatorBackend()
+        initialState: Metal4MemoryAllocatorBackend()
     )
 
     /// Replaces the active process allocator backend and returns the previous backend
@@ -110,76 +79,10 @@ public enum NativeMemoryPolicyResolver {
         return .highMemoryMac
     }
 
-    /// The diagnostic key that turns the per-chunk MLX cache clear on or off
-    /// on any tier (RF-45).
-    #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS)
-    static let streamChunkCacheClearKey = "QWENVOICE_STREAM_CHUNK_CACHE_CLEAR"
-    #endif
-
-    /// `on` or `off` for `QWENVOICE_STREAM_CHUNK_CACHE_CLEAR`; nil, leaving
-    /// the tier's own setting, when unset or unrecognized.
-    static func parseStreamChunkCacheClear(_ raw: String?) -> Bool? {
-        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "on", "true", "1", "yes": true
-        case "off", "false", "0", "no": false
-        default: nil
-        }
-    }
-
-    /// The tier's memory policy. `streamChunkCacheClearOverride` is the
-    /// resolved `QWENVOICE_STREAM_CHUNK_CACHE_CLEAR` diagnostic (internal
-    /// diagnostics build plus `QWENVOICE_DEBUG`): it isolates the per-chunk
-    /// clear from the rest of a tier, so its cost can be measured on a device
-    /// without forcing another tier's cache limit and cadence with it. On the
-    /// M6 the clear changes no sample and costs about 1.7% where the host
-    /// bounds a frame; on the iPhone 17 Pro it changes no sample and no
-    /// measurable time (cooled takes, 2026-11-11), so the tier keeps it.
+    /// The tier's memory policy for Metal 4 inference (cache limits and idle
+    /// hibernation/unload windows).
     public static func policy(
         deviceClass: NativeDeviceMemoryClass = deviceClass(),
-        mode: GenerationMode,
-        isBatch: Bool
-    ) -> NativeMemoryPolicy {
-        #if os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS
-        let streamChunkCacheClearOverride: Bool? = nil
-        #else
-        let streamChunkCacheClearOverride = parseStreamChunkCacheClear(
-            RuntimeDebugGate.value(for: streamChunkCacheClearKey)
-        )
-        #endif
-        return policy(
-            deviceClass: deviceClass,
-            mode: mode,
-            isBatch: isBatch,
-            streamChunkCacheClearOverride: streamChunkCacheClearOverride
-        )
-    }
-
-    /// The tier's policy with the switch's value given, for the resolver
-    /// above and for tests.
-    static func policy(
-        deviceClass: NativeDeviceMemoryClass,
-        mode: GenerationMode,
-        isBatch: Bool,
-        streamChunkCacheClearOverride: Bool?
-    ) -> NativeMemoryPolicy {
-        let tier = tierPolicy(deviceClass: deviceClass, mode: mode, isBatch: isBatch)
-        guard let streamChunkCacheClearOverride,
-              streamChunkCacheClearOverride != tier.clearMLXCacheOnStreamChunkEmit
-        else { return tier }
-        return NativeMemoryPolicy(
-            name: tier.name,
-            deviceClass: tier.deviceClass,
-            cacheLimitBytes: tier.cacheLimitBytes,
-            memoryLimitBytes: tier.memoryLimitBytes,
-            clearCacheAfterGeneration: tier.clearCacheAfterGeneration,
-            clearMLXCacheOnStreamChunkEmit: streamChunkCacheClearOverride,
-            mlxTokenMemoryClearCadence: tier.mlxTokenMemoryClearCadence,
-            unloadAfterIdleSeconds: tier.unloadAfterIdleSeconds
-        )
-    }
-
-    private static func tierPolicy(
-        deviceClass: NativeDeviceMemoryClass,
         mode: GenerationMode,
         isBatch: Bool
     ) -> NativeMemoryPolicy {
@@ -190,8 +93,6 @@ public enum NativeMemoryPolicyResolver {
                 deviceClass: deviceClass,
                 cacheLimitBytes: 256 * 1_024 * 1_024,
                 clearCacheAfterGeneration: !isBatch,
-                clearMLXCacheOnStreamChunkEmit: true,
-                mlxTokenMemoryClearCadence: 50,
                 unloadAfterIdleSeconds: 120
             )
         case .mid16GBMac:
@@ -200,66 +101,29 @@ public enum NativeMemoryPolicyResolver {
                 deviceClass: deviceClass,
                 cacheLimitBytes: 512 * 1_024 * 1_024,
                 clearCacheAfterGeneration: false,
-                clearMLXCacheOnStreamChunkEmit: true,
-                mlxTokenMemoryClearCadence: 50,
                 unloadAfterIdleSeconds: 600
             )
         case .highMemoryMac:
-            // Unload after idle on this tier too (AUD-10, maintainer decision
-            // 2026-09-24): warming follows intent (entering Studio or
-            // generating), so a finite window keeps browsing from pinning the
-            // weights. The window is the longest of the Mac tiers (floor 2 min,
-            // mid 10 min) because the trade favours latency here: 2-3 GB of
-            // idle weights is a small share of 32 GB or more, while an unload
-            // makes the next take pay a cold start (model load plus prewarm).
-            // Kernel pressure trims this tier as it does the others.
             return NativeMemoryPolicy(
                 name: "high_memory_mac_\(mode.rawValue)_\(isBatch ? "batch" : "single")",
                 deviceClass: deviceClass,
                 cacheLimitBytes: 1_024 * 1_024 * 1_024,
                 clearCacheAfterGeneration: false,
-                clearMLXCacheOnStreamChunkEmit: false,
-                mlxTokenMemoryClearCadence: 200,
                 unloadAfterIdleSeconds: 1_800
             )
         case .iPhonePro:
-            let defaultCacheLimitBytes = 128 * 1_024 * 1_024
-            #if os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS
-            let cacheLimitBytes = defaultCacheLimitBytes
-            let memoryLimitBytes: Int? = nil
-            #else
-            let cacheLimitBytes = debugMegabytesOverride(
-                "QVOICE_IOS_MLX_CACHE_LIMIT_MB"
-            ) ?? defaultCacheLimitBytes
-            let memoryLimitBytes = debugMegabytesOverride(
-                "QVOICE_IOS_MLX_MEMORY_LIMIT_MB"
-            )
-            #endif
             return NativeMemoryPolicy(
                 name: "iphone_pro_\(mode.rawValue)_\(isBatch ? "batch" : "single")",
                 deviceClass: deviceClass,
-                cacheLimitBytes: cacheLimitBytes,
-                memoryLimitBytes: memoryLimitBytes,
+                cacheLimitBytes: 128 * 1_024 * 1_024,
+                memoryLimitBytes: nil,
                 clearCacheAfterGeneration: true,
-                clearMLXCacheOnStreamChunkEmit: true,
-                mlxTokenMemoryClearCadence: 50,
-                // Two minutes in the foreground, as on the 8 GB Mac (RF-47;
-                // it was 30 seconds). A reload costs about a second and
-                // leaks its quantized-load graph (mlx-guide 3.5), and after
-                // RF-47 the resident model is 315 MB smaller. Leaving the
-                // foreground still unloads at once. The window is 30 or 10
-                // seconds instead when it is armed under kernel memory
-                // pressure, and a soft trim restarts a running window at 30
-                // seconds (`MLXTTSEngine.adaptiveIdleUnloadDelay`).
                 unloadAfterIdleSeconds: 120
             )
         }
     }
 
     public static func apply(_ policy: NativeMemoryPolicy) {
-        // Resolve process-wide allocator limits once at the host boundary before
-        // model preparation; request-varying cache behavior travels separately
-        // via `memoryConfiguration(for:)`.
         currentAllocatorBackend.apply(
             cacheLimitBytes: policy.cacheLimitBytes,
             memoryLimitBytes: policy.memoryLimitBytes
@@ -277,17 +141,15 @@ public enum NativeMemoryPolicyResolver {
     }
 
     public static func memoryConfiguration(
-        for policy: NativeMemoryPolicy,
+        for _: NativeMemoryPolicy,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> VocelloQwen3MemoryConfiguration {
         VocelloQwen3MemoryConfiguration(
-            clearCacheOnStreamChunk: policy.clearMLXCacheOnStreamChunkEmit,
-            tokenMemoryClearCadence: policy.mlxTokenMemoryClearCadence,
             talkerKVGeneratedWindow: resolvedTalkerKVGeneratedWindow(environment: environment)
         )
     }
 
-    /// Free-form notes describing the active MLX/Metal memory policy so each
+    /// Free-form notes describing the active Metal 4 memory policy so each
     /// telemetry row self-identifies the substrate it ran under.
     public static func currentPolicyNotes(for policy: NativeMemoryPolicy) -> [String: String] {
         #if os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS
@@ -299,10 +161,9 @@ public enum NativeMemoryPolicyResolver {
         ) ?? "default"
         #endif
         var notes: [String: String] = [
+            "inferenceSubstrate": "metal4",
             "mlxCacheLimitMB": String(policy.cacheLimitBytes / (1_024 * 1_024)),
-            "mlxTokenMemoryClearCadence": String(policy.mlxTokenMemoryClearCadence),
             "mlxClearCacheAfterGeneration": String(policy.clearCacheAfterGeneration),
-            "mlxClearCacheOnStreamChunkEmit": String(policy.clearMLXCacheOnStreamChunkEmit),
             "talkerKVWindow": talkerKVWindow
         ]
         if let memoryLimitBytes = policy.memoryLimitBytes {
@@ -469,24 +330,6 @@ public enum NativeMemoryPolicyResolver {
     private static func bytesToMB(_ bytes: Int) -> Double {
         Double(bytes) / Double(1_024 * 1_024)
     }
-
-    #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS)
-    // Runtime experimentation override (off unless the env var is set). Available on
-    // internal-diagnostics builds under QWENVOICE_DEBUG so MLX cache / memory-limit
-    // tuning can be exercised on hardware while shipping iOS binaries omit the keys.
-    private static func debugMegabytesOverride(
-        _ key: String,
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> Int? {
-        guard let rawValue = RuntimeDebugGate.value(for: key, environment: environment)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-              let megabytes = Int(rawValue),
-              megabytes > 0 else {
-            return nil
-        }
-        return megabytes * 1_024 * 1_024
-    }
-    #endif
 
 }
 

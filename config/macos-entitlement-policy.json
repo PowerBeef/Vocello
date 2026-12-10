@@ -36,16 +36,16 @@
     "Packages/VocelloMetal4Core/Sources"
   ],
   "mlxExceptionReview": {
-    "reviewedAt": "2026-12-08",
+    "reviewedAt": "2026-12-10",
     "reviewedPins": {
-      "mlx-swift": "0.32.3",
-      "mlx-swift-lm": "3.32.3"
+      "mlx-swift": null,
+      "mlx-swift-lm": null
     },
     "exceptionEntitlements": [
       "com.apple.security.cs.allow-unsigned-executable-memory",
       "com.apple.security.cs.disable-library-validation"
     ],
-    "conclusion": "Removed both hardened-runtime exceptions and the inert sandbox-only files.user-selected.read-write entitlement on 2026-12-08 (BKL-92). Empirical Developer ID hardened-runtime verification on macOS 27.2.1 (Xcode 27.2, mlx-swift 0.32.3, mlx-swift-lm 3.32.3, Sparkle 2.10.0) proved Vocello.app loads re-signed Sparkle.framework and verifies its EdDSA appcast under Library Validation enabled, and the shared in-process MLX runtime executes all three modes (Built-in Voice, Voice Design, Voice Cloning) with AudioSeal marking without unsigned executable memory or disabled library validation.",
-    "removalCondition": "Both hardened-runtime exceptions are removed. Reintroducing either exception on a future MLX or runtime upgrade requires a reproduced signed hardened-runtime failure and an explicit security review."
+    "conclusion": "Removed both hardened-runtime exceptions on 2026-12-08 (BKL-92) and completely retired mlx-swift and mlx-swift-lm on 2026-12-10 (R400-07). Vocello 4.0 runs exclusively on the owned Metal 4 runtime with AOT-compiled default.metallib and zero JIT/unsigned-executable-memory or disabled library validation requirements.",
+    "removalCondition": "Both hardened-runtime exceptions and MLX packages are removed. Reintroducing mlx-swift, mlx-swift-lm, or either hardened-runtime exception requires an explicit security review."
   }
 }

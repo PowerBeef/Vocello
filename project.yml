@@ -70,9 +70,6 @@ packages:
     exactVersion: "7.10.0"
   MLXAudio:
     path: Packages/VocelloQwen3Core
-  MLXSwift:
-    url: https://github.com/ml-explore/mlx-swift.git
-    exactVersion: "0.32.3"
   # RF-23: the macOS app's updater, a signed binary framework; only the macOS
   # app links it. The app is not sandboxed: the target's post-build phase
   # drops Sparkle's XPC services and thins it to arm64, and scripts/release.sh
@@ -315,8 +312,6 @@ targets:
         product: Tokenizers
       - package: SwiftTransformers
         product: Hub
-      - package: MLXSwift
-        product: MLX
       - package: Sparkle
     postBuildScripts:
       # RF-23: arm64-only Sparkle without its sandbox-only XPC services,
@@ -383,7 +378,7 @@ targets:
         # RF-28: `voices enroll --transcribe` recognizes the reference on device;
         # macOS refuses Speech to a binary without this string.
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Vocello transcribes a reference clip on this Mac so a saved voice records what it says."
-        # Ad-hoc signed, no hardened runtime: a plain CLI runs Metal/MLX fine
+        # Ad-hoc signed, no hardened runtime: a plain CLI runs Metal 4 fine
         # without extra entitlements.
         CODE_SIGN_IDENTITY: "-"
     dependencies:
@@ -401,8 +396,6 @@ targets:
         product: Tokenizers
       - package: SwiftTransformers
         product: Hub
-      - package: MLXSwift
-        product: MLX
 
   # The UI-free app logic the CLI shares with the Mac app (RF-26, RF-27): History,
   # settings, catalogs, the engine store, the long-form runner and the line batch
@@ -472,8 +465,12 @@ targets:
       - target: VocelloSharedPolicies
       - package: MLXAudio
         product: VocelloQwen3Core
-      - package: MLXSwift
-        product: MLX
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
       - package: GRDB
 
   # The CLI's runtime, argument parsing, consent and batch execution (workflow audit P2-3):
@@ -519,8 +516,6 @@ targets:
         product: Tokenizers
       - package: SwiftTransformers
         product: Hub
-      - package: MLXSwift
-        product: MLX
       - package: GRDB
 
   QwenVoiceCore:
@@ -547,8 +542,6 @@ targets:
       - target: QwenVoiceBackendCore
       - package: MLXAudio
         product: VocelloQwen3Core
-      - package: MLXSwift
-        product: MLX
       - package: VocelloMetal4Core
         product: VocelloMetal4Core
       - package: SwiftTransformers
@@ -630,12 +623,17 @@ targets:
     dependencies:
       - target: QwenVoiceCore
       # Explicit-module Clang dependency scanning traverses QwenVoiceCore's
-      # Swift interface into VocelloQwen3Core/MLX (Cmlx/yyjson), so this
-      # multiplatform static framework must declare the same SPM packages.
+      # Swift interface into VocelloQwen3Core/VocelloMetal4Core/SwiftTransformers
+      # (Hub/yyjson), so this multiplatform static framework must declare the
+      # same SPM packages.
       - package: MLXAudio
         product: VocelloQwen3Core
-      - package: MLXSwift
-        product: MLX
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
 
   # Pure platform-neutral iOS policies (startup recovery, storage protection,
   # device eligibility, download admission/cancellation/progress mapping,
@@ -681,8 +679,6 @@ targets:
         product: Tokenizers
       - package: SwiftTransformers
         product: Hub
-      - package: MLXSwift
-        product: MLX
 
   VocelloiOS:
     type: application
@@ -795,8 +791,6 @@ targets:
           destination: resources
       - package: MLXAudio
         product: VocelloQwen3Core
-      - package: MLXSwift
-        product: MLX
       - package: VocelloMetal4Core
         product: VocelloMetal4Core
       - package: SwiftTransformers

@@ -45,7 +45,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
               device.supportsFamily(.metal4) else {
             throw XCTSkip("Metal 4 GPU device unavailable in this environment.")
         }
-        return try Metal4Runtime(device: device)
+        return try TestMetal4Runtime.make(device: device)
     }
 
     private func makeSyntheticConfig(ttsModelSize: String = "1b7", ttsModelType: String = "custom_voice") -> Metal4Qwen3Config {

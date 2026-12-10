@@ -101,9 +101,15 @@ public final class Metal4Runtime {
         let residencySet: (any MTLResidencySet)?
     }
 
+    public enum ShaderLibrarySource: String, Sendable, Equatable {
+        case precompiledMetallib
+        case runtimeCompiledSources
+    }
+
     public let device: any MTLDevice
     public let capabilities: Metal4Capabilities
     public let maxArgumentBuffers: Int
+    public let shaderLibrarySource: ShaderLibrarySource
 
     private let queue: any MTL4CommandQueue
     private let allocator: any MTL4CommandAllocator
@@ -120,11 +126,14 @@ public final class Metal4Runtime {
     private var pipelines: [String: any MTLComputePipelineState] = [:]
     private var attachedResidencySets: [ObjectIdentifier: any MTLResidencySet] = [:]
 
-    /// Initializes the Metal 4 runtime from either a precompiled `.metallib` or the bundled
-    /// `.metal` shader sources compiled strictly with Metal 4.0 and IEEE-safe math mode.
+    /// Initializes the Metal 4 runtime from either a precompiled `.metallib` (explicit URL or
+    /// the AOT-compiled `VocelloMetal4Shaders.bundle`) or, when explicitly provided by standalone
+    /// SwiftPM unit tests, `.metal` shader sources compiled strictly with Metal 4.0 and IEEE-safe
+    /// math mode.
     public init(
         device: (any MTLDevice)? = nil,
         precompiledLibraryURL: URL? = nil,
+        shaderSourceDirectoryURL: URL? = nil,
         maxArgumentBuffers: Int = 16
     ) throws {
         guard let resolvedDevice = device ?? MTLCreateSystemDefaultDevice() else {
@@ -159,10 +168,13 @@ public final class Metal4Runtime {
             throw Metal4Error.resourceCreationFailed("makeCompiler failed (\(Self.sanitizedErrorTag(error)))")
         }
 
-        self.libraries = try Self.loadShaderLibraries(
+        let loadedLibraries = try Self.loadShaderLibraries(
             device: resolvedDevice,
-            precompiledLibraryURL: precompiledLibraryURL
+            precompiledLibraryURL: precompiledLibraryURL,
+            shaderSourceDirectoryURL: shaderSourceDirectoryURL
         )
+        self.libraries = loadedLibraries.libraries
+        self.shaderLibrarySource = loadedLibraries.source
 
         guard let event = resolvedDevice.makeSharedEvent() else {
             throw Metal4Error.resourceCreationFailed("makeSharedEvent returned nil")
@@ -525,13 +537,133 @@ public final class Metal4Runtime {
         return "\(nsError.domain) code \(nsError.code)"
     }
 
+    private static func isRegularFile(at url: URL) -> Bool {
+        (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+
+    private static func isDirectory(at url: URL) -> Bool {
+        (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+    }
+
+    internal static func findPrecompiledMetallibURL(
+        candidateBundles: [Bundle]? = nil,
+        siblingDirectories: [URL]? = nil
+    ) -> URL? {
+        let bundleName = "VocelloMetal4Shaders"
+        let preferredNames = ["vocello_metal4", "default"]
+
+        func metallib(in bundle: Bundle) -> URL? {
+            for name in preferredNames {
+                if let url = bundle.url(forResource: name, withExtension: "metallib"),
+                   isRegularFile(at: url) {
+                    return url
+                }
+            }
+            return nil
+        }
+
+        func metallib(insideShaderBundleURL url: URL) -> URL? {
+            guard isDirectory(at: url) else {
+                return nil
+            }
+            if let shaderBundle = Bundle(url: url), let url = metallib(in: shaderBundle) {
+                return url
+            }
+            for relative in [
+                "Contents/Resources/vocello_metal4.metallib",
+                "Contents/Resources/default.metallib",
+                "vocello_metal4.metallib",
+                "default.metallib",
+            ] {
+                let candidate = url.appendingPathComponent(relative)
+                if isRegularFile(at: candidate) {
+                    return candidate
+                }
+            }
+            return nil
+        }
+
+        // When a flat CLI binary runs through a symlink (e.g. `/usr/local/bin/vocello` ->
+        // `/usr/local/lib/vocello/vocello`), `Bundle.main` resolves to the symlink's directory
+        // (`/usr/local/bin`, often user-writable). Probe the symlink-resolved install directory
+        // first so a stray bundle next to the symlink cannot shadow the sealed payload.
+        if candidateBundles == nil, let execURL = Bundle.main.executableURL {
+            let resolvedDir = execURL.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL
+            let rawDir = execURL.deletingLastPathComponent().standardizedFileURL
+            if resolvedDir != rawDir {
+                let sealedBundle = resolvedDir.appendingPathComponent("\(bundleName).bundle")
+                if let url = metallib(insideShaderBundleURL: sealedBundle) {
+                    return url
+                }
+            }
+        }
+
+        let bundlesToSearch: [Bundle]
+        if let candidateBundles {
+            bundlesToSearch = candidateBundles
+        } else {
+            var list: [Bundle] = [Bundle.main, Bundle(for: Metal4Runtime.self)]
+            list.append(contentsOf: Bundle.allBundles)
+            list.append(contentsOf: Bundle.allFrameworks)
+            bundlesToSearch = list
+        }
+
+        var seenBundleURLs = Set<URL>()
+        for bundle in bundlesToSearch {
+            let standardized = bundle.bundleURL.standardizedFileURL
+            guard seenBundleURLs.insert(standardized).inserted else { continue }
+            if standardized.lastPathComponent == "\(bundleName).bundle",
+               let url = metallib(in: bundle) {
+                return url
+            }
+            if let nestedURL = bundle.url(forResource: bundleName, withExtension: "bundle"),
+               let url = metallib(insideShaderBundleURL: nestedURL) {
+                return url
+            }
+            if let direct = bundle.url(forResource: "vocello_metal4", withExtension: "metallib"),
+               isRegularFile(at: direct) {
+                return direct
+            }
+        }
+
+        // Command-line tools (`vocello`) and unit-test hosts can place
+        // `VocelloMetal4Shaders.bundle` directly beside the executable. Always check
+        // the symlink-resolved executable directory first (e.g. root-owned
+        // `/usr/local/lib/vocello`) ahead of the unresolved symlink directory
+        // (e.g. user-writable `/usr/local/bin`) so a stray bundle never shadows
+        // the sealed install payload.
+        let dirsToSearch: [URL]
+        if let siblingDirectories {
+            dirsToSearch = siblingDirectories
+        } else {
+            var dirs: [URL] = []
+            if let execURL = Bundle.main.executableURL {
+                dirs.append(execURL.resolvingSymlinksInPath().deletingLastPathComponent())
+                dirs.append(execURL.deletingLastPathComponent())
+            }
+            dirs.append(Bundle.main.bundleURL)
+            dirsToSearch = dirs
+        }
+        var seenDirs = Set<URL>()
+        for dir in dirsToSearch {
+            let standardized = dir.standardizedFileURL
+            guard seenDirs.insert(standardized).inserted else { continue }
+            let bundleURL = standardized.appendingPathComponent("\(bundleName).bundle")
+            if let url = metallib(insideShaderBundleURL: bundleURL) {
+                return url
+            }
+        }
+        return nil
+    }
+
     private static func loadShaderLibraries(
         device: any MTLDevice,
-        precompiledLibraryURL: URL?
-    ) throws -> [any MTLLibrary] {
+        precompiledLibraryURL: URL?,
+        shaderSourceDirectoryURL: URL?
+    ) throws -> (libraries: [any MTLLibrary], source: ShaderLibrarySource) {
         if let explicitURL = precompiledLibraryURL {
             do {
-                return [try device.makeLibrary(URL: explicitURL)]
+                return ([try device.makeLibrary(URL: explicitURL)], .precompiledMetallib)
             } catch {
                 throw Metal4Error.shaderLibraryUnavailable(
                     "Explicit metallib \(explicitURL.lastPathComponent) failed (\(sanitizedErrorTag(error)))"
@@ -539,10 +671,10 @@ public final class Metal4Runtime {
             }
         }
 
-        // Prefer a precompiled metallib shipped in the module bundle when present.
-        if let bundledMetallib = Bundle.module.url(forResource: "vocello_metal4", withExtension: "metallib") {
+        // Prefer the AOT-precompiled metallib shipped in `VocelloMetal4Shaders.bundle`.
+        if let bundledMetallib = findPrecompiledMetallibURL() {
             do {
-                return [try device.makeLibrary(URL: bundledMetallib)]
+                return ([try device.makeLibrary(URL: bundledMetallib)], .precompiledMetallib)
             } catch {
                 throw Metal4Error.shaderLibraryUnavailable(
                     "Bundled metallib failed (\(sanitizedErrorTag(error)))"
@@ -550,10 +682,12 @@ public final class Metal4Runtime {
             }
         }
 
-        // Otherwise compile each bundled MSL 4.0 source independently in deterministic filename
-        // order with strict IEEE math (mathMode = .safe, no fast-math).
-        guard let shadersDir = Bundle.module.url(forResource: "Shaders", withExtension: nil) else {
-            throw Metal4Error.shaderLibraryUnavailable("Bundled Shaders directory missing from Bundle.module.")
+        // Only compile `.metal` sources at runtime when explicitly requested (e.g., standalone
+        // `swift test --package-path Packages/VocelloMetal4Core` outside Xcode).
+        guard let shadersDir = shaderSourceDirectoryURL else {
+            throw Metal4Error.shaderLibraryUnavailable(
+                "Precompiled VocelloMetal4Shaders.bundle metallib not found."
+            )
         }
         let fileURLs: [URL]
         do {
@@ -575,6 +709,7 @@ public final class Metal4Runtime {
         let options = MTLCompileOptions()
         options.languageVersion = .version4_0
         options.mathMode = .safe
+        options.mathFloatingPointFunctions = .precise
 
         var compiled: [any MTLLibrary] = []
         compiled.reserveCapacity(fileURLs.count)
@@ -595,6 +730,6 @@ public final class Metal4Runtime {
                 )
             }
         }
-        return compiled
+        return (compiled, .runtimeCompiledSources)
     }
 }

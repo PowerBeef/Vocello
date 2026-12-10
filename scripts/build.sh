@@ -85,9 +85,18 @@ prepare_build_inputs() {
 
 assert_mlx_metallibs() {
     local app_bundle="$1"
-    local relative_path="Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"
-    if [ ! -s "$app_bundle/$relative_path" ]; then
-        echo "error: required native MLX Metal library is missing or empty: $app_bundle/$relative_path" >&2
+    local mlx_path="Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"
+    if [ ! -s "$app_bundle/$mlx_path" ]; then
+        echo "error: required native MLX Metal library is missing or empty: $app_bundle/$mlx_path" >&2
+        return 1
+    fi
+    local metal4_path="Contents/Resources/VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
+    if [ ! -s "$app_bundle/$metal4_path" ]; then
+        echo "error: required AOT Metal 4 shader library is missing or empty: $app_bundle/$metal4_path" >&2
+        return 1
+    fi
+    if find "$app_bundle" -name '*.metal' -print -quit | grep -q .; then
+        echo "error: shipping app bundle must not contain raw .metal shader sources: $app_bundle" >&2
         return 1
     fi
 }
@@ -369,6 +378,15 @@ build_cli() {
     if [ ! -x "$CLI_BUILT" ]; then
         echo "error: vocello binary not found at $CLI_BUILT" >&2
         exit 1
+    fi
+    local cli_metal4_bundle="$DERIVED_DATA/Build/Products/Release/VocelloMetal4Shaders.bundle"
+    if [ ! -s "$cli_metal4_bundle/Contents/Resources/default.metallib" ]; then
+        echo "error: required AOT Metal 4 shader library is missing or empty beside CLI: $cli_metal4_bundle/Contents/Resources/default.metallib" >&2
+        return 1
+    fi
+    if find "$cli_metal4_bundle" -name '*.metal' -print -quit | grep -q .; then
+        echo "error: CLI shader bundle must not contain raw .metal shader sources: $cli_metal4_bundle" >&2
+        return 1
     fi
     # Run IN PLACE: MLX's Metal shader bundle (mlx-swift_Cmlx.bundle, holding
     # default.metallib) and the other SPM resource bundles live next to this

@@ -13,7 +13,7 @@ final class TalkerMetal4Tests: XCTestCase {
     // MARK: - Synthetic Fixture A (1.7B-Style Hybrid Q8/Q4 + MTP + BF16)
 
     func testSyntheticTalkerWithMTPMatchesMLXCPUGoldenAndAQ04() throws {
-        let runtime = try Metal4Runtime()
+        let runtime = try TestMetal4Runtime.make()
         let url = try Self.writeSyntheticTalker(withMTP: true, seed: Self.synthASeed)
         defer { try? FileManager.default.removeItem(at: url) }
 
@@ -131,7 +131,7 @@ final class TalkerMetal4Tests: XCTestCase {
     // MARK: - Synthetic Fixture B (0.6B-Style No MTP + F32 Norms/Embeds/Biases)
 
     func testSyntheticTalkerWithoutMTPAndF32WeightsMatchesMLXCPUGolden() throws {
-        let runtime = try Metal4Runtime()
+        let runtime = try TestMetal4Runtime.make()
         let url = try Self.writeSyntheticTalker(withMTP: false, seed: Self.synthBSeed)
         defer { try? FileManager.default.removeItem(at: url) }
 
@@ -225,7 +225,7 @@ final class TalkerMetal4Tests: XCTestCase {
     // MARK: - 3D Interleaved MRoPE
 
     func test3DInterleavedMRoPEIdentityAndDivergence() throws {
-        let runtime = try Metal4Runtime()
+        let runtime = try TestMetal4Runtime.make()
         let url = try Self.writeSyntheticTalker(withMTP: true, seed: Self.synthASeed)
         defer { try? FileManager.default.removeItem(at: url) }
 
@@ -281,7 +281,7 @@ final class TalkerMetal4Tests: XCTestCase {
     // MARK: - Rotating Pinned-Prefix KV Wraparound & Linear KV Growth (> 256)
 
     func testRotatingPinnedPrefixKVCacheWraparoundAndLinearGrowth() throws {
-        let runtime = try Metal4Runtime()
+        let runtime = try TestMetal4Runtime.make()
         // Use a 1-layer model so wrapped rotating KV state [0..3] U [8..13] has an exact closed-form
         // reference via a single linear pass of those exact 10 embeddings with 3D positions [0..3, 8..13]!
         let url1L = try Self.writeSyntheticTalker(withMTP: false, seed: Self.synthBSeed, numTalkerLayers: 1)
@@ -379,7 +379,7 @@ final class TalkerMetal4Tests: XCTestCase {
     // MARK: - Stochastic Philox4x32-10 Sampling, 0-ULP Top-K, Repetition Penalty & EOS Rescue
 
     func testStochasticSamplingDeterminismRepetitionPenaltyAndEOSControl() throws {
-        let runtime = try Metal4Runtime()
+        let runtime = try TestMetal4Runtime.make()
         let url = try Self.writeSyntheticTalker(withMTP: false, seed: Self.synthBSeed)
         defer { try? FileManager.default.removeItem(at: url) }
 
@@ -516,7 +516,7 @@ final class TalkerMetal4Tests: XCTestCase {
     // MARK: - Dense Linear Kernels, Unfused Fallbacks & Mixed-Dtype Codec Embeddings
 
     func testDenseLinearUnfusedAndMixedDtypeCodecEmbeddingFallbacks() throws {
-        let runtime = try Metal4Runtime()
+        let runtime = try TestMetal4Runtime.make()
         let urlDense = try Self.writeSyntheticTalker(
             withMTP: true, seed: Self.synthASeed, denseLinears: true, mixedCPCodecDtypes: true
         )
@@ -554,7 +554,7 @@ final class TalkerMetal4Tests: XCTestCase {
     // MARK: - Fail-Closed Validation, Mid-Stream Exception Safety & NaN-Weight Rollback
 
     func testFailClosedValidationAndNaNWeightRollback() throws {
-        let runtime = try Metal4Runtime()
+        let runtime = try TestMetal4Runtime.make()
         let url = try Self.writeSyntheticTalker(withMTP: true, seed: Self.synthASeed)
         defer { try? FileManager.default.removeItem(at: url) }
 
@@ -566,7 +566,7 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertThrowsError(try Metal4TalkerEngine(weightsURL: url, runtime: runtime, mropeSection: [4, 2, 2], codecVocabSize: 999))
         XCTAssertThrowsError(try Metal4TalkerEngine(weightsURL: url, runtime: runtime, mropeSection: [4, 2, 2], codecEosTokenId: 999, codecVocabSize: 48))
 
-        let smallArgRuntime = try Metal4Runtime(maxArgumentBuffers: 8)
+        let smallArgRuntime = try TestMetal4Runtime.make(maxArgumentBuffers: 8)
         XCTAssertThrowsError(try Metal4TalkerEngine(
             weightsURL: url, runtime: smallArgRuntime,
             mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48
@@ -668,7 +668,7 @@ final class TalkerMetal4Tests: XCTestCase {
             throw XCTSkip("Installed CustomVoice-hybrid-attn checkpoint not present on this machine.")
         }
 
-        let runtime = try Metal4Runtime()
+        let runtime = try TestMetal4Runtime.make()
 
         // Verify Base and VoiceDesign checkpoints also load cleanly zero-copy when installed.
         for extra in ["Qwen3-TTS-12Hz-1.7B-Base-hybrid-attn", "Qwen3-TTS-12Hz-1.7B-VoiceDesign-hybrid-attn"] {
@@ -764,7 +764,7 @@ final class TalkerMetal4Tests: XCTestCase {
     }
 
     func testSyntheticHeadDim128SplitKDecodeRotatingAndPrefillPoolResize() throws {
-        let runtime = try Metal4Runtime()
+        let runtime = try TestMetal4Runtime.make()
         runtime.drainCompletedSubmissions()
         let baselineResSets = runtime.attachedResidencySetCount
 

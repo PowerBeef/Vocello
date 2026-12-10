@@ -15,7 +15,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
               device.supportsFamily(.metal4) else {
             throw XCTSkip("Metal 4 GPU device unavailable in this environment.")
         }
-        return try Metal4Runtime(device: device)
+        return try TestMetal4Runtime.make(device: device)
     }
 
     // MARK: - Synthetic Safetensors Helper
@@ -117,6 +117,51 @@ final class VocelloMetal4CoreTests: XCTestCase {
             }
             XCTAssertFalse(detail.contains("private_dir"))
         }
+
+        // Without an embedded VocelloMetal4Shaders.bundle or explicit shaderSourceDirectoryURL,
+        // shipping Metal4Runtime initialization must fail closed rather than silently JIT-compiling.
+        XCTAssertThrowsError(try Metal4Runtime(device: runtime.device)) { err in
+            guard case Metal4Error.shaderLibraryUnavailable = err else {
+                return XCTFail("Expected shaderLibraryUnavailable when precompiled bundle is absent, got \(err)")
+            }
+        }
+
+        // Verify sibling lookup respects directory order (resolved install root before symlink dir)
+        // and rejects directories masquerading as default.metallib.
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VocelloMetallibLookup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let dirWithFakeFolder = tempRoot.appendingPathComponent("dir-fake-folder", isDirectory: true)
+        let fakeMetallibDir = dirWithFakeFolder
+            .appendingPathComponent("VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeMetallibDir, withIntermediateDirectories: true)
+
+        let dirSealed = tempRoot.appendingPathComponent("dir-sealed", isDirectory: true)
+        let sealedMetallib = dirSealed
+            .appendingPathComponent("VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib", isDirectory: false)
+        try FileManager.default.createDirectory(at: sealedMetallib.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("MTLB-sealed".utf8).write(to: sealedMetallib)
+
+        let dirShadow = tempRoot.appendingPathComponent("dir-shadow", isDirectory: true)
+        let shadowMetallib = dirShadow
+            .appendingPathComponent("VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib", isDirectory: false)
+        try FileManager.default.createDirectory(at: shadowMetallib.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("MTLB-shadow".utf8).write(to: shadowMetallib)
+
+        XCTAssertNil(
+            Metal4Runtime.findPrecompiledMetallibURL(
+                candidateBundles: [],
+                siblingDirectories: [dirWithFakeFolder]
+            ),
+            "A directory named default.metallib must not satisfy metallib lookup."
+        )
+        let resolved = Metal4Runtime.findPrecompiledMetallibURL(
+            candidateBundles: [],
+            siblingDirectories: [dirWithFakeFolder, dirSealed, dirShadow]
+        )
+        XCTAssertEqual(resolved?.standardizedFileURL, sealedMetallib.standardizedFileURL)
 
         let snap = runtime.memorySnapshot()
         XCTAssertGreaterThan(snap.physFootprintBytes, 0)

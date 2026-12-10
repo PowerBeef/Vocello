@@ -17,8 +17,8 @@ let package = Package(
         .target(
             name: "VocelloMetal4Core",
             path: "Sources/VocelloMetal4Core",
-            resources: [
-                .copy("Shaders"),
+            exclude: [
+                "Shaders",
             ],
             swiftSettings: [
                 .treatAllWarnings(as: .error),

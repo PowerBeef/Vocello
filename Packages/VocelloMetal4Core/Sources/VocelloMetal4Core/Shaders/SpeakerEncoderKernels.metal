@@ -344,7 +344,7 @@ kernel void vocello_ecapa_asp_mean_std_f32(
     uint c = tgid;
     if (c >= p.channels) return;
     threadgroup float partial[8];
-    threadgroup float sharedMean;
+    threadgroup float sharedMean[1];
 
     float sum = 0.0f;
     for (uint t = tid; t < p.frames; t += 256u) {
@@ -356,12 +356,12 @@ kernel void vocello_ecapa_asp_mean_std_f32(
     if (tid == 0u) {
         float total = 0.0f;
         for (uint i = 0; i < 8u; ++i) total += partial[i];
-        sharedMean = total / float(p.frames);
-        meanOut[c] = sharedMean;
+        sharedMean[0] = total / float(p.frames);
+        meanOut[c] = sharedMean[0];
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    float m = sharedMean;
+    float m = sharedMean[0];
     float varSum = 0.0f;
     for (uint t = tid; t < p.frames; t += 256u) {
         float d = x[uint64_t(t) * uint64_t(p.channels) + uint64_t(c)] - m;
@@ -409,9 +409,9 @@ kernel void vocello_ecapa_asp_pool_f32(
     if (c >= p.channels) return;
     threadgroup float partial[8];
     threadgroup float partial2[8];
-    threadgroup float sharedMax;
-    threadgroup float sharedSumExp;
-    threadgroup float sharedMeanOut;
+    threadgroup float sharedMax[1];
+    threadgroup float sharedSumExp[1];
+    threadgroup float sharedMeanOut[1];
 
     // Pass 1: max logit across frames for numerically stable softmax (NaN-preserving).
     float localMax = -INFINITY;
@@ -440,12 +440,12 @@ kernel void vocello_ecapa_asp_pool_f32(
                 m = pi;
             }
         }
-        sharedMax = m;
+        sharedMax[0] = m;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
     // Pass 2: sum(exp(logit - max)) and weighted sum of x.
-    float mVal = sharedMax;
+    float mVal = sharedMax[0];
     float localExp = 0.0f;
     float localWeighted = 0.0f;
     for (uint t = tid; t < p.frames; t += 256u) {
@@ -468,15 +468,15 @@ kernel void vocello_ecapa_asp_pool_f32(
             sumE += partial[i];
             sumW += partial2[i];
         }
-        sharedSumExp = sumE;
-        sharedMeanOut = sumW / sumE;
-        pooledOut[c] = sharedMeanOut;
+        sharedSumExp[0] = sumE;
+        sharedMeanOut[0] = sumW / sumE;
+        pooledOut[c] = sharedMeanOut[0];
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
     // Pass 3: weighted variance around weighted mean -> sqrt(max(var, eps)).
-    float invSumE = 1.0f / sharedSumExp;
-    float meanOut = sharedMeanOut;
+    float invSumE = 1.0f / sharedSumExp[0];
+    float meanOut = sharedMeanOut[0];
     float localVar = 0.0f;
     for (uint t = tid; t < p.frames; t += 256u) {
         uint64_t idx = uint64_t(t) * uint64_t(p.channels) + uint64_t(c);

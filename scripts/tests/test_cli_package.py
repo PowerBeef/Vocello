@@ -7,6 +7,7 @@ import os
 from contextlib import redirect_stdout
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import signal
 import stat
@@ -194,10 +195,24 @@ class CLIPackageTests(unittest.TestCase):
             self.assertEqual(package.digest(directory / name), package.digest(self.source / "Sources/Resources" / name))
 
     def test_missing_bundle_and_shader_fail(self):
-        shader = self.output / package.BUNDLES[0] / "Contents/Resources/default.metallib"
-        shader.unlink()
-        with self.assertRaises(ValueError):
-            package.verify(self.output, self.release)
+        for bundle in package.SHADER_BUNDLES:
+            with self.subTest(bundle=bundle):
+                shader = self.output / bundle / "Contents/Resources/default.metallib"
+                original = shader.read_bytes()
+                shader.unlink()
+                try:
+                    with self.assertRaisesRegex(
+                        ValueError, rf"shader library is missing from {re.escape(bundle)}"
+                    ):
+                        package.inventory(self.output)
+                finally:
+                    shader.write_bytes(original)
+
+    def test_raw_metal_shader_source_is_rejected(self):
+        leaked = self.output / "VocelloMetal4Shaders.bundle" / "Contents/Resources/TalkerKernels.metal"
+        leaked.write_bytes(b"kernel void leaked() {}")
+        with self.assertRaisesRegex(ValueError, r"raw \.metal"):
+            package.inventory(self.output)
 
     def test_only_adhoc_resource_signature_may_be_empty(self):
         signature = self.output / package.BUNDLES[0] / "Contents/_CodeSignature/CodeSignature"

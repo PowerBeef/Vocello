@@ -620,16 +620,16 @@ kernel void vocello_mimi_rmsnorm_f32(
     }
     sumSq = simd_sum(sumSq);
     threadgroup float partial[8];
-    threadgroup float invRms;
+    threadgroup float invRms[1];
     if (lane == 0u) partial[sgid] = sumSq;
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (tid == 0u) {
         float total = 0.0f;
         for (uint i = 0; i < 8u; ++i) total += partial[i];
-        invRms = rsqrt(total / float(p.dim) + p.eps);
+        invRms[0] = rsqrt(total / float(p.dim) + p.eps);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    float s = invRms;
+    float s = invRms[0];
     for (uint i = tid; i < p.dim; i += 256u) {
         yRow[i] = xRow[i] * s * weight[i];
     }
@@ -652,8 +652,8 @@ kernel void vocello_mimi_layernorm_f32(
     device float* yRow = y + uint64_t(row) * uint64_t(p.dim);
 
     threadgroup float partial[8];
-    threadgroup float sharedMean;
-    threadgroup float sharedInvStd;
+    threadgroup float sharedMean[1];
+    threadgroup float sharedInvStd[1];
 
     float sum = 0.0f;
     for (uint i = tid; i < p.dim; i += 256u) sum += xRow[i];
@@ -663,11 +663,11 @@ kernel void vocello_mimi_layernorm_f32(
     if (tid == 0u) {
         float total = 0.0f;
         for (uint i = 0; i < 8u; ++i) total += partial[i];
-        sharedMean = total / float(p.dim);
+        sharedMean[0] = total / float(p.dim);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    float m = sharedMean;
+    float m = sharedMean[0];
     float varSum = 0.0f;
     for (uint i = tid; i < p.dim; i += 256u) {
         float d = xRow[i] - m;
@@ -679,11 +679,11 @@ kernel void vocello_mimi_layernorm_f32(
     if (tid == 0u) {
         float totalVar = 0.0f;
         for (uint i = 0; i < 8u; ++i) totalVar += partial[i];
-        sharedInvStd = rsqrt(totalVar / float(p.dim) + p.eps);
+        sharedInvStd[0] = rsqrt(totalVar / float(p.dim) + p.eps);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    float invS = sharedInvStd;
+    float invS = sharedInvStd[0];
     for (uint i = tid; i < p.dim; i += 256u) {
         yRow[i] = (xRow[i] - m) * invS * weight[i] + bias[i];
     }
@@ -881,7 +881,7 @@ kernel void vocello_mimi_rvq_encode_step_f32(
 
     threadgroup float sgBestDist[8];
     threadgroup uint sgBestIdx[8];
-    threadgroup uint winnerIdx;
+    threadgroup uint winnerIdx[1];
     if (lane == 0u) {
         sgBestDist[sgid] = sgNonFinite ? NAN : bestDist;
         sgBestIdx[sgid] = bestIdx;
@@ -901,16 +901,16 @@ kernel void vocello_mimi_rvq_encode_step_f32(
             }
         }
         if (anyNonFinite || !isfinite(minD)) {
-            winnerIdx = 0xFFFFFFFFu;
+            winnerIdx[0] = 0xFFFFFFFFu;
             codesOut[uint64_t(t) * uint64_t(p.totalQuantizers) + uint64_t(p.quantizerIndex)] = -1;
         } else {
-            winnerIdx = minI;
+            winnerIdx[0] = minI;
             codesOut[uint64_t(t) * uint64_t(p.totalQuantizers) + uint64_t(p.quantizerIndex)] = int32_t(minI);
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    uint w = winnerIdx;
+    uint w = winnerIdx[0];
     if (w == 0xFFFFFFFFu) return;
     float uw = usage[w];
     uw = (uw < 1e-5f) ? 1e-5f : uw;

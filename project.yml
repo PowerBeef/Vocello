@@ -236,6 +236,7 @@ targets:
           # SEC-8 (BKL-09): the previews' developer notes stay in the repository.
           - "Resources/voice-previews/README.md"
           - "InfoPlist.xcstrings"
+          - "VocelloMetal4Shaders-Info.plist"
       # PA-20 (MAC-11): the microphone and Speech purpose strings in every
       # interface language, bundled explicitly like the iOS permission catalog.
       - path: Sources/InfoPlist.xcstrings
@@ -305,6 +306,11 @@ targets:
         product: VocelloQwen3Core
       - package: VocelloMetal4Core
         product: VocelloMetal4Core
+      - target: VocelloMetal4Shaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
       - package: SwiftTransformers
         product: Tokenizers
       - package: SwiftTransformers
@@ -388,6 +394,9 @@ targets:
         product: VocelloQwen3Core
       - package: VocelloMetal4Core
         product: VocelloMetal4Core
+      - target: VocelloMetal4Shaders
+        embed: false
+        link: false
       - package: SwiftTransformers
         product: Tokenizers
       - package: SwiftTransformers
@@ -561,6 +570,38 @@ targets:
         MACOSX_DEPLOYMENT_TARGET: "26.0"
         IPHONEOS_DEPLOYMENT_TARGET: "26.0"
         GENERATE_INFOPLIST_FILE: YES
+
+  # AOT-compiled Metal 4.0 shader library (`default.metallib`) built with strict
+  # IEEE math (`MTL_MATH_MODE=SAFE`, `MTL_FAST_MATH=NO`) for macOS 26.0 and iOS
+  # 26.0 so shipping apps and CLI load precompiled GPU binaries with zero runtime
+  # shader compilation and ship zero raw `.metal` source files.
+  VocelloMetal4Shaders:
+    type: bundle
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.qwenvoice.metal4-shaders
+        PRODUCT_NAME: VocelloMetal4Shaders
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        SKIP_INSTALL: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_IDENTITY: ""
+        # Resource-only BNDL: omit CFBundleExecutable so App Store Connect
+        # validation never rejects a missing bundle binary (ITMS-90035/90171).
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Sources/VocelloMetal4Shaders-Info.plist
+        MTL_FAST_MATH: NO
+        MTL_MATH_MODE: SAFE
+        MTL_MATH_FP32_FUNCTIONS: PRECISE
+        MTL_LANGUAGE_REVISION: Metal40
+        MTL_TREAT_WARNINGS_AS_ERRORS: YES
+
   # Pure platform-neutral Studio, engine-ownership, background-transition and
   # runtime-release policies (workflow audit P2-3 / DW-03). Compiled once in one
   # multiplatform static framework instead of 4-5x by path across apps, desktop
@@ -747,6 +788,11 @@ targets:
       - target: QwenVoiceCore
       - target: VocelloSharedPolicies
       - target: VocelloiOSPolicies
+      - target: VocelloMetal4Shaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
       - package: MLXAudio
         product: VocelloQwen3Core
       - package: MLXSwift
@@ -912,6 +958,11 @@ targets:
       - package: GRDB
       - package: VocelloMetal4Core
         product: VocelloMetal4Core
+      - target: VocelloMetal4Shaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
       - package: SwiftTransformers
         product: Tokenizers
       - package: SwiftTransformers
@@ -965,6 +1016,11 @@ targets:
       - target: VocelloiOSPolicies
       - package: VocelloMetal4Core
         product: VocelloMetal4Core
+      - target: VocelloMetal4Shaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
       - package: SwiftTransformers
         product: Tokenizers
       - package: SwiftTransformers

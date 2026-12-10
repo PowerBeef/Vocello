@@ -1,6 +1,7 @@
 import Combine
 import CryptoKit
 import Foundation
+import Metal
 import os
 import XCTest
 @testable import QwenVoiceCore
@@ -1496,5 +1497,73 @@ final class Metal4HostIntegrationTests: XCTestCase {
         )
         XCTAssertNotNil(rejection)
         XCTAssertEqual(rejection?.failureCode, .audioQualityRejected)
+    }
+
+    func testMetal4RuntimeLoadsAOTPrecompiledMetallibWithoutRawMetalSources() throws {
+        let testBundle = Bundle(for: Self.self)
+        let shaderBundleURL = try XCTUnwrap(
+            testBundle.url(forResource: "VocelloMetal4Shaders", withExtension: "bundle"),
+            "VocelloMetal4Shaders.bundle must be embedded in the Xcode build output."
+        )
+        let shaderBundle = try XCTUnwrap(Bundle(url: shaderBundleURL))
+        let metallibURL = try XCTUnwrap(
+            shaderBundle.url(forResource: "default", withExtension: "metallib"),
+            "VocelloMetal4Shaders.bundle must ship AOT-compiled default.metallib."
+        )
+        let attrs = try FileManager.default.attributesOfItem(atPath: metallibURL.path)
+        let fileSize = (attrs[.size] as? NSNumber)?.intValue ?? 0
+        XCTAssertGreaterThan(fileSize, 64_000, "Compiled default.metallib must be non-empty.")
+
+        let enumerator = FileManager.default.enumerator(at: shaderBundleURL, includingPropertiesForKeys: nil)
+        while let fileURL = enumerator?.nextObject() as? URL {
+            XCTAssertNotEqual(
+                fileURL.pathExtension.lowercased(),
+                "metal",
+                "Shipped VocelloMetal4Shaders.bundle must not contain raw .metal source files."
+            )
+        }
+
+        try NativeHelperProcess.skipUnderThreadSanitizer()
+        guard let device = MTLCreateSystemDefaultDevice(),
+              device.supportsFamily(.metal4) else {
+            throw XCTSkip("Metal 4 GPU device unavailable in this environment.")
+        }
+        let runtime = try Metal4Runtime(device: device)
+        XCTAssertEqual(runtime.shaderLibrarySource, .precompiledMetallib)
+        let functions = Set(runtime.availableFunctionNames())
+        // Verify AOT kernels from all 5 MSL 4.0 shader files are linked into default.metallib.
+        let requiredKernels = [
+            "vocello_page_checksum",                      // CorePrimitives.metal
+            "vocello_audioseal_conv1d_f32_w16",           // AudioSealKernels.metal
+            "vocello_mimi_rmsnorm_f32",                   // MimiKernels.metal
+            "vocello_ecapa_asp_pool_f32",                 // SpeakerEncoderKernels.metal
+            "vocello_talker_rmsnorm_f32",                 // TalkerKernels.metal
+        ]
+        for kernel in requiredKernels {
+            XCTAssertTrue(functions.contains(kernel), "Missing AOT kernel \(kernel) in default.metallib")
+            _ = try runtime.pipeline(named: kernel)
+        }
+
+        // Execute a real AOT kernel from the precompiled metallib to prove GPU dispatch works.
+        let checksumPipe = try runtime.pipeline(named: "vocello_page_checksum")
+        let inputValues: [UInt32] = [0x1122_3344, 0x5566_7788, 0x99AA_BBCC, 0x0102_0304]
+        let expected = inputValues.reduce(UInt32(0), ^)
+        XCTAssertNotEqual(expected, 0)
+        let inputBuf = try runtime.makeSharedBuffer(copying: inputValues, label: "AOTTest.Input")
+        let outBuf = try runtime.makeSharedBuffer(copying: [UInt32(0xDEAD_BEEF)], label: "AOTTest.Out")
+        let countBuf = try runtime.makeConstantBuffer(UInt64(1), label: "AOTTest.Count")
+        try runtime.submitAndWait(temporaryBuffers: [inputBuf, outBuf, countBuf]) { encoder, args in
+            args.setAddress(inputBuf.gpuAddress, index: 0)
+            args.setAddress(outBuf.gpuAddress, index: 1)
+            args.setAddress(countBuf.gpuAddress, index: 2)
+            encoder.setComputePipelineState(checksumPipe)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: 1, height: 1, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
+            )
+        }
+        let observed = unsafe outBuf.contents().load(as: UInt32.self)
+        XCTAssertEqual(observed, expected)
     }
 }

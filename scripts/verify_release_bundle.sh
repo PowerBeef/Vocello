@@ -108,6 +108,12 @@ fi
 if find "$RESOURCES_DIR" \( -name "*.pyc" -o -type d -name "__pycache__" \) -print -quit | grep -q .; then
     fail "Compiled Python artifacts must not be packaged into the native app bundle"
 fi
+if [ ! -s "$RESOURCES_DIR/VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib" ]; then
+    fail "Required AOT Metal 4 shader library is missing or empty: VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
+fi
+if find "$APP_PATH" -name "*.metal" -print -quit | grep -q .; then
+    fail "Raw .metal shader sources must not be packaged into the release app bundle"
+fi
 # The app is not sandboxed, so release packaging removes Sparkle's XPC services
 # (scripts/lib/release_signing.sh); one left behind is nested code nobody signed or reviewed.
 SPARKLE_FRAMEWORK="$FRAMEWORKS_DIR/Sparkle.framework"

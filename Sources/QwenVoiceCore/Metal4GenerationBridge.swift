@@ -180,6 +180,7 @@ enum Metal4GenerationBridge {
         var chunkSequence: UInt64 = 0
         var seamFrameOffsets: [Int] = []
         var pcmScratch: [Int16] = []
+        var chunkTimeline: [GenerationChunkTelemetry] = []
     }
 
     /// Refuses a one-off clone reference that fails quality checks (too long or
@@ -695,6 +696,8 @@ enum Metal4GenerationBridge {
             await item.telemetry.telemetryRecorder?.mark(
                 stage: GenerationStartupBoundary.engineOpened.telemetryStage
             )
+            let telemetryActive = item.telemetry.workPlan.computesDerivedDiagnostics
+            let telemetryClock = telemetryActive ? item.telemetry.telemetryRecorder?.clock : nil
             let synthResult: Metal4Qwen3Synthesizer.SynthesisResult
             do {
                 synthResult = try await actor.synthesizeSingle(
@@ -724,6 +727,14 @@ enum Metal4GenerationBridge {
                             current.totalFramesWritten += Int64(current.pcmScratch.count)
                             let seq = current.chunkSequence
                             current.chunkSequence &+= 1
+                            if let telemetryClock {
+                                current.chunkTimeline.append(
+                                    Self.makeChunkTelemetry(
+                                        chunkIndex: Int(seq),
+                                        clock: telemetryClock
+                                    )
+                                )
+                            }
                             let chunk = Self.makeStreamingChunk(
                                 generationID: item.generationID,
                                 requestID: item.requestID,
@@ -789,6 +800,7 @@ enum Metal4GenerationBridge {
                 totalFramesWritten: finalState.totalFramesWritten,
                 seamFrameOffsets: finalState.seamFrameOffsets,
                 chunkCount: Int(finalState.chunkSequence),
+                chunkTimeline: finalState.chunkTimeline.isEmpty ? nil : finalState.chunkTimeline,
                 sampleRate: sampleRate,
                 synthResult: synthResult,
                 actor: actor,
@@ -937,6 +949,9 @@ enum Metal4GenerationBridge {
                 )
             }
 
+            let seg0TelemetryClock = seg0Item.telemetry.workPlan.computesDerivedDiagnostics
+                ? seg0Item.telemetry.telemetryRecorder?.clock
+                : nil
             let synthRequests = items.map(\.synthesisRequest)
             let synthResults: [Metal4Qwen3Synthesizer.SynthesisResult]
             do {
@@ -968,6 +983,14 @@ enum Metal4GenerationBridge {
                             current.totalFramesWritten += Int64(current.pcmScratch.count)
                             let seq = current.chunkSequence
                             current.chunkSequence &+= 1
+                            if let seg0TelemetryClock {
+                                current.chunkTimeline.append(
+                                    Self.makeChunkTelemetry(
+                                        chunkIndex: Int(seq),
+                                        clock: seg0TelemetryClock
+                                    )
+                                )
+                            }
                             let chunk = Self.makeStreamingChunk(
                                 generationID: seg0Item.generationID,
                                 requestID: seg0Item.requestID,
@@ -1052,6 +1075,7 @@ enum Metal4GenerationBridge {
                         totalFramesWritten: seg0State.totalFramesWritten,
                         seamFrameOffsets: seg0State.seamFrameOffsets,
                         chunkCount: Int(seg0State.chunkSequence),
+                        chunkTimeline: seg0State.chunkTimeline.isEmpty ? nil : seg0State.chunkTimeline,
                         sampleRate: sampleRate,
                         synthResult: synthResult,
                         actor: actor,
@@ -1091,6 +1115,9 @@ enum Metal4GenerationBridge {
                     )
                     defer { segWriter.discard() }
                     try segWriter.append(pcmSamples: pcm)
+                    let segChunkTimeline: [GenerationChunkTelemetry]? = item.telemetry.workPlan.computesDerivedDiagnostics
+                        ? item.telemetry.telemetryRecorder.map { [Self.makeChunkTelemetry(chunkIndex: 0, clock: $0.clock)] }
+                        : nil
                     result = try await finalizeAndPublishStagedWAV(
                         item: item,
                         writer: segWriter,
@@ -1098,6 +1125,7 @@ enum Metal4GenerationBridge {
                         totalFramesWritten: Int64(pcm.count),
                         seamFrameOffsets: [],
                         chunkCount: 0,
+                        chunkTimeline: segChunkTimeline,
                         sampleRate: sampleRate,
                         synthResult: synthResult,
                         actor: actor,
@@ -1156,6 +1184,7 @@ enum Metal4GenerationBridge {
         totalFramesWritten: Int64,
         seamFrameOffsets: [Int],
         chunkCount: Int,
+        chunkTimeline: [GenerationChunkTelemetry]?,
         sampleRate: Int,
         synthResult: Metal4Qwen3Synthesizer.SynthesisResult,
         actor: Metal4SpeechEngineActor,
@@ -1399,6 +1428,7 @@ enum Metal4GenerationBridge {
             derivedMetrics: derivedMetrics,
             audioQC: audioQC,
             mlxMemoryByStage: allocatorStages.snapshot(),
+            chunkTimeline: chunkTimeline,
             rawSamples: NativeTelemetryMode.current().persistsRawSamples ? rawSamples : nil,
             terminalGate: telemetryTerminalGate
         )
@@ -1840,6 +1870,26 @@ enum Metal4GenerationBridge {
         return tierNotes
     }
 
+    static func makeChunkTelemetry(
+        chunkIndex: Int,
+        clock: NativeTelemetryClock
+    ) -> GenerationChunkTelemetry {
+        let (arrivalMS, arrivalNS) = clock.now()
+        return GenerationChunkTelemetry(
+            chunkIndex: chunkIndex,
+            arrivalMS: max(0, arrivalMS),
+            arrivalNS: arrivalNS,
+            talkerForwardMS: 0,
+            codePredictorMS: 0,
+            audioDecoderMS: 0,
+            streamStepEvalMS: 0,
+            streamStepEvalEnqueueMS: 0,
+            streamStepEvalWaitMS: 0,
+            streamStepEOSReadMS: 0,
+            audioChunkEvalMS: 0
+        )
+    }
+
     @concurrent private static func writeEngineTelemetryRecord(
         for item: PreparedSynthesisItem,
         summary: TelemetrySummary,
@@ -1852,6 +1902,7 @@ enum Metal4GenerationBridge {
         derivedMetrics: [String: Double]?,
         audioQC: AudioQCReport?,
         mlxMemoryByStage: [String: NativeMLXMemorySnapshot]?,
+        chunkTimeline: [GenerationChunkTelemetry]? = nil,
         rawSamples: [TelemetrySample]?,
         terminalGate: NativeTelemetryTerminalGate
     ) async {
@@ -1889,7 +1940,7 @@ enum Metal4GenerationBridge {
             notes: notesWithTier,
             derivedMetrics: derivedMetrics,
             mlxMemoryByStage: mlxMemoryByStage,
-            chunkTimeline: nil,
+            chunkTimeline: chunkTimeline,
             audioQC: audioQC,
             modelRuntimeIdentity: item.telemetry.modelRuntimeIdentity,
             streamingTelemetryV9: nil,

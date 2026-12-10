@@ -1413,7 +1413,17 @@ final class Metal4HostIntegrationTests: XCTestCase {
         XCTAssertEqual(receiptFlags["request_receipt_conditioning_mode"], "custom_voice")
         XCTAssertEqual(receiptFlags["request_receipt_final_model_language"], "english")
         XCTAssertEqual(receiptFlags["request_receipt_schema_version"], String(recordedItem.requestReceipt.schemaVersion))
-        XCTAssertNotNil(receiptFlags["delivery_instruction_digest"])
+        XCTAssertEqual(receiptFlags["delivery_instruction_digest"], recordedItem.requestReceipt.instructionDigest)
+
+        let chunkEntry = Metal4GenerationBridge.makeChunkTelemetry(
+            chunkIndex: 3,
+            clock: recorder.clock
+        )
+        XCTAssertEqual(chunkEntry.chunkIndex, 3)
+        XCTAssertGreaterThanOrEqual(chunkEntry.arrivalMS, 0)
+        XCTAssertNotNil(chunkEntry.arrivalNS)
+        XCTAssertEqual(chunkEntry.talkerForwardMS, 0)
+        XCTAssertEqual(chunkEntry.audioDecoderMS, 0)
         XCTAssertEqual(receipt.modelRuntimeIdentity?.speechTokenizerDigest, expectedTokenizerSHA)
         XCTAssertEqual(receipt.modelRuntimeIdentity?.nativeLoadCapabilityProfile, NativeLoadCapabilityProfile.customOnly.rawValue)
         XCTAssertNotNil(receipt.modelRuntimeIdentity?.integrityManifestDigest)

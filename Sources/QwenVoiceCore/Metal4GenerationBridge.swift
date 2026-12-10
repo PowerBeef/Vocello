@@ -24,7 +24,7 @@ enum Metal4GenerationBridge {
         let iclTargetSpaceOnlyBeforeSpacedScripts: Bool
 
         static let production = ReferenceParityOptions(
-            mimiDecoderSlidingWindow: 72,
+            mimiDecoderSlidingWindow: nil,
             mimiEncoderSplitHalfRotary: false,
             trimReferenceEdges: true,
             referenceTrailingSilenceSamples: 0,
@@ -44,7 +44,7 @@ enum Metal4GenerationBridge {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                     .lowercased()
             }
-            let decoderWindow: Int? = (normalized("QWENVOICE_DECODER_WINDOW") == "off") ? nil : 72
+            let decoderWindow: Int? = (normalized("QWENVOICE_DECODER_WINDOW") == "on") ? 72 : nil
             let splitHalfRotary = (normalized("QWENVOICE_ENCODER_ROTARY") == "split-half")
             let trimEdges = (normalized("QWENVOICE_REFERENCE_EDGES") != "as-given")
             let trailingSilence = (normalized("QWENVOICE_REFERENCE_PADDING") == "half-second") ? 12_000 : 0

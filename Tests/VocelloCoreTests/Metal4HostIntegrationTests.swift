@@ -397,7 +397,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
     func testReferenceParityOptionsProductionDefaultsAndDebugOverrides() {
         let prod = Metal4GenerationBridge.ReferenceParityOptions.resolved(environment: [:])
         XCTAssertEqual(prod, .production)
-        XCTAssertEqual(prod.mimiDecoderSlidingWindow, 72)
+        XCTAssertNil(prod.mimiDecoderSlidingWindow)
         XCTAssertFalse(prod.mimiEncoderSplitHalfRotary)
         XCTAssertTrue(prod.trimReferenceEdges)
         XCTAssertEqual(prod.referenceTrailingSilenceSamples, 0)
@@ -406,7 +406,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
 
         // Without QWENVOICE_DEBUG=1, all A/B knobs stay inert at production defaults.
         let unGated = Metal4GenerationBridge.ReferenceParityOptions.resolved(environment: [
-            "QWENVOICE_DECODER_WINDOW": "off",
+            "QWENVOICE_DECODER_WINDOW": "on",
             "QWENVOICE_ENCODER_ROTARY": "split-half",
             "QWENVOICE_REFERENCE_EDGES": "as-given",
             "QWENVOICE_REFERENCE_PADDING": "half-second",
@@ -417,14 +417,14 @@ final class Metal4HostIntegrationTests: XCTestCase {
 
         let ab = Metal4GenerationBridge.ReferenceParityOptions.resolved(environment: [
             "QWENVOICE_DEBUG": "1",
-            "QWENVOICE_DECODER_WINDOW": "off",
+            "QWENVOICE_DECODER_WINDOW": "on",
             "QWENVOICE_ENCODER_ROTARY": "split-half",
             "QWENVOICE_REFERENCE_EDGES": "as-given",
             "QWENVOICE_REFERENCE_PADDING": "half-second",
             "QWENVOICE_CLONE_DECODER_HISTORY": "cold",
             "QWENVOICE_ICL_TARGET_SPACE": "every-target",
         ])
-        XCTAssertNil(ab.mimiDecoderSlidingWindow)
+        XCTAssertEqual(ab.mimiDecoderSlidingWindow, 72)
         XCTAssertTrue(ab.mimiEncoderSplitHalfRotary)
         XCTAssertFalse(ab.trimReferenceEdges)
         XCTAssertEqual(ab.referenceTrailingSilenceSamples, 12_000)

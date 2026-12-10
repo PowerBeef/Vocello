@@ -134,6 +134,32 @@ final class IOSBackgroundGenerationPolicyTests: XCTestCase {
                 clonePreparationState: .idle
             )
         )
+        // B-01: once Metal 4 fast hibernation has detached GPU residency sets,
+        // an idle loaded model needs no redundant UIBackgroundTask on re-background.
+        XCTAssertFalse(
+            IOSBackgroundGenerationPolicy.requiresBackgroundReleaseTime(
+                loadState: .loaded(modelID: "pro_clone"),
+                clonePreparationState: .idle,
+                hasInFlightPreparation: false,
+                isModelHibernated: true
+            )
+        )
+        XCTAssertTrue(
+            IOSBackgroundGenerationPolicy.requiresBackgroundReleaseTime(
+                loadState: .loaded(modelID: "pro_clone"),
+                clonePreparationState: .idle,
+                hasInFlightPreparation: true,
+                isModelHibernated: true
+            )
+        )
+        XCTAssertTrue(
+            IOSBackgroundGenerationPolicy.requiresBackgroundReleaseTime(
+                loadState: .loaded(modelID: "pro_clone"),
+                clonePreparationState: .preparing(key: "voice-1"),
+                hasInFlightPreparation: false,
+                isModelHibernated: true
+            )
+        )
         XCTAssertTrue(
             IOSBackgroundGenerationPolicy.requiresBackgroundReleaseTime(
                 loadState: .idle,

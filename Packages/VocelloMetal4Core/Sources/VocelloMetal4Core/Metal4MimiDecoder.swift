@@ -651,7 +651,8 @@ public final class Metal4MimiDecoder {
             let sliceEnd = endIdx * nQ
             let chunkFrames = endIdx - (startIdx - contextSize)
             let chunkCodes = Array(codes[sliceStart ..< sliceEnd])
-            let chunkWav = try runForward(codes: chunkCodes, frameCount: chunkFrames, state: nil)
+            var ignoredRingWrite = false
+            let chunkWav = try runForward(codes: chunkCodes, frameCount: chunkFrames, state: nil, didSubmitRingWrite: &ignoredRingWrite)
             let (dropSamples, dropOvf) = contextSize.multipliedReportingOverflow(by: up)
             guard !dropOvf else {
                 throw Metal4Error.invalidInput("Mimi decode context sample count overflowed.")
@@ -669,7 +670,8 @@ public final class Metal4MimiDecoder {
         try validateCodes(codes, frameCount: frameCount)
         if frameCount == 0 { return [] }
         wake()
-        return try runForward(codes: codes, frameCount: frameCount, state: nil)
+        var ignoredRingWrite = false
+        return try runForward(codes: codes, frameCount: frameCount, state: nil, didSubmitRingWrite: &ignoredRingWrite)
     }
 
     /// Incrementally decodes `frameCount` new codec frames using persistent KV cache and exact
@@ -680,16 +682,28 @@ public final class Metal4MimiDecoder {
         wake()
         let isNewState = (streamState == nil)
         let state = streamState ?? StreamingState(upsampleCount: upsampleStages.count, blockCount: decoderBlocks.count)
+        var didSubmitRingWrite = false
         do {
-            let output = try runForward(codes: codes, frameCount: frameCount, state: state)
+            let output = try runForward(
+                codes: codes,
+                frameCount: frameCount,
+                state: state,
+                didSubmitRingWrite: &didSubmitRingWrite
+            )
             if isNewState {
                 streamState = state
             }
             return output
         } catch {
-            if isNewState, let kvRes = state.kvResidency {
-                runtime.detachResidencySet(kvRes)
-                state.kvResidency = nil
+            if isNewState {
+                if let kvRes = state.kvResidency {
+                    runtime.detachResidencySet(kvRes)
+                    state.kvResidency = nil
+                }
+            } else if didSubmitRingWrite {
+                // Ring-buffer KV slots were overwritten on GPU before the failure;
+                // drop streaming state rather than leaving stale transformerOffset over overwritten slots.
+                resetStreamingState()
             }
             throw error
         }
@@ -957,7 +971,12 @@ public final class Metal4MimiDecoder {
         return bytes
     }
 
-    private func runForward(codes: [Int32], frameCount T: Int, state: StreamingState?) throws -> [Float] {
+    private func runForward(
+        codes: [Int32],
+        frameCount T: Int,
+        state: StreamingState?,
+        didSubmitRingWrite: inout Bool
+    ) throws -> [Float] {
         let cfg = configuration
         let posOffset = state?.transformerOffset ?? 0
         let totalKVFrames = posOffset + T
@@ -1416,6 +1435,9 @@ public final class Metal4MimiDecoder {
         }
 
         var finalWavBuf: any MTLBuffer = bufB
+        if state != nil && kvRingCap > 0 && totalKVFrames > kvRingCap {
+            didSubmitRingWrite = true
+        }
 
         try runtime.submitAndWait(temporaryBuffers: tempBuffers, retainedBuffers: retainedExtra) { encoder, args in
             // --- Stage 1: Split-RVQ decode -> bufA [T, 512] ---

@@ -104,10 +104,16 @@ final class MacStudioSingleTakeGenerationHooks: MacStudioSingleTakeHooks {
     }
 
     func generationFailed(_ plan: IOSSingleTakeGenerationPlan) async {
+        await batchLineFailed(plan, abortsLivePreview: true)
+    }
+
+    func batchLineFailed(_ plan: IOSSingleTakeGenerationPlan, abortsLivePreview: Bool) async {
         await AppGenerationTimeline.shared.recordFailed(id: plan.generationID, finishReason: .failed)
         GenerationTelemetryMerger.scheduleMerge(generationID: plan.generationID)
-        audioPlayer.setLivePreviewEstimate(nil)
-        audioPlayer.abortLivePreviewIfNeeded()
+        if abortsLivePreview {
+            audioPlayer.setLivePreviewEstimate(nil)
+            audioPlayer.abortLivePreviewIfNeeded()
+        }
     }
 
     /// The completed take as the Studio dock shows it; when `ownedBySharedPlayer`

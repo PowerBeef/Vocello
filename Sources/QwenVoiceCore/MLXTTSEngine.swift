@@ -160,6 +160,16 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         inferenceBackend == .metal4
     }
 
+    public var isModelHibernated: Bool {
+        metal4IsIdleHibernated
+    }
+
+    private func setMetal4IdleHibernated(_ hibernated: Bool) {
+        guard metal4IsIdleHibernated != hibernated else { return }
+        objectWillChange.send()
+        metal4IsIdleHibernated = hibernated
+    }
+
     @Published public private(set) var loadState: EngineLoadState = .idle
     @Published public private(set) var clonePreparationState: ClonePreparationState = .idle
     @Published public private(set) var unloadEpoch: UInt64 = 0
@@ -321,6 +331,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         // one from starting (and publishing a model) while this one releases.
         // The token and task are cleared first so closing the gate does not
         // cancel the task running this unload.
+        let startedIn = stopGeneration
         idleUnloadToken = nil
         idleUnloadTask = nil
         closeAdmissionForCriticalMemoryRelief()
@@ -332,27 +343,31 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 // releases the host lease for `vocello` CLI and model deletion.
                 // On failure (PA-32), drop resident weights completely.
                 await metal4Engine.unload()
-                metal4PrimedCloneUIIdentityKey = nil
-                metal4IsIdleHibernated = false
-                unloadEpoch &+= 1
-                if retainsFailure {
-                    if clonePreparationState.phase == .primed {
+                if !wasStopped(since: startedIn) {
+                    metal4PrimedCloneUIIdentityKey = nil
+                    setMetal4IdleHibernated(false)
+                    unloadEpoch &+= 1
+                    if retainsFailure {
+                        if clonePreparationState.phase == .primed {
+                            clonePreparationState = .idle
+                        }
+                    } else if canIdleUnload(modelID: modelID) {
+                        loadState = .idle
                         clonePreparationState = .idle
+                        visibleErrorMessage = nil
                     }
-                } else if canIdleUnload(modelID: modelID) {
-                    loadState = .idle
-                    clonePreparationState = .idle
-                    visibleErrorMessage = nil
                 }
             } else if canIdleUnload(modelID: modelID) {
                 // On iOS (no cross-process EngineHostLease), Metal 4 fast
                 // hibernation (~5 ms detach + MADV_DONTNEED) drops GPU
                 // residency while keeping metadata ready for ~22 ms wake.
                 let didHibernate = await metal4Engine.hibernate()
-                metal4PrimedCloneUIIdentityKey = nil
-                metal4IsIdleHibernated = didHibernate
-                clonePreparationState = .idle
-                visibleErrorMessage = nil
+                if !wasStopped(since: startedIn) {
+                    metal4PrimedCloneUIIdentityKey = nil
+                    setMetal4IdleHibernated(didHibernate)
+                    clonePreparationState = .idle
+                    visibleErrorMessage = nil
+                }
             }
         } else {
             await runtime.unloadModel()
@@ -597,7 +612,13 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     /// the runtime says whether any are.
     private func rescheduleIdleUnloadAfterRelief() {
         guard !criticalMemoryReliefAdmission.isClosed, idleUnloadToken == nil else { return }
-        if metal4IsIdleHibernated { return }
+        // B-01: only iOS skips idle-unload after fast hibernation. On macOS,
+        // mapped weight files still hold `EngineHostLease` until full unload,
+        // so idle unload must stay armed to transition `.loaded` -> `.idle`
+        // and release the `app` flock lease for `vocello` CLI and deletion.
+        if metal4IsIdleHibernated, NativeMemoryPolicyResolver.deviceClass() == .iPhonePro {
+            return
+        }
         switch loadState {
         case .loaded(let modelID):
             guard canIdleUnload(modelID: modelID) else { return }
@@ -969,7 +990,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             await metal4Engine?.unload()
         }
         metal4PrimedCloneUIIdentityKey = nil
-        metal4IsIdleHibernated = false
+        setMetal4IdleHibernated(false)
         metal4ClonePrimeToken = nil
         isInitialized = false
         stopGeneration &+= 1
@@ -1234,7 +1255,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         if let metal4Engine {
             await metal4Engine.unload()
             metal4PrimedCloneUIIdentityKey = nil
-            metal4IsIdleHibernated = false
+            setMetal4IdleHibernated(false)
         } else {
             await runtime.unloadModel()
         }
@@ -1249,13 +1270,17 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             try? await unloadModel()
             return
         }
+        let startedIn = stopGeneration
         closeAdmissionForCriticalMemoryRelief()
         await waitForModelOperationsToQuiesce()
-        let startedIn = stopGeneration
+        guard !wasStopped(since: startedIn) else {
+            publishCriticalMemoryReliefCompletion()
+            return
+        }
         let didHibernate = await metal4Engine.hibernate()
         if !wasStopped(since: startedIn) {
             metal4PrimedCloneUIIdentityKey = nil
-            metal4IsIdleHibernated = didHibernate
+            setMetal4IdleHibernated(didHibernate)
             clonePreparationState = .idle
         }
         publishCriticalMemoryReliefCompletion()
@@ -1857,7 +1882,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 if let metal4Engine {
                     await metal4Engine.unload()
                     metal4PrimedCloneUIIdentityKey = nil
-                    metal4IsIdleHibernated = false
+                    setMetal4IdleHibernated(false)
                 } else {
                     await runtime.unloadModel(forMemoryRelief: true)
                 }
@@ -2034,7 +2059,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             return try await runMetal4GenerationAttempt(
                 request,
                 actor: metal4Engine,
+                telemetryTerminalPolicy: telemetryTerminalPolicy,
                 cancellationIngress: cancellationIngress,
+                retryAttempt: retryAttempt,
                 operationGeneration: operationGeneration,
                 samplingConfiguration: samplingConfiguration
             )
@@ -2215,7 +2242,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             }
             await metal4Engine.unload()
             metal4PrimedCloneUIIdentityKey = nil
-            metal4IsIdleHibernated = false
+            setMetal4IdleHibernated(false)
             unloadEpoch &+= 1
             clonePreparationState = .idle
             return true
@@ -2707,6 +2734,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     /// it cannot fire mid-operation and decline without re-arming (P04-05);
     /// once the operation has finished, the resident model gets it back.
     private func rearmIdleUnloadIfResident() {
+        if metal4IsIdleHibernated, NativeMemoryPolicyResolver.deviceClass() == .iPhonePro {
+            return
+        }
         guard idleUnloadToken == nil,
               !criticalMemoryReliefAdmission.isClosed,
               case .loaded(let modelID) = loadState,
@@ -2889,21 +2919,25 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     /// Cancelling an active generation stays the caller's decision; this waits
     /// for it rather than trimming under it.
     public func trimMemory(level: NativeMemoryTrimLevel, reason: String) async {
+        let startedIn = stopGeneration
         guard level != .softTrim else {
-            await applyMemoryPressureTrim(level: level, reason: reason)
+            await applyMemoryPressureTrim(level: level, reason: reason, startedIn: startedIn)
             return
         }
         closeAdmissionForCriticalMemoryRelief()
         await waitForModelOperationsToQuiesce()
-        await applyMemoryPressureTrim(level: level, reason: reason)
+        if !wasStopped(since: startedIn) {
+            await applyMemoryPressureTrim(level: level, reason: reason, startedIn: startedIn)
+        }
         publishCriticalMemoryReliefCompletion()
     }
 
     private func applyMemoryPressureTrim(
         level: NativeMemoryTrimLevel,
-        reason: String
+        reason: String,
+        startedIn: UInt64? = nil
     ) async {
-        let startedIn = stopGeneration
+        let startedIn = startedIn ?? stopGeneration
         if level == .fullUnload {
             cancelIdleUnload()
         }
@@ -2925,13 +2959,13 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 let didHibernate = await metal4Engine.hibernate()
                 guard !wasStopped(since: startedIn) else { return }
                 metal4PrimedCloneUIIdentityKey = nil
-                metal4IsIdleHibernated = didHibernate
+                setMetal4IdleHibernated(didHibernate)
                 clonePreparationState = .idle
             case .fullUnload:
                 await metal4Engine.unload()
                 guard !wasStopped(since: startedIn) else { return }
                 metal4PrimedCloneUIIdentityKey = nil
-                metal4IsIdleHibernated = false
+                setMetal4IdleHibernated(false)
                 unloadEpoch &+= 1
                 loadState = .idle
                 clonePreparationState = .idle
@@ -3237,13 +3271,45 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         return await runtime.loadedModelID()
     }
 
+    private func makeMetal4GenerationTelemetry(
+        memoryPolicy: NativeMemoryPolicy
+    ) -> (recorder: NativeTelemetryRecorder?, sampler: NativeTelemetrySampler?) {
+        let recorder: NativeTelemetryRecorder?
+        if let injected = telemetryRecorder {
+            recorder = injected
+        } else if NativeTelemetryWorkPlan.buildsRecorder(
+            telemetryEnabled: TelemetryGate.resolvedEnabled,
+            mode: NativeTelemetryMode.current()
+        ) {
+            recorder = NativeTelemetryRecorder(clock: NativeTelemetryClock())
+        } else {
+            recorder = nil
+        }
+        let sampler: NativeTelemetrySampler? = {
+            guard let recorder,
+                  let sampleIntervalMS = NativeTelemetryMode.current().sampleIntervalMS(
+                      for: memoryPolicy.deviceClass
+                  ) else { return nil }
+            return NativeTelemetrySampler(
+                clock: recorder.clock,
+                sampleIntervalMS: sampleIntervalMS,
+                processRole: .engine,
+                boundaryRequirements: TelemetryBoundaryRequirement.engineGeneration
+            )
+        }()
+        return (recorder, sampler)
+    }
+
     private func ensureMetal4ModelLoaded(
         id: String,
-        capabilityProfile: NativeLoadCapabilityProfile
+        capabilityProfile: NativeLoadCapabilityProfile,
+        isBatch: Bool = false
     ) async throws -> (descriptor: ModelAssetDescriptor, modelDirectory: URL, didColdLoad: Bool) {
         guard let metal4Engine else {
             throw MLXTTSEngineError.notInitialized
         }
+        applyMemoryPolicyIfKnown(modelID: id, isBatch: isBatch)
+        let startedIn = stopGeneration
         guard let descriptor = modelAssetStore.descriptor(id: id) else {
             throw MLXTTSEngineError.unknownModel(id)
         }
@@ -3267,7 +3333,10 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             slidingWindow: parity.mimiDecoderSlidingWindow,
             splitHalfRotary: parity.mimiEncoderSplitHalfRotary
         )
-        metal4IsIdleHibernated = false
+        guard !wasStopped(since: startedIn) else {
+            throw CancellationError()
+        }
+        setMetal4IdleHibernated(false)
         if didColdLoad {
             metal4PrimedCloneUIIdentityKey = nil
         }
@@ -3277,47 +3346,103 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     private func runMetal4GenerationAttempt(
         _ request: GenerationRequest,
         actor: Metal4SpeechEngineActor,
+        telemetryTerminalPolicy: NativeTelemetryTerminalPolicy,
         cancellationIngress: GenerationCancellationIngress,
+        retryAttempt: Int,
         operationGeneration: UInt64,
         samplingConfiguration: VocelloQwen3SamplingConfiguration
     ) async throws -> GenerationResult {
         guard let appSupportDirectoryURL else {
             throw MLXTTSEngineError.notInitialized
         }
-        if case .clone(let reference) = request.payload {
-            do {
-                try await Metal4GenerationBridge.validateOneOffCloneReferenceIfNeeded(reference)
-            } catch let rejection as CloneReferenceQuality.Rejection {
-                throw NativeRuntimeError.wrapping(
-                    rejection,
-                    stage: .clonePreparation,
-                    message: rejection.localizedDescription
-                )
+        let memoryPolicy = NativeMemoryPolicyResolver.policy(
+            mode: request.mode,
+            isBatch: request.batchTotal != nil
+        )
+        applyMemoryPolicyIfKnown(modelID: request.modelID, isBatch: request.batchTotal != nil)
+        let (genTelemetryRecorder, genTelemetrySampler) = makeMetal4GenerationTelemetry(
+            memoryPolicy: memoryPolicy
+        )
+        await genTelemetrySampler?.start()
+        await genTelemetrySampler?.captureBoundary("before_preparation")
+        await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.requestValidated.telemetryStage)
+        await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.memoryAdmitted.telemetryStage)
+
+        let item: Metal4GenerationBridge.PreparedSynthesisItem
+        let initialWarmState: EngineWarmState = loadState.currentModelID == request.modelID ? .warm : .cold
+        do {
+            if case .clone(let reference) = request.payload {
+                do {
+                    try await Metal4GenerationBridge.validateOneOffCloneReferenceIfNeeded(reference)
+                } catch let rejection as CloneReferenceQuality.Rejection {
+                    throw NativeRuntimeError.wrapping(
+                        rejection,
+                        stage: .clonePreparation,
+                        message: rejection.localizedDescription
+                    )
+                }
             }
+            let capabilityProfile = loadCapabilityProfile(forModelID: request.modelID)
+            await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modelLoadStarted.telemetryStage)
+            await genTelemetrySampler?.captureBoundary("before_model_load")
+            let (descriptor, modelDirectory, didColdLoad) = try await ensureMetal4ModelLoaded(
+                id: request.modelID,
+                capabilityProfile: capabilityProfile,
+                isBatch: request.batchTotal != nil
+            )
+            await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modelLoaded.telemetryStage)
+            await genTelemetrySampler?.captureBoundary("after_model_load")
+            let warmState: EngineWarmState = didColdLoad ? .cold : .warm
+            let parity = Metal4GenerationBridge.ReferenceParityOptions.resolved()
+            await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.prewarmStarted.telemetryStage)
+            await genTelemetrySampler?.captureBoundary("before_mode_preparation")
+            item = try await Metal4GenerationBridge.prepareItem(
+                request: request,
+                modelDescriptor: descriptor,
+                modelDirectory: modelDirectory,
+                actor: actor,
+                audioPreparationService: audioPreparationService,
+                normalizedCloneReferenceDirectory: Self.normalizedCloneReferenceDirectory(
+                    in: appSupportDirectoryURL
+                ),
+                voicesDirectory: voicesDirectory,
+                speakerNativeLanguages: speakerNativeLanguages,
+                samplingConfiguration: samplingConfiguration,
+                parityOptions: parity,
+                warmState: warmState,
+                operationGeneration: operationGeneration,
+                loadCapabilityProfile: capabilityProfile,
+                retryAttempt: retryAttempt,
+                telemetryRecorder: genTelemetryRecorder,
+                telemetrySampler: genTelemetrySampler,
+                telemetryTerminalPolicy: telemetryTerminalPolicy,
+                diagnosticAppSupportBox: diagnosticAppSupportBox,
+                skipOneOffValidation: true
+            )
+            await genTelemetrySampler?.captureBoundary("after_mode_preparation")
+            await genTelemetrySampler?.captureBoundary("prewarm_skipped")
+            await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.prewarmCompleted.telemetryStage)
+            await genTelemetrySampler?.captureBoundary("after_preparation")
+        } catch {
+            let isCancelled = Self.isCancelledGenerationTerminal(
+                error,
+                cancellationReason: cancellationIngress.reason,
+                isTaskCancelled: Task.isCancelled
+            )
+            await Metal4GenerationBridge.writePreparationFailureTelemetry(
+                request: request,
+                generationID: request.generationID ?? UUID(),
+                samplingConfiguration: samplingConfiguration,
+                warmState: initialWarmState,
+                telemetryRecorder: genTelemetryRecorder,
+                telemetrySampler: genTelemetrySampler,
+                telemetryTerminalPolicy: telemetryTerminalPolicy,
+                diagnosticAppSupportBox: diagnosticAppSupportBox,
+                error: error,
+                isCancelled: isCancelled
+            )
+            throw error
         }
-        let (descriptor, modelDirectory, didColdLoad) = try await ensureMetal4ModelLoaded(
-            id: request.modelID,
-            capabilityProfile: loadCapabilityProfile(forModelID: request.modelID)
-        )
-        let warmState: EngineWarmState = didColdLoad ? .cold : .warm
-        let parity = Metal4GenerationBridge.ReferenceParityOptions.resolved()
-        let item = try await Metal4GenerationBridge.prepareItem(
-            request: request,
-            modelDescriptor: descriptor,
-            modelDirectory: modelDirectory,
-            actor: actor,
-            audioPreparationService: audioPreparationService,
-            normalizedCloneReferenceDirectory: Self.normalizedCloneReferenceDirectory(
-                in: appSupportDirectoryURL
-            ),
-            voicesDirectory: voicesDirectory,
-            speakerNativeLanguages: speakerNativeLanguages,
-            samplingConfiguration: samplingConfiguration,
-            parityOptions: parity,
-            warmState: warmState,
-            operationGeneration: operationGeneration,
-            skipOneOffValidation: true
-        )
         return try await Metal4GenerationBridge.runSingle(
             item: item,
             actor: actor,
@@ -3371,50 +3496,109 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         let startedIn = stopGeneration
         cancelIdleUnload()
         let firstRequest = requests[0]
+        let initialWarmState: EngineWarmState = loadState.currentModelID == sharedModelID ? .warm : .cold
+        let firstSamplingConfiguration = Qwen3TalkerSamplingOverride.samplingConfiguration(for: firstRequest)
+        let batchStartOperationGeneration = nextOperationGeneration
         loadState = .running(
             modelID: sharedModelID,
             label: firstRequest.engineActivityLabel,
             fraction: nil
         )
 
+        var preparedItems: [Metal4GenerationBridge.PreparedSynthesisItem] = []
+        var enteredRunBatch = false
         do {
             applyMemoryPolicyIfKnown(modelID: sharedModelID, isBatch: true)
+            let capabilityProfile = loadCapabilityProfile(forModelID: sharedModelID)
             let (descriptor, modelDirectory, didColdLoad) = try await ensureMetal4ModelLoaded(
                 id: sharedModelID,
-                capabilityProfile: loadCapabilityProfile(forModelID: sharedModelID)
+                capabilityProfile: capabilityProfile,
+                isBatch: true
             )
             let parity = Metal4GenerationBridge.ReferenceParityOptions.resolved()
             let normalizedCloneDir = Self.normalizedCloneReferenceDirectory(in: appSupportDirectoryURL)
-            var preparedItems: [Metal4GenerationBridge.PreparedSynthesisItem] = []
             preparedItems.reserveCapacity(requests.count)
 
             for (index, request) in requests.enumerated() {
                 try cancellationIngress.checkCancellation()
                 let opGen = nextOperationGeneration
                 nextOperationGeneration &+= 1
-                let samplingConfig = Qwen3TalkerSamplingOverride.samplingConfiguration(for: request)
+                let samplingConfig = index == 0
+                    ? firstSamplingConfiguration
+                    : Qwen3TalkerSamplingOverride.samplingConfiguration(for: request)
                 let warmState: EngineWarmState = (index == 0 && didColdLoad) ? .cold : .warm
-                let item = try await Metal4GenerationBridge.prepareItem(
-                    request: request,
-                    modelDescriptor: descriptor,
-                    modelDirectory: modelDirectory,
-                    actor: actor,
-                    audioPreparationService: audioPreparationService,
-                    normalizedCloneReferenceDirectory: normalizedCloneDir,
-                    voicesDirectory: voicesDirectory,
-                    speakerNativeLanguages: speakerNativeLanguages,
-                    samplingConfiguration: samplingConfig,
-                    parityOptions: parity,
-                    warmState: warmState,
-                    operationGeneration: opGen,
-                    streamingOverride: index == 0 ? request.shouldStream : false,
-                    skipOneOffValidation: true
+                let itemMemoryPolicy = NativeMemoryPolicyResolver.policy(
+                    mode: request.mode,
+                    isBatch: true
                 )
-                preparedItems.append(item)
+                let (itemRecorder, itemSampler) = makeMetal4GenerationTelemetry(
+                    memoryPolicy: itemMemoryPolicy
+                )
+                await itemSampler?.start()
+                await itemSampler?.captureBoundary("before_preparation")
+                await itemRecorder?.mark(stage: GenerationStartupBoundary.requestValidated.telemetryStage)
+                await itemRecorder?.mark(stage: GenerationStartupBoundary.memoryAdmitted.telemetryStage)
+                await itemRecorder?.mark(stage: GenerationStartupBoundary.modelLoadStarted.telemetryStage)
+                await itemSampler?.captureBoundary("before_model_load")
+                await itemRecorder?.mark(stage: GenerationStartupBoundary.modelLoaded.telemetryStage)
+                await itemSampler?.captureBoundary("after_model_load")
+                await itemRecorder?.mark(stage: GenerationStartupBoundary.prewarmStarted.telemetryStage)
+                await itemSampler?.captureBoundary("before_mode_preparation")
+                do {
+                    let item = try await Metal4GenerationBridge.prepareItem(
+                        request: request,
+                        modelDescriptor: descriptor,
+                        modelDirectory: modelDirectory,
+                        actor: actor,
+                        audioPreparationService: audioPreparationService,
+                        normalizedCloneReferenceDirectory: normalizedCloneDir,
+                        voicesDirectory: voicesDirectory,
+                        speakerNativeLanguages: speakerNativeLanguages,
+                        samplingConfiguration: samplingConfig,
+                        parityOptions: parity,
+                        warmState: warmState,
+                        operationGeneration: opGen,
+                        loadCapabilityProfile: capabilityProfile,
+                        retryAttempt: 0,
+                        telemetryRecorder: itemRecorder,
+                        telemetrySampler: itemSampler,
+                        telemetryTerminalPolicy: .publish,
+                        diagnosticAppSupportBox: diagnosticAppSupportBox,
+                        streamingOverride: index == 0 ? request.shouldStream : false,
+                        skipOneOffValidation: true
+                    )
+                    await itemSampler?.captureBoundary("after_mode_preparation")
+                    await itemSampler?.captureBoundary("prewarm_skipped")
+                    await itemRecorder?.mark(stage: GenerationStartupBoundary.prewarmCompleted.telemetryStage)
+                    await itemSampler?.captureBoundary("after_preparation")
+                    preparedItems.append(item)
+                } catch {
+                    let isCancelled = Self.isCancelledGenerationTerminal(
+                        error,
+                        cancellationReason: cancellationIngress.reason,
+                        isTaskCancelled: Task.isCancelled
+                    )
+                    await Metal4GenerationBridge.writePreparationFailureTelemetry(
+                        request: request,
+                        generationID: request.generationID ?? UUID(),
+                        samplingConfiguration: samplingConfig,
+                        warmState: warmState,
+                        telemetryRecorder: itemRecorder,
+                        telemetrySampler: itemSampler,
+                        telemetryTerminalPolicy: .publish,
+                        diagnosticAppSupportBox: diagnosticAppSupportBox,
+                        error: error,
+                        isCancelled: isCancelled
+                    )
+                    throw error
+                }
             }
 
+            let itemsToRun = preparedItems
+            preparedItems = []
+            enteredRunBatch = true
             let results = try await Metal4GenerationBridge.runBatch(
-                items: preparedItems,
+                items: itemsToRun,
                 batchSize: batchSize,
                 actor: actor,
                 cancellationIngress: cancellationIngress,
@@ -3440,18 +3624,36 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             )
             return results
         } catch {
-            if Self.isCancelledGenerationTerminal(
+            let isCancelled = Self.isCancelledGenerationTerminal(
                 error,
                 cancellationReason: cancellationIngress.reason,
                 isTaskCancelled: Task.isCancelled
-            ) {
+            )
+            // Stop and publish terminal telemetry for any already-prepared items if preparation failed before runBatch.
+            for item in preparedItems {
+                await Metal4GenerationBridge.writePreparationFailureTelemetry(
+                    request: item.request,
+                    generationID: item.generationID,
+                    samplingConfiguration: item.samplingConfiguration,
+                    warmState: item.telemetry.warmState,
+                    telemetryRecorder: item.telemetry.telemetryRecorder,
+                    telemetrySampler: item.telemetry.telemetrySampler,
+                    telemetryTerminalPolicy: item.telemetry.telemetryTerminalPolicy,
+                    diagnosticAppSupportBox: item.telemetry.diagnosticAppSupportBox,
+                    error: error,
+                    isCancelled: isCancelled
+                )
+            }
+            if isCancelled {
                 let unloaded = await unloadAfterCapturedRuntimeFailureIfNeeded(error)
                 let residentModelID: String? = unloaded ? nil : await activeLoadedModelID()
                 if !wasStopped(since: startedIn) {
                     if let residentModelID {
                         loadState = .loaded(modelID: residentModelID)
                         await reconcilePrimedClonePreparationWithRuntime()
-                        rearmIdleUnloadAfterCancelledTake(firstRequest, residentModelID: residentModelID)
+                        if !wasStopped(since: startedIn) {
+                            rearmIdleUnloadAfterCancelledTake(firstRequest, residentModelID: residentModelID)
+                        }
                     } else {
                         loadState = .idle
                         clonePreparationState = .idle
@@ -3464,6 +3666,23 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 error,
                 allocationRetryAttempted: false
             )
+            if !enteredRunBatch {
+                GenerationFailureDiagnosticLogger.shared.log(
+                    surfacedMessage: surfacedError.localizedDescription,
+                    stage: surfacedError.stage.description,
+                    underlyingError: error,
+                    request: firstRequest,
+                    receipt: Self.failureReceipt(
+                        request: firstRequest,
+                        generationID: firstRequest.generationID ?? UUID(),
+                        effectiveSeed: firstSamplingConfiguration.effectiveSeed,
+                        warmState: initialWarmState,
+                        retryAttempt: 0,
+                        operationGeneration: batchStartOperationGeneration
+                    ),
+                    appSupportDirectory: diagnosticAppSupportBox.url
+                )
+            }
             await handleGenerationFailure(
                 surfacedError,
                 request: firstRequest,

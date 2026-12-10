@@ -4,6 +4,7 @@ import os
 import XCTest
 @testable import QwenVoiceCore
 import VocelloMetal4Core
+import VocelloQwen3Core
 import VocelloSharedPolicies
 
 @MainActor
@@ -38,6 +39,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
 
         let preferredParallelBatchSize: Int
         let supportsFastHibernation: Bool
+        @Published private(set) var isModelHibernated = false
 
         /// When true, `events(for:)` returns an open stream that never yields a
         /// terminal event (used to prove `TTSEngineStore.generateBatch` never
@@ -76,8 +78,13 @@ final class Metal4HostIntegrationTests: XCTestCase {
         func stop() {}
         func initialize(appSupportDirectory: URL) async throws {}
         func ping() async throws -> Bool { true }
-        func loadModel(id: String) async throws {}
-        func unloadModel() async throws { unloadCount += 1 }
+        func loadModel(id: String) async throws {
+            isModelHibernated = false
+        }
+        func unloadModel() async throws {
+            unloadCount += 1
+            isModelHibernated = false
+        }
         func prepareAudio(_ request: AudioPreparationRequest) async throws -> AudioNormalizationResult {
             throw TTSEngineError.unsupportedRequest("unused")
         }
@@ -140,6 +147,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
 
         func hibernateModel(reason: String) async {
             hibernateReasons.append(reason)
+            isModelHibernated = true
         }
 
         func listPreparedVoices() async throws -> [PreparedVoice] { [] }
@@ -799,5 +807,329 @@ final class Metal4HostIntegrationTests: XCTestCase {
                 maximumCodecTokens: 4_096
             )
         )
+    }
+
+    func testHibernatedEngineSkipsRedundantBackgroundReleaseTimeAndResetsOnReload() async throws {
+        let mock = BatchHibernatingMockEngine(supportsFastHibernation: true)
+        let backend = AnyTTSEngineBackend(
+            engine: mock,
+            supportsSavedVoiceMutation: true,
+            supportsModelManagementMutation: true,
+            supportedModes: [.custom, .design, .clone],
+            voiceCloningConsent: { VoiceCloningConsentPolicy(isConsentRecorded: true) }
+        )
+        let store = TTSEngineStore(backend: backend)
+
+        XCTAssertFalse(store.isModelHibernated)
+        XCTAssertTrue(
+            store.hasInFlightPreparationOrLoadedModel,
+            "Awake loaded model needs a background release grant"
+        )
+
+        await store.hibernateModel(reason: "background")
+        XCTAssertTrue(store.isModelHibernated)
+        XCTAssertFalse(
+            store.hasInFlightPreparationOrLoadedModel,
+            "Already-hibernated Metal 4 model must not request redundant UIBackgroundTasks (B-01)"
+        )
+
+        try await store.loadModel(id: "custom")
+        XCTAssertFalse(store.isModelHibernated)
+        XCTAssertTrue(
+            store.hasInFlightPreparationOrLoadedModel,
+            "Woken/reloaded model must request background release time again"
+        )
+    }
+
+    func testMetal4PrepareItemPopulatesAllReceiptFieldsAndPreservesEOSSuppressionFloor() async throws {
+        let registry = try ContractBackedModelRegistry(manifestURL: contractURL)
+        let customModel = try XCTUnwrap(registry.models.first { $0.mode == .custom })
+        let descriptor = ModelAssetDescriptor(
+            model: customModel,
+            version: customModel.artifactVersion,
+            artifacts: []
+        )
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Metal4PrepareReceipt-\(UUID().uuidString)", isDirectory: true)
+        let modelDir = root.appendingPathComponent("model", isDirectory: true)
+        let normDir = root.appendingPathComponent("norm", isDirectory: true)
+        try FileManager.default.createDirectory(at: modelDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: normDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let configJSON = #"{"quantization":{"bits":4,"group_size":64}}"#
+        try Data(configJSON.utf8).write(to: modelDir.appendingPathComponent("config.json"))
+        let expectedTokenizerSHA = String(repeating: "a", count: 64)
+        let manifest = ModelAssetIntegrityManifest(
+            repo: customModel.huggingFaceRepo,
+            revision: customModel.huggingFaceRevision ?? String(repeating: "b", count: 40),
+            targetFolder: customModel.folder,
+            createdAtUTC: "2026-12-10T00:00:00Z",
+            files: [
+                ModelAssetIntegrityManifest.FileEntry(
+                    path: "speech_tokenizer/model.safetensors",
+                    size: 128,
+                    sha256: expectedTokenizerSHA
+                ),
+            ]
+        )
+        let manifestData = try JSONEncoder().encode(manifest)
+        try manifestData.write(
+            to: modelDir.appendingPathComponent(ModelAssetIntegrityManifest.filename)
+        )
+
+        let request = GenerationRequest(
+            mode: .custom,
+            modelID: descriptor.id,
+            text: "Hello from Vocello four.",
+            outputPath: root.appendingPathComponent("out.wav").path,
+            shouldStream: true,
+            languageHint: "english",
+            payload: .custom(speakerID: "serena", deliveryStyle: "Warm and calm."),
+            generationID: UUID(),
+            seed: 12345
+        )
+        let actor = Metal4SpeechEngineActor()
+        let audioPrep = NativeAudioPreparationService()
+        let baseSampling = Qwen3TalkerSamplingOverride.samplingConfiguration(for: request)
+
+        // B-03: eosSuppressionFrames = 0 must NEVER drop minimumFramesBeforeEOS below 2.
+        let zeroSuppressSampling = VocelloQwen3SamplingConfiguration(
+            algorithmVersion: baseSampling.algorithmVersion,
+            effectiveSeed: baseSampling.effectiveSeed,
+            talker: baseSampling.talker,
+            subtalker: baseSampling.subtalker,
+            repetitionPenalty: baseSampling.repetitionPenalty,
+            maxNewTokens: baseSampling.maxNewTokens,
+            eosSuppressionFrames: 0,
+            referenceParity: baseSampling.referenceParity
+        )
+        let zeroItem = try await Metal4GenerationBridge.prepareItem(
+            request: request,
+            modelDescriptor: descriptor,
+            modelDirectory: modelDir,
+            actor: actor,
+            audioPreparationService: audioPrep,
+            normalizedCloneReferenceDirectory: normDir,
+            voicesDirectory: nil,
+            speakerNativeLanguages: ["serena": "english"],
+            samplingConfiguration: zeroSuppressSampling,
+            parityOptions: .production,
+            warmState: .warm,
+            operationGeneration: 7,
+            loadCapabilityProfile: .customOnly,
+            retryAttempt: 1,
+            streamingOverride: false
+        )
+        XCTAssertEqual(zeroItem.synthesisRequest.minimumFramesBeforeEOS, 2)
+        XCTAssertEqual(zeroItem.synthesisRequest.eosSuppressionFrames, 0)
+        XCTAssertFalse(zeroItem.synthesisRequest.streaming, "S-02: streamingOverride must control synthesis streaming")
+
+        // B-04: verify all populated GenerationRequestReceipt provenance fields.
+        let receipt = zeroItem.requestReceipt
+        XCTAssertEqual(receipt.conditioningMode, "custom_voice")
+        XCTAssertEqual(receipt.finalModelLanguage, "english")
+        XCTAssertEqual(receipt.samplingEOSSuppressionFrames, 0)
+        XCTAssertEqual(receipt.retryAttempt, 1)
+        XCTAssertEqual(receipt.operationGeneration, 7)
+        XCTAssertNotNil(receipt.samplingPolicy)
+        XCTAssertEqual(receipt.samplingPolicy?.effectiveSeed, 12345)
+        XCTAssertEqual(receipt.modelRuntimeIdentity?.resolvedModelID, descriptor.id)
+        XCTAssertEqual(receipt.modelRuntimeIdentity?.quantization, "4bit")
+        XCTAssertEqual(receipt.modelRuntimeIdentity?.speechTokenizerDigest, expectedTokenizerSHA)
+        XCTAssertEqual(receipt.modelRuntimeIdentity?.nativeLoadCapabilityProfile, NativeLoadCapabilityProfile.customOnly.rawValue)
+        XCTAssertNotNil(receipt.modelRuntimeIdentity?.integrityManifestDigest)
+
+        // B-03: positive eosSuppressionFrames plumbs watch-and-hold window while keeping floor at 2.
+        let holdSampling = VocelloQwen3SamplingConfiguration(
+            algorithmVersion: baseSampling.algorithmVersion,
+            effectiveSeed: baseSampling.effectiveSeed,
+            talker: baseSampling.talker,
+            subtalker: baseSampling.subtalker,
+            repetitionPenalty: baseSampling.repetitionPenalty,
+            maxNewTokens: baseSampling.maxNewTokens,
+            eosSuppressionFrames: 5,
+            referenceParity: baseSampling.referenceParity
+        )
+        let holdItem = try await Metal4GenerationBridge.prepareItem(
+            request: request,
+            modelDescriptor: descriptor,
+            modelDirectory: modelDir,
+            actor: actor,
+            audioPreparationService: audioPrep,
+            normalizedCloneReferenceDirectory: normDir,
+            voicesDirectory: nil,
+            speakerNativeLanguages: ["serena": "english"],
+            samplingConfiguration: holdSampling,
+            parityOptions: .production,
+            warmState: .cold,
+            operationGeneration: 8
+        )
+        XCTAssertEqual(holdItem.synthesisRequest.minimumFramesBeforeEOS, 2)
+        XCTAssertEqual(holdItem.synthesisRequest.eosSuppressionFrames, 5)
+        XCTAssertEqual(holdItem.requestReceipt.samplingEOSSuppressionFrames, 5)
+    }
+
+    private actor SpyAudioPreparationService: AudioPreparationService {
+        private(set) var callCount = 0
+
+        func normalizeAudio(_ request: AudioPreparationRequest) async throws -> AudioNormalizationResult {
+            callCount += 1
+            return AudioNormalizationResult(
+                sourcePath: request.inputURL.path,
+                normalizedPath: request.inputURL.path,
+                sampleRate: 24_000,
+                channelCount: 1,
+                frameCount: 24_000,
+                durationSeconds: 1.0,
+                byteSize: 48_044,
+                wasAlreadyCanonical: true,
+                fingerprint: "spy-fp"
+            )
+        }
+    }
+
+    /// Runs `operation` inside a task that is GUARANTEED already cancelled before
+    /// `operation` begins, avoiding any scheduling race between Task start and `.cancel()`.
+    private func runInsideAlreadyCancelledTask<T: Sendable>(
+        _ operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        let task = Task<T, Error> {
+            for await _ in stream {}
+            return try await operation()
+        }
+        task.cancel()
+        continuation.finish()
+        return try await task.value
+    }
+
+    func testMetal4SpeechEngineActorChecksCancellationBeforeGPUDispatchAndCachesLookup() async throws {
+        let actor = Metal4SpeechEngineActor()
+        let missing = await actor.cachedClonePrompt(for: "nonexistent-digest")
+        XCTAssertNil(missing)
+
+        // S-05 / Should-Fix #6 & #9: deterministically pre-cancelled tasks must throw
+        // CancellationError before touching weights or waking a hibernated synthesizer.
+        do {
+            _ = try await runInsideAlreadyCancelledTask {
+                try await actor.extractClonePrompt(
+                    referenceAudio24kHz: [0.1, 0.2, 0.3],
+                    refText: "hello",
+                    iclMode: true,
+                    conditioningDigest: "cancel-digest",
+                    trimAndFadeEdges: true,
+                    trailingSilenceSamples: 0
+                )
+            }
+            XCTFail("Expected CancellationError when task is cancelled before extractClonePrompt")
+        } catch is CancellationError {
+            // Expected
+        }
+
+        do {
+            _ = try await runInsideAlreadyCancelledTask {
+                try await actor.markPCM(
+                    [0.1, 0.2],
+                    weightsURL: URL(fileURLWithPath: "/nonexistent/audioseal.safetensors")
+                )
+            }
+            XCTFail("Expected CancellationError when task is cancelled before markPCM")
+        } catch is CancellationError {
+            // Expected
+        }
+
+        let dummySynthReq = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: "hi",
+            language: "english",
+            mode: .customVoice(speaker: "serena", instruct: nil),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 4,
+            minimumFramesBeforeEOS: 2,
+            streaming: false,
+            applyWatermark: false
+        )
+        do {
+            _ = try await actor.synthesizeSingle(dummySynthReq, isCancelled: { true })
+            XCTFail("Expected CancellationError when isCancelled() is true before synthesizeSingle")
+        } catch is CancellationError {
+            // Expected
+        }
+        do {
+            _ = try await actor.synthesizeBatch([dummySynthReq], batchSize: 2, isCancelled: { true })
+            XCTFail("Expected CancellationError when isCancelled() is true before synthesizeBatch")
+        } catch is CancellationError {
+            // Expected
+        }
+    }
+
+    func testMetal4PrimeCloneReferencePropagatesUnreadableSidecarTranscriptError() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Metal4Sidecar-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // Write a valid 24 kHz canonical WAV and a corrupt (non-UTF-8) sibling .txt sidecar.
+        let audioURL = root.appendingPathComponent("saved_voice.wav")
+        let samples: [Int16] = (0 ..< 24_000).map { i in
+            Int16((sin(2 * Double.pi * 220 * Double(i) / 24_000) * 6_000).rounded())
+        }
+        try AtomicPCM16WAVWriter.write(pcmSamples: samples, sampleRate: 24_000, outputURL: audioURL)
+        let sidecarURL = root.appendingPathComponent("saved_voice.txt")
+        try Data([0xFF, 0xFE, 0x80, 0x81]).write(to: sidecarURL)
+
+        let ref = CloneReference(
+            audioPath: audioURL.path,
+            transcript: nil,
+            preparedVoiceID: "saved_voice"
+        )
+        let actor = Metal4SpeechEngineActor()
+        let spyPrep = SpyAudioPreparationService()
+        do {
+            _ = try await Metal4GenerationBridge.primeCloneReference(
+                modelID: "pro_clone",
+                reference: ref,
+                actor: actor,
+                audioPreparationService: spyPrep,
+                normalizedCloneReferenceDirectory: root,
+                voicesDirectory: root,
+                parityOptions: .production,
+                skipOneOffValidation: true
+            )
+            XCTFail("S-04: corrupt UTF-8 sidecar transcript must throw instead of silently falling back to x-vector")
+        } catch let error as NSError {
+            XCTAssertFalse(error is MLXTTSEngineError, "Must fail at sidecar read, not later at actor.extractClonePrompt")
+            XCTAssertEqual(error.domain, NSCocoaErrorDomain)
+            XCTAssertTrue(
+                [
+                    CocoaError.fileReadCorruptFile.rawValue,
+                    CocoaError.fileReadInapplicableStringEncoding.rawValue,
+                ].contains(error.code),
+                "Unexpected CocoaError code \(error.code) for corrupt UTF-8 sidecar"
+            )
+            let calls = await spyPrep.callCount
+            XCTAssertEqual(calls, 0, "Sidecar read failure must abort before calling normalizeAudio")
+        }
+    }
+
+    func testRunawaySilenceTrackerCatchesThreeSecondTailForBatchNonStreamingSegments() {
+        // S-03: verifies the exact RunawaySilenceTracker check applied to batch segments 1..<N.
+        let sampleRate = 24_000
+        let speech = [Int16](repeating: 4_000, count: sampleRate / 2)
+        let shortSilence = [Int16](repeating: 0, count: sampleRate / 2)
+        let longSilence = [Int16](repeating: 0, count: sampleRate * 3 + 1_000)
+
+        var okTracker = RunawaySilenceTracker()
+        XCTAssertNil(okTracker.observeChunk(speech + shortSilence, streaming: true, sampleRate: sampleRate))
+
+        var runawayTracker = RunawaySilenceTracker()
+        let rejection = runawayTracker.observeChunk(
+            speech + longSilence,
+            streaming: true,
+            sampleRate: sampleRate
+        )
+        XCTAssertNotNil(rejection)
+        XCTAssertEqual(rejection?.failureCode, .audioQualityRejected)
     }
 }

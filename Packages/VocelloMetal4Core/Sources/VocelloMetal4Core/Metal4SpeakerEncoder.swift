@@ -340,7 +340,7 @@ public final class Metal4SpeakerEncoder {
         self.stagedBuffer = stagedBuf
 
         var usesZeroCopy = false
-        func finalizeAddress(_ src: ResolvedSource) -> UInt64 {
+        func finalizeAddress(_ src: ResolvedSource, usesZeroCopy: inout Bool) -> UInt64 {
             switch src {
             case .zeroCopy(let addr):
                 usesZeroCopy = true
@@ -349,10 +349,10 @@ public final class Metal4SpeakerEncoder {
                 return (stagedBuf?.gpuAddress ?? 0) + UInt64(off)
             }
         }
-        func finalizeConv(_ p: PendingConv) -> ConvWeights {
+        func finalizeConv(_ p: PendingConv, usesZeroCopy: inout Bool) -> ConvWeights {
             ConvWeights(
-                weightAddress: finalizeAddress(p.w),
-                biasAddress: finalizeAddress(p.b),
+                weightAddress: finalizeAddress(p.w, usesZeroCopy: &usesZeroCopy),
+                biasAddress: finalizeAddress(p.b, usesZeroCopy: &usesZeroCopy),
                 inChannels: p.inC,
                 outChannels: p.outC,
                 kernelSize: p.k,
@@ -360,20 +360,20 @@ public final class Metal4SpeakerEncoder {
             )
         }
 
-        self.block0 = finalizeConv(pBlock0)
+        self.block0 = finalizeConv(pBlock0, usesZeroCopy: &usesZeroCopy)
         self.stages = pStages.map { st in
             SERes2NetStage(
-                tdnn1: finalizeConv(st.tdnn1),
-                res2Blocks: st.res2.map(finalizeConv),
-                tdnn2: finalizeConv(st.tdnn2),
-                seConv1: finalizeConv(st.se1),
-                seConv2: finalizeConv(st.se2)
+                tdnn1: finalizeConv(st.tdnn1, usesZeroCopy: &usesZeroCopy),
+                res2Blocks: st.res2.map { finalizeConv($0, usesZeroCopy: &usesZeroCopy) },
+                tdnn2: finalizeConv(st.tdnn2, usesZeroCopy: &usesZeroCopy),
+                seConv1: finalizeConv(st.se1, usesZeroCopy: &usesZeroCopy),
+                seConv2: finalizeConv(st.se2, usesZeroCopy: &usesZeroCopy)
             )
         }
-        self.mfa = finalizeConv(pMFA)
-        self.aspTdnn = finalizeConv(pAspTdnn)
-        self.aspConv = finalizeConv(pAspConv)
-        self.fc = finalizeConv(pFC)
+        self.mfa = finalizeConv(pMFA, usesZeroCopy: &usesZeroCopy)
+        self.aspTdnn = finalizeConv(pAspTdnn, usesZeroCopy: &usesZeroCopy)
+        self.aspConv = finalizeConv(pAspConv, usesZeroCopy: &usesZeroCopy)
+        self.fc = finalizeConv(pFC, usesZeroCopy: &usesZeroCopy)
 
         self.usesZeroCopyMappedBuffer = usesZeroCopy
         var residentBuffers: [any MTLBuffer] = []

@@ -9,6 +9,7 @@ public struct TTSEngineFrontendState: Equatable, Sendable {
     public let latestEvent: GenerationEvent?
     public let visibleErrorMessage: String?
     public let unloadEpoch: UInt64
+    public let isModelHibernated: Bool
 
     public init(
         isReady: Bool,
@@ -17,7 +18,8 @@ public struct TTSEngineFrontendState: Equatable, Sendable {
         clonePreparationState: ClonePreparationState,
         latestEvent: GenerationEvent?,
         visibleErrorMessage: String?,
-        unloadEpoch: UInt64 = 0
+        unloadEpoch: UInt64 = 0,
+        isModelHibernated: Bool = false
     ) {
         self.isReady = isReady
         self.lifecycleState = lifecycleState
@@ -26,13 +28,15 @@ public struct TTSEngineFrontendState: Equatable, Sendable {
         self.latestEvent = latestEvent
         self.visibleErrorMessage = visibleErrorMessage
         self.unloadEpoch = unloadEpoch
+        self.isModelHibernated = isModelHibernated
     }
 
     public init(
         snapshot: TTSEngineSnapshot,
         latestEvent: GenerationEvent? = nil,
         lifecycleState: EngineLifecycleState? = nil,
-        unloadEpoch: UInt64 = 0
+        unloadEpoch: UInt64 = 0,
+        isModelHibernated: Bool = false
     ) {
         let resolvedLifecycleState = lifecycleState
             ?? Self.defaultLifecycleState(
@@ -47,7 +51,8 @@ public struct TTSEngineFrontendState: Equatable, Sendable {
             clonePreparationState: snapshot.clonePreparationState,
             latestEvent: latestEvent,
             visibleErrorMessage: snapshot.visibleErrorMessage,
-            unloadEpoch: unloadEpoch
+            unloadEpoch: unloadEpoch,
+            isModelHibernated: isModelHibernated
         )
     }
 
@@ -62,7 +67,8 @@ public struct TTSEngineFrontendState: Equatable, Sendable {
             clonePreparationState: clonePreparationState,
             latestEvent: latestEvent ?? self.latestEvent,
             visibleErrorMessage: visibleErrorMessage,
-            unloadEpoch: unloadEpoch
+            unloadEpoch: unloadEpoch,
+            isModelHibernated: isModelHibernated
         )
     }
 
@@ -74,7 +80,8 @@ public struct TTSEngineFrontendState: Equatable, Sendable {
             clonePreparationState: clonePreparationState,
             latestEvent: latestEvent?.withoutPreviewAudioPayload(),
             visibleErrorMessage: visibleErrorMessage,
-            unloadEpoch: unloadEpoch
+            unloadEpoch: unloadEpoch,
+            isModelHibernated: isModelHibernated
         )
     }
 
@@ -323,5 +330,10 @@ public protocol TTSEngineBatchGenerating: AnyObject {
 @MainActor
 public protocol TTSEngineHibernating: AnyObject {
     var supportsFastHibernation: Bool { get }
+    var isModelHibernated: Bool { get }
     func hibernateModel(reason: String) async
+}
+
+public extension TTSEngineHibernating {
+    var isModelHibernated: Bool { false }
 }

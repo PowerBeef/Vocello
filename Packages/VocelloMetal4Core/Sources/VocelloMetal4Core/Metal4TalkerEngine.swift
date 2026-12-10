@@ -100,6 +100,22 @@ public final class Metal4TalkerEngine {
         public let isEOS: Bool
         public let entropy: Float
         public let eosProbability: Float
+        /// `true` when `suppressFirstEOS` caught an initial EOS draw and redrew the step without EOS.
+        public let didSuppressEOS: Bool
+
+        public init(
+            codes: [Int32],
+            isEOS: Bool,
+            entropy: Float,
+            eosProbability: Float,
+            didSuppressEOS: Bool = false
+        ) {
+            self.codes = codes
+            self.isEOS = isEOS
+            self.entropy = entropy
+            self.eosProbability = eosProbability
+            self.didSuppressEOS = didSuppressEOS
+        }
     }
 
     // Mirror structs matching TalkerKernels.metal exactly.
@@ -1339,7 +1355,8 @@ public final class Metal4TalkerEngine {
         talkerSampling: SamplingConfig = .greedy(),
         subtalkerSampling: SamplingConfig = .greedy(),
         stepIndex: Int = 0,
-        allowsEOS: Bool = true
+        allowsEOS: Bool = true,
+        suppressFirstEOS: Bool = false
     ) throws -> FrameResult {
         let cfg = configuration
         try validateSampling(talkerSampling)
@@ -1586,6 +1603,65 @@ public final class Metal4TalkerEngine {
             guard introspect[0].isFinite, introspect[1].isFinite else {
                 throw Metal4Error.gpuExecutionFailed("Talker produced non-finite logits during frame generation.")
             }
+
+            // GEN-NOEOS diagnostic watch-and-hold: if the step was allowed to sample EOS and
+            // first drew EOS while armed, restore the Talker hidden state into `state.cpEmbedInBuf[0]`
+            // (which the first CodePredictor pass loop overwrote on passes 1..<passCount), redraw
+            // code_0 from the already-computed `state.logitsBuf` with EOS unavailable, and re-run
+            // only the CodePredictor.
+            var didSuppressEOS = false
+            if suppressFirstEOS && allowsEOS && Int(codes[0]) == cfg.codecEosTokenId {
+                _ = unsafe memcpy(
+                    state.cpEmbedInBuf.contents(),
+                    tActB.contents().advanced(by: lastHiddenByteOffset),
+                    cfg.hiddenSize * 4
+                )
+                var redrawSampleP = makeSampleParams(
+                    vocabSize: cfg.vocabSize,
+                    codecVocabSize: cfg.codecVocabSize,
+                    eosTokenId: UInt32(cfg.codecEosTokenId),
+                    allowsEOS: false,
+                    suppressAboveCodec: true,
+                    sampling: talkerSampling,
+                    outCodeOffset: 0,
+                    updateSeenMask: false,
+                    computeIntrospect: false,
+                    stepCounter: UInt32(stepIndex),
+                    codebookIndex: 0x1000
+                )
+                withUnsafeBytes(of: &redrawSampleP) { src in
+                    if let base = src.baseAddress {
+                        _ = unsafe memcpy(state.talkerSampleParamBuf.contents(), base, src.count)
+                    }
+                }
+                try runtime.submitAndWait(temporaryBuffers: [], retainedBuffers: retained) { encoder, args in
+                    args.setAddress(state.logitsBuf.gpuAddress, index: 0)
+                    args.setAddress(state.seenMaskBuf.gpuAddress, index: 1)
+                    args.setAddress(state.codesOutBuf.gpuAddress, index: 2)
+                    args.setAddress(state.introspectOutBuf.gpuAddress, index: 3)
+                    args.setAddress(state.talkerSampleParamBuf.gpuAddress, index: 4)
+                    encoder.setComputePipelineState(samplePipe)
+                    encoder.setArgumentTable(args)
+                    encoder.dispatchThreadgroups(
+                        threadgroupsPerGrid: MTLSize(width: 1, height: 1, depth: 1),
+                        threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                    )
+                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                    encodeCodePredictorLoop(
+                        encoder, args,
+                        state: state,
+                        cpParams: state.cpParams,
+                        nextCodecTargetBuf: writeCodecBuf
+                    )
+                }
+                codes.withUnsafeMutableBytes { dst in
+                    if let base = dst.baseAddress {
+                        _ = unsafe memcpy(base, state.codesOutBuf.contents(), cfg.numCodeGroups * 4)
+                    }
+                }
+                didSuppressEOS = true
+            }
+
             guard codes[0] >= 0 && Int(codes[0]) < cfg.vocabSize else {
                 throw Metal4Error.gpuExecutionFailed("Talker produced invalid token \(codes[0]).")
             }
@@ -1607,7 +1683,8 @@ public final class Metal4TalkerEngine {
                 codes: codes,
                 isEOS: Int(codes[0]) == cfg.codecEosTokenId,
                 entropy: introspect[0],
-                eosProbability: introspect[1]
+                eosProbability: introspect[1],
+                didSuppressEOS: didSuppressEOS
             )
         } catch {
             if isNewState {

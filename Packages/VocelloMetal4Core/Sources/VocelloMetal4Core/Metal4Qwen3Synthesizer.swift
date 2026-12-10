@@ -22,6 +22,32 @@ public final class Metal4Qwen3Synthesizer {
         case cancelled
     }
 
+    /// GEN-NOEOS diagnostic watch-and-hold window mirroring `Qwen3EOSSuppressionWindow`:
+    /// keeps the invariant production minimum floor separate from post-first-EOS suppression.
+    public struct EOSSuppressionWindow: Sendable, Equatable {
+        public let frames: Int
+        public private(set) var startFrame: Int?
+
+        public init(frames: Int) {
+            self.frames = max(0, frames)
+        }
+
+        public func allowsEOS(generatedCodeCount: Int, productionMinimum: Int) -> Bool {
+            guard generatedCodeCount >= productionMinimum else { return false }
+            guard let startFrame else { return true }
+            return generatedCodeCount >= startFrame + frames
+        }
+
+        public func watchesForFirstEOS(allowsEOS: Bool) -> Bool {
+            frames > 0 && startFrame == nil && allowsEOS
+        }
+
+        public mutating func open(atGeneratedCodeCount count: Int) {
+            guard frames > 0, startFrame == nil else { return }
+            startFrame = count
+        }
+    }
+
     public struct SynthesisRequest: Sendable, Equatable {
         public let text: String
         public let language: String
@@ -31,6 +57,8 @@ public final class Metal4Qwen3Synthesizer {
         public let subtalkerSampling: Metal4TalkerEngine.SamplingConfig
         public let maxNewTokens: Int
         public let minimumFramesBeforeEOS: Int
+        /// Diagnostics-only post-first-EOS watch-and-hold window (`nil` in production).
+        public let eosSuppressionFrames: Int?
         /// When non-nil, uses rotating pinned-prefix Talker KV cache with `keep = prefillSeqLen`
         /// and sliding tail `window = kvWindow` (constrained-memory tiers).
         public let kvWindow: Int?
@@ -50,6 +78,7 @@ public final class Metal4Qwen3Synthesizer {
             subtalkerSampling: Metal4TalkerEngine.SamplingConfig = .greedy(),
             maxNewTokens: Int = 2_048,
             minimumFramesBeforeEOS: Int = 2,
+            eosSuppressionFrames: Int? = nil,
             kvWindow: Int? = nil,
             streaming: Bool = true,
             firstChunkFrames: Int = 4,
@@ -66,6 +95,7 @@ public final class Metal4Qwen3Synthesizer {
             self.subtalkerSampling = subtalkerSampling
             self.maxNewTokens = maxNewTokens
             self.minimumFramesBeforeEOS = minimumFramesBeforeEOS
+            self.eosSuppressionFrames = eosSuppressionFrames
             self.kvWindow = kvWindow
             self.streaming = streaming
             self.firstChunkFrames = firstChunkFrames
@@ -85,11 +115,44 @@ public final class Metal4Qwen3Synthesizer {
         public let finishReason: FinishReason
         public let prefillSeqLen: Int
         public let targetTokenCount: Int
+        public let eosSuppressionStartFrame: Int?
         public let prefillMilliseconds: Double
         public let decodeMilliseconds: Double
         public let mimiMilliseconds: Double
         public let watermarkMilliseconds: Double
         public let totalMilliseconds: Double
+
+        public init(
+            audio: [Float],
+            sampleRate: Int,
+            codes: [[Int32]],
+            entropies: [Float],
+            eosProbabilities: [Float],
+            finishReason: FinishReason,
+            prefillSeqLen: Int,
+            targetTokenCount: Int,
+            eosSuppressionStartFrame: Int? = nil,
+            prefillMilliseconds: Double,
+            decodeMilliseconds: Double,
+            mimiMilliseconds: Double,
+            watermarkMilliseconds: Double,
+            totalMilliseconds: Double
+        ) {
+            self.audio = audio
+            self.sampleRate = sampleRate
+            self.codes = codes
+            self.entropies = entropies
+            self.eosProbabilities = eosProbabilities
+            self.finishReason = finishReason
+            self.prefillSeqLen = prefillSeqLen
+            self.targetTokenCount = targetTokenCount
+            self.eosSuppressionStartFrame = eosSuppressionStartFrame
+            self.prefillMilliseconds = prefillMilliseconds
+            self.decodeMilliseconds = decodeMilliseconds
+            self.mimiMilliseconds = mimiMilliseconds
+            self.watermarkMilliseconds = watermarkMilliseconds
+            self.totalMilliseconds = totalMilliseconds
+        }
     }
 
     public struct LoadOptions: Sendable, Equatable {
@@ -424,10 +487,15 @@ public final class Metal4Qwen3Synthesizer {
         var prefillDuration = Duration.zero
         var decodeDuration = Duration.zero
         var finishReason: FinishReason = .maximumTokens
+        var eosSuppression = request.eosSuppressionFrames.map(EOSSuppressionWindow.init(frames:))
 
         for step in 0 ..< request.maxNewTokens {
             if isCancelled?() == true { throw CancellationError() }
-            let allowsEOS = step >= request.minimumFramesBeforeEOS
+            let allowsEOS = eosSuppression?.allowsEOS(
+                generatedCodeCount: codes.count,
+                productionMinimum: request.minimumFramesBeforeEOS
+            ) ?? (codes.count >= request.minimumFramesBeforeEOS)
+            let watchesForFirstEOS = eosSuppression?.watchesForFirstEOS(allowsEOS: allowsEOS) ?? false
             let stepStart = ContinuousClock.now
             let frame: Metal4TalkerEngine.FrameResult
             if step == 0 {
@@ -438,7 +506,8 @@ public final class Metal4Qwen3Synthesizer {
                     talkerSampling: request.talkerSampling,
                     subtalkerSampling: request.subtalkerSampling,
                     stepIndex: 0,
-                    allowsEOS: allowsEOS
+                    allowsEOS: allowsEOS,
+                    suppressFirstEOS: watchesForFirstEOS
                 )
                 prefillDuration = stepStart.elapsed
             } else {
@@ -447,9 +516,13 @@ public final class Metal4Qwen3Synthesizer {
                     talkerSampling: request.talkerSampling,
                     subtalkerSampling: request.subtalkerSampling,
                     stepIndex: step,
-                    allowsEOS: allowsEOS
+                    allowsEOS: allowsEOS,
+                    suppressFirstEOS: watchesForFirstEOS
                 )
                 decodeDuration += stepStart.elapsed
+            }
+            if frame.didSuppressEOS {
+                eosSuppression?.open(atGeneratedCodeCount: codes.count)
             }
 
             entropies.append(frame.entropy)
@@ -492,6 +565,7 @@ public final class Metal4Qwen3Synthesizer {
             let mStart = ContinuousClock.now
             let decoded = try decodeNonStreaming(
                 codes: codes,
+                primeCloneDecoder: request.primeCloneDecoder,
                 refCodes: prompt.refCodes,
                 refFrameCount: prompt.refFrameCount,
                 isCancelled: isCancelled
@@ -523,6 +597,7 @@ public final class Metal4Qwen3Synthesizer {
             finishReason: finishReason,
             prefillSeqLen: prompt.seqLen,
             targetTokenCount: prompt.targetTokenCount,
+            eosSuppressionStartFrame: eosSuppression?.startFrame,
             prefillMilliseconds: Self.ms(prefillDuration),
             decodeMilliseconds: Self.ms(decodeDuration),
             mimiMilliseconds: Self.ms(mimiDuration),
@@ -556,7 +631,8 @@ public final class Metal4Qwen3Synthesizer {
 
         let effectiveBatch = min(batchSize, requests.count)
         let anyRotating = requests.contains { $0.kvWindow != nil }
-        if effectiveBatch == 1 || anyRotating {
+        let anyEOSSuppression = requests.contains { ($0.eosSuppressionFrames ?? 0) > 0 }
+        if effectiveBatch == 1 || anyRotating || anyEOSSuppression {
             var results: [SynthesisResult] = []
             results.reserveCapacity(requests.count)
             for (idx, req) in requests.enumerated() {
@@ -645,6 +721,7 @@ public final class Metal4Qwen3Synthesizer {
             } else {
                 audio = try decodeNonStreaming(
                     codes: state.codes,
+                    primeCloneDecoder: state.request.primeCloneDecoder,
                     refCodes: state.prompt.refCodes,
                     refFrameCount: state.prompt.refFrameCount,
                     isCancelled: isCancelled
@@ -894,6 +971,9 @@ public final class Metal4Qwen3Synthesizer {
         guard request.minimumFramesBeforeEOS >= 0 else {
             throw Metal4Error.invalidInput("SynthesisRequest.minimumFramesBeforeEOS must be >= 0.")
         }
+        if let suppress = request.eosSuppressionFrames, suppress < 0 {
+            throw Metal4Error.invalidInput("SynthesisRequest.eosSuppressionFrames must be >= 0 when set.")
+        }
         guard request.firstChunkFrames > 0, request.laterChunkFrames > 0 else {
             throw Metal4Error.invalidInput("Streaming chunk sizes must be > 0.")
         }
@@ -1036,13 +1116,14 @@ public final class Metal4Qwen3Synthesizer {
     /// and honors cooperative cancellation between chunks.
     private func decodeNonStreaming(
         codes: [[Int32]],
+        primeCloneDecoder: Bool,
         refCodes: [Int32]?,
         refFrameCount: Int,
         isCancelled: (() -> Bool)? = nil
     ) throws -> [Float] {
         mimiDecoder.resetStreamingState()
         defer { mimiDecoder.resetStreamingState() }
-        if let refCodes, refFrameCount > 0 {
+        if primeCloneDecoder, let refCodes, refFrameCount > 0 {
             try primeStreamingDecoderReusingCache(
                 refCodes: refCodes,
                 refFrameCount: refFrameCount,

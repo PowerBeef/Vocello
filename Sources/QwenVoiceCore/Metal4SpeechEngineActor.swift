@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 internal import VocelloMetal4Core
 
@@ -6,11 +7,9 @@ internal import VocelloMetal4Core
 /// `Metal4AudioSealGenerator` for `QwenVoiceCore` (`R400-05`).
 ///
 /// All GPU submissions, weight `mmap` residency attachments, hibernation, and
-/// wake transitions run serialized inside this actor off the `MainActor`.
-/// Note (`R400-06`): synchronous GPU waits inside `synthesizeSingle` /
-/// `synthesizeBatch` occupy one cooperative pool thread while active; moving to
-/// a dedicated serial executor or async `MTLSharedEventListener` is tracked for
-/// the `R400-06` latency qualification pass.
+/// wake transitions run serialized inside this actor on a dedicated serial
+/// `DispatchSerialQueue` off the `MainActor` and off Swift's cooperative thread
+/// pool, so synchronous GPU waits never starve cooperative tasks.
 actor Metal4SpeechEngineActor {
     struct LoadKey: Equatable, Sendable {
         let modelID: String
@@ -20,11 +19,25 @@ actor Metal4SpeechEngineActor {
         let splitHalfRotary: Bool
     }
 
+    private let gpuQueue = DispatchSerialQueue(
+        label: "com.vocello.metal4.speech-engine",
+        qos: .userInitiated
+    )
+    nonisolated var unownedExecutor: UnownedSerialExecutor {
+        unsafe gpuQueue.asUnownedSerialExecutor()
+    }
+
+    struct CachedClonePromptEntry: Sendable {
+        let prompt: Metal4Qwen3VoiceClonePrompt
+        let referenceAudioDigest: String?
+        let normalizedReferenceAudioDigest: String?
+    }
+
     private var runtime: Metal4Runtime?
     private var synthesizer: Metal4Qwen3Synthesizer?
     private var loadedKey: LoadKey?
     private var standaloneAudioSeal: (url: URL, generator: Metal4AudioSealGenerator)?
-    private var clonePromptCache: [String: Metal4Qwen3VoiceClonePrompt] = [:]
+    private var clonePromptCache: [String: CachedClonePromptEntry] = [:]
     private var clonePromptLRUOrder: [String] = []
     private let cloneCacheCapacity: Int
     /// Monotonic lifecycle epoch incremented on every cold load, hibernate, and
@@ -166,24 +179,36 @@ actor Metal4SpeechEngineActor {
         clonePromptLRUOrder.removeAll(keepingCapacity: false)
     }
 
+    /// Returns a cached voice-clone prompt and its precomputed source/normalized
+    /// file digests without normalizing, hashing, or decoding the WAV again (`S-04`).
+    func cachedClonePrompt(for conditioningDigest: String) -> CachedClonePromptEntry? {
+        guard let cached = clonePromptCache[conditioningDigest] else { return nil }
+        touchClonePromptKey(conditioningDigest)
+        return cached
+    }
+
     func extractClonePrompt(
         referenceAudio24kHz: [Float],
         refText: String?,
         iclMode: Bool,
         conditioningDigest: String,
         trimAndFadeEdges: Bool,
-        trailingSilenceSamples: Int
+        trailingSilenceSamples: Int,
+        referenceAudioDigest: String? = nil,
+        normalizedReferenceAudioDigest: String? = nil
     ) throws -> Metal4Qwen3VoiceClonePrompt {
         if let cached = clonePromptCache[conditioningDigest] {
             touchClonePromptKey(conditioningDigest)
-            return cached
+            return cached.prompt
         }
+        try Task.checkCancellation()
         guard let synth = synthesizer else {
             throw MLXTTSEngineError.notInitialized
         }
         if synth.isHibernated {
             synth.wake()
         }
+        try Task.checkCancellation()
         let prompt = try synth.extractVoiceClonePrompt(
             referenceAudio24kHz: referenceAudio24kHz,
             refText: refText,
@@ -191,7 +216,14 @@ actor Metal4SpeechEngineActor {
             trimAndFadeEdges: trimAndFadeEdges,
             trailingSilenceSamples: trailingSilenceSamples
         )
-        storeClonePrompt(prompt, for: conditioningDigest)
+        storeClonePrompt(
+            CachedClonePromptEntry(
+                prompt: prompt,
+                referenceAudioDigest: referenceAudioDigest,
+                normalizedReferenceAudioDigest: normalizedReferenceAudioDigest
+            ),
+            for: conditioningDigest
+        )
         return prompt
     }
 
@@ -200,6 +232,9 @@ actor Metal4SpeechEngineActor {
         onAudioChunk: (@Sendable ([Float]) throws -> Void)? = nil,
         isCancelled: @escaping @Sendable () -> Bool
     ) throws -> Metal4Qwen3Synthesizer.SynthesisResult {
+        if isCancelled() || Task.isCancelled {
+            throw CancellationError()
+        }
         guard let synth = synthesizer else {
             throw MLXTTSEngineError.notInitialized
         }
@@ -220,6 +255,9 @@ actor Metal4SpeechEngineActor {
         onSegmentCompleted: (@Sendable (Int, Metal4Qwen3Synthesizer.SynthesisResult) throws -> Void)? = nil,
         isCancelled: @escaping @Sendable () -> Bool
     ) throws -> [Metal4Qwen3Synthesizer.SynthesisResult] {
+        if isCancelled() || Task.isCancelled {
+            throw CancellationError()
+        }
         guard let synth = synthesizer else {
             throw MLXTTSEngineError.notInitialized
         }
@@ -239,6 +277,7 @@ actor Metal4SpeechEngineActor {
     /// 5 s of speech) and immediately hibernates the standalone generator so
     /// AudioSeal never lingers in GPU residency between takes (CP-2).
     func markPCM(_ pcm: [Float], weightsURL: URL) throws -> [Float] {
+        try Task.checkCancellation()
         let rt: Metal4Runtime
         if let existing = runtime {
             rt = existing
@@ -258,6 +297,7 @@ actor Metal4SpeechEngineActor {
             generator = created
         }
         defer { generator.hibernate() }
+        try Task.checkCancellation()
         return try generator.watermark(pcm: pcm)
     }
 
@@ -266,8 +306,8 @@ actor Metal4SpeechEngineActor {
         clonePromptLRUOrder.append(key)
     }
 
-    private func storeClonePrompt(_ prompt: Metal4Qwen3VoiceClonePrompt, for key: String) {
-        clonePromptCache[key] = prompt
+    private func storeClonePrompt(_ entry: CachedClonePromptEntry, for key: String) {
+        clonePromptCache[key] = entry
         touchClonePromptKey(key)
         while clonePromptLRUOrder.count > cloneCacheCapacity {
             let evicted = clonePromptLRUOrder.removeFirst()

@@ -1423,8 +1423,8 @@ inline void sdpa_attend_slot(
 
     float dotVal = simd_sum(q0 * k0 + q1 * k1 + q2 * k2 + q3 * k3) * scale;
     float newMax = (isnan(dotVal) || dotVal > runningMax) ? dotVal : runningMax;
-    float rescale = exp(runningMax - newMax);
-    float w = exp(dotVal - newMax);
+    float rescale = (runningMax == -INFINITY && !isnan(newMax)) ? 0.0f : exp(runningMax - newMax);
+    float w = (dotVal == -INFINITY && newMax == -INFINITY) ? 0.0f : exp(dotVal - newMax);
 
     acc0 = acc0 * rescale + w * v0;
     acc1 = acc1 * rescale + w * v1;

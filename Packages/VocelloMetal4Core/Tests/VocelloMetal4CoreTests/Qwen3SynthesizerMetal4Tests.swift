@@ -592,6 +592,49 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         XCTAssertEqual(iclNonStream.codes, iclStreamUnmarked.codes)
         assertVectorsEqual(iclNonStream.audio, iclStreamUnmarked.audio, accuracy: 1e-5, context: "ICL non-streaming vs primed streaming")
 
+        // B-05: primeCloneDecoder == false must skip priming in BOTH streaming AND non-streaming (and B=2 batch)
+        let iclStreamCold = try synth.synthesize(.init(
+            text: "Clone test",
+            language: "english",
+            mode: .voiceClone(iclPrompt),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 4,
+            streaming: true,
+            firstChunkFrames: 2,
+            laterChunkFrames: 2,
+            primeCloneDecoder: false,
+            applyWatermark: false
+        ))
+        let iclNonStreamCold = try synth.synthesize(.init(
+            text: "Clone test",
+            language: "english",
+            mode: .voiceClone(iclPrompt),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 4,
+            streaming: false,
+            primeCloneDecoder: false,
+            applyWatermark: false
+        ))
+        XCTAssertEqual(iclNonStreamCold.codes, iclStreamCold.codes)
+        assertVectorsEqual(iclNonStreamCold.audio, iclStreamCold.audio, accuracy: 1e-5, context: "B-05: cold non-streaming must match cold streaming")
+        XCTAssertNotEqual(iclNonStreamCold.audio, iclNonStream.audio, "B-05: primeCloneDecoder=false must not prime decoder")
+        let coldBatchReq = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: "Clone test",
+            language: "english",
+            mode: .voiceClone(iclPrompt),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 4,
+            streaming: false,
+            primeCloneDecoder: false,
+            applyWatermark: false
+        )
+        let coldBatch = try synth.synthesizeBatch([coldBatchReq, coldBatchReq], batchSize: 2)
+        XCTAssertEqual(coldBatch[0].audio, iclNonStreamCold.audio)
+        XCTAssertEqual(coldBatch[1].audio, iclNonStreamCold.audio)
+
         // G-07 / RF-52 parity: iclMode == false must NOT trim leading/trailing silence (only iclMode == true trims!).
         let sr = Metal4Qwen3ReferenceAudio.sampleRate
         var paddedRef = [Float](repeating: 0.0, count: sr / 2)
@@ -958,6 +1001,39 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         XCTAssertEqual(eosBatch[1].finishReason, .maximumTokens, "minimumFramesBeforeEOS=4 must suppress early EOS")
         XCTAssertEqual(eosBatch[1].codes.count, 4)
 
+        // B-03: EOSSuppressionWindow watch-and-hold redraws first EOS and keeps invariant minimumFramesBeforeEOS floor.
+        // Also verify exact code equality across ALL 4 codebooks against a ground-truth greedy run whose
+        // `minimumFramesBeforeEOS` spans the suppression window (proves `cpEmbedInBuf[0]` was restored before redraw).
+        let eosHeld = try eosSynth.synthesize(.init(
+            text: "EOS probe",
+            language: "english",
+            mode: .customVoice(speaker: "ryan"),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 6,
+            minimumFramesBeforeEOS: 0,
+            eosSuppressionFrames: 2,
+            streaming: false
+        ))
+        XCTAssertEqual(eosHeld.eosSuppressionStartFrame, eosSingle.codes.count, "B-03: suppression window must open on the exact frame where EOS was first drawn")
+        XCTAssertGreaterThanOrEqual(eosHeld.codes.count, eosSingle.codes.count + 2, "B-03: watch-and-hold must suppress EOS for at least the requested hold frames")
+        let eosHeldGroundTruth = try eosSynth.synthesize(.init(
+            text: "EOS probe",
+            language: "english",
+            mode: .customVoice(speaker: "ryan"),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 6,
+            minimumFramesBeforeEOS: eosSingle.codes.count + 2,
+            eosSuppressionFrames: nil,
+            streaming: false
+        ))
+        XCTAssertEqual(
+            eosHeld.codes,
+            eosHeldGroundTruth.codes,
+            "B-03: suppressed-EOS redraw must match ground-truth codes across all codebooks and subsequent frames"
+        )
+
         // EOS at step 0 (f0.isEOS == true) in both synthesize and synthesizeBatch
         let eos0Talker = try Metal4TalkerEngine(
             weightsURL: talkerURL, runtime: runtime,
@@ -983,6 +1059,21 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         ], batchSize: 2)
         XCTAssertEqual(eos0Batch.map(\.finishReason), [.endOfSequence, .endOfSequence])
         XCTAssertTrue(eos0Batch[0].codes.isEmpty && eos0Batch[1].codes.isEmpty)
+
+        // B-03: eosSuppressionFrames = 0 must NOT disable minimumFramesBeforeEOS = 2 floor
+        let eosZeroSuppress = try eos0Synth.synthesize(.init(
+            text: "EOS probe",
+            language: "english",
+            mode: .customVoice(speaker: "ryan"),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 4,
+            minimumFramesBeforeEOS: 2,
+            eosSuppressionFrames: 0,
+            streaming: false
+        ))
+        XCTAssertGreaterThanOrEqual(eosZeroSuppress.codes.count, 2, "B-03: eosSuppressionFrames=0 must preserve production floor minimumFramesBeforeEOS=2")
+        XCTAssertNil(eosZeroSuppress.eosSuppressionStartFrame)
 
         // Release probe engines before measuring shared-mapping residency baseline.
         probeSynth.hibernate()

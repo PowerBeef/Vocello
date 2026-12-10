@@ -70,16 +70,21 @@ public enum IOSBackgroundGenerationPolicy {
     /// Whether the engine holds resident weights or is running proactive model
     /// work (load, prewarm, clone prime) that must finish cancelling/unloading
     /// inside a finite `UIBackgroundTask` before iOS suspends the process (RB-04).
+    /// A Metal 4 engine whose GPU residency sets are already detached
+    /// (`isModelHibernated == true`) needs no background release grant when idle.
     public static func requiresBackgroundReleaseTime(
         loadState: EngineLoadState,
         clonePreparationState: ClonePreparationState,
-        hasInFlightPreparation: Bool = false
+        hasInFlightPreparation: Bool = false,
+        isModelHibernated: Bool = false
     ) -> Bool {
         if hasInFlightPreparation || clonePreparationState.phase == .preparing {
             return true
         }
         switch loadState {
-        case .starting, .loaded, .running, .failed:
+        case .loaded:
+            return !isModelHibernated
+        case .starting, .running, .failed:
             return true
         case .idle:
             return false

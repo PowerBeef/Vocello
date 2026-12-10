@@ -219,10 +219,15 @@ final class MacLineBatchRunner {
                             outputPath: rawRequest.outputPath,
                             shouldStream: offset == 0 ? rawRequest.shouldStream : false,
                             streamingInterval: rawRequest.streamingInterval,
+                            batchIndex: rawRequest.batchIndex,
+                            batchTotal: rawRequest.batchTotal,
+                            streamingTitle: rawRequest.streamingTitle,
                             languageHint: rawRequest.languageHint,
                             payload: rawRequest.payload,
                             generationID: rawRequest.generationID,
                             seed: rawRequest.seed,
+                            suppressStreamingPreview: rawRequest.suppressStreamingPreview,
+                            captureCodecTrace: rawRequest.captureCodecTrace,
                             deliveryInstructionCellID: rawRequest.deliveryInstructionCellID,
                             longFormSegment: rawRequest.longFormSegment
                         )
@@ -322,8 +327,12 @@ final class MacLineBatchRunner {
                         return (.cancelled(items: items, restartFailedMessage: nil), lastSaved)
                     }
                     let message = MacInterfaceText.generationFailureMessage(error)
+                    let shouldAbortLivePreview = !savedOffsets.contains(0)
+                    var abortedLivePreview = false
                     for offset in 0 ..< waveCount where !handledOffsets.contains(offset) {
-                        await hooks.generationFailed(wavePlans[offset])
+                        let abortNow = shouldAbortLivePreview && !abortedLivePreview
+                        if abortNow { abortedLivePreview = true }
+                        await hooks.batchLineFailed(wavePlans[offset], abortsLivePreview: abortNow)
                     }
                     let failedOffset = (0 ..< waveCount).first { !savedOffsets.contains($0) } ?? 0
                     items[index + failedOffset].status = .failed(message: message)

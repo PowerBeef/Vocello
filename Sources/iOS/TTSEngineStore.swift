@@ -75,6 +75,7 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
     var visibleErrorMessage: String? { frontendState.visibleErrorMessage }
     var preferredParallelBatchSize: Int { backend.preferredParallelBatchSize }
     var supportsFastHibernation: Bool { backend.supportsFastHibernation }
+    var isModelHibernated: Bool { frontendState.isModelHibernated }
     /// Whether the engine has proactive loads, clone priming, or resident weights
     /// that require a finite `UIBackgroundTask` to cancel/unload cleanly before
     /// iOS suspends the process (RB-04). Tracks `inFlightPreparationDepth` too
@@ -84,7 +85,8 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
         IOSBackgroundGenerationPolicy.requiresBackgroundReleaseTime(
             loadState: loadState,
             clonePreparationState: clonePreparationState,
-            hasInFlightPreparation: inFlightPreparationDepth > 0
+            hasInFlightPreparation: inFlightPreparationDepth > 0,
+            isModelHibernated: frontendState.isModelHibernated
         )
     }
     private(set) var frontendState: TTSEngineFrontendState
@@ -909,7 +911,8 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
             clonePreparationState: snapshot.clonePreparationState,
             latestEvent: retainedLatestEvent,
             visibleErrorMessage: snapshot.visibleErrorMessage,
-            unloadEpoch: snapshot.unloadEpoch
+            unloadEpoch: snapshot.unloadEpoch,
+            isModelHibernated: snapshot.isModelHibernated
         )
 
         let frontendStateChanged = frontendState != retainedSnapshot

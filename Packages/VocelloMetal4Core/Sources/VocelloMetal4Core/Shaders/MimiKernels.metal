@@ -801,8 +801,8 @@ kernel void vocello_mimi_sdpa_f32(
 
         float dotVal = simd_sum(q0 * k0 + q1 * k1) * p.scale;
         float newMax = (isnan(dotVal) || dotVal > runningMax) ? dotVal : runningMax;
-        float rescale = exp(runningMax - newMax);
-        float weight = exp(dotVal - newMax);
+        float rescale = (runningMax == -INFINITY && !isnan(newMax)) ? 0.0f : exp(runningMax - newMax);
+        float weight = (dotVal == -INFINITY && newMax == -INFINITY) ? 0.0f : exp(dotVal - newMax);
 
         float v0 = (lane < p.headDim) ? vCache[kvBase + lane] : 0.0f;
         float v1 = (lane + 32u < p.headDim) ? vCache[kvBase + lane + 32u] : 0.0f;

@@ -51,6 +51,7 @@ public final class AnyTTSEngineBackend {
         (@MainActor @Sendable (Int, GenerationResult) async throws -> Void)?
     ) async throws -> [GenerationResult]
     private let hibernateModelBlock: @concurrent (String) async -> Void
+    private let isModelHibernatedBlock: () -> Bool
     #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
     private let replayStartupReliabilityCodecTraceBlock: @concurrent (
         GenerationRequest,
@@ -124,7 +125,8 @@ public final class AnyTTSEngineBackend {
                 clonePreparationState: engine.clonePreparationState,
                 latestEvent: engine.latestEvent,
                 visibleErrorMessage: engine.visibleErrorMessage,
-                unloadEpoch: engine.unloadEpoch
+                unloadEpoch: engine.unloadEpoch,
+                isModelHibernated: (engine as? any TTSEngineHibernating)?.isModelHibernated ?? false
             )
         }
         self.supportDecisionBlock = { engine.supportDecision(for: $0) }
@@ -181,17 +183,21 @@ public final class AnyTTSEngineBackend {
                 return results
             }
         }
+        let isModelHibernatedBlock: () -> Bool
         if let hibernatingEngine = engine as? any TTSEngineHibernating {
             self.supportsFastHibernation = hibernatingEngine.supportsFastHibernation
             self.hibernateModelBlock = { reason in
                 await hibernatingEngine.hibernateModel(reason: reason)
             }
+            isModelHibernatedBlock = { hibernatingEngine.isModelHibernated }
         } else {
             self.supportsFastHibernation = false
             self.hibernateModelBlock = { _ in
                 try? await engine.unloadModel()
             }
+            isModelHibernatedBlock = { false }
         }
+        self.isModelHibernatedBlock = isModelHibernatedBlock
         #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
         if let engine = engine as? any StartupReliabilityCodecReplaying {
             self.replayStartupReliabilityCodecTraceBlock = { request, frames, ranges in
@@ -284,9 +290,12 @@ public final class AnyTTSEngineBackend {
             clonePreparationState: snapshot.clonePreparationState,
             latestEvent: snapshot.latestEvent,
             visibleErrorMessage: snapshot.visibleErrorMessage,
-            unloadEpoch: snapshot.unloadEpoch
+            unloadEpoch: snapshot.unloadEpoch,
+            isModelHibernated: snapshot.isModelHibernated
         )
     }
+
+    public var isModelHibernated: Bool { isModelHibernatedBlock() }
     public func supportDecision(for request: GenerationRequest) -> GenerationSupportDecision { supportDecisionBlock(request) }
     public func start() { startBlock() }
     public func stop() { stopBlock() }

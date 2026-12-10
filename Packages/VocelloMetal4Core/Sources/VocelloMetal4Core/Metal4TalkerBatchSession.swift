@@ -84,32 +84,48 @@ public final class Metal4TalkerBatchSession {
         var pos3: UInt32
     }
 
-    private struct TalkerBatchEmbedDenseParams: BitwiseCopyable {
-        var batchSize: UInt32
-        var dim: UInt32
-        var vocabSize: UInt32
-        var codeGroupStride: UInt32
-        var codeOffset: UInt32
-        var dstRowStride: UInt32
-        var dstRowBase: UInt32
-        var flags: UInt32
-    }
-
-    private struct TalkerBatchSumCodecEmbedsParams: BitwiseCopyable {
-        var batchSize: UInt32
-        var dim: UInt32
-        var numGroups: UInt32
-        var talkerVocab: UInt32
-        var cpVocab: UInt32
-        var flags: UInt32
-        var activeMask: UInt32
-    }
-
     private struct TalkerBatchSampleMeta: BitwiseCopyable {
         var batchSize: UInt32
         var activeMask: UInt32
         var codeGroupStride: UInt32
         var seenMaskStride: UInt32
+    }
+
+    /// Preallocated static parameter buffers for a given `activeSpan` (`1 ... batchSize`) so
+    /// trailing inactive slots automatically shrink all GEMV/RMSNorm/CP dispatches with zero
+    /// runtime allocations and 0-ULP bit-identity to full-batch execution.
+    private struct SpanParamSet {
+        let talkerLinParamBuf: any MTLBuffer
+        let talkerFusedQKVParamBuf: any MTLBuffer
+        let talkerLayerOffs: [(q: UInt64, k: UInt64, v: UInt64, o: UInt64, gate: UInt64, up: UInt64, down: UInt64)]
+        let codecHeadParamAddr: UInt64
+        let talkerNormParamBuf: any MTLBuffer
+        let talkerSwigluCntBuf: any MTLBuffer
+        let vecAddCountBuf: any MTLBuffer
+
+        let cpLinParamBuf: any MTLBuffer
+        let cpFusedQKVParamBuf: any MTLBuffer // 0..cpLayers: pass 0 (2*R rows), cpLayers..2*cpLayers: pass 1 (R rows)
+        let cpMTPPass0Off: UInt64
+        let cpMTPPass1Off: UInt64
+        let cpLayerPass0Offs: [(q: UInt64, k: UInt64, v: UInt64, o: UInt64, gate: UInt64, up: UInt64, down: UInt64)]
+        let cpLayerPass1Offs: [(q: UInt64, k: UInt64, v: UInt64, o: UInt64, gate: UInt64, up: UInt64, down: UInt64)]
+        let cpLMHeadOffs: [UInt64]
+        let cpNormParamBuf: any MTLBuffer
+        let cpEmbedParamBuf: any MTLBuffer
+        let cpEmbedCode0CP0Off: UInt64
+        let cpEmbedCode0NextOff: UInt64
+        let cpEmbedPassOffs: [UInt64]
+        let cpEmbedAccumOffs: [UInt64]
+        let cpSwigluCntBuf: any MTLBuffer
+
+        var allBuffers: [any MTLBuffer] {
+            [
+                talkerLinParamBuf, talkerFusedQKVParamBuf, talkerNormParamBuf,
+                talkerSwigluCntBuf, vecAddCountBuf,
+                cpLinParamBuf, cpFusedQKVParamBuf, cpNormParamBuf,
+                cpEmbedParamBuf, cpSwigluCntBuf,
+            ]
+        }
     }
 
     public let batchSize: Int
@@ -159,37 +175,17 @@ public final class Metal4TalkerBatchSession {
     private let cpUpBuf: any MTLBuffer
     private let cpLogitsBuf: any MTLBuffer
 
-    // Persistent parameter buffers for zero-allocation B-row decode steps
-    private let talkerLinParamBuf: any MTLBuffer
-    private let talkerFusedQKVParamBuf: any MTLBuffer
-    private let talkerLayerOffs: [(q: UInt64, k: UInt64, v: UInt64, o: UInt64, gate: UInt64, up: UInt64, down: UInt64)]
-    private let codecHeadParamAddr: UInt64
-    private let talkerNormParamBuf: any MTLBuffer
+    // Persistent parameter buffers for zero-allocation dynamic activeSpan (1...batchSize) decode steps
+    private let spanParams: [SpanParamSet] // indexed by (activeSpan - 1)
     private let talkerQKParamBuf: any MTLBuffer
     private let talkerSDPAParamBuf: any MTLBuffer
-    private let talkerSwigluCntBuf: any MTLBuffer
     private let talkerSampleSlotsBuf: any MTLBuffer
     private let talkerSampleMetaBuf: any MTLBuffer
-    private let vecAddCountBuf: any MTLBuffer
 
-    private let cpLinParamBuf: any MTLBuffer
-    private let cpFusedQKVParamBuf: any MTLBuffer // 0..cpLayers: pass 0 (2*B rows), cpLayers..2*cpLayers: pass 1 (B rows)
-    private let cpMTPPass0Off: UInt64
-    private let cpMTPPass1Off: UInt64
-    private let cpLayerPass0Offs: [(q: UInt64, k: UInt64, v: UInt64, o: UInt64, gate: UInt64, up: UInt64, down: UInt64)]
-    private let cpLayerPass1Offs: [(q: UInt64, k: UInt64, v: UInt64, o: UInt64, gate: UInt64, up: UInt64, down: UInt64)]
-    private let cpLMHeadOffs: [UInt64]
-    private let cpNormParamBuf: any MTLBuffer
     private let cpQKParamBuf: any MTLBuffer
     private let cpSDPAParamBuf: any MTLBuffer
-    private let cpEmbedParamBuf: any MTLBuffer
-    private let cpEmbedCode0CP0Off: UInt64
-    private let cpEmbedCode0NextOff: UInt64
-    private let cpEmbedPassOffs: [UInt64]
-    private let cpEmbedAccumOffs: [UInt64]
-    private let cpSampleSlotsBuf: any MTLBuffer // passCount * 4 slots (64B each)
+    private let cpSampleSlotsBuf: any MTLBuffer // passCount * batchSize slots (64B each)
     private let cpSampleMetaBuf: any MTLBuffer
-    private let cpSwigluCntBuf: any MTLBuffer
     private let batchSumCodecParamBuf: any MTLBuffer
 
     private let scratchBuffers: [any MTLBuffer]
@@ -278,173 +274,35 @@ public final class Metal4TalkerBatchSession {
         self.cpUpBuf = try runtime.makeSharedBuffer(byteCount: max(16, cpRowsMax * cfg.cpIntermediateSize * 4), label: "TalkerBatch.CP.Up")
         self.cpLogitsBuf = try runtime.makeSharedBuffer(byteCount: max(16, batchSize * cfg.cpVocabSize * 4), label: "TalkerBatch.CP.Logits")
 
-        // Build persistent B-row Talker linear & norm parameter buffers.
-        var tLinList: [Metal4TalkerEngine.TalkerLinearParams] = []
-        func pushTLin(_ rows: Int, _ w: Metal4TalkerEngine.LinearWeights, addRes: Bool = false) -> UInt64 {
-            let idx = tLinList.count
-            tLinList.append(engine.makeLinearParams(rows: rows, w: w, addResidual: addRes))
-            return UInt64(idx * 64)
+        // Build persistent static parameter buffers for each activeSpan in 1...batchSize.
+        var builtSpans: [SpanParamSet] = []
+        builtSpans.reserveCapacity(batchSize)
+        var spanBufs: [any MTLBuffer] = []
+        spanBufs.reserveCapacity(batchSize * 10)
+        for spanRows in 1 ... batchSize {
+            let set = try Self.makeSpanParamSet(engine: engine, runtime: runtime, spanRows: spanRows)
+            builtSpans.append(set)
+            spanBufs.append(contentsOf: set.allBuffers)
         }
-        var tOffs: [(q: UInt64, k: UInt64, v: UInt64, o: UInt64, gate: UInt64, up: UInt64, down: UInt64)] = []
-        tOffs.reserveCapacity(engine.talkerLayers.count)
-        var tFusedQKVs: [Metal4TalkerEngine.TalkerFusedQKVParams] = []
-        tFusedQKVs.reserveCapacity(engine.talkerLayers.count)
-        for l in engine.talkerLayers {
-            tOffs.append((
-                q: pushTLin(batchSize, l.qProj),
-                k: pushTLin(batchSize, l.kProj),
-                v: pushTLin(batchSize, l.vProj),
-                o: pushTLin(batchSize, l.oProj, addRes: true),
-                gate: pushTLin(batchSize, l.gateProj),
-                up: pushTLin(batchSize, l.upProj),
-                down: pushTLin(batchSize, l.downProj, addRes: true)
-            ))
-            let qkvInfo = engine.fusedQKVInfo(l)
-            var flags: UInt32 = l.inputNorm.isBF16 ? 1 : 0
-            if qkvInfo?.isQ8 == true { flags |= 2 }
-            tFusedQKVs.append(Metal4TalkerEngine.TalkerFusedQKVParams(
-                rows: UInt32(batchSize),
-                inFeatures: UInt32(cfg.hiddenSize),
-                qOutFeatures: UInt32(l.qProj.outFeatures),
-                kOutFeatures: UInt32(l.kProj.outFeatures),
-                vOutFeatures: UInt32(l.vProj.outFeatures),
-                groupSize: UInt32(qkvInfo?.groupSize ?? 64),
-                rmsNormEps: cfg.rmsNormEps,
-                flags: flags
-            ))
-        }
-        let headOff = pushTLin(batchSize, engine.codecHead)
-        let tLinBuf = try engine.makeAlignedParamsBuffer(tLinList, label: "TalkerBatch.LinP")
-        self.talkerLinParamBuf = tLinBuf
-        self.talkerFusedQKVParamBuf = try engine.makeAlignedParamsBuffer(tFusedQKVs, label: "TalkerBatch.FusedQKVP")
-        self.talkerLayerOffs = tOffs
-        self.codecHeadParamAddr = tLinBuf.gpuAddress + headOff
+        self.spanParams = builtSpans
 
-        self.talkerNormParamBuf = try engine.makeAlignedParamsBuffer([
-            Metal4TalkerEngine.TalkerNormParams(rows: UInt32(batchSize), dim: UInt32(cfg.hiddenSize), eps: cfg.rmsNormEps, weightIsBF16: 1),
-            Metal4TalkerEngine.TalkerNormParams(rows: UInt32(batchSize), dim: UInt32(cfg.hiddenSize), eps: cfg.rmsNormEps, weightIsBF16: 0),
-        ], label: "TalkerBatch.NormP")
         self.talkerQKParamBuf = try runtime.makeSharedBuffer(byteCount: 64, label: "TalkerBatch.QKP")
         self.talkerSDPAParamBuf = try runtime.makeSharedBuffer(byteCount: 64, label: "TalkerBatch.SDPAP")
-        self.talkerSwigluCntBuf = try runtime.makeConstantBuffer(UInt32(batchSize * cfg.intermediateSize), label: "TalkerBatch.SwiGLUCnt")
         self.talkerSampleSlotsBuf = try runtime.makeSharedBuffer(byteCount: batchSize * 64, label: "TalkerBatch.SampleSlots")
         self.talkerSampleMetaBuf = try runtime.makeSharedBuffer(byteCount: 64, label: "TalkerBatch.SampleMeta")
-        self.vecAddCountBuf = try runtime.makeConstantBuffer(UInt32(batchSize * cfg.hiddenSize), label: "TalkerBatch.AddCount")
 
-        // Build persistent B-row CodePredictor parameter buffers.
-        var cpLinList: [Metal4TalkerEngine.TalkerLinearParams] = []
-        func pushCPLin(_ rows: Int, _ w: Metal4TalkerEngine.LinearWeights, addRes: Bool = false) -> UInt64 {
-            let idx = cpLinList.count
-            cpLinList.append(engine.makeLinearParams(rows: rows, w: w, addResidual: addRes))
-            return UInt64(idx * 64)
-        }
-        self.cpMTPPass0Off = engine.mtpProjection.map { pushCPLin(2 * batchSize, $0) } ?? 0
-        self.cpMTPPass1Off = engine.mtpProjection.map { pushCPLin(batchSize, $0) } ?? 0
-        var cOffs0: [(q: UInt64, k: UInt64, v: UInt64, o: UInt64, gate: UInt64, up: UInt64, down: UInt64)] = []
-        var cOffs1: [(q: UInt64, k: UInt64, v: UInt64, o: UInt64, gate: UInt64, up: UInt64, down: UInt64)] = []
-        var cpFusedQKV0: [Metal4TalkerEngine.TalkerFusedQKVParams] = []
-        var cpFusedQKV1: [Metal4TalkerEngine.TalkerFusedQKVParams] = []
-        for l in engine.cpLayers {
-            cOffs0.append((
-                q: pushCPLin(2 * batchSize, l.qProj), k: pushCPLin(2 * batchSize, l.kProj),
-                v: pushCPLin(2 * batchSize, l.vProj), o: pushCPLin(2 * batchSize, l.oProj, addRes: true),
-                gate: pushCPLin(2 * batchSize, l.gateProj), up: pushCPLin(2 * batchSize, l.upProj),
-                down: pushCPLin(2 * batchSize, l.downProj, addRes: true)
-            ))
-            cOffs1.append((
-                q: pushCPLin(batchSize, l.qProj), k: pushCPLin(batchSize, l.kProj),
-                v: pushCPLin(batchSize, l.vProj), o: pushCPLin(batchSize, l.oProj, addRes: true),
-                gate: pushCPLin(batchSize, l.gateProj), up: pushCPLin(batchSize, l.upProj),
-                down: pushCPLin(batchSize, l.downProj, addRes: true)
-            ))
-            let qkvInfo = engine.fusedQKVInfo(l)
-            var flags: UInt32 = l.inputNorm.isBF16 ? 1 : 0
-            if qkvInfo?.isQ8 == true { flags |= 2 }
-            let gs = UInt32(qkvInfo?.groupSize ?? 64)
-            cpFusedQKV0.append(Metal4TalkerEngine.TalkerFusedQKVParams(
-                rows: UInt32(2 * batchSize), inFeatures: UInt32(cfg.cpHiddenSize),
-                qOutFeatures: UInt32(l.qProj.outFeatures), kOutFeatures: UInt32(l.kProj.outFeatures),
-                vOutFeatures: UInt32(l.vProj.outFeatures), groupSize: gs, rmsNormEps: cfg.rmsNormEps, flags: flags
-            ))
-            cpFusedQKV1.append(Metal4TalkerEngine.TalkerFusedQKVParams(
-                rows: UInt32(batchSize), inFeatures: UInt32(cfg.cpHiddenSize),
-                qOutFeatures: UInt32(l.qProj.outFeatures), kOutFeatures: UInt32(l.kProj.outFeatures),
-                vOutFeatures: UInt32(l.vProj.outFeatures), groupSize: gs, rmsNormEps: cfg.rmsNormEps, flags: flags
-            ))
-        }
-        var lmOffs: [UInt64] = []
-        for h in engine.cpLMHeads {
-            lmOffs.append(pushCPLin(batchSize, h))
-        }
-        self.cpLinParamBuf = try engine.makeAlignedParamsBuffer(cpLinList, label: "TalkerBatch.CP.LinP")
-        self.cpFusedQKVParamBuf = try engine.makeAlignedParamsBuffer(cpFusedQKV0 + cpFusedQKV1, label: "TalkerBatch.CP.FusedQKVP")
-        self.cpLayerPass0Offs = cOffs0
-        self.cpLayerPass1Offs = cOffs1
-        self.cpLMHeadOffs = lmOffs
-
-        self.cpNormParamBuf = try engine.makeAlignedParamsBuffer([
-            Metal4TalkerEngine.TalkerNormParams(rows: UInt32(2 * batchSize), dim: UInt32(cfg.cpHiddenSize), eps: cfg.rmsNormEps, weightIsBF16: 1),
-            Metal4TalkerEngine.TalkerNormParams(rows: UInt32(2 * batchSize), dim: UInt32(cfg.cpHiddenSize), eps: cfg.rmsNormEps, weightIsBF16: 0),
-            Metal4TalkerEngine.TalkerNormParams(rows: UInt32(batchSize), dim: UInt32(cfg.cpHiddenSize), eps: cfg.rmsNormEps, weightIsBF16: 1),
-            Metal4TalkerEngine.TalkerNormParams(rows: UInt32(batchSize), dim: UInt32(cfg.cpHiddenSize), eps: cfg.rmsNormEps, weightIsBF16: 0),
-        ], label: "TalkerBatch.CP.NormP")
-
-        let cpQKPBuf = try runtime.makeSharedBuffer(byteCount: max(64, passCount * 64), label: "TalkerBatch.CP.QKP")
-        let cpSDPAPBuf = try runtime.makeSharedBuffer(byteCount: max(64, passCount * 64), label: "TalkerBatch.CP.SDPAP")
-        self.cpQKParamBuf = cpQKPBuf
-        self.cpSDPAParamBuf = cpSDPAPBuf
-
-        let codecIsF32: UInt32 = if case .dense(_, let f32) = engine.codecEmbedding.encoding, f32 { 2 } else { 0 }
-        var embList: [TalkerBatchEmbedDenseParams] = []
-        func pushEmb(_ e: TalkerBatchEmbedDenseParams) -> UInt64 {
-            let idx = embList.count
-            embList.append(e)
-            return UInt64(idx * 64)
-        }
-        self.cpEmbedCode0CP0Off = pushEmb(TalkerBatchEmbedDenseParams(
-            batchSize: UInt32(batchSize), dim: UInt32(cfg.hiddenSize), vocabSize: UInt32(cfg.vocabSize),
-            codeGroupStride: UInt32(cfg.numCodeGroups), codeOffset: 0, dstRowStride: 2, dstRowBase: 1, flags: codecIsF32
-        ))
-        self.cpEmbedCode0NextOff = pushEmb(TalkerBatchEmbedDenseParams(
-            batchSize: UInt32(batchSize), dim: UInt32(cfg.hiddenSize), vocabSize: UInt32(cfg.vocabSize),
-            codeGroupStride: UInt32(cfg.numCodeGroups), codeOffset: 0, dstRowStride: 1, dstRowBase: 0, flags: codecIsF32
-        ))
-        var passEmbOffs: [UInt64] = []
-        for passIdx in 1 ..< passCount {
-            let eF32: UInt32 = if case .dense(_, let f32) = engine.cpCodecEmbeddings[passIdx - 1].encoding, f32 { 2 } else { 0 }
-            passEmbOffs.append(pushEmb(TalkerBatchEmbedDenseParams(
-                batchSize: UInt32(batchSize), dim: UInt32(cfg.hiddenSize), vocabSize: UInt32(cfg.cpVocabSize),
-                codeGroupStride: UInt32(cfg.numCodeGroups), codeOffset: UInt32(passIdx), dstRowStride: 1, dstRowBase: 0, flags: eF32
-            )))
-        }
-        var accumEmbOffs: [UInt64] = []
-        for idx in 0 ..< passCount {
-            let eF32: UInt32 = if case .dense(_, let f32) = engine.cpCodecEmbeddings[idx].encoding, f32 { 2 } else { 0 }
-            accumEmbOffs.append(pushEmb(TalkerBatchEmbedDenseParams(
-                batchSize: UInt32(batchSize), dim: UInt32(cfg.hiddenSize), vocabSize: UInt32(cfg.cpVocabSize),
-                codeGroupStride: UInt32(cfg.numCodeGroups), codeOffset: UInt32(1 + idx), dstRowStride: 1, dstRowBase: 0, flags: eF32 | 1
-            )))
-        }
-        self.cpEmbedParamBuf = try engine.makeAlignedParamsBuffer(embList, label: "TalkerBatch.CP.EmbP")
-        self.cpEmbedPassOffs = passEmbOffs
-        self.cpEmbedAccumOffs = accumEmbOffs
-
+        self.cpQKParamBuf = try runtime.makeSharedBuffer(byteCount: max(64, passCount * 64), label: "TalkerBatch.CP.QKP")
+        self.cpSDPAParamBuf = try runtime.makeSharedBuffer(byteCount: max(64, passCount * 64), label: "TalkerBatch.CP.SDPAP")
         self.cpSampleSlotsBuf = try runtime.makeSharedBuffer(byteCount: max(64, passCount * batchSize * 64), label: "TalkerBatch.CP.SampleSlots")
         self.cpSampleMetaBuf = try runtime.makeSharedBuffer(byteCount: 64, label: "TalkerBatch.CP.SampleMeta")
-        self.cpSwigluCntBuf = try engine.makeAlignedParamsBuffer(
-            [UInt32(2 * batchSize * cfg.cpIntermediateSize), UInt32(batchSize * cfg.cpIntermediateSize)],
-            label: "TalkerBatch.CP.SwiGLUCnt"
-        )
         self.batchSumCodecParamBuf = try runtime.makeSharedBuffer(byteCount: 64, label: "TalkerBatch.SumCodecP")
 
-        let allScratch: [any MTLBuffer] = committed + cpKs + cpVs + [
+        let allScratch: [any MTLBuffer] = committed + cpKs + cpVs + spanBufs + [
             seenMasksBuf, stagedCodecInBuf, stagedCodecOutBuf, nextTextInBuf, codesOutBuf, introspectOutBuf,
             actA, actB, qBuf, kBuf, vBuf, sdpaBuf, mlpGateBuf, mlpUpBuf, logitsBuf,
             cpEmbedInBuf, cpActA, cpActB, cpLastActBuf, cpQBuf, cpKBuf, cpVBuf, cpSDPABuf, cpGateBuf, cpUpBuf, cpLogitsBuf,
-            talkerLinParamBuf, talkerFusedQKVParamBuf, talkerNormParamBuf, talkerQKParamBuf, talkerSDPAParamBuf, talkerSwigluCntBuf,
-            talkerSampleSlotsBuf, talkerSampleMetaBuf, vecAddCountBuf,
-            cpLinParamBuf, cpFusedQKVParamBuf, cpNormParamBuf, cpQKParamBuf, cpSDPAParamBuf, cpEmbedParamBuf,
-            cpSampleSlotsBuf, cpSampleMetaBuf, cpSwigluCntBuf, batchSumCodecParamBuf,
+            talkerQKParamBuf, talkerSDPAParamBuf, talkerSampleSlotsBuf, talkerSampleMetaBuf,
+            cpQKParamBuf, cpSDPAParamBuf, cpSampleSlotsBuf, cpSampleMetaBuf, batchSumCodecParamBuf,
         ]
         self.scratchBuffers = allScratch
         self.scratchResidency = try runtime.makeResidencySet(buffers: allScratch, label: "Vocello.TalkerBatch.ScratchRes")
@@ -1071,6 +929,7 @@ public final class Metal4TalkerBatchSession {
         }
 
         var activeMask: UInt32 = 0
+        var highestActiveSlot = -1
         var maxRequiredSlots = 0
         for b in 0 ..< batchSize {
             let row = inputs[b]
@@ -1091,11 +950,14 @@ public final class Metal4TalkerBatchSession {
                 throw Metal4Error.invalidInput("Batch slot \(b) exceeded maxPositionEmbeddings (\(cfg.maxPositionEmbeddings)).")
             }
             activeMask |= (1 << UInt32(b))
+            highestActiveSlot = b
             maxRequiredSlots = max(maxRequiredSlots, nextTotal)
         }
-        guard activeMask != 0 else {
+        guard activeMask != 0, highestActiveSlot >= 0 else {
             throw Metal4Error.invalidInput("decodeBatchStep requires at least one active slot.")
         }
+        let activeSpan = highestActiveSlot + 1
+        let span = spanParams[activeSpan - 1]
 
         try runtime.requireIdle()
 
@@ -1104,7 +966,7 @@ public final class Metal4TalkerBatchSession {
 
         // Stage per-slot committed codec embeddings and next text embeddings (<= 32 KB total).
         let rowBytes = cfg.hiddenSize * 4
-        for b in 0 ..< batchSize {
+        for b in 0 ..< activeSpan {
             let dstCodec = unsafe stagedCodecInBuf.contents().advanced(by: b * rowBytes)
             let dstText = unsafe nextTextInBuf.contents().advanced(by: b * rowBytes)
             if inputs[b].isActive {
@@ -1132,7 +994,7 @@ public final class Metal4TalkerBatchSession {
         let p3 = UInt32(batchSize > 3 ? slotOffsets[3] : 0)
 
         let tQKP = TalkerBatchQKNormRoPEKVParams(
-            batchSize: UInt32(batchSize), seqPerRow: 1, numQHeads: UInt32(cfg.numQHeads),
+            batchSize: UInt32(activeSpan), seqPerRow: 1, numQHeads: UInt32(cfg.numQHeads),
             numKVHeads: UInt32(cfg.numKVHeads), headDim: UInt32(cfg.headDim),
             ropeTheta: cfg.ropeTheta, rmsNormEps: cfg.rmsNormEps, kvCapacity: UInt32(kvCapacity),
             kvKeep: kvKeep, kvWindow: kvWindow, flags: tQKFlags, activeMask: activeMask,
@@ -1141,7 +1003,7 @@ public final class Metal4TalkerBatchSession {
         storeStruct(tQKP, into: talkerQKParamBuf, byteOffset: 0)
 
         let tSDPAP = TalkerBatchSDPAParams(
-            batchSize: UInt32(batchSize), seqPerRow: 1, numQHeads: UInt32(cfg.numQHeads),
+            batchSize: UInt32(activeSpan), seqPerRow: 1, numQHeads: UInt32(cfg.numQHeads),
             numKVHeads: UInt32(cfg.numKVHeads), headDim: UInt32(cfg.headDim),
             kvCapacity: UInt32(kvCapacity), kvKeep: kvKeep, kvWindow: kvWindow,
             scale: 1.0 / sqrt(Float(cfg.headDim)), kvIsFP32: kvIsFP32, activeMask: activeMask,
@@ -1150,13 +1012,13 @@ public final class Metal4TalkerBatchSession {
         storeStruct(tSDPAP, into: talkerSDPAParamBuf, byteOffset: 0)
 
         let tMeta = TalkerBatchSampleMeta(
-            batchSize: UInt32(batchSize), activeMask: activeMask,
+            batchSize: UInt32(activeSpan), activeMask: activeMask,
             codeGroupStride: UInt32(cfg.numCodeGroups), seenMaskStride: UInt32(seenMaskStride)
         )
         storeStruct(tMeta, into: talkerSampleMetaBuf, byteOffset: 0)
         storeStruct(tMeta, into: cpSampleMetaBuf, byteOffset: 0)
 
-        for b in 0 ..< batchSize {
+        for b in 0 ..< activeSpan {
             let row = inputs[b]
             let sp = engine.makeSampleParams(
                 vocabSize: cfg.vocabSize,
@@ -1182,7 +1044,7 @@ public final class Metal4TalkerBatchSession {
             let sLen: UInt32 = (passIdx == 0) ? 2 : 1
             let pOff: UInt32 = (passIdx == 0) ? 0 : UInt32(passIdx + 1)
             let cq = TalkerBatchQKNormRoPEKVParams(
-                batchSize: UInt32(batchSize), seqPerRow: sLen, numQHeads: UInt32(cfg.cpNumQHeads),
+                batchSize: UInt32(activeSpan), seqPerRow: sLen, numQHeads: UInt32(cfg.cpNumQHeads),
                 numKVHeads: UInt32(cfg.cpNumKVHeads), headDim: UInt32(cfg.cpHeadDim),
                 ropeTheta: cfg.ropeTheta, rmsNormEps: cfg.rmsNormEps, kvCapacity: cpKVCap,
                 kvKeep: 0, kvWindow: 0, flags: cpQKFlags, activeMask: activeMask,
@@ -1190,7 +1052,7 @@ public final class Metal4TalkerBatchSession {
             )
             storeStruct(cq, into: cpQKParamBuf, byteOffset: passIdx * 64)
             let cs = TalkerBatchSDPAParams(
-                batchSize: UInt32(batchSize), seqPerRow: sLen, numQHeads: UInt32(cfg.cpNumQHeads),
+                batchSize: UInt32(activeSpan), seqPerRow: sLen, numQHeads: UInt32(cfg.cpNumQHeads),
                 numKVHeads: UInt32(cfg.cpNumKVHeads), headDim: UInt32(cfg.cpHeadDim),
                 kvCapacity: cpKVCap, kvKeep: 0, kvWindow: 0, scale: 1.0 / sqrt(Float(cfg.cpHeadDim)),
                 kvIsFP32: kvIsFP32, activeMask: activeMask, reserved: 0,
@@ -1198,7 +1060,7 @@ public final class Metal4TalkerBatchSession {
             )
             storeStruct(cs, into: cpSDPAParamBuf, byteOffset: passIdx * 64)
 
-            for b in 0 ..< batchSize {
+            for b in 0 ..< activeSpan {
                 let row = inputs[b]
                 let cpSamp: Metal4TalkerEngine.SamplingConfig = if row.isActive {
                     Metal4TalkerEngine.SamplingConfig(
@@ -1219,8 +1081,8 @@ public final class Metal4TalkerBatchSession {
             }
         }
 
-        let sumP = TalkerBatchSumCodecEmbedsParams(
-            batchSize: UInt32(batchSize), dim: UInt32(cfg.hiddenSize), numGroups: UInt32(cfg.numCodeGroups),
+        let sumP = Metal4TalkerEngine.TalkerBatchSumCodecEmbedsParams(
+            batchSize: UInt32(activeSpan), dim: UInt32(cfg.hiddenSize), numGroups: UInt32(cfg.numCodeGroups),
             talkerVocab: UInt32(cfg.vocabSize), cpVocab: UInt32(cfg.cpVocabSize),
             flags: engine.codecEmbedSumFlags, activeMask: activeMask
         )
@@ -1228,7 +1090,7 @@ public final class Metal4TalkerBatchSession {
 
         var rotatingWrappedSlots: [Int] = []
         if case .rotating(let keep, let window) = cacheMode {
-            for b in 0 ..< batchSize where inputs[b].isActive && (slotOffsets[b] + 1) > (keep + window) {
+            for b in 0 ..< activeSpan where inputs[b].isActive && (slotOffsets[b] + 1) > (keep + window) {
                 rotatingWrappedSlots.append(b)
             }
         }
@@ -1242,30 +1104,30 @@ public final class Metal4TalkerBatchSession {
         do {
             didAttemptSubmit = true
             try runtime.submitAndWait(temporaryBuffers: [], retainedBuffers: retained) { encoder, args in
-                // Step 0: Assemble actA = nextTextInBuf + stagedCodecInBuf across all B rows!
+                // Step 0: Assemble actA = nextTextInBuf + stagedCodecInBuf across activeSpan rows!
                 args.setAddress(nextTextInBuf.gpuAddress, index: 0)
                 args.setAddress(stagedCodecInBuf.gpuAddress, index: 1)
                 args.setAddress(actA.gpuAddress, index: 2)
-                args.setAddress(vecAddCountBuf.gpuAddress, index: 3)
+                args.setAddress(span.vecAddCountBuf.gpuAddress, index: 3)
                 encoder.setComputePipelineState(engine.vecAddPipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
-                    threadgroupsPerGrid: MTLSize(width: (batchSize * cfg.hiddenSize + 255) / 256, height: 1, depth: 1),
+                    threadgroupsPerGrid: MTLSize(width: (activeSpan * cfg.hiddenSize + 255) / 256, height: 1, depth: 1),
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
 
-                // Step 1: 28 Talker layers reading every weight matrix ONCE across all B rows!
-                let tLinBase = talkerLinParamBuf.gpuAddress
-                let tNormBase = talkerNormParamBuf.gpuAddress
+                // Step 1: 28 Talker layers reading every weight matrix ONCE across activeSpan rows!
+                let tLinBase = span.talkerLinParamBuf.gpuAddress
+                let tNormBase = span.talkerNormParamBuf.gpuAddress
                 for (lIdx, layer) in engine.talkerLayers.enumerated() {
-                    let offs = talkerLayerOffs[lIdx]
+                    let offs = span.talkerLayerOffs[lIdx]
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    engine.encodeRMSNorm(encoder, args, inBuf: actA, norm: layer.inputNorm, outBuf: actB, rows: batchSize, paramAddr: tNormBase + (layer.inputNorm.isBF16 ? 0 : 64))
+                    engine.encodeRMSNorm(encoder, args, inBuf: actA, norm: layer.inputNorm, outBuf: actB, rows: activeSpan, paramAddr: tNormBase + (layer.inputNorm.isBF16 ? 0 : 64))
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     encodeBatchQKV(
                         encoder, args, inBuf: actB, layer: layer, qBuf: qBuf, kBuf: kBuf, vBuf: vBuf,
-                        rows: batchSize, fusedParamAddr: talkerFusedQKVParamBuf.gpuAddress + UInt64(lIdx * 64),
+                        rows: activeSpan, fusedParamAddr: span.talkerFusedQKVParamBuf.gpuAddress + UInt64(lIdx * 64),
                         qParamAddr: tLinBase + offs.q, kParamAddr: tLinBase + offs.k, vParamAddr: tLinBase + offs.v
                     )
 
@@ -1281,7 +1143,7 @@ public final class Metal4TalkerBatchSession {
                     encoder.setComputePipelineState(engine.batchQKNormRopeKVPipe)
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
-                        threadgroupsPerGrid: MTLSize(width: cfg.numQHeads + cfg.numKVHeads, height: 1, depth: batchSize),
+                        threadgroupsPerGrid: MTLSize(width: cfg.numQHeads + cfg.numKVHeads, height: 1, depth: activeSpan),
                         threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
                     )
 
@@ -1294,33 +1156,33 @@ public final class Metal4TalkerBatchSession {
                     encoder.setComputePipelineState(engine.batchGQASDPAPipe)
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
-                        threadgroupsPerGrid: MTLSize(width: cfg.numQHeads, height: 1, depth: batchSize),
+                        threadgroupsPerGrid: MTLSize(width: cfg.numQHeads, height: 1, depth: activeSpan),
                         threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
                     )
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    encodeBatchLinear(encoder, args, inAddr: sdpaBuf.gpuAddress, w: layer.oProj, outBuf: actA, resBuf: actA, rows: batchSize, paramAddr: tLinBase + offs.o)
+                    encodeBatchLinear(encoder, args, inAddr: sdpaBuf.gpuAddress, w: layer.oProj, outBuf: actA, resBuf: actA, rows: activeSpan, paramAddr: tLinBase + offs.o)
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    engine.encodeRMSNorm(encoder, args, inBuf: actA, norm: layer.postNorm, outBuf: actB, rows: batchSize, paramAddr: tNormBase + (layer.postNorm.isBF16 ? 0 : 64))
+                    engine.encodeRMSNorm(encoder, args, inBuf: actA, norm: layer.postNorm, outBuf: actB, rows: activeSpan, paramAddr: tNormBase + (layer.postNorm.isBF16 ? 0 : 64))
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     encodeBatchMLP(
                         encoder, args, inBuf: actB, layer: layer, gateBuf: mlpGateBuf, upBuf: mlpUpBuf,
-                        rows: batchSize, gateParamAddr: tLinBase + offs.gate, upParamAddr: tLinBase + offs.up,
-                        swigluCountAddr: talkerSwigluCntBuf.gpuAddress
+                        rows: activeSpan, gateParamAddr: tLinBase + offs.gate, upParamAddr: tLinBase + offs.up,
+                        swigluCountAddr: span.talkerSwigluCntBuf.gpuAddress
                     )
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    encodeBatchLinear(encoder, args, inAddr: mlpGateBuf.gpuAddress, w: layer.downProj, outBuf: actA, resBuf: actA, rows: batchSize, paramAddr: tLinBase + offs.down)
+                    encodeBatchLinear(encoder, args, inAddr: mlpGateBuf.gpuAddress, w: layer.downProj, outBuf: actA, resBuf: actA, rows: activeSpan, paramAddr: tLinBase + offs.down)
                 }
 
                 // Final Talker RMSNorm -> actB, copy actB[b] -> cpEmbedInBuf[2*b], run codec_head -> logitsBuf
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                engine.encodeRMSNorm(encoder, args, inBuf: actA, norm: engine.talkerNorm, outBuf: actB, rows: batchSize, paramAddr: tNormBase + (engine.talkerNorm.isBF16 ? 0 : 64))
+                engine.encodeRMSNorm(encoder, args, inBuf: actA, norm: engine.talkerNorm, outBuf: actB, rows: activeSpan, paramAddr: tNormBase + (engine.talkerNorm.isBF16 ? 0 : 64))
 
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: [.blit, .dispatch], visibilityOptions: .device)
-                for b in 0 ..< batchSize {
+                for b in 0 ..< activeSpan {
                     encoder.copy(
                         sourceBuffer: actB,
                         sourceOffset: b * rowBytes,
@@ -1329,9 +1191,9 @@ public final class Metal4TalkerBatchSession {
                         size: rowBytes
                     )
                 }
-                encodeBatchLinear(encoder, args, inAddr: actB.gpuAddress, w: engine.codecHead, outBuf: logitsBuf, rows: batchSize, paramAddr: codecHeadParamAddr)
+                encodeBatchLinear(encoder, args, inAddr: actB.gpuAddress, w: engine.codecHead, outBuf: logitsBuf, rows: activeSpan, paramAddr: span.codecHeadParamAddr)
 
-                // Step 2: Batched Talker sampling + AQ-04 introspection (B threadgroups)
+                // Step 2: Batched Talker sampling + AQ-04 introspection (activeSpan threadgroups)
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 args.setAddress(logitsBuf.gpuAddress, index: 0)
                 args.setAddress(seenMasksBuf.gpuAddress, index: 1)
@@ -1342,26 +1204,26 @@ public final class Metal4TalkerBatchSession {
                 encoder.setComputePipelineState(engine.batchSamplePipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
-                    threadgroupsPerGrid: MTLSize(width: batchSize, height: 1, depth: 1),
+                    threadgroupsPerGrid: MTLSize(width: activeSpan, height: 1, depth: 1),
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
 
-                // Step 3: All 15 CodePredictor passes sharing weights across ALL B slots!
+                // Step 3: All 15 CodePredictor passes sharing weights across activeSpan slots!
                 encoder.barrier(afterEncoderStages: [.dispatch, .blit], beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                let cpLinBase = cpLinParamBuf.gpuAddress
-                let cpNormBase = cpNormParamBuf.gpuAddress
-                let cpEmbBase = cpEmbedParamBuf.gpuAddress
+                let cpLinBase = span.cpLinParamBuf.gpuAddress
+                let cpNormBase = span.cpNormParamBuf.gpuAddress
+                let cpEmbBase = span.cpEmbedParamBuf.gpuAddress
                 let useFusedSum = (engine.codecEmbedTablePtrsBuf != nil)
 
                 // Embed code_0[b] -> cpEmbedInBuf[2*b + 1]
                 args.setAddress(codesOutBuf.gpuAddress, index: 0)
                 args.setAddress(denseAddr(engine.codecEmbedding), index: 1)
                 args.setAddress(cpEmbedInBuf.gpuAddress, index: 2)
-                args.setAddress(cpEmbBase + cpEmbedCode0CP0Off, index: 3)
+                args.setAddress(cpEmbBase + span.cpEmbedCode0CP0Off, index: 3)
                 encoder.setComputePipelineState(engine.batchEmbedDensePipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
-                    threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: batchSize, depth: 1),
+                    threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: activeSpan, depth: 1),
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
                 if !useFusedSum {
@@ -1369,31 +1231,31 @@ public final class Metal4TalkerBatchSession {
                     args.setAddress(codesOutBuf.gpuAddress, index: 0)
                     args.setAddress(denseAddr(engine.codecEmbedding), index: 1)
                     args.setAddress(stagedCodecOutBuf.gpuAddress, index: 2)
-                    args.setAddress(cpEmbBase + cpEmbedCode0NextOff, index: 3)
+                    args.setAddress(cpEmbBase + span.cpEmbedCode0NextOff, index: 3)
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
-                        threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: batchSize, depth: 1),
+                        threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: activeSpan, depth: 1),
                         threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                 }
 
                 for passIdx in 0 ..< passCount {
                     let seqPerRow = (passIdx == 0) ? 2 : 1
-                    let totalRows = seqPerRow * batchSize
-                    let layerOffs = (passIdx == 0) ? cpLayerPass0Offs : cpLayerPass1Offs
+                    let totalRows = seqPerRow * activeSpan
+                    let layerOffs = (passIdx == 0) ? span.cpLayerPass0Offs : span.cpLayerPass1Offs
                     let normRowBase: UInt64 = (passIdx == 0) ? 0 : 128
-                    let swigluCntAddr = cpSwigluCntBuf.gpuAddress + UInt64((passIdx == 0 ? 0 : 1) * 64)
+                    let swigluCntAddr = span.cpSwigluCntBuf.gpuAddress + UInt64((passIdx == 0 ? 0 : 1) * 64)
 
                     if passIdx > 0 {
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         args.setAddress(codesOutBuf.gpuAddress, index: 0)
                         args.setAddress(denseAddr(engine.cpCodecEmbeddings[passIdx - 1]), index: 1)
                         args.setAddress(cpEmbedInBuf.gpuAddress, index: 2)
-                        args.setAddress(cpEmbBase + cpEmbedPassOffs[passIdx - 1], index: 3)
+                        args.setAddress(cpEmbBase + span.cpEmbedPassOffs[passIdx - 1], index: 3)
                         encoder.setComputePipelineState(engine.batchEmbedDensePipe)
                         encoder.setArgumentTable(args)
                         encoder.dispatchThreadgroups(
-                            threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: batchSize, depth: 1),
+                            threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: activeSpan, depth: 1),
                             threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                         )
                     }
@@ -1402,7 +1264,7 @@ public final class Metal4TalkerBatchSession {
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         encodeBatchLinear(
                             encoder, args, inAddr: cpEmbedInBuf.gpuAddress, w: mtp, outBuf: cpActA,
-                            rows: totalRows, paramAddr: cpLinBase + ((passIdx == 0) ? cpMTPPass0Off : cpMTPPass1Off)
+                            rows: totalRows, paramAddr: cpLinBase + ((passIdx == 0) ? span.cpMTPPass0Off : span.cpMTPPass1Off)
                         )
                     } else {
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
@@ -1422,7 +1284,7 @@ public final class Metal4TalkerBatchSession {
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         encodeBatchQKV(
                             encoder, args, inBuf: cpActB, layer: layer, qBuf: cpQBuf, kBuf: cpKBuf, vBuf: cpVBuf,
-                            rows: totalRows, fusedParamAddr: cpFusedQKVParamBuf.gpuAddress + UInt64((cpFusedBase + lIdx) * 64),
+                            rows: totalRows, fusedParamAddr: span.cpFusedQKVParamBuf.gpuAddress + UInt64((cpFusedBase + lIdx) * 64),
                             qParamAddr: cpLinBase + offs.q, kParamAddr: cpLinBase + offs.k, vParamAddr: cpLinBase + offs.v
                         )
 
@@ -1438,7 +1300,7 @@ public final class Metal4TalkerBatchSession {
                         encoder.setComputePipelineState(engine.batchQKNormRopeKVPipe)
                         encoder.setArgumentTable(args)
                         encoder.dispatchThreadgroups(
-                            threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads + cfg.cpNumKVHeads, height: seqPerRow, depth: batchSize),
+                            threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads + cfg.cpNumKVHeads, height: seqPerRow, depth: activeSpan),
                             threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
                         )
 
@@ -1451,7 +1313,7 @@ public final class Metal4TalkerBatchSession {
                         encoder.setComputePipelineState(engine.batchGQASDPAPipe)
                         encoder.setArgumentTable(args)
                         encoder.dispatchThreadgroups(
-                            threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads, height: seqPerRow, depth: batchSize),
+                            threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads, height: seqPerRow, depth: activeSpan),
                             threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
                         )
 
@@ -1480,7 +1342,7 @@ public final class Metal4TalkerBatchSession {
                     if passIdx == 0 {
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
                         let cpRowBytes = cfg.cpHiddenSize * 4
-                        for b in 0 ..< batchSize {
+                        for b in 0 ..< activeSpan {
                             encoder.copy(
                                 sourceBuffer: cpActB,
                                 sourceOffset: (2 * b + 1) * cpRowBytes,
@@ -1495,7 +1357,7 @@ public final class Metal4TalkerBatchSession {
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         lmInputAddr = cpActB.gpuAddress
                     }
-                    encodeBatchLinear(encoder, args, inAddr: lmInputAddr, w: engine.cpLMHeads[passIdx], outBuf: cpLogitsBuf, rows: batchSize, paramAddr: cpLinBase + cpLMHeadOffs[passIdx])
+                    encodeBatchLinear(encoder, args, inAddr: lmInputAddr, w: engine.cpLMHeads[passIdx], outBuf: cpLogitsBuf, rows: activeSpan, paramAddr: cpLinBase + span.cpLMHeadOffs[passIdx])
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     args.setAddress(cpLogitsBuf.gpuAddress, index: 0)
@@ -1507,12 +1369,12 @@ public final class Metal4TalkerBatchSession {
                     encoder.setComputePipelineState(engine.batchSamplePipe)
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
-                        threadgroupsPerGrid: MTLSize(width: batchSize, height: 1, depth: 1),
+                        threadgroupsPerGrid: MTLSize(width: activeSpan, height: 1, depth: 1),
                         threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                 }
 
-                // Step 4: Sum all 16 codec embeddings across all B active slots into stagedCodecOutBuf!
+                // Step 4: Sum all 16 codec embeddings across activeSpan slots into stagedCodecOutBuf!
                 if let offsBuf = engine.codecEmbedTablePtrsBuf {
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     args.setAddress(codesOutBuf.gpuAddress, index: 0)
@@ -1523,7 +1385,7 @@ public final class Metal4TalkerBatchSession {
                     encoder.setComputePipelineState(engine.batchSumCodecEmbedsPipe)
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
-                        threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: batchSize, depth: 1),
+                        threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: activeSpan, depth: 1),
                         threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                 } else {
@@ -1532,30 +1394,30 @@ public final class Metal4TalkerBatchSession {
                         args.setAddress(codesOutBuf.gpuAddress, index: 0)
                         args.setAddress(denseAddr(engine.cpCodecEmbeddings[idx]), index: 1)
                         args.setAddress(stagedCodecOutBuf.gpuAddress, index: 2)
-                        args.setAddress(cpEmbBase + cpEmbedAccumOffs[idx], index: 3)
+                        args.setAddress(cpEmbBase + span.cpEmbedAccumOffs[idx], index: 3)
                         encoder.setComputePipelineState(engine.batchEmbedDensePipe)
                         encoder.setArgumentTable(args)
                         encoder.dispatchThreadgroups(
-                            threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: batchSize, depth: 1),
+                            threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: activeSpan, depth: 1),
                             threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                         )
                     }
                 }
             }
 
-            // Read back B * numCodeGroups codes and B * 2 introspection scalars.
-            var allCodes = [Int32](repeating: 0, count: batchSize * cfg.numCodeGroups)
+            // Read back activeSpan * numCodeGroups codes and activeSpan * 2 introspection scalars.
+            var allCodes = [Int32](repeating: 0, count: activeSpan * cfg.numCodeGroups)
             allCodes.withUnsafeMutableBytes { dst in
                 if let base = dst.baseAddress { _ = unsafe memcpy(base, codesOutBuf.contents(), dst.count) }
             }
-            var allIntrospect = [Float](repeating: 0, count: batchSize * 2)
+            var allIntrospect = [Float](repeating: 0, count: activeSpan * 2)
             allIntrospect.withUnsafeMutableBytes { dst in
                 if let base = dst.baseAddress { _ = unsafe memcpy(base, introspectOutBuf.contents(), dst.count) }
             }
 
             // Fail closed across ALL active slots BEFORE mutating ANY slot state!
             var results = [Metal4TalkerEngine.FrameResult?](repeating: nil, count: batchSize)
-            for b in 0 ..< batchSize where inputs[b].isActive {
+            for b in 0 ..< activeSpan where inputs[b].isActive {
                 let ent = allIntrospect[b * 2]
                 let eosP = allIntrospect[b * 2 + 1]
                 guard ent.isFinite, eosP.isFinite else {
@@ -1580,7 +1442,7 @@ public final class Metal4TalkerBatchSession {
             }
 
             // Atomically commit all active slots on CPU after full validation passes!
-            for b in 0 ..< batchSize where inputs[b].isActive {
+            for b in 0 ..< activeSpan where inputs[b].isActive {
                 if let res = results[b] {
                     _ = unsafe memcpy(
                         committedCodecBufs[b].contents(),
@@ -1619,6 +1481,173 @@ public final class Metal4TalkerBatchSession {
     }
 
     // MARK: - Internal Batched Dispatch & KV Helpers
+
+    private static func makeSpanParamSet(
+        engine: Metal4TalkerEngine,
+        runtime: Metal4Runtime,
+        spanRows: Int
+    ) throws -> SpanParamSet {
+        let cfg = engine.configuration
+        let passCount = cfg.numCodeGroups - 1
+
+        var tLinList: [Metal4TalkerEngine.TalkerLinearParams] = []
+        func pushTLin(_ rows: Int, _ w: Metal4TalkerEngine.LinearWeights, addRes: Bool = false) -> UInt64 {
+            let idx = tLinList.count
+            tLinList.append(engine.makeLinearParams(rows: rows, w: w, addResidual: addRes))
+            return UInt64(idx * 64)
+        }
+        var tOffs: [(q: UInt64, k: UInt64, v: UInt64, o: UInt64, gate: UInt64, up: UInt64, down: UInt64)] = []
+        tOffs.reserveCapacity(engine.talkerLayers.count)
+        var tFusedQKVs: [Metal4TalkerEngine.TalkerFusedQKVParams] = []
+        tFusedQKVs.reserveCapacity(engine.talkerLayers.count)
+        for l in engine.talkerLayers {
+            tOffs.append((
+                q: pushTLin(spanRows, l.qProj),
+                k: pushTLin(spanRows, l.kProj),
+                v: pushTLin(spanRows, l.vProj),
+                o: pushTLin(spanRows, l.oProj, addRes: true),
+                gate: pushTLin(spanRows, l.gateProj),
+                up: pushTLin(spanRows, l.upProj),
+                down: pushTLin(spanRows, l.downProj, addRes: true)
+            ))
+            let qkvInfo = engine.fusedQKVInfo(l)
+            var flags: UInt32 = l.inputNorm.isBF16 ? 1 : 0
+            if qkvInfo?.isQ8 == true { flags |= 2 }
+            tFusedQKVs.append(Metal4TalkerEngine.TalkerFusedQKVParams(
+                rows: UInt32(spanRows),
+                inFeatures: UInt32(cfg.hiddenSize),
+                qOutFeatures: UInt32(l.qProj.outFeatures),
+                kOutFeatures: UInt32(l.kProj.outFeatures),
+                vOutFeatures: UInt32(l.vProj.outFeatures),
+                groupSize: UInt32(qkvInfo?.groupSize ?? 64),
+                rmsNormEps: cfg.rmsNormEps,
+                flags: flags
+            ))
+        }
+        let headOff = pushTLin(spanRows, engine.codecHead)
+        let tLinBuf = try engine.makeAlignedParamsBuffer(tLinList, label: "TalkerBatch.S\(spanRows).LinP")
+        let tFusedQKVBuf = try engine.makeAlignedParamsBuffer(tFusedQKVs, label: "TalkerBatch.S\(spanRows).FusedQKVP")
+        let tNormBuf = try engine.makeAlignedParamsBuffer([
+            Metal4TalkerEngine.TalkerNormParams(rows: UInt32(spanRows), dim: UInt32(cfg.hiddenSize), eps: cfg.rmsNormEps, weightIsBF16: 1),
+            Metal4TalkerEngine.TalkerNormParams(rows: UInt32(spanRows), dim: UInt32(cfg.hiddenSize), eps: cfg.rmsNormEps, weightIsBF16: 0),
+        ], label: "TalkerBatch.S\(spanRows).NormP")
+        let tSwigluCntBuf = try runtime.makeConstantBuffer(UInt32(spanRows * cfg.intermediateSize), label: "TalkerBatch.S\(spanRows).SwiGLUCnt")
+        let vAddCntBuf = try runtime.makeConstantBuffer(UInt32(spanRows * cfg.hiddenSize), label: "TalkerBatch.S\(spanRows).AddCount")
+
+        var cpLinList: [Metal4TalkerEngine.TalkerLinearParams] = []
+        func pushCPLin(_ rows: Int, _ w: Metal4TalkerEngine.LinearWeights, addRes: Bool = false) -> UInt64 {
+            let idx = cpLinList.count
+            cpLinList.append(engine.makeLinearParams(rows: rows, w: w, addResidual: addRes))
+            return UInt64(idx * 64)
+        }
+        let mtpP0Off = engine.mtpProjection.map { pushCPLin(2 * spanRows, $0) } ?? 0
+        let mtpP1Off = engine.mtpProjection.map { pushCPLin(spanRows, $0) } ?? 0
+        var cOffs0: [(q: UInt64, k: UInt64, v: UInt64, o: UInt64, gate: UInt64, up: UInt64, down: UInt64)] = []
+        var cOffs1: [(q: UInt64, k: UInt64, v: UInt64, o: UInt64, gate: UInt64, up: UInt64, down: UInt64)] = []
+        var cpFusedQKV0: [Metal4TalkerEngine.TalkerFusedQKVParams] = []
+        var cpFusedQKV1: [Metal4TalkerEngine.TalkerFusedQKVParams] = []
+        for l in engine.cpLayers {
+            cOffs0.append((
+                q: pushCPLin(2 * spanRows, l.qProj), k: pushCPLin(2 * spanRows, l.kProj),
+                v: pushCPLin(2 * spanRows, l.vProj), o: pushCPLin(2 * spanRows, l.oProj, addRes: true),
+                gate: pushCPLin(2 * spanRows, l.gateProj), up: pushCPLin(2 * spanRows, l.upProj),
+                down: pushCPLin(2 * spanRows, l.downProj, addRes: true)
+            ))
+            cOffs1.append((
+                q: pushCPLin(spanRows, l.qProj), k: pushCPLin(spanRows, l.kProj),
+                v: pushCPLin(spanRows, l.vProj), o: pushCPLin(spanRows, l.oProj, addRes: true),
+                gate: pushCPLin(spanRows, l.gateProj), up: pushCPLin(spanRows, l.upProj),
+                down: pushCPLin(spanRows, l.downProj, addRes: true)
+            ))
+            let qkvInfo = engine.fusedQKVInfo(l)
+            var flags: UInt32 = l.inputNorm.isBF16 ? 1 : 0
+            if qkvInfo?.isQ8 == true { flags |= 2 }
+            let gs = UInt32(qkvInfo?.groupSize ?? 64)
+            cpFusedQKV0.append(Metal4TalkerEngine.TalkerFusedQKVParams(
+                rows: UInt32(2 * spanRows), inFeatures: UInt32(cfg.cpHiddenSize),
+                qOutFeatures: UInt32(l.qProj.outFeatures), kOutFeatures: UInt32(l.kProj.outFeatures),
+                vOutFeatures: UInt32(l.vProj.outFeatures), groupSize: gs, rmsNormEps: cfg.rmsNormEps, flags: flags
+            ))
+            cpFusedQKV1.append(Metal4TalkerEngine.TalkerFusedQKVParams(
+                rows: UInt32(spanRows), inFeatures: UInt32(cfg.cpHiddenSize),
+                qOutFeatures: UInt32(l.qProj.outFeatures), kOutFeatures: UInt32(l.kProj.outFeatures),
+                vOutFeatures: UInt32(l.vProj.outFeatures), groupSize: gs, rmsNormEps: cfg.rmsNormEps, flags: flags
+            ))
+        }
+        var lmOffs: [UInt64] = []
+        for h in engine.cpLMHeads {
+            lmOffs.append(pushCPLin(spanRows, h))
+        }
+        let cpLinBuf = try engine.makeAlignedParamsBuffer(cpLinList, label: "TalkerBatch.S\(spanRows).CP.LinP")
+        let cpFusedQKVBuf = try engine.makeAlignedParamsBuffer(cpFusedQKV0 + cpFusedQKV1, label: "TalkerBatch.S\(spanRows).CP.FusedQKVP")
+        let cpNormBuf = try engine.makeAlignedParamsBuffer([
+            Metal4TalkerEngine.TalkerNormParams(rows: UInt32(2 * spanRows), dim: UInt32(cfg.cpHiddenSize), eps: cfg.rmsNormEps, weightIsBF16: 1),
+            Metal4TalkerEngine.TalkerNormParams(rows: UInt32(2 * spanRows), dim: UInt32(cfg.cpHiddenSize), eps: cfg.rmsNormEps, weightIsBF16: 0),
+            Metal4TalkerEngine.TalkerNormParams(rows: UInt32(spanRows), dim: UInt32(cfg.cpHiddenSize), eps: cfg.rmsNormEps, weightIsBF16: 1),
+            Metal4TalkerEngine.TalkerNormParams(rows: UInt32(spanRows), dim: UInt32(cfg.cpHiddenSize), eps: cfg.rmsNormEps, weightIsBF16: 0),
+        ], label: "TalkerBatch.S\(spanRows).CP.NormP")
+
+        let codecIsF32: UInt32 = if case .dense(_, let f32) = engine.codecEmbedding.encoding, f32 { 2 } else { 0 }
+        var embList: [Metal4TalkerEngine.TalkerBatchEmbedDenseParams] = []
+        func pushEmb(_ e: Metal4TalkerEngine.TalkerBatchEmbedDenseParams) -> UInt64 {
+            let idx = embList.count
+            embList.append(e)
+            return UInt64(idx * 64)
+        }
+        let embCode0CP0Off = pushEmb(Metal4TalkerEngine.TalkerBatchEmbedDenseParams(
+            batchSize: UInt32(spanRows), dim: UInt32(cfg.hiddenSize), vocabSize: UInt32(cfg.vocabSize),
+            codeGroupStride: UInt32(cfg.numCodeGroups), codeOffset: 0, dstRowStride: 2, dstRowBase: 1, flags: codecIsF32
+        ))
+        let embCode0NextOff = pushEmb(Metal4TalkerEngine.TalkerBatchEmbedDenseParams(
+            batchSize: UInt32(spanRows), dim: UInt32(cfg.hiddenSize), vocabSize: UInt32(cfg.vocabSize),
+            codeGroupStride: UInt32(cfg.numCodeGroups), codeOffset: 0, dstRowStride: 1, dstRowBase: 0, flags: codecIsF32
+        ))
+        var passEmbOffs: [UInt64] = []
+        for passIdx in 1 ..< passCount {
+            let eF32: UInt32 = if case .dense(_, let f32) = engine.cpCodecEmbeddings[passIdx - 1].encoding, f32 { 2 } else { 0 }
+            passEmbOffs.append(pushEmb(Metal4TalkerEngine.TalkerBatchEmbedDenseParams(
+                batchSize: UInt32(spanRows), dim: UInt32(cfg.hiddenSize), vocabSize: UInt32(cfg.cpVocabSize),
+                codeGroupStride: UInt32(cfg.numCodeGroups), codeOffset: UInt32(passIdx), dstRowStride: 1, dstRowBase: 0, flags: eF32
+            )))
+        }
+        var accumEmbOffs: [UInt64] = []
+        for idx in 0 ..< passCount {
+            let eF32: UInt32 = if case .dense(_, let f32) = engine.cpCodecEmbeddings[idx].encoding, f32 { 2 } else { 0 }
+            accumEmbOffs.append(pushEmb(Metal4TalkerEngine.TalkerBatchEmbedDenseParams(
+                batchSize: UInt32(spanRows), dim: UInt32(cfg.hiddenSize), vocabSize: UInt32(cfg.cpVocabSize),
+                codeGroupStride: UInt32(cfg.numCodeGroups), codeOffset: UInt32(1 + idx), dstRowStride: 1, dstRowBase: 0, flags: eF32 | 1
+            )))
+        }
+        let cpEmbBuf = try engine.makeAlignedParamsBuffer(embList, label: "TalkerBatch.S\(spanRows).CP.EmbP")
+        let cpSwigluBuf = try engine.makeAlignedParamsBuffer(
+            [UInt32(2 * spanRows * cfg.cpIntermediateSize), UInt32(spanRows * cfg.cpIntermediateSize)],
+            label: "TalkerBatch.S\(spanRows).CP.SwiGLUCnt"
+        )
+
+        return SpanParamSet(
+            talkerLinParamBuf: tLinBuf,
+            talkerFusedQKVParamBuf: tFusedQKVBuf,
+            talkerLayerOffs: tOffs,
+            codecHeadParamAddr: tLinBuf.gpuAddress + headOff,
+            talkerNormParamBuf: tNormBuf,
+            talkerSwigluCntBuf: tSwigluCntBuf,
+            vecAddCountBuf: vAddCntBuf,
+            cpLinParamBuf: cpLinBuf,
+            cpFusedQKVParamBuf: cpFusedQKVBuf,
+            cpMTPPass0Off: mtpP0Off,
+            cpMTPPass1Off: mtpP1Off,
+            cpLayerPass0Offs: cOffs0,
+            cpLayerPass1Offs: cOffs1,
+            cpLMHeadOffs: lmOffs,
+            cpNormParamBuf: cpNormBuf,
+            cpEmbedParamBuf: cpEmbBuf,
+            cpEmbedCode0CP0Off: embCode0CP0Off,
+            cpEmbedCode0NextOff: embCode0NextOff,
+            cpEmbedPassOffs: passEmbOffs,
+            cpEmbedAccumOffs: accumEmbOffs,
+            cpSwigluCntBuf: cpSwigluBuf
+        )
+    }
 
     private func batchRowTile(for rows: Int) -> Int {
         if rows % 4 == 0 { return 4 }

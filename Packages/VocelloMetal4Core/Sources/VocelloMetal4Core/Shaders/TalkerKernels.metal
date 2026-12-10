@@ -1629,9 +1629,9 @@ inline void talker_sample_and_introspect_body(
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 
-    // Step 3: Suppress reserved tokens and apply repetition penalty.
+    // Step 3: Suppress reserved tokens (and EOS when disallowed) and apply repetition penalty.
     for (uint i = tid; i < V; i += 256u) {
-        bool suppress = false;
+        bool suppress = (!allowsEOS && i == p.eosTokenId);
         if (suppressAboveCodec && i >= p.codecVocabSize) {
             if (!allowsEOS || i != p.eosTokenId) {
                 suppress = true;
@@ -2793,7 +2793,7 @@ kernel void vocello_talker_batch_sum_codec_embeds_f32(
     uint d = gid.x;
     uint b = gid.y;
     if (d >= p.dim || b >= p.batchSize) return;
-    if ((p.activeMask & (1u << b)) == 0u) return;
+    if (p.activeMask != 0xFFFFFFFFu && (b >= 32u || (p.activeMask & (1u << b)) == 0u)) return;
 
     device const int32_t* rowCodes = codes + uint64_t(b) * uint64_t(p.numGroups);
     uint64_t dstIdx = uint64_t(b) * uint64_t(p.dim) + uint64_t(d);

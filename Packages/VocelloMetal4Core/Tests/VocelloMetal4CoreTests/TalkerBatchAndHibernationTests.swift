@@ -440,6 +440,183 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
         }
     }
 
+    func testDynamicActiveSpanTailCompactionAndGapMasksBitIdentical() throws {
+        let runtime = try requireMetal4Runtime()
+        let url = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: true, seed: Self.synthASeed)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let engine = try Metal4TalkerEngine(
+            weightsURL: url,
+            runtime: runtime,
+            mropeSection: [4, 2, 2],
+            codecEosTokenId: 50,
+            codecVocabSize: 48,
+            kvCachePrecision: .fp32
+        )
+
+        let seqLens = [4, 6, 5, 7]
+        let maxSteps = 6
+        var prompts: [(prefill: [Float], trails: [[Float]])] = []
+        var refs: [[Metal4TalkerEngine.FrameResult]] = []
+        let sampling = Metal4TalkerEngine.SamplingConfig(
+            temperature: 0.75, topP: 0.92, topK: 20, minP: 0.0, repetitionPenalty: 1.07, seed: 2026
+        )
+        for slot in 0 ..< 4 {
+            let data = try makePromptAndTrails(engine: engine, seqLen: seqLens[slot], trailCount: maxSteps, slotSeed: 120 + slot)
+            prompts.append(data)
+            refs.append(try runSingleStreamReference(
+                engine: engine,
+                cacheMode: .linear,
+                prefill: data.prefill,
+                seqLen: seqLens[slot],
+                trails: data.trails,
+                talkerSampling: sampling,
+                subtalkerSampling: sampling
+            ))
+        }
+
+        let session = try engine.makeBatchSession(batchSize: 4, cacheMode: .linear)
+        for slot in 0 ..< 4 {
+            let f0 = try session.prefillSlot(
+                slot,
+                inputEmbeddings: prompts[slot].prefill,
+                seqLen: seqLens[slot],
+                talkerSampling: sampling,
+                subtalkerSampling: sampling,
+                stepIndex: 0,
+                allowsEOS: false
+            )
+            assertFrameBitIdentical(f0, refs[slot][0], context: "Span prefill slot=\(slot)")
+        }
+
+        // Exercise activeSpan = 4, 3 (with gap at slot 1), 2 (with gap at slot 0), 1, 2 (contiguous), and back to 4!
+        let schedule: [[Bool]] = [
+            [true, true, true, true],     // activeSpan = 4
+            [true, false, true, false],   // activeSpan = 3 (gap at slot 1; slot 3 dormant)
+            [false, true, false, false],  // activeSpan = 2 (gap at slot 0; slots 2,3 dormant)
+            [true, false, false, false],  // activeSpan = 1 (pure B=1 tail path!)
+            [true, true, false, false],   // activeSpan = 2 (contiguous)
+            [true, true, true, true],     // activeSpan = 4 (dormant slots 2,3 resume bit-identically!)
+        ]
+        var slotSteps = [0, 0, 0, 0]
+        for (phase, mask) in schedule.enumerated() {
+            let inputs: [Metal4TalkerBatchSession.RowDecodeInput] = (0 ..< 4).map { slot in
+                guard mask[slot] else { return .inactive }
+                let st = slotSteps[slot]
+                return Metal4TalkerBatchSession.RowDecodeInput(
+                    nextTextEmbed: prompts[slot].trails[st],
+                    talkerSampling: sampling,
+                    subtalkerSampling: sampling,
+                    stepIndex: st + 1,
+                    allowsEOS: false
+                )
+            }
+            let outs = try session.decodeBatchStep(inputs: inputs)
+            for slot in 0 ..< 4 {
+                if mask[slot] {
+                    let st = slotSteps[slot]
+                    assertFrameBitIdentical(
+                        try XCTUnwrap(outs[slot]),
+                        refs[slot][st + 1],
+                        context: "Span phase=\(phase) slot=\(slot) step=\(st)"
+                    )
+                    slotSteps[slot] += 1
+                } else {
+                    XCTAssertNil(outs[slot], "Inactive slot \(slot) in phase \(phase) must return nil")
+                }
+            }
+        }
+    }
+
+    func testDynamicActiveSpanUnfusedDenseAndNoMTPBitIdentical() throws {
+        let runtime = try requireMetal4Runtime()
+        // Exercises activeSpan < batchSize across unfused dense linear, no-MTP blit copy,
+        // !useFusedSum (cpEmbedCode0NextOff + cpEmbedAccumOffs), talkerSwigluCntBuf, and cpSwigluCntBuf.
+        let url = try TalkerMetal4Tests.writeSyntheticTalker(
+            withMTP: false,
+            seed: Self.synthBSeed,
+            denseLinears: true,
+            mixedCPCodecDtypes: true
+        )
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let engine = try Metal4TalkerEngine(
+            weightsURL: url,
+            runtime: runtime,
+            mropeSection: [4, 2, 2],
+            codecEosTokenId: 50,
+            codecVocabSize: 48,
+            kvCachePrecision: .fp32
+        )
+
+        let seqLens = [3, 5, 4]
+        let maxSteps = 4
+        var prompts: [(prefill: [Float], trails: [[Float]])] = []
+        var refs: [[Metal4TalkerEngine.FrameResult]] = []
+        for slot in 0 ..< 3 {
+            let data = try makePromptAndTrails(engine: engine, seqLen: seqLens[slot], trailCount: maxSteps, slotSeed: 150 + slot)
+            prompts.append(data)
+            refs.append(try runSingleStreamReference(
+                engine: engine,
+                cacheMode: .linear,
+                prefill: data.prefill,
+                seqLen: seqLens[slot],
+                trails: data.trails,
+                talkerSampling: .greedy(repetitionPenalty: 1.05),
+                subtalkerSampling: .greedy()
+            ))
+        }
+
+        let session = try engine.makeBatchSession(batchSize: 3, cacheMode: .linear)
+        for slot in 0 ..< 3 {
+            let f0 = try session.prefillSlot(
+                slot,
+                inputEmbeddings: prompts[slot].prefill,
+                seqLen: seqLens[slot],
+                talkerSampling: .greedy(repetitionPenalty: 1.05),
+                subtalkerSampling: .greedy(),
+                stepIndex: 0,
+                allowsEOS: false
+            )
+            assertFrameBitIdentical(f0, refs[slot][0], context: "UnfusedSpan prefill slot=\(slot)")
+        }
+
+        let schedule: [[Bool]] = [
+            [true, true, true],   // activeSpan = 3
+            [true, true, false],  // activeSpan = 2
+            [true, false, false], // activeSpan = 1
+            [true, true, true],   // activeSpan = 3 (slot 2 resumes untouched!)
+        ]
+        var slotSteps = [0, 0, 0]
+        for (phase, mask) in schedule.enumerated() {
+            let inputs: [Metal4TalkerBatchSession.RowDecodeInput] = (0 ..< 3).map { slot in
+                guard mask[slot] else { return .inactive }
+                let st = slotSteps[slot]
+                return Metal4TalkerBatchSession.RowDecodeInput(
+                    nextTextEmbed: prompts[slot].trails[st],
+                    talkerSampling: .greedy(repetitionPenalty: 1.05),
+                    subtalkerSampling: .greedy(),
+                    stepIndex: st + 1,
+                    allowsEOS: false
+                )
+            }
+            let outs = try session.decodeBatchStep(inputs: inputs)
+            for slot in 0 ..< 3 {
+                if mask[slot] {
+                    let st = slotSteps[slot]
+                    assertFrameBitIdentical(
+                        try XCTUnwrap(outs[slot]),
+                        refs[slot][st + 1],
+                        context: "UnfusedSpan phase=\(phase) slot=\(slot) step=\(st)"
+                    )
+                    slotSteps[slot] += 1
+                } else {
+                    XCTAssertNil(outs[slot])
+                }
+            }
+        }
+    }
+
     // MARK: - Linear KV Cache Growth (> 256) With Independent Slot Stride Repacking
 
     func testLinearKVCacheGrowthBeyond256PreservesAllSlotsBitIdentically() throws {

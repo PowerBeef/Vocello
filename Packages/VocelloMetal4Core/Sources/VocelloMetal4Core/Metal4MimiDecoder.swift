@@ -45,6 +45,19 @@ public final class Metal4MimiDecoder {
         fileprivate let blockUpsampleContexts: [[Float]]
         fileprivate let blockResConv1Hists: [[[Float]]]
         fileprivate let outConvHist: [Float]
+
+        /// Estimated dirty CPU heap footprint of this snapshot in bytes.
+        public var estimatedByteCount: Int {
+            var floatCount = preConvHist.count + initConvHist.count + outConvHist.count
+            for layer in kCacheData { floatCount += layer.count }
+            for layer in vCacheData { floatCount += layer.count }
+            for hist in upsampleDWHists { floatCount += hist.count }
+            for ctx in blockUpsampleContexts { floatCount += ctx.count }
+            for block in blockResConv1Hists {
+                for unit in block { floatCount += unit.count }
+            }
+            return floatCount * MemoryLayout<Float>.stride
+        }
     }
 
     // Mirror structs matching MimiKernels.metal exactly.

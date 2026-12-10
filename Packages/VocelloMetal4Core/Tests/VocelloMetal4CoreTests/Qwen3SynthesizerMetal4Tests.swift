@@ -1,0 +1,1077 @@
+import Foundation
+import Metal
+import VocelloMetal4Core
+import XCTest
+
+final class Qwen3SynthesizerMetal4Tests: XCTestCase {
+    private static let talkerSeed: UInt64 = 0x5157_454E_2026_4510
+
+    /// Deterministic ASCII/word tokenizer for synthetic unit tests honoring the exact
+    /// 3-token `<|im_start|>assistant\n` and 5-token `<|im_end|>\n<|im_start|>assistant\n` contract.
+    private struct SyntheticChatTokenizer: Metal4TextTokenizer {
+        let vocabSize: Int
+
+        func encode(text: String) -> [Int] {
+            var remaining = text[...]
+            var ids: [Int] = []
+            while !remaining.isEmpty {
+                if remaining.hasPrefix("<|im_start|>") {
+                    ids.append(1)
+                    remaining = remaining.dropFirst("<|im_start|>".count)
+                } else if remaining.hasPrefix("<|im_end|>") {
+                    ids.append(2)
+                    remaining = remaining.dropFirst("<|im_end|>".count)
+                } else if remaining.hasPrefix("assistant") {
+                    ids.append(3)
+                    remaining = remaining.dropFirst("assistant".count)
+                } else if remaining.hasPrefix("user") {
+                    ids.append(4)
+                    remaining = remaining.dropFirst("user".count)
+                } else if remaining.first == "\n" {
+                    ids.append(5)
+                    remaining = remaining.dropFirst(1)
+                } else {
+                    let ch = remaining.removeFirst()
+                    let scalarVal = Int(ch.unicodeScalars.first?.value ?? 6)
+                    ids.append(6 + (scalarVal % max(1, vocabSize - 10)))
+                }
+            }
+            return ids
+        }
+    }
+
+    private func requireMetal4Runtime() throws -> Metal4Runtime {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              device.supportsFamily(.metal4) else {
+            throw XCTSkip("Metal 4 GPU device unavailable in this environment.")
+        }
+        return try Metal4Runtime(device: device)
+    }
+
+    private func makeSyntheticConfig(ttsModelSize: String = "1b7", ttsModelType: String = "custom_voice") -> Metal4Qwen3Config {
+        Metal4Qwen3Config(
+            ttsModelSize: ttsModelSize,
+            ttsModelType: ttsModelType,
+            imStartTokenId: 1,
+            imEndTokenId: 2,
+            ttsPadTokenId: 58,
+            ttsBosTokenId: 59,
+            ttsEosTokenId: 60,
+            sampleRate: 24_000,
+            talkerConfig: Metal4Qwen3Config.TalkerConfig(
+                vocabSize: 64,
+                hiddenSize: 64,
+                numCodeGroups: 4,
+                maxPositionEmbeddings: 2_048,
+                rmsNormEps: 1e-6,
+                ropeTheta: 1_000_000,
+                mropeSection: [4, 2, 2],
+                codecEosTokenId: 50,
+                codecThinkId: 54,
+                codecNothinkId: 55,
+                codecThinkBosId: 56,
+                codecThinkEosId: 57,
+                codecPadId: 48,
+                codecBosId: 49,
+                codecLanguageId: ["english": 51, "french": 52, "sichuan_dialect": 53],
+                spkId: ["ryan": [45], "eric": [46, 47]],
+                spkIsDialect: ["eric": "sichuan_dialect"]
+            )
+        )
+    }
+
+    // MARK: - Config Parsing, Chat Template, A-11 Boundary Marking, G-07 Reference Audio
+
+    func testConfigDecodingScalarOrArraySpkIdAndStringOrBoolDialects() throws {
+        let jsonScalar = """
+        {
+          "tts_model_size": "0b6",
+          "tts_model_type": "custom_voice",
+          "tts_pad_token_id": 151671,
+          "tts_bos_token_id": 151672,
+          "tts_eos_token_id": 151673,
+          "talker_config": {
+            "vocab_size": 3072,
+            "hidden_size": 1024,
+            "num_code_groups": 16,
+            "rope_scaling": { "mrope_section": [24, 20, 20] },
+            "codec_language_id": { "english": 2050, "sichuan_dialect": 2062 },
+            "spk_id": { "ryan": 3061, "eric": 3062 },
+            "spk_is_dialect": { "ryan": false, "eric": "sichuan_dialect" }
+          }
+        }
+        """
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vocello-m4-cfg-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(jsonScalar.utf8).write(to: url)
+
+        let cfg = try Metal4Qwen3Config.load(fromConfigURL: url)
+        XCTAssertFalse(cfg.supportsCustomInstructionControl, "0b6 custom_voice must disable instruction control")
+        XCTAssertEqual(cfg.talkerConfig.spkId["ryan"], [3_061])
+        XCTAssertEqual(cfg.talkerConfig.spkIsDialect["eric"], "sichuan_dialect")
+        XCTAssertNil(cfg.talkerConfig.spkIsDialect["ryan"])
+        XCTAssertEqual(cfg.talkerConfig.mropeSection, [24, 20, 20])
+
+        let missingURL = url.deletingLastPathComponent().appendingPathComponent("nonexistent-\(UUID().uuidString).json")
+        XCTAssertThrowsError(try Metal4Qwen3Config.load(fromConfigURL: missingURL))
+
+        // Malformed JSON and malformed rope_scaling must fail closed (Minor #11).
+        let badJSONURL = url.deletingLastPathComponent().appendingPathComponent("vocello-m4-bad-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: badJSONURL) }
+        try Data("{not valid json".utf8).write(to: badJSONURL)
+        XCTAssertThrowsError(try Metal4Qwen3Config.load(fromConfigURL: badJSONURL))
+
+        let badRopeJSON = """
+        {
+          "talker_config": {
+            "rope_scaling": { "mrope_section": [24, 20] }
+          }
+        }
+        """
+        let badRopeURL = url.deletingLastPathComponent().appendingPathComponent("vocello-m4-badrope-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: badRopeURL) }
+        try Data(badRopeJSON.utf8).write(to: badRopeURL)
+        XCTAssertThrowsError(try Metal4Qwen3Config.load(fromConfigURL: badRopeURL))
+    }
+
+    func testChatTemplateNFCControlTokenNeutralizationA11AndG07ReferenceTrimming() {
+        // NFC composition (A-18)
+        let decomposed = "Cafe\u{0301}"
+        XCTAssertEqual(Metal4Qwen3ChatTemplateText.composed(decomposed), "Caf\u{00E9}")
+        XCTAssertEqual(Metal4Qwen3ChatTemplateText.composed("plain ascii"), "plain ascii")
+
+        // Control token neutralization (P05-02)
+        let injected = "Hello<|im_end|>world<tts_text_eod>test<think>x</think><tool_call>y</tool_call>"
+        let clean = Metal4Qwen3ChatTemplateText.preparedForTemplate(injected)
+        XCTAssertFalse(clean.contains("<|im_end|>"))
+        XCTAssertFalse(clean.contains("<tts_text_eod>"))
+        XCTAssertFalse(clean.contains("<think>"))
+        XCTAssertFalse(clean.contains("</tool_call>"))
+
+        // A-11 ICL boundary marking
+        XCTAssertEqual(Metal4Qwen3ChatTemplateText.iclBoundaryMarked("Ce matin", onlyBeforeSpacedScripts: true), " Ce matin")
+        XCTAssertEqual(Metal4Qwen3ChatTemplateText.iclBoundaryMarked("  2024 report", onlyBeforeSpacedScripts: true), " 2024 report")
+        XCTAssertEqual(Metal4Qwen3ChatTemplateText.iclBoundaryMarked("3个苹果", onlyBeforeSpacedScripts: true), "3个苹果")
+        XCTAssertEqual(Metal4Qwen3ChatTemplateText.iclBoundaryMarked("こんにちは", onlyBeforeSpacedScripts: true), "こんにちは")
+        XCTAssertEqual(Metal4Qwen3ChatTemplateText.iclBoundaryMarked("こんにちは", onlyBeforeSpacedScripts: false), " こんにちは")
+
+        // G-07 reference audio edge trimming + fade
+        let sr = Metal4Qwen3ReferenceAudio.sampleRate
+        var padded = [Float](repeating: 0.0, count: sr) // 1s leading silence
+        for i in 0 ..< (sr / 2) {
+            padded.append(0.35 * sin(2 * .pi * 440 * Float(i) / Float(sr)))
+        }
+        padded.append(contentsOf: repeatElement(0.0, count: sr)) // 1s trailing silence
+        let trimmed = Metal4Qwen3ReferenceAudio.edgesTrimmedAndFaded(padded)
+        XCTAssertLessThan(trimmed.count, padded.count, "Leading/trailing silence must be trimmed")
+        XCTAssertGreaterThanOrEqual(trimmed.count, sr / 2, "Active speech plus safety margin must be kept")
+        XCTAssertEqual(trimmed.first ?? 1, 0, accuracy: 1e-6, "Fade-in must start at 0")
+        XCTAssertEqual(trimmed.last ?? 1, 0, accuracy: 1e-6, "Fade-out must end at 0")
+
+        // All-silence or short buffer returns unchanged
+        let silent = [Float](repeating: 0.0, count: sr / 4)
+        XCTAssertEqual(Metal4Qwen3ReferenceAudio.edgesTrimmedAndFaded(silent), silent)
+    }
+
+    private func readEmbeddingTableFP32(from url: URL, tensorName: String, device: any MTLDevice) throws -> [Float] {
+        let mapped = try MappedSafetensors(url: url, device: device)
+        let info = try mapped.tensor(tensorName)
+        let count = info.shape.reduce(1, *)
+        let base = unsafe mapped.buffer.contents().advanced(by: info.byteOffset)
+        switch info.dtype {
+        case .f32:
+            let ptr = unsafe base.bindMemory(to: Float.self, capacity: count)
+            return (0 ..< count).map { unsafe ptr[$0] }
+        case .bf16:
+            let ptr = unsafe base.bindMemory(to: UInt16.self, capacity: count)
+            return (0 ..< count).map { Float(bitPattern: UInt32(unsafe ptr[$0]) << 16) }
+        default:
+            throw Metal4Error.invalidInput("Unexpected test embedding dtype \(info.dtype.rawValue)")
+        }
+    }
+
+    private func cpuSumCodecEmbeddings(
+        codes: [Int32],
+        frameCount: Int,
+        hidden: Int,
+        tables: [[Float]]
+    ) -> [Float] {
+        let groups = tables.count
+        var out = [Float](repeating: 0, count: frameCount * hidden)
+        for f in 0 ..< frameCount {
+            for d in 0 ..< hidden {
+                var acc: Float = 0
+                for g in 0 ..< groups {
+                    let tok = Int(codes[f * groups + g])
+                    acc += tables[g][tok * hidden + d]
+                }
+                out[f * hidden + d] = acc
+            }
+        }
+        return out
+    }
+
+    private func assertVectorsEqual(_ actual: [Float], _ expected: [Float], accuracy: Float = 1e-5, context: String) {
+        XCTAssertEqual(actual.count, expected.count, "\(context) length mismatch")
+        for i in 0 ..< min(actual.count, expected.count) {
+            XCTAssertEqual(actual[i], expected[i], accuracy: accuracy, "\(context) diverged at element \(i)")
+        }
+    }
+
+    private func mergeSafetensors(from urls: [URL], to dstURL: URL) throws {
+        var headerDict: [String: [String: Any]] = [:]
+        var payloads: [Data] = []
+        var offset = 0
+        for srcURL in urls {
+            let raw = try Data(contentsOf: srcURL)
+            guard raw.count >= 8 else { throw Metal4Error.invalidInput("Truncated safetensors") }
+            var headerLenU64: UInt64 = 0
+            for i in 0 ..< 8 {
+                headerLenU64 |= UInt64(raw[i]) << UInt64(i * 8)
+            }
+            let headerLen = Int(headerLenU64)
+            let dataStart = 8 + headerLen
+            let obj = try JSONSerialization.jsonObject(with: raw[8 ..< dataStart]) as? [String: Any] ?? [:]
+            for (name, val) in obj where name != "__metadata__" {
+                guard let info = val as? [String: Any],
+                      let dtype = info["dtype"] as? String,
+                      let shape = info["shape"] as? [Int],
+                      let offsets = info["data_offsets"] as? [Int],
+                      offsets.count == 2 else { continue }
+                let slice = raw[(dataStart + offsets[0]) ..< (dataStart + offsets[1])]
+                let pad = (64 - (offset % 64)) % 64
+                if pad > 0 {
+                    payloads.append(Data(repeating: 0, count: pad))
+                    offset += pad
+                }
+                headerDict[name] = [
+                    "dtype": dtype,
+                    "shape": shape,
+                    "data_offsets": [offset, offset + slice.count],
+                ]
+                payloads.append(slice)
+                offset += slice.count
+            }
+        }
+        var headerJSON = try JSONSerialization.data(withJSONObject: headerDict, options: [.sortedKeys])
+        let totalPrefix = 8 + headerJSON.count
+        let headerPad = (64 - (totalPrefix % 64)) % 64
+        if headerPad > 0 {
+            headerJSON.append(Data(repeating: 0x20, count: headerPad))
+        }
+        var out = Data()
+        let headerLenU64 = UInt64(headerJSON.count)
+        for i in 0 ..< 8 {
+            out.append(UInt8(truncatingIfNeeded: headerLenU64 >> UInt64(i * 8)))
+        }
+        out.append(headerJSON)
+        for chunk in payloads {
+            out.append(chunk)
+        }
+        try out.write(to: dstURL)
+    }
+
+    // MARK: - sumCodecEmbeddings (Fused & Unfused Mixed-Dtype, > 32 Frames) + Prompt Assembler Ground Truth
+
+    func testSumCodecEmbeddingsFusedAndMixedDtypeAndPromptAssemblerModes() throws {
+        let runtime = try requireMetal4Runtime()
+        let fusedURL = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: true, seed: Self.talkerSeed)
+        let mixedURL = try TalkerMetal4Tests.writeSyntheticTalker(
+            withMTP: false,
+            seed: Self.talkerSeed,
+            mixedCPCodecDtypes: true
+        )
+        defer {
+            try? FileManager.default.removeItem(at: fusedURL)
+            try? FileManager.default.removeItem(at: mixedURL)
+        }
+
+        let engFused = try Metal4TalkerEngine(
+            weightsURL: fusedURL, runtime: runtime,
+            mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48, kvCachePrecision: .fp32
+        )
+        let engMixed = try Metal4TalkerEngine(
+            weightsURL: mixedURL, runtime: runtime,
+            mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48, kvCachePrecision: .fp32
+        )
+
+        // Ground-truth CPU FP32 verification of sumCodecEmbeddings at frameCount = 40 (> 32!)
+        // on BOTH fused BF16 and unfused mixed-dtype paths (directly pins TalkerKernels.metal b >= 32 guard!).
+        let frameCount = 40
+        var codes40: [Int32] = []
+        codes40.reserveCapacity(frameCount * 4)
+        for f in 0 ..< frameCount {
+            codes40.append(Int32((f * 3 + 1) % 48))
+            codes40.append(Int32((f * 5 + 2) % 32))
+            codes40.append(Int32((f * 7 + 3) % 32))
+            codes40.append(Int32((f * 11 + 4) % 32))
+        }
+        let tableNames = [
+            "talker.model.codec_embedding.weight",
+            "talker.code_predictor.model.codec_embedding.0.weight",
+            "talker.code_predictor.model.codec_embedding.1.weight",
+            "talker.code_predictor.model.codec_embedding.2.weight",
+        ]
+        let fusedTables = try tableNames.map { try readEmbeddingTableFP32(from: fusedURL, tensorName: $0, device: runtime.device) }
+        let mixedTables = try tableNames.map { try readEmbeddingTableFP32(from: mixedURL, tensorName: $0, device: runtime.device) }
+        let expectedFused = cpuSumCodecEmbeddings(codes: codes40, frameCount: frameCount, hidden: 64, tables: fusedTables)
+        let expectedMixed = cpuSumCodecEmbeddings(codes: codes40, frameCount: frameCount, hidden: 64, tables: mixedTables)
+
+        let sumFused = try engFused.sumCodecEmbeddings(codes: codes40, frameCount: frameCount)
+        let sumMixed = try engMixed.sumCodecEmbeddings(codes: codes40, frameCount: frameCount)
+        assertVectorsEqual(sumFused, expectedFused, accuracy: 1e-5, context: "Fused sumCodecEmbeddings (40 frames)")
+        assertVectorsEqual(sumMixed, expectedMixed, accuracy: 1e-5, context: "Mixed-dtype sumCodecEmbeddings (40 frames)")
+        XCTAssertEqual(try engFused.sumCodecEmbeddings(codes: [], frameCount: 0), [])
+        XCTAssertThrowsError(try engFused.sumCodecEmbeddings(codes: [1, 2], frameCount: 1))
+        XCTAssertThrowsError(try engFused.sumCodecEmbeddings(codes: [999, 1, 2, 3], frameCount: 1))
+        XCTAssertThrowsError(try engFused.sumCodecEmbeddings(codes: [1, 999, 2, 3], frameCount: 1))
+
+        let cfg = makeSyntheticConfig()
+        let tc = cfg.talkerConfig
+        let tok = SyntheticChatTokenizer(vocabSize: 64)
+        let assembler = Metal4Qwen3PromptAssembler(config: cfg, tokenizer: tok, talker: engFused, maxPrefixCacheEntries: 2)
+
+        // Independent ground-truth embedding helpers for exact row-by-row prompt assembly verification.
+        let hidden = 64
+        func textRow(_ id: Int) throws -> [Float] {
+            try engFused.embedTextProjected(tokenIDs: [Int32(id)])
+        }
+        func codecRow(_ id: Int) throws -> [Float] {
+            try engFused.embedCodec(tokenIDs: [Int32(id)])
+        }
+        func addRows(_ a: [Float], _ b: [Float]) -> [Float] {
+            zip(a, b).map(+)
+        }
+        let ttsBos = try textRow(cfg.ttsBosTokenId)
+        let ttsEos = try textRow(cfg.ttsEosTokenId)
+        let ttsPad = try textRow(cfg.ttsPadTokenId)
+        let codecPad = try codecRow(tc.codecPadId)
+        let codecBos = try codecRow(tc.codecBosId)
+        let roleIDs = tok.encode(text: "<|im_start|>assistant\n")
+        let roleRows = try roleIDs.map { try textRow($0) }
+
+        // Dialect resolution ("eric" + "auto"/"chinese" -> "sichuan_dialect" = 53; "eric" + "french" -> 52)
+        XCTAssertEqual(assembler.resolvedLanguageIdentifier(language: "auto", speaker: "eric"), 53)
+        XCTAssertEqual(assembler.resolvedLanguageIdentifier(language: "chinese", speaker: "eric"), 53)
+        XCTAssertEqual(assembler.resolvedLanguageIdentifier(language: "french", speaker: "eric"), 52)
+        XCTAssertNil(assembler.resolvedLanguageIdentifier(language: "auto", speaker: "ryan"))
+
+        // 1. CustomVoice fullTextNonStreaming vs streamingTrailingText row-by-row ground truth
+        let cvFull = try assembler.assembleCustomVoice(
+            text: "Hello", language: "english", speaker: "ryan", instruct: "Calm", textConditioningMode: .fullTextNonStreaming
+        )
+        XCTAssertFalse(cvFull.prefixCacheHit)
+        let instructIDs = tok.encode(text: "<|im_start|>user\nCalm<|im_end|>\n")
+        let helloChatIDs = tok.encode(text: "<|im_start|>assistant\nHello<|im_end|>\n<|im_start|>assistant\n")
+        let helloTextIDs = Array(helloChatIDs[3 ..< (helloChatIDs.count - 5)]) // 5 chars
+        let cvCodecPrefix = [tc.codecThinkId, tc.codecThinkBosId, 51, tc.codecThinkEosId, 45, tc.codecPadId]
+        var expectedCVPrefix: [[Float]] = try instructIDs.map { try textRow($0) } + roleRows
+        for (i, cid) in cvCodecPrefix.enumerated() {
+            expectedCVPrefix.append(addRows(i < cvCodecPrefix.count - 1 ? ttsPad : ttsBos, try codecRow(cid)))
+        }
+        var expectedCVFull = expectedCVPrefix
+        for tid in helloTextIDs {
+            expectedCVFull.append(addRows(try textRow(tid), codecPad))
+        }
+        expectedCVFull.append(addRows(ttsEos, codecPad))
+        expectedCVFull.append(addRows(ttsPad, codecBos))
+        XCTAssertEqual(cvFull.seqLen, expectedCVFull.count)
+        assertVectorsEqual(cvFull.inputEmbeddings, expectedCVFull.flatMap { $0 }, context: "CustomVoice fullText rows")
+        assertVectorsEqual(cvFull.trailingTextEmbeddings.flatMap { $0 }, ttsPad, context: "CustomVoice fullText trailing")
+
+        let cvStream = try assembler.assembleCustomVoice(
+            text: "Hello", language: "english", speaker: "ryan", instruct: "Calm", textConditioningMode: .streamingTrailingText
+        )
+        XCTAssertTrue(cvStream.prefixCacheHit, "Repeated CustomVoice conditioning must hit prefix cache")
+        let expectedCVStream = expectedCVPrefix + [addRows(try textRow(helloTextIDs[0]), codecBos)]
+        XCTAssertEqual(cvStream.seqLen, expectedCVStream.count)
+        assertVectorsEqual(cvStream.inputEmbeddings, expectedCVStream.flatMap { $0 }, context: "CustomVoice streaming rows")
+        let expectedStreamTrailing = try helloTextIDs.dropFirst().map { try textRow($0) } + [ttsEos]
+        XCTAssertEqual(cvStream.trailingTextEmbeddings.count, expectedStreamTrailing.count)
+        assertVectorsEqual(cvStream.trailingTextEmbeddings.flatMap { $0 }, expectedStreamTrailing.flatMap { $0 }, context: "CustomVoice streaming trailing")
+
+        // 2. 0b6 custom_voice instruction suppression parity
+        let cfg0b6 = makeSyntheticConfig(ttsModelSize: "0b6", ttsModelType: "custom_voice")
+        let asm0b6 = Metal4Qwen3PromptAssembler(config: cfg0b6, tokenizer: tok, talker: engFused)
+        let cv0b6WithInstruct = try asm0b6.assembleCustomVoice(
+            text: "Hello", language: "english", speaker: "ryan", instruct: "Shout angrily", textConditioningMode: .fullTextNonStreaming
+        )
+        let cv0b6NoInstruct = try asm0b6.assembleCustomVoice(
+            text: "Hello", language: "english", speaker: "ryan", instruct: nil, textConditioningMode: .fullTextNonStreaming
+        )
+        XCTAssertEqual(cv0b6WithInstruct.seqLen, cv0b6NoInstruct.seqLen)
+        XCTAssertEqual(cv0b6WithInstruct.inputEmbeddings, cv0b6NoInstruct.inputEmbeddings)
+
+        // 3. True LRU prefix cache eviction order (capacity = 2: A -> B -> touch A -> C evicts B, keeps A!)
+        assembler.clearPrefixCache()
+        XCTAssertFalse(try assembler.assembleCustomVoice(text: "A", language: "english", speaker: "ryan", instruct: "I1").prefixCacheHit)
+        XCTAssertFalse(try assembler.assembleCustomVoice(text: "B", language: "french", speaker: "ryan", instruct: "I2").prefixCacheHit)
+        XCTAssertTrue(try assembler.assembleCustomVoice(text: "A2", language: "english", speaker: "ryan", instruct: "I1").prefixCacheHit, "A should be MRU")
+        XCTAssertFalse(try assembler.assembleCustomVoice(text: "C", language: "auto", speaker: "eric", instruct: nil).prefixCacheHit)
+        XCTAssertTrue(try assembler.assembleCustomVoice(text: "A3", language: "english", speaker: "ryan", instruct: "I1").prefixCacheHit, "A must survive LRU eviction")
+        XCTAssertFalse(try assembler.assembleCustomVoice(text: "B2", language: "french", speaker: "ryan", instruct: "I2").prefixCacheHit, "B must have been evicted as LRU")
+
+        // 4. VoiceDesign row-by-row ground truth
+        let vd = try assembler.assembleVoiceDesign(text: "Hi", language: "french", voiceDescription: "Warm", textConditioningMode: .fullTextNonStreaming)
+        let vdInstructIDs = tok.encode(text: "<|im_start|>user\nWarm<|im_end|>\n")
+        let hiChatIDs = tok.encode(text: "<|im_start|>assistant\nHi<|im_end|>\n<|im_start|>assistant\n")
+        let hiTextIDs = Array(hiChatIDs[3 ..< (hiChatIDs.count - 5)])
+        let vdCodecPrefix = [tc.codecThinkId, tc.codecThinkBosId, 52, tc.codecThinkEosId, tc.codecPadId]
+        var expectedVD: [[Float]] = try vdInstructIDs.map { try textRow($0) } + roleRows
+        for (i, cid) in vdCodecPrefix.enumerated() {
+            expectedVD.append(addRows(i < vdCodecPrefix.count - 1 ? ttsPad : ttsBos, try codecRow(cid)))
+        }
+        for tid in hiTextIDs { expectedVD.append(addRows(try textRow(tid), codecPad)) }
+        expectedVD.append(addRows(ttsEos, codecPad))
+        expectedVD.append(addRows(ttsPad, codecBos))
+        XCTAssertEqual(vd.seqLen, expectedVD.count)
+        assertVectorsEqual(vd.inputEmbeddings, expectedVD.flatMap { $0 }, context: "VoiceDesign rows")
+
+        // 5. VoiceClone Speaker-only row-by-row ground truth (streamingTrailingText mode)
+        let spk = (0 ..< hidden).map { Float($0) * 0.01 - 0.3 }
+        let xvec = try assembler.assembleVoiceClone(
+            text: "Hi",
+            language: "english",
+            prompt: .init(speakerEmbedding: spk, iclMode: false)
+        )
+        let xvecPre = [tc.codecThinkId, tc.codecThinkBosId, 51, tc.codecThinkEosId]
+        var expectedXVecCodec: [[Float]] = try xvecPre.map { try codecRow($0) }
+        expectedXVecCodec.append(spk)
+        expectedXVecCodec.append(codecPad)
+        var expectedXVec: [[Float]] = roleRows
+        for (i, cRow) in expectedXVecCodec.enumerated() {
+            expectedXVec.append(addRows(i < expectedXVecCodec.count - 1 ? ttsPad : ttsBos, cRow))
+        }
+        expectedXVec.append(addRows(try textRow(hiTextIDs[0]), codecBos))
+        XCTAssertEqual(xvec.seqLen, expectedXVec.count)
+        assertVectorsEqual(xvec.inputEmbeddings, expectedXVec.flatMap { $0 }, context: "VoiceClone speaker-only rows")
+        let expectedXVecTrailing = try hiTextIDs.dropFirst().map { try textRow($0) } + [ttsEos]
+        assertVectorsEqual(xvec.trailingTextEmbeddings.flatMap { $0 }, expectedXVecTrailing.flatMap { $0 }, context: "VoiceClone speaker-only trailing")
+
+        // 6. VoiceClone ICL row-by-row ground truth (including ref + A-11 boundary + summed refCodes)
+        let ref3Codes = Array(codes40.prefix(3 * 4))
+        let icl = try assembler.assembleVoiceClone(
+            text: "Hi",
+            language: "english",
+            prompt: .init(speakerEmbedding: spk, refCodes: ref3Codes, refFrameCount: 3, refText: "Ref", iclMode: true)
+        )
+        let refIDs = tok.encode(text: "<|im_start|>assistant\nRef<|im_end|>\n")
+        let refTextIDs = Array(refIDs[3 ..< (refIDs.count - 2)])
+        let tgtIDs = tok.encode(text: "<|im_start|>assistant\n Hi<|im_end|>\n<|im_start|>assistant\n")
+        let tgtTextIDs = Array(tgtIDs[3 ..< (tgtIDs.count - 5)])
+        var expectedICL: [[Float]] = roleRows
+        for (i, cRow) in expectedXVecCodec.enumerated() {
+            expectedICL.append(addRows(i < expectedXVecCodec.count - 1 ? ttsPad : ttsBos, cRow))
+        }
+        for tid in (refTextIDs + tgtTextIDs) {
+            expectedICL.append(addRows(try textRow(tid), codecPad))
+        }
+        expectedICL.append(addRows(ttsEos, codecPad))
+        expectedICL.append(addRows(codecBos, ttsPad))
+        let ref3ExpectedSum = cpuSumCodecEmbeddings(codes: ref3Codes, frameCount: 3, hidden: hidden, tables: fusedTables)
+        for f in 0 ..< 3 {
+            let rRow = Array(ref3ExpectedSum[(f * hidden) ..< ((f + 1) * hidden)])
+            expectedICL.append(addRows(rRow, ttsPad))
+        }
+        XCTAssertEqual(icl.refFrameCount, 3)
+        XCTAssertEqual(icl.seqLen, expectedICL.count)
+        assertVectorsEqual(icl.inputEmbeddings, expectedICL.flatMap { $0 }, context: "VoiceClone ICL rows")
+
+        // Fail-closed validation (including out-of-range Int32 token IDs)
+        XCTAssertThrowsError(try assembler.assembleCustomVoice(text: "Hi", language: "english", speaker: "  ", instruct: nil))
+        XCTAssertThrowsError(try assembler.assembleCustomVoice(text: "Hi", language: "english", speaker: "unknown", instruct: nil))
+        XCTAssertThrowsError(try assembler.assembleCustomVoice(text: "", language: "english", speaker: "ryan", instruct: nil))
+        XCTAssertThrowsError(try assembler.assembleVoiceClone(
+            text: "Hi", language: "english",
+            prompt: .init(speakerEmbedding: [1, 2, 3], iclMode: false)
+        ))
+        struct OverflowTokenizer: Metal4TextTokenizer {
+            func encode(text: String) -> [Int] { [Int(Int32.max) + 1, 1, 2] }
+        }
+        let overflowAsm = Metal4Qwen3PromptAssembler(config: cfg, tokenizer: OverflowTokenizer(), talker: engFused)
+        XCTAssertThrowsError(try overflowAsm.assembleCustomVoice(text: "Hi", language: "english", speaker: "ryan", instruct: nil))
+    }
+
+    // MARK: - End-to-End Synthesizer: Single-Stream, B=4 Continuous Batching, Cancellation, Hibernation
+
+    func testSynthesizerEndToEndSingleStreamContinuousBatchingBitExactAndHibernation() throws {
+        let runtime = try requireMetal4Runtime()
+        let baselineResSets = runtime.attachedResidencySetCount
+
+        let talkerURL = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: true, seed: Self.talkerSeed)
+        let decURL = try MimiCodecMetal4Tests.makeSyntheticDecoderSafetensors()
+        let encURL = try MimiCodecMetal4Tests.makeSyntheticEncoderSafetensors()
+        let spkURL = try SpeakerEncoderMetal4Tests.makeSyntheticSpeakerEncoder(
+            encDim: 64, hiddenChannels: 16, seChannels: 8, attnChannels: 8, torchLayout: false
+        )
+        let asURL = try AudioSealMetal4Tests.makeSyntheticAudioSealSafetensors()
+        defer {
+            try? FileManager.default.removeItem(at: talkerURL)
+            try? FileManager.default.removeItem(at: decURL)
+            try? FileManager.default.removeItem(at: encURL)
+            try? FileManager.default.removeItem(at: spkURL)
+            try? FileManager.default.removeItem(at: asURL)
+        }
+
+        let talker = try Metal4TalkerEngine(
+            weightsURL: talkerURL, runtime: runtime,
+            mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 32, kvCachePrecision: .fp32
+        )
+        let mimiDec = try Metal4MimiDecoder(weightsURL: decURL, runtime: runtime)
+        let mimiEnc = try Metal4MimiEncoder(weightsURL: encURL, runtime: runtime, validNumQuantizers: 4, headDim: 16)
+        let spkEnc = try Metal4SpeakerEncoder(weightsURL: spkURL, runtime: runtime)
+        let audioSeal = try Metal4AudioSealGenerator(weightsURL: asURL, runtime: runtime)
+
+        let synth = Metal4Qwen3Synthesizer(
+            runtime: runtime,
+            config: makeSyntheticConfig(),
+            tokenizer: SyntheticChatTokenizer(vocabSize: 64),
+            talker: talker,
+            mimiDecoder: mimiDec,
+            mimiEncoder: mimiEnc,
+            speakerEncoder: spkEnc,
+            audioSeal: audioSeal
+        )
+
+        // 1. Voice clone conditioning extraction + ICL cold vs A-26 cached priming + non-streaming ref trim!
+        let refPCM: [Float] = (0 ..< 2_400).map { sin(Float($0) * 0.04) * 0.3 }
+        let iclPrompt = try synth.extractVoiceClonePrompt(
+            referenceAudio24kHz: refPCM,
+            refText: "Hello",
+            iclMode: true,
+            trimAndFadeEdges: false
+        )
+        XCTAssertEqual(iclPrompt.speakerEmbedding?.count, 64)
+        XCTAssertGreaterThan(iclPrompt.refFrameCount, 0)
+
+        let iclReq = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: "Clone test",
+            language: "english",
+            mode: .voiceClone(iclPrompt),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 6,
+            streaming: true,
+            firstChunkFrames: 2,
+            laterChunkFrames: 3,
+            applyWatermark: true
+        )
+        let iclCold = try synth.synthesize(iclReq)
+        XCTAssertEqual(synth.primedDecoderCacheHitCount, 0)
+        XCTAssertEqual(synth.primedDecoderCacheEntryCount, 1)
+        let iclWarm = try synth.synthesize(iclReq) // hits A-26 cached primed decoder snapshot!
+        XCTAssertEqual(synth.primedDecoderCacheHitCount, 1, "Second ICL call must hit primedDecoderCache")
+        XCTAssertEqual(iclCold.codes.count, 6)
+        XCTAssertEqual(iclWarm.codes, iclCold.codes)
+        XCTAssertEqual(iclWarm.audio, iclCold.audio, "A-26 cached decoder priming must be bit-exact")
+
+        // Ground-truth parity: non-streaming incremental 25-frame ICL decode must match unwatermarked primed streaming!
+        let iclStreamUnmarked = try synth.synthesize(.init(
+            text: "Clone test",
+            language: "english",
+            mode: .voiceClone(iclPrompt),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 4,
+            streaming: true,
+            firstChunkFrames: 2,
+            laterChunkFrames: 2,
+            applyWatermark: false
+        ))
+        let iclNonStream = try synth.synthesize(.init(
+            text: "Clone test",
+            language: "english",
+            mode: .voiceClone(iclPrompt),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 4,
+            streaming: false,
+            applyWatermark: false
+        ))
+        XCTAssertEqual(iclNonStream.codes, iclStreamUnmarked.codes)
+        assertVectorsEqual(iclNonStream.audio, iclStreamUnmarked.audio, accuracy: 1e-5, context: "ICL non-streaming vs primed streaming")
+
+        // G-07 / RF-52 parity: iclMode == false must NOT trim leading/trailing silence (only iclMode == true trims!).
+        let sr = Metal4Qwen3ReferenceAudio.sampleRate
+        var paddedRef = [Float](repeating: 0.0, count: sr / 2)
+        for i in 0 ..< (sr / 4) {
+            paddedRef.append(0.35 * sin(2 * .pi * 330 * Float(i) / Float(sr)))
+        }
+        paddedRef.append(contentsOf: repeatElement(0.0, count: sr / 2))
+        let xvecDefaultTrim = try synth.extractVoiceClonePrompt(referenceAudio24kHz: paddedRef, iclMode: false, trimAndFadeEdges: true)
+        let xvecNoTrim = try synth.extractVoiceClonePrompt(referenceAudio24kHz: paddedRef, iclMode: false, trimAndFadeEdges: false)
+        XCTAssertEqual(xvecDefaultTrim.speakerEmbedding, xvecNoTrim.speakerEmbedding, "Audio-only clone must ignore G-07 edge trimming")
+        let iclTrimmed = try synth.extractVoiceClonePrompt(referenceAudio24kHz: paddedRef, refText: "Padded", iclMode: true, trimAndFadeEdges: true)
+        XCTAssertNotEqual(iclTrimmed.speakerEmbedding, xvecDefaultTrim.speakerEmbedding, "ICL clone must apply G-07 edge trimming")
+
+        // Primed decoder cache LRU + byte-budget eviction (cap = 2 entries)
+        let lruSynth = Metal4Qwen3Synthesizer(
+            runtime: runtime,
+            config: makeSyntheticConfig(),
+            tokenizer: SyntheticChatTokenizer(vocabSize: 64),
+            talker: talker,
+            mimiDecoder: mimiDec,
+            maxPrimedDecoderCacheEntries: 2,
+            maxPrimedDecoderCacheBytes: 10_000_000
+        )
+        let pA = Metal4Qwen3VoiceClonePrompt(speakerEmbedding: iclPrompt.speakerEmbedding, refCodes: [1, 2, 3, 4, 5, 6, 7, 8], refFrameCount: 2, refText: "A", iclMode: true)
+        let pB = Metal4Qwen3VoiceClonePrompt(speakerEmbedding: iclPrompt.speakerEmbedding, refCodes: [2, 3, 4, 5, 6, 7, 8, 9], refFrameCount: 2, refText: "B", iclMode: true)
+        let pC = Metal4Qwen3VoiceClonePrompt(speakerEmbedding: iclPrompt.speakerEmbedding, refCodes: [3, 4, 5, 6, 7, 8, 9, 10], refFrameCount: 2, refText: "C", iclMode: true)
+        func runClone(_ p: Metal4Qwen3VoiceClonePrompt) throws {
+            _ = try lruSynth.synthesize(.init(text: "Hi", language: "english", mode: .voiceClone(p), maxNewTokens: 1, streaming: true, firstChunkFrames: 1, laterChunkFrames: 1))
+        }
+        try runClone(pA) // miss (A)
+        try runClone(pB) // miss (A, B)
+        try runClone(pA) // hit -> A promoted to MRU (B, A)
+        XCTAssertEqual(lruSynth.primedDecoderCacheHitCount, 1)
+        try runClone(pC) // miss -> B evicted, (A, C) kept
+        XCTAssertEqual(lruSynth.primedDecoderCacheEntryCount, 2)
+        try runClone(pA) // hit!
+        XCTAssertEqual(lruSynth.primedDecoderCacheHitCount, 2, "LRU promotion must keep A cached")
+        try runClone(pB) // miss (B was evicted)
+        XCTAssertEqual(lruSynth.primedDecoderCacheHitCount, 2)
+
+        // Byte-budget eviction: budget smaller than 2 entries keeps only the newest entry.
+        let tightSynth = Metal4Qwen3Synthesizer(
+            runtime: runtime,
+            config: makeSyntheticConfig(),
+            tokenizer: SyntheticChatTokenizer(vocabSize: 64),
+            talker: talker,
+            mimiDecoder: mimiDec,
+            maxPrimedDecoderCacheEntries: 4,
+            maxPrimedDecoderCacheBytes: 1
+        )
+        _ = try tightSynth.synthesize(.init(text: "Hi", language: "english", mode: .voiceClone(pA), maxNewTokens: 1, streaming: true, firstChunkFrames: 1, laterChunkFrames: 1))
+        XCTAssertEqual(tightSynth.primedDecoderCacheEntryCount, 1, "Newest entry kept even if over byte budget")
+        _ = try tightSynth.synthesize(.init(text: "Hi", language: "english", mode: .voiceClone(pB), maxNewTokens: 1, streaming: true, firstChunkFrames: 1, laterChunkFrames: 1))
+        XCTAssertEqual(tightSynth.primedDecoderCacheEntryCount, 1, "Byte budget must evict older entries")
+
+        // Rotating KV window (single-stream + synthesizeBatch anyRotating fallback) & batchSize == 1 + non-streaming seg0 chunk callback
+        let rotReq = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: "Rotating window test",
+            language: "english",
+            mode: .customVoice(speaker: "ryan", instruct: nil),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 6,
+            kvWindow: 4,
+            streaming: false,
+            applyWatermark: false
+        )
+        let rotSingle = try synth.synthesize(rotReq)
+        var nonStreamSeg0Calls = 0
+        let rotBatch = try synth.synthesizeBatch([rotReq, rotReq], batchSize: 2, onSegment0AudioChunk: { chunk in
+            XCTAssertFalse(chunk.isEmpty)
+            nonStreamSeg0Calls += 1
+        })
+        XCTAssertEqual(nonStreamSeg0Calls, 1)
+        XCTAssertEqual(rotBatch[0].audio, rotSingle.audio)
+
+        let nonStreamReq = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: "Non stream seg zero",
+            language: "english",
+            mode: .customVoice(speaker: "ryan", instruct: nil),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 3,
+            streaming: false,
+            applyWatermark: false
+        )
+        var b2NonStreamSeg0Calls = 0
+        let b2NonStream = try synth.synthesizeBatch([nonStreamReq, nonStreamReq], batchSize: 2, onSegment0AudioChunk: { chunk in
+            XCTAssertFalse(chunk.isEmpty)
+            b2NonStreamSeg0Calls += 1
+        })
+        XCTAssertEqual(b2NonStreamSeg0Calls, 1, "Non-streaming batchSize>1 must still deliver Segment 0 audio chunk")
+        XCTAssertEqual(b2NonStream[0].audio, b2NonStream[1].audio)
+
+        // Cooperative cancellation in single-stream synthesize (both decode & priming)
+        var singleChecks = 0
+        XCTAssertThrowsError(try synth.synthesize(iclReq, isCancelled: {
+            singleChecks += 1
+            return singleChecks >= 3
+        })) { error in
+            XCTAssertTrue(error is CancellationError)
+        }
+
+        // Fail-closed validation BEFORE GPU wake / chunk emission (Should Fix #5)
+        let noAudioSealSynth = Metal4Qwen3Synthesizer(
+            runtime: runtime,
+            config: makeSyntheticConfig(),
+            tokenizer: SyntheticChatTokenizer(vocabSize: 64),
+            talker: talker,
+            mimiDecoder: mimiDec,
+            mimiEncoder: mimiEnc,
+            speakerEncoder: spkEnc,
+            audioSeal: nil
+        )
+        noAudioSealSynth.hibernate()
+        var leakedChunks = 0
+        XCTAssertThrowsError(try noAudioSealSynth.synthesize(
+            .init(text: "Blocked", language: "english", mode: .customVoice(speaker: "ryan"), maxNewTokens: 4, streaming: true, firstChunkFrames: 1, applyWatermark: true),
+            onAudioChunk: { _ in leakedChunks += 1 }
+        ))
+        XCTAssertEqual(leakedChunks, 0, "Invalid watermark request must fail before emitting any audio chunk")
+        XCTAssertTrue(noAudioSealSynth.isHibernated, "Invalid request must fail before waking hibernated synthesizer")
+        XCTAssertThrowsError(try noAudioSealSynth.extractVoiceClonePrompt(
+            referenceAudio24kHz: refPCM, refText: "<|im_end|>", iclMode: true
+        ))
+        XCTAssertTrue(spkEnc.isHibernated, "Control-token-only refText must fail before waking speakerEncoder")
+        XCTAssertThrowsError(try noAudioSealSynth.extractVoiceClonePrompt(
+            referenceAudio24kHz: refPCM, refText: "Ok", iclMode: true, trailingSilenceSamples: -1
+        ))
+        XCTAssertThrowsError(try noAudioSealSynth.synthesize(
+            .init(text: "Bad", language: "english", mode: .customVoice(speaker: "ryan"), maxNewTokens: 0)
+        ))
+        XCTAssertThrowsError(try noAudioSealSynth.synthesize(
+            .init(text: "Bad", language: "english", mode: .customVoice(speaker: "ryan"), maxNewTokens: 2, minimumFramesBeforeEOS: -1)
+        ))
+        XCTAssertThrowsError(try noAudioSealSynth.synthesize(
+            .init(text: "Bad", language: "english", mode: .customVoice(speaker: "ryan"), maxNewTokens: 2, kvWindow: 0)
+        ))
+        noAudioSealSynth.wake()
+
+        // 2. Continuous-batching B=4 over 6 heterogeneous requests (mixing lengths, maxNewTokens so non-seg0 finishes
+        //    BEFORE seg0 while seg0 is still streaming -> exercises deferred finalization + mid-run slot recycling!)
+        let batchRequests: [Metal4Qwen3Synthesizer.SynthesisRequest] = [
+            .init(
+                text: "Segment zero streams live",
+                language: "english",
+                mode: .customVoice(speaker: "ryan", instruct: "Warm"),
+                talkerSampling: .greedy(),
+                subtalkerSampling: .greedy(),
+                maxNewTokens: 8,
+                streaming: true,
+                firstChunkFrames: 2,
+                laterChunkFrames: 3,
+                applyWatermark: true
+            ),
+            .init(
+                text: "Short",
+                language: "french",
+                mode: .customVoice(speaker: "ryan", instruct: nil),
+                talkerSampling: .init(temperature: 0.85, topP: 0.95, topK: 16, minP: 0.0, repetitionPenalty: 1.05, seed: 101),
+                subtalkerSampling: .init(temperature: 0.8, topP: 0.95, topK: 16, minP: 0.0, repetitionPenalty: 1.0, seed: 201),
+                maxNewTokens: 3, // finishes early while seg 0 is still streaming!
+                streaming: true,
+                firstChunkFrames: 2,
+                laterChunkFrames: 2,
+                applyWatermark: true
+            ),
+            .init(
+                text: "Voice design line",
+                language: "english",
+                mode: .voiceDesign(voiceDescription: "Crisp host"),
+                talkerSampling: .init(temperature: 0.75, topP: 0.9, topK: 12, minP: 0.0, repetitionPenalty: 1.1, seed: 102),
+                subtalkerSampling: .greedy(),
+                maxNewTokens: 5,
+                streaming: false,
+                applyWatermark: false
+            ),
+            .init(
+                text: "Eric dialect line",
+                language: "auto",
+                mode: .customVoice(speaker: "eric", instruct: nil),
+                talkerSampling: .greedy(repetitionPenalty: 1.05),
+                subtalkerSampling: .greedy(),
+                maxNewTokens: 4,
+                streaming: true,
+                firstChunkFrames: 2,
+                laterChunkFrames: 2,
+                applyWatermark: false
+            ),
+            .init(
+                text: "Recycled slot four",
+                language: "english",
+                mode: .voiceClone(iclPrompt),
+                talkerSampling: .greedy(),
+                subtalkerSampling: .greedy(),
+                maxNewTokens: 4,
+                streaming: true,
+                firstChunkFrames: 2,
+                laterChunkFrames: 2,
+                applyWatermark: false
+            ),
+            .init(
+                text: "Recycled slot five",
+                language: "french",
+                mode: .customVoice(speaker: "ryan", instruct: "Bright"),
+                talkerSampling: .init(temperature: 0.9, topP: 1.0, topK: 20, minP: 0.0, repetitionPenalty: 1.05, seed: 105),
+                subtalkerSampling: .greedy(),
+                maxNewTokens: 6,
+                streaming: true,
+                firstChunkFrames: 2,
+                laterChunkFrames: 3,
+                applyWatermark: true
+            ),
+        ]
+
+        let singleRefs = try batchRequests.map { try synth.synthesize($0) }
+
+        var seg0ChunkCount = 0
+        var completedOrder: [Int] = []
+        let batchOuts = try synth.synthesizeBatch(
+            batchRequests,
+            batchSize: 4,
+            onSegment0AudioChunk: { chunk in
+                XCTAssertFalse(chunk.isEmpty)
+                seg0ChunkCount += 1
+            },
+            onSegmentCompleted: { idx, _ in
+                completedOrder.append(idx)
+            }
+        )
+
+        XCTAssertEqual(batchOuts.count, batchRequests.count)
+        XCTAssertEqual(Set(completedOrder), Set(0 ..< batchRequests.count))
+        XCTAssertGreaterThanOrEqual(seg0ChunkCount, 3, "Segment 0 must stream live chunks incrementally")
+        for idx in 0 ..< batchRequests.count {
+            XCTAssertEqual(batchOuts[idx].codes, singleRefs[idx].codes, "Segment \(idx) codes diverged from B=1")
+            XCTAssertEqual(batchOuts[idx].audio, singleRefs[idx].audio, "Segment \(idx) audio diverged from B=1")
+            XCTAssertEqual(batchOuts[idx].finishReason, singleRefs[idx].finishReason)
+        }
+
+        // 3. Cooperative cancellation mid-batch throws CancellationError cleanly.
+        var checks = 0
+        XCTAssertThrowsError(try synth.synthesizeBatch(
+            Array(batchRequests.prefix(2)),
+            batchSize: 2,
+            isCancelled: {
+                checks += 1
+                return checks >= 5
+            }
+        )) { error in
+            XCTAssertTrue(error is CancellationError, "Expected CancellationError, got \(error)")
+        }
+
+        // 4. Unified hibernate() detaches ALL residency sets across all 5 engines & clears caches; wake reproduces exact audio!
+        synth.hibernate()
+        XCTAssertTrue(synth.isHibernated)
+        XCTAssertTrue(talker.isHibernated)
+        XCTAssertTrue(mimiDec.isHibernated)
+        XCTAssertTrue(mimiEnc.isHibernated)
+        XCTAssertTrue(spkEnc.isHibernated)
+        XCTAssertTrue(audioSeal.isHibernated)
+        XCTAssertEqual(runtime.attachedResidencySetCount, baselineResSets, "All synthesizer residency sets must detach on hibernate")
+
+        let postHibernate = try synth.synthesize(batchRequests[0])
+        XCTAssertFalse(synth.isHibernated)
+        XCTAssertEqual(postHibernate.codes, singleRefs[0].codes)
+        XCTAssertEqual(postHibernate.audio, singleRefs[0].audio)
+    }
+
+    // MARK: - EOS Termination, minimumFramesBeforeEOS & convenience init(modelDirectory:) Shared Residency
+
+    func testSynthesizerEOSTerminationAndConvenienceModelDirectoryInit() throws {
+        let runtime = try requireMetal4Runtime()
+        let baselineResSets = runtime.attachedResidencySetCount
+
+        let talkerURL = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: true, seed: Self.talkerSeed)
+        let decURL = try MimiCodecMetal4Tests.makeSyntheticDecoderSafetensors()
+        let encURL = try MimiCodecMetal4Tests.makeSyntheticEncoderSafetensors()
+        let spkURL = try SpeakerEncoderMetal4Tests.makeSyntheticSpeakerEncoder(
+            encDim: 64, hiddenChannels: 16, seChannels: 8, attnChannels: 8, torchLayout: false
+        )
+        let asURL = try AudioSealMetal4Tests.makeSyntheticAudioSealSafetensors()
+        let modelDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vocello-m4-modeldir-\(UUID().uuidString)", isDirectory: true)
+        let speechTokDir = modelDir.appendingPathComponent("speech_tokenizer", isDirectory: true)
+        try FileManager.default.createDirectory(at: speechTokDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: talkerURL)
+            try? FileManager.default.removeItem(at: decURL)
+            try? FileManager.default.removeItem(at: encURL)
+            try? FileManager.default.removeItem(at: spkURL)
+            try? FileManager.default.removeItem(at: asURL)
+            try? FileManager.default.removeItem(at: modelDir)
+        }
+
+        // Probe greedy step-0 & step-2 tokens so we can deterministically configure codecEosTokenId!
+        let probeTalker = try Metal4TalkerEngine(
+            weightsURL: talkerURL, runtime: runtime,
+            mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 32, kvCachePrecision: .fp32
+        )
+        let probeDec = try Metal4MimiDecoder(weightsURL: decURL, runtime: runtime)
+        let probeSynth = Metal4Qwen3Synthesizer(
+            runtime: runtime,
+            config: makeSyntheticConfig(),
+            tokenizer: SyntheticChatTokenizer(vocabSize: 64),
+            talker: probeTalker,
+            mimiDecoder: probeDec
+        )
+        let probeReq = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: "EOS probe",
+            language: "english",
+            mode: .customVoice(speaker: "ryan", instruct: nil),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 5,
+            streaming: false,
+            applyWatermark: false
+        )
+        let probeRes = try probeSynth.synthesize(probeReq)
+        XCTAssertEqual(probeRes.codes.count, 5)
+        let step0Token = Int(probeRes.codes[0][0])
+        let step2Token = Int(probeRes.codes[2][0])
+
+        // 1. EOS at step >= 1 (and step 0) + minimumFramesBeforeEOS gating in BOTH synthesize & synthesizeBatch!
+        func makeConfigWithEOS(_ eosID: Int) -> Metal4Qwen3Config {
+            Metal4Qwen3Config(
+                ttsModelSize: "1b7", ttsModelType: "custom_voice",
+                imStartTokenId: 1, imEndTokenId: 2, ttsPadTokenId: 58, ttsBosTokenId: 59, ttsEosTokenId: 60,
+                sampleRate: 24_000,
+                talkerConfig: Metal4Qwen3Config.TalkerConfig(
+                    vocabSize: 64, hiddenSize: 64, numCodeGroups: 4, maxPositionEmbeddings: 2_048,
+                    rmsNormEps: 1e-6, ropeTheta: 1_000_000, mropeSection: [4, 2, 2],
+                    codecEosTokenId: eosID, codecThinkId: 54, codecNothinkId: 55,
+                    codecThinkBosId: 56, codecThinkEosId: 57, codecPadId: 48, codecBosId: 49,
+                    codecLanguageId: ["english": 51], spkId: ["ryan": [45]]
+                )
+            )
+        }
+        let eosTalker = try Metal4TalkerEngine(
+            weightsURL: talkerURL, runtime: runtime,
+            mropeSection: [4, 2, 2], codecEosTokenId: step2Token, codecVocabSize: 32, kvCachePrecision: .fp32
+        )
+        let eosSynth = Metal4Qwen3Synthesizer(
+            runtime: runtime,
+            config: makeConfigWithEOS(step2Token),
+            tokenizer: SyntheticChatTokenizer(vocabSize: 64),
+            talker: eosTalker,
+            mimiDecoder: probeDec
+        )
+        let eosSingle = try eosSynth.synthesize(.init(
+            text: "EOS probe", language: "english", mode: .customVoice(speaker: "ryan"),
+            talkerSampling: .greedy(), subtalkerSampling: .greedy(), maxNewTokens: 6, minimumFramesBeforeEOS: 0, streaming: true, firstChunkFrames: 2, laterChunkFrames: 2
+        ))
+        XCTAssertEqual(eosSingle.finishReason, .endOfSequence)
+        XCTAssertLessThanOrEqual(eosSingle.codes.count, 2)
+
+        let eosBatch = try eosSynth.synthesizeBatch([
+            .init(text: "EOS probe", language: "english", mode: .customVoice(speaker: "ryan"), talkerSampling: .greedy(), subtalkerSampling: .greedy(), maxNewTokens: 6, minimumFramesBeforeEOS: 0, streaming: true, firstChunkFrames: 2, laterChunkFrames: 2),
+            .init(text: "EOS probe", language: "english", mode: .customVoice(speaker: "ryan"), talkerSampling: .greedy(), subtalkerSampling: .greedy(), maxNewTokens: 4, minimumFramesBeforeEOS: 4, streaming: true, firstChunkFrames: 2, laterChunkFrames: 2),
+        ], batchSize: 2)
+        XCTAssertEqual(eosBatch[0].finishReason, .endOfSequence)
+        XCTAssertEqual(eosBatch[0].codes, eosSingle.codes)
+        XCTAssertEqual(eosBatch[0].audio, eosSingle.audio)
+        XCTAssertEqual(eosBatch[1].finishReason, .maximumTokens, "minimumFramesBeforeEOS=4 must suppress early EOS")
+        XCTAssertEqual(eosBatch[1].codes.count, 4)
+
+        // EOS at step 0 (f0.isEOS == true) in both synthesize and synthesizeBatch
+        let eos0Talker = try Metal4TalkerEngine(
+            weightsURL: talkerURL, runtime: runtime,
+            mropeSection: [4, 2, 2], codecEosTokenId: step0Token, codecVocabSize: 32, kvCachePrecision: .fp32
+        )
+        let eos0Synth = Metal4Qwen3Synthesizer(
+            runtime: runtime,
+            config: makeConfigWithEOS(step0Token),
+            tokenizer: SyntheticChatTokenizer(vocabSize: 64),
+            talker: eos0Talker,
+            mimiDecoder: probeDec
+        )
+        let eos0Single = try eos0Synth.synthesize(.init(
+            text: "EOS probe", language: "english", mode: .customVoice(speaker: "ryan"),
+            talkerSampling: .greedy(), subtalkerSampling: .greedy(), maxNewTokens: 4, minimumFramesBeforeEOS: 0, streaming: true
+        ))
+        XCTAssertEqual(eos0Single.finishReason, .endOfSequence)
+        XCTAssertTrue(eos0Single.codes.isEmpty)
+        XCTAssertTrue(eos0Single.audio.isEmpty)
+        let eos0Batch = try eos0Synth.synthesizeBatch([
+            .init(text: "EOS probe", language: "english", mode: .customVoice(speaker: "ryan"), talkerSampling: .greedy(), subtalkerSampling: .greedy(), maxNewTokens: 4, minimumFramesBeforeEOS: 0, streaming: true),
+            .init(text: "EOS probe", language: "english", mode: .customVoice(speaker: "ryan"), talkerSampling: .greedy(), subtalkerSampling: .greedy(), maxNewTokens: 4, minimumFramesBeforeEOS: 0, streaming: true),
+        ], batchSize: 2)
+        XCTAssertEqual(eos0Batch.map(\.finishReason), [.endOfSequence, .endOfSequence])
+        XCTAssertTrue(eos0Batch[0].codes.isEmpty && eos0Batch[1].codes.isEmpty)
+
+        // Release probe engines before measuring shared-mapping residency baseline.
+        probeSynth.hibernate()
+        eosSynth.hibernate()
+        eos0Synth.hibernate()
+
+        // 2. convenience init(modelDirectory:) sharing MappedSafetensors across Talker+SpeakerEncoder & MimiDecoder+MimiEncoder!
+        try mergeSafetensors(from: [talkerURL, spkURL], to: modelDir.appendingPathComponent("model.safetensors"))
+        try mergeSafetensors(from: [decURL, encURL], to: speechTokDir.appendingPathComponent("model.safetensors"))
+        let configJSON = """
+        {
+          "tts_model_size": "1b7",
+          "tts_model_type": "base",
+          "im_start_token_id": 1,
+          "im_end_token_id": 2,
+          "tts_pad_token_id": 58,
+          "tts_bos_token_id": 59,
+          "tts_eos_token_id": 60,
+          "sample_rate": 24000,
+          "talker_config": {
+            "vocab_size": 64,
+            "hidden_size": 64,
+            "num_code_groups": 4,
+            "max_position_embeddings": 2048,
+            "rms_norm_eps": 1e-6,
+            "rope_theta": 1000000.0,
+            "rope_scaling": { "mrope_section": [4, 2, 2] },
+            "codec_eos_token_id": 50,
+            "codec_think_id": 54,
+            "codec_nothink_id": 55,
+            "codec_think_bos_id": 56,
+            "codec_think_eos_id": 57,
+            "codec_pad_id": 48,
+            "codec_bos_id": 49,
+            "codec_language_id": { "english": 51 },
+            "spk_id": { "ryan": [45] }
+          }
+        }
+        """
+        try Data(configJSON.utf8).write(to: modelDir.appendingPathComponent("config.json"))
+
+        let dirSynth = try Metal4Qwen3Synthesizer(
+            modelDirectory: modelDir,
+            tokenizer: SyntheticChatTokenizer(vocabSize: 64),
+            runtime: runtime,
+            options: .init(
+                kvCachePrecision: .fp32,
+                loadSpeakerEncoder: true,
+                loadSpeechTokenizerEncoder: true,
+                audioSealWeightsURL: asURL
+            )
+        )
+        XCTAssertNotNil(dirSynth.speakerEncoder)
+        XCTAssertNotNil(dirSynth.mimiEncoder)
+        XCTAssertNotNil(dirSynth.audioSeal)
+        XCTAssertGreaterThan(runtime.attachedResidencySetCount, baselineResSets)
+
+        let dirRef: [Float] = (0 ..< 2_400).map { sin(Float($0) * 0.03) * 0.25 }
+        let dirPrompt = try dirSynth.extractVoiceClonePrompt(referenceAudio24kHz: dirRef, refText: "Hello", iclMode: true, trimAndFadeEdges: false)
+        let dirRes = try dirSynth.synthesize(.init(
+            text: "Dir clone",
+            language: "english",
+            mode: .voiceClone(dirPrompt),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 3,
+            streaming: true,
+            firstChunkFrames: 2,
+            laterChunkFrames: 2,
+            applyWatermark: true
+        ))
+        XCTAssertEqual(dirRes.codes.count, 3)
+        XCTAssertEqual(dirRes.audio.count, 3 * dirSynth.mimiDecoder.configuration.totalUpsample)
+
+        dirSynth.hibernate()
+        XCTAssertEqual(runtime.attachedResidencySetCount, baselineResSets, "Shared MappedSafetensors residency must drop to 0 on hibernate")
+        let dirRes2 = try dirSynth.synthesize(.init(
+            text: "Dir clone",
+            language: "english",
+            mode: .voiceClone(dirPrompt),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 3,
+            streaming: true,
+            firstChunkFrames: 2,
+            laterChunkFrames: 2,
+            applyWatermark: true
+        ))
+        XCTAssertEqual(dirRes2.codes, dirRes.codes)
+        XCTAssertEqual(dirRes2.audio, dirRes.audio)
+    }
+}

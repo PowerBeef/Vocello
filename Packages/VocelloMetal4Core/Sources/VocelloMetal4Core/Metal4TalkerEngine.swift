@@ -378,6 +378,27 @@ public final class Metal4TalkerEngine {
         }
     }
 
+    struct TalkerBatchEmbedDenseParams: BitwiseCopyable {
+        var batchSize: UInt32
+        var dim: UInt32
+        var vocabSize: UInt32
+        var codeGroupStride: UInt32
+        var codeOffset: UInt32
+        var dstRowStride: UInt32
+        var dstRowBase: UInt32
+        var flags: UInt32
+    }
+
+    struct TalkerBatchSumCodecEmbedsParams: BitwiseCopyable {
+        var batchSize: UInt32
+        var dim: UInt32
+        var numGroups: UInt32
+        var talkerVocab: UInt32
+        var cpVocab: UInt32
+        var flags: UInt32
+        var activeMask: UInt32
+    }
+
     private struct WeakBatchSession {
         weak var session: Metal4TalkerBatchSession?
     }
@@ -1052,6 +1073,138 @@ public final class Metal4TalkerEngine {
             encodeEmbedLookup(encoder, args, emb: codecEmbedding, tokenBuf: tokBuf, outBuf: outBuf, paramAddr: paramBuf.gpuAddress, count: count)
         }
         return try readFiniteFloats(from: outBuf, count: outElems, label: "codec_embedding")
+    }
+
+    /// Sums all `numCodeGroups` codec embeddings (`talker.model.codec_embedding` for codebook 0 plus
+    /// `talker.code_predictor.model.codec_embedding[q - 1]` for codebooks `1..<numCodeGroups`) across
+    /// `frameCount` frames (`codes` row-major `[frameCount, numCodeGroups]`) in one command buffer.
+    /// Used for ICL voice-clone reference code prompt assembly.
+    public func sumCodecEmbeddings(codes: [Int32], frameCount: Int) throws -> [Float] {
+        guard frameCount >= 0 else {
+            throw Metal4Error.invalidInput("sumCodecEmbeddings frameCount must be >= 0 (got \(frameCount)).")
+        }
+        let groups = configuration.numCodeGroups
+        let expectedCount = try checkedMul(frameCount, groups, label: "Talker.SumCodec.Codes")
+        guard codes.count == expectedCount else {
+            throw Metal4Error.invalidInput(
+                "sumCodecEmbeddings expected \(expectedCount) codes for \(frameCount) frames x \(groups) groups (got \(codes.count))."
+            )
+        }
+        guard frameCount > 0 else { return [] }
+        guard frameCount <= Int(UInt32.max) else {
+            throw Metal4Error.invalidInput("sumCodecEmbeddings frameCount exceeds UInt32.max.")
+        }
+        for f in 0 ..< frameCount {
+            let base = f * groups
+            let c0 = codes[base]
+            guard c0 >= 0 && Int(c0) < configuration.vocabSize else {
+                throw Metal4Error.invalidInput("Codebook 0 token \(c0) at frame \(f) out of bounds [0, \(configuration.vocabSize)).")
+            }
+            for q in 1 ..< groups {
+                let cq = codes[base + q]
+                guard cq >= 0 && Int(cq) < configuration.cpVocabSize else {
+                    throw Metal4Error.invalidInput("Codebook \(q) token \(cq) at frame \(f) out of bounds [0, \(configuration.cpVocabSize)).")
+                }
+            }
+        }
+        wake()
+
+        let dim = configuration.hiddenSize
+        let outElems = try checkedMul(frameCount, dim, label: "Talker.SumCodec.Out")
+        let codesBuf = try runtime.makeSharedBuffer(copying: codes, label: "Talker.SumCodec.Codes")
+        let outBuf = try runtime.makeSharedBuffer(
+            byteCount: try checkedFloatBytes(outElems, label: "Talker.SumCodec.Out"),
+            label: "Talker.SumCodec.Out"
+        )
+
+        var retained: [any MTLBuffer] = [mapped.buffer]
+        if let offsBuf = codecEmbedTablePtrsBuf {
+            retained.append(offsBuf)
+            let paramBuf = try runtime.makeConstantBuffer(
+                TalkerBatchSumCodecEmbedsParams(
+                    batchSize: UInt32(frameCount),
+                    dim: UInt32(dim),
+                    numGroups: UInt32(groups),
+                    talkerVocab: UInt32(configuration.vocabSize),
+                    cpVocab: UInt32(configuration.cpVocabSize),
+                    flags: codecEmbedSumFlags,
+                    activeMask: 0xFFFF_FFFF
+                ),
+                label: "Talker.SumCodec.Params"
+            )
+            try runtime.submitAndWait(
+                temporaryBuffers: [codesBuf, outBuf, paramBuf],
+                retainedBuffers: retained
+            ) { encoder, args in
+                args.setAddress(codesBuf.gpuAddress, index: 0)
+                args.setAddress(mapped.buffer.gpuAddress, index: 1)
+                args.setAddress(offsBuf.gpuAddress, index: 2)
+                args.setAddress(outBuf.gpuAddress, index: 3)
+                args.setAddress(paramBuf.gpuAddress, index: 4)
+                encoder.setComputePipelineState(batchSumCodecEmbedsPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (dim + 255) / 256, height: frameCount, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                )
+            }
+        } else {
+            func denseTableAddr(_ emb: EmbeddingWeights) throws -> (UInt64, Bool) {
+                switch emb.encoding {
+                case .dense(let addr, let isF32): return (addr, isF32)
+                case .q8: throw Metal4Error.invalidInput("Codec embedding must be dense.")
+                }
+            }
+            let (c0Addr, c0F32) = try denseTableAddr(codecEmbedding)
+            var paramsList: [TalkerBatchEmbedDenseParams] = [
+                TalkerBatchEmbedDenseParams(
+                    batchSize: UInt32(frameCount), dim: UInt32(dim), vocabSize: UInt32(configuration.vocabSize),
+                    codeGroupStride: UInt32(groups), codeOffset: 0, dstRowStride: 1, dstRowBase: 0,
+                    flags: c0F32 ? 2 : 0
+                ),
+            ]
+            var cpAddrs: [UInt64] = []
+            cpAddrs.reserveCapacity(cpCodecEmbeddings.count)
+            for (idx, emb) in cpCodecEmbeddings.enumerated() {
+                let (addr, isF32) = try denseTableAddr(emb)
+                cpAddrs.append(addr)
+                paramsList.append(TalkerBatchEmbedDenseParams(
+                    batchSize: UInt32(frameCount), dim: UInt32(dim), vocabSize: UInt32(configuration.cpVocabSize),
+                    codeGroupStride: UInt32(groups), codeOffset: UInt32(1 + idx), dstRowStride: 1, dstRowBase: 0,
+                    flags: (isF32 ? 2 : 0) | 1
+                ))
+            }
+            let paramBuf = try makeAlignedParamsBuffer(paramsList, label: "Talker.SumCodec.UnfusedP")
+            try runtime.submitAndWait(
+                temporaryBuffers: [codesBuf, outBuf, paramBuf],
+                retainedBuffers: retained
+            ) { encoder, args in
+                args.setAddress(codesBuf.gpuAddress, index: 0)
+                args.setAddress(c0Addr, index: 1)
+                args.setAddress(outBuf.gpuAddress, index: 2)
+                args.setAddress(paramBuf.gpuAddress, index: 3)
+                encoder.setComputePipelineState(batchEmbedDensePipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (dim + 255) / 256, height: frameCount, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                )
+                for (idx, addr) in cpAddrs.enumerated() {
+                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                    args.setAddress(codesBuf.gpuAddress, index: 0)
+                    args.setAddress(addr, index: 1)
+                    args.setAddress(outBuf.gpuAddress, index: 2)
+                    args.setAddress(paramBuf.gpuAddress + UInt64((1 + idx) * 64), index: 3)
+                    encoder.setComputePipelineState(batchEmbedDensePipe)
+                    encoder.setArgumentTable(args)
+                    encoder.dispatchThreadgroups(
+                        threadgroupsPerGrid: MTLSize(width: (dim + 255) / 256, height: frameCount, depth: 1),
+                        threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                    )
+                }
+            }
+        }
+        return try readFiniteFloats(from: outBuf, count: outElems, label: "sumCodecEmbeddings")
     }
 
     // MARK: - Isolated Talker Forward & CodePredictor APIs (Exact Parity & Flexible Control)

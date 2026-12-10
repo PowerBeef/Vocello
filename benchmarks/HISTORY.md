@@ -1249,6 +1249,12 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-12-09 | [`ios-memory-qualification-20261209-064756-c3414917`](runs/memory-qualification/ios-memory-qualification-20261209-064756-c3414917.json) | focused | focused | passed | qualified | 9 | 0.52 | `21f0e4832902` | `2165f06e9661` | baseline | ios-memory-qualification-20261209-064756-c3414917 |
 
+## memory-qualification / ios / iphone-17-pro / config `34f24ee428cc`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-10 | [`ios-memory-qualification-20261210-082839-e3079245`](runs/memory-qualification/ios-memory-qualification-20261210-082839-e3079245.json) | focused | focused | passed | qualified | 9 | 0.60 | `014f219e7f94` | `34f24ee428cc` | baseline | ios-memory-qualification-20261210-082839-e3079245 |
+
 ## memory-qualification / ios / iphone-17-pro / config `538f1168d01a`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |

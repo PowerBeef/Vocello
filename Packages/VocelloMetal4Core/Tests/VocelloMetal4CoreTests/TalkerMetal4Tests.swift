@@ -742,6 +742,117 @@ final class TalkerMetal4Tests: XCTestCase {
         ]
         XCTAssertEqual(Array(frames.prefix(3)), expectedFirst3)
         XCTAssertEqual(frames.map { $0[0] }, [366, 509, 955, 955, 485, 485])
+
+        // Verify real 1.7B (headDim=128) 8-simdgroup Split-K FlashDecoding decode (totalKeys >= 64)
+        // matches whole-sequence prefill logits within FP32 tolerance.
+        eng.resetState()
+        let longEmbeds = prefill + prefill + Array(prefill.prefix(8 * 2_048)) // 72 tokens
+        let (whole72Logits, _) = try eng.talkerForward(inputEmbeddings: longEmbeds, seqLen: 72)
+        eng.resetState()
+        _ = try eng.talkerForward(inputEmbeddings: Array(longEmbeds.prefix(68 * 2_048)), seqLen: 68)
+        var step72Logits: [Float] = []
+        for idx in 68 ..< 72 {
+            let row = Array(longEmbeds[(idx * 2_048) ..< ((idx + 1) * 2_048)])
+            let (l, _) = try eng.talkerForward(inputEmbeddings: row, seqLen: 1)
+            step72Logits = l
+        }
+        var maxSplitKDiff: Float = 0
+        for i in 0 ..< whole72Logits.count {
+            maxSplitKDiff = max(maxSplitKDiff, abs(whole72Logits[i] - step72Logits[i]))
+        }
+        XCTAssertLessThan(maxSplitKDiff, 2e-3, "Real 1.7B Split-K decode (totalKeys=72, D=128) diverged from whole prefill: maxDiff=\(maxSplitKDiff)")
+    }
+
+    func testSyntheticHeadDim128SplitKDecodeRotatingAndPrefillPoolResize() throws {
+        let runtime = try Metal4Runtime()
+        runtime.drainCompletedSubmissions()
+        let baselineResSets = runtime.attachedResidencySetCount
+
+        let url = try Self.writeSyntheticTalker(withMTP: true, seed: 0xD128_5EED, headDim: 128)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let eng = try Metal4TalkerEngine(
+            weightsURL: url,
+            runtime: runtime,
+            mropeSection: [32, 16, 16],
+            codecEosTokenId: 50,
+            codecVocabSize: 48,
+            kvCachePrecision: .fp32
+        )
+        XCTAssertEqual(eng.configuration.headDim, 128)
+        XCTAssertEqual(eng.configuration.hiddenSize, 256)
+
+        // 1. Exact threshold crossing at totalKeys = 63, 64, 65, 72 (D = 128 Split-K vs whole prefill).
+        let baseToks: [Int32] = (0 ..< 80).map { Int32(($0 * 7 + 3) % 64) }
+        let allEmbeds = try eng.embedTextProjected(tokenIDs: baseToks)
+        let hidden = eng.configuration.hiddenSize
+        func sliceRows(_ count: Int) -> [Float] { Array(allEmbeds.prefix(count * hidden)) }
+        func rowAt(_ i: Int) -> [Float] { Array(allEmbeds[(i * hidden) ..< ((i + 1) * hidden)]) }
+
+        let (whole72, _) = try eng.talkerForward(inputEmbeddings: sliceRows(72), seqLen: 72, cacheMode: .linear)
+        eng.resetState()
+        _ = try eng.talkerForward(inputEmbeddings: sliceRows(62), seqLen: 62, cacheMode: .linear)
+        var stepLogits: [Float] = []
+        for idx in 62 ..< 72 {
+            let (l, _) = try eng.talkerForward(inputEmbeddings: rowAt(idx), seqLen: 1)
+            stepLogits = l
+            XCTAssertTrue(l.allSatisfy { $0.isFinite }, "Non-finite D=128 decode logits at totalKeys=\(idx + 1)")
+        }
+        var maxLinearDiff: Float = 0
+        for i in 0 ..< whole72.count {
+            maxLinearDiff = max(maxLinearDiff, abs(whole72[i] - stepLogits[i]))
+        }
+        XCTAssertLessThan(maxLinearDiff, 2e-3, "Synthetic D=128 Split-K (totalKeys=72) diverged from whole prefill: \(maxLinearDiff)")
+
+        // 2. Rotating KV with keep+window >= 64 (keep=16, window=56 -> cap=72) crossing wraparound (72..80).
+        let rotMode: Metal4TalkerEngine.KVCacheMode = .rotating(keep: 16, window: 56)
+        eng.resetState()
+        _ = try eng.talkerForward(inputEmbeddings: sliceRows(68), seqLen: 68, cacheMode: rotMode)
+        var rotLastLogits: [Float] = []
+        for idx in 68 ..< 80 {
+            let (l, _) = try eng.talkerForward(inputEmbeddings: rowAt(idx), seqLen: 1)
+            rotLastLogits = l
+        }
+        // Ground truth: compacted sequence keeping [0..<16] + [24..<80] with exact 3D MRoPE positions.
+        var keptEmbeds: [Float] = []
+        var keptPos: [Int32] = []
+        for pos in (Array(0 ..< 16) + Array(24 ..< 80)) {
+            keptEmbeds.append(contentsOf: rowAt(pos))
+            keptPos.append(Int32(pos))
+        }
+        eng.resetState()
+        let (expectedRotLogits, _) = try eng.talkerForward(
+            inputEmbeddings: keptEmbeds,
+            seqLen: 72,
+            positionIDs3D: keptPos + keptPos + keptPos,
+            cacheMode: .linear
+        )
+        var maxRotDiff: Float = 0
+        for i in 0 ..< expectedRotLogits.count {
+            maxRotDiff = max(maxRotDiff, abs(expectedRotLogits[i] - rotLastLogits[i]))
+        }
+        XCTAssertLessThan(maxRotDiff, 2e-3, "Synthetic D=128 rotating Split-K wraparound diverged: \(maxRotDiff)")
+
+        // 3. PrefillScratchPool growth (seqLen 20 -> 260) and oversized (>512) transient fallback + hibernate residency detach.
+        let tok520: [Int32] = (0 ..< 520).map { Int32($0 % 64) }
+        let emb520 = try eng.embedTextProjected(tokenIDs: tok520)
+        eng.resetState()
+        let f20 = try eng.generateFrame(inputEmbeddings: Array(emb520.prefix(20 * hidden)), seqLen: 20, allowsEOS: false)
+        XCTAssertEqual(f20.codes.count, 4)
+        let resAfter20 = runtime.attachedResidencySetCount
+
+        eng.resetState()
+        let f260 = try eng.generateFrame(inputEmbeddings: Array(emb520.prefix(260 * hidden)), seqLen: 260, allowsEOS: false)
+        XCTAssertEqual(f260.codes.count, 4)
+        XCTAssertEqual(runtime.attachedResidencySetCount, resAfter20, "Resizing PrefillScratchPool must detach old residency set")
+
+        eng.resetState()
+        let f520 = try eng.generateFrame(inputEmbeddings: emb520, seqLen: 520, allowsEOS: false)
+        XCTAssertEqual(f520.codes.count, 4)
+        XCTAssertEqual(runtime.attachedResidencySetCount, resAfter20, "Oversized prefill must use transient buffers without pinning residency")
+
+        eng.hibernate()
+        XCTAssertEqual(runtime.attachedResidencySetCount, baselineResSets, "hibernate must detach PrefillScratchPool residency")
     }
 
     // MARK: - Deterministic Synthetic Safetensors Builder
@@ -755,7 +866,8 @@ final class TalkerMetal4Tests: XCTestCase {
         mixedCPCodecDtypes: Bool = false,
         q8CodecEmbedding: Bool = false,
         boostEOSBias: Float? = nil,
-        corruptTensorRow: (name: String, row: Int)? = nil
+        corruptTensorRow: (name: String, row: Int)? = nil,
+        headDim: Int = 16
     ) throws -> URL {
         var st = seed
         func nextU64() -> UInt64 {
@@ -829,10 +941,14 @@ final class TalkerMetal4Tests: XCTestCase {
             if useF32 { addF32("\(prefix).weight", [vocab, dim], vals) } else { addBF16("\(prefix).weight", [vocab, dim], vals) }
         }
 
-        let hidden = 64, inter = 128, numLayers = numTalkerLayers, numQ = 4, numKV = 2, headDim = 16
+        let hidden = (headDim == 128) ? 256 : 64
+        let inter = (headDim == 128) ? 256 : 128
+        let numLayers = numTalkerLayers, numQ = 4, numKV = 2
         let textVocab = 64, vocab = 64
-        let cpHidden = withMTP ? 32 : 64
-        let cpInter = 64, cpLayers = 2, cpQ = 4, cpKV = 2, cpHeadDim = withMTP ? 8 : 16
+        let cpHidden = withMTP ? ((headDim == 128) ? 64 : 32) : hidden
+        let cpInter = (headDim == 128) ? 128 : 64
+        let cpLayers = 2, cpQ = 4, cpKV = 2
+        let cpHeadDim = (headDim == 128) ? 16 : (withMTP ? 8 : 16)
         let cpVocab = 32, cpHeads = 3, gs = 32
 
         addQuant("talker.model.text_embedding", outF: textVocab, inF: hidden, bits: 8, gs: gs, scale: 0.4, forceQuant: true)

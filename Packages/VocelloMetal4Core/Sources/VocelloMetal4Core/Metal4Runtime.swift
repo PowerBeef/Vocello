@@ -12,6 +12,89 @@ import os
 /// `Metal4AudioSealEngine` or `Metal4TalkerEngine`), giving zero-overhead synchronous kernel
 /// encoding inside hot loops with zero `@unchecked Sendable` or `@preconcurrency` escapes.
 public final class Metal4Runtime {
+    /// Thread-safe, zero-per-submission-allocation tracker synchronizing async
+    /// `MTL4CommitFeedbackHandler` callbacks against monotonic submission sequence numbers.
+    /// Guarantees both happens-before fault delivery for submission `target` and strict
+    /// per-submission error attribution so a late fault from a timed-out submission never
+    /// poisons a subsequent healthy submission.
+    internal final class CommitFeedbackTracker: Sendable {
+        enum WaitOutcome: Equatable, Sendable {
+            case completed(error: String?)
+            case timedOut
+        }
+
+        private struct State: Sendable {
+            var completedSeq: UInt64 = 0
+            var faultSeq: UInt64 = 0
+            var faultMessage: String?
+            var waiter: DispatchSemaphore?
+            var waiterTargetSeq: UInt64 = 0
+        }
+
+        private let state = OSAllocatedUnfairLock<State>(initialState: State())
+        private let semaphore = DispatchSemaphore(value: 0)
+
+        var completedSequence: UInt64 {
+            state.withLock { $0.completedSeq }
+        }
+
+        func recordFeedback(error: String?) {
+            let semToSignal: DispatchSemaphore? = state.withLock { st in
+                st.completedSeq &+= 1
+                if let error {
+                    st.faultSeq = st.completedSeq
+                    st.faultMessage = error
+                }
+                if let waiter = st.waiter, st.completedSeq >= st.waiterTargetSeq {
+                    st.waiter = nil
+                    return waiter
+                }
+                return nil
+            }
+            semToSignal?.signal()
+        }
+
+        func waitForCompletion(target: UInt64, deadline: DispatchTime) -> WaitOutcome {
+            let immediate: (done: Bool, error: String?) = state.withLock { st in
+                if st.completedSeq >= target {
+                    let err = (st.faultSeq == target) ? st.faultMessage : nil
+                    return (true, err)
+                }
+                st.waiter = semaphore
+                st.waiterTargetSeq = target
+                return (false, nil)
+            }
+            if immediate.done {
+                return .completed(error: immediate.error)
+            }
+
+            let waitResult = semaphore.wait(timeout: deadline)
+            if waitResult == .timedOut {
+                let needsDrain: Bool = state.withLock { st in
+                    if st.waiter != nil {
+                        st.waiter = nil
+                        return false
+                    }
+                    // Callback already popped `waiter` right as we timed out and is
+                    // calling `semaphore.signal()` right now; drain that single token
+                    // so the reused semaphore returns cleanly to count 0.
+                    return true
+                }
+                if needsDrain {
+                    semaphore.wait()
+                }
+            }
+
+            return state.withLock { st in
+                if st.completedSeq >= target {
+                    let err = (st.faultSeq == target) ? st.faultMessage : nil
+                    return .completed(error: err)
+                }
+                return .timedOut
+            }
+        }
+    }
+
     private struct RetainedInFlightSubmission {
         let targetEvent: UInt64
         let buffers: [any MTLBuffer]
@@ -29,6 +112,7 @@ public final class Metal4Runtime {
     private let libraries: [any MTLLibrary]
     private let sharedEvent: any MTLSharedEvent
     private let argumentTable: any MTL4ArgumentTable
+    private let feedbackTracker = CommitFeedbackTracker()
     private var eventValue: UInt64 = 0
     private var lastCommittedEventValue: UInt64 = 0
     private var inFlightSubmissions: [RetainedInFlightSubmission] = []
@@ -204,7 +288,8 @@ public final class Metal4Runtime {
     }
 
     public var hasInFlightSubmissions: Bool {
-        sharedEvent.signaledValue < lastCommittedEventValue
+        sharedEvent.signaledValue < lastCommittedEventValue ||
+            feedbackTracker.completedSequence < lastCommittedEventValue
     }
 
     public var attachedResidencySetCount: Int {
@@ -217,7 +302,7 @@ public final class Metal4Runtime {
 
     public func requireIdle() throws {
         drainCompletedInFlightResources()
-        guard sharedEvent.signaledValue >= lastCommittedEventValue else {
+        guard !hasInFlightSubmissions else {
             throw Metal4Error.gpuStillBusy(eventValue: lastCommittedEventValue)
         }
     }
@@ -242,7 +327,7 @@ public final class Metal4Runtime {
     public func detachResidencySet(_ set: any MTLResidencySet) {
         let id = ObjectIdentifier(set as AnyObject)
         guard attachedResidencySets.removeValue(forKey: id) != nil else { return }
-        if sharedEvent.signaledValue >= lastCommittedEventValue {
+        if !hasInFlightSubmissions {
             queue.removeResidencySet(set)
         } else {
             // Defer queue removal until all currently committed GPU work completes.
@@ -252,7 +337,7 @@ public final class Metal4Runtime {
 
     /// Releases any temporarily retained submissions and deferred residency-set detaches whose GPU work has finished.
     private func drainCompletedInFlightResources() {
-        let completed = sharedEvent.signaledValue
+        let completed = min(sharedEvent.signaledValue, feedbackTracker.completedSequence)
         if !inFlightSubmissions.isEmpty {
             var remaining: [RetainedInFlightSubmission] = []
             remaining.reserveCapacity(inFlightSubmissions.count)
@@ -294,10 +379,7 @@ public final class Metal4Runtime {
         timeoutMS: UInt64 = 30_000,
         encode: (any MTL4ComputeCommandEncoder, any MTL4ArgumentTable) throws -> Void
     ) throws {
-        drainCompletedInFlightResources()
-        guard sharedEvent.signaledValue >= lastCommittedEventValue else {
-            throw Metal4Error.gpuStillBusy(eventValue: lastCommittedEventValue)
-        }
+        try requireIdle()
 
         var tempResidency: (any MTLResidencySet)?
         if !temporaryBuffers.isEmpty {
@@ -308,8 +390,6 @@ public final class Metal4Runtime {
 
         var caughtError: (any Error)?
         var retainedInFlight = false
-        let feedbackErrorBox = OSAllocatedUnfairLock<String?>(initialState: nil)
-        let feedbackDone = DispatchSemaphore(value: 0)
 
         autoreleasepool {
             allocator.reset()
@@ -334,16 +414,16 @@ public final class Metal4Runtime {
             let target = eventValue
             lastCommittedEventValue = target
 
+            let clampedTimeoutMS = Int(min(timeoutMS, UInt64(Int.max / 2)))
+            let overallDeadline = DispatchTime.now() + .milliseconds(clampedTimeoutMS)
+
+            // MTL4CommitOptions feedback handlers are consumed per commit; bind a fresh
+            // options instance inside this autoreleasepool routed into the reusable tracker.
+            let tracker = self.feedbackTracker
             let commitOptions = MTL4CommitOptions()
             commitOptions.addFeedbackHandler { feedback in
-                if let gpuError = feedback.error {
-                    feedbackErrorBox.withLock { slot in
-                        if slot == nil {
-                            slot = Self.sanitizedErrorTag(gpuError)
-                        }
-                    }
-                }
-                feedbackDone.signal()
+                let errTag = feedback.error.map { Self.sanitizedErrorTag($0) }
+                tracker.recordFeedback(error: errTag)
             }
 
             queue.commit([commandBuffer], options: commitOptions)
@@ -364,9 +444,27 @@ public final class Metal4Runtime {
                     return
                 }
             }
-            // Wait briefly for the commit feedback handler so any GPU fault error is observed
-            // synchronously before returning to the caller.
-            _ = feedbackDone.wait(timeout: .now() + .milliseconds(Int(min(timeoutMS, 250))))
+
+            // Wait for the matching async MTL4CommitFeedbackHandler (fast-path lock check when already delivered)
+            // so GPU faults on submission `target` are strictly observed before returning.
+            let graceDeadline = DispatchTime.now() + .milliseconds(50)
+            let feedbackDeadline = max(overallDeadline, graceDeadline)
+            switch feedbackTracker.waitForCompletion(target: target, deadline: feedbackDeadline) {
+            case .completed(let gpuFailure):
+                if let gpuFailure {
+                    caughtError = Metal4Error.gpuExecutionFailed(gpuFailure)
+                }
+            case .timedOut:
+                retainedInFlight = true
+                inFlightSubmissions.append(
+                    RetainedInFlightSubmission(
+                        targetEvent: target,
+                        buffers: temporaryBuffers + retainedBuffers,
+                        residencySet: tempResidency
+                    )
+                )
+                caughtError = Metal4Error.gpuExecutionTimeout(eventValue: target)
+            }
         }
 
         if let tempResidency, !retainedInFlight {
@@ -375,9 +473,6 @@ public final class Metal4Runtime {
 
         if let caughtError {
             throw caughtError
-        }
-        if let gpuFailure = feedbackErrorBox.withLock({ $0 }) {
-            throw Metal4Error.gpuExecutionFailed(gpuFailure)
         }
     }
 

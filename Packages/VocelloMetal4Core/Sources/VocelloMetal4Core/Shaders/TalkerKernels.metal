@@ -834,6 +834,9 @@ kernel void vocello_talker_sum_codec_embeds_f32(
 // ---------------------------------------------------------------------------
 // 1B. Tiled Strict-FP32 simdgroup_float8x8 Prefill GEMMs (Q4, Q8, Dense BF16/F32)
 //     Grid: (ceil(outFeatures / 32), ceil(rows / 32), 1), TG: (128, 1, 1)
+//     Uses K_TILE=32 with padded 33-stride threadgroup tiles (zero 32-way bank
+//     conflicts), float4 x loads, and single-word Q4 dequantization (8 weights
+//     per thread per K tile -> 2x fewer global Q4 reads & 2x fewer barriers).
 // ---------------------------------------------------------------------------
 kernel void vocello_talker_q4_gemm_tiled_f32(
     device const float* x [[buffer(0)]],
@@ -853,9 +856,10 @@ kernel void vocello_talker_q4_gemm_tiled_f32(
     const uint K = p.inFeatures;
     const uint packedCols = K >> 3;
     const uint numGroups = K / p.groupSize;
+    constexpr uint TILE_STRIDE = 33u;
 
-    threadgroup float xTile[32 * 16];
-    threadgroup float wTile[16 * 32];
+    threadgroup float xTile[32 * TILE_STRIDE];
+    threadgroup float wTile[32 * TILE_STRIDE];
     threadgroup float outTile[32 * 32];
 
     simdgroup_float8x8 acc00 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
@@ -866,55 +870,75 @@ kernel void vocello_talker_q4_gemm_tiled_f32(
     const uint sgRow = (sgid >> 1) * 16u;
     const uint sgCol = (sgid & 1u) * 16u;
     const uint loadRow = tid >> 2;
-    const uint loadCol4 = (tid & 3u) << 2;
+    const uint loadCol8 = (tid & 3u) << 3;
     const uint rLoad = rowBase + loadRow;
     const uint cLoad = colBase + loadRow;
     const bool rValid = (rLoad < p.rows);
     const bool cValid = (cLoad < p.outFeatures);
+    const bool kAligned4 = ((K & 3u) == 0u);
     const uint64_t xRowBase = rValid ? (uint64_t(rLoad) * uint64_t(K)) : 0ULL;
     const uint64_t wRowBase = cValid ? (uint64_t(cLoad) * uint64_t(packedCols)) : 0ULL;
     const uint64_t gRowBase = cValid ? (uint64_t(cLoad) * uint64_t(numGroups)) : 0ULL;
 
-    for (uint kBase = 0; kBase < K; kBase += 16u) {
+    for (uint kBase = 0; kBase < K; kBase += 32u) {
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        uint k = kBase + loadCol4;
-        uint xIdx = loadRow * 16u + loadCol4;
-        if (rValid && k + 3u < K) {
-            device const float* xp = x + xRowBase + uint64_t(k);
-            xTile[xIdx + 0u] = xp[0];
-            xTile[xIdx + 1u] = xp[1];
-            xTile[xIdx + 2u] = xp[2];
-            xTile[xIdx + 3u] = xp[3];
+        uint k = kBase + loadCol8;
+        uint xIdx = loadRow * TILE_STRIDE + loadCol8;
+        if (rValid && (k + 7u < K) && kAligned4) {
+            device const float4* xp4 = (device const float4*)(x + xRowBase + uint64_t(k));
+            float4 v0 = xp4[0];
+            float4 v1 = xp4[1];
+            xTile[xIdx + 0u] = v0.x;
+            xTile[xIdx + 1u] = v0.y;
+            xTile[xIdx + 2u] = v0.z;
+            xTile[xIdx + 3u] = v0.w;
+            xTile[xIdx + 4u] = v1.x;
+            xTile[xIdx + 5u] = v1.y;
+            xTile[xIdx + 6u] = v1.z;
+            xTile[xIdx + 7u] = v1.w;
         } else {
-            for (uint u = 0; u < 4u; ++u) {
+            for (uint u = 0; u < 8u; ++u) {
                 xTile[xIdx + u] = (rValid && (k + u) < K) ? x[xRowBase + uint64_t(k + u)] : 0.0f;
             }
         }
 
-        if (cValid && k + 3u < K) {
+        if (cValid && (k + 7u < K)) {
             uint groupIdx = k / p.groupSize;
             float sc = float(scales[gRowBase + uint64_t(groupIdx)]);
             float bi = float(biases[gRowBase + uint64_t(groupIdx)]);
             uint32_t packed = wPacked[wRowBase + uint64_t(k >> 3)];
-            uint sh = (k & 7u) * 4u;
-            wTile[(loadCol4 + 0u) * 32u + loadRow] = float((packed >> (sh +  0u)) & 0xFu) * sc + bi;
-            wTile[(loadCol4 + 1u) * 32u + loadRow] = float((packed >> (sh +  4u)) & 0xFu) * sc + bi;
-            wTile[(loadCol4 + 2u) * 32u + loadRow] = float((packed >> (sh +  8u)) & 0xFu) * sc + bi;
-            wTile[(loadCol4 + 3u) * 32u + loadRow] = float((packed >> (sh + 12u)) & 0xFu) * sc + bi;
+            uint wBase = loadCol8 * TILE_STRIDE + loadRow;
+            wTile[wBase + 0u * TILE_STRIDE] = float((packed >>  0u) & 0xFu) * sc + bi;
+            wTile[wBase + 1u * TILE_STRIDE] = float((packed >>  4u) & 0xFu) * sc + bi;
+            wTile[wBase + 2u * TILE_STRIDE] = float((packed >>  8u) & 0xFu) * sc + bi;
+            wTile[wBase + 3u * TILE_STRIDE] = float((packed >> 12u) & 0xFu) * sc + bi;
+            wTile[wBase + 4u * TILE_STRIDE] = float((packed >> 16u) & 0xFu) * sc + bi;
+            wTile[wBase + 5u * TILE_STRIDE] = float((packed >> 20u) & 0xFu) * sc + bi;
+            wTile[wBase + 6u * TILE_STRIDE] = float((packed >> 24u) & 0xFu) * sc + bi;
+            wTile[wBase + 7u * TILE_STRIDE] = float((packed >> 28u) & 0xFu) * sc + bi;
         } else {
-            for (uint u = 0; u < 4u; ++u) {
-                wTile[(loadCol4 + u) * 32u + loadRow] = 0.0f;
+            for (uint u = 0; u < 8u; ++u) {
+                uint ku = k + u;
+                float val = 0.0f;
+                if (cValid && ku < K) {
+                    uint groupIdx = ku / p.groupSize;
+                    float sc = float(scales[gRowBase + uint64_t(groupIdx)]);
+                    float bi = float(biases[gRowBase + uint64_t(groupIdx)]);
+                    uint32_t packed = wPacked[wRowBase + uint64_t(ku >> 3)];
+                    val = float((packed >> ((ku & 7u) * 4u)) & 0xFu) * sc + bi;
+                }
+                wTile[(loadCol8 + u) * TILE_STRIDE + loadRow] = val;
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
         #pragma unroll
-        for (uint ki = 0; ki < 16u; ki += 8u) {
+        for (uint ki = 0; ki < 32u; ki += 8u) {
             simdgroup_float8x8 a0, a1, b0, b1;
-            simdgroup_load(a0, xTile + sgRow * 16u + ki, 16);
-            simdgroup_load(a1, xTile + (sgRow + 8u) * 16u + ki, 16);
-            simdgroup_load(b0, wTile + ki * 32u + sgCol, 32);
-            simdgroup_load(b1, wTile + ki * 32u + (sgCol + 8u), 32);
+            simdgroup_load(a0, xTile + sgRow * TILE_STRIDE + ki, TILE_STRIDE);
+            simdgroup_load(a1, xTile + (sgRow + 8u) * TILE_STRIDE + ki, TILE_STRIDE);
+            simdgroup_load(b0, wTile + ki * TILE_STRIDE + sgCol, TILE_STRIDE);
+            simdgroup_load(b1, wTile + ki * TILE_STRIDE + (sgCol + 8u), TILE_STRIDE);
             simdgroup_multiply_accumulate(acc00, a0, b0, acc00);
             simdgroup_multiply_accumulate(acc01, a0, b1, acc01);
             simdgroup_multiply_accumulate(acc10, a1, b0, acc10);
@@ -962,9 +986,10 @@ kernel void vocello_talker_q8_gemm_tiled_f32(
     const uint K = p.inFeatures;
     const uint packedCols = K >> 2;
     const uint numGroups = K / p.groupSize;
+    constexpr uint TILE_STRIDE = 33u;
 
-    threadgroup float xTile[32 * 16];
-    threadgroup float wTile[16 * 32];
+    threadgroup float xTile[32 * TILE_STRIDE];
+    threadgroup float wTile[32 * TILE_STRIDE];
     threadgroup float outTile[32 * 32];
 
     simdgroup_float8x8 acc00 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
@@ -975,54 +1000,76 @@ kernel void vocello_talker_q8_gemm_tiled_f32(
     const uint sgRow = (sgid >> 1) * 16u;
     const uint sgCol = (sgid & 1u) * 16u;
     const uint loadRow = tid >> 2;
-    const uint loadCol4 = (tid & 3u) << 2;
+    const uint loadCol8 = (tid & 3u) << 3;
     const uint rLoad = rowBase + loadRow;
     const uint cLoad = colBase + loadRow;
     const bool rValid = (rLoad < p.rows);
     const bool cValid = (cLoad < p.outFeatures);
+    const bool kAligned4 = ((K & 3u) == 0u);
     const uint64_t xRowBase = rValid ? (uint64_t(rLoad) * uint64_t(K)) : 0ULL;
     const uint64_t wRowBase = cValid ? (uint64_t(cLoad) * uint64_t(packedCols)) : 0ULL;
     const uint64_t gRowBase = cValid ? (uint64_t(cLoad) * uint64_t(numGroups)) : 0ULL;
 
-    for (uint kBase = 0; kBase < K; kBase += 16u) {
+    for (uint kBase = 0; kBase < K; kBase += 32u) {
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        uint k = kBase + loadCol4;
-        uint xIdx = loadRow * 16u + loadCol4;
-        if (rValid && k + 3u < K) {
-            device const float* xp = x + xRowBase + uint64_t(k);
-            xTile[xIdx + 0u] = xp[0];
-            xTile[xIdx + 1u] = xp[1];
-            xTile[xIdx + 2u] = xp[2];
-            xTile[xIdx + 3u] = xp[3];
+        uint k = kBase + loadCol8;
+        uint xIdx = loadRow * TILE_STRIDE + loadCol8;
+        if (rValid && (k + 7u < K) && kAligned4) {
+            device const float4* xp4 = (device const float4*)(x + xRowBase + uint64_t(k));
+            float4 v0 = xp4[0];
+            float4 v1 = xp4[1];
+            xTile[xIdx + 0u] = v0.x;
+            xTile[xIdx + 1u] = v0.y;
+            xTile[xIdx + 2u] = v0.z;
+            xTile[xIdx + 3u] = v0.w;
+            xTile[xIdx + 4u] = v1.x;
+            xTile[xIdx + 5u] = v1.y;
+            xTile[xIdx + 6u] = v1.z;
+            xTile[xIdx + 7u] = v1.w;
         } else {
-            for (uint u = 0; u < 4u; ++u) {
+            for (uint u = 0; u < 8u; ++u) {
                 xTile[xIdx + u] = (rValid && (k + u) < K) ? x[xRowBase + uint64_t(k + u)] : 0.0f;
             }
         }
 
-        if (cValid && k + 3u < K) {
+        if (cValid && (k + 7u < K)) {
             uint groupIdx = k / p.groupSize;
             float sc = float(scales[gRowBase + uint64_t(groupIdx)]);
             float bi = float(biases[gRowBase + uint64_t(groupIdx)]);
-            uint32_t packed = wPacked[wRowBase + uint64_t(k >> 2)];
-            wTile[(loadCol4 + 0u) * 32u + loadRow] = float((packed >>  0u) & 0xFFu) * sc + bi;
-            wTile[(loadCol4 + 1u) * 32u + loadRow] = float((packed >>  8u) & 0xFFu) * sc + bi;
-            wTile[(loadCol4 + 2u) * 32u + loadRow] = float((packed >> 16u) & 0xFFu) * sc + bi;
-            wTile[(loadCol4 + 3u) * 32u + loadRow] = float((packed >> 24u) & 0xFFu) * sc + bi;
+            uint32_t p0 = wPacked[wRowBase + uint64_t(k >> 2)];
+            uint32_t p1 = wPacked[wRowBase + uint64_t((k >> 2) + 1u)];
+            uint wBase = loadCol8 * TILE_STRIDE + loadRow;
+            wTile[wBase + 0u * TILE_STRIDE] = float((p0 >>  0u) & 0xFFu) * sc + bi;
+            wTile[wBase + 1u * TILE_STRIDE] = float((p0 >>  8u) & 0xFFu) * sc + bi;
+            wTile[wBase + 2u * TILE_STRIDE] = float((p0 >> 16u) & 0xFFu) * sc + bi;
+            wTile[wBase + 3u * TILE_STRIDE] = float((p0 >> 24u) & 0xFFu) * sc + bi;
+            wTile[wBase + 4u * TILE_STRIDE] = float((p1 >>  0u) & 0xFFu) * sc + bi;
+            wTile[wBase + 5u * TILE_STRIDE] = float((p1 >>  8u) & 0xFFu) * sc + bi;
+            wTile[wBase + 6u * TILE_STRIDE] = float((p1 >> 16u) & 0xFFu) * sc + bi;
+            wTile[wBase + 7u * TILE_STRIDE] = float((p1 >> 24u) & 0xFFu) * sc + bi;
         } else {
-            for (uint u = 0; u < 4u; ++u) {
-                wTile[(loadCol4 + u) * 32u + loadRow] = 0.0f;
+            for (uint u = 0; u < 8u; ++u) {
+                uint ku = k + u;
+                float val = 0.0f;
+                if (cValid && ku < K) {
+                    uint groupIdx = ku / p.groupSize;
+                    float sc = float(scales[gRowBase + uint64_t(groupIdx)]);
+                    float bi = float(biases[gRowBase + uint64_t(groupIdx)]);
+                    uint32_t packed = wPacked[wRowBase + uint64_t(ku >> 2)];
+                    val = float((packed >> ((ku & 3u) * 8u)) & 0xFFu) * sc + bi;
+                }
+                wTile[(loadCol8 + u) * TILE_STRIDE + loadRow] = val;
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
         #pragma unroll
-        for (uint ki = 0; ki < 16u; ki += 8u) {
+        for (uint ki = 0; ki < 32u; ki += 8u) {
             simdgroup_float8x8 a0, a1, b0, b1;
-            simdgroup_load(a0, xTile + sgRow * 16u + ki, 16);
-            simdgroup_load(a1, xTile + (sgRow + 8u) * 16u + ki, 16);
-            simdgroup_load(b0, wTile + ki * 32u + sgCol, 32);
-            simdgroup_load(b1, wTile + ki * 32u + (sgCol + 8u), 32);
+            simdgroup_load(a0, xTile + sgRow * TILE_STRIDE + ki, TILE_STRIDE);
+            simdgroup_load(a1, xTile + (sgRow + 8u) * TILE_STRIDE + ki, TILE_STRIDE);
+            simdgroup_load(b0, wTile + ki * TILE_STRIDE + sgCol, TILE_STRIDE);
+            simdgroup_load(b1, wTile + ki * TILE_STRIDE + (sgCol + 8u), TILE_STRIDE);
             simdgroup_multiply_accumulate(acc00, a0, b0, acc00);
             simdgroup_multiply_accumulate(acc01, a0, b1, acc01);
             simdgroup_multiply_accumulate(acc10, a1, b0, acc10);
@@ -1067,9 +1114,10 @@ kernel void vocello_talker_dense_gemm_tiled_f32(
     const uint rowBase = tgid.y * 32u;
     const uint K = p.inFeatures;
     const bool isF32 = (p.flags & 16u) != 0u;
+    constexpr uint TILE_STRIDE = 33u;
 
-    threadgroup float xTile[32 * 16];
-    threadgroup float wTile[16 * 32];
+    threadgroup float xTile[32 * TILE_STRIDE];
+    threadgroup float wTile[32 * TILE_STRIDE];
     threadgroup float outTile[32 * 32];
 
     simdgroup_float8x8 acc00 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
@@ -1080,41 +1128,56 @@ kernel void vocello_talker_dense_gemm_tiled_f32(
     const uint sgRow = (sgid >> 1) * 16u;
     const uint sgCol = (sgid & 1u) * 16u;
     const uint loadRow = tid >> 2;
-    const uint loadCol4 = (tid & 3u) << 2;
+    const uint loadCol8 = (tid & 3u) << 3;
     const uint rLoad = rowBase + loadRow;
     const uint cLoad = colBase + loadRow;
     const bool rValid = (rLoad < p.rows);
     const bool cValid = (cLoad < p.outFeatures);
+    const bool kAligned4 = ((K & 3u) == 0u);
     const uint64_t xRowBase = rValid ? (uint64_t(rLoad) * uint64_t(K)) : 0ULL;
     const uint64_t wRowBase = cValid ? (uint64_t(cLoad) * uint64_t(K)) : 0ULL;
 
-    for (uint kBase = 0; kBase < K; kBase += 16u) {
+    for (uint kBase = 0; kBase < K; kBase += 32u) {
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        uint k = kBase + loadCol4;
-        uint xIdx = loadRow * 16u + loadCol4;
-        for (uint u = 0; u < 4u; ++u) {
-            xTile[xIdx + u] = (rValid && (k + u) < K) ? x[xRowBase + uint64_t(k + u)] : 0.0f;
+        uint k = kBase + loadCol8;
+        uint xIdx = loadRow * TILE_STRIDE + loadCol8;
+        if (rValid && (k + 7u < K) && kAligned4) {
+            device const float4* xp4 = (device const float4*)(x + xRowBase + uint64_t(k));
+            float4 v0 = xp4[0];
+            float4 v1 = xp4[1];
+            xTile[xIdx + 0u] = v0.x;
+            xTile[xIdx + 1u] = v0.y;
+            xTile[xIdx + 2u] = v0.z;
+            xTile[xIdx + 3u] = v0.w;
+            xTile[xIdx + 4u] = v1.x;
+            xTile[xIdx + 5u] = v1.y;
+            xTile[xIdx + 6u] = v1.z;
+            xTile[xIdx + 7u] = v1.w;
+        } else {
+            for (uint u = 0; u < 8u; ++u) {
+                xTile[xIdx + u] = (rValid && (k + u) < K) ? x[xRowBase + uint64_t(k + u)] : 0.0f;
+            }
         }
         if (isF32) {
             device const float* wf = (device const float*)weight;
-            for (uint u = 0; u < 4u; ++u) {
-                wTile[(loadCol4 + u) * 32u + loadRow] = (cValid && (k + u) < K) ? wf[wRowBase + uint64_t(k + u)] : 0.0f;
+            for (uint u = 0; u < 8u; ++u) {
+                wTile[(loadCol8 + u) * TILE_STRIDE + loadRow] = (cValid && (k + u) < K) ? wf[wRowBase + uint64_t(k + u)] : 0.0f;
             }
         } else {
             device const bfloat* wb = (device const bfloat*)weight;
-            for (uint u = 0; u < 4u; ++u) {
-                wTile[(loadCol4 + u) * 32u + loadRow] = (cValid && (k + u) < K) ? float(wb[wRowBase + uint64_t(k + u)]) : 0.0f;
+            for (uint u = 0; u < 8u; ++u) {
+                wTile[(loadCol8 + u) * TILE_STRIDE + loadRow] = (cValid && (k + u) < K) ? float(wb[wRowBase + uint64_t(k + u)]) : 0.0f;
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
         #pragma unroll
-        for (uint ki = 0; ki < 16u; ki += 8u) {
+        for (uint ki = 0; ki < 32u; ki += 8u) {
             simdgroup_float8x8 a0, a1, b0, b1;
-            simdgroup_load(a0, xTile + sgRow * 16u + ki, 16);
-            simdgroup_load(a1, xTile + (sgRow + 8u) * 16u + ki, 16);
-            simdgroup_load(b0, wTile + ki * 32u + sgCol, 32);
-            simdgroup_load(b1, wTile + ki * 32u + (sgCol + 8u), 32);
+            simdgroup_load(a0, xTile + sgRow * TILE_STRIDE + ki, TILE_STRIDE);
+            simdgroup_load(a1, xTile + (sgRow + 8u) * TILE_STRIDE + ki, TILE_STRIDE);
+            simdgroup_load(b0, wTile + ki * TILE_STRIDE + sgCol, TILE_STRIDE);
+            simdgroup_load(b1, wTile + ki * TILE_STRIDE + (sgCol + 8u), TILE_STRIDE);
             simdgroup_multiply_accumulate(acc00, a0, b0, acc00);
             simdgroup_multiply_accumulate(acc01, a0, b1, acc01);
             simdgroup_multiply_accumulate(acc10, a1, b0, acc10);
@@ -1434,6 +1497,220 @@ inline void sdpa_attend_slot(
     runningMax = newMax;
 }
 
+inline void sdpa_attend_slot_d128(
+    uint slot,
+    uint kvStride,
+    uint kvh,
+    uint lane,
+    float scale,
+    bool kvIsFP32,
+    device const void* kCacheRaw,
+    device const void* vCacheRaw,
+    float4 q4,
+    thread float& runningMax,
+    thread float& runningSum,
+    thread float4& acc4
+) {
+    uint64_t kvBase = uint64_t(slot) * uint64_t(kvStride) + uint64_t(kvh * 128u) + uint64_t(lane * 4u);
+    float4 k4, v4;
+    if (kvIsFP32) {
+        k4 = *(device const float4*)(((device const float*)kCacheRaw) + kvBase);
+        v4 = *(device const float4*)(((device const float*)vCacheRaw) + kvBase);
+    } else {
+        k4 = float4(*(device const half4*)(((device const half*)kCacheRaw) + kvBase));
+        v4 = float4(*(device const half4*)(((device const half*)vCacheRaw) + kvBase));
+    }
+
+    float dotVal = simd_sum(dot(q4, k4)) * scale;
+    float newMax = (isnan(dotVal) || dotVal > runningMax) ? dotVal : runningMax;
+    float rescale = (runningMax == -INFINITY && !isnan(newMax)) ? 0.0f : exp(runningMax - newMax);
+    float w = (dotVal == -INFINITY && newMax == -INFINITY) ? 0.0f : exp(dotVal - newMax);
+
+    acc4 = acc4 * rescale + w * v4;
+    runningSum = runningSum * rescale + w;
+    runningMax = newMax;
+}
+
+inline uint sdpa_logical_slot(uint idx, uint kEnd, uint kvKeep, uint kvWindow, bool rotating) {
+    uint kPos = (rotating && idx >= kvKeep) ? ((kEnd - kvWindow) + (idx - kvKeep)) : idx;
+    if (kvKeep > 0u && kvWindow > 0u && kPos >= kvKeep) {
+        return kvKeep + ((kPos - kvKeep) % kvWindow);
+    }
+    return kPos;
+}
+
+// Shared 8-simdgroup cooperative FlashDecoding Split-K body used identically by
+// BOTH `vocello_talker_gqa_sdpa_decode_f32` (B=1) and
+// `vocello_talker_batch_gqa_sdpa_decode_f32` (B=1..4) for 0-ULP bit-identity.
+inline void sdpa_coop8_body(
+    device const float* q,
+    uint64_t qBase,
+    device const void* kSlice,
+    device const void* vSlice,
+    device float* out,
+    uint64_t outBase,
+    uint kvh,
+    uint kvStride,
+    uint D,
+    uint qPos,
+    uint kvCapacity,
+    uint kvKeep,
+    uint kvWindow,
+    float scale,
+    bool kvIsFP32,
+    uint sgid,
+    uint lane,
+    threadgroup float* tgMax,
+    threadgroup float* tgSum,
+    threadgroup float* tgAcc
+) {
+    const uint kEnd = qPos + 1u;
+    const bool rotating = (kvKeep > 0u && kvWindow > 0u && kEnd > kvKeep + kvWindow);
+    const uint totalKeys = rotating ? (kvKeep + kvWindow) : kEnd;
+    const bool useSplits = (totalKeys >= 64u);
+
+    if (!useSplits && sgid != 0u) return;
+
+    const uint startIdx = useSplits ? (sgid * ((totalKeys + 7u) >> 3)) : 0u;
+    const uint endIdx = useSplits ? min(startIdx + ((totalKeys + 7u) >> 3), totalKeys) : totalKeys;
+
+    float runningMax = -INFINITY;
+    float runningSum = 0.0f;
+
+    if (D == 128u) {
+        float4 q4 = *(device const float4*)(q + qBase + uint64_t(lane * 4u));
+        float4 acc4 = float4(0.0f);
+        for (uint idx = startIdx; idx < endIdx; ++idx) {
+            uint slot = sdpa_logical_slot(idx, kEnd, kvKeep, kvWindow, rotating);
+            if (slot < kvCapacity) {
+                sdpa_attend_slot_d128(slot, kvStride, kvh, lane, scale, kvIsFP32, kSlice, vSlice, q4, runningMax, runningSum, acc4);
+            }
+        }
+        if (!useSplits) {
+            *(device float4*)(out + outBase + uint64_t(lane * 4u)) = acc4 * (1.0f / runningSum);
+            return;
+        }
+        if (lane == 0u) {
+            tgMax[sgid] = runningMax;
+            tgSum[sgid] = runningSum;
+        }
+        uint base = sgid * 128u + lane * 4u;
+        tgAcc[base + 0u] = acc4.x;
+        tgAcc[base + 1u] = acc4.y;
+        tgAcc[base + 2u] = acc4.z;
+        tgAcc[base + 3u] = acc4.w;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        if (sgid == 0u) {
+            float globalMax = -INFINITY;
+            for (uint s = 0u; s < 8u; ++s) {
+                float m = tgMax[s];
+                if (isnan(m) || m > globalMax) globalMax = m;
+            }
+            float totalSum = 0.0f;
+            float4 out4 = float4(0.0f);
+            for (uint s = 0u; s < 8u; ++s) {
+                float m = tgMax[s];
+                float ls = tgSum[s];
+                float w = (m == -INFINITY && globalMax == -INFINITY) ? 0.0f : exp(m - globalMax);
+                totalSum += ls * w;
+                uint sb = s * 128u + lane * 4u;
+                out4 += w * float4(tgAcc[sb + 0u], tgAcc[sb + 1u], tgAcc[sb + 2u], tgAcc[sb + 3u]);
+            }
+            *(device float4*)(out + outBase + uint64_t(lane * 4u)) = out4 * (1.0f / totalSum);
+        }
+    } else {
+        float q0 = (lane       < D) ? q[qBase + lane      ] : 0.0f;
+        float q1 = (lane + 32u < D) ? q[qBase + lane + 32u] : 0.0f;
+        float q2 = (lane + 64u < D) ? q[qBase + lane + 64u] : 0.0f;
+        float q3 = (lane + 96u < D) ? q[qBase + lane + 96u] : 0.0f;
+        float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;
+        for (uint idx = startIdx; idx < endIdx; ++idx) {
+            uint slot = sdpa_logical_slot(idx, kEnd, kvKeep, kvWindow, rotating);
+            if (slot < kvCapacity) {
+                sdpa_attend_slot(slot, kvStride, kvh, D, lane, scale, kvIsFP32, kSlice, vSlice, q0, q1, q2, q3, runningMax, runningSum, acc0, acc1, acc2, acc3);
+            }
+        }
+        if (!useSplits) {
+            float invSum = 1.0f / runningSum;
+            if (lane       < D) out[outBase + lane      ] = acc0 * invSum;
+            if (lane + 32u < D) out[outBase + lane + 32u] = acc1 * invSum;
+            if (lane + 64u < D) out[outBase + lane + 64u] = acc2 * invSum;
+            if (lane + 96u < D) out[outBase + lane + 96u] = acc3 * invSum;
+            return;
+        }
+        if (lane == 0u) {
+            tgMax[sgid] = runningMax;
+            tgSum[sgid] = runningSum;
+        }
+        uint base = sgid * 128u;
+        tgAcc[base + lane      ] = acc0;
+        tgAcc[base + lane + 32u] = acc1;
+        tgAcc[base + lane + 64u] = acc2;
+        tgAcc[base + lane + 96u] = acc3;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        if (sgid == 0u) {
+            float globalMax = -INFINITY;
+            for (uint s = 0u; s < 8u; ++s) {
+                float m = tgMax[s];
+                if (isnan(m) || m > globalMax) globalMax = m;
+            }
+            float totalSum = 0.0f;
+            float o0 = 0.0f, o1 = 0.0f, o2 = 0.0f, o3 = 0.0f;
+            for (uint s = 0u; s < 8u; ++s) {
+                float m = tgMax[s];
+                float ls = tgSum[s];
+                float w = (m == -INFINITY && globalMax == -INFINITY) ? 0.0f : exp(m - globalMax);
+                totalSum += ls * w;
+                uint sb = s * 128u;
+                o0 += w * tgAcc[sb + lane      ];
+                o1 += w * tgAcc[sb + lane + 32u];
+                o2 += w * tgAcc[sb + lane + 64u];
+                o3 += w * tgAcc[sb + lane + 96u];
+            }
+            float invSum = 1.0f / totalSum;
+            if (lane       < D) out[outBase + lane      ] = o0 * invSum;
+            if (lane + 32u < D) out[outBase + lane + 32u] = o1 * invSum;
+            if (lane + 64u < D) out[outBase + lane + 64u] = o2 * invSum;
+            if (lane + 96u < D) out[outBase + lane + 96u] = o3 * invSum;
+        }
+    }
+}
+
+kernel void vocello_talker_gqa_sdpa_decode_f32(
+    device const float* q [[buffer(0)]],
+    device const void* kCacheRaw [[buffer(1)]],
+    device const void* vCacheRaw [[buffer(2)]],
+    device float* out [[buffer(3)]],
+    constant TalkerSDPAParams& p [[buffer(4)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    uint qh = tgid.x;
+    uint qIdx = tgid.y;
+    if (qh >= p.numQHeads || qIdx >= p.seqLen) return;
+
+    const uint D = p.headDim;
+    const uint gqaRatio = p.numQHeads / p.numKVHeads;
+    const uint kvh = qh / gqaRatio;
+    const uint qStride = p.numQHeads * D;
+    const uint kvStride = p.numKVHeads * D;
+    const uint64_t qBase = uint64_t(qIdx) * uint64_t(qStride) + uint64_t(qh * D);
+
+    threadgroup float tgMax[8];
+    threadgroup float tgSum[8];
+    threadgroup float tgAcc[8 * 128];
+
+    sdpa_coop8_body(
+        q, qBase, kCacheRaw, vCacheRaw, out, qBase,
+        kvh, kvStride, D, p.posOffset + qIdx,
+        p.kvCapacity, p.kvKeep, p.kvWindow, p.scale, (p.kvIsFP32 != 0u),
+        sgid, lane, tgMax, tgSum, tgAcc
+    );
+}
+
 kernel void vocello_talker_gqa_sdpa_f32(
     device const float* q [[buffer(0)]],       // [seqLen, numQHeads * headDim]
     device const void* kCacheRaw [[buffer(1)]], // [kvCapacity, numKVHeads * headDim]
@@ -1455,52 +1732,45 @@ kernel void vocello_talker_gqa_sdpa_f32(
     const bool kvIsFP32 = (p.kvIsFP32 != 0u);
 
     uint64_t qBase = uint64_t(qIdx) * uint64_t(qStride) + uint64_t(qh * D);
-    float q0 = (lane       < D) ? q[qBase + lane      ] : 0.0f;
-    float q1 = (lane + 32u < D) ? q[qBase + lane + 32u] : 0.0f;
-    float q2 = (lane + 64u < D) ? q[qBase + lane + 64u] : 0.0f;
-    float q3 = (lane + 96u < D) ? q[qBase + lane + 96u] : 0.0f;
-
     uint qPos = p.posOffset + qIdx;
     uint kEnd = qPos + 1u;
 
     float runningMax = -INFINITY;
     float runningSum = 0.0f;
-    float acc0 = 0.0f;
-    float acc1 = 0.0f;
-    float acc2 = 0.0f;
-    float acc3 = 0.0f;
-
     const bool rotating = (p.kvKeep > 0u && p.kvWindow > 0u && kEnd > p.kvKeep + p.kvWindow);
+    const uint totalKeys = rotating ? (p.kvKeep + p.kvWindow) : kEnd;
 
-    // Phase A: Pinned prefix [0 ..< keep] (or all [0 ..< kEnd] when not yet rotated)
-    uint phaseAEnd = rotating ? p.kvKeep : kEnd;
-    for (uint kPos = 0u; kPos < phaseAEnd; ++kPos) {
-        uint slot = kPos;
-        if (p.kvKeep > 0u && p.kvWindow > 0u && kPos >= p.kvKeep) {
-            slot = p.kvKeep + ((kPos - p.kvKeep) % p.kvWindow);
+    if (D == 128u) {
+        float4 q4 = *(device const float4*)(q + qBase + uint64_t(lane * 4u));
+        float4 acc4 = float4(0.0f);
+        for (uint idx = 0u; idx < totalKeys; ++idx) {
+            uint slot = sdpa_logical_slot(idx, kEnd, p.kvKeep, p.kvWindow, rotating);
+            if (slot < p.kvCapacity) {
+                sdpa_attend_slot_d128(slot, kvStride, kvh, lane, p.scale, kvIsFP32, kCacheRaw, vCacheRaw, q4, runningMax, runningSum, acc4);
+            }
         }
+        *(device float4*)(out + qBase + uint64_t(lane * 4u)) = acc4 * (1.0f / runningSum);
+        return;
+    }
+
+    float q0 = (lane       < D) ? q[qBase + lane      ] : 0.0f;
+    float q1 = (lane + 32u < D) ? q[qBase + lane + 32u] : 0.0f;
+    float q2 = (lane + 64u < D) ? q[qBase + lane + 64u] : 0.0f;
+    float q3 = (lane + 96u < D) ? q[qBase + lane + 96u] : 0.0f;
+    float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;
+
+    for (uint idx = 0u; idx < totalKeys; ++idx) {
+        uint slot = sdpa_logical_slot(idx, kEnd, p.kvKeep, p.kvWindow, rotating);
         if (slot < p.kvCapacity) {
             sdpa_attend_slot(slot, kvStride, kvh, D, lane, p.scale, kvIsFP32, kCacheRaw, vCacheRaw, q0, q1, q2, q3, runningMax, runningSum, acc0, acc1, acc2, acc3);
         }
     }
 
-    // Phase B: Sliding rotating tail [(kEnd - kvWindow) ..< kEnd] when rotated
-    if (rotating) {
-        uint tailStart = kEnd - p.kvWindow;
-        for (uint kPos = tailStart; kPos < kEnd; ++kPos) {
-            uint slot = p.kvKeep + ((kPos - p.kvKeep) % p.kvWindow);
-            if (slot < p.kvCapacity) {
-                sdpa_attend_slot(slot, kvStride, kvh, D, lane, p.scale, kvIsFP32, kCacheRaw, vCacheRaw, q0, q1, q2, q3, runningMax, runningSum, acc0, acc1, acc2, acc3);
-            }
-        }
-    }
-
     float invSum = 1.0f / runningSum;
-    uint64_t outBase = uint64_t(qIdx) * uint64_t(qStride) + uint64_t(qh * D);
-    if (lane       < D) out[outBase + lane      ] = acc0 * invSum;
-    if (lane + 32u < D) out[outBase + lane + 32u] = acc1 * invSum;
-    if (lane + 64u < D) out[outBase + lane + 64u] = acc2 * invSum;
-    if (lane + 96u < D) out[outBase + lane + 96u] = acc3 * invSum;
+    if (lane       < D) out[qBase + lane      ] = acc0 * invSum;
+    if (lane + 32u < D) out[qBase + lane + 32u] = acc1 * invSum;
+    if (lane + 64u < D) out[qBase + lane + 64u] = acc2 * invSum;
+    if (lane + 96u < D) out[qBase + lane + 96u] = acc3 * invSum;
 }
 
 // ---------------------------------------------------------------------------
@@ -2666,6 +2936,58 @@ kernel void vocello_talker_batch_qk_norm_rope_kv_f32(
     }
 }
 
+// Batched 8-simdgroup cooperative FlashDecoding Split-K SDPA.
+// Uses the exact same `sdpa_coop8_body` helper as B=1 decode for 0-ULP bit-identity.
+// Grid: (numQHeads, seqPerRow, batchSize), TG: (256, 1, 1)
+kernel void vocello_talker_batch_gqa_sdpa_decode_f32(
+    device const float* q [[buffer(0)]],
+    device const void* kCacheRaw [[buffer(1)]],
+    device const void* vCacheRaw [[buffer(2)]],
+    device float* out [[buffer(3)]],
+    constant TalkerBatchSDPAParams& p [[buffer(4)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    uint qh = tgid.x;
+    uint t = tgid.y;
+    uint b = tgid.z;
+    if (b >= p.batchSize || t >= p.seqPerRow || qh >= p.numQHeads) return;
+
+    const uint D = p.headDim;
+    const uint flatRow = b * p.seqPerRow + t;
+    const uint64_t qBase = uint64_t(flatRow) * uint64_t(p.numQHeads * D) + uint64_t(qh * D);
+    if ((p.activeMask & (1u << b)) == 0u) {
+        if (sgid == 0u) {
+            if (lane       < D) out[qBase + lane      ] = 0.0f;
+            if (lane + 32u < D) out[qBase + lane + 32u] = 0.0f;
+            if (lane + 64u < D) out[qBase + lane + 64u] = 0.0f;
+            if (lane + 96u < D) out[qBase + lane + 96u] = 0.0f;
+        }
+        return;
+    }
+
+    const uint gqaRatio = p.numQHeads / p.numKVHeads;
+    const uint kvh = qh / gqaRatio;
+    const uint kvStride = p.numKVHeads * D;
+    const bool kvIsFP32 = (p.kvIsFP32 != 0u);
+    const uint64_t kvElemBytes = kvIsFP32 ? 4ULL : 2ULL;
+    const uint64_t kvBatchByteOffset = uint64_t(b) * uint64_t(p.kvCapacity) * uint64_t(kvStride) * kvElemBytes;
+    device const void* kSlice = ((device const uint8_t*)kCacheRaw) + kvBatchByteOffset;
+    device const void* vSlice = ((device const uint8_t*)vCacheRaw) + kvBatchByteOffset;
+
+    threadgroup float tgMax[8];
+    threadgroup float tgSum[8];
+    threadgroup float tgAcc[8 * 128];
+
+    sdpa_coop8_body(
+        q, qBase, kSlice, vSlice, out, qBase,
+        kvh, kvStride, D, p.posOffsets[b] + t,
+        p.kvCapacity, p.kvKeep, p.kvWindow, p.scale, kvIsFP32,
+        sgid, lane, tgMax, tgSum, tgAcc
+    );
+}
+
 // Batched GQA FlashAttention SDPA with independent per-slot posOffsets & KV slices.
 // Uses the exact same `sdpa_attend_slot` helper as B=1 for 0-ULP bit-exactness & zero spills.
 // Grid: (numQHeads, seqPerRow, batchSize), TG: (32, 1, 1)
@@ -2703,41 +3025,36 @@ kernel void vocello_talker_batch_gqa_sdpa_f32(
     device const void* kSlice = ((device const uint8_t*)kCacheRaw) + kvBatchByteOffset;
     device const void* vSlice = ((device const uint8_t*)vCacheRaw) + kvBatchByteOffset;
 
+    uint qPos = p.posOffsets[b] + t;
+    uint kEnd = qPos + 1u;
+    float runningMax = -INFINITY;
+    float runningSum = 0.0f;
+    const bool rotating = (p.kvKeep > 0u && p.kvWindow > 0u && kEnd > p.kvKeep + p.kvWindow);
+    const uint totalKeys = rotating ? (p.kvKeep + p.kvWindow) : kEnd;
+
+    if (D == 128u) {
+        float4 q4 = *(device const float4*)(q + qBase + uint64_t(lane * 4u));
+        float4 acc4 = float4(0.0f);
+        for (uint idx = 0u; idx < totalKeys; ++idx) {
+            uint slot = sdpa_logical_slot(idx, kEnd, p.kvKeep, p.kvWindow, rotating);
+            if (slot < p.kvCapacity) {
+                sdpa_attend_slot_d128(slot, kvStride, kvh, lane, p.scale, kvIsFP32, kSlice, vSlice, q4, runningMax, runningSum, acc4);
+            }
+        }
+        *(device float4*)(out + qBase + uint64_t(lane * 4u)) = acc4 * (1.0f / runningSum);
+        return;
+    }
+
     float q0 = (lane       < D) ? q[qBase + lane      ] : 0.0f;
     float q1 = (lane + 32u < D) ? q[qBase + lane + 32u] : 0.0f;
     float q2 = (lane + 64u < D) ? q[qBase + lane + 64u] : 0.0f;
     float q3 = (lane + 96u < D) ? q[qBase + lane + 96u] : 0.0f;
+    float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;
 
-    uint qPos = p.posOffsets[b] + t;
-    uint kEnd = qPos + 1u;
-
-    float runningMax = -INFINITY;
-    float runningSum = 0.0f;
-    float acc0 = 0.0f;
-    float acc1 = 0.0f;
-    float acc2 = 0.0f;
-    float acc3 = 0.0f;
-
-    const bool rotating = (p.kvKeep > 0u && p.kvWindow > 0u && kEnd > p.kvKeep + p.kvWindow);
-
-    uint phaseAEnd = rotating ? p.kvKeep : kEnd;
-    for (uint kPos = 0u; kPos < phaseAEnd; ++kPos) {
-        uint slot = kPos;
-        if (p.kvKeep > 0u && p.kvWindow > 0u && kPos >= p.kvKeep) {
-            slot = p.kvKeep + ((kPos - p.kvKeep) % p.kvWindow);
-        }
+    for (uint idx = 0u; idx < totalKeys; ++idx) {
+        uint slot = sdpa_logical_slot(idx, kEnd, p.kvKeep, p.kvWindow, rotating);
         if (slot < p.kvCapacity) {
             sdpa_attend_slot(slot, kvStride, kvh, D, lane, p.scale, kvIsFP32, kSlice, vSlice, q0, q1, q2, q3, runningMax, runningSum, acc0, acc1, acc2, acc3);
-        }
-    }
-
-    if (rotating) {
-        uint tailStart = kEnd - p.kvWindow;
-        for (uint kPos = tailStart; kPos < kEnd; ++kPos) {
-            uint slot = p.kvKeep + ((kPos - p.kvKeep) % p.kvWindow);
-            if (slot < p.kvCapacity) {
-                sdpa_attend_slot(slot, kvStride, kvh, D, lane, p.scale, kvIsFP32, kSlice, vSlice, q0, q1, q2, q3, runningMax, runningSum, acc0, acc1, acc2, acc3);
-            }
         }
     }
 

@@ -476,7 +476,67 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         }
         XCTAssertEqual(icl.refFrameCount, 3)
         XCTAssertEqual(icl.seqLen, expectedICL.count)
+        XCTAssertFalse(icl.prefixCacheHit)
         assertVectorsEqual(icl.inputEmbeddings, expectedICL.flatMap { $0 }, context: "VoiceClone ICL rows")
+
+        // 6b. Repeated ICL conditioning hits prefix cache with 0-ULP bit-identical embeddings,
+        // and clears cleanly on clearPrefixCache().
+        let iclPrompt = Metal4Qwen3VoiceClonePrompt(speakerEmbedding: spk, refCodes: ref3Codes, refFrameCount: 3, refText: "Ref", iclMode: true)
+        let iclHit = try assembler.assembleVoiceClone(text: "Hi", language: "english", prompt: iclPrompt)
+        XCTAssertTrue(iclHit.prefixCacheHit, "Repeated VoiceClone ICL conditioning must hit prefix cache")
+        XCTAssertEqual(iclHit.inputEmbeddings, icl.inputEmbeddings, "Cached ICL prompt embeddings must be 0-ULP bit-identical to uncached")
+        XCTAssertEqual(iclHit.seqLen, icl.seqLen)
+
+        let iclDifferentTarget = try assembler.assembleVoiceClone(text: "Hello world", language: "english", prompt: iclPrompt)
+        XCTAssertTrue(iclDifferentTarget.prefixCacheHit, "New target script with same reference must hit ICL prefix cache")
+        XCTAssertNotEqual(iclDifferentTarget.seqLen, icl.seqLen)
+
+        assembler.clearPrefixCache()
+        let iclAfterClear = try assembler.assembleVoiceClone(text: "Hello world", language: "english", prompt: iclPrompt)
+        XCTAssertFalse(iclAfterClear.prefixCacheHit, "clearPrefixCache must evict ICL prefix cache")
+        XCTAssertEqual(iclAfterClear.inputEmbeddings, iclDifferentTarget.inputEmbeddings, "Post-clear uncached ICL prompt must be 0-ULP bit-identical to cached")
+
+        // 6c. ICLPrefixCacheKey field isolation: mutating any conditioning field must miss.
+        var mutatedRefCodes = ref3Codes
+        mutatedRefCodes[0] = (mutatedRefCodes[0] + 1) % 32
+        XCTAssertFalse(try assembler.assembleVoiceClone(
+            text: "Hi", language: "english",
+            prompt: .init(speakerEmbedding: spk, refCodes: mutatedRefCodes, refFrameCount: 3, refText: "Ref", iclMode: true)
+        ).prefixCacheHit, "Mutated refCodes must miss ICL prefix cache")
+        var mutatedSpk = spk
+        mutatedSpk[0] += 0.5
+        XCTAssertFalse(try assembler.assembleVoiceClone(
+            text: "Hi", language: "english",
+            prompt: .init(speakerEmbedding: mutatedSpk, refCodes: ref3Codes, refFrameCount: 3, refText: "Ref", iclMode: true)
+        ).prefixCacheHit, "Mutated speakerEmbedding must miss ICL prefix cache")
+        XCTAssertFalse(try assembler.assembleVoiceClone(
+            text: "Hi", language: "english",
+            prompt: .init(speakerEmbedding: nil, refCodes: ref3Codes, refFrameCount: 3, refText: "Ref", iclMode: true)
+        ).prefixCacheHit, "nil vs non-nil speakerEmbedding must miss ICL prefix cache")
+        XCTAssertFalse(try assembler.assembleVoiceClone(
+            text: "Hi", language: "english",
+            prompt: .init(speakerEmbedding: spk, refCodes: ref3Codes, refFrameCount: 3, refText: "Other ref", iclMode: true)
+        ).prefixCacheHit, "Mutated refText must miss ICL prefix cache")
+        XCTAssertFalse(try assembler.assembleVoiceClone(
+            text: "Hi", language: "french",
+            prompt: iclPrompt
+        ).prefixCacheHit, "Mutated language must miss ICL prefix cache")
+
+        // 6d. ICL LRU eviction (capacity=2) and maxPrefixCacheEntries=0 disable.
+        let lruICL = Metal4Qwen3PromptAssembler(config: cfg, tokenizer: tok, talker: engFused, maxPrefixCacheEntries: 2)
+        let pA = Metal4Qwen3VoiceClonePrompt(speakerEmbedding: spk, refCodes: ref3Codes, refFrameCount: 3, refText: "RefA", iclMode: true)
+        let pB = Metal4Qwen3VoiceClonePrompt(speakerEmbedding: spk, refCodes: ref3Codes, refFrameCount: 3, refText: "RefB", iclMode: true)
+        let pC = Metal4Qwen3VoiceClonePrompt(speakerEmbedding: spk, refCodes: ref3Codes, refFrameCount: 3, refText: "RefC", iclMode: true)
+        XCTAssertFalse(try lruICL.assembleVoiceClone(text: "Hi", language: "english", prompt: pA).prefixCacheHit)
+        XCTAssertFalse(try lruICL.assembleVoiceClone(text: "Hi", language: "english", prompt: pB).prefixCacheHit)
+        XCTAssertTrue(try lruICL.assembleVoiceClone(text: "Hi", language: "english", prompt: pA).prefixCacheHit, "pA becomes MRU")
+        XCTAssertFalse(try lruICL.assembleVoiceClone(text: "Hi", language: "english", prompt: pC).prefixCacheHit, "pC evicts LRU pB")
+        XCTAssertTrue(try lruICL.assembleVoiceClone(text: "Hi", language: "english", prompt: pA).prefixCacheHit, "pA must survive eviction")
+        XCTAssertFalse(try lruICL.assembleVoiceClone(text: "Hi", language: "english", prompt: pB).prefixCacheHit, "pB must have been evicted")
+
+        let noCacheICL = Metal4Qwen3PromptAssembler(config: cfg, tokenizer: tok, talker: engFused, maxPrefixCacheEntries: 0)
+        XCTAssertFalse(try noCacheICL.assembleVoiceClone(text: "Hi", language: "english", prompt: pA).prefixCacheHit)
+        XCTAssertFalse(try noCacheICL.assembleVoiceClone(text: "Hi", language: "english", prompt: pA).prefixCacheHit, "maxPrefixCacheEntries=0 must never cache ICL prefixes")
 
         // Fail-closed validation (including out-of-range Int32 token IDs)
         XCTAssertThrowsError(try assembler.assembleCustomVoice(text: "Hi", language: "english", speaker: "  ", instruct: nil))

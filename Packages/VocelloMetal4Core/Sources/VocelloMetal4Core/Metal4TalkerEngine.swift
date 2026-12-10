@@ -461,6 +461,7 @@ public final class Metal4TalkerEngine {
     let embedDensePipe: any MTLComputePipelineState
     let qkNormRopeKVPipe: any MTLComputePipelineState
     let gqaSDPAPipe: any MTLComputePipelineState
+    let gqaSDPADecodePipe: any MTLComputePipelineState
     let samplePipe: any MTLComputePipelineState
 
     // Weight-sharing B=1..4 batched decode pipelines (specialized for R = 1, 2, 3, 4; zero spills)
@@ -471,11 +472,56 @@ public final class Metal4TalkerEngine {
     let batchQ4GateUpSwigluPipes: [any MTLComputePipelineState]
     let batchQKNormRopeKVPipe: any MTLComputePipelineState
     let batchGQASDPAPipe: any MTLComputePipelineState
+    let batchGQASDPADecodePipe: any MTLComputePipelineState
     let batchEmbedDensePipe: any MTLComputePipelineState
     let batchSumCodecEmbedsPipe: any MTLComputePipelineState
     let batchSamplePipe: any MTLComputePipelineState
 
+    #if os(iOS)
+    private static let maxPooledPrefillSeqLen = 256
+    #else
+    private static let maxPooledPrefillSeqLen = 512
+    #endif
+
+    private final class PrefillScratchPool {
+        let capacitySeqLen: Int
+        let actA: any MTLBuffer
+        let actB: any MTLBuffer
+        let qBuf: any MTLBuffer
+        let kBuf: any MTLBuffer
+        let vBuf: any MTLBuffer
+        let sdpaBuf: any MTLBuffer
+        let gateBuf: any MTLBuffer
+        let upBuf: any MTLBuffer
+        let residencySet: any MTLResidencySet
+        let buffers: [any MTLBuffer]
+
+        init(
+            capacitySeqLen: Int,
+            hBytes: Int,
+            qBytes: Int,
+            kvBytes: Int,
+            mBytes: Int,
+            runtime: Metal4Runtime
+        ) throws {
+            self.capacitySeqLen = capacitySeqLen
+            self.actA = try runtime.makeSharedBuffer(byteCount: max(16, hBytes), label: "Talker.PfA")
+            self.actB = try runtime.makeSharedBuffer(byteCount: max(16, hBytes), label: "Talker.PfB")
+            self.qBuf = try runtime.makeSharedBuffer(byteCount: max(16, qBytes), label: "Talker.PfQ")
+            self.kBuf = try runtime.makeSharedBuffer(byteCount: max(16, kvBytes), label: "Talker.PfK")
+            self.vBuf = try runtime.makeSharedBuffer(byteCount: max(16, kvBytes), label: "Talker.PfV")
+            self.sdpaBuf = try runtime.makeSharedBuffer(byteCount: max(16, qBytes), label: "Talker.PfSDPA")
+            self.gateBuf = try runtime.makeSharedBuffer(byteCount: max(16, mBytes), label: "Talker.PfGate")
+            self.upBuf = try runtime.makeSharedBuffer(byteCount: max(16, mBytes), label: "Talker.PfUp")
+            let bufs: [any MTLBuffer] = [actA, actB, qBuf, kBuf, vBuf, sdpaBuf, gateBuf, upBuf]
+            self.buffers = bufs
+            self.residencySet = try runtime.makeResidencySet(buffers: bufs, label: "Vocello.Talker.PrefillScratchRes")
+            runtime.attachResidencySet(self.residencySet)
+        }
+    }
+
     private var decodeState: DecodeState?
+    private var prefillScratchPool: PrefillScratchPool?
 
     public convenience init(
         weightsURL: URL,
@@ -550,6 +596,7 @@ public final class Metal4TalkerEngine {
         self.embedDensePipe = try runtime.pipeline(named: "vocello_talker_embed_dense_f32")
         self.qkNormRopeKVPipe = try runtime.pipeline(named: "vocello_talker_qk_norm_rope_kv_f32")
         self.gqaSDPAPipe = try runtime.pipeline(named: "vocello_talker_gqa_sdpa_f32")
+        self.gqaSDPADecodePipe = try runtime.pipeline(named: "vocello_talker_gqa_sdpa_decode_f32")
         self.samplePipe = try runtime.pipeline(named: "vocello_talker_sample_and_introspect_f32")
 
         self.batchQ4GemvPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_q4_gemv_r\($0)_f32") }
@@ -559,6 +606,7 @@ public final class Metal4TalkerEngine {
         self.batchQ4GateUpSwigluPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_q4_gate_up_swiglu_gemv_r\($0)_f32") }
         self.batchQKNormRopeKVPipe = try runtime.pipeline(named: "vocello_talker_batch_qk_norm_rope_kv_f32")
         self.batchGQASDPAPipe = try runtime.pipeline(named: "vocello_talker_batch_gqa_sdpa_f32")
+        self.batchGQASDPADecodePipe = try runtime.pipeline(named: "vocello_talker_batch_gqa_sdpa_decode_f32")
         self.batchEmbedDensePipe = try runtime.pipeline(named: "vocello_talker_batch_embed_dense_f32")
         self.batchSumCodecEmbedsPipe = try runtime.pipeline(named: "vocello_talker_batch_sum_codec_embeds_f32")
         self.batchSamplePipe = try runtime.pipeline(named: "vocello_talker_batch_sample_and_introspect_f32")
@@ -937,6 +985,10 @@ public final class Metal4TalkerEngine {
 
     deinit {
         runtime.drainCompletedSubmissions()
+        if let pool = prefillScratchPool {
+            runtime.detachResidencySet(pool.residencySet)
+            prefillScratchPool = nil
+        }
         if let state = decodeState {
             if let kvRes = state.kvResidency {
                 runtime.detachResidencySet(kvRes)
@@ -949,6 +1001,44 @@ public final class Metal4TalkerEngine {
         } else {
             mapped.flushDeferredDontNeedIfIdle(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
         }
+    }
+
+    private func releasePrefillScratch() {
+        if let pool = prefillScratchPool {
+            runtime.detachResidencySet(pool.residencySet)
+            prefillScratchPool = nil
+        }
+    }
+
+    private func acquirePrefillScratch(seqLen: Int) throws -> PrefillScratchPool {
+        if let existing = prefillScratchPool, existing.capacitySeqLen >= seqLen {
+            return existing
+        }
+        let maxCap = min(Self.maxPooledPrefillSeqLen, configuration.maxPositionEmbeddings)
+        var targetCap = min(256, maxCap)
+        while targetCap < seqLen {
+            let (doubled, ovf) = targetCap.multipliedReportingOverflow(by: 2)
+            targetCap = ovf ? maxCap : min(maxCap, doubled)
+        }
+        targetCap = max(seqLen, targetCap)
+        let cfg = configuration
+        let hBytes = try checkedFloatBytes(try checkedMul(targetCap, cfg.hiddenSize, label: "Talker.PfH"), label: "Talker.PfH")
+        let qDim = try checkedMul(cfg.numQHeads, cfg.headDim, label: "Talker.PfQDim")
+        let qBytes = try checkedFloatBytes(try checkedMul(targetCap, qDim, label: "Talker.PfQ"), label: "Talker.PfQ")
+        let kvDim = try checkedMul(cfg.numKVHeads, cfg.headDim, label: "Talker.PfKVDim")
+        let kvBytes = try checkedFloatBytes(try checkedMul(targetCap, kvDim, label: "Talker.PfKV"), label: "Talker.PfKV")
+        let mBytes = try checkedFloatBytes(try checkedMul(targetCap, cfg.intermediateSize, label: "Talker.PfM"), label: "Talker.PfM")
+        let newPool = try PrefillScratchPool(
+            capacitySeqLen: targetCap,
+            hBytes: hBytes,
+            qBytes: qBytes,
+            kvBytes: kvBytes,
+            mBytes: mBytes,
+            runtime: runtime
+        )
+        releasePrefillScratch()
+        prefillScratchPool = newPool
+        return newPool
     }
 
     /// Releases all persistent KV caches, decode scratch buffers, and repetition state immediately.
@@ -969,6 +1059,7 @@ public final class Metal4TalkerEngine {
     public func hibernate() {
         runtime.drainCompletedSubmissions()
         resetState()
+        releasePrefillScratch()
         liveBatchSessions = liveBatchSessions.filter { $0.session != nil }
         for box in liveBatchSessions {
             box.session?.hibernate()
@@ -1298,6 +1389,7 @@ public final class Metal4TalkerEngine {
             }
         }
 
+        try runtime.requireIdle()
         // Copy talkerHidden into state.cpEmbedInBuf[0] and code0 into state.codesOutBuf[0].
         talkerHidden.withUnsafeBytes { src in
             if let base = src.baseAddress {
@@ -1397,6 +1489,7 @@ public final class Metal4TalkerEngine {
                     "Rotating KV cache cannot process multi-token batch (seqLen=\(seqLen)) past keep+window (\(keep + window)); step seqLen == 1 after wraparound."
                 )
             }
+            try runtime.requireIdle()
             try ensureTalkerKVCapacity(state: state, requiredTotalFrames: totalFrames)
 
             var tempBuffers: [any MTLBuffer] = []
@@ -1405,7 +1498,8 @@ public final class Metal4TalkerEngine {
                 retained.append(ptrsBuf)
             }
 
-            // Choose activation buffers: reuse persistent scratch for M=1 decode, allocate transient buffers for seqLen > 1 prefill.
+            // Choose activation buffers: persistent M=1 scratch for decode, bounded pooled scratch
+            // for seqLen <= maxPooledPrefillSeqLen, and transient buffers for oversized prefills.
             let tActA: any MTLBuffer
             let tActB: any MTLBuffer
             let tQ: any MTLBuffer
@@ -1425,19 +1519,32 @@ public final class Metal4TalkerEngine {
                 tSDPA = state.sdpaBuf
                 tGate = state.mlpGateBuf
                 tUp = state.mlpUpBuf
+            } else if seqLen <= Self.maxPooledPrefillSeqLen {
+                let pfPool = try acquirePrefillScratch(seqLen: seqLen)
+                tActA = pfPool.actA
+                tActB = pfPool.actB
+                tQ = pfPool.qBuf
+                tK = pfPool.kBuf
+                tV = pfPool.vBuf
+                tSDPA = pfPool.sdpaBuf
+                tGate = pfPool.gateBuf
+                tUp = pfPool.upBuf
+                retained.append(contentsOf: pfPool.buffers)
             } else {
                 let hBytes = try checkedFloatBytes(try checkedMul(seqLen, cfg.hiddenSize, label: "Talker.PrefillH"), label: "Talker.PrefillH")
-                let qBytes = try checkedFloatBytes(try checkedMul(seqLen, cfg.numQHeads * cfg.headDim, label: "Talker.PrefillQ"), label: "Talker.PrefillQ")
-                let kvBytes = try checkedFloatBytes(try checkedMul(seqLen, cfg.numKVHeads * cfg.headDim, label: "Talker.PrefillKV"), label: "Talker.PrefillKV")
+                let qDim = try checkedMul(cfg.numQHeads, cfg.headDim, label: "Talker.PrefillQDim")
+                let qBytes = try checkedFloatBytes(try checkedMul(seqLen, qDim, label: "Talker.PrefillQ"), label: "Talker.PrefillQ")
+                let kvDim = try checkedMul(cfg.numKVHeads, cfg.headDim, label: "Talker.PrefillKVDim")
+                let kvBytes = try checkedFloatBytes(try checkedMul(seqLen, kvDim, label: "Talker.PrefillKV"), label: "Talker.PrefillKV")
                 let mBytes = try checkedFloatBytes(try checkedMul(seqLen, cfg.intermediateSize, label: "Talker.PrefillM"), label: "Talker.PrefillM")
-                tActA = try runtime.makeSharedBuffer(byteCount: hBytes, label: "Talker.PfA")
-                tActB = try runtime.makeSharedBuffer(byteCount: hBytes, label: "Talker.PfB")
-                tQ = try runtime.makeSharedBuffer(byteCount: qBytes, label: "Talker.PfQ")
-                tK = try runtime.makeSharedBuffer(byteCount: kvBytes, label: "Talker.PfK")
-                tV = try runtime.makeSharedBuffer(byteCount: kvBytes, label: "Talker.PfV")
-                tSDPA = try runtime.makeSharedBuffer(byteCount: qBytes, label: "Talker.PfSDPA")
-                tGate = try runtime.makeSharedBuffer(byteCount: mBytes, label: "Talker.PfGate")
-                tUp = try runtime.makeSharedBuffer(byteCount: mBytes, label: "Talker.PfUp")
+                tActA = try runtime.makeSharedBuffer(byteCount: hBytes, label: "Talker.TmpA")
+                tActB = try runtime.makeSharedBuffer(byteCount: hBytes, label: "Talker.TmpB")
+                tQ = try runtime.makeSharedBuffer(byteCount: qBytes, label: "Talker.TmpQ")
+                tK = try runtime.makeSharedBuffer(byteCount: kvBytes, label: "Talker.TmpK")
+                tV = try runtime.makeSharedBuffer(byteCount: kvBytes, label: "Talker.TmpV")
+                tSDPA = try runtime.makeSharedBuffer(byteCount: qBytes, label: "Talker.TmpSDPA")
+                tGate = try runtime.makeSharedBuffer(byteCount: mBytes, label: "Talker.TmpGate")
+                tUp = try runtime.makeSharedBuffer(byteCount: mBytes, label: "Talker.TmpUp")
                 tempBuffers.append(contentsOf: [tActA, tActB, tQ, tK, tV, tSDPA, tGate, tUp])
             }
 
@@ -1720,6 +1827,7 @@ public final class Metal4TalkerEngine {
                 "Rotating KV cache cannot process multi-token batch (seqLen=\(seqLen)) past keep+window (\(keep + window)); step seqLen == 1 after wraparound."
             )
         }
+        try runtime.requireIdle()
         try ensureTalkerKVCapacity(state: state, requiredTotalFrames: totalFrames)
 
         var tempBuffers: [any MTLBuffer] = []
@@ -2115,10 +2223,9 @@ public final class Metal4TalkerEngine {
             } else {
                 encodeRMSNorm(encoder, args, inBuf: actA, norm: layer.inputNorm, outBuf: actB, rows: seqLen, paramAddr: normBase + (layer.inputNorm.isBF16 ? 0 : 64))
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                // Q, K, and V projections read actB and write disjoint output buffers concurrently.
                 encodeLinear(encoder, args, inAddr: actB.gpuAddress, w: layer.qProj, outBuf: qBuf, rows: seqLen, paramAddr: linBase + offs.q)
-                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 encodeLinear(encoder, args, inAddr: actB.gpuAddress, w: layer.kProj, outBuf: kBuf, rows: seqLen, paramAddr: linBase + offs.k)
-                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 encodeLinear(encoder, args, inAddr: actB.gpuAddress, w: layer.vProj, outBuf: vBuf, rows: seqLen, paramAddr: linBase + offs.v)
             }
 
@@ -2141,18 +2248,29 @@ public final class Metal4TalkerEngine {
             )
 
             // 4. GQA FlashAttention SDPA: qBuf + KV -> sdpaBuf
+            // Decode (seqLen == 1) uses 8-simdgroup cooperative FlashDecoding Split-K;
+            // prefill (seqLen > 1) already has abundant row parallelism (1 simdgroup/row-head).
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             args.setAddress(qBuf.gpuAddress, index: 0)
             args.setAddress(state.talkerKCaches[lIdx].gpuAddress, index: 1)
             args.setAddress(state.talkerVCaches[lIdx].gpuAddress, index: 2)
             args.setAddress(sdpaBuf.gpuAddress, index: 3)
             args.setAddress(tParams.sdpaParamBuf.gpuAddress, index: 4)
-            encoder.setComputePipelineState(gqaSDPAPipe)
-            encoder.setArgumentTable(args)
-            encoder.dispatchThreadgroups(
-                threadgroupsPerGrid: MTLSize(width: cfg.numQHeads, height: seqLen, depth: 1),
-                threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
-            )
+            if seqLen == 1 {
+                encoder.setComputePipelineState(gqaSDPADecodePipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: cfg.numQHeads, height: 1, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                )
+            } else {
+                encoder.setComputePipelineState(gqaSDPAPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: cfg.numQHeads, height: seqLen, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
+                )
+            }
 
             // 5. o_proj + residual into actA (in-place race-free!)
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
@@ -2203,8 +2321,8 @@ public final class Metal4TalkerEngine {
                         threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                 } else {
+                    // gate and up projections read actB and write disjoint buffers concurrently.
                     encodeLinear(encoder, args, inAddr: actB.gpuAddress, w: layer.gateProj, outBuf: gateBuf, rows: seqLen, paramAddr: linBase + offs.gate)
-                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     encodeLinear(encoder, args, inAddr: actB.gpuAddress, w: layer.upProj, outBuf: upBuf, rows: seqLen, paramAddr: linBase + offs.up)
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     let total = seqLen * cfg.intermediateSize
@@ -2981,11 +3099,12 @@ public final class Metal4TalkerEngine {
             if requiredTotalFrames <= state.kvCapacity && !state.talkerKCaches.isEmpty {
                 return
             }
-            var cap = max(256, state.kvCapacity)
-            while cap < requiredTotalFrames {
+            let minDesired = min(cfg.maxPositionEmbeddings, max(512, requiredTotalFrames + 128))
+            var cap = max(512, state.kvCapacity)
+            while cap < minDesired {
                 cap = min(cfg.maxPositionEmbeddings, cap * 2)
             }
-            targetSlots = cap
+            targetSlots = min(cfg.maxPositionEmbeddings, cap)
         case .rotating(let keep, let window):
             let fixedCap = keep + window
             guard fixedCap <= cfg.maxPositionEmbeddings else {

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Minimal zero-dependency text tokenizer boundary so `VocelloMetal4Core` stays independent of
@@ -209,12 +210,34 @@ public final class Metal4Qwen3PromptAssembler {
         let instruct: String?
     }
 
+    private struct ICLPrefixCacheKey: Hashable {
+        let language: String
+        let refText: String
+        let roleIDs: [Int]
+        let refFrameCount: Int
+        let refCodesDigest: Data
+        let speakerDigest: Data?
+    }
+
+    private struct CachedICLPrefix {
+        let staticHeadEmbeds: [Float]
+        let headSeqLen: Int
+        let staticTailEmbeds: [Float]
+        let tailSeqLen: Int
+        let codecPad: [Float]
+        let ttsPad: [Float]
+    }
+
     public let config: Metal4Qwen3Config
     private let tokenizer: any Metal4TextTokenizer
     private let talker: Metal4TalkerEngine
     private let maxPrefixCacheEntries: Int
     private var prefixCache: [PrefixCacheKey: CachedPrefix] = [:]
     private var prefixCacheOrder: [PrefixCacheKey] = []
+    private var iclPrefixCache: [ICLPrefixCacheKey: CachedICLPrefix] = [:]
+    private var iclPrefixCacheOrder: [ICLPrefixCacheKey] = []
+    private var cachedSpecialTTSTokens: (bos: [Float], eos: [Float], pad: [Float])?
+    private var cachedSpecialCodecTokens: (pad: [Float], bos: [Float])?
 
     public init(
         config: Metal4Qwen3Config,
@@ -231,6 +254,10 @@ public final class Metal4Qwen3PromptAssembler {
     public func clearPrefixCache() {
         prefixCache.removeAll(keepingCapacity: false)
         prefixCacheOrder.removeAll(keepingCapacity: false)
+        iclPrefixCache.removeAll(keepingCapacity: false)
+        iclPrefixCacheOrder.removeAll(keepingCapacity: false)
+        cachedSpecialTTSTokens = nil
+        cachedSpecialCodecTokens = nil
     }
 
     public func resolvedLanguageIdentifier(language: String, speaker: String? = nil) -> Int? {
@@ -390,17 +417,44 @@ public final class Metal4Qwen3PromptAssembler {
     }
 
     private func embedTTSSpecialTokens() throws -> (bos: [Float], eos: [Float], pad: [Float]) {
+        if let cached = cachedSpecialTTSTokens {
+            return cached
+        }
         let hidden = talker.configuration.hiddenSize
         let flat = try talker.embedTextProjected(tokenIDs: [
             try checkedInt32(config.ttsBosTokenId, label: "tts_bos_token_id"),
             try checkedInt32(config.ttsEosTokenId, label: "tts_eos_token_id"),
             try checkedInt32(config.ttsPadTokenId, label: "tts_pad_token_id"),
         ])
-        return (
+        let result = (
             bos: Array(flat[0 ..< hidden]),
             eos: Array(flat[hidden ..< (2 * hidden)]),
             pad: Array(flat[(2 * hidden) ..< (3 * hidden)])
         )
+        if maxPrefixCacheEntries > 0 {
+            cachedSpecialTTSTokens = result
+        }
+        return result
+    }
+
+    private func embedSpecialCodecTokens() throws -> (pad: [Float], bos: [Float]) {
+        if let cached = cachedSpecialCodecTokens {
+            return cached
+        }
+        let hidden = talker.configuration.hiddenSize
+        let tc = config.talkerConfig
+        let flat = try talker.embedCodec(tokenIDs: [
+            try checkedInt32(tc.codecPadId, label: "codec_pad_id"),
+            try checkedInt32(tc.codecBosId, label: "codec_bos_id"),
+        ])
+        let result = (
+            pad: Array(flat[0 ..< hidden]),
+            bos: Array(flat[hidden ..< (2 * hidden)])
+        )
+        if maxPrefixCacheEntries > 0 {
+            cachedSpecialCodecTokens = result
+        }
+        return result
     }
 
     private func codecPrefillTokens(languageId: Int?) throws -> [Int32] {
@@ -504,23 +558,20 @@ public final class Metal4Qwen3PromptAssembler {
     ) throws -> CachedPrefix {
         try validateSpeakerEmbedding(speakerEmbedding)
         let hidden = talker.configuration.hiddenSize
-        let tc = config.talkerConfig
         let (ttsBos, ttsEos, ttsPad) = try embedTTSSpecialTokens()
         let langId = resolvedLanguageIdentifier(language: language, speaker: nil)
 
         let prefillTokens = try codecPrefillTokens(languageId: langId)
         let prefillEmbed = try talker.embedCodec(tokenIDs: prefillTokens)
-        let suffixEmbed = try talker.embedCodec(tokenIDs: [
-            try checkedInt32(tc.codecPadId, label: "codec_pad_id"),
-            try checkedInt32(tc.codecBosId, label: "codec_bos_id"),
-        ])
+        let (codecPad, codecLast) = try embedSpecialCodecTokens()
 
         let codecLen = prefillTokens.count + 1 + 2
         var codecPrefixFlat: [Float] = []
         codecPrefixFlat.reserveCapacity(codecLen * hidden)
         codecPrefixFlat.append(contentsOf: prefillEmbed)
         codecPrefixFlat.append(contentsOf: speakerEmbedding)
-        codecPrefixFlat.append(contentsOf: suffixEmbed)
+        codecPrefixFlat.append(contentsOf: codecPad)
+        codecPrefixFlat.append(contentsOf: codecLast)
 
         let assistantTokens = tokenizer.encode(text: "<|im_start|>assistant\n")
         guard assistantTokens.count == 3 else {
@@ -544,8 +595,6 @@ public final class Metal4Qwen3PromptAssembler {
                 inputPrefix.append(textRow[d] + codecPrefixFlat[codecBase + d])
             }
         }
-        let codecPad = Array(codecPrefixFlat[((codecLen - 2) * hidden) ..< ((codecLen - 1) * hidden)])
-        let codecLast = Array(codecPrefixFlat[((codecLen - 1) * hidden) ..< (codecLen * hidden)])
         return CachedPrefix(
             inputPrefixEmbeds: inputPrefix,
             prefixSeqLen: 3 + combinedLen,
@@ -662,14 +711,6 @@ public final class Metal4Qwen3PromptAssembler {
         }
 
         let targetTokenCount = tokenizer.encode(text: preparedText).count
-        let refIDs = tokenizer.encode(text: "<|im_start|>assistant\n\(preparedRefText)<|im_end|>\n")
-        guard refIDs.count >= 6 else {
-            throw Metal4Error.invalidInput(
-                "The clone reference transcript produced \(refIDs.count) chat tokens (minimum 6)."
-            )
-        }
-        let refTextIDs = Array(refIDs[3 ..< (refIDs.count - 2)])
-
         let boundaryMarked = Metal4Qwen3ChatTemplateText.iclBoundaryMarked(
             preparedText,
             onlyBeforeSpacedScripts: iclTargetSpaceOnlyBeforeSpacedScripts
@@ -680,89 +721,166 @@ public final class Metal4Qwen3PromptAssembler {
                 "The script has no text to speak: produced \(targetIDs.count) chat tokens (minimum \(Self.minimumChatTemplateTokenCount))."
             )
         }
+        let roleIDs = Array(targetIDs[0 ..< 3])
         let targetTextIDs = Array(targetIDs[3 ..< (targetIDs.count - 5)])
+        let targetTextInt32 = try checkedInt32Array(targetTextIDs, label: "icl_target_text")
 
-        let (ttsBos, ttsEos, ttsPad) = try embedTTSSpecialTokens()
-        let combinedTextIDs = try checkedInt32Array(refTextIDs + targetTextIDs, label: "icl_text")
-        let combinedTextFlat = try talker.embedTextProjected(tokenIDs: combinedTextIDs)
-        let textLen = combinedTextIDs.count + 1 // + ttsEos
-
-        let refCodecSumFlat = try talker.sumCodecEmbeddings(codes: refCodes, frameCount: refFrameCount)
-        let specialCodecFlat = try talker.embedCodec(tokenIDs: [
-            try checkedInt32(tc.codecPadId, label: "codec_pad_id"),
-            try checkedInt32(tc.codecBosId, label: "codec_bos_id"),
-        ])
-        let codecPad = Array(specialCodecFlat[0 ..< hidden])
-        let codecBos = Array(specialCodecFlat[hidden ..< (2 * hidden)])
-
-        // Language ID (ICL looks up language directly without speaker dialect table).
         let normLang = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let langId: Int? = (normLang != "auto") ? tc.codecLanguageId[normLang] : nil
-        let prefillTokens = try codecPrefillTokens(languageId: langId)
-        let prefillCodecFlat = try talker.embedCodec(tokenIDs: prefillTokens)
-
-        let codecPrefixLen = prefillTokens.count + (speakerEmbedding != nil ? 1 : 0) + 2
-        var codecPrefixFlat: [Float] = []
-        codecPrefixFlat.reserveCapacity(codecPrefixLen * hidden)
-        codecPrefixFlat.append(contentsOf: prefillCodecFlat)
-        if let speakerEmbedding {
-            codecPrefixFlat.append(contentsOf: speakerEmbedding)
-        }
-        codecPrefixFlat.append(contentsOf: codecPad)
-        codecPrefixFlat.append(contentsOf: codecBos)
-
-        let roleEmbed = try talker.embedTextProjected(
-            tokenIDs: try checkedInt32Array(targetIDs[0 ..< 3], label: "icl_role")
+        let cacheKey = ICLPrefixCacheKey(
+            language: normLang,
+            refText: preparedRefText,
+            roleIDs: roleIDs,
+            refFrameCount: refFrameCount,
+            refCodesDigest: Self.sha256Data(refCodes),
+            speakerDigest: speakerEmbedding.map(Self.sha256Data)
         )
 
-        let combinedPrefixLen = codecPrefixLen - 1
-        let padCount = codecPrefixLen - 2
-        let iclCodecLen = 1 + refFrameCount
-        let totalSeqLen = 3 + combinedPrefixLen + textLen + iclCodecLen
+        let cachedPrefix: CachedICLPrefix
+        let prefixCacheHit: Bool
+        if let hit = iclPrefixCache[cacheKey] {
+            touchICLPrefixCacheKey(cacheKey)
+            cachedPrefix = hit
+            prefixCacheHit = true
+        } else {
+            let refIDs = tokenizer.encode(text: "<|im_start|>assistant\n\(preparedRefText)<|im_end|>\n")
+            guard refIDs.count >= 6 else {
+                throw Metal4Error.invalidInput(
+                    "The clone reference transcript produced \(refIDs.count) chat tokens (minimum 6)."
+                )
+            }
+            let refTextIDs = Array(refIDs[3 ..< (refIDs.count - 2)])
+            let refTextInt32 = try checkedInt32Array(refTextIDs, label: "icl_ref_text")
 
+            let (ttsBos, ttsEos, ttsPad) = try embedTTSSpecialTokens()
+            let (codecPad, codecBos) = try embedSpecialCodecTokens()
+            let refTextFlat = try talker.embedTextProjected(tokenIDs: refTextInt32)
+            let refCodecSumFlat = try talker.sumCodecEmbeddings(codes: refCodes, frameCount: refFrameCount)
+
+            // Language ID (ICL looks up language directly without speaker dialect table).
+            let langId: Int? = (normLang != "auto") ? tc.codecLanguageId[normLang] : nil
+            let prefillTokens = try codecPrefillTokens(languageId: langId)
+            let prefillCodecFlat = try talker.embedCodec(tokenIDs: prefillTokens)
+
+            let codecPrefixLen = prefillTokens.count + (speakerEmbedding != nil ? 1 : 0) + 2
+            var codecPrefixFlat: [Float] = []
+            codecPrefixFlat.reserveCapacity(codecPrefixLen * hidden)
+            codecPrefixFlat.append(contentsOf: prefillCodecFlat)
+            if let speakerEmbedding {
+                codecPrefixFlat.append(contentsOf: speakerEmbedding)
+            }
+            codecPrefixFlat.append(contentsOf: codecPad)
+            codecPrefixFlat.append(contentsOf: codecBos)
+
+            let roleEmbed = try talker.embedTextProjected(
+                tokenIDs: try checkedInt32Array(roleIDs, label: "icl_role")
+            )
+
+            let combinedPrefixLen = codecPrefixLen - 1
+            let padCount = codecPrefixLen - 2
+            let headSeqLen = 3 + combinedPrefixLen + refTextInt32.count
+            var staticHead: [Float] = []
+            staticHead.reserveCapacity(headSeqLen * hidden)
+            // 1. Role (3 rows)
+            staticHead.append(contentsOf: roleEmbed)
+            // 2. Combined prefix (codecPrefixLen - 1 rows)
+            for row in 0 ..< combinedPrefixLen {
+                let textRow = (row < padCount) ? ttsPad : ttsBos
+                let base = row * hidden
+                for d in 0 ..< hidden {
+                    staticHead.append(textRow[d] + codecPrefixFlat[base + d])
+                }
+            }
+            // 3a. Reference text overlay with codec_pad
+            for row in 0 ..< refTextInt32.count {
+                let base = row * hidden
+                for d in 0 ..< hidden {
+                    staticHead.append(refTextFlat[base + d] + codecPad[d])
+                }
+            }
+
+            // 3c + 4. Static tail: (tts_eos + codec_pad), (codec_bos + tts_pad), (refCodecSum + tts_pad)
+            let tailSeqLen = 2 + refFrameCount
+            var staticTail: [Float] = []
+            staticTail.reserveCapacity(tailSeqLen * hidden)
+            for d in 0 ..< hidden {
+                staticTail.append(ttsEos[d] + codecPad[d])
+            }
+            for d in 0 ..< hidden {
+                staticTail.append(codecBos[d] + ttsPad[d])
+            }
+            for row in 0 ..< refFrameCount {
+                let base = row * hidden
+                for d in 0 ..< hidden {
+                    staticTail.append(refCodecSumFlat[base + d] + ttsPad[d])
+                }
+            }
+
+            let built = CachedICLPrefix(
+                staticHeadEmbeds: staticHead,
+                headSeqLen: headSeqLen,
+                staticTailEmbeds: staticTail,
+                tailSeqLen: tailSeqLen,
+                codecPad: codecPad,
+                ttsPad: ttsPad
+            )
+            storeCachedICLPrefix(built, for: cacheKey)
+            cachedPrefix = built
+            prefixCacheHit = false
+        }
+
+        // Only 1 GPU call on cache hit: project target script tokens and sandwich between static head & tail.
+        let targetTextFlat = try talker.embedTextProjected(tokenIDs: targetTextInt32)
+        let totalSeqLen = cachedPrefix.headSeqLen + targetTextInt32.count + cachedPrefix.tailSeqLen
         var inputEmbeds: [Float] = []
         inputEmbeds.reserveCapacity(totalSeqLen * hidden)
-        // 1. Role (3 rows)
-        inputEmbeds.append(contentsOf: roleEmbed)
-        // 2. Combined prefix (codecPrefixLen - 1 rows)
-        for row in 0 ..< combinedPrefixLen {
-            let textRow = (row < padCount) ? ttsPad : ttsBos
+        inputEmbeds.append(contentsOf: cachedPrefix.staticHeadEmbeds)
+        let codecPad = cachedPrefix.codecPad
+        for row in 0 ..< targetTextInt32.count {
             let base = row * hidden
             for d in 0 ..< hidden {
-                inputEmbeds.append(textRow[d] + codecPrefixFlat[base + d])
+                inputEmbeds.append(targetTextFlat[base + d] + codecPad[d])
             }
         }
-        // 3. Text overlay with codec_pad (ref + target + tts_eos)
-        for row in 0 ..< combinedTextIDs.count {
-            let base = row * hidden
-            for d in 0 ..< hidden {
-                inputEmbeds.append(combinedTextFlat[base + d] + codecPad[d])
-            }
-        }
-        for d in 0 ..< hidden {
-            inputEmbeds.append(ttsEos[d] + codecPad[d])
-        }
-        // 4. Codec overlay with tts_pad (codec_bos + summed refCodes)
-        for d in 0 ..< hidden {
-            inputEmbeds.append(codecBos[d] + ttsPad[d])
-        }
-        for row in 0 ..< refFrameCount {
-            let base = row * hidden
-            for d in 0 ..< hidden {
-                inputEmbeds.append(refCodecSumFlat[base + d] + ttsPad[d])
-            }
-        }
+        inputEmbeds.append(contentsOf: cachedPrefix.staticTailEmbeds)
 
         return Metal4Qwen3PromptInputs(
             inputEmbeddings: inputEmbeds,
             seqLen: totalSeqLen,
-            trailingTextEmbeddings: [ttsPad],
-            ttsPadEmbedding: ttsPad,
+            trailingTextEmbeddings: [cachedPrefix.ttsPad],
+            ttsPadEmbedding: cachedPrefix.ttsPad,
             refCodes: refCodes,
             refFrameCount: refFrameCount,
             targetTokenCount: targetTokenCount,
-            prefixCacheHit: false
+            prefixCacheHit: prefixCacheHit
         )
+    }
+
+    private static func sha256Data<T: BitwiseCopyable>(_ array: [T]) -> Data {
+        array.withUnsafeBytes { bytes in
+            unsafe Data(SHA256.hash(data: bytes))
+        }
+    }
+
+    private func touchICLPrefixCacheKey(_ key: ICLPrefixCacheKey) {
+        if let idx = iclPrefixCacheOrder.firstIndex(of: key) {
+            iclPrefixCacheOrder.remove(at: idx)
+        }
+        iclPrefixCacheOrder.append(key)
+    }
+
+    private func storeCachedICLPrefix(_ prefix: CachedICLPrefix, for key: ICLPrefixCacheKey) {
+        guard maxPrefixCacheEntries > 0 else { return }
+        if iclPrefixCache[key] != nil {
+            iclPrefixCache[key] = prefix
+            touchICLPrefixCacheKey(key)
+            return
+        }
+        while iclPrefixCacheOrder.count >= maxPrefixCacheEntries {
+            let evicted = iclPrefixCacheOrder.removeFirst()
+            iclPrefixCache.removeValue(forKey: evicted)
+        }
+        iclPrefixCache[key] = prefix
+        iclPrefixCacheOrder.append(key)
     }
 
     private func touchPrefixCacheKey(_ key: PrefixCacheKey) {

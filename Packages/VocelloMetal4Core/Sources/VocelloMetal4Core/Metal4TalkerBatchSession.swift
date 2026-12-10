@@ -619,9 +619,7 @@ public final class Metal4TalkerBatchSession {
                 engine.encodeRMSNorm(encoder, args, inBuf: tActA, norm: layer.inputNorm, outBuf: tActB, rows: seqLen, paramAddr: normBase + (layer.inputNorm.isBF16 ? 0 : 64))
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 engine.encodeLinear(encoder, args, inAddr: tActB.gpuAddress, w: layer.qProj, outBuf: tQ, rows: seqLen, paramAddr: linBase + offs.q)
-                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 engine.encodeLinear(encoder, args, inAddr: tActB.gpuAddress, w: layer.kProj, outBuf: tK, rows: seqLen, paramAddr: linBase + offs.k)
-                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 engine.encodeLinear(encoder, args, inAddr: tActB.gpuAddress, w: layer.vProj, outBuf: tV, rows: seqLen, paramAddr: linBase + offs.v)
 
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
@@ -682,7 +680,6 @@ public final class Metal4TalkerBatchSession {
                     )
                 } else {
                     engine.encodeLinear(encoder, args, inAddr: tActB.gpuAddress, w: layer.gateProj, outBuf: tGate, rows: seqLen, paramAddr: linBase + offs.gate)
-                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     engine.encodeLinear(encoder, args, inAddr: tActB.gpuAddress, w: layer.upProj, outBuf: tUp, rows: seqLen, paramAddr: linBase + offs.up)
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     let total = seqLen * cfg.intermediateSize
@@ -1153,11 +1150,11 @@ public final class Metal4TalkerBatchSession {
                     args.setAddress(talkerVCaches[lIdx].gpuAddress, index: 2)
                     args.setAddress(sdpaBuf.gpuAddress, index: 3)
                     args.setAddress(talkerSDPAParamBuf.gpuAddress, index: 4)
-                    encoder.setComputePipelineState(engine.batchGQASDPAPipe)
+                    encoder.setComputePipelineState(engine.batchGQASDPADecodePipe)
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
                         threadgroupsPerGrid: MTLSize(width: cfg.numQHeads, height: 1, depth: activeSpan),
-                        threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
+                        threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
@@ -1818,11 +1815,12 @@ public final class Metal4TalkerBatchSession {
             if requiredSlots <= kvCapacity && !talkerKCaches.isEmpty {
                 return
             }
-            var cap = max(256, kvCapacity)
-            while cap < requiredSlots {
+            let minDesired = min(cfg.maxPositionEmbeddings, max(512, requiredSlots + 128))
+            var cap = max(512, kvCapacity)
+            while cap < minDesired {
                 cap = min(cfg.maxPositionEmbeddings, cap * 2)
             }
-            targetSlots = cap
+            targetSlots = min(cfg.maxPositionEmbeddings, cap)
         case .rotating(let keep, let window):
             let fixedCap = keep + window
             guard fixedCap <= cfg.maxPositionEmbeddings else {

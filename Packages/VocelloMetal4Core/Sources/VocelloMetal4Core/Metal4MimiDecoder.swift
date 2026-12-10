@@ -222,6 +222,149 @@ public final class Metal4MimiDecoder {
         }
     }
 
+    private final class StreamingScratchPool {
+        let actBytes: Int
+        let codesBytes: Int
+        let rvqBytes: Int
+        let deBytes: Int
+        let fBytes: Int
+        let histInBytes: Int
+        let histOutBytes: Int
+        let convParamBytes: Int
+        let convTParamBytes: Int
+        let dwParamBytes: Int
+        let linParamBytes: Int
+        let normParamBytes: Int
+        let dimsParamBytes: Int
+        let countParamBytes: Int
+
+        let codesBuf: any MTLBuffer
+        let rvqFirstBuf: any MTLBuffer
+        let rvqRestBuf: any MTLBuffer
+        let bufA: any MTLBuffer
+        let bufB: any MTLBuffer
+        let bufC: any MTLBuffer
+        let bufD: any MTLBuffer
+        let bufE: any MTLBuffer
+        let bufF: any MTLBuffer
+        let histInBuf: any MTLBuffer
+        let histOutBuf: any MTLBuffer
+        let rvqParamsBuf: any MTLBuffer
+        let ropeParamsBuf: any MTLBuffer
+        let sdpaParamsBuf: any MTLBuffer
+        let convParamBuf: any MTLBuffer
+        let convTParamBuf: any MTLBuffer
+        let dwParamBuf: any MTLBuffer
+        let linParamBuf: any MTLBuffer
+        let normParamBuf: any MTLBuffer
+        let dimsParamBuf: any MTLBuffer
+        let countParamBuf: any MTLBuffer
+        let allBuffers: [any MTLBuffer]
+        let residencySet: any MTLResidencySet
+
+        init(
+            runtime: Metal4Runtime,
+            actBytes: Int,
+            codesBytes: Int,
+            rvqBytes: Int,
+            deBytes: Int,
+            fBytes: Int,
+            histInBytes: Int,
+            histOutBytes: Int,
+            convParamBytes: Int,
+            convTParamBytes: Int,
+            dwParamBytes: Int,
+            linParamBytes: Int,
+            normParamBytes: Int,
+            dimsParamBytes: Int,
+            countParamBytes: Int
+        ) throws {
+            self.actBytes = actBytes
+            self.codesBytes = codesBytes
+            self.rvqBytes = rvqBytes
+            self.deBytes = deBytes
+            self.fBytes = fBytes
+            self.histInBytes = histInBytes
+            self.histOutBytes = histOutBytes
+            self.convParamBytes = convParamBytes
+            self.convTParamBytes = convTParamBytes
+            self.dwParamBytes = dwParamBytes
+            self.linParamBytes = linParamBytes
+            self.normParamBytes = normParamBytes
+            self.dimsParamBytes = dimsParamBytes
+            self.countParamBytes = countParamBytes
+
+            self.codesBuf = try runtime.makeSharedBuffer(byteCount: max(16, codesBytes), label: "MimiDec.Pool.Codes")
+            self.rvqFirstBuf = try runtime.makeSharedBuffer(byteCount: max(16, rvqBytes), label: "MimiDec.Pool.RVQ0")
+            self.rvqRestBuf = try runtime.makeSharedBuffer(byteCount: max(16, rvqBytes), label: "MimiDec.Pool.RVQR")
+            self.bufA = try runtime.makeSharedBuffer(byteCount: max(16, actBytes), label: "MimiDec.Pool.ActA")
+            self.bufB = try runtime.makeSharedBuffer(byteCount: max(16, actBytes), label: "MimiDec.Pool.ActB")
+            self.bufC = try runtime.makeSharedBuffer(byteCount: max(16, actBytes), label: "MimiDec.Pool.ActC")
+            self.bufD = try runtime.makeSharedBuffer(byteCount: max(16, deBytes), label: "MimiDec.Pool.ActD")
+            self.bufE = try runtime.makeSharedBuffer(byteCount: max(16, deBytes), label: "MimiDec.Pool.ActE")
+            self.bufF = try runtime.makeSharedBuffer(byteCount: max(16, fBytes), label: "MimiDec.Pool.ActF")
+            self.histInBuf = try runtime.makeSharedBuffer(byteCount: max(16, histInBytes), label: "MimiDec.Pool.HistIn")
+            self.histOutBuf = try runtime.makeSharedBuffer(byteCount: max(16, histOutBytes), label: "MimiDec.Pool.HistOut")
+            self.rvqParamsBuf = try runtime.makeSharedBuffer(byteCount: 64, label: "MimiDec.Pool.RVQParams")
+            self.ropeParamsBuf = try runtime.makeSharedBuffer(byteCount: 64, label: "MimiDec.Pool.RoPEParams")
+            self.sdpaParamsBuf = try runtime.makeSharedBuffer(byteCount: 64, label: "MimiDec.Pool.SDPAParams")
+            self.convParamBuf = try runtime.makeSharedBuffer(byteCount: max(64, convParamBytes), label: "MimiDec.Pool.ConvP")
+            self.convTParamBuf = try runtime.makeSharedBuffer(byteCount: max(64, convTParamBytes), label: "MimiDec.Pool.ConvTP")
+            self.dwParamBuf = try runtime.makeSharedBuffer(byteCount: max(64, dwParamBytes), label: "MimiDec.Pool.DWP")
+            self.linParamBuf = try runtime.makeSharedBuffer(byteCount: max(64, linParamBytes), label: "MimiDec.Pool.LinP")
+            self.normParamBuf = try runtime.makeSharedBuffer(byteCount: max(64, normParamBytes), label: "MimiDec.Pool.NormP")
+            self.dimsParamBuf = try runtime.makeSharedBuffer(byteCount: max(64, dimsParamBytes), label: "MimiDec.Pool.DimsP")
+            self.countParamBuf = try runtime.makeSharedBuffer(byteCount: max(64, countParamBytes), label: "MimiDec.Pool.CountP")
+            self.allBuffers = [
+                codesBuf, rvqFirstBuf, rvqRestBuf,
+                bufA, bufB, bufC, bufD, bufE, bufF,
+                histInBuf, histOutBuf,
+                rvqParamsBuf, ropeParamsBuf, sdpaParamsBuf,
+                convParamBuf, convTParamBuf, dwParamBuf, linParamBuf,
+                normParamBuf, dimsParamBuf, countParamBuf,
+            ]
+            self.residencySet = try runtime.makeResidencySet(buffers: allBuffers, label: "Vocello.MimiDec.StreamingScratch")
+        }
+
+        func canFit(
+            actBytes: Int,
+            codesBytes: Int,
+            rvqBytes: Int,
+            deBytes: Int,
+            fBytes: Int,
+            histInBytes: Int,
+            histOutBytes: Int,
+            convParamBytes: Int,
+            convTParamBytes: Int,
+            dwParamBytes: Int,
+            linParamBytes: Int,
+            normParamBytes: Int,
+            dimsParamBytes: Int,
+            countParamBytes: Int
+        ) -> Bool {
+            self.actBytes >= actBytes &&
+                self.codesBytes >= codesBytes &&
+                self.rvqBytes >= rvqBytes &&
+                self.deBytes >= deBytes &&
+                self.fBytes >= fBytes &&
+                self.histInBytes >= histInBytes &&
+                self.histOutBytes >= histOutBytes &&
+                self.convParamBytes >= convParamBytes &&
+                self.convTParamBytes >= convTParamBytes &&
+                self.dwParamBytes >= dwParamBytes &&
+                self.linParamBytes >= linParamBytes &&
+                self.normParamBytes >= normParamBytes &&
+                self.dimsParamBytes >= dimsParamBytes &&
+                self.countParamBytes >= countParamBytes
+        }
+    }
+
+    #if os(iOS)
+    private static let maxPooledStreamingFrames = 8
+    #else
+    private static let maxPooledStreamingFrames = 25
+    #endif
+
     public let configuration: Configuration
     public private(set) var isHibernated: Bool = false
 
@@ -230,6 +373,7 @@ public final class Metal4MimiDecoder {
     private let rvqRefsBuf: any MTLBuffer
     private let persistentBuffers: [any MTLBuffer]
     private let residencySet: any MTLResidencySet
+    private var streamingScratchPool: StreamingScratchPool?
 
     private let rvqFirstOutProj: LinearWeights
     private let rvqRestOutProj: LinearWeights
@@ -584,6 +728,7 @@ public final class Metal4MimiDecoder {
 
     deinit {
         runtime.drainCompletedSubmissions()
+        releaseScratchPool()
         if let kvRes = streamState?.kvResidency {
             runtime.detachResidencySet(kvRes)
         }
@@ -595,11 +740,19 @@ public final class Metal4MimiDecoder {
         }
     }
 
+    private func releaseScratchPool() {
+        if let pool = streamingScratchPool {
+            runtime.detachResidencySet(pool.residencySet)
+            streamingScratchPool = nil
+        }
+    }
+
     /// Releases streaming state, detaches GPU weight residency, and advises `MADV_DONTNEED`
     /// when no sibling engine shares residency on the underlying mapping.
     public func hibernate() {
         runtime.drainCompletedSubmissions()
         resetStreamingState()
+        releaseScratchPool()
         if isHibernated {
             mapped.flushDeferredDontNeedIfIdle(canAdviseDontNeed: !runtime.hasInFlightSubmissions)
             return
@@ -822,26 +975,58 @@ public final class Metal4MimiDecoder {
             }
         }
 
-        let state = StreamingState(upsampleCount: upsampleStages.count, blockCount: decoderBlocks.count)
-        state.preConvHist = snapshot.preConvHist
-        state.upsampleDWHists = snapshot.upsampleDWHists
-        state.initConvHist = snapshot.initConvHist
-        state.blockUpsampleContexts = snapshot.blockUpsampleContexts
-        state.blockResConv1Hists = snapshot.blockResConv1Hists
-        state.outConvHist = snapshot.outConvHist
+        let requiredExistingSlots: Int
+        let freshAllocSlots: Int
         if snapshot.transformerOffset > 0 {
+            if let window = configuration.slidingWindow {
+                let ringSlots = min(configuration.maxPositionEmbeddings, max(window + 16, keepFrames))
+                requiredExistingSlots = ringSlots
+                freshAllocSlots = ringSlots
+            } else {
+                // Reuse any existing linear KV buffer that fits the snapshot without spurious reallocation;
+                // reserve +128 frame headroom only when allocating fresh linear KV buffers.
+                requiredExistingSlots = snapshot.transformerOffset
+                freshAllocSlots = min(configuration.maxPositionEmbeddings, max(512, snapshot.transformerOffset + 128))
+            }
+        } else {
+            requiredExistingSlots = 0
+            freshAllocSlots = 0
+        }
+
+        // Reuse existing streaming KV buffers in-place when capacity already fits, avoiding
+        // 16 MTLBuffer + 1 MTLResidencySet allocations per repeated cached-prompt restore.
+        let reusedExisting: Bool
+        let state: StreamingState
+        if snapshot.transformerOffset > 0,
+           let existing = self.streamState,
+           !existing.kCaches.isEmpty,
+           existing.kvCapacity >= requiredExistingSlots {
+            try runtime.requireIdle()
+            state = existing
+            reusedExisting = true
+        } else {
+            state = StreamingState(upsampleCount: upsampleStages.count, blockCount: decoderBlocks.count)
+            reusedExisting = false
+        }
+
+        if snapshot.transformerOffset > 0 && !reusedExisting {
             do {
-                let minSlots = configuration.slidingWindow.map {
-                    min(configuration.maxPositionEmbeddings, max($0 + 16, keepFrames))
-                } ?? snapshot.transformerOffset
-                try ensureKVCapacity(state: state, requiredSlots: minSlots)
+                try ensureKVCapacity(state: state, requiredSlots: freshAllocSlots)
             } catch {
                 if let kvRes = state.kvResidency {
                     runtime.detachResidencySet(kvRes)
                 }
                 throw error
             }
-            state.transformerOffset = snapshot.transformerOffset
+        }
+        state.preConvHist = snapshot.preConvHist
+        state.upsampleDWHists = snapshot.upsampleDWHists
+        state.initConvHist = snapshot.initConvHist
+        state.blockUpsampleContexts = snapshot.blockUpsampleContexts
+        state.blockResConv1Hists = snapshot.blockResConv1Hists
+        state.outConvHist = snapshot.outConvHist
+        state.transformerOffset = snapshot.transformerOffset
+        if snapshot.transformerOffset > 0 {
             let startPos = snapshot.transformerOffset - keepFrames
             let ringCap = configuration.slidingWindow != nil ? state.kvCapacity : 0
             let rowBytes = kvDim * 4
@@ -872,8 +1057,10 @@ public final class Metal4MimiDecoder {
                 }
             }
         }
-        resetStreamingState()
-        self.streamState = state
+        if !reusedExisting {
+            resetStreamingState()
+            self.streamState = state
+        }
     }
 
     // MARK: - Core Single-Command-Buffer Forward Pass
@@ -908,7 +1095,7 @@ public final class Metal4MimiDecoder {
             let baseRing = max(requiredSlots, (configuration.slidingWindow ?? 0) + 16)
             newCap = min(configuration.maxPositionEmbeddings, max(baseRing, state.kvCapacity))
         } else {
-            newCap = max(256, state.kvCapacity)
+            newCap = min(configuration.maxPositionEmbeddings, max(512, state.kvCapacity))
             while newCap < requiredSlots {
                 newCap = min(configuration.maxPositionEmbeddings, newCap * 2)
             }
@@ -1066,18 +1253,11 @@ public final class Metal4MimiDecoder {
         maxActElems = max(maxActElems, try checkedMul(finalSamples + max(0, outputConv.kernelSize - 1), curDim, label: "MimiDec.OutConv"))
 
         let actBytes = try checkedFloatBytes(maxActElems, label: "MimiDec.Act")
-        let codesBuf = try runtime.makeSharedBuffer(copying: codes, label: "MimiDec.Codes")
-        let rvqFirstBuf = try runtime.makeSharedBuffer(byteCount: try checkedFloatBytes(try checkedMul(T, cfg.codebookDim, label: "MimiDec.RVQ0"), label: "MimiDec.RVQ0"), label: "MimiDec.RVQ0")
-        let rvqRestBuf = try runtime.makeSharedBuffer(byteCount: try checkedFloatBytes(try checkedMul(T, cfg.codebookDim, label: "MimiDec.RVQR"), label: "MimiDec.RVQR"), label: "MimiDec.RVQR")
-        let bufA = try runtime.makeSharedBuffer(byteCount: actBytes, label: "MimiDec.ActA")
-        let bufB = try runtime.makeSharedBuffer(byteCount: actBytes, label: "MimiDec.ActB")
-        let bufC = try runtime.makeSharedBuffer(byteCount: actBytes, label: "MimiDec.ActC")
+        let codesBytes = max(16, codes.count * MemoryLayout<Int32>.stride)
+        let rvqBytes = try checkedFloatBytes(try checkedMul(T, cfg.codebookDim, label: "MimiDec.RVQ0"), label: "MimiDec.RVQ0")
         let dElems = max(try checkedMul(T, kvDim, label: "MimiDec.KV"), try checkedMul(T, cfg.intermediateSize, label: "MimiDec.MLP"))
-        let bufD = try runtime.makeSharedBuffer(byteCount: try checkedFloatBytes(dElems, label: "MimiDec.ActD"), label: "MimiDec.ActD")
-        let bufE = try runtime.makeSharedBuffer(byteCount: try checkedFloatBytes(dElems, label: "MimiDec.ActE"), label: "MimiDec.ActE")
-        let bufF = try runtime.makeSharedBuffer(byteCount: try checkedFloatBytes(try checkedMul(T, kvDim, label: "MimiDec.ActF"), label: "MimiDec.ActF"), label: "MimiDec.ActF")
-
-        tempBuffers.append(contentsOf: [codesBuf, rvqFirstBuf, rvqRestBuf, bufA, bufB, bufC, bufD, bufE, bufF])
+        let deBytes = try checkedFloatBytes(dElems, label: "MimiDec.ActD")
+        let fBytes = try checkedFloatBytes(try checkedMul(T, kvDim, label: "MimiDec.ActF"), label: "MimiDec.ActF")
 
         // If streaming, pack all incoming causal histories into ONE tiny input buffer and allocate
         // ONE tiny output buffer to capture trailing frames inside the same single command buffer!
@@ -1129,15 +1309,6 @@ public final class Metal4MimiDecoder {
             initConvSlot = nil
             outConvSlot = nil
         }
-
-        let histInBuf: any MTLBuffer = try runtime.makeSharedBuffer(byteCount: max(16, histInData.count), label: "MimiDec.HistIn")
-        if !histInData.isEmpty {
-            unsafe histInData.withUnsafeBytes { src in
-                if let base = src.baseAddress { _ = unsafe memcpy(histInBuf.contents(), base, src.count) }
-            }
-        }
-        let histOutBuf: any MTLBuffer = try runtime.makeSharedBuffer(byteCount: max(16, histOutByteTotal), label: "MimiDec.HistOut")
-        tempBuffers.append(contentsOf: [histInBuf, histOutBuf])
 
         // Parameter arrays (64B aligned slots).
         var convParams: [MimiConv1dParams] = []
@@ -1201,20 +1372,9 @@ public final class Metal4MimiDecoder {
             return idx
         }
 
-        // Pre-record every dispatch parameter index for the entire pipeline!
-        let rvqParamsBuf = try runtime.makeConstantBuffer(
-            MimiRVQDecodeParams(frames: UInt32(T), numQuantizers: UInt32(cfg.numQuantizers), codebookDim: UInt32(cfg.codebookDim), codebookSize: UInt32(cfg.codebookSize), eps: 1e-5),
-            label: "MimiDec.RVQParams"
-        )
-        let ropeParamsBuf = try runtime.makeConstantBuffer(
-            MimiRoPEParams(seqLen: UInt32(T), numHeads: UInt32(cfg.numAttentionHeads), headDim: UInt32(cfg.headDim), posOffset: UInt32(posOffset), ropeTheta: cfg.ropeTheta, traditional: 0, maxSeqLen: UInt32(state?.kvCapacity ?? T)),
-            label: "MimiDec.RoPEParams"
-        )
-        let sdpaParamsBuf = try runtime.makeConstantBuffer(
-            MimiSDPAParams(seqLen: UInt32(T), numHeads: UInt32(cfg.numAttentionHeads), headDim: UInt32(cfg.headDim), posOffset: UInt32(posOffset), window: UInt32(cfg.slidingWindow ?? 0), scale: 1.0 / sqrt(Float(cfg.headDim)), kvRingCap: UInt32(kvRingCap)),
-            label: "MimiDec.SDPAParams"
-        )
-        tempBuffers.append(contentsOf: [rvqParamsBuf, ropeParamsBuf, sdpaParamsBuf])
+        let rvqParamsVal = MimiRVQDecodeParams(frames: UInt32(T), numQuantizers: UInt32(cfg.numQuantizers), codebookDim: UInt32(cfg.codebookDim), codebookSize: UInt32(cfg.codebookSize), eps: 1e-5)
+        let ropeParamsVal = MimiRoPEParams(seqLen: UInt32(T), numHeads: UInt32(cfg.numAttentionHeads), headDim: UInt32(cfg.headDim), posOffset: UInt32(posOffset), ropeTheta: cfg.ropeTheta, traditional: 0, maxSeqLen: UInt32(state?.kvCapacity ?? T))
+        let sdpaParamsVal = MimiSDPAParams(seqLen: UInt32(T), numHeads: UInt32(cfg.numAttentionHeads), headDim: UInt32(cfg.headDim), posOffset: UInt32(posOffset), window: UInt32(cfg.slidingWindow ?? 0), scale: 1.0 / sqrt(Float(cfg.headDim)), kvRingCap: UInt32(kvRingCap))
 
         // Stage 1: RVQ output_proj
         let pRvqFirst = pushLin(T, rvqFirstOutProj)
@@ -1310,15 +1470,134 @@ public final class Metal4MimiDecoder {
         let outPad = outputConv.kernelSize - 1
         let pOutConv = pushConv(outHistFrames + dLen, dLen, outputConv, padLeft: outPad - outHistFrames, clampUnit: true)
 
-        let convParamBuf = try makeAlignedParamsBuffer(convParams, label: "MimiDec.ConvP")
-        let convTParamBuf = try makeAlignedParamsBuffer(convTParams, label: "MimiDec.ConvTP")
-        let dwParamBuf = try makeAlignedParamsBuffer(dwParams, label: "MimiDec.DWP")
-        let linParamBuf = try makeAlignedParamsBuffer(linParams, label: "MimiDec.LinP")
-        let normParamBuf = try makeAlignedParamsBuffer(normParams, label: "MimiDec.NormP")
-        let dimsParamBuf = try makeAlignedParamsBuffer(dimsParams, label: "MimiDec.DimsP")
-        let countParamBuf = try makeAlignedParamsBuffer(countParams, label: "MimiDec.CountP")
-        tempBuffers.append(contentsOf: [convParamBuf, convTParamBuf, dwParamBuf, linParamBuf, normParamBuf, dimsParamBuf, countParamBuf])
         let slotStride = 64
+        let convParamBytes = max(slotStride, convParams.count * slotStride)
+        let convTParamBytes = max(slotStride, convTParams.count * slotStride)
+        let dwParamBytes = max(slotStride, dwParams.count * slotStride)
+        let linParamBytes = max(slotStride, linParams.count * slotStride)
+        let normParamBytes = max(slotStride, normParams.count * slotStride)
+        let dimsParamBytes = max(slotStride, dimsParams.count * slotStride)
+        let countParamBytes = max(slotStride, countParams.count * slotStride)
+        let histInBytes = max(16, histInData.count)
+        let histOutBytes = max(16, histOutByteTotal)
+
+        let codesBuf: any MTLBuffer
+        let rvqFirstBuf: any MTLBuffer
+        let rvqRestBuf: any MTLBuffer
+        let bufA: any MTLBuffer
+        let bufB: any MTLBuffer
+        let bufC: any MTLBuffer
+        let bufD: any MTLBuffer
+        let bufE: any MTLBuffer
+        let bufF: any MTLBuffer
+        let histInBuf: any MTLBuffer
+        let histOutBuf: any MTLBuffer
+        let rvqParamsBuf: any MTLBuffer
+        let ropeParamsBuf: any MTLBuffer
+        let sdpaParamsBuf: any MTLBuffer
+        let convParamBuf: any MTLBuffer
+        let convTParamBuf: any MTLBuffer
+        let dwParamBuf: any MTLBuffer
+        let linParamBuf: any MTLBuffer
+        let normParamBuf: any MTLBuffer
+        let dimsParamBuf: any MTLBuffer
+        let countParamBuf: any MTLBuffer
+
+        if state != nil && T <= Self.maxPooledStreamingFrames {
+            try runtime.requireIdle()
+            let pool = try acquireStreamingScratchPool(
+                actBytes: actBytes,
+                codesBytes: codesBytes,
+                rvqBytes: rvqBytes,
+                deBytes: deBytes,
+                fBytes: fBytes,
+                histInBytes: histInBytes,
+                histOutBytes: histOutBytes,
+                convParamBytes: convParamBytes,
+                convTParamBytes: convTParamBytes,
+                dwParamBytes: dwParamBytes,
+                linParamBytes: linParamBytes,
+                normParamBytes: normParamBytes,
+                dimsParamBytes: dimsParamBytes,
+                countParamBytes: countParamBytes
+            )
+            codesBuf = pool.codesBuf
+            rvqFirstBuf = pool.rvqFirstBuf
+            rvqRestBuf = pool.rvqRestBuf
+            bufA = pool.bufA
+            bufB = pool.bufB
+            bufC = pool.bufC
+            bufD = pool.bufD
+            bufE = pool.bufE
+            bufF = pool.bufF
+            histInBuf = pool.histInBuf
+            histOutBuf = pool.histOutBuf
+            rvqParamsBuf = pool.rvqParamsBuf
+            ropeParamsBuf = pool.ropeParamsBuf
+            sdpaParamsBuf = pool.sdpaParamsBuf
+            convParamBuf = pool.convParamBuf
+            convTParamBuf = pool.convTParamBuf
+            dwParamBuf = pool.dwParamBuf
+            linParamBuf = pool.linParamBuf
+            normParamBuf = pool.normParamBuf
+            dimsParamBuf = pool.dimsParamBuf
+            countParamBuf = pool.countParamBuf
+
+            codes.withUnsafeBytes { src in
+                if let base = src.baseAddress { _ = unsafe memcpy(codesBuf.contents(), base, src.count) }
+            }
+            if !histInData.isEmpty {
+                unsafe histInData.withUnsafeBytes { src in
+                    if let base = src.baseAddress { _ = unsafe memcpy(histInBuf.contents(), base, src.count) }
+                }
+            }
+            writeConstant(rvqParamsVal, into: rvqParamsBuf)
+            writeConstant(ropeParamsVal, into: ropeParamsBuf)
+            writeConstant(sdpaParamsVal, into: sdpaParamsBuf)
+            writeAlignedParams(convParams, into: convParamBuf)
+            writeAlignedParams(convTParams, into: convTParamBuf)
+            writeAlignedParams(dwParams, into: dwParamBuf)
+            writeAlignedParams(linParams, into: linParamBuf)
+            writeAlignedParams(normParams, into: normParamBuf)
+            writeAlignedParams(dimsParams, into: dimsParamBuf)
+            writeAlignedParams(countParams, into: countParamBuf)
+            retainedExtra.append(contentsOf: pool.allBuffers)
+        } else {
+            codesBuf = try runtime.makeSharedBuffer(copying: codes, label: "MimiDec.Codes")
+            rvqFirstBuf = try runtime.makeSharedBuffer(byteCount: rvqBytes, label: "MimiDec.RVQ0")
+            rvqRestBuf = try runtime.makeSharedBuffer(byteCount: rvqBytes, label: "MimiDec.RVQR")
+            bufA = try runtime.makeSharedBuffer(byteCount: actBytes, label: "MimiDec.ActA")
+            bufB = try runtime.makeSharedBuffer(byteCount: actBytes, label: "MimiDec.ActB")
+            bufC = try runtime.makeSharedBuffer(byteCount: actBytes, label: "MimiDec.ActC")
+            bufD = try runtime.makeSharedBuffer(byteCount: deBytes, label: "MimiDec.ActD")
+            bufE = try runtime.makeSharedBuffer(byteCount: deBytes, label: "MimiDec.ActE")
+            bufF = try runtime.makeSharedBuffer(byteCount: fBytes, label: "MimiDec.ActF")
+            histInBuf = try runtime.makeSharedBuffer(byteCount: histInBytes, label: "MimiDec.HistIn")
+            if !histInData.isEmpty {
+                unsafe histInData.withUnsafeBytes { src in
+                    if let base = src.baseAddress { _ = unsafe memcpy(histInBuf.contents(), base, src.count) }
+                }
+            }
+            histOutBuf = try runtime.makeSharedBuffer(byteCount: histOutBytes, label: "MimiDec.HistOut")
+            rvqParamsBuf = try runtime.makeConstantBuffer(rvqParamsVal, label: "MimiDec.RVQParams")
+            ropeParamsBuf = try runtime.makeConstantBuffer(ropeParamsVal, label: "MimiDec.RoPEParams")
+            sdpaParamsBuf = try runtime.makeConstantBuffer(sdpaParamsVal, label: "MimiDec.SDPAParams")
+            convParamBuf = try makeAlignedParamsBuffer(convParams, label: "MimiDec.ConvP")
+            convTParamBuf = try makeAlignedParamsBuffer(convTParams, label: "MimiDec.ConvTP")
+            dwParamBuf = try makeAlignedParamsBuffer(dwParams, label: "MimiDec.DWP")
+            linParamBuf = try makeAlignedParamsBuffer(linParams, label: "MimiDec.LinP")
+            normParamBuf = try makeAlignedParamsBuffer(normParams, label: "MimiDec.NormP")
+            dimsParamBuf = try makeAlignedParamsBuffer(dimsParams, label: "MimiDec.DimsP")
+            countParamBuf = try makeAlignedParamsBuffer(countParams, label: "MimiDec.CountP")
+            tempBuffers.append(contentsOf: [
+                codesBuf, rvqFirstBuf, rvqRestBuf,
+                bufA, bufB, bufC, bufD, bufE, bufF,
+                histInBuf, histOutBuf,
+                rvqParamsBuf, ropeParamsBuf, sdpaParamsBuf,
+                convParamBuf, convTParamBuf, dwParamBuf, linParamBuf,
+                normParamBuf, dimsParamBuf, countParamBuf,
+            ])
+        }
 
         // Track actual saved frame count for each history slot when streaming.
         var savedHistFrames: [(slot: HistorySlot, actualSaved: Int)] = []
@@ -1604,19 +1883,20 @@ public final class Metal4MimiDecoder {
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             encLin(encoder, args, inBuf: bufB, w: tfOutputProj, outBuf: bufA, rows: T, pIdx: pTfOut)
 
-            // --- Stage 4: Upsample stages (ConvTranspose2x + ConvNeXt), stays in bufA ---
+            // --- Stage 4: Upsample stages (ConvTranspose2x + ConvNeXt), ping-ponging curBuf/altBuf with zero blits ---
+            var curBuf: any MTLBuffer = bufA
+            var altBuf: any MTLBuffer = bufB
             for (idx, st) in upsampleStages.enumerated() {
                 let ids = upIds[idx]
-                // ConvTranspose1d (k=2, stride=2): bufA -> bufB
-                // Iteration idx > 0 reads bufA populated by the previous iteration's blit copy from bufB.
-                encoder.barrier(afterEncoderStages: idx == 0 ? .dispatch : .blit, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                encConvT(encoder, args, inBuf: bufA, w: st.convT, outBuf: bufB, outLen: ids.lenOut, dropLeft: 0, pIdx: ids.convT)
+                // ConvTranspose1d (k=2, stride=2): curBuf -> altBuf (altBuf holds ConvNeXt residual!)
+                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                encConvT(encoder, args, inBuf: curBuf, w: st.convT, outBuf: altBuf, outLen: ids.lenOut, dropLeft: 0, pIdx: ids.convT)
 
-                // ConvNeXt dwconv (k=7 causal): bufB (or composed bufC) -> bufA
-                var dwSrc = bufB
+                // ConvNeXt dwconv (k=7 causal): altBuf (or composed bufC) -> curBuf
+                var dwSrc = altBuf
                 if state != nil {
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
-                    composeHistoryAndSaveTail(encoder, srcBuf: bufB, composedDst: bufC, newFrames: ids.lenOut, slot: upDWSlots[idx])
+                    composeHistoryAndSaveTail(encoder, srcBuf: altBuf, composedDst: bufC, newFrames: ids.lenOut, slot: upDWSlots[idx])
                     encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     dwSrc = bufC
                 } else {
@@ -1625,7 +1905,7 @@ public final class Metal4MimiDecoder {
                 args.setAddress(dwSrc.gpuAddress, index: 0)
                 args.setAddress(st.dwConv.weightAddr, index: 1)
                 args.setAddress(st.dwConv.biasAddr, index: 2)
-                args.setAddress(bufA.gpuAddress, index: 3)
+                args.setAddress(curBuf.gpuAddress, index: 3)
                 args.setAddress(dwParamBuf.gpuAddress + UInt64(ids.dw * slotStride), index: 4)
                 encoder.setComputePipelineState(dwConvPipe)
                 encoder.setArgumentTable(args)
@@ -1634,9 +1914,9 @@ public final class Metal4MimiDecoder {
                     threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1)
                 )
 
-                // LayerNorm: bufA -> bufC (bufB holds ConvNeXt residual!)
+                // LayerNorm: curBuf -> bufC (altBuf still holds ConvNeXt residual!)
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                args.setAddress(bufA.gpuAddress, index: 0)
+                args.setAddress(curBuf.gpuAddress, index: 0)
                 args.setAddress(st.normWeightAddr, index: 1)
                 args.setAddress(st.normBiasAddr, index: 2)
                 args.setAddress(bufC.gpuAddress, index: 3)
@@ -1648,20 +1928,20 @@ public final class Metal4MimiDecoder {
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
 
-                // pwconv1 + GELU: bufC -> bufA [lenOut, 4096]
+                // pwconv1 + GELU: bufC -> curBuf [lenOut, 4096]
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                encLin(encoder, args, inBuf: bufC, w: st.pwConv1, outBuf: bufA, rows: ids.lenOut, pIdx: ids.pw1)
+                encLin(encoder, args, inBuf: bufC, w: st.pwConv1, outBuf: curBuf, rows: ids.lenOut, pIdx: ids.pw1)
 
-                // pwconv2: bufA -> bufC [lenOut, 1024]
+                // pwconv2: curBuf -> bufC [lenOut, 1024]
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                encLin(encoder, args, inBuf: bufA, w: st.pwConv2, outBuf: bufC, rows: ids.lenOut, pIdx: ids.pw2)
+                encLin(encoder, args, inBuf: curBuf, w: st.pwConv2, outBuf: bufC, rows: ids.lenOut, pIdx: ids.pw2)
 
-                // gamma * bufC + bufB -> bufB, then copy/swap into bufA (actually bufB IS residual; swap by copying or tracking active!)
+                // gamma * bufC + altBuf -> altBuf, then swap (curBuf, altBuf) with zero buffer copy.
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 let cTotal = ids.lenOut * cfg.latentDim
                 args.setAddress(bufC.gpuAddress, index: 0)
                 args.setAddress(st.gammaAddr, index: 1)
-                args.setAddress(bufB.gpuAddress, index: 2)
+                args.setAddress(altBuf.gpuAddress, index: 2)
                 args.setAddress(dimsParamBuf.gpuAddress + UInt64(ids.gammaDims * slotStride), index: 3)
                 encoder.setComputePipelineState(scaleAddResPipe)
                 encoder.setArgumentTable(args)
@@ -1669,20 +1949,24 @@ public final class Metal4MimiDecoder {
                     threadgroupsPerGrid: MTLSize(width: (cTotal + 255) / 256, height: 1, depth: 1),
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
-                // Copy updated residual bufB -> bufA so loop invariant holds cleanly.
-                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
-                encoder.copy(sourceBuffer: bufB, sourceOffset: 0, destinationBuffer: bufA, destinationOffset: 0, size: cTotal * 4)
+                swap(&curBuf, &altBuf)
             }
 
             // --- Stage 5: Decoder InitialConv -> 4 DecoderBlocks -> OutputSnake -> OutputConv ---
-            var initSrc = bufA
+            var initSrc = curBuf
             if let slot = initConvSlot {
-                encoder.barrier(afterEncoderStages: [.dispatch, .blit], beforeEncoderStages: .blit, visibilityOptions: .device)
-                composeHistoryAndSaveTail(encoder, srcBuf: bufA, composedDst: bufC, newFrames: upFinalLen, slot: slot)
+                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
+                composeHistoryAndSaveTail(encoder, srcBuf: curBuf, composedDst: bufC, newFrames: upFinalLen, slot: slot)
                 encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 initSrc = bufC
+            } else if curBuf.gpuAddress == bufB.gpuAddress {
+                // Synthetic odd-stage non-streaming decoder: move curBuf (bufB) -> bufA before writing initConv to bufB.
+                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
+                encoder.copy(sourceBuffer: bufB, sourceOffset: 0, destinationBuffer: bufA, destinationOffset: 0, size: upFinalLen * cfg.latentDim * 4)
+                encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                initSrc = bufA
             } else {
-                encoder.barrier(afterEncoderStages: [.dispatch, .blit], beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             }
             encConv(encoder, args, inBuf: initSrc, w: initConv, outBuf: bufB, outLen: upFinalLen, pIdx: pInitConv)
             // Current live tensor sits in bufB!
@@ -1803,10 +2087,80 @@ public final class Metal4MimiDecoder {
         return result
     }
 
-    private func makeAlignedParamsBuffer<T: BitwiseCopyable>(_ items: [T], label: String) throws -> any MTLBuffer {
+    private func acquireStreamingScratchPool(
+        actBytes: Int,
+        codesBytes: Int,
+        rvqBytes: Int,
+        deBytes: Int,
+        fBytes: Int,
+        histInBytes: Int,
+        histOutBytes: Int,
+        convParamBytes: Int,
+        convTParamBytes: Int,
+        dwParamBytes: Int,
+        linParamBytes: Int,
+        normParamBytes: Int,
+        dimsParamBytes: Int,
+        countParamBytes: Int
+    ) throws -> StreamingScratchPool {
+        if let existing = streamingScratchPool,
+           existing.canFit(
+            actBytes: actBytes,
+            codesBytes: codesBytes,
+            rvqBytes: rvqBytes,
+            deBytes: deBytes,
+            fBytes: fBytes,
+            histInBytes: histInBytes,
+            histOutBytes: histOutBytes,
+            convParamBytes: convParamBytes,
+            convTParamBytes: convTParamBytes,
+            dwParamBytes: dwParamBytes,
+            linParamBytes: linParamBytes,
+            normParamBytes: normParamBytes,
+            dimsParamBytes: dimsParamBytes,
+            countParamBytes: countParamBytes
+           ) {
+            return existing
+        }
+        let prev = streamingScratchPool
+        let newPool = try StreamingScratchPool(
+            runtime: runtime,
+            actBytes: max(actBytes, prev?.actBytes ?? 0),
+            codesBytes: max(codesBytes, prev?.codesBytes ?? 0),
+            rvqBytes: max(rvqBytes, prev?.rvqBytes ?? 0),
+            deBytes: max(deBytes, prev?.deBytes ?? 0),
+            fBytes: max(fBytes, prev?.fBytes ?? 0),
+            histInBytes: max(histInBytes, prev?.histInBytes ?? 0),
+            histOutBytes: max(histOutBytes, prev?.histOutBytes ?? 0),
+            convParamBytes: max(convParamBytes, prev?.convParamBytes ?? 0),
+            convTParamBytes: max(convTParamBytes, prev?.convTParamBytes ?? 0),
+            dwParamBytes: max(dwParamBytes, prev?.dwParamBytes ?? 0),
+            linParamBytes: max(linParamBytes, prev?.linParamBytes ?? 0),
+            normParamBytes: max(normParamBytes, prev?.normParamBytes ?? 0),
+            dimsParamBytes: max(dimsParamBytes, prev?.dimsParamBytes ?? 0),
+            countParamBytes: max(countParamBytes, prev?.countParamBytes ?? 0)
+        )
+        runtime.attachResidencySet(newPool.residencySet)
+        if let prev {
+            runtime.detachResidencySet(prev.residencySet)
+        }
+        streamingScratchPool = newPool
+        return newPool
+    }
+
+    private func writeConstant<T: BitwiseCopyable>(_ value: T, into buf: any MTLBuffer) {
+        precondition(MemoryLayout<T>.stride <= buf.length)
+        withUnsafeBytes(of: value) { src in
+            if let srcBase = src.baseAddress {
+                _ = unsafe memcpy(buf.contents(), srcBase, src.count)
+            }
+        }
+    }
+
+    private func writeAlignedParams<T: BitwiseCopyable>(_ items: [T], into buf: any MTLBuffer) {
         let slotSize = 64
         precondition(MemoryLayout<T>.stride <= slotSize)
-        let buf = try runtime.makeSharedBuffer(byteCount: max(slotSize, items.count * slotSize), label: label)
+        precondition(items.count * slotSize <= buf.length)
         let base = unsafe buf.contents()
         for (i, item) in items.enumerated() {
             withUnsafeBytes(of: item) { src in
@@ -1815,6 +2169,13 @@ public final class Metal4MimiDecoder {
                 }
             }
         }
+    }
+
+    private func makeAlignedParamsBuffer<T: BitwiseCopyable>(_ items: [T], label: String) throws -> any MTLBuffer {
+        let slotSize = 64
+        precondition(MemoryLayout<T>.stride <= slotSize)
+        let buf = try runtime.makeSharedBuffer(byteCount: max(slotSize, items.count * slotSize), label: label)
+        writeAlignedParams(items, into: buf)
         return buf
     }
 }

@@ -1376,7 +1376,9 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
         let runtime = try requireMetal4Runtime()
         let engine = try Metal4TalkerEngine(weightsURL: cvURL, runtime: runtime, kvCachePrecision: .fp16)
 
-        let seqLens = [12, 16, 20, 24]
+        // Include both short (<64) and long (>=64) prefill lengths to exercise both
+        // single-simdgroup and 8-simdgroup Split-K FlashDecoding (D=128) in the same B=4 batch.
+        let seqLens = [12, 24, 68, 84]
         let decodeSteps = 6
         let configs: [(Metal4TalkerEngine.SamplingConfig, Metal4TalkerEngine.SamplingConfig)] = [
             (.greedy(), .greedy()),
@@ -1454,5 +1456,80 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
         )
         XCTAssertFalse(engine.isHibernated)
         assertFrameBitIdentical(postWake, refs[0][0], context: "Real1.7B post-hibernate auto-wake")
+    }
+
+    func testSyntheticHeadDim128BatchSplitKAndRotatingWraparoundMatchesB1BitIdentically() throws {
+        let runtime = try requireMetal4Runtime()
+        let url = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: true, seed: 0xB128_0001, headDim: 128)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let engine = try Metal4TalkerEngine(
+            weightsURL: url,
+            runtime: runtime,
+            mropeSection: [32, 16, 16],
+            codecEosTokenId: 50,
+            codecVocabSize: 48,
+            kvCachePrecision: .fp16
+        )
+
+        // 1. Mixed <64 and >=64 slots in the same B=2 linear batch (headDim == 128, FP16 KV).
+        let linearLens = [20, 68]
+        let linearSteps = 5
+        var linearPrompts: [(prefill: [Float], trails: [[Float]])] = []
+        var linearRefs: [[Metal4TalkerEngine.FrameResult]] = []
+        for slot in 0 ..< 2 {
+            let data = try makePromptAndTrails(engine: engine, seqLen: linearLens[slot], trailCount: linearSteps, slotSeed: 200 + slot)
+            linearPrompts.append(data)
+            linearRefs.append(try runSingleStreamReference(
+                engine: engine, cacheMode: .linear, prefill: data.prefill, seqLen: linearLens[slot], trails: data.trails,
+                talkerSampling: .greedy(), subtalkerSampling: .greedy()
+            ))
+        }
+        let linSession = try engine.makeBatchSession(batchSize: 2, cacheMode: .linear)
+        for slot in 0 ..< 2 {
+            let f0 = try linSession.prefillSlot(slot, inputEmbeddings: linearPrompts[slot].prefill, seqLen: linearLens[slot], allowsEOS: false)
+            assertFrameBitIdentical(f0, linearRefs[slot][0], context: "Synth D=128 linear B=2 slot=\(slot) frame=0")
+        }
+        for step in 0 ..< linearSteps {
+            let inputs = (0 ..< 2).map { slot in
+                Metal4TalkerBatchSession.RowDecodeInput(nextTextEmbed: linearPrompts[slot].trails[step], stepIndex: step + 1, allowsEOS: false)
+            }
+            let outs = try linSession.decodeBatchStep(inputs: inputs)
+            for slot in 0 ..< 2 {
+                assertFrameBitIdentical(try XCTUnwrap(outs[slot]), linearRefs[slot][step + 1], context: "Synth D=128 linear B=2 slot=\(slot) step=\(step + 1)")
+            }
+        }
+        linSession.resetAll()
+
+        // 2. Rotating KV with keep+window >= 64 (keep=16, window=56 -> cap=72) crossing wraparound in B=2.
+        let rotMode: Metal4TalkerEngine.KVCacheMode = .rotating(keep: 16, window: 56)
+        let rotLens = [68, 70]
+        let rotSteps = 6
+        var rotPrompts: [(prefill: [Float], trails: [[Float]])] = []
+        var rotRefs: [[Metal4TalkerEngine.FrameResult]] = []
+        for slot in 0 ..< 2 {
+            let data = try makePromptAndTrails(engine: engine, seqLen: rotLens[slot], trailCount: rotSteps, slotSeed: 220 + slot)
+            rotPrompts.append(data)
+            rotRefs.append(try runSingleStreamReference(
+                engine: engine, cacheMode: rotMode, prefill: data.prefill, seqLen: rotLens[slot], trails: data.trails,
+                talkerSampling: .greedy(), subtalkerSampling: .greedy()
+            ))
+        }
+        let rotSession = try engine.makeBatchSession(batchSize: 2, cacheMode: rotMode)
+        for slot in 0 ..< 2 {
+            let f0 = try rotSession.prefillSlot(slot, inputEmbeddings: rotPrompts[slot].prefill, seqLen: rotLens[slot], allowsEOS: false)
+            assertFrameBitIdentical(f0, rotRefs[slot][0], context: "Synth D=128 rotating B=2 slot=\(slot) frame=0")
+        }
+        for step in 0 ..< rotSteps {
+            let inputs = (0 ..< 2).map { slot in
+                Metal4TalkerBatchSession.RowDecodeInput(nextTextEmbed: rotPrompts[slot].trails[step], stepIndex: step + 1, allowsEOS: false)
+            }
+            let outs = try rotSession.decodeBatchStep(inputs: inputs)
+            for slot in 0 ..< 2 {
+                assertFrameBitIdentical(try XCTUnwrap(outs[slot]), rotRefs[slot][step + 1], context: "Synth D=128 rotating B=2 slot=\(slot) step=\(step + 1)")
+            }
+        }
+        rotSession.hibernate()
+        engine.hibernate()
     }
 }

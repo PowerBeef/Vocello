@@ -437,6 +437,39 @@ final class MimiCodecMetal4Tests: XCTestCase {
             }
         }
         XCTAssertNil(nanDec.snapshotStreamingState(), "Failed NaN first streamingStep must not persist state")
+
+        // Odd upsampleStageCount (1 stage) non-streaming decodeWhole exercises curBuf==bufB -> bufA blit
+        // and must match streamingStep output.
+        let oddCodes: [Int32] = (0 ..< (6 * 4)).map { Int32(($0 * 5 + 1) % 32) }
+        let oddWhole = try oneUpDec.decodeWhole(codes: oddCodes, frameCount: 6)
+        oneUpDec.resetStreamingState()
+        let oddStream1 = try oneUpDec.streamingStep(codes: Array(oddCodes[0 ..< (2 * 4)]), frameCount: 2)
+        let oddStream2 = try oneUpDec.streamingStep(codes: Array(oddCodes[(2 * 4) ..< (6 * 4)]), frameCount: 4)
+        let oddStreamed = oddStream1 + oddStream2
+        XCTAssertEqual(oddWhole.count, oddStreamed.count)
+        for i in 0 ..< oddWhole.count {
+            XCTAssertEqual(oddWhole[i], oddStreamed[i], accuracy: 1e-4, "Odd-stage non-streaming decodeWhole diverged from streaming at sample \(i)")
+        }
+
+        // StreamingScratchPool resize (T=2 -> T=6 -> T=4) and in-place restoreStreamingState KV reuse
+        // must keep attached residency count stable and detach completely on hibernate.
+        runtime.drainCompletedSubmissions()
+        let baseRes = runtime.attachedResidencySetCount
+        let poolDec = try Metal4MimiDecoder(weightsURL: url, runtime: runtime)
+        let codes6: [Int32] = (0 ..< (6 * 4)).map { Int32(($0 * 3 + 2) % 32) }
+        _ = try poolDec.streamingStep(codes: Array(codes6[0 ..< (2 * 4)]), frameCount: 2)
+        let resAfterT2 = runtime.attachedResidencySetCount
+        let snap2 = try XCTUnwrap(poolDec.snapshotStreamingState())
+        let refTail = try poolDec.streamingStep(codes: Array(codes6[(2 * 4) ..< (6 * 4)]), frameCount: 4)
+        let resAfterGrow = runtime.attachedResidencySetCount
+        XCTAssertEqual(resAfterGrow, resAfterT2, "StreamingScratchPool resize must detach prior residency set")
+        // Re-restore into live streamState (reusing existing KV buffers in-place without residency growth).
+        try poolDec.restoreStreamingState(snap2)
+        XCTAssertEqual(runtime.attachedResidencySetCount, resAfterGrow, "In-place restoreStreamingState must reuse existing KV residency")
+        let replayTail = try poolDec.streamingStep(codes: Array(codes6[(2 * 4) ..< (6 * 4)]), frameCount: 4)
+        XCTAssertEqual(replayTail, refTail, "In-place restored streaming tail must be bit-identical")
+        poolDec.hibernate()
+        XCTAssertEqual(runtime.attachedResidencySetCount, baseRes, "MimiDecoder hibernate must detach StreamingScratchPool residency")
     }
 
     func testSyntheticMimiEncoderMatchesMLXCPUGoldenDistinctRoPEWindowAndFailClosed() throws {

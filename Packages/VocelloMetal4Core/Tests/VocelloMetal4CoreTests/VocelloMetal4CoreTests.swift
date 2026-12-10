@@ -154,6 +154,47 @@ final class VocelloMetal4CoreTests: XCTestCase {
         XCTAssertFalse(runtime.isResidencySetAttached(resSet))
     }
 
+    func testCommitFeedbackTrackerFaultDeliveryAndTimeoutRecovery() {
+        let tracker = Metal4Runtime.CommitFeedbackTracker()
+        XCTAssertEqual(tracker.completedSequence, 0)
+
+        // 1. Fast path: feedback already arrived before waitForCompletion.
+        tracker.recordFeedback(error: nil)
+        XCTAssertEqual(tracker.completedSequence, 1)
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 1, deadline: .now() + .milliseconds(50)),
+            .completed(error: nil)
+        )
+
+        // 2. Delayed async fault on submission 2 must block until delivered and surface on target 2.
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(25)) {
+            tracker.recordFeedback(error: "MTLCommandBufferError.pageFault")
+        }
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 2, deadline: .now() + .seconds(2)),
+            .completed(error: "MTLCommandBufferError.pageFault")
+        )
+        XCTAssertEqual(tracker.completedSequence, 2)
+
+        // 3. Timeout on submission 3 followed by late fault on 3 must NOT poison healthy submission 4.
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 3, deadline: .now() + .milliseconds(15)),
+            .timedOut
+        )
+        tracker.recordFeedback(error: "MTLCommandBufferError.timeout")
+        XCTAssertEqual(tracker.completedSequence, 3)
+
+        // Submission 4 arrives asynchronously and succeeds; fault from seq 3 must NOT leak to seq 4.
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(15)) {
+            tracker.recordFeedback(error: nil)
+        }
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 4, deadline: .now() + .seconds(2)),
+            .completed(error: nil)
+        )
+        XCTAssertEqual(tracker.completedSequence, 4)
+    }
+
     // MARK: - Safetensors Zero-Copy, Aligned Staging & Failure Modes
 
     func testMappedAndAlignedStagedSafetensorsRoundTripAndModes() throws {

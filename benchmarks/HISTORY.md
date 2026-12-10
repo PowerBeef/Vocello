@@ -68,6 +68,12 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-11-03 | [`ios-engine-20261103-184249-911ada42`](runs/engine-generation/ios-engine-20261103-184249-911ada42.json) | focused | focused | passed | qualified | 1 | 0.51 | `a60dd2040b2b` | `59518c974f58` | baseline | rf17-ios8-engine-custom |
 
+## engine-generation / ios / iphone-17-pro / config `70d41959c6ad`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-10 | [`ios-engine-20261210-194559-153da307`](runs/engine-generation/ios-engine-20261210-194559-153da307.json) | focused | focused | passed | qualified | 1 | 0.74 | `27e04f3fea6b` | `70d41959c6ad` | baseline | v40-b37-ios-engine |
+
 ## engine-generation / ios / iphone-17-pro / config `79f5b1307312`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
@@ -1093,6 +1099,7 @@ their harness files differ from the baseline's.
 | 2026-12-10 | [`mac-gate-bench-20261210-193440-29dabbb1`](runs/engine-generation/mac-gate-bench-20261210-193440-29dabbb1.json) | focused | focused | passed | qualified | 6 | 0.28 | `496744351e48` | `b71b62f0d356` | baseline | mac-gate-bench |
 | 2026-12-10 | [`mac-gate-bench-20261210-193649-2dbc82cf`](runs/engine-generation/mac-gate-bench-20261210-193649-2dbc82cf.json) | focused | focused | passed | qualified | 6 | 0.30 | `496744351e48` | `b71b62f0d356` | vs mac-gate-bench-20261210-193440-29dabbb1: RTF +6.0% (slower), TTFC +7.7% (slower), RAM +1.2% (within noise) | mac-gate-bench |
 | 2026-12-10 | [`mac-gate-bench-20261210-193900-7e91e287`](runs/engine-generation/mac-gate-bench-20261210-193900-7e91e287.json) | focused | focused | passed | qualified | 6 | 0.27 | `496744351e48` | `b71b62f0d356` | vs mac-gate-bench-20261210-193649-2dbc82cf: RTF -7.8% (faster), TTFC -8.9% (faster), RAM -1.2% (within noise) | mac-gate-bench |
+| 2026-12-10 | [`mac-gate-bench-20261210-194152-0c788041`](runs/engine-generation/mac-gate-bench-20261210-194152-0c788041.json) | focused | focused | passed | qualified | 6 | 0.28 | `27e04f3fea6b` | `b71b62f0d356` | vs mac-gate-bench-20261210-193900-7e91e287: RTF +1.4% (within noise), TTFC +1.9% (within noise), RAM +0.2% (within noise) | mac-gate-bench |
 
 ## engine-generation / macos / mac-mini-m6-16gb / config `f79e3edf5cbe`
 
@@ -1221,6 +1228,12 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-09-02 | [`mac-lang-bench-20260902-024501-bd2df074`](runs/language/mac-lang-bench-20260902-024501-bd2df074.json) | partial | exploratory | passedWithWarnings | qualified-with-warnings | 19 | — | `f7600f678425` dirty | `excluded` | baseline | av08-mac-full-20260901 |
 
+## language / macos / mac-mini-m6-16gb / config `203525f6d4c2`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-10 | [`mac-lang-bench-20261210-194228-edc5cbef`](runs/language/mac-lang-bench-20261210-194228-edc5cbef.json) | focused | focused | passedWithWarnings | qualified | 23 | 0.29 | `27e04f3fea6b` | `203525f6d4c2` | baseline | v40-b37-mac-lang |
+
 ## language / macos / mac-mini-m6-16gb / config `a15677ea8b87`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
@@ -1327,6 +1340,7 @@ their harness files differ from the baseline's.
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-12-10 | [`ios-memory-qualification-20261210-172909-d36c7344`](runs/memory-qualification/ios-memory-qualification-20261210-172909-d36c7344.json) | focused | focused | passed | qualified | 9 | 0.61 | `93434b98b28d` | `ee71740f832c` | baseline | ios-memory-qualification-20261210-172909-d36c7344 |
+| 2026-12-10 | [`ios-memory-qualification-20261210-195402-5a06508a`](runs/memory-qualification/ios-memory-qualification-20261210-195402-5a06508a.json) | focused | focused | passed | qualified | 9 | 0.61 | `27e04f3fea6b` | `ee71740f832c` | vs ios-memory-qualification-20261210-172909-d36c7344: RTF +0.8% (within noise), RAM -0.5% (within noise) | ios-memory-qualification-20261210-195402-5a06508a |
 
 ## memory-qualification / macos / mac-mini-m2-8gb / config `0efe7c615c69`
 

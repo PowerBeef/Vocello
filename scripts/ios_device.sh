@@ -2284,6 +2284,10 @@ cmd_bench() {
   (( wait_status == 0 )) && [[ -n "$sentinel" && -f "$sentinel" ]] \
     || die "no sentinel after ${timeout}s — device diagnostics did not write. Device state: $(probe_device_state 2>/dev/null || echo unknown). Diagnose live with: $diagnostic_hint"
 
+  if [[ ! -f "$(dirname "$sentinel")/engine/generations.jsonl" ]]; then
+    ( cmd_pull "$dest" --subtree engine --subtree app ) >/dev/null \
+      || warn "bench: could not pull the engine and app telemetry"
+  fi
   # The summarizer reads <dir>/engine/generations.jsonl: this run's, beside its sentinel.
   local diag; diag="$(run_diagnostics_dir "$dest" "$sentinel")"
 
@@ -3325,6 +3329,10 @@ for e in r.get("interruptions") or []:
 sys.exit(0 if r.get("status") == "ok" else 1)
 PY
   require_uninterrupted_success_sentinel "$sentinel" || return 1
+  if [[ ! -f "$(dirname "$sentinel")/engine/generations.jsonl" ]]; then
+    ( cmd_pull "$dest" --subtree engine --subtree app ) >/dev/null \
+      || warn "gate: could not pull the engine and app telemetry"
+  fi
   local diag; diag="$(run_diagnostics_dir "$dest" "$sentinel")"
   python3 "$ROOT_DIR/scripts/publish_benchmark_history.py" ios-engine \
     --artifact-dir "$artifacts" --snapshot "$artifacts/benchmark-source.json" \

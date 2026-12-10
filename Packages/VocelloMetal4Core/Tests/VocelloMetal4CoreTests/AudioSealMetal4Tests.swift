@@ -1,6 +1,6 @@
 import Foundation
 import Metal
-import VocelloMetal4Core
+@testable import VocelloMetal4Core
 import XCTest
 
 final class AudioSealMetal4Tests: XCTestCase {
@@ -326,5 +326,82 @@ final class AudioSealMetal4Tests: XCTestCase {
             .appendingPathComponent("VocelloM4AudioSeal-\(UUID().uuidString).safetensors")
         try fileData.write(to: url)
         return url
+    }
+
+    func testScratchPoolReusesBuffersBitIdenticallyAcrossWarmAndHibernationCycles() throws {
+        let runtime = try requireMetal4Runtime()
+        let weightsURL = try Self.makeSyntheticAudioSealSafetensors()
+        defer { try? FileManager.default.removeItem(at: weightsURL) }
+
+        let windowedPCM: [Float] = (0 ..< 30_720).map { i in
+            0.35 * sin(2.0 * Float.pi * 440.0 * Float(i) / 24_000.0)
+        }
+        let shortPCM = Array(windowedPCM.prefix(12_800))
+
+        // Ground-truth short output from a fresh uncontaminated generator.
+        let expectedShort: [Float]
+        do {
+            let fresh = try Metal4AudioSealGenerator(weightsURL: weightsURL, runtime: runtime)
+            expectedShort = try fresh.watermark(pcm: shortPCM)
+        }
+        XCTAssertEqual(runtime.attachedResidencySetCount, 0, "deinit while awake must detach both weight and scratch residency")
+
+        do {
+            let generator = try Metal4AudioSealGenerator(weightsURL: weightsURL, runtime: runtime)
+            XCTAssertEqual(generator.scratchPoolAllocationCount, 0)
+            XCTAssertEqual(runtime.attachedResidencySetCount, 1)
+
+            // Small -> Large growth exercises pool growth and residency rebuild cleanly.
+            let initialShort = try generator.watermark(pcm: shortPCM)
+            XCTAssertEqual(initialShort, expectedShort)
+            XCTAssertEqual(runtime.attachedResidencySetCount, 2)
+            let allocsAfterSmall = generator.scratchPoolAllocationCount
+            XCTAssertGreaterThan(allocsAfterSmall, 0)
+            XCTAssertLessThanOrEqual(allocsAfterSmall, 10, "Aliased scratch pool must allocate at most 10 slots")
+
+            // Windowed take (> 80 frames: 96 frames = 30,720 samples) grows pooled workspaces cleanly.
+            let firstWindowed = try generator.watermark(pcm: windowedPCM)
+            let allocsAfterWindowed = generator.scratchPoolAllocationCount
+            XCTAssertGreaterThan(allocsAfterWindowed, allocsAfterSmall)
+            XCTAssertEqual(runtime.attachedResidencySetCount, 2)
+
+            // Second identical windowed take must perform ZERO new scratch pool allocations and match bit-identically.
+            let secondWindowed = try generator.watermark(pcm: windowedPCM)
+            XCTAssertEqual(generator.scratchPoolAllocationCount, allocsAfterWindowed)
+            XCTAssertEqual(secondWindowed, firstWindowed)
+
+            // Hibernate (detaches residency + sets pooled scratch .volatile), simulate XNU volatile
+            // purge (.empty), then wake: still ZERO new allocations, re-zeroes zeroHiddenBuf, bit-identical!
+            generator.hibernate()
+            XCTAssertTrue(generator.isHibernated)
+            XCTAssertEqual(runtime.attachedResidencySetCount, 0)
+            generator.simulateVolatilePurgeWhileHibernatedForTesting()
+            let thirdWindowed = try generator.watermark(pcm: windowedPCM)
+            XCTAssertFalse(generator.isHibernated)
+            XCTAssertEqual(runtime.attachedResidencySetCount, 2)
+            XCTAssertEqual(generator.scratchPoolAllocationCount, allocsAfterWindowed)
+            XCTAssertEqual(thirdWindowed, firstWindowed)
+
+            // Re-running shorter unwindowed clip inside larger pooled workspaces matches ground truth
+            // bit-identically (proving zero stale tail contamination) with ZERO new allocations.
+            let postLargeShort = try generator.watermark(pcm: shortPCM)
+            XCTAssertEqual(generator.scratchPoolAllocationCount, allocsAfterWindowed)
+            XCTAssertEqual(postLargeShort, expectedShort)
+
+            // Oversized unwindowed watermarkDelta (>16 MiB workspace1/workspace2 cap: 135,000 samples * 32ch * 4B = 17.28 MB)
+            // exercises transient fallback without polluting workspace1/workspace2 pool allocations.
+            let oversizedPCM: [Float] = (0 ..< 135_000).map { i in
+                0.2 * sin(2.0 * Float.pi * 220.0 * Float(i) / 24_000.0)
+            }
+            let oversizedDelta = try generator.watermarkDelta(pcm: oversizedPCM)
+            XCTAssertEqual(oversizedDelta.count, oversizedPCM.count)
+            XCTAssertTrue(oversizedDelta.allSatisfy(\.isFinite))
+            XCTAssertTrue(oversizedDelta.contains { $0 != 0 })
+
+            // Hibernating before deinit also leaves zero attached residency sets.
+            generator.hibernate()
+            XCTAssertEqual(runtime.attachedResidencySetCount, 0)
+        }
+        XCTAssertEqual(runtime.attachedResidencySetCount, 0, "deinit while hibernated must leave zero attached residency")
     }
 }

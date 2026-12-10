@@ -83,10 +83,41 @@ public final class Metal4AudioSealGenerator {
     }
 
     public private(set) var isHibernated: Bool = false
+    /// Cumulative count of `MTLBuffer` allocations performed by the reusable scratch pool
+    /// (steady-state warm calls add 0 allocations).
+    public private(set) var scratchPoolAllocationCount: Int = 0
 
     private let runtime: Metal4Runtime
     private let weightBuffer: any MTLBuffer
     private let residencySet: any MTLResidencySet
+
+    private static let maxPooledConvBytes = 16 * 1024 * 1024
+    private static let maxPooledIOBytes = 8 * 1024 * 1024
+    private static let maxPooledSeqBytes = 8 * 1024 * 1024
+    private static let maxPooledProjBytes = 24 * 1024 * 1024
+    private static let maxPooledBottleBytes = 2 * 1024 * 1024
+    private static let minPooledParamBytes = 16 * 1024
+    private static let maxPooledParamBytes = 1 * 1024 * 1024
+
+    // Sequential stages alias the 5 large workspaces so Stage 1/3 conv buffers and Stage 2
+    // LSTM/bottleneck buffers never stay resident simultaneously (10 slots total, <= 73 MiB cap):
+    // - workspace0: Stage 1/3 conv bufA   <-> Stage 2 LSTM projBuf (up to 24 MiB)
+    // - workspace1: Stage 1/3 conv bufB   <-> Stage 2 LSTM seqA    (up to 16 MiB)
+    // - workspace2: Stage 1/3 conv bufC   <-> Stage 2 LSTM seqB    (up to 16 MiB)
+    // - workspace3: Stage 1/3 ioPrimary   <-> Stage 2 bottleBuf    (up to 8 MiB; 4*N vs 1.6*N)
+    // - workspace4: Stage 1/3 ioSecondary <-> Stage 2 LSTM skipBuf (up to 8 MiB; 6.4*N vs 6.4*N)
+    private enum ScratchSlot: CaseIterable {
+        case workspace0, workspace1, workspace2, workspace3, workspace4
+        case hBuf0, hBuf1, cBuf, zeroHiddenBuf
+        case paramBuf
+    }
+
+    private var pooledScratch: [ScratchSlot: any MTLBuffer] = [:]
+    private var scratchResidencySet: (any MTLResidencySet)?
+    private var isScratchResidencyAttached: Bool = false
+    private var scratchResidencyDirty: Bool = false
+    private var scratchBuffersVolatile: Bool = false
+    private var zeroHiddenNeedsZeroing: Bool = true
 
     private let encoderInput: ConvLayer
     private let encoderStages: [(ResnetBlock, ConvLayer)]
@@ -387,21 +418,127 @@ public final class Metal4AudioSealGenerator {
         if !isHibernated {
             runtime.detachResidencySet(residencySet)
         }
+        if isScratchResidencyAttached, let scratchSet = scratchResidencySet {
+            runtime.detachResidencySet(scratchSet)
+        }
     }
 
-    /// Detaches GPU weight residency for fast idle/background hibernation without discarding weights.
+    /// Detaches GPU weight and scratch residency for fast idle/background hibernation
+    /// without discarding weights, and marks pooled scratch buffers purgeable-volatile so
+    /// XNU removes idle scratch pages from `phys_footprint`.
     public func hibernate() {
         runtime.drainCompletedSubmissions()
-        guard !isHibernated else { return }
-        runtime.detachResidencySet(residencySet)
-        isHibernated = true
+        if !isHibernated {
+            runtime.detachResidencySet(residencySet)
+            if isScratchResidencyAttached, let scratchSet = scratchResidencySet {
+                runtime.detachResidencySet(scratchSet)
+                isScratchResidencyAttached = false
+            }
+            isHibernated = true
+        }
+        if !runtime.hasInFlightSubmissions, !scratchBuffersVolatile, !pooledScratch.isEmpty {
+            for buf in pooledScratch.values {
+                _ = buf.setPurgeableState(.volatile)
+            }
+            scratchBuffersVolatile = true
+        }
     }
 
-    /// Re-attaches GPU weight residency ahead of inference (also invoked automatically on demand).
+    /// Test hook: simulates an XNU volatile page purge while hibernated by poisoning
+    /// `zeroHiddenBuf` and transitioning all pooled scratch buffers to `.empty`.
+    internal func simulateVolatilePurgeWhileHibernatedForTesting() {
+        precondition(isHibernated && scratchBuffersVolatile, "Generator must be hibernated with volatile scratch before simulating purge.")
+        if let zeroBuf = pooledScratch[.zeroHiddenBuf] {
+            _ = zeroBuf.setPurgeableState(.nonVolatile)
+            let count = zeroBuf.length / MemoryLayout<Float>.stride
+            let ptr = unsafe zeroBuf.contents().bindMemory(to: Float.self, capacity: count)
+            for i in 0 ..< count {
+                unsafe ptr[i] = 1.0
+            }
+        }
+        for buf in pooledScratch.values {
+            _ = buf.setPurgeableState(.empty)
+        }
+    }
+
+    /// Re-attaches GPU weight and scratch residency ahead of inference (also invoked automatically on demand).
     public func wake() {
         guard isHibernated else { return }
+        if scratchBuffersVolatile {
+            for buf in pooledScratch.values {
+                _ = buf.setPurgeableState(.nonVolatile)
+            }
+            zeroHiddenNeedsZeroing = true
+            scratchBuffersVolatile = false
+        }
         runtime.attachResidencySet(residencySet)
+        if !scratchResidencyDirty, let scratchSet = scratchResidencySet, !isScratchResidencyAttached {
+            runtime.attachResidencySet(scratchSet)
+            isScratchResidencyAttached = true
+        }
         isHibernated = false
+    }
+
+    private func acquireScratchBuffer(
+        slot: ScratchSlot,
+        byteCount: Int,
+        minBytes: Int = 16,
+        capBytes: Int,
+        label: String,
+        temporaries: inout [any MTLBuffer]
+    ) throws -> any MTLBuffer {
+        guard byteCount >= 0 else {
+            throw Metal4Error.invalidInput("\(label) scratch byte count \(byteCount) must be >= 0.")
+        }
+        let allocMin = max(16, minBytes)
+        let requiredBytes = max(allocMin, byteCount)
+        guard requiredBytes <= runtime.capabilities.maxBufferLength else {
+            throw Metal4Error.invalidInput("\(label) scratch allocation exceeds device buffer limit.")
+        }
+        if let existing = pooledScratch[slot], existing.length >= requiredBytes {
+            return existing
+        }
+        if requiredBytes <= capBytes {
+            let allocated = try runtime.makeSharedBuffer(byteCount: requiredBytes, label: label)
+            pooledScratch[slot] = allocated
+            scratchPoolAllocationCount += 1
+            scratchResidencyDirty = true
+            if slot == .zeroHiddenBuf {
+                zeroHiddenNeedsZeroing = true
+            }
+            return allocated
+        }
+        if pooledScratch.removeValue(forKey: slot) != nil {
+            scratchResidencyDirty = true
+            if slot == .zeroHiddenBuf {
+                zeroHiddenNeedsZeroing = true
+            }
+        }
+        let transient = try runtime.makeSharedBuffer(byteCount: max(16, byteCount), label: label)
+        temporaries.append(transient)
+        return transient
+    }
+
+    private func ensureScratchResidencySynced() throws {
+        if scratchResidencyDirty {
+            if isScratchResidencyAttached, let oldSet = scratchResidencySet {
+                runtime.detachResidencySet(oldSet)
+                isScratchResidencyAttached = false
+            }
+            let buffers = Array(pooledScratch.values)
+            if buffers.isEmpty {
+                scratchResidencySet = nil
+            } else {
+                let newSet = try runtime.makeResidencySet(buffers: buffers, label: "Vocello.AudioSeal.ScratchResidency")
+                runtime.attachResidencySet(newSet)
+                scratchResidencySet = newSet
+                isScratchResidencyAttached = true
+            }
+            scratchResidencyDirty = false
+        } else if !isScratchResidencyAttached, let existing = scratchResidencySet {
+            runtime.attachResidencySet(existing)
+            isScratchResidencyAttached = true
+        }
     }
 
     /// Exact P09-04 finite guard matching `AudioSealGenerator.markedSample`.
@@ -647,6 +784,28 @@ public final class Metal4AudioSealGenerator {
         }
     }
 
+    private func checkedElementProduct(_ a: Int, _ b: Int, label: String) throws -> Int {
+        guard a >= 0, b >= 0 else {
+            throw Metal4Error.invalidInput("\(label) dimensions (\(a) x \(b)) must be >= 0.")
+        }
+        let (product, overflow) = a.multipliedReportingOverflow(by: b)
+        guard !overflow, product <= Int(UInt32.max) else {
+            throw Metal4Error.invalidInput("\(label) element count overflow (\(a) x \(b)).")
+        }
+        return product
+    }
+
+    private func checkedParamBufferBytes(slotCount: Int, slotSize: Int = 64, label: String) throws -> Int {
+        guard slotCount >= 0, slotSize > 0 else {
+            throw Metal4Error.invalidInput("\(label) parameter slot count \(slotCount) out of bounds.")
+        }
+        let (bytes, overflow) = slotCount.multipliedReportingOverflow(by: slotSize)
+        guard !overflow, bytes <= runtime.capabilities.maxBufferLength else {
+            throw Metal4Error.invalidInput("\(label) parameter buffer exceeds device limit.")
+        }
+        return max(slotSize, bytes)
+    }
+
     private func checkedFloatBufferBytes(elements: Int, label: String) throws -> Int {
         guard elements >= 0, elements <= Int(UInt32.max) else {
             throw Metal4Error.invalidInput("\(label) element count \(elements) out of bounds.")
@@ -659,20 +818,34 @@ public final class Metal4AudioSealGenerator {
     }
 
     private func runEncoderConvs(samples: [Float]) throws -> (values: [Float], frames: Int) {
+        try runtime.requireIdle()
         let geom = buildEncoderGeometry(inLen: samples.count)
         let scratchBytes = try checkedFloatBufferBytes(elements: geom.maxElems, label: "AudioSeal.Enc")
-        let bufA = try runtime.makeSharedBuffer(byteCount: scratchBytes, label: "AudioSeal.Enc.A")
-        let bufB = try runtime.makeSharedBuffer(byteCount: scratchBytes, label: "AudioSeal.Enc.B")
-        let bufC = try runtime.makeSharedBuffer(byteCount: scratchBytes, label: "AudioSeal.Enc.C")
+        var temps: [any MTLBuffer] = []
+        let bufA = try acquireScratchBuffer(
+            slot: .workspace0, byteCount: scratchBytes, capBytes: Self.maxPooledConvBytes,
+            label: "AudioSeal.Workspace.0", temporaries: &temps
+        )
+        let bufB = try acquireScratchBuffer(
+            slot: .workspace1, byteCount: scratchBytes, capBytes: Self.maxPooledConvBytes,
+            label: "AudioSeal.Workspace.1", temporaries: &temps
+        )
+        let bufC = try acquireScratchBuffer(
+            slot: .workspace2, byteCount: scratchBytes, capBytes: Self.maxPooledConvBytes,
+            label: "AudioSeal.Workspace.2", temporaries: &temps
+        )
+        let paramBuf = try acquireAlignedParamsBuffer(
+            geom.params, label: "AudioSeal.Params", temporaries: &temps
+        )
         samples.withUnsafeBytes { src in
             if let base = src.baseAddress {
                 _ = unsafe memcpy(bufA.contents(), base, src.count)
             }
         }
-        let paramBuf = try makeAlignedParamsBuffer(geom.params, label: "AudioSeal.Enc.Params")
+        try ensureScratchResidencySynced()
         try runtime.submitAndWait(
-            temporaryBuffers: [bufA, bufB, bufC, paramBuf],
-            retainedBuffers: [weightBuffer]
+            temporaryBuffers: temps,
+            retainedBuffers: [weightBuffer, bufA, bufB, bufC, paramBuf]
         ) { encoder, args in
             encodeEncoderWindow(
                 encoder: encoder, args: args, geom: geom,
@@ -680,7 +853,7 @@ public final class Metal4AudioSealGenerator {
                 paramBaseAddr: paramBuf.gpuAddress
             )
         }
-        let outCount = geom.finalFrames * Self.lstmDim
+        let outCount = try checkedElementProduct(geom.finalFrames, Self.lstmDim, label: "AudioSeal.Enc.Out")
         var result = [Float](repeating: 0, count: outCount)
         let ptr = unsafe bufB.contents().bindMemory(to: Float.self, capacity: outCount)
         result.withUnsafeMutableBytes { dst in
@@ -736,19 +909,46 @@ public final class Metal4AudioSealGenerator {
             frame = coreEnd
         }
 
-        let bottleneckBytes = try checkedFloatBufferBytes(elements: totalFrames * lstmDim, label: "AudioSeal.WinEnc.Out")
+        try runtime.requireIdle()
+        let totalElems = try checkedElementProduct(totalFrames, lstmDim, label: "AudioSeal.WinEnc.Out")
+        let pcmBytes = try checkedFloatBufferBytes(elements: pcm.count, label: "AudioSeal.WinEnc.PCM")
+        let bottleneckBytes = try checkedFloatBufferBytes(elements: totalElems, label: "AudioSeal.WinEnc.Out")
         let scratchBytes = try checkedFloatBufferBytes(elements: maxElems, label: "AudioSeal.WinEnc")
-        let pcmBuf = try runtime.makeSharedBuffer(copying: pcm, label: "AudioSeal.WinEnc.PCM")
-        let bottleneckBuf = try runtime.makeSharedBuffer(byteCount: bottleneckBytes, label: "AudioSeal.WinEnc.Out")
-        let bufA = try runtime.makeSharedBuffer(byteCount: scratchBytes, label: "AudioSeal.WinEnc.A")
-        let bufB = try runtime.makeSharedBuffer(byteCount: scratchBytes, label: "AudioSeal.WinEnc.B")
-        let bufC = try runtime.makeSharedBuffer(byteCount: scratchBytes, label: "AudioSeal.WinEnc.C")
-        let paramBuf = try makeAlignedParamsBuffer(allParams, label: "AudioSeal.WinEnc.Params")
+        var temps: [any MTLBuffer] = []
+        let pcmBuf = try acquireScratchBuffer(
+            slot: .workspace3, byteCount: pcmBytes, capBytes: Self.maxPooledIOBytes,
+            label: "AudioSeal.Workspace.3", temporaries: &temps
+        )
+        pcm.withUnsafeBytes { src in
+            if let base = src.baseAddress {
+                _ = unsafe memcpy(pcmBuf.contents(), base, src.count)
+            }
+        }
+        let bottleneckBuf = try acquireScratchBuffer(
+            slot: .workspace4, byteCount: bottleneckBytes, capBytes: Self.maxPooledIOBytes,
+            label: "AudioSeal.Workspace.4", temporaries: &temps
+        )
+        let bufA = try acquireScratchBuffer(
+            slot: .workspace0, byteCount: scratchBytes, capBytes: Self.maxPooledConvBytes,
+            label: "AudioSeal.Workspace.0", temporaries: &temps
+        )
+        let bufB = try acquireScratchBuffer(
+            slot: .workspace1, byteCount: scratchBytes, capBytes: Self.maxPooledConvBytes,
+            label: "AudioSeal.Workspace.1", temporaries: &temps
+        )
+        let bufC = try acquireScratchBuffer(
+            slot: .workspace2, byteCount: scratchBytes, capBytes: Self.maxPooledConvBytes,
+            label: "AudioSeal.Workspace.2", temporaries: &temps
+        )
+        let paramBuf = try acquireAlignedParamsBuffer(
+            allParams, label: "AudioSeal.Params", temporaries: &temps
+        )
         let paramStride = 64
 
+        try ensureScratchResidencySynced()
         try runtime.submitAndWait(
-            temporaryBuffers: [pcmBuf, bottleneckBuf, bufA, bufB, bufC, paramBuf],
-            retainedBuffers: [weightBuffer]
+            temporaryBuffers: temps,
+            retainedBuffers: [weightBuffer, pcmBuf, bottleneckBuf, bufA, bufB, bufC, paramBuf]
         ) { encoder, args in
             for (idx, plan) in plans.enumerated() {
                 if idx > 0 {
@@ -780,7 +980,6 @@ public final class Metal4AudioSealGenerator {
             }
         }
 
-        let totalElems = totalFrames * lstmDim
         var bottleneck = [Float](repeating: 0, count: totalElems)
         let ptr = unsafe bottleneckBuf.contents().bindMemory(to: Float.self, capacity: totalElems)
         bottleneck.withUnsafeMutableBytes { dst in
@@ -794,24 +993,59 @@ public final class Metal4AudioSealGenerator {
     // MARK: - Stage 2: Frame-Rate Middle (Encoder SkipLSTM -> Bottleneck -> 0x56C0 -> Decoder SkipLSTM)
 
     private func runFrameStages(bottleneck: [Float], frames: Int) throws -> [Float] {
+        try runtime.requireIdle()
         let hidden = Self.lstmDim
-        let (seqElems, seqOverflow) = frames.multipliedReportingOverflow(by: hidden)
-        let (projElems, projOverflow) = seqElems.multipliedReportingOverflow(by: 4)
-        guard frames > 0, !seqOverflow, !projOverflow else {
+        guard frames > 0 else {
             throw Metal4Error.invalidInput("AudioSeal frame count \(frames) out of bounds.")
         }
+        let seqElems = try checkedElementProduct(frames, hidden, label: "AudioSeal.Mid.Seq")
+        let projElems = try checkedElementProduct(seqElems, 4, label: "AudioSeal.Mid.Proj")
         let seqBytes = try checkedFloatBufferBytes(elements: seqElems, label: "AudioSeal.Mid.Seq")
         let projBytes = try checkedFloatBufferBytes(elements: projElems, label: "AudioSeal.Mid.Proj")
 
-        let seqA = try runtime.makeSharedBuffer(copying: bottleneck, label: "AudioSeal.Mid.SeqA")
-        let seqB = try runtime.makeSharedBuffer(byteCount: seqBytes, label: "AudioSeal.Mid.SeqB")
-        let skipBuf = try runtime.makeSharedBuffer(byteCount: seqBytes, label: "AudioSeal.Mid.Skip")
-        let projBuf = try runtime.makeSharedBuffer(byteCount: projBytes, label: "AudioSeal.Mid.Proj")
-        let hBuf0 = try runtime.makeSharedBuffer(byteCount: hidden * 4, label: "AudioSeal.Mid.H0")
-        let hBuf1 = try runtime.makeSharedBuffer(byteCount: hidden * 4, label: "AudioSeal.Mid.H1")
-        let cBuf = try runtime.makeSharedBuffer(byteCount: hidden * 4, label: "AudioSeal.Mid.C")
-        let zeroHiddenBuf = try runtime.makeSharedBuffer(byteCount: hidden * 4, label: "AudioSeal.Mid.ZeroH")
-        _ = unsafe memset(zeroHiddenBuf.contents(), 0, hidden * 4)
+        var temps: [any MTLBuffer] = []
+        let seqA = try acquireScratchBuffer(
+            slot: .workspace1, byteCount: seqBytes, capBytes: Self.maxPooledSeqBytes,
+            label: "AudioSeal.Workspace.1", temporaries: &temps
+        )
+        bottleneck.withUnsafeBytes { src in
+            if let base = src.baseAddress {
+                _ = unsafe memcpy(seqA.contents(), base, src.count)
+            }
+        }
+        let seqB = try acquireScratchBuffer(
+            slot: .workspace2, byteCount: seqBytes, capBytes: Self.maxPooledSeqBytes,
+            label: "AudioSeal.Workspace.2", temporaries: &temps
+        )
+        let skipBuf = try acquireScratchBuffer(
+            slot: .workspace4, byteCount: seqBytes, capBytes: Self.maxPooledSeqBytes,
+            label: "AudioSeal.Workspace.4", temporaries: &temps
+        )
+        let projBuf = try acquireScratchBuffer(
+            slot: .workspace0, byteCount: projBytes, capBytes: Self.maxPooledProjBytes,
+            label: "AudioSeal.Workspace.0", temporaries: &temps
+        )
+        let hiddenBytes = hidden * 4
+        let hBuf0 = try acquireScratchBuffer(
+            slot: .hBuf0, byteCount: hiddenBytes, capBytes: hiddenBytes,
+            label: "AudioSeal.Mid.H0", temporaries: &temps
+        )
+        let hBuf1 = try acquireScratchBuffer(
+            slot: .hBuf1, byteCount: hiddenBytes, capBytes: hiddenBytes,
+            label: "AudioSeal.Mid.H1", temporaries: &temps
+        )
+        let cBuf = try acquireScratchBuffer(
+            slot: .cBuf, byteCount: hiddenBytes, capBytes: hiddenBytes,
+            label: "AudioSeal.Mid.C", temporaries: &temps
+        )
+        let zeroHiddenBuf = try acquireScratchBuffer(
+            slot: .zeroHiddenBuf, byteCount: hiddenBytes, capBytes: hiddenBytes,
+            label: "AudioSeal.Mid.ZeroH", temporaries: &temps
+        )
+        if zeroHiddenNeedsZeroing {
+            _ = unsafe memset(zeroHiddenBuf.contents(), 0, hiddenBytes)
+            zeroHiddenNeedsZeroing = false
+        }
 
         let encOutGeom = Self.conv1dGeometry(
             inLen: frames,
@@ -825,34 +1059,62 @@ public final class Metal4AudioSealGenerator {
             stride: decoderInput.stride,
             dilation: decoderInput.dilation
         )
-        let bottleBuf = try runtime.makeSharedBuffer(byteCount: encOutGeom.outLen * Self.bottleneck * 4, label: "AudioSeal.Mid.Bottle")
-
-        let projParamsBuf = try runtime.makeConstantBuffer(
-            LSTMProjectParams(frames: UInt32(frames), hidden: UInt32(hidden)),
-            label: "AudioSeal.Mid.ProjParams"
+        let bottleElems = try checkedElementProduct(encOutGeom.outLen, Self.bottleneck, label: "AudioSeal.Mid.Bottle")
+        let bottleBytes = try checkedFloatBufferBytes(elements: bottleElems, label: "AudioSeal.Mid.Bottle")
+        let bottleBuf = try acquireScratchBuffer(
+            slot: .workspace3, byteCount: bottleBytes, capBytes: Self.maxPooledBottleBytes,
+            label: "AudioSeal.Workspace.3", temporaries: &temps
         )
-        let stepParamsList = (0 ..< frames).map { LSTMStepParams(frameIndex: UInt32($0), hidden: UInt32(hidden)) }
-        let stepParamsBuf = try makeAlignedParamsBuffer(stepParamsList, label: "AudioSeal.Mid.StepParams")
+
+        // Pack all middle-stage constants into one 64B-aligned reusable param buffer:
+        // slot 0: projParams, 1: encOutParams, 2: decInParams, 3: seqCount,
+        // slot 4: msgDims, slots 5..<(5 + frames): LSTMStepParams[0..<frames].
         let stepStride = 64
-
-        let encOutParamsBuf = try runtime.makeConstantBuffer(
+        let (totalParamSlots, slotsOverflow) = frames.addingReportingOverflow(5)
+        guard !slotsOverflow else {
+            throw Metal4Error.invalidInput("AudioSeal.Params slot count overflow for \(frames) frames.")
+        }
+        let paramBytes = try checkedParamBufferBytes(
+            slotCount: totalParamSlots, slotSize: stepStride, label: "AudioSeal.Params"
+        )
+        let paramBuf = try acquireScratchBuffer(
+            slot: .paramBuf, byteCount: paramBytes, minBytes: Self.minPooledParamBytes,
+            capBytes: Self.maxPooledParamBytes, label: "AudioSeal.Params", temporaries: &temps
+        )
+        let paramBase = unsafe paramBuf.contents()
+        func writeParamSlot<T>(_ value: T, slot: Int) {
+            precondition(MemoryLayout<T>.stride <= stepStride)
+            withUnsafeBytes(of: value) { src in
+                if let srcBase = src.baseAddress {
+                    _ = unsafe memcpy(paramBase.advanced(by: slot * stepStride), srcBase, src.count)
+                }
+            }
+        }
+        writeParamSlot(LSTMProjectParams(frames: UInt32(frames), hidden: UInt32(hidden)), slot: 0)
+        writeParamSlot(
             makeConvParams(layer: encoderOutput, inLen: frames, outLen: encOutGeom.outLen, padLeft: encOutGeom.padLeft, flags: 1),
-            label: "AudioSeal.Mid.EncOutParams"
+            slot: 1
         )
-        let decInParamsBuf = try runtime.makeConstantBuffer(
+        writeParamSlot(
             makeConvParams(layer: decoderInput, inLen: encOutGeom.outLen, outLen: decInGeom.outLen, padLeft: decInGeom.padLeft, flags: 0),
-            label: "AudioSeal.Mid.DecInParams"
+            slot: 2
         )
-        let seqCountBuf = try runtime.makeConstantBuffer(UInt32(seqElems), label: "AudioSeal.Mid.SeqCount")
-        let msgDimsBuf = try runtime.makeConstantBuffer(
-            SIMD2<UInt32>(UInt32(encOutGeom.outLen), UInt32(Self.bottleneck)),
-            label: "AudioSeal.Mid.MsgDims"
-        )
+        writeParamSlot(UInt32(seqElems), slot: 3)
+        writeParamSlot(SIMD2<UInt32>(UInt32(encOutGeom.outLen), UInt32(Self.bottleneck)), slot: 4)
+        for t in 0 ..< frames {
+            writeParamSlot(LSTMStepParams(frameIndex: UInt32(t), hidden: UInt32(hidden)), slot: 5 + t)
+        }
 
-        let temps: [any MTLBuffer] = [
-            seqA, seqB, skipBuf, projBuf, hBuf0, hBuf1, cBuf, zeroHiddenBuf,
-            bottleBuf, projParamsBuf, stepParamsBuf, encOutParamsBuf, decInParamsBuf,
-            seqCountBuf, msgDimsBuf,
+        let projParamsAddr = paramBuf.gpuAddress
+        let encOutParamsAddr = paramBuf.gpuAddress + UInt64(1 * stepStride)
+        let decInParamsAddr = paramBuf.gpuAddress + UInt64(2 * stepStride)
+        let seqCountAddr = paramBuf.gpuAddress + UInt64(3 * stepStride)
+        let msgDimsAddr = paramBuf.gpuAddress + UInt64(4 * stepStride)
+        let stepParamsBaseAddr = paramBuf.gpuAddress + UInt64(5 * stepStride)
+
+        let retained: [any MTLBuffer] = [
+            weightBuffer, seqA, seqB, skipBuf, projBuf, hBuf0, hBuf1, cBuf,
+            zeroHiddenBuf, bottleBuf, paramBuf,
         ]
 
         func encodeSkipLSTM(
@@ -882,7 +1144,7 @@ public final class Metal4AudioSealGenerator {
                 args.setAddress(weightBuffer.gpuAddress + UInt64(layer.wIHOffset), index: 1)
                 args.setAddress(weightBuffer.gpuAddress + UInt64(layer.fusedBiasOffset), index: 2)
                 args.setAddress(projBuf.gpuAddress, index: 3)
-                args.setAddress(projParamsBuf.gpuAddress, index: 4)
+                args.setAddress(projParamsAddr, index: 4)
                 encoder.setComputePipelineState(lstmProjPipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
@@ -904,7 +1166,7 @@ public final class Metal4AudioSealGenerator {
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     args.setAddress(hRead.gpuAddress, index: 2)
                     args.setAddress(hWrite.gpuAddress, index: 4)
-                    args.setAddress(stepParamsBuf.gpuAddress + UInt64(t * stepStride), index: 6)
+                    args.setAddress(stepParamsBaseAddr + UInt64(t * stepStride), index: 6)
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
                         threadgroupsPerGrid: MTLSize(width: tgCount, height: 1, depth: 1),
@@ -922,7 +1184,7 @@ public final class Metal4AudioSealGenerator {
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             args.setAddress(curIn.gpuAddress, index: 0)
             args.setAddress(skipBuf.gpuAddress, index: 1)
-            args.setAddress(seqCountBuf.gpuAddress, index: 2)
+            args.setAddress(seqCountAddr, index: 2)
             encoder.setComputePipelineState(addInplacePipe)
             encoder.setArgumentTable(args)
             encoder.dispatchThreadgroups(
@@ -935,9 +1197,10 @@ public final class Metal4AudioSealGenerator {
             }
         }
 
+        try ensureScratchResidencySynced()
         try runtime.submitAndWait(
             temporaryBuffers: temps,
-            retainedBuffers: [weightBuffer]
+            retainedBuffers: retained
         ) { encoder, args in
             // 1. Encoder SkipLSTM: seqA -> seqB
             encodeSkipLSTM(encoder: encoder, args: args, lstm: encoderLSTM, inBuf: seqA, outBuf: seqB)
@@ -947,7 +1210,7 @@ public final class Metal4AudioSealGenerator {
             encodeConv1d(
                 encoder: encoder, args: args, layer: encoderOutput,
                 inBuf: seqB, outBuf: bottleBuf, resBuf: bottleBuf,
-                paramAddr: encOutParamsBuf.gpuAddress,
+                paramAddr: encOutParamsAddr,
                 outLen: encOutGeom.outLen
             )
 
@@ -955,7 +1218,7 @@ public final class Metal4AudioSealGenerator {
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             args.setAddress(bottleBuf.gpuAddress, index: 0)
             args.setAddress(weightBuffer.gpuAddress + UInt64(messageBiasOffset), index: 1)
-            args.setAddress(msgDimsBuf.gpuAddress, index: 2)
+            args.setAddress(msgDimsAddr, index: 2)
             encoder.setComputePipelineState(addBiasInplacePipe)
             encoder.setArgumentTable(args)
             let totalBottle = encOutGeom.outLen * Self.bottleneck
@@ -969,7 +1232,7 @@ public final class Metal4AudioSealGenerator {
             encodeConv1d(
                 encoder: encoder, args: args, layer: decoderInput,
                 inBuf: bottleBuf, outBuf: seqA, resBuf: seqA,
-                paramAddr: decInParamsBuf.gpuAddress,
+                paramAddr: decInParamsAddr,
                 outLen: decInGeom.outLen
             )
 
@@ -1104,28 +1367,42 @@ public final class Metal4AudioSealGenerator {
     }
 
     private func runDecoderConvs(sequence: [Float], frames: Int) throws -> [Float] {
+        try runtime.requireIdle()
         let geom = buildDecoderGeometry(frames: frames)
         let scratchBytes = try checkedFloatBufferBytes(elements: geom.maxElems, label: "AudioSeal.Dec")
-        let bufA = try runtime.makeSharedBuffer(byteCount: scratchBytes, label: "AudioSeal.Dec.A")
-        let bufB = try runtime.makeSharedBuffer(byteCount: scratchBytes, label: "AudioSeal.Dec.B")
-        let bufC = try runtime.makeSharedBuffer(byteCount: scratchBytes, label: "AudioSeal.Dec.C")
+        var temps: [any MTLBuffer] = []
+        let bufA = try acquireScratchBuffer(
+            slot: .workspace0, byteCount: scratchBytes, capBytes: Self.maxPooledConvBytes,
+            label: "AudioSeal.Workspace.0", temporaries: &temps
+        )
+        let bufB = try acquireScratchBuffer(
+            slot: .workspace1, byteCount: scratchBytes, capBytes: Self.maxPooledConvBytes,
+            label: "AudioSeal.Workspace.1", temporaries: &temps
+        )
+        let bufC = try acquireScratchBuffer(
+            slot: .workspace2, byteCount: scratchBytes, capBytes: Self.maxPooledConvBytes,
+            label: "AudioSeal.Workspace.2", temporaries: &temps
+        )
         sequence.withUnsafeBytes { src in
             if let base = src.baseAddress {
                 _ = unsafe memcpy(bufA.contents(), base, src.count)
             }
         }
-        let upParamBuf = try makeAlignedParamsBuffer(geom.upParams, label: "AudioSeal.Dec.UpParams")
-        let convParamBuf = try makeAlignedParamsBuffer(geom.convParams, label: "AudioSeal.Dec.ConvParams")
+        let (paramBuf, convParamOffset) = try acquirePackedDecoderParamsBuffer(
+            upParams: geom.upParams, convParams: geom.convParams,
+            label: "AudioSeal.Params", temporaries: &temps
+        )
 
+        try ensureScratchResidencySynced()
         try runtime.submitAndWait(
-            temporaryBuffers: [bufA, bufB, bufC, upParamBuf, convParamBuf],
-            retainedBuffers: [weightBuffer]
+            temporaryBuffers: temps,
+            retainedBuffers: [weightBuffer, bufA, bufB, bufC, paramBuf]
         ) { encoder, args in
             encodeDecoderWindow(
                 encoder: encoder, args: args, geom: geom,
                 bufA: bufA, bufB: bufB, bufC: bufC,
-                upParamBaseAddr: upParamBuf.gpuAddress,
-                convParamBaseAddr: convParamBuf.gpuAddress
+                upParamBaseAddr: paramBuf.gpuAddress,
+                convParamBaseAddr: paramBuf.gpuAddress + UInt64(convParamOffset)
             )
         }
 
@@ -1191,20 +1468,46 @@ public final class Metal4AudioSealGenerator {
             frame = coreEnd
         }
 
+        try runtime.requireIdle()
+        let seqBytes = try checkedFloatBufferBytes(elements: sequence.count, label: "AudioSeal.WinDec.Seq")
         let outBytes = try checkedFloatBufferBytes(elements: sampleCount, label: "AudioSeal.WinDec.Out")
         let scratchBytes = try checkedFloatBufferBytes(elements: maxElems, label: "AudioSeal.WinDec")
-        let seqBuf = try runtime.makeSharedBuffer(copying: sequence, label: "AudioSeal.WinDec.Seq")
-        let outDeltaBuf = try runtime.makeSharedBuffer(byteCount: outBytes, label: "AudioSeal.WinDec.Out")
-        let bufA = try runtime.makeSharedBuffer(byteCount: scratchBytes, label: "AudioSeal.WinDec.A")
-        let bufB = try runtime.makeSharedBuffer(byteCount: scratchBytes, label: "AudioSeal.WinDec.B")
-        let bufC = try runtime.makeSharedBuffer(byteCount: scratchBytes, label: "AudioSeal.WinDec.C")
-        let upParamBuf = try makeAlignedParamsBuffer(allUpParams, label: "AudioSeal.WinDec.UpParams")
-        let convParamBuf = try makeAlignedParamsBuffer(allConvParams, label: "AudioSeal.WinDec.ConvParams")
+        var temps: [any MTLBuffer] = []
+        let seqBuf = try acquireScratchBuffer(
+            slot: .workspace4, byteCount: seqBytes, capBytes: Self.maxPooledIOBytes,
+            label: "AudioSeal.Workspace.4", temporaries: &temps
+        )
+        sequence.withUnsafeBytes { src in
+            if let base = src.baseAddress {
+                _ = unsafe memcpy(seqBuf.contents(), base, src.count)
+            }
+        }
+        let outDeltaBuf = try acquireScratchBuffer(
+            slot: .workspace3, byteCount: outBytes, capBytes: Self.maxPooledIOBytes,
+            label: "AudioSeal.Workspace.3", temporaries: &temps
+        )
+        let bufA = try acquireScratchBuffer(
+            slot: .workspace0, byteCount: scratchBytes, capBytes: Self.maxPooledConvBytes,
+            label: "AudioSeal.Workspace.0", temporaries: &temps
+        )
+        let bufB = try acquireScratchBuffer(
+            slot: .workspace1, byteCount: scratchBytes, capBytes: Self.maxPooledConvBytes,
+            label: "AudioSeal.Workspace.1", temporaries: &temps
+        )
+        let bufC = try acquireScratchBuffer(
+            slot: .workspace2, byteCount: scratchBytes, capBytes: Self.maxPooledConvBytes,
+            label: "AudioSeal.Workspace.2", temporaries: &temps
+        )
+        let (paramBuf, convParamOffset) = try acquirePackedDecoderParamsBuffer(
+            upParams: allUpParams, convParams: allConvParams,
+            label: "AudioSeal.Params", temporaries: &temps
+        )
         let paramStride = 64
 
+        try ensureScratchResidencySynced()
         try runtime.submitAndWait(
-            temporaryBuffers: [seqBuf, outDeltaBuf, bufA, bufB, bufC, upParamBuf, convParamBuf],
-            retainedBuffers: [weightBuffer]
+            temporaryBuffers: temps,
+            retainedBuffers: [weightBuffer, seqBuf, outDeltaBuf, bufA, bufB, bufC, paramBuf]
         ) { encoder, args in
             for (idx, plan) in plans.enumerated() {
                 if idx > 0 {
@@ -1221,8 +1524,8 @@ public final class Metal4AudioSealGenerator {
                 encodeDecoderWindow(
                     encoder: encoder, args: args, geom: plan.geom,
                     bufA: bufA, bufB: bufB, bufC: bufC,
-                    upParamBaseAddr: upParamBuf.gpuAddress + UInt64(plan.upParamStartIdx * paramStride),
-                    convParamBaseAddr: convParamBuf.gpuAddress + UInt64(plan.convParamStartIdx * paramStride)
+                    upParamBaseAddr: paramBuf.gpuAddress + UInt64(plan.upParamStartIdx * paramStride),
+                    convParamBaseAddr: paramBuf.gpuAddress + UInt64(convParamOffset + plan.convParamStartIdx * paramStride)
                 )
                 if plan.copySamples > 0 {
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
@@ -1269,10 +1572,18 @@ public final class Metal4AudioSealGenerator {
         )
     }
 
-    private func makeAlignedParamsBuffer<T>(_ items: [T], label: String) throws -> any MTLBuffer {
+    private func acquireAlignedParamsBuffer<T>(
+        _ items: [T],
+        label: String,
+        temporaries: inout [any MTLBuffer]
+    ) throws -> any MTLBuffer {
         let slotSize = 64
         precondition(MemoryLayout<T>.stride <= slotSize)
-        let buf = try runtime.makeSharedBuffer(byteCount: max(slotSize, items.count * slotSize), label: label)
+        let totalBytes = try checkedParamBufferBytes(slotCount: items.count, slotSize: slotSize, label: label)
+        let buf = try acquireScratchBuffer(
+            slot: .paramBuf, byteCount: totalBytes, minBytes: Self.minPooledParamBytes,
+            capBytes: Self.maxPooledParamBytes, label: label, temporaries: &temporaries
+        )
         let base = unsafe buf.contents()
         for (i, item) in items.enumerated() {
             withUnsafeBytes(of: item) { src in
@@ -1282,6 +1593,43 @@ public final class Metal4AudioSealGenerator {
             }
         }
         return buf
+    }
+
+    private func acquirePackedDecoderParamsBuffer(
+        upParams: [ConvTranspose1dParams],
+        convParams: [Conv1dParams],
+        label: String,
+        temporaries: inout [any MTLBuffer]
+    ) throws -> (buffer: any MTLBuffer, convParamOffset: Int) {
+        let slotSize = 64
+        precondition(MemoryLayout<ConvTranspose1dParams>.stride <= slotSize)
+        precondition(MemoryLayout<Conv1dParams>.stride <= slotSize)
+        let (convOffset, convOffsetOverflow) = upParams.count.multipliedReportingOverflow(by: slotSize)
+        let (totalSlots, slotsOverflow) = upParams.count.addingReportingOverflow(convParams.count)
+        guard !convOffsetOverflow, !slotsOverflow else {
+            throw Metal4Error.invalidInput("\(label) parameter slot count overflow.")
+        }
+        let totalBytes = try checkedParamBufferBytes(slotCount: totalSlots, slotSize: slotSize, label: label)
+        let buf = try acquireScratchBuffer(
+            slot: .paramBuf, byteCount: totalBytes, minBytes: Self.minPooledParamBytes,
+            capBytes: Self.maxPooledParamBytes, label: label, temporaries: &temporaries
+        )
+        let base = unsafe buf.contents()
+        for (i, item) in upParams.enumerated() {
+            withUnsafeBytes(of: item) { src in
+                if let srcBase = src.baseAddress {
+                    _ = unsafe memcpy(base.advanced(by: i * slotSize), srcBase, src.count)
+                }
+            }
+        }
+        for (i, item) in convParams.enumerated() {
+            withUnsafeBytes(of: item) { src in
+                if let srcBase = src.baseAddress {
+                    _ = unsafe memcpy(base.advanced(by: convOffset + i * slotSize), srcBase, src.count)
+                }
+            }
+        }
+        return (buf, convOffset)
     }
 
     private func encodeConv1d(

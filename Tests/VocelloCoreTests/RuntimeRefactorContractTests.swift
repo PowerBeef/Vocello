@@ -151,7 +151,7 @@ final class RuntimeRefactorContractTests: XCTestCase {
     func testEvidenceDigestHasFixedCanonicalValue() throws {
         XCTAssertEqual(
             try makePlan().evidenceIdentity.canonicalDigest(),
-            "9ed5690b711acbfdc4f1e1a4c908de8b7948a42f85c1d037e47b91766c1ab463"
+            "85e4d0dceb8dfe78d0dc26c69419a52966aab536bb0a1bf35215880d90b32064"
         )
     }
 
@@ -188,9 +188,7 @@ final class RuntimeRefactorContractTests: XCTestCase {
             chunking: .currentConstrainedTierDefault(for: conditioning.mode),
             memory: RuntimeMemoryPolicy(
                 tier: .floor8GBMac,
-                clearCacheOnStreamChunk: true,
                 clearCacheAfterGeneration: true,
-                tokenMemoryClearCadence: 50,
                 talkerKVGeneratedWindow: nil,
                 retentionPolicy: .retainUntilIdle
             )

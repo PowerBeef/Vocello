@@ -73,6 +73,9 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
 
     var isReady: Bool { frontendState.isReady }
     var visibleErrorMessage: String? { frontendState.visibleErrorMessage }
+    var preferredParallelBatchSize: Int { backend.preferredParallelBatchSize }
+    var supportsFastHibernation: Bool { backend.supportsFastHibernation }
+    var isModelHibernated: Bool { frontendState.isModelHibernated }
     /// Whether the engine has proactive loads, clone priming, or resident weights
     /// that require a finite `UIBackgroundTask` to cancel/unload cleanly before
     /// iOS suspends the process (RB-04). Tracks `inFlightPreparationDepth` too
@@ -82,7 +85,8 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
         IOSBackgroundGenerationPolicy.requiresBackgroundReleaseTime(
             loadState: loadState,
             clonePreparationState: clonePreparationState,
-            hasInFlightPreparation: inFlightPreparationDepth > 0
+            hasInFlightPreparation: inFlightPreparationDepth > 0,
+            isModelHibernated: frontendState.isModelHibernated
         )
     }
     private(set) var frontendState: TTSEngineFrontendState
@@ -306,6 +310,19 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
         diagnosticsRecorder?.recordAction(
             event: "unload_model",
             reason: "explicit_unload",
+            context: latestMemoryContext
+        )
+        #endif
+        syncFromBackend()
+        notifyMemoryContextDidChange()
+    }
+
+    func hibernateModel(reason: String) async {
+        await backend.hibernateModel(reason: reason)
+        #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
+        diagnosticsRecorder?.recordAction(
+            event: "hibernate_model",
+            reason: reason,
             context: latestMemoryContext
         )
         #endif
@@ -541,6 +558,99 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
         syncFromBackend()
         notifyMemoryContextDidChange()
         return result
+    }
+
+    func generateBatch(
+        _ requests: [GenerationRequest],
+        onSegmentCompleted: (@MainActor @Sendable (Int, GenerationResult) async throws -> Void)? = nil
+    ) async throws -> [GenerationResult] {
+        guard !requests.isEmpty else { return [] }
+        guard requests.count > 1, preferredParallelBatchSize > 1 else {
+            var results: [GenerationResult] = []
+            results.reserveCapacity(requests.count)
+            for (index, request) in requests.enumerated() {
+                try Task.checkCancellation()
+                let result = try await generate(request)
+                results.append(result)
+                if let onSegmentCompleted {
+                    try await onSegmentCompleted(index, result)
+                }
+            }
+            return results
+        }
+
+        for request in requests {
+            if case .unsupported(let reason) = supportDecision(for: request) {
+                throw MLXTTSEngineError.unsupportedRequest(reason)
+            }
+            try backend.admitVoiceCloning(for: request)
+        }
+        guard generationOwnership.admitsGeneration(hasActiveGeneration: hasActiveGeneration) else {
+            throw MLXTTSEngineError.generationAdmissionRefused(.engineBusy)
+        }
+        try await guardModelAdmission(shouldSurfaceError: true, reason: "generation_batch_admission")
+        guard generationOwnership.admitsGeneration(hasActiveGeneration: hasActiveGeneration) else {
+            throw MLXTTSEngineError.generationAdmissionRefused(.releasingMemory)
+        }
+        generationOwnership.enterGeneration()
+        hasActiveGeneration = generationOwnership.ownsGenerationScope
+        startActiveGenerationMemoryGuard(reason: "generation_batch_active")
+        defer {
+            switch generationOwnership.completeGeneration() {
+            case .retainedByCriticalMemoryAction:
+                syncFromBackend()
+            case .released:
+                stopActiveGenerationMemoryGuard(reason: "generation_batch_finished")
+                logActiveGenerationPeakMemoryContext()
+                activeGenerationPeakMemoryContext = nil
+                hasActiveGeneration = generationOwnership.ownsGenerationScope
+                syncFromBackend()
+            }
+        }
+
+        if BenchForceColdPolicy.shouldUnloadBeforeGeneration {
+            try await unloadModel()
+        }
+
+        let normalizedRequests = requests.map { request in
+            request.generationID == nil ? request.withGenerationID(UUID()) : request
+        }
+        let seg0ChunkForwardingTask = chunkForwardingTask(for: normalizedRequests[0])
+        let results: [GenerationResult]
+        do {
+            results = try await backend.generateBatch(
+                normalizedRequests,
+                onSegmentCompleted: onSegmentCompleted
+            )
+            await seg0ChunkForwardingTask?.value
+        } catch {
+            // Always cancel the segment-0 chunk drainer once `backend.generateBatch`
+            // has unwound on error: pre-loop cancellation, mixed-model fallback, or
+            // a mock backend may throw before yielding a terminal event on id0.
+            seg0ChunkForwardingTask?.cancel()
+            await seg0ChunkForwardingTask?.value
+            throw error
+        }
+
+        let postGenerationContext = await refreshMemoryContext(reason: "post_generation_batch", source: "store")
+        let postGenerationBand = postGenerationContext.pressureBand
+        if let trimLevel = memoryBudgetPolicy.postGenerationTrimLevel(for: postGenerationBand) {
+            #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
+            diagnosticsRecorder?.recordAction(
+                event: "post_generation_trim",
+                reason: "post_generation_batch_\(postGenerationBand.rawValue)",
+                context: postGenerationContext,
+                trimLevel: trimLevel
+            )
+            #endif
+            await backend.trimMemory(
+                level: trimLevel,
+                reason: "post_generation_batch_\(postGenerationBand.rawValue)"
+            )
+        }
+        syncFromBackend()
+        notifyMemoryContextDidChange()
+        return results
     }
 
     func listPreparedVoices() async throws -> [PreparedVoice] {
@@ -801,7 +911,8 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
             clonePreparationState: snapshot.clonePreparationState,
             latestEvent: retainedLatestEvent,
             visibleErrorMessage: snapshot.visibleErrorMessage,
-            unloadEpoch: snapshot.unloadEpoch
+            unloadEpoch: snapshot.unloadEpoch,
+            isModelHibernated: snapshot.isModelHibernated
         )
 
         let frontendStateChanged = frontendState != retainedSnapshot

@@ -24,7 +24,7 @@ FILES = (
     "config/notices/swift-crypto.txt",
     "config/notices/swift-nio.txt",
     "QwenVoice.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
-    "Packages/VocelloQwen3Core/Package.resolved",
+    "Packages/VocelloQwen3Core/Package.swift",
     "Packages/VocelloQwen3Core/LICENSE",
     "Packages/VocelloQwen3Core/NOTICES.md",
     "Packages/VocelloQwen3Core/ORIGINS.md",

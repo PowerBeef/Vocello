@@ -1,7 +1,6 @@
 import CryptoKit
 import AVFoundation
 import Foundation
-@unsafe @preconcurrency import MLX
 import VocelloQwen3Core
 
 enum ResolvedCloneTranscriptMode: String, Sendable {
@@ -120,14 +119,10 @@ enum CloneConditioningDiagnostics {
     /// (Guideline 2.5.19), so internal-diagnostics iPhone runs never claim them active
     /// in telemetry provenance.
     static let inactiveOnIOSPackageOverrideKeys: Set<String> = [
-        "QVOICE_TALKER_KV_QUANT",
-        "QWENVOICE_TOKENIZER_RESIDENCY",
         "QWENVOICE_ENCODER_ROTARY",
         "QWENVOICE_REFERENCE_PADDING",
         "QWENVOICE_DECODER_WINDOW",
         "QWENVOICE_CLONE_DECODER_HISTORY",
-        "QWENVOICE_CODE_PREDICTOR_BITS",
-        "QWENVOICE_MIXED_PRECISION",
         "QWENVOICE_ICL_TARGET_SPACE",
         "QWENVOICE_REFERENCE_EDGES",
     ]

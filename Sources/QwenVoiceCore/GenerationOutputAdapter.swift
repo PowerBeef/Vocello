@@ -2,7 +2,6 @@ import AVFoundation
 import CryptoKit
 import Darwin
 import Foundation
-import MLX
 import VocelloQwen3Core
 import QwenVoiceBackendCore
 import OSLog
@@ -317,7 +316,7 @@ final class GenerationOutputAdapter: GenerationOutputAdapting, @unchecked Sendab
                     // its MLX buffers here, once its producer has stopped. A
                     // clear made while the producer still runs is refilled at
                     // once and leaves the allocator cache full.
-                    Memory.clearCache()
+                    NativeMemoryPolicyResolver.clearAllocatorCache()
                 }
             )
         } catch {
@@ -2285,7 +2284,7 @@ struct StreamingExecutionContext: Sendable {
                     // weights load, and drop the marking pass's own buffers
                     // after — the resident peak must never stack marking on top
                     // of generation's still-cached working set.
-                    Memory.clearCache()
+                    NativeMemoryPolicyResolver.clearAllocatorCache()
                     // The MLX peak is cumulative since the request began, so the
                     // marking pass raised the take's exact MLX high-water mark
                     // only if the after-marking peak exceeds this one (audit #67).
@@ -2315,7 +2314,7 @@ struct StreamingExecutionContext: Sendable {
                     } catch {
                         throw Self.publicationMarkingError(error)
                     }
-                    Memory.clearCache()
+                    NativeMemoryPolicyResolver.clearAllocatorCache()
                     mlxMemorySnapshots["after_marking"] = NativeMemoryPolicyResolver.stageSnapshot()
                     await telemetrySampler?.captureBoundary("after_marking")
                 },
@@ -2416,7 +2415,7 @@ struct StreamingExecutionContext: Sendable {
                     source: .postGeneration
                 )
             )
-            Memory.clearCache()
+            NativeMemoryPolicyResolver.clearAllocatorCache()
             mlxMemorySnapshots["after_generation_trim"] = NativeMemoryPolicyResolver.stageSnapshot()
             await telemetrySampler?.captureBoundary("post_generation_trim")
         } else {
@@ -2678,7 +2677,7 @@ struct StreamingExecutionContext: Sendable {
         }
     }
 
-    private static func isReadableWAV(at url: URL) -> Bool {
+    static func isReadableWAV(at url: URL) -> Bool {
         guard let file = try? AVAudioFile(forReading: url) else { return false }
         return file.fileFormat.sampleRate > 0 && file.length > 0
     }

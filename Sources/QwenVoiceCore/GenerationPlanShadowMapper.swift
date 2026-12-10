@@ -130,9 +130,7 @@ public enum GenerationPlanShadowField: String, Codable, Hashable, Sendable {
     case materializationLeadSteps = "core.chunking.materialization_lead_steps"
     case evaluationPolicy = "core.chunking.evaluation_policy"
     case memoryTier = "core.memory.tier"
-    case clearCacheOnStreamChunk = "core.memory.clear_cache_on_stream_chunk"
     case clearCacheAfterGeneration = "core.memory.clear_cache_after_generation"
-    case tokenMemoryClearCadence = "core.memory.token_clear_cadence"
     case talkerKVGeneratedWindow = "core.memory.talker_kv_window"
     case retentionPolicy = "core.memory.retention_policy"
     case outputDestination = "output.destination"
@@ -246,9 +244,7 @@ public enum GenerationPlanShadowMapper {
         let nativeMemory = inputs.nativeMemoryPolicy
         let memory = RuntimeMemoryPolicy(
             tier: nativeMemory.deviceClass,
-            clearCacheOnStreamChunk: nativeMemory.clearMLXCacheOnStreamChunkEmit,
             clearCacheAfterGeneration: nativeMemory.clearCacheAfterGeneration,
-            tokenMemoryClearCadence: nativeMemory.mlxTokenMemoryClearCadence,
             talkerKVGeneratedWindow: inputs.talkerKVGeneratedWindow,
             retentionPolicy: nativeMemory.unloadAfterIdleSeconds == nil
                 ? .retainUntilPressure
@@ -412,19 +408,9 @@ public enum GenerationPlanShadowMapper {
     ) {
         check(.memoryTier, expected.tier.rawValue, actual.tier.rawValue)
         check(
-            .clearCacheOnStreamChunk,
-            String(expected.clearCacheOnStreamChunk),
-            String(actual.clearCacheOnStreamChunk)
-        )
-        check(
             .clearCacheAfterGeneration,
             String(expected.clearCacheAfterGeneration),
             String(actual.clearCacheAfterGeneration)
-        )
-        check(
-            .tokenMemoryClearCadence,
-            String(expected.tokenMemoryClearCadence),
-            String(actual.tokenMemoryClearCadence)
         )
         check(
             .talkerKVGeneratedWindow,

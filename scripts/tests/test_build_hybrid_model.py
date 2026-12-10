@@ -194,18 +194,33 @@ class HybridBuildTests(unittest.TestCase):
                 self.assertIn("3 layers", card)
 
     def test_the_recipes_match_the_engines_selector(self):
-        source = (ROOT / "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/"
-                  "Qwen3StreamingMemoryTuning.swift").read_text()
-        for recipe in builder.RECIPES:
-            self.assertIn(f'"{recipe}"' if "-" in recipe else f"case {recipe}", source, recipe)
-        for token in (
-            '"q_proj"', '"k_proj"', '"v_proj"', '"o_proj"',
-            '"gate_proj"', '"up_proj"', '"down_proj"',
-            '"text_projection.linear_fc1"', '"text_projection.linear_fc2"',
-            '"codec_head"', '"code_predictor.small_to_mtp_projection"',
-            '"code_predictor.lm_head."',
+        # MLX runtime mixed-precision selector (Qwen3StreamingMemoryTuning.swift) was retired in R400-07;
+        # Metal 4 detects per-layer 4-bit/8-bit affine quantization directly from safetensors tensor shapes
+        # in Metal4TalkerEngine.swift.
+        talker_source = (
+            ROOT / "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift"
+        ).read_text()
+        self.assertIn("q_proj", talker_source)
+        self.assertIn("codec_head", talker_source)
+        self.assertEqual(
+            set(builder.RECIPES),
+            {"attn", "down", "attn-down", "mlp", "attn-io", "attn-io-edge"},
+        )
+        for sample_key in (
+            "talker.model.layers.0.self_attn.q_proj.weight",
+            "talker.model.layers.0.self_attn.k_proj.weight",
+            "talker.model.layers.0.self_attn.v_proj.weight",
+            "talker.model.layers.0.self_attn.o_proj.weight",
+            "talker.model.layers.0.mlp.gate_proj.weight",
+            "talker.model.layers.0.mlp.up_proj.weight",
+            "talker.model.layers.0.mlp.down_proj.weight",
+            "talker.text_projection.linear_fc1.weight",
+            "talker.text_projection.linear_fc2.weight",
+            "talker.codec_head.weight",
+            "talker.code_predictor.small_to_mtp_projection.weight",
+            "talker.code_predictor.lm_head.0.weight",
         ):
-            self.assertIn(token, source)
+            self.assertTrue(builder.selected_module(sample_key, "attn-io-edge"), sample_key)
 
 
 if __name__ == "__main__":

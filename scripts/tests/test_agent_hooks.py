@@ -1395,6 +1395,16 @@ class CommitLintTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("main", result.stderr)
 
+    def test_commit_on_v4_0_is_allowed_while_push_stays_blocked(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.repo(root, branch="v4.0")
+            commit_result = self.lint(root)
+            self.assertEqual(commit_result.returncode, 0, commit_result.stderr)
+            push_result = self.lint(root, "git pu" "sh origin v4.0")
+            self.assertEqual(push_result.returncode, 2, push_result.stderr)
+            self.assertIn("only main is pushed", push_result.stderr)
+
     def test_global_git_options_before_the_commit_do_not_bypass_the_lint(self):
         commit = "com" "mit"
         with tempfile.TemporaryDirectory() as temp:

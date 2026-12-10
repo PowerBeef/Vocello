@@ -92,7 +92,7 @@ ATTRIBUTION = (
     "scripts/attribution_manifest.py", *JSONIO, "config/third-party-attribution-policy.json",
     "config/licenses/", "config/notices/", "config/language-normalization/", "LICENSE", "project.yml",
     "Packages/VocelloQwen3Core/LICENSE", "Packages/VocelloQwen3Core/NOTICES.md",
-    "Packages/VocelloQwen3Core/ORIGINS.md", "Packages/VocelloQwen3Core/Package.resolved", SWIFT_LOCK,
+    "Packages/VocelloQwen3Core/ORIGINS.md", "Packages/VocelloQwen3Core/Package.swift", SWIFT_LOCK,
     "Sources/Resources/qwenvoice_production_model_catalog.json",
     "Sources/Resources/third_party_attributions.json",
 )
@@ -139,7 +139,7 @@ VALIDATORS: tuple[Validator, ...] = (
         "scripts/entitlement_contract.py", "scripts/release.sh", "scripts/verify_release_bundle.sh",
         "config/macos-entitlement-policy.json", "project.yml", SWIFT_LOCK,
         # The policy's scannedSourceRoots.
-        "Sources/", "Packages/VocelloQwen3Core/Sources/")),
+        "Sources/", "Packages/VocelloQwen3Core/Sources/", "Packages/VocelloMetal4Core/Sources/")),
     _reads(PYTHON, "scripts/support_contact_contract.py", "validate", inputs=(
         "scripts/support_contact_contract.py", *JSONIO, "config/support-contact.json", "website/public/",
         "website/src/", "Sources/iOS/")),

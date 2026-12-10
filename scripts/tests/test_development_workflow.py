@@ -220,11 +220,13 @@ class CheckPlanTests(unittest.TestCase):
 
         self.assertEqual(plan("config/ios-memory-budget-policy.json"),
                          ["scripts/macos_test.sh core-test --only StartupReliabilityDiagnosticsV2Tests"])
+        self.assertEqual(plan("config/audio-qc-stage0-observations.json"),
+                         ["scripts/macos_test.sh core-test --only AudioQCSignalObservationTests"])
         self.assertEqual(plan("scripts/tests/fixtures/language_normalization.json"),
                          ["scripts/macos_test.sh core-test --only WordErrorRateTests"])
         # No focused runner: a reader without a test class (the quarantine helper) or
-        # the owned runtime package's tests; lane scripts and build configs run it all.
-        for path in ("config/test-quarantine.json", "config/audio-qc-stage0-observations.json",
+        # lane scripts and build configs run it all.
+        for path in ("config/test-quarantine.json",
                      "scripts/macos_test.sh", "scripts/lib/xctest_summary.py", "config/toolchain.json"):
             with self.subTest(path=path):
                 self.assertEqual(plan(path), ["scripts/macos_test.sh test"])

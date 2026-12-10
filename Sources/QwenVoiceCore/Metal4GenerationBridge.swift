@@ -1,0 +1,1905 @@
+import AVFoundation
+import CryptoKit
+import Foundation
+import os
+import Synchronization
+internal import VocelloMetal4Core
+import VocelloQwen3Core
+
+/// `os_signpost` correlation for Metal 4 generation matching the exact
+/// subsystem, interval names, and `runID/generationID/takeIndex/cell` payload
+/// expected by `scripts/publish_benchmark_history.py` and `trace_intervals.py`.
+enum Metal4RuntimeSignposts {
+    static let signposter = OSSignposter(
+        subsystem: "com.qwenvoice.engine",
+        category: "NativeRuntime"
+    )
+
+    struct Correlation: Sendable, Equatable {
+        let runID: String
+        let generationID: String
+        let takeIndex: String
+        let cell: String
+
+        static func current(
+            generationID: UUID,
+            benchNotes: [String: String] = BenchRunContext.telemetryNotes()
+        ) -> Correlation {
+            Correlation(
+                runID: benchNotes["benchRunID"] ?? "not-bench",
+                generationID: generationID.uuidString,
+                takeIndex: benchNotes["benchTakeIndex"] ?? "not-bench",
+                cell: benchNotes["benchCell"] ?? "not-bench"
+            )
+        }
+
+        var nativeCorrelation: NativeSignpostCorrelation {
+            NativeSignpostCorrelation(
+                runID: runID,
+                generationID: generationID,
+                takeIndex: takeIndex,
+                cell: cell
+            )
+        }
+    }
+}
+
+/// Bridges `GenerationRequest` and the production `QwenVoiceCore` publication
+/// pipeline (limiter, runaway-silence stop, atomic hidden staging WAV,
+/// pre-marking silence measurement `RF-53`, Metal 4 AudioSeal `0x56C0` +
+/// `WAVProvenanceChunk`, Fast QC gate, SHA-256 receipt) onto
+/// `Metal4SpeechEngineActor` for both single takes (`B = 1`) and Mac `16 GB+`
+/// continuous-batching runs (`B = 2..4`, `R400-05`).
+enum Metal4GenerationBridge {
+    /// Reference-parity and experimental A/B options resolved once at the host
+    /// boundary. Distribution iOS builds omit every environment read and fix
+    /// all options to shipped production defaults (Guideline 2.5.19).
+    struct ReferenceParityOptions: Sendable, Equatable {
+        let mimiDecoderSlidingWindow: Int?
+        let mimiEncoderSplitHalfRotary: Bool
+        let trimReferenceEdges: Bool
+        let referenceTrailingSilenceSamples: Int
+        let primeCloneDecoder: Bool
+        let iclTargetSpaceOnlyBeforeSpacedScripts: Bool
+
+        static let production = ReferenceParityOptions(
+            mimiDecoderSlidingWindow: nil,
+            mimiEncoderSplitHalfRotary: false,
+            trimReferenceEdges: true,
+            referenceTrailingSilenceSamples: 0,
+            primeCloneDecoder: true,
+            iclTargetSpaceOnlyBeforeSpacedScripts: true
+        )
+
+        static func resolved(
+            environment: [String: String] = ProcessInfo.processInfo.environment
+        ) -> ReferenceParityOptions {
+            #if os(iOS)
+            _ = environment
+            return .production
+            #else
+            func normalized(_ key: String) -> String? {
+                RuntimeDebugGate.value(for: key, environment: environment)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+            }
+            let decoderWindow: Int? = (normalized("QWENVOICE_DECODER_WINDOW") == "on") ? 72 : nil
+            let splitHalfRotary = (normalized("QWENVOICE_ENCODER_ROTARY") == "split-half")
+            let trimEdges = (normalized("QWENVOICE_REFERENCE_EDGES") != "as-given")
+            let trailingSilence = (normalized("QWENVOICE_REFERENCE_PADDING") == "half-second") ? 12_000 : 0
+            let primeHistory = (normalized("QWENVOICE_CLONE_DECODER_HISTORY") != "cold")
+            let spaceOnlySpaced = (normalized("QWENVOICE_ICL_TARGET_SPACE") != "every-target")
+            return ReferenceParityOptions(
+                mimiDecoderSlidingWindow: decoderWindow,
+                mimiEncoderSplitHalfRotary: splitHalfRotary,
+                trimReferenceEdges: trimEdges,
+                referenceTrailingSilenceSamples: trailingSilence,
+                primeCloneDecoder: primeHistory,
+                iclTargetSpaceOnlyBeforeSpacedScripts: spaceOnlySpaced
+            )
+            #endif
+        }
+    }
+
+    struct TelemetryContext: Sendable {
+        let telemetryRecorder: NativeTelemetryRecorder?
+        let telemetrySampler: NativeTelemetrySampler?
+        let telemetryTerminalPolicy: NativeTelemetryTerminalPolicy
+        let diagnosticAppSupportBox: DiagnosticAppSupportBox?
+        let memoryPolicy: NativeMemoryPolicy
+        let loadCapabilityProfile: NativeLoadCapabilityProfile
+        let modelRuntimeIdentity: ModelRuntimeIdentity
+        let warmState: EngineWarmState
+        let retryAttempt: Int
+        let clonePromptCacheHit: Bool?
+
+        var workPlan: NativeTelemetryWorkPlan {
+            NativeTelemetryWorkPlan(
+                mode: NativeTelemetryMode.current(),
+                recorderPresent: telemetryRecorder != nil,
+                sampleIntervalAvailable: telemetrySampler != nil
+            )
+        }
+    }
+
+    struct PreparedSynthesisItem: Sendable {
+        let request: GenerationRequest
+        let generationID: UUID
+        let requestID: Int
+        let spokenText: String
+        let samplingConfiguration: VocelloQwen3SamplingConfiguration
+        let synthesisRequest: Metal4Qwen3Synthesizer.SynthesisRequest
+        let markingConfiguration: AudioMarkingConfiguration?
+        let requestReceipt: GenerationRequestReceipt
+        let telemetry: TelemetryContext
+    }
+
+    private struct ResolvedClonePreparation: Sendable {
+        let prompt: Metal4Qwen3VoiceClonePrompt
+        let resolvedTranscript: String?
+        let transcriptMode: ResolvedCloneTranscriptMode
+        let referenceAudioDigest: String?
+        let normalizedReferenceAudioDigest: String?
+        let cacheHit: Bool
+    }
+
+    final class AllocatorStageTracker: Sendable {
+        private let enabled: Bool
+        private let snapshotProvider: @Sendable () -> NativeMLXMemorySnapshot
+        private let stages = Mutex<[String: NativeMLXMemorySnapshot]>([:])
+
+        init(
+            enabled: Bool,
+            snapshotProvider: @escaping @Sendable () -> NativeMLXMemorySnapshot = {
+                NativeMemoryPolicyResolver.stageSnapshot()
+            }
+        ) {
+            self.enabled = enabled
+            self.snapshotProvider = snapshotProvider
+        }
+
+        func record(_ stage: String) {
+            guard enabled else { return }
+            let captured = snapshotProvider()
+            stages.withLock { $0[stage] = captured }
+        }
+
+        func snapshot() -> [String: NativeMLXMemorySnapshot]? {
+            guard enabled else { return nil }
+            let captured = stages.withLock { $0 }
+            return captured.isEmpty ? nil : captured
+        }
+    }
+
+    private struct ChunkStreamState {
+        let writer: IncrementalPCM16WAVFileWriter
+        let scratchBuffer: PCM16ScratchBuffer
+        var runawaySilence = RunawaySilenceTracker()
+        var totalFramesWritten: Int64 = 0
+        var chunkSequence: UInt64 = 0
+        var seamFrameOffsets: [Int] = []
+        var pcmScratch: [Int16] = []
+    }
+
+    /// Refuses a one-off clone reference that fails quality checks (too long or
+    /// near-silent) before paying to load the model (G-11 / RF-51).
+    @concurrent static func validateOneOffCloneReferenceIfNeeded(
+        _ reference: CloneReference
+    ) async throws {
+        guard reference.preparedVoiceID == nil else { return }
+        let warnings = await CloneReferenceQuality.measuredWarnings(
+            forReferenceAt: reference.audioURL
+        )
+        guard warnings != [CloneReferenceQuality.unreadableToken] else { return }
+        let blocking = PreparedVoiceQualityWarning.blockingTokens(in: warnings)
+        guard blocking.isEmpty else {
+            throw CloneReferenceQuality.Rejection(tokens: blocking)
+        }
+    }
+
+    /// Normalizes `reference` and caches its Metal 4 speaker embedding / ICL
+    /// speech-tokenizer codes inside `actor` for instant reuse on the next take.
+    @concurrent static func primeCloneReference(
+        modelID: String,
+        reference: CloneReference,
+        actor: Metal4SpeechEngineActor,
+        audioPreparationService: any AudioPreparationService,
+        normalizedCloneReferenceDirectory: URL,
+        voicesDirectory: URL?,
+        parityOptions: ReferenceParityOptions,
+        skipOneOffValidation: Bool = false
+    ) async throws -> String {
+        _ = voicesDirectory
+        if !skipOneOffValidation {
+            try await validateOneOffCloneReferenceIfNeeded(reference)
+        }
+        _ = try await resolveClonePreparation(
+            modelID: modelID,
+            reference: reference,
+            actor: actor,
+            audioPreparationService: audioPreparationService,
+            normalizedCloneReferenceDirectory: normalizedCloneReferenceDirectory,
+            parityOptions: parityOptions
+        )
+        let requestedTranscript = NativePreparedCloneConditioningCache.normalizedTranscript(
+            reference.transcript
+        )
+        return GenerationSemantics.cloneReferenceIdentityKey(
+            modelID: modelID,
+            refAudio: reference.audioPath,
+            refText: requestedTranscript,
+            storedTranscriptBypassed: reference.bypassesStoredTranscript
+        )
+    }
+
+    @concurrent private static func resolveClonePreparation(
+        modelID: String,
+        reference: CloneReference,
+        actor: Metal4SpeechEngineActor,
+        audioPreparationService: any AudioPreparationService,
+        normalizedCloneReferenceDirectory: URL,
+        parityOptions: ReferenceParityOptions
+    ) async throws -> ResolvedClonePreparation {
+        let sourceURL = reference.audioURL
+        let referenceFingerprint = try NativePreparedCloneConditioningCache.stableCloneReferenceFingerprint(
+            for: sourceURL
+        )
+        let requestedTranscript = NativePreparedCloneConditioningCache.normalizedTranscript(
+            reference.transcript
+        )
+        let transcriptResolution = try NativePreparedCloneConditioningCache.resolveTranscript(
+            requestedTranscript: requestedTranscript,
+            normalizedAudioURL: sourceURL,
+            readsSavedVoiceSidecar: NativePreparedCloneConditioningCache.readsTranscriptSidecar(
+                for: reference
+            )
+        )
+        let effectiveTranscript = transcriptResolution.transcript
+        let iclMode = effectiveTranscript != nil
+        let digest = Self.cloneConditioningDigest(
+            modelID: modelID,
+            audioFingerprint: referenceFingerprint,
+            transcript: effectiveTranscript,
+            iclMode: iclMode,
+            parityOptions: parityOptions
+        )
+
+        // S-04: check the actor's clone prompt cache BEFORE calling normalizeAudio,
+        // re-hashing the files, or decoding PCM from disk.
+        if let cached = await actor.cachedClonePrompt(for: digest) {
+            return ResolvedClonePreparation(
+                prompt: cached.prompt,
+                resolvedTranscript: effectiveTranscript,
+                transcriptMode: transcriptResolution.mode,
+                referenceAudioDigest: cached.referenceAudioDigest,
+                normalizedReferenceAudioDigest: cached.normalizedReferenceAudioDigest,
+                cacheHit: true
+            )
+        }
+
+        let normRequest: AudioPreparationRequest
+        if NativeAudioPreparationService.isCanonicalWAV(at: sourceURL) {
+            normRequest = AudioPreparationRequest(inputURL: sourceURL)
+        } else {
+            let fileName = NativePreparedCloneConditioningCache.stableNormalizedCloneReferenceFileName(
+                for: sourceURL,
+                referenceFingerprint: referenceFingerprint
+            )
+            let outURL = normalizedCloneReferenceDirectory.appendingPathComponent(fileName)
+            normRequest = AudioPreparationRequest(
+                inputURL: sourceURL,
+                outputURL: outURL,
+                outputReuseFingerprint: referenceFingerprint
+            )
+        }
+        let normResult = try await audioPreparationService.normalizeAudio(normRequest)
+        let referenceAudioDigest = try? SamplingTakeEvidence.sha256FileDigest(at: normResult.sourceURL)
+        let normalizedReferenceAudioDigest = try? SamplingTakeEvidence.sha256FileDigest(
+            at: normResult.normalizedURL
+        )
+
+        let samples = try loadCanonicalMono24kHzSamples(from: normResult.normalizedURL)
+        let prompt = try await actor.extractClonePrompt(
+            referenceAudio24kHz: samples,
+            refText: effectiveTranscript,
+            iclMode: iclMode,
+            conditioningDigest: digest,
+            trimAndFadeEdges: parityOptions.trimReferenceEdges,
+            trailingSilenceSamples: parityOptions.referenceTrailingSilenceSamples,
+            referenceAudioDigest: referenceAudioDigest,
+            normalizedReferenceAudioDigest: normalizedReferenceAudioDigest
+        )
+        return ResolvedClonePreparation(
+            prompt: prompt,
+            resolvedTranscript: effectiveTranscript,
+            transcriptMode: transcriptResolution.mode,
+            referenceAudioDigest: referenceAudioDigest,
+            normalizedReferenceAudioDigest: normalizedReferenceAudioDigest,
+            cacheHit: false
+        )
+    }
+
+    /// Validates that `capabilities` supports the clone conditioning path
+    /// required by `request`, matching `NativeEngineRuntime` capability checks.
+    static func validateCloneConditioningCapability(
+        for request: GenerationRequest,
+        capabilities: Qwen3TTSModelCapabilities
+    ) throws {
+        guard case .clone(let reference) = request.payload else { return }
+        guard capabilities.supportsVoiceClone else {
+            throw Qwen3TTSRuntimeProfileError.unsupportedCapability(
+                "The selected model does not declare Voice Cloning support."
+            )
+        }
+        let conditioningMode = NativePreparedCloneConditioningCache
+            .anticipatedConditioningMode(for: reference)
+        if conditioningMode.isXVectorOnly, !capabilities.supportsXVectorOnlyClone {
+            throw Qwen3TTSRuntimeProfileError.unsupportedCapability(
+                "The selected model does not declare audio-only x-vector clone conditioning support."
+            )
+        }
+    }
+
+    /// Resolves a `GenerationRequest` into an immutable `Metal4Qwen3Synthesizer.SynthesisRequest`,
+    /// normalizing clone reference audio and extracting clone conditioning through
+    /// `actor` when `request.payload` is `.clone`.
+    @concurrent static func prepareItem(
+        request: GenerationRequest,
+        resolvedGenerationID: UUID? = nil,
+        modelDescriptor: ModelAssetDescriptor,
+        modelDirectory: URL,
+        actor: Metal4SpeechEngineActor,
+        audioPreparationService: any AudioPreparationService,
+        normalizedCloneReferenceDirectory: URL,
+        voicesDirectory: URL?,
+        speakerNativeLanguages: [String: String],
+        samplingConfiguration: VocelloQwen3SamplingConfiguration,
+        parityOptions: ReferenceParityOptions,
+        warmState: EngineWarmState,
+        operationGeneration: UInt64,
+        requestID: Int = 1,
+        loadCapabilityProfile: NativeLoadCapabilityProfile = .fullCapabilities,
+        retryAttempt: Int = 0,
+        telemetryRecorder: NativeTelemetryRecorder? = nil,
+        telemetrySampler: NativeTelemetrySampler? = nil,
+        telemetryTerminalPolicy: NativeTelemetryTerminalPolicy = .publish,
+        diagnosticAppSupportBox: DiagnosticAppSupportBox? = nil,
+        streamingOverride: Bool? = nil,
+        skipOneOffValidation: Bool = false
+    ) async throws -> PreparedSynthesisItem {
+        _ = voicesDirectory
+        try GenerationSemantics.validateQwenPromptContract(for: request)
+        // CORE-19: refuse a script that cannot fit in the single-take codec
+        // token budget before running prompt preparation or Talker decode.
+        if SingleTakeCodecBudget.certainlyExceeds(
+            text: request.text,
+            maximumCodecTokens: samplingConfiguration.maxNewTokens
+        ) {
+            throw NativeRuntimeError.scriptTooLongForTake()
+        }
+        let generationID = resolvedGenerationID ?? request.generationID ?? UUID()
+        let spokenText: String
+        do {
+            spokenText = try SpokenTextPlanner.plan(originalText: request.text).spokenText
+        } catch {
+            throw MLXTTSEngineError.unsupportedRequest(
+                "Spoken-text planning rejected the script: \(error)"
+            )
+        }
+
+        guard let capabilities = modelDescriptor.model.qwen3Capabilities else {
+            throw Qwen3TTSRuntimeProfileError.invalidMetadata(
+                "Model '\(modelDescriptor.id)' is missing Qwen3-TTS capability metadata."
+            )
+        }
+        try Self.validateCloneConditioningCapability(for: request, capabilities: capabilities)
+        var resolvedCloneTranscript: String?
+        var resolvedTranscriptMode: ResolvedCloneTranscriptMode?
+        var referenceAudioDigest: String?
+        var normalizedReferenceAudioDigest: String?
+        var clonePromptCacheHit: Bool?
+        var clonePrompt: Metal4Qwen3VoiceClonePrompt?
+
+        if case .clone(let reference) = request.payload {
+            if !skipOneOffValidation {
+                do {
+                    try await validateOneOffCloneReferenceIfNeeded(reference)
+                } catch let rejection as CloneReferenceQuality.Rejection {
+                    throw NativeRuntimeError.wrapping(
+                        rejection,
+                        stage: .clonePreparation,
+                        message: rejection.localizedDescription
+                    )
+                }
+            }
+            let clonePreparation = try await resolveClonePreparation(
+                modelID: request.modelID,
+                reference: reference,
+                actor: actor,
+                audioPreparationService: audioPreparationService,
+                normalizedCloneReferenceDirectory: normalizedCloneReferenceDirectory,
+                parityOptions: parityOptions
+            )
+            resolvedCloneTranscript = clonePreparation.resolvedTranscript
+            resolvedTranscriptMode = clonePreparation.transcriptMode
+            referenceAudioDigest = clonePreparation.referenceAudioDigest
+            normalizedReferenceAudioDigest = clonePreparation.normalizedReferenceAudioDigest
+            clonePromptCacheHit = clonePreparation.cacheHit
+            clonePrompt = clonePreparation.prompt
+        }
+
+        let speakerNativeLanguage: String? = {
+            if case .custom(let speakerID, _) = request.payload {
+                return speakerNativeLanguages[speakerID.lowercased()]
+            }
+            return nil
+        }()
+
+        let prompt = GenerationSemantics.qwen3PromptAssembly(
+            for: request,
+            capabilities: capabilities,
+            resolvedCloneTranscript: resolvedCloneTranscript,
+            spokenText: spokenText,
+            speakerNativeLanguage: speakerNativeLanguage
+        )
+
+        let mode: Metal4Qwen3Synthesizer.SynthesisMode
+        let receiptConditioningMode: String
+        switch request.payload {
+        case .custom:
+            mode = .customVoice(
+                speaker: prompt.speakerID ?? GenerationSemantics.canonicalCustomWarmSpeaker,
+                instruct: prompt.instruct
+            )
+            receiptConditioningMode = "custom_voice"
+        case .design:
+            mode = .voiceDesign(voiceDescription: prompt.instruct ?? "")
+            receiptConditioningMode = "voice_design"
+        case .clone:
+            guard let clonePrompt else {
+                throw MLXTTSEngineError.unsupportedRequest(
+                    "Voice Cloning needs a validated conditioning prompt."
+                )
+            }
+            mode = .voiceClone(clonePrompt)
+            receiptConditioningMode = resolvedCloneTranscript == nil
+                ? "clone_audio_only"
+                : "clone_transcript_backed"
+        }
+
+        let refParity = samplingConfiguration.referenceParity ?? .production
+        let textConditioningMode: Metal4Qwen3TextConditioningMode = refParity.fullTextConditioning
+            ? .fullTextNonStreaming
+            : .streamingTrailingText
+
+        // Metal 4 Talker/CodePredictor sampling uses Philox4x32-10 GPU RNG:
+        // deterministic per seed and bit-identical between B = 1 and B = 2..4
+        // (verified by `VocelloMetal4CoreTests` batch-identity and greedy
+        // parity suites). The intentional seed-sequence transition from 3.x
+        // MLX Threefry2x32 is gated by the pre-registered RF-57 screen in R400-06.
+        let talkerSampling = Metal4TalkerEngine.SamplingConfig(
+            temperature: samplingConfiguration.talker.temperature,
+            topP: samplingConfiguration.talker.topP,
+            topK: samplingConfiguration.talker.topK,
+            minP: samplingConfiguration.talker.minP,
+            repetitionPenalty: samplingConfiguration.repetitionPenalty,
+            seed: samplingConfiguration.effectiveSeed,
+            reinsertsEOSAfterFiltering: !refParity.filtersEOS
+        )
+        let subtalkerSampling = Metal4TalkerEngine.SamplingConfig(
+            temperature: samplingConfiguration.subtalker.temperature,
+            topP: samplingConfiguration.subtalker.topP,
+            topK: samplingConfiguration.subtalker.topK,
+            minP: samplingConfiguration.subtalker.minP,
+            repetitionPenalty: 1.0,
+            seed: samplingConfiguration.effectiveSeed &+ 0x9E37_79B9_7F4A_7C15,
+            reinsertsEOSAfterFiltering: false
+        )
+
+        let memoryPolicy = NativeMemoryPolicyResolver.policy(
+            mode: request.mode,
+            isBatch: request.batchTotal != nil
+        )
+        let effectiveInterval = NativeMemoryPolicyResolver.effectiveStreamingInterval(
+            requested: request.streamingInterval,
+            request: request,
+            policy: memoryPolicy
+        )
+        let chunkPolicy = StreamChunkPolicy.currentShippingDefault(
+            for: request.mode,
+            effectiveStreamingInterval: effectiveInterval
+        )
+        let shouldStream = streamingOverride ?? request.shouldStream
+        let synthesisRequest = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: spokenText,
+            language: prompt.language,
+            mode: mode,
+            textConditioningMode: textConditioningMode,
+            talkerSampling: talkerSampling,
+            subtalkerSampling: subtalkerSampling,
+            maxNewTokens: samplingConfiguration.maxNewTokens,
+            minimumFramesBeforeEOS: 2,
+            eosSuppressionFrames: samplingConfiguration.eosSuppressionFrames,
+            kvWindow: NativeMemoryPolicyResolver.resolvedTalkerKVGeneratedWindow(),
+            streaming: shouldStream,
+            firstChunkFrames: chunkPolicy.firstCodecFrames,
+            laterChunkFrames: chunkPolicy.laterCodecFrames,
+            primeCloneDecoder: parityOptions.primeCloneDecoder,
+            iclTargetSpaceOnlyBeforeSpacedScripts: parityOptions.iclTargetSpaceOnlyBeforeSpacedScripts,
+            applyWatermark: false // Applied at publication seam via AudioPublicationMarker (RF-53)
+        )
+
+        let markingConfig = AudioMarkingConfiguration.resolve(
+            modelDirectory: modelDirectory,
+            modelID: request.modelID,
+            mode: request.mode.rawValue
+        )
+        let modelRuntimeIdentity = Self.makeModelRuntimeIdentity(
+            for: modelDescriptor,
+            modelDirectory: modelDirectory,
+            capabilityProfile: loadCapabilityProfile,
+            request: request,
+            referenceAudioDigest: referenceAudioDigest
+        )
+        let receipt = GenerationRequestReceipt(
+            request: request,
+            resolvedInstruction: prompt.instruct,
+            instructionLanguage: prompt.instructionLanguage,
+            modelFacingText: spokenText,
+            modelFacingLanguage: prompt.language,
+            conditioningMode: receiptConditioningMode,
+            referenceTranscript: resolvedCloneTranscript,
+            referenceAudioDigest: referenceAudioDigest,
+            normalizedReferenceAudioDigest: normalizedReferenceAudioDigest,
+            referenceTranscriptSource: resolvedTranscriptMode?.rawValue,
+            modelRuntimeIdentity: modelRuntimeIdentity,
+            samplingPolicy: Self.receiptSamplingPolicy(samplingConfiguration),
+            samplingEOSSuppressionFrames: samplingConfiguration.eosSuppressionFrames,
+            generationID: generationID,
+            effectiveSeed: samplingConfiguration.effectiveSeed,
+            warmState: warmState,
+            predecessorIdentityDigest: BenchRunContext.telemetryNotes()["startupPredecessorIdentityDigest"],
+            retryAttempt: retryAttempt,
+            operationGeneration: operationGeneration
+        )
+        let telemetryContext = TelemetryContext(
+            telemetryRecorder: telemetryRecorder,
+            telemetrySampler: telemetrySampler,
+            telemetryTerminalPolicy: telemetryTerminalPolicy,
+            diagnosticAppSupportBox: diagnosticAppSupportBox,
+            memoryPolicy: memoryPolicy,
+            loadCapabilityProfile: loadCapabilityProfile,
+            modelRuntimeIdentity: modelRuntimeIdentity,
+            warmState: warmState,
+            retryAttempt: retryAttempt,
+            clonePromptCacheHit: clonePromptCacheHit
+        )
+        return PreparedSynthesisItem(
+            request: request,
+            generationID: generationID,
+            requestID: requestID,
+            spokenText: spokenText,
+            samplingConfiguration: samplingConfiguration,
+            synthesisRequest: synthesisRequest,
+            markingConfiguration: markingConfig,
+            requestReceipt: receipt,
+            telemetry: telemetryContext
+        )
+    }
+
+    /// Executes a single Metal 4 take end-to-end with live chunk streaming,
+    /// `PCM16StreamLimiter`, runaway-silence stop, atomic hidden staging WAV,
+    /// `RF-53` pre-marking silence measurement, Metal 4 AudioSeal `0x56C0` +
+    /// `WAVProvenanceChunk`, Fast QC gate, and atomic publication.
+    @concurrent static func runSingle(
+        item: PreparedSynthesisItem,
+        actor: Metal4SpeechEngineActor,
+        cancellationIngress: GenerationCancellationIngress,
+        emitEvent: @escaping @Sendable @concurrent (UUID, GenerationEvent) async -> Void
+    ) async throws -> GenerationResult {
+        NativeMemoryPolicyResolver.resetPeakMemory()
+        let signpostCorrelation = Metal4RuntimeSignposts.Correlation.current(
+            generationID: item.generationID
+        )
+        let generationSignpostID = Metal4RuntimeSignposts.signposter.makeSignpostID()
+        let generationSignpost = Metal4RuntimeSignposts.signposter.beginInterval(
+            "Native Generation Stream",
+            id: generationSignpostID,
+            "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
+        )
+        defer {
+            Metal4RuntimeSignposts.signposter.endInterval(
+                "Native Generation Stream",
+                generationSignpost,
+                "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
+            )
+        }
+        let sampleRate = await actor.sampleRate()
+        let outputURL = URL(fileURLWithPath: item.request.outputPath)
+        let previewDataPolicy = NativeStreamingPreviewDataPolicy.current()
+        let itemStreams = item.synthesisRequest.streaming
+        let suppressesPreview = !itemStreams
+            || previewDataPolicy == .skip
+            || item.request.suppressStreamingPreview == true
+        let telemetryTerminalGate = NativeTelemetryTerminalGate()
+        let allocatorStages = AllocatorStageTracker(enabled: item.telemetry.workPlan.writesSink)
+
+        do {
+            try FileManager.default.createDirectory(
+                at: outputURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+
+            let writer = try IncrementalPCM16WAVFileWriter(
+                sampleRate: sampleRate,
+                outputURL: outputURL,
+                signpostCorrelation: signpostCorrelation.nativeCorrelation
+            )
+            let scratch = PCM16ScratchBuffer()
+            if item.request.mode == .clone {
+                scratch.configureLeadingSilenceGate(.cloneEdgeV1, sampleRate: sampleRate)
+            }
+            let streamStateLock = Mutex<ChunkStreamState?>(
+                ChunkStreamState(writer: writer, scratchBuffer: scratch)
+            )
+            defer {
+                streamStateLock.withLock { state in
+                    state?.writer.discard()
+                    state = nil
+                }
+            }
+
+            // Strict FIFO async bridge: synchronous GPU audio callbacks enqueue
+            // chunks without blocking Metal, and every chunk finishes draining to
+            // `eventRouter` before any terminal event is yielded.
+            let (chunkStream, chunkContinuation) = AsyncStream<GenerationEvent>.makeStream()
+            let chunkDrainTask = Task { @concurrent in
+                var markedFirstChunk = false
+                for await event in chunkStream {
+                    await emitEvent(item.generationID, event)
+                    if !markedFirstChunk {
+                        markedFirstChunk = true
+                        await item.telemetry.telemetryRecorder?.mark(
+                            stage: GenerationStartupBoundary.firstPublishedStreamChunk.telemetryStage
+                        )
+                        await item.telemetry.telemetrySampler?.captureBoundary("first_chunk")
+                        allocatorStages.record("first_chunk")
+                    }
+                }
+            }
+
+            await item.telemetry.telemetryRecorder?.mark(stage: .streamStartup)
+            await item.telemetry.telemetrySampler?.captureBoundary("session_start")
+            allocatorStages.record("before_stream")
+            await item.telemetry.telemetryRecorder?.mark(
+                stage: GenerationStartupBoundary.engineOpened.telemetryStage
+            )
+            let synthResult: Metal4Qwen3Synthesizer.SynthesisResult
+            do {
+                synthResult = try await actor.synthesizeSingle(
+                    item.synthesisRequest,
+                    onAudioChunk: { rawChunk in
+                        guard !rawChunk.isEmpty else { return }
+                        let emittedChunk: GenerationChunk? = try streamStateLock.withLock { state in
+                            guard var current = state else { return nil }
+                            current.scratchBuffer.convertLimited(rawChunk, into: &current.pcmScratch)
+                            if let runaway = current.runawaySilence.observeChunk(
+                                current.pcmScratch,
+                                streaming: itemStreams,
+                                sampleRate: sampleRate
+                            ) {
+                                state = current
+                                throw runaway
+                            }
+                            guard !current.pcmScratch.isEmpty else {
+                                state = current
+                                return nil
+                            }
+                            if current.totalFramesWritten > 0 {
+                                current.seamFrameOffsets.append(Int(current.totalFramesWritten))
+                            }
+                            let frameOffset = current.totalFramesWritten
+                            try current.writer.append(pcmSamples: current.pcmScratch)
+                            current.totalFramesWritten += Int64(current.pcmScratch.count)
+                            let seq = current.chunkSequence
+                            current.chunkSequence &+= 1
+                            let chunk = Self.makeStreamingChunk(
+                                generationID: item.generationID,
+                                requestID: item.requestID,
+                                mode: item.request.mode.rawValue,
+                                spokenText: item.spokenText,
+                                sampleRate: sampleRate,
+                                frameOffset: frameOffset,
+                                totalFramesWritten: current.totalFramesWritten,
+                                pcmSamples: current.pcmScratch,
+                                scratchBuffer: current.scratchBuffer,
+                                chunkSequence: seq,
+                                itemStreams: itemStreams,
+                                suppressesPreview: suppressesPreview
+                            )
+                            state = current
+                            return chunk
+                        }
+                        if let emittedChunk {
+                            chunkContinuation.yield(.chunk(emittedChunk))
+                        }
+                    },
+                    isCancelled: { cancellationIngress.reason != nil || Task.isCancelled }
+                )
+                chunkContinuation.finish()
+                await chunkDrainTask.value
+            } catch {
+                chunkContinuation.finish()
+                await chunkDrainTask.value
+                throw error
+            }
+
+            try cancellationIngress.checkCancellation()
+            if synthResult.finishReason == .cancelled {
+                throw CancellationError()
+            }
+            guard synthResult.finishReason == .endOfSequence else {
+                throw NativeRuntimeError.maximumTokenLimit()
+            }
+
+            let finalizedState = streamStateLock.withLock { state -> ChunkStreamState? in
+                let taken = state
+                state = nil
+                return taken
+            }
+            guard let finalState = finalizedState else {
+                throw MLXTTSEngineError.generationFailed("Metal 4 output writer state missing.")
+            }
+            defer { finalState.writer.discard() }
+
+            guard finalState.totalFramesWritten > 0 else {
+                if finalState.scratchBuffer.leadingSilenceMetrics.suppressedAllAudio {
+                    throw StreamingExecutionContext.finalAudioQCRejectionError(flags: ["empty"])
+                }
+                throw VocelloQwen3GenerationOutputFailure.noAudioProduced
+            }
+
+            await item.telemetry.telemetryRecorder?.mark(stage: .streamGenerationEnded)
+            await item.telemetry.telemetrySampler?.captureBoundary("final_audio_materialized")
+            let result = try await finalizeAndPublishStagedWAV(
+                item: item,
+                writer: finalState.writer,
+                limiterMetrics: finalState.scratchBuffer.limiterMetrics,
+                totalFramesWritten: finalState.totalFramesWritten,
+                seamFrameOffsets: finalState.seamFrameOffsets,
+                chunkCount: Int(finalState.chunkSequence),
+                sampleRate: sampleRate,
+                synthResult: synthResult,
+                actor: actor,
+                cancellationIngress: cancellationIngress,
+                telemetryTerminalGate: telemetryTerminalGate,
+                allocatorStages: allocatorStages,
+                signpostCorrelation: signpostCorrelation
+            )
+            await emitEvent(item.generationID, .completed(result))
+            return result
+        } catch {
+            let isCancelled = NativeGenerationTerminalClassifier.reason(for: error) == .cancelled
+                || cancellationIngress.reason != nil
+                || Task.isCancelled
+            if !isCancelled {
+                GenerationFailureDiagnosticLogger.shared.log(
+                    surfacedMessage: "Metal 4 execution failed",
+                    stage: NativeRuntimeStage.streamFailed.description,
+                    underlyingError: error,
+                    request: item.request,
+                    receipt: item.requestReceipt,
+                    appSupportDirectory: item.telemetry.diagnosticAppSupportBox?.url
+                )
+            }
+            await writeFailureTelemetry(
+                for: item,
+                error: error,
+                isCancelled: isCancelled,
+                usedStreaming: itemStreams,
+                counters: [:],
+                terminalGate: telemetryTerminalGate,
+                allocatorStages: allocatorStages
+            )
+            throw error
+        }
+    }
+
+    /// Executes `items` (`count >= 2`) via `Metal4SpeechEngineActor.synthesizeBatch`
+    /// (`B = 2..4` on 16 GB+ Macs), streaming Segment 0's live chunks immediately
+    /// via `emitEvent`, publishing each finished segment atomically through
+    /// Metal 4 AudioSeal + Fast QC, and invoking `onSegmentPublished` in order.
+    @concurrent static func runBatch(
+        items: [PreparedSynthesisItem],
+        batchSize: Int,
+        actor: Metal4SpeechEngineActor,
+        cancellationIngress: GenerationCancellationIngress,
+        emitEvent: @escaping @Sendable @concurrent (UUID, GenerationEvent) async -> Void,
+        onSegmentPublished: (@Sendable @concurrent (Int, GenerationResult) async throws -> Void)?
+    ) async throws -> [GenerationResult] {
+        guard !items.isEmpty else { return [] }
+        NativeMemoryPolicyResolver.resetPeakMemory()
+        let batchSignpostCorrelations = items.map {
+            Metal4RuntimeSignposts.Correlation.current(generationID: $0.generationID)
+        }
+        // Note: `trace_intervals.py` decode-loop completeness applies to single-take
+        // `B = 1` profiles. For `B = 2..4` parallel batches, each segment's stream
+        // signpost closes as soon as that segment finishes publishing (or on exit).
+        var batchSignpostStates: [OSSignpostIntervalState?] = batchSignpostCorrelations.map { correlation in
+            let id = Metal4RuntimeSignposts.signposter.makeSignpostID()
+            return Metal4RuntimeSignposts.signposter.beginInterval(
+                "Native Generation Stream",
+                id: id,
+                "runID=\(correlation.runID, privacy: .public) generationID=\(correlation.generationID, privacy: .public) takeIndex=\(correlation.takeIndex, privacy: .public) cell=\(correlation.cell, privacy: .public)"
+            )
+        }
+        func closeBatchStreamSignpost(at index: Int) {
+            guard let state = batchSignpostStates[index] else { return }
+            batchSignpostStates[index] = nil
+            let correlation = batchSignpostCorrelations[index]
+            Metal4RuntimeSignposts.signposter.endInterval(
+                "Native Generation Stream",
+                state,
+                "runID=\(correlation.runID, privacy: .public) generationID=\(correlation.generationID, privacy: .public) takeIndex=\(correlation.takeIndex, privacy: .public) cell=\(correlation.cell, privacy: .public)"
+            )
+        }
+        defer {
+            for idx in batchSignpostStates.indices {
+                closeBatchStreamSignpost(at: idx)
+            }
+        }
+        let sampleRate = await actor.sampleRate()
+        let previewDataPolicy = NativeStreamingPreviewDataPolicy.current()
+        let terminalGates = items.map { _ in NativeTelemetryTerminalGate() }
+        let allocatorStageTrackers = items.map {
+            AllocatorStageTracker(enabled: $0.telemetry.workPlan.writesSink)
+        }
+        var publishedCount = 0
+
+        do {
+            for item in items {
+                let outputURL = URL(fileURLWithPath: item.request.outputPath)
+                try FileManager.default.createDirectory(
+                    at: outputURL.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+            }
+
+            // Segment 0 streams live chunks into its staging WAV and preview sink
+            // while segments 1..<N run concurrently in the same GPU command buffer.
+            let seg0Item = items[0]
+            let seg0Streams = seg0Item.synthesisRequest.streaming
+            let seg0SuppressesPreview = !seg0Streams
+                || previewDataPolicy == .skip
+                || seg0Item.request.suppressStreamingPreview == true
+            let seg0Writer = try IncrementalPCM16WAVFileWriter(
+                sampleRate: sampleRate,
+                outputURL: URL(fileURLWithPath: seg0Item.request.outputPath),
+                signpostCorrelation: batchSignpostCorrelations[0].nativeCorrelation
+            )
+            let seg0Scratch = PCM16ScratchBuffer()
+            if seg0Item.request.mode == .clone {
+                seg0Scratch.configureLeadingSilenceGate(.cloneEdgeV1, sampleRate: sampleRate)
+            }
+            let seg0Lock = Mutex<ChunkStreamState?>(
+                ChunkStreamState(writer: seg0Writer, scratchBuffer: seg0Scratch)
+            )
+            defer {
+                seg0Lock.withLock { state in
+                    state?.writer.discard()
+                    state = nil
+                }
+            }
+
+            let (seg0ChunkStream, seg0ChunkContinuation) = AsyncStream<GenerationEvent>.makeStream()
+            let seg0DrainTask = Task { @concurrent in
+                var markedFirstChunk = false
+                for await event in seg0ChunkStream {
+                    await emitEvent(seg0Item.generationID, event)
+                    if !markedFirstChunk {
+                        markedFirstChunk = true
+                        await seg0Item.telemetry.telemetryRecorder?.mark(
+                            stage: GenerationStartupBoundary.firstPublishedStreamChunk.telemetryStage
+                        )
+                        await seg0Item.telemetry.telemetrySampler?.captureBoundary("first_chunk")
+                        allocatorStageTrackers[0].record("first_chunk")
+                    }
+                }
+            }
+
+            for (idx, item) in items.enumerated() {
+                await item.telemetry.telemetryRecorder?.mark(stage: .streamStartup)
+                await item.telemetry.telemetrySampler?.captureBoundary("session_start")
+                allocatorStageTrackers[idx].record("before_stream")
+                await item.telemetry.telemetryRecorder?.mark(
+                    stage: GenerationStartupBoundary.engineOpened.telemetryStage
+                )
+            }
+
+            let synthRequests = items.map(\.synthesisRequest)
+            let synthResults: [Metal4Qwen3Synthesizer.SynthesisResult]
+            do {
+                synthResults = try await actor.synthesizeBatch(
+                    synthRequests,
+                    batchSize: batchSize,
+                    onSegment0AudioChunk: { rawChunk in
+                        guard !rawChunk.isEmpty else { return }
+                        let emittedChunk: GenerationChunk? = try seg0Lock.withLock { state in
+                            guard var current = state else { return nil }
+                            current.scratchBuffer.convertLimited(rawChunk, into: &current.pcmScratch)
+                            if let runaway = current.runawaySilence.observeChunk(
+                                current.pcmScratch,
+                                streaming: true,
+                                sampleRate: sampleRate
+                            ) {
+                                state = current
+                                throw runaway
+                            }
+                            guard !current.pcmScratch.isEmpty else {
+                                state = current
+                                return nil
+                            }
+                            if current.totalFramesWritten > 0 {
+                                current.seamFrameOffsets.append(Int(current.totalFramesWritten))
+                            }
+                            let frameOffset = current.totalFramesWritten
+                            try current.writer.append(pcmSamples: current.pcmScratch)
+                            current.totalFramesWritten += Int64(current.pcmScratch.count)
+                            let seq = current.chunkSequence
+                            current.chunkSequence &+= 1
+                            let chunk = Self.makeStreamingChunk(
+                                generationID: seg0Item.generationID,
+                                requestID: seg0Item.requestID,
+                                mode: seg0Item.request.mode.rawValue,
+                                spokenText: seg0Item.spokenText,
+                                sampleRate: sampleRate,
+                                frameOffset: frameOffset,
+                                totalFramesWritten: current.totalFramesWritten,
+                                pcmSamples: current.pcmScratch,
+                                scratchBuffer: current.scratchBuffer,
+                                chunkSequence: seq,
+                                itemStreams: seg0Streams,
+                                suppressesPreview: seg0SuppressesPreview
+                            )
+                            state = current
+                            return chunk
+                        }
+                        if let emittedChunk {
+                            seg0ChunkContinuation.yield(.chunk(emittedChunk))
+                        }
+                    },
+                    onSegmentCompleted: nil,
+                    isCancelled: { cancellationIngress.reason != nil || Task.isCancelled }
+                )
+                seg0ChunkContinuation.finish()
+                await seg0DrainTask.value
+            } catch {
+                seg0ChunkContinuation.finish()
+                await seg0DrainTask.value
+                throw error
+            }
+
+            try cancellationIngress.checkCancellation()
+            guard synthResults.count == items.count else {
+                throw MLXTTSEngineError.generationFailed(
+                    "Metal 4 batch produced \(synthResults.count) results for \(items.count) requests."
+                )
+            }
+
+            // Publish every segment in strict original order 0..<N through the
+            // exact same AudioSeal + Fast QC + atomic publish pipeline.
+            var publishedResults: [GenerationResult] = []
+            publishedResults.reserveCapacity(items.count)
+
+            for idx in 0 ..< items.count {
+                try cancellationIngress.checkCancellation()
+                let item = items[idx]
+                let synthResult = synthResults[idx]
+
+                // B-02: classify cancellation and max-token termination BEFORE
+                // checking audio emptiness or staging a WAV (matching runSingle).
+                if synthResult.finishReason == .cancelled {
+                    throw CancellationError()
+                }
+                guard synthResult.finishReason == .endOfSequence else {
+                    throw NativeRuntimeError.maximumTokenLimit()
+                }
+                await item.telemetry.telemetryRecorder?.mark(stage: .streamGenerationEnded)
+                await item.telemetry.telemetrySampler?.captureBoundary("final_audio_materialized")
+
+                let result: GenerationResult
+                if idx == 0 {
+                    let taken = seg0Lock.withLock { state -> ChunkStreamState? in
+                        let cur = state
+                        state = nil
+                        return cur
+                    }
+                    guard let seg0State = taken else {
+                        throw MLXTTSEngineError.generationFailed("Segment 0 writer missing.")
+                    }
+                    defer { seg0State.writer.discard() }
+                    guard seg0State.totalFramesWritten > 0 else {
+                        if seg0State.scratchBuffer.leadingSilenceMetrics.suppressedAllAudio {
+                            throw StreamingExecutionContext.finalAudioQCRejectionError(flags: ["empty"])
+                        }
+                        throw VocelloQwen3GenerationOutputFailure.noAudioProduced
+                    }
+                    result = try await finalizeAndPublishStagedWAV(
+                        item: item,
+                        writer: seg0State.writer,
+                        limiterMetrics: seg0State.scratchBuffer.limiterMetrics,
+                        totalFramesWritten: seg0State.totalFramesWritten,
+                        seamFrameOffsets: seg0State.seamFrameOffsets,
+                        chunkCount: Int(seg0State.chunkSequence),
+                        sampleRate: sampleRate,
+                        synthResult: synthResult,
+                        actor: actor,
+                        cancellationIngress: cancellationIngress,
+                        telemetryTerminalGate: terminalGates[idx],
+                        allocatorStages: allocatorStageTrackers[idx],
+                        signpostCorrelation: batchSignpostCorrelations[idx]
+                    )
+                } else {
+                    let segScratch = PCM16ScratchBuffer()
+                    if item.request.mode == .clone {
+                        segScratch.configureLeadingSilenceGate(.cloneEdgeV1, sampleRate: sampleRate)
+                    }
+                    var pcm: [Int16] = []
+                    segScratch.convertLimited(synthResult.audio, into: &pcm)
+                    // S-03: enforce the same runaway-silence rejection on batch
+                    // segments 1..<N before writing any staged WAV to disk.
+                    var segRunaway = RunawaySilenceTracker()
+                    if let runaway = segRunaway.observeChunk(
+                        pcm,
+                        streaming: true,
+                        sampleRate: sampleRate
+                    ) {
+                        throw runaway
+                    }
+                    guard !pcm.isEmpty else {
+                        if segScratch.leadingSilenceMetrics.suppressedAllAudio {
+                            throw StreamingExecutionContext.finalAudioQCRejectionError(flags: ["empty"])
+                        }
+                        throw VocelloQwen3GenerationOutputFailure.noAudioProduced
+                    }
+                    let outputURL = URL(fileURLWithPath: item.request.outputPath)
+                    let segWriter = try IncrementalPCM16WAVFileWriter(
+                        sampleRate: sampleRate,
+                        outputURL: outputURL,
+                        signpostCorrelation: batchSignpostCorrelations[idx].nativeCorrelation
+                    )
+                    defer { segWriter.discard() }
+                    try segWriter.append(pcmSamples: pcm)
+                    result = try await finalizeAndPublishStagedWAV(
+                        item: item,
+                        writer: segWriter,
+                        limiterMetrics: segScratch.limiterMetrics,
+                        totalFramesWritten: Int64(pcm.count),
+                        seamFrameOffsets: [],
+                        chunkCount: 0,
+                        sampleRate: sampleRate,
+                        synthResult: synthResult,
+                        actor: actor,
+                        cancellationIngress: cancellationIngress,
+                        telemetryTerminalGate: terminalGates[idx],
+                        allocatorStages: allocatorStageTrackers[idx],
+                        signpostCorrelation: batchSignpostCorrelations[idx]
+                    )
+                }
+                closeBatchStreamSignpost(at: idx)
+                await emitEvent(item.generationID, .completed(result))
+                publishedResults.append(result)
+                publishedCount += 1
+                if let onSegmentPublished {
+                    try await onSegmentPublished(idx, result)
+                }
+            }
+
+            return publishedResults
+        } catch {
+            let isCancelled = NativeGenerationTerminalClassifier.reason(for: error) == .cancelled
+                || cancellationIngress.reason != nil
+                || Task.isCancelled
+            for idx in publishedCount ..< items.count {
+                let item = items[idx]
+                if !isCancelled {
+                    GenerationFailureDiagnosticLogger.shared.log(
+                        surfacedMessage: "Metal 4 batch execution failed",
+                        stage: NativeRuntimeStage.streamFailed.description,
+                        underlyingError: error,
+                        request: item.request,
+                        receipt: item.requestReceipt,
+                        appSupportDirectory: item.telemetry.diagnosticAppSupportBox?.url
+                    )
+                }
+                await writeFailureTelemetry(
+                    for: item,
+                    error: error,
+                    isCancelled: isCancelled,
+                    usedStreaming: item.synthesisRequest.streaming,
+                    counters: [:],
+                    terminalGate: terminalGates[idx],
+                    allocatorStages: allocatorStageTrackers[idx]
+                )
+            }
+            throw error
+        }
+    }
+
+    // MARK: - Internal Helpers
+
+    @concurrent private static func finalizeAndPublishStagedWAV(
+        item: PreparedSynthesisItem,
+        writer: IncrementalPCM16WAVFileWriter,
+        limiterMetrics: PCM16StreamLimiter.Metrics,
+        totalFramesWritten: Int64,
+        seamFrameOffsets: [Int],
+        chunkCount: Int,
+        sampleRate: Int,
+        synthResult: Metal4Qwen3Synthesizer.SynthesisResult,
+        actor: Metal4SpeechEngineActor,
+        cancellationIngress: GenerationCancellationIngress,
+        telemetryTerminalGate: NativeTelemetryTerminalGate,
+        allocatorStages: AllocatorStageTracker,
+        signpostCorrelation: Metal4RuntimeSignposts.Correlation
+    ) async throws -> GenerationResult {
+        await item.telemetry.telemetrySampler?.captureBoundary("before_final_wav")
+        let finalWriteSignpostID = Metal4RuntimeSignposts.signposter.makeSignpostID()
+        let finalWriteSignpost = Metal4RuntimeSignposts.signposter.beginInterval(
+            "Native Final WAV Finish",
+            id: finalWriteSignpostID,
+            "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
+        )
+        var finalWriteSignpostClosed = false
+        func closeFinalWriteSignpost() {
+            guard !finalWriteSignpostClosed else { return }
+            finalWriteSignpostClosed = true
+            Metal4RuntimeSignposts.signposter.endInterval(
+                "Native Final WAV Finish",
+                finalWriteSignpost,
+                "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
+            )
+        }
+        defer { closeFinalWriteSignpost() }
+        let stagingURL = try writer.finishStaging()
+        guard StreamingExecutionContext.isReadableWAV(at: stagingURL) else {
+            throw MLXTTSEngineError.generationFailed(
+                "The staged Metal 4 WAV could not be reopened for verification."
+            )
+        }
+        try cancellationIngress.checkCancellation()
+        if synthResult.finishReason == .cancelled {
+            throw CancellationError()
+        }
+        guard synthResult.finishReason == .endOfSequence else {
+            throw NativeRuntimeError.maximumTokenLimit()
+        }
+
+        // Article 50 fail-closed marking contract (matches GenerationOutputAdapter):
+        // when marking is required, missing/corrupt weights or GPU failures must
+        // fail closed through `publicationMarkingError`, never silently emit an
+        // unmarked WAV. Cancellation stays CancellationError (B-08).
+        let markingEnabled = item.markingConfiguration != nil
+            && AudioMarkingPolicy.resolvedEnabled()
+
+        let audioQC = try await StreamingExecutionContext.judgePublication(
+            stagingURL: stagingURL,
+            marks: markingEnabled,
+            mark: {
+                do {
+                    try cancellationIngress.checkCancellation()
+                    guard let config = item.markingConfiguration else { return }
+                    await item.telemetry.telemetrySampler?.captureBoundary("before_marking")
+                    NativeMemoryPolicyResolver.clearAllocatorCache()
+                    allocatorStages.record("before_marking")
+                    do {
+                        let markingSignpostID = Metal4RuntimeSignposts.signposter.makeSignpostID()
+                        let markingSignpost = Metal4RuntimeSignposts.signposter.beginInterval(
+                            "Native Final WAV Marking",
+                            id: markingSignpostID,
+                            "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
+                        )
+                        defer {
+                            Metal4RuntimeSignposts.signposter.endInterval(
+                                "Native Final WAV Marking",
+                                markingSignpost,
+                                "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
+                            )
+                        }
+                        let layout = try WAVDataLayout(contentsOf: stagingURL)
+                        let rawPCM = try layout.readSamples(from: stagingURL)
+                        let markedPCM = try await actor.markPCM(rawPCM, weightsURL: config.weightsURL)
+                        try cancellationIngress.checkCancellation()
+                        try AudioPublicationMarker.markStagedWAV(
+                            at: stagingURL,
+                            configuration: config,
+                            transform: { _ in markedPCM }
+                        )
+                    }
+                    NativeMemoryPolicyResolver.clearAllocatorCache()
+                    allocatorStages.record("after_marking")
+                    await item.telemetry.telemetrySampler?.captureBoundary("after_marking")
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    throw StreamingExecutionContext.publicationMarkingError(error)
+                }
+            },
+            judge: { unmarkedSilence in
+                await item.telemetry.telemetrySampler?.captureBoundary("before_audio_qc")
+                return try StreamingExecutionContext.makePersistedWAVAudioQCReport(
+                    at: stagingURL,
+                    preWriteMetrics: limiterMetrics,
+                    unmarkedSilenceMetrics: unmarkedSilence,
+                    expectedPauseCount: PersistedWAVAudioQCAnalyzer.expectedPauseCount(in: item.spokenText),
+                    chunkQC: nil,
+                    expectedSampleRate: sampleRate,
+                    expectedChannelCount: 1,
+                    expectedFrameCount: Int(totalFramesWritten),
+                    speakingRateText: item.spokenText,
+                    seamFrameOffsets: seamFrameOffsets
+                )
+            }
+        )
+        await item.telemetry.telemetrySampler?.captureBoundary("after_audio_qc")
+
+        guard audioQC.verdict != .fail else {
+            throw StreamingExecutionContext.finalAudioQCRejectionError(flags: audioQC.flags)
+        }
+
+        let publishedWAVDigest = try? SamplingTakeEvidence.sha256FileDigest(at: stagingURL)
+        // B-08: final cancellation barrier immediately before atomic publication.
+        try cancellationIngress.checkCancellation()
+        try writer.publish()
+        closeFinalWriteSignpost()
+        allocatorStages.record("after_final_write")
+        await item.telemetry.telemetrySampler?.captureBoundary("after_final_wav")
+        await item.telemetry.telemetryRecorder?.mark(stage: .streamCompleted)
+        allocatorStages.record("after_stream")
+
+        let durationSeconds = Double(totalFramesWritten) / Double(sampleRate)
+        let usedStreaming = item.synthesisRequest.streaming
+        let finishReason: GenerationFinishReason
+        switch synthResult.finishReason {
+        case .endOfSequence:
+            finishReason = .eos
+        case .maximumTokens:
+            finishReason = .maxTokens
+        case .cancelled:
+            throw CancellationError()
+        }
+
+        let telemetryMetadata = Self.makeSuccessTelemetryMetadata(
+            prefillMilliseconds: synthResult.prefillMilliseconds,
+            decodeMilliseconds: synthResult.decodeMilliseconds,
+            mimiMilliseconds: synthResult.mimiMilliseconds,
+            totalMilliseconds: synthResult.totalMilliseconds,
+            generatedCodeCount: synthResult.codes.count,
+            finishReason: finishReason,
+            eosSuppressionFrames: item.samplingConfiguration.eosSuppressionFrames,
+            eosSuppressionStartFrame: synthResult.eosSuppressionStartFrame
+        )
+        let timingsMS = telemetryMetadata.timingsMS
+
+        var stringFlags: [String: String] = [
+            "inference_backend": NativeInferenceBackend.metal4.rawValue,
+            "generation_end_reason": telemetryMetadata.endReasonNote,
+            "sampling_effective_seed": String(item.samplingConfiguration.effectiveSeed),
+            "sampling_algorithm_version": String(item.samplingConfiguration.algorithmVersion),
+            "sampling_talker_top_k": String(item.samplingConfiguration.talker.topK),
+            "sampling_subtalker_top_k": String(item.samplingConfiguration.subtalker.topK),
+        ]
+        var booleanFlags: [String: Bool] = [
+            "generation_ended_by_eos": finishReason == .eos,
+            "generation_hit_token_cap": finishReason == .maxTokens,
+            "metal4_native_backend": true,
+        ]
+        if let cacheHit = item.telemetry.clonePromptCacheHit {
+            booleanFlags["clone_prompt_memory_hit"] = cacheHit
+            booleanFlags["clone_prompt_built"] = !cacheHit
+        }
+
+        let decoderHistoryMode: String?
+        let decoderHistoryVersion: Int?
+        if case .voiceClone(let prompt) = item.synthesisRequest.mode {
+            let primed = item.synthesisRequest.primeCloneDecoder && prompt.refFrameCount > 0
+            decoderHistoryMode = primed ? "reference_primed" : "generated_only"
+            decoderHistoryVersion = 1
+            stringFlags["clone_decoder_history_mode"] = decoderHistoryMode
+            stringFlags["clone_decoder_history_version"] = "1"
+            booleanFlags["clone_decoder_primed"] = primed
+        } else {
+            decoderHistoryMode = nil
+            decoderHistoryVersion = nil
+        }
+
+        await item.telemetry.telemetrySampler?.captureBoundary("post_generation")
+        if item.telemetry.memoryPolicy.clearCacheAfterGeneration {
+            NativeMemoryPolicyResolver.clearAllocatorCache()
+            allocatorStages.record("after_generation_trim")
+        }
+        await item.telemetry.telemetrySampler?.captureBoundary("terminal_success")
+        let stageMarks = await item.telemetry.telemetryRecorder?.snapshot() ?? []
+        let (summary, rawSamples) = await Self.stopTelemetrySampler(
+            item.telemetry.telemetrySampler,
+            stageMarks: stageMarks
+        )
+
+        var successNotes = telemetryMetadata.baseSuccessNotes
+        if let wavDigest = publishedWAVDigest {
+            let evidence = SamplingTakeEvidence(
+                algorithmVersion: item.samplingConfiguration.algorithmVersion,
+                plannedSeed: item.request.seed ?? item.samplingConfiguration.effectiveSeed,
+                observedSeed: item.samplingConfiguration.effectiveSeed,
+                seedSource: item.request.seed == nil ? .generated : .requested,
+                wavDigest: wavDigest
+            )
+            if let packaged = try? evidence.packagedTelemetryNotes() {
+                successNotes.merge(packaged) { _, new in new }
+            } else {
+                successNotes.merge(evidence.telemetryNotes) { _, new in new }
+            }
+        }
+        let qualityReport = GenerationQualityReportProducer.fastReport(
+            generationID: item.generationID,
+            finishReason: finishReason,
+            hitTokenCap: finishReason == .maxTokens,
+            audioQC: audioQC,
+            wavDigest: publishedWAVDigest,
+            usedStreaming: usedStreaming,
+            chunkCount: chunkCount,
+            audioChannel: nil
+        )
+        successNotes.merge(
+            GenerationQualityReportProducer.telemetryNotes(for: qualityReport)
+        ) { _, new in new }
+
+        let derivedMetrics: [String: Double]? = item.telemetry.telemetryRecorder != nil
+            ? Self.computeDerivedMetrics(
+                audioSeconds: durationSeconds,
+                stageMarks: stageMarks,
+                synthResult: synthResult
+            )
+            : nil
+
+        await writeEngineTelemetryRecord(
+            for: item,
+            summary: summary,
+            stageMarks: stageMarks,
+            usedStreaming: usedStreaming,
+            finishReason: finishReason.rawValue,
+            counters: ["chunkCount": chunkCount, "codecFrames": synthResult.codes.count],
+            notes: successNotes,
+            timingsMS: timingsMS,
+            derivedMetrics: derivedMetrics,
+            audioQC: audioQC,
+            mlxMemoryByStage: allocatorStages.snapshot(),
+            rawSamples: NativeTelemetryMode.current().persistsRawSamples ? rawSamples : nil,
+            terminalGate: telemetryTerminalGate
+        )
+
+        return GenerationResult(
+            audioPath: item.request.outputPath,
+            durationSeconds: durationSeconds,
+            streamSessionDirectory: nil,
+            usedStreaming: usedStreaming,
+            finishReason: finishReason,
+            diagnosticTimingsMS: timingsMS,
+            diagnosticBooleanFlags: booleanFlags,
+            diagnosticStringFlags: stringFlags,
+            telemetrySummary: summary,
+            audioQC: audioQC,
+            completionReceipt: GenerationCompletionReceipt(
+                request: item.requestReceipt,
+                outputWAVDigest: publishedWAVDigest,
+                durationSeconds: durationSeconds,
+                finishReason: finishReason,
+                usedStreaming: usedStreaming,
+                decoderHistoryMode: decoderHistoryMode,
+                decoderHistoryVersion: decoderHistoryVersion
+            )
+        )
+    }
+
+    @concurrent static func writePreparationFailureTelemetry(
+        request: GenerationRequest,
+        generationID: UUID,
+        samplingConfiguration: VocelloQwen3SamplingConfiguration,
+        warmState: EngineWarmState,
+        telemetryRecorder: NativeTelemetryRecorder?,
+        telemetrySampler: NativeTelemetrySampler?,
+        telemetryTerminalPolicy: NativeTelemetryTerminalPolicy,
+        diagnosticAppSupportBox: DiagnosticAppSupportBox?,
+        error: Error,
+        isCancelled: Bool
+    ) async {
+        await telemetrySampler?.captureBoundary(isCancelled ? "terminal_cancelled" : "preparation_failed")
+        let stageMarks = await telemetryRecorder?.snapshot() ?? []
+        let (summary, rawSamples) = await Self.stopTelemetrySampler(
+            telemetrySampler,
+            stageMarks: stageMarks
+        )
+        let workPlan = NativeTelemetryWorkPlan(
+            mode: NativeTelemetryMode.current(),
+            recorderPresent: telemetryRecorder != nil,
+            sampleIntervalAvailable: telemetrySampler != nil
+        )
+        let effectiveError: Error = isCancelled ? CancellationError() : error
+        guard workPlan.writesSink,
+              let appSupportDirectory = diagnosticAppSupportBox?.url,
+              NativeGenerationTerminalClassifier.shouldPublish(
+                  error: effectiveError,
+                  policy: telemetryTerminalPolicy
+              ) else {
+            return
+        }
+        let reason: GenerationTerminalReason = isCancelled
+            ? .cancelled
+            : NativeGenerationTerminalClassifier.reason(for: error)
+        var failureNotes = GenerationTelemetryPrivacy.failureNotes(
+            message: error.localizedDescription
+        ).merging(BenchRunContext.telemetryNotes(intendedWarmState: warmState.rawValue)) { current, _ in current }
+        failureNotes["inferenceBackend"] = NativeInferenceBackend.metal4.rawValue
+        failureNotes["samplingVariation"] = Qwen3SamplingVariation.expressive.rawValue
+        failureNotes["samplingAlgorithmVersion"] = String(samplingConfiguration.algorithmVersion)
+        failureNotes["samplingSeed"] = String(samplingConfiguration.effectiveSeed)
+        failureNotes["samplingSeedSource"] = request.seed == nil ? "generated" : "requested"
+        let requestReceipt = GenerationRequestReceipt(
+            request: request,
+            samplingPolicy: Self.receiptSamplingPolicy(samplingConfiguration),
+            samplingEOSSuppressionFrames: samplingConfiguration.eosSuppressionFrames,
+            generationID: generationID,
+            effectiveSeed: samplingConfiguration.effectiveSeed,
+            warmState: warmState,
+            predecessorIdentityDigest: BenchRunContext.telemetryNotes()["startupPredecessorIdentityDigest"],
+            retryAttempt: 0,
+            operationGeneration: 0
+        )
+        let record = GenerationTelemetryRecord(
+            generationID: generationID.uuidString,
+            layer: .engine,
+            recordedAt: ISO8601DateFormatter().string(from: Date()),
+            mode: request.modeIdentifier,
+            modelID: request.modelID,
+            warmState: warmState,
+            usedStreaming: request.shouldStream,
+            finishReason: reason.rawValue,
+            stageMarks: stageMarks,
+            summary: summary,
+            thermalState: summary.thermalState,
+            timingsMS: [:],
+            counters: [:],
+            notes: failureNotes,
+            requestReceipt: requestReceipt
+        )
+        await GenerationTelemetryJSONLSink.shared.write(
+            record: record,
+            appSupportDirectory: appSupportDirectory,
+            subdirectory: "engine"
+        )
+        if NativeTelemetryMode.current().persistsRawSamples, !rawSamples.isEmpty {
+            await GenerationTelemetryJSONLSink.shared.writeRawSamples(
+                rawSamples,
+                generationID: generationID.uuidString,
+                appSupportDirectory: appSupportDirectory,
+                subdirectory: "engine"
+            )
+        }
+    }
+
+    static func makeStreamingChunk(
+        generationID: UUID,
+        requestID: Int,
+        mode: String,
+        spokenText: String,
+        sampleRate: Int,
+        frameOffset: Int64,
+        totalFramesWritten: Int64,
+        pcmSamples: [Int16],
+        scratchBuffer: PCM16ScratchBuffer,
+        chunkSequence: UInt64,
+        itemStreams: Bool,
+        suppressesPreview: Bool
+    ) -> GenerationChunk? {
+        guard itemStreams else { return nil }
+        let chunkDuration = Double(pcmSamples.count) / Double(sampleRate)
+        let cumulative = Double(totalFramesWritten) / Double(sampleRate)
+        let previewAudio: StreamingAudioChunk? = suppressesPreview
+            ? nil
+            : StreamingAudioChunk(
+                generationID: generationID,
+                requestID: requestID,
+                sampleRate: sampleRate,
+                frameOffset: frameOffset,
+                frameCount: pcmSamples.count,
+                pcm16LE: scratchBuffer.pcm16LittleEndianData(from: pcmSamples),
+                isFinal: false
+            )
+        return GenerationChunk(
+            generationID: generationID,
+            requestID: requestID,
+            mode: mode,
+            title: String(spokenText.prefix(40)),
+            chunkPath: nil,
+            isFinal: false,
+            chunkDurationSeconds: chunkDuration,
+            cumulativeDurationSeconds: cumulative,
+            streamSessionDirectory: nil,
+            previewAudio: previewAudio,
+            chunkSequence: chunkSequence
+        )
+    }
+
+    struct SuccessTelemetryMetadata: Equatable, Sendable {
+        let timingsMS: [String: Int]
+        let endReasonNote: String
+        let baseSuccessNotes: [String: String]
+    }
+
+    static func makeSuccessTelemetryMetadata(
+        prefillMilliseconds: Double,
+        decodeMilliseconds: Double,
+        mimiMilliseconds: Double,
+        totalMilliseconds: Double,
+        generatedCodeCount: Int,
+        finishReason: GenerationFinishReason,
+        eosSuppressionFrames: Int?,
+        eosSuppressionStartFrame: Int?
+    ) -> SuccessTelemetryMetadata {
+        var timingsMS: [String: Int] = [
+            "metal4_prefill_ms": Int(prefillMilliseconds.rounded()),
+            "metal4_decode_ms": Int(decodeMilliseconds.rounded()),
+            "metal4_mimi_ms": Int(mimiMilliseconds.rounded()),
+            "metal4_total_ms": Int(totalMilliseconds.rounded()),
+            "qwen_generated_code_count": generatedCodeCount,
+        ]
+        if let eosSuppressionFrames {
+            timingsMS["talker_eos_suppression_frames"] = eosSuppressionFrames
+            if let eosSuppressionStartFrame {
+                timingsMS["talker_eos_suppression_start_frame"] = eosSuppressionStartFrame
+            }
+        }
+        let endReasonNote = finishReason == .eos ? "eos" : "token_cap"
+        let baseSuccessNotes: [String: String] = [
+            "inferenceBackend": NativeInferenceBackend.metal4.rawValue,
+            "generation_end_reason": endReasonNote,
+            "outputReadableWAV": "true",
+            "outputAtomicallyPublished": "true",
+        ]
+        return SuccessTelemetryMetadata(
+            timingsMS: timingsMS,
+            endReasonNote: endReasonNote,
+            baseSuccessNotes: baseSuccessNotes
+        )
+    }
+
+    private static func computeDerivedMetrics(
+        audioSeconds: Double,
+        stageMarks: [NativeTelemetryStageMark],
+        synthResult: Metal4Qwen3Synthesizer.SynthesisResult
+    ) -> [String: Double] {
+        var metrics: [String: Double] = ["audioSeconds": audioSeconds]
+        let decodeWallSeconds = max(0, synthResult.decodeMilliseconds / 1_000.0)
+        if decodeWallSeconds > 0 {
+            metrics["decodeWallSeconds"] = decodeWallSeconds
+            metrics["audioSecondsPerWallSecond"] = audioSeconds / decodeWallSeconds
+        }
+        let requestWallSeconds = GenerationOutputAdapter.requestWallSeconds(stageMarks: stageMarks)
+            ?? max(0, synthResult.totalMilliseconds / 1_000.0)
+        if requestWallSeconds > 0 {
+            metrics["requestWallSeconds"] = requestWallSeconds
+            if audioSeconds > 0 {
+                metrics["realTimeFactor"] = requestWallSeconds / audioSeconds
+            }
+        }
+        let generatedTokens = Double(synthResult.codes.count)
+        metrics["generatedTokenCount"] = generatedTokens
+        if decodeWallSeconds > 0 {
+            metrics["tokensPerSecond"] = generatedTokens / decodeWallSeconds
+        }
+        return metrics
+    }
+
+    @concurrent private static func stopTelemetrySampler(
+        _ sampler: NativeTelemetrySampler?,
+        stageMarks: [NativeTelemetryStageMark]
+    ) async -> (TelemetrySummary, [TelemetrySample]) {
+        guard let sampler else {
+            return (TelemetrySummary.empty(stageMarks: stageMarks), [])
+        }
+        let result = await sampler.stop(stageMarks: stageMarks)
+        return (result.summary, result.samples)
+    }
+
+    @concurrent private static func writeFailureTelemetry(
+        for item: PreparedSynthesisItem,
+        error: Error,
+        isCancelled: Bool = false,
+        usedStreaming: Bool,
+        counters: [String: Int],
+        terminalGate: NativeTelemetryTerminalGate,
+        allocatorStages: AllocatorStageTracker
+    ) async {
+        let reason: GenerationTerminalReason = isCancelled
+            ? .cancelled
+            : NativeGenerationTerminalClassifier.reason(for: error)
+        await item.telemetry.telemetrySampler?.captureBoundary(
+            NativeTelemetryTerminalBoundary.name(for: reason)
+        )
+        let stageMarks = await item.telemetry.telemetryRecorder?.snapshot() ?? []
+        let (summary, rawSamples) = await Self.stopTelemetrySampler(
+            item.telemetry.telemetrySampler,
+            stageMarks: stageMarks
+        )
+        let effectiveError: Error = isCancelled ? CancellationError() : error
+        guard NativeGenerationTerminalClassifier.shouldPublish(
+            error: effectiveError,
+            policy: item.telemetry.telemetryTerminalPolicy
+        ) else { return }
+        var failureNotes = item.telemetry.workPlan.writesSink
+            ? GenerationTelemetryPrivacy.failureNotes(message: error.localizedDescription)
+            : [:]
+        failureNotes["inferenceBackend"] = NativeInferenceBackend.metal4.rawValue
+        if let runtimeError = error as? NativeRuntimeError {
+            failureNotes.merge(runtimeError.telemetryNotes) { current, _ in current }
+        }
+        await writeEngineTelemetryRecord(
+            for: item,
+            summary: summary,
+            stageMarks: stageMarks,
+            usedStreaming: usedStreaming,
+            finishReason: reason.rawValue,
+            counters: counters,
+            notes: failureNotes,
+            timingsMS: [:],
+            derivedMetrics: nil,
+            audioQC: nil,
+            mlxMemoryByStage: allocatorStages.snapshot(),
+            rawSamples: NativeTelemetryMode.current().persistsRawSamples ? rawSamples : nil,
+            terminalGate: terminalGate
+        )
+    }
+
+    @concurrent private static func writeEngineTelemetryRecord(
+        for item: PreparedSynthesisItem,
+        summary: TelemetrySummary,
+        stageMarks: [NativeTelemetryStageMark],
+        usedStreaming: Bool,
+        finishReason: String?,
+        counters: [String: Int],
+        notes: [String: String],
+        timingsMS: [String: Int],
+        derivedMetrics: [String: Double]?,
+        audioQC: AudioQCReport?,
+        mlxMemoryByStage: [String: NativeMLXMemorySnapshot]?,
+        rawSamples: [TelemetrySample]?,
+        terminalGate: NativeTelemetryTerminalGate
+    ) async {
+        guard item.telemetry.workPlan.writesSink else { return }
+        guard let appSupportDirectory = item.telemetry.diagnosticAppSupportBox?.url else { return }
+        guard await terminalGate.claim() else { return }
+        var tierNotes: [String: String] = [
+            "deviceClass": NativeMemoryPolicyResolver.deviceClass().rawValue,
+            "deviceClassForced": NativeDeviceClassGate.resolvedTierIsDiagnostic ? "true" : "false",
+            "promptChars": String(item.request.text.count),
+            "promptDigest": SHA256.hash(data: Data(item.request.text.utf8))
+                .map { unsafe String(format: "%02x", $0) }.joined(),
+            "languageHint": GenerationSemantics.qwenLanguageHint(
+                for: item.request,
+                textOverride: item.spokenText
+            ),
+            "samplingVariation": Qwen3SamplingVariation.expressive.rawValue,
+            "samplingAlgorithmVersion": String(item.samplingConfiguration.algorithmVersion),
+            "samplingSeed": String(item.samplingConfiguration.effectiveSeed),
+            "samplingSeedSource": item.request.seed == nil ? "generated" : "requested",
+            "samplingTalkerTopK": String(item.samplingConfiguration.talker.topK),
+            "samplingSubtalkerTopK": String(item.samplingConfiguration.subtalker.topK),
+        ]
+        if let seedPolicy = BenchSeedPolicy.activePolicy {
+            tierNotes["samplingSeedPolicy"] = seedPolicy
+        }
+        let policyNotes = NativeMemoryPolicyResolver.currentPolicyNotes(for: item.telemetry.memoryPolicy)
+        tierNotes.merge(policyNotes) { _, policy in policy }
+        if let worstBand = GenerationMemoryMetrics.worstPressureBand(for: summary) {
+            tierNotes["memoryPressureBandWorst"] = worstBand.rawValue
+        }
+        let notesWithTier = tierNotes
+            .merging(notes) { _, caller in caller }
+            .merging(currentTaskQOSNotes()) { current, _ in current }
+            .merging(currentProcessSchedulingNotes()) { current, _ in current }
+            .merging(BenchRunContext.telemetryNotes(intendedWarmState: item.telemetry.warmState.rawValue)) { current, _ in current }
+
+        let record = GenerationTelemetryRecord(
+            generationID: item.generationID.uuidString,
+            layer: .engine,
+            recordedAt: ISO8601DateFormatter().string(from: Date()),
+            mode: item.request.modeIdentifier,
+            modelID: item.request.modelID,
+            warmState: item.telemetry.warmState,
+            usedStreaming: usedStreaming,
+            finishReason: finishReason,
+            stageMarks: stageMarks,
+            summary: summary,
+            thermalState: summary.thermalState,
+            timingsMS: timingsMS,
+            counters: counters,
+            notes: notesWithTier,
+            derivedMetrics: derivedMetrics,
+            mlxMemoryByStage: mlxMemoryByStage,
+            chunkTimeline: nil,
+            audioQC: audioQC,
+            modelRuntimeIdentity: item.telemetry.modelRuntimeIdentity,
+            streamingTelemetryV9: nil,
+            requestReceipt: item.requestReceipt,
+            engineIntrospection: nil
+        )
+        await GenerationTelemetryJSONLSink.shared.write(
+            record: record,
+            appSupportDirectory: appSupportDirectory,
+            subdirectory: "engine"
+        )
+        if let rawSamples, !rawSamples.isEmpty {
+            await GenerationTelemetryJSONLSink.shared.writeRawSamples(
+                rawSamples,
+                generationID: item.generationID.uuidString,
+                appSupportDirectory: appSupportDirectory,
+                subdirectory: "engine"
+            )
+        }
+    }
+
+    static func makeModelRuntimeIdentity(
+        for descriptor: ModelAssetDescriptor,
+        modelDirectory: URL,
+        capabilityProfile: NativeLoadCapabilityProfile,
+        request: GenerationRequest? = nil,
+        referenceAudioDigest: String? = nil
+    ) -> ModelRuntimeIdentity {
+        let model = descriptor.model
+        let variant = model.variants.first(where: {
+            $0.folder == model.folder
+                && $0.huggingFaceRepo == model.huggingFaceRepo
+                && $0.huggingFaceRevision == model.huggingFaceRevision
+                && $0.artifactVersion == model.artifactVersion
+        })
+        let manifestURL = modelDirectory.appendingPathComponent(
+            ModelAssetIntegrityManifest.filename,
+            isDirectory: false
+        )
+        let manifestData = try? Data(contentsOf: manifestURL, options: .mappedIfSafe)
+        let integrityManifestDigest = manifestData.map { data in
+            SHA256.hash(data: data).map { unsafe String(format: "%02x", $0) }.joined()
+        }
+        let speechTokenizerDigest = manifestData.flatMap { data in
+            (try? JSONDecoder().decode(ModelAssetIntegrityManifest.self, from: data))?
+                .files
+                .first(where: { $0.path == "speech_tokenizer/model.safetensors" })?
+                .sha256
+        }
+        let configObject: [String: Any] = {
+            let configURL = modelDirectory.appendingPathComponent("config.json", isDirectory: false)
+            guard let data = try? Data(contentsOf: configURL),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return [:]
+            }
+            return object
+        }()
+        let quantizationTier = Qwen3TTSRuntimeProfile.quantizationTier(
+            descriptor: model,
+            config: configObject
+        )
+        let quantization = MLXModelLoadCoordinator.telemetryQuantization(for: quantizationTier)
+        let fixtureDigest: String? = {
+            guard let request else { return nil }
+            switch request.payload {
+            case .custom:
+                return nil
+            case .design(let voiceDescription, _):
+                return SHA256.hash(data: Data(voiceDescription.utf8))
+                    .map { unsafe String(format: "%02x", $0) }.joined()
+            case .clone(let reference):
+                if let referenceAudioDigest {
+                    return referenceAudioDigest
+                }
+                guard let data = try? Data(
+                    contentsOf: URL(fileURLWithPath: reference.audioPath),
+                    options: .mappedIfSafe
+                ) else {
+                    return nil
+                }
+                return SHA256.hash(data: data).map { unsafe String(format: "%02x", $0) }.joined()
+            }
+        }()
+        return ModelRuntimeIdentity(
+            resolvedModelID: descriptor.id,
+            modelVariant: variant?.id,
+            modelRepository: model.huggingFaceRepo,
+            huggingFaceRevision: model.huggingFaceRevision,
+            artifactVersion: model.artifactVersion.isEmpty ? nil : model.artifactVersion,
+            quantization: quantization,
+            integrityManifestDigest: integrityManifestDigest,
+            speechTokenizerDigest: speechTokenizerDigest,
+            runtimeProfileSignature: "metal4-native",
+            nativeLoadCapabilityProfile: capabilityProfile.rawValue,
+            fixtureDigest: fixtureDigest
+        )
+    }
+
+    private static func receiptSamplingPolicy(
+        _ configuration: VocelloQwen3SamplingConfiguration
+    ) -> Qwen3SamplingPolicy {
+        Qwen3SamplingPolicy(
+            algorithmVersion: configuration.algorithmVersion,
+            effectiveSeed: configuration.effectiveSeed,
+            talker: SamplingStage(
+                temperature: Double(configuration.talker.temperature),
+                topP: Double(configuration.talker.topP),
+                topK: configuration.talker.topK,
+                minP: Double(configuration.talker.minP)
+            ),
+            subtalker: SamplingStage(
+                temperature: Double(configuration.subtalker.temperature),
+                topP: Double(configuration.subtalker.topP),
+                topK: configuration.subtalker.topK,
+                minP: Double(configuration.subtalker.minP)
+            ),
+            repetitionPenalty: Double(configuration.repetitionPenalty),
+            maximumCodecTokens: configuration.maxNewTokens
+        )
+    }
+
+    private static func loadCanonicalMono24kHzSamples(from url: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        guard Int(format.sampleRate.rounded()) == 24_000, format.channelCount == 1 else {
+            throw AudioPreparationError.conversionFailed(
+                "Normalized clone reference must be 24 kHz mono PCM."
+            )
+        }
+        let frameCount = AVAudioFrameCount(file.length)
+        guard frameCount > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else {
+            throw AudioPreparationError.conversionFailed(
+                "Could not allocate normalized clone reference buffer."
+            )
+        }
+        try file.read(into: buffer)
+        guard let channel = unsafe buffer.floatChannelData?[0] else {
+            throw AudioPreparationError.conversionFailed(
+                "Could not decode normalized clone reference samples."
+            )
+        }
+        return unsafe Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+    }
+
+    private static func cloneConditioningDigest(
+        modelID: String,
+        audioFingerprint: String,
+        transcript: String?,
+        iclMode: Bool,
+        parityOptions: ReferenceParityOptions
+    ) -> String {
+        var hasher = SHA256()
+        let key = [
+            modelID,
+            audioFingerprint,
+            transcript ?? "",
+            iclMode ? "icl" : "xvec",
+            parityOptions.mimiEncoderSplitHalfRotary ? "split-half" : "adjacent",
+            parityOptions.trimReferenceEdges ? "trimmed" : "as-given",
+            String(parityOptions.referenceTrailingSilenceSamples),
+        ].joined(separator: "\u{1F}")
+        hasher.update(data: Data(key.utf8))
+        let hexChars: [Character] = [
+            "0", "1", "2", "3", "4", "5", "6", "7",
+            "8", "9", "a", "b", "c", "d", "e", "f",
+        ]
+        var out = ""
+        out.reserveCapacity(64)
+        for byte in hasher.finalize() {
+            out.append(hexChars[Int(byte >> 4)])
+            out.append(hexChars[Int(byte & 0x0F)])
+        }
+        return out
+    }
+}

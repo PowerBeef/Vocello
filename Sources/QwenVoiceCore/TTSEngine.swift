@@ -9,6 +9,7 @@ public struct TTSEngineFrontendState: Equatable, Sendable {
     public let latestEvent: GenerationEvent?
     public let visibleErrorMessage: String?
     public let unloadEpoch: UInt64
+    public let isModelHibernated: Bool
 
     public init(
         isReady: Bool,
@@ -17,7 +18,8 @@ public struct TTSEngineFrontendState: Equatable, Sendable {
         clonePreparationState: ClonePreparationState,
         latestEvent: GenerationEvent?,
         visibleErrorMessage: String?,
-        unloadEpoch: UInt64 = 0
+        unloadEpoch: UInt64 = 0,
+        isModelHibernated: Bool = false
     ) {
         self.isReady = isReady
         self.lifecycleState = lifecycleState
@@ -26,13 +28,15 @@ public struct TTSEngineFrontendState: Equatable, Sendable {
         self.latestEvent = latestEvent
         self.visibleErrorMessage = visibleErrorMessage
         self.unloadEpoch = unloadEpoch
+        self.isModelHibernated = isModelHibernated
     }
 
     public init(
         snapshot: TTSEngineSnapshot,
         latestEvent: GenerationEvent? = nil,
         lifecycleState: EngineLifecycleState? = nil,
-        unloadEpoch: UInt64 = 0
+        unloadEpoch: UInt64 = 0,
+        isModelHibernated: Bool = false
     ) {
         let resolvedLifecycleState = lifecycleState
             ?? Self.defaultLifecycleState(
@@ -47,7 +51,8 @@ public struct TTSEngineFrontendState: Equatable, Sendable {
             clonePreparationState: snapshot.clonePreparationState,
             latestEvent: latestEvent,
             visibleErrorMessage: snapshot.visibleErrorMessage,
-            unloadEpoch: unloadEpoch
+            unloadEpoch: unloadEpoch,
+            isModelHibernated: isModelHibernated
         )
     }
 
@@ -62,7 +67,8 @@ public struct TTSEngineFrontendState: Equatable, Sendable {
             clonePreparationState: clonePreparationState,
             latestEvent: latestEvent ?? self.latestEvent,
             visibleErrorMessage: visibleErrorMessage,
-            unloadEpoch: unloadEpoch
+            unloadEpoch: unloadEpoch,
+            isModelHibernated: isModelHibernated
         )
     }
 
@@ -74,7 +80,8 @@ public struct TTSEngineFrontendState: Equatable, Sendable {
             clonePreparationState: clonePreparationState,
             latestEvent: latestEvent?.withoutPreviewAudioPayload(),
             visibleErrorMessage: visibleErrorMessage,
-            unloadEpoch: unloadEpoch
+            unloadEpoch: unloadEpoch,
+            isModelHibernated: isModelHibernated
         )
     }
 
@@ -297,4 +304,36 @@ public extension ActiveGenerationCancellable {
     func cancelActiveGeneration() async throws {
         try await cancelActiveGeneration(reason: .user)
     }
+}
+
+/// Optional capability implemented by engines that support native parallel
+/// multi-segment synthesis (`B = 2..4` continuous batching on 16 GB+ Macs
+/// under Metal 4; `R400-05`).
+@MainActor
+public protocol TTSEngineBatchGenerating: AnyObject {
+    /// Preferred parallel batch width for this host (`4` on 16 GB+ Macs under
+    /// Metal 4; `1` on 8 GB Macs, iOS, and MLX).
+    var preferredParallelBatchSize: Int { get }
+
+    /// Synthesizes `requests` in parallel up to `preferredParallelBatchSize`,
+    /// preserving per-segment bit-identity with `B = 1` and delivering
+    /// published results in strict original order `0..<requests.count`.
+    func generateBatch(
+        _ requests: [GenerationRequest],
+        onSegmentCompleted: (@MainActor @Sendable (Int, GenerationResult) async throws -> Void)?
+    ) async throws -> [GenerationResult]
+}
+
+/// Optional capability implemented by engines that support fast GPU residency
+/// hibernation (`~5 ms` detach + `MADV_DONTNEED`, `~22 ms` wake on next take;
+/// `R400-05`).
+@MainActor
+public protocol TTSEngineHibernating: AnyObject {
+    var supportsFastHibernation: Bool { get }
+    var isModelHibernated: Bool { get }
+    func hibernateModel(reason: String) async
+}
+
+public extension TTSEngineHibernating {
+    var isModelHibernated: Bool { false }
 }

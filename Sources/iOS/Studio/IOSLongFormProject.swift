@@ -370,7 +370,8 @@ struct IOSLongFormProjectRequest {
         segmentIndex: Int,
         outputPath: String,
         generationID: UUID,
-        seedOverride: UInt64? = nil
+        seedOverride: UInt64? = nil,
+        shouldStream: Bool = true
     ) -> GenerationRequest {
         let line = lines[segmentIndex]
         let seed = seedOverride ?? plannedSeed(forSegment: segmentIndex)
@@ -401,7 +402,7 @@ struct IOSLongFormProjectRequest {
             modelID: model.id,
             text: line,
             outputPath: outputPath,
-            shouldStream: true,
+            shouldStream: shouldStream,
             streamingInterval: GenerationSemantics.appStreamingInterval,
             languageHint: languageHint,
             payload: payload,
@@ -954,7 +955,13 @@ final class IOSLongFormProjectRunner {
             onSegmentsUpdated(segments)
         }
 
-        for index in segments.indices {
+        struct WaveSegmentRejection: Error {
+            let message: String
+        }
+
+        let parallelWidth = max(1, ttsEngine.preferredParallelBatchSize)
+        var index = 0
+        while index < segments.count {
             let line = segments[index].line
             if await cancellationState.wasRequested() {
                 markCancelled(startingAt: index)
@@ -978,6 +985,213 @@ final class IOSLongFormProjectRunner {
                     )
                 }
                 publish(active: index, message: hooks.presentation.reusingSegment(index + 1, total: total))
+                index += 1
+                continue
+            }
+
+            // Collect a parallel wave of consecutive unsaved segments on 16 GB+
+            // Macs backed by Metal 4 (`preferredParallelBatchSize > 1`). iOS,
+            // 8 GB Macs, and MLX always have `parallelWidth == 1`.
+            var waveIndices: [Int] = []
+            if parallelWidth > 1 {
+                var cursor = index
+                while cursor < segments.count,
+                      !segments[cursor].isSaved,
+                      waveIndices.count < parallelWidth {
+                    waveIndices.append(cursor)
+                    cursor += 1
+                }
+            }
+
+            if waveIndices.count >= 2 {
+                if startedTakeCount > 0,
+                   LongFormHeatPause.holdsNextSegment(at: heatPause.thermalState()) {
+                    let message = hooks.presentation.coolingDownBeforeSegment(index + 1, total: total)
+                    publish(active: index, message: message)
+                    AccessibilityNotification.Announcement(message).post()
+                    if await waitForCoolDown() {
+                        markCancelled(startingAt: index)
+                        return .cancelled(segments: segments)
+                    }
+                }
+                startedTakeCount += waveIndices.count
+
+                for segIndex in waveIndices {
+                    segments[segIndex].status = .running
+                }
+                publish(active: index, message: hooks.presentation.generatingSegment(index + 1, total: total))
+
+                var waveGenerationIDs: [UUID] = []
+                var waveSeeds: [UInt64] = []
+                var waveRequests: [GenerationRequest] = []
+                waveGenerationIDs.reserveCapacity(waveIndices.count)
+                waveSeeds.reserveCapacity(waveIndices.count)
+                waveRequests.reserveCapacity(waveIndices.count)
+
+                for (offset, segIndex) in waveIndices.enumerated() {
+                    let segSeed = segments[segIndex].seedOverride ?? request.plannedSeed(forSegment: segIndex)
+                    let segGenerationID = UUID()
+                    let segOutputPath = LongFormHistoryAcceptance.uniqueAudioURL(
+                        basedOn: URL(fileURLWithPath: services.segmentOutputPath(
+                            subfolder: request.model.outputSubfolder
+                        ))
+                    ).path
+                    waveSeeds.append(segSeed)
+                    waveGenerationIDs.append(segGenerationID)
+                    waveRequests.append(
+                        request.makeGenerationRequest(
+                            segmentIndex: segIndex,
+                            outputPath: segOutputPath,
+                            generationID: segGenerationID,
+                            seedOverride: segSeed,
+                            shouldStream: offset == 0
+                        )
+                    )
+                }
+
+                // Live narration streams the wave's first segment immediately
+                // while segments 1..<B decode concurrently in the same batch.
+                let leadLine = segments[waveIndices[0]].line
+                audioPlayer.setLivePreviewEstimate(LivePreviewEstimate(text: leadLine))
+                audioPlayer.prepareStreamingPreview(
+                    title: hooks.segmentTitle(index: waveIndices[0], total: total),
+                    shouldAutoPlay: services.shouldAutoPlay,
+                    generationID: waveGenerationIDs[0],
+                    playbackOperationID: studioAttempt.rawValue
+                )
+                studioCoordinator.updateLiveItem(IOSStudioLivePreviewItem(
+                    voiceName: hooks.segmentTitle(index: waveIndices[0], total: total),
+                    modeLabel: hooks.longFormModeLabel,
+                    mode: request.mode,
+                    transcript: leadLine,
+                    waveformSeed: hooks.waveformSeed(for: leadLine),
+                    estimatedAudioDuration: LivePreviewEstimate(text: leadLine)?.estimatedAudioDuration ?? 0
+                ), attempt: studioAttempt)
+
+                for genID in waveGenerationIDs {
+                    await services.recordSubmitted(id: genID, mode: request.mode.rawValue)
+                }
+
+                let capturedWaveIndices = waveIndices
+                let capturedWaveGenerationIDs = waveGenerationIDs
+                let capturedWaveSeeds = waveSeeds
+                var finalizedOffsets: Set<Int> = []
+                do {
+                    _ = try await ttsEngine.generateBatch(waveRequests) { [self] offset, result in
+                        let segIndex = capturedWaveIndices[offset]
+                        let segLine = segments[segIndex].line
+                        let segGenID = capturedWaveGenerationIDs[offset]
+                        let segSeed = capturedWaveSeeds[offset]
+
+                        let cancellationRequestedAfterTake = await cancellationState.wasRequested()
+                        if Task.isCancelled || cancellationRequestedAfterTake {
+                            finalizedOffsets.insert(offset)
+                            await services.recordFailed(id: segGenID, finishReason: .cancelled)
+                            hooks.segmentTelemetryFinalized(generationID: segGenID, publishedAudioURL: nil)
+                            try? FileManager.default.removeItem(atPath: result.audioPath)
+                            audioPlayer.abortLivePreviewIfNeeded()
+                            throw CancellationError()
+                        }
+
+                        await services.recordCompleted(
+                            id: segGenID,
+                            mode: request.mode.rawValue,
+                            usedStreaming: offset == 0,
+                            finishReason: result.finishReason?.rawValue,
+                            summary: result.telemetrySummary
+                        )
+                        finalizedOffsets.insert(offset)
+                        hooks.segmentTelemetryFinalized(generationID: segGenID, publishedAudioURL: nil)
+
+                        let report = await resolveSegmentQC(result: result, line: segLine)
+                        qualityReports.append(report)
+                        segments[segIndex].qualityReport = report
+                        guard report.passed else {
+                            let message = hooks.presentation.segmentQCRejected(segIndex + 1)
+                            segments[segIndex].status = .failed(message: message)
+                            try? FileManager.default.removeItem(atPath: result.audioPath)
+                            audioPlayer.abortLivePreviewIfNeeded()
+                            onSegmentsUpdated(segments)
+                            throw WaveSegmentRejection(message: message)
+                        }
+
+                        let cancellationRequestedAfterQC = await cancellationState.wasRequested()
+                        if Task.isCancelled || cancellationRequestedAfterQC {
+                            try? FileManager.default.removeItem(atPath: result.audioPath)
+                            audioPlayer.abortLivePreviewIfNeeded()
+                            throw CancellationError()
+                        }
+
+                        var record = request.makeSegmentHistoryRecord(
+                            forSegment: segIndex,
+                            audioPath: result.audioPath,
+                            duration: result.durationSeconds
+                        )
+                        record.seed = Int64(bitPattern: segSeed)
+                        record.completionReceipt = result.completionReceipt
+                        segments[segIndex].historyRecord = record
+                        segments[segIndex].generationID = segGenID
+                        let persistence = await services.persistSegment(record, caller: "IOSLongFormSegment")
+                        if persistence == .queuedForRecovery {
+                            segments[segIndex].status = .saved(audioPath: result.audioPath)
+                            audioPlayer.abortLivePreviewIfNeeded()
+                            let cancelled = await cancellationState.wasRequested()
+                            if Task.isCancelled || cancelled {
+                                throw CancellationError()
+                            }
+                            onSegmentsUpdated(segments)
+                            throw WaveSegmentRejection(
+                                message: hooks.presentation.longFormSegmentHistoryQueued
+                            )
+                        }
+                        try persistence.requireSavedLongFormSegment()
+                        segments[segIndex].status = .saved(audioPath: result.audioPath)
+                        publish(
+                            active: segIndex,
+                            message: hooks.presentation.generatedSegmentPending(segIndex + 1, total: total)
+                        )
+                    }
+                } catch let rejection as WaveSegmentRejection {
+                    audioPlayer.abortLivePreviewIfNeeded()
+                    for offset in 0 ..< waveIndices.count where !finalizedOffsets.contains(offset) {
+                        let genID = waveGenerationIDs[offset]
+                        await services.recordFailed(id: genID, finishReason: .failed)
+                        hooks.segmentTelemetryFinalized(generationID: genID, publishedAudioURL: nil)
+                    }
+                    for segIndex in waveIndices where segments[segIndex].status == .running {
+                        segments[segIndex].status = .pending
+                    }
+                    onSegmentsUpdated(segments)
+                    return .failed(segments: segments, message: rejection.message)
+                } catch {
+                    audioPlayer.abortLivePreviewIfNeeded()
+                    let cancellationRequested = await cancellationState.wasRequested()
+                    let isCancelled = error is CancellationError
+                        || Task.isCancelled
+                        || cancellationRequested
+                    for offset in 0 ..< waveIndices.count where !finalizedOffsets.contains(offset) {
+                        let genID = waveGenerationIDs[offset]
+                        await services.recordFailed(
+                            id: genID,
+                            finishReason: isCancelled ? .cancelled : .failed
+                        )
+                        hooks.segmentTelemetryFinalized(generationID: genID, publishedAudioURL: nil)
+                    }
+                    if isCancelled {
+                        markCancelled(startingAt: index)
+                        return .cancelled(segments: segments)
+                    }
+                    let message = failureMessage(for: error, afterGeneration: false)
+                    let failedSegIndex = waveIndices.first { !segments[$0].isSaved } ?? index
+                    segments[failedSegIndex].status = .failed(message: message)
+                    for segIndex in waveIndices where segments[segIndex].status == .running {
+                        segments[segIndex].status = .pending
+                    }
+                    onSegmentsUpdated(segments)
+                    return .failed(segments: segments, message: message)
+                }
+
+                index += waveIndices.count
                 continue
             }
 
@@ -1125,6 +1339,7 @@ final class IOSLongFormProjectRunner {
                 onSegmentsUpdated(segments)
                 return .failed(segments: segments, message: message)
             }
+            index += 1
         }
 
         if await cancellationState.wasRequested() {

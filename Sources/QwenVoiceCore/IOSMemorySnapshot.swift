@@ -477,10 +477,11 @@ public struct IOSMemoryBudgetPolicy: Hashable, Codable, Sendable {
         referenceProcessBudgetBytes: ShippingBandMiB.referenceProcessBudget * 1_048_576
     )
 
-    /// Expected peak physical footprint for hybrid Clone on iPhone, in MiB:
-    /// the measured 3.0 Speed Clone peak (~3,332 MiB on the `iphone15pro`
-    /// profile) plus the 3.1 hybrid attention weight delta (~168 MiB).
-    public static let hybridCloneWorkingPeakMiB: UInt64 = 3_500
+    /// Expected peak physical footprint for hybrid Clone on iPhone with the
+    /// Metal 4 runtime (R400-07), in MiB: 1.76x binary safety margin above the
+    /// measured physical iPhone 17 Pro Metal 4 Clone peak (458.4 MB / 437.2 MiB;
+    /// MLX was 3,500 MiB).
+    public static let hybridCloneWorkingPeakMiB: UInt64 = 768
 
     /// The least measured budget the bands are scaled to. A reading below it
     /// is not a process limit an installed model fits in, so it is treated as
@@ -524,11 +525,11 @@ public struct IOSMemoryBudgetPolicy: Hashable, Codable, Sendable {
     /// below the scaled `.guarded` footprint band (so it neither fires
     /// immediate `.hardTrim` nor collides with scaled `.critical` auto-cancel)
     /// and retains at least `healthyHeadroomBytes` of headroom. For
-    /// `iPhoneShippingDefault` (`4,500 MiB` guarded at `6,144 MiB` reference)
-    /// and `hybridCloneWorkingPeakMiB` (`3,500 MiB`), this resolves to
-    /// `4,779 MiB` (`5,011,144,704` bytes) — admitting the `5,000 MiB`
-    /// `iphone15pro` floor and real entitled 8 GB / 12 GB iPhones (~`6,144 MiB`)
-    /// while rejecting budgets where scaled `.critical` would threaten Clone.
+    /// `iPhoneShippingDefault` (`768 MiB` healthy headroom, `4,500 MiB` guarded
+    /// at `6,144 MiB` reference) and `hybridCloneWorkingPeakMiB` (`768 MiB`),
+    /// this resolves to `1,536 MiB` (`1,610,612,736` bytes), admitting entitled
+    /// 8 GB+ iPhones with ample margin while self-disabling if a device's
+    /// dynamic budget drops below the healthy headroom floor.
     public func minimumCloneCapableProcessLimitBytes(
         workingPeakMiB: UInt64 = Self.hybridCloneWorkingPeakMiB
     ) -> UInt64 {

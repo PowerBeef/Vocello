@@ -7,7 +7,7 @@
       "licenseID": "MIT",
       "notice": null,
       "revision": "a3a85a85214caf642abaa96ae664e4c772a59f6e",
-      "scope": "application-and-owned-runtime",
+      "scope": "application",
       "sourceURL": "https://github.com/mattt/EventSource",
       "upstreamLicenseSHA256": "2f9b695627d569a3ce452b2c03fdd34310df78c8ea94edfafd9ce38381e5b502",
       "version": "1.4.1"
@@ -38,30 +38,6 @@
       "version": "hant-hans-v1"
     },
     {
-      "copyrightNotice": "Copyright (c) 2023 ml-explore",
-      "displayName": "MLX Swift",
-      "id": "mlx-swift",
-      "licenseID": "MIT",
-      "notice": null,
-      "revision": "19601207e9a0de51e03ee6ec0c3c5f3784275075",
-      "scope": "application-and-owned-runtime",
-      "sourceURL": "https://github.com/ml-explore/mlx-swift",
-      "upstreamLicenseSHA256": "44326a4ea062241ae6fc26ee2ec90bdc81af7eb7b9d3966181b733fa69d42057",
-      "version": "0.32.3"
-    },
-    {
-      "copyrightNotice": "Copyright (c) 2024 ml-explore",
-      "displayName": "MLX Swift LM",
-      "id": "mlx-swift-lm",
-      "licenseID": "MIT",
-      "notice": null,
-      "revision": "3b339ad6e3b3f44c8121ecff5131c7fd55e075e6",
-      "scope": "application-and-owned-runtime",
-      "sourceURL": "https://github.com/ml-explore/mlx-swift-lm",
-      "upstreamLicenseSHA256": "7b1d86acac816ce8192209d7e01141c129b4d48d474c15cc5fb4af62f497c323",
-      "version": "3.32.3"
-    },
-    {
       "copyrightNotice": "Copyright (c) 2006-2013 Andy Matuschak and the other Sparkle copyright holders named in its license",
       "displayName": "Sparkle",
       "id": "sparkle",
@@ -83,7 +59,7 @@
       "licenseID": "Apache-2.0",
       "notice": null,
       "revision": "b601256eab081c0f92f059e12818ac1d4f178ff7",
-      "scope": "application-and-owned-runtime",
+      "scope": "application",
       "sourceURL": "https://github.com/apple/swift-atomics",
       "upstreamLicenseSHA256": "770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55",
       "version": "1.3.0"
@@ -95,7 +71,7 @@
       "licenseID": "Apache-2.0",
       "notice": null,
       "revision": "6675bc0ff86e61436e615df6fc5174e043e57924",
-      "scope": "application-and-owned-runtime",
+      "scope": "application",
       "sourceURL": "https://github.com/apple/swift-collections",
       "upstreamLicenseSHA256": "770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55",
       "version": "1.4.1"
@@ -107,7 +83,7 @@
       "licenseID": "Apache-2.0",
       "notice": "                            The SwiftCrypto Project\n                            =======================\n\nPlease visit the SwiftCrypto web site for more information:\n\n  * https://github.com/apple/swift-crypto\n\nCopyright 2019 The SwiftCrypto Project\n\nThe SwiftCrypto Project licenses this file to you under the Apache License,\nversion 2.0 (the \"License\"); you may not use this file except in compliance\nwith the License. You may obtain a copy of the License at:\n\n  https://www.apache.org/licenses/LICENSE-2.0\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT\nWARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the\nLicense for the specific language governing permissions and limitations\nunder the License.\n\nAlso, please refer to each LICENSE.<component>.txt file, which is located in\nthe 'license' directory of the distribution file, for the license terms of the\ncomponents that this product depends on.\n\n-------------------------------------------------------------------------------\n\nThis product contains test vectors from Google's wycheproof project.\n\n  * LICENSE (Apache License 2.0):\n    * https://github.com/C2SP/wycheproof/blob/31387e2cd596587c859c611027b6a44d2e2b65ff/LICENSE\n  * HOMEPAGE:\n    * https://github.com/google/wycheproof\n\n---\n\nThis product contains a derivation of various files from SwiftNIO.\n\n  * LICENSE (Apache License 2.0):\n    * https://www.apache.org/licenses/LICENSE-2.0\n  * HOMEPAGE:\n    * https://github.com/apple/swift-nio\n",
       "revision": "476538ccb827f2dd18efc5de754cc87d77127a47",
-      "scope": "application-and-owned-runtime",
+      "scope": "application",
       "sourceURL": "https://github.com/apple/swift-crypto",
       "upstreamLicenseSHA256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
       "version": "4.4.0"
@@ -119,7 +95,7 @@
       "licenseID": "Apache-2.0",
       "notice": null,
       "revision": "c30143a4616f3fa994ee3ab3e3464f752845c07c",
-      "scope": "application-and-owned-runtime",
+      "scope": "application",
       "sourceURL": "https://github.com/huggingface/swift-huggingface",
       "upstreamLicenseSHA256": "4d6ad72952a8329063a71de28329b493de96cf57459e2ac217110d1a6a5f84ae",
       "version": "1.0.0"
@@ -131,22 +107,10 @@
       "licenseID": "Apache-2.0",
       "notice": null,
       "revision": "7d0b8880ef8e567dd4e0089f8b99fb354129017c",
-      "scope": "application-and-owned-runtime",
+      "scope": "application",
       "sourceURL": "https://github.com/huggingface/swift-jinja",
       "upstreamLicenseSHA256": "648b81e6c6f9975c3b6cf6d630229b6c8d6f1ddaef55f5770f576adda19f3495",
       "version": "2.4.2"
-    },
-    {
-      "copyrightNotice": null,
-      "displayName": "Swift Numerics",
-      "id": "swift-numerics",
-      "licenseID": "Apache-2.0",
-      "notice": null,
-      "revision": "0c0290ff6b24942dadb83a929ffaaa1481df04a2",
-      "scope": "application-and-owned-runtime",
-      "sourceURL": "https://github.com/apple/swift-numerics",
-      "upstreamLicenseSHA256": "770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55",
-      "version": "1.1.1"
     },
     {
       "copyrightNotice": null,
@@ -155,7 +119,7 @@
       "licenseID": "Apache-2.0",
       "notice": null,
       "revision": "7c6ad0fc39d0763e0b699210e4124afd5041c5df",
-      "scope": "application-and-owned-runtime",
+      "scope": "application",
       "sourceURL": "https://github.com/apple/swift-system",
       "upstreamLicenseSHA256": "2245a990b635558be210fb3eb4f8a6f7a49aebc0fefbf5859146a65ddc7ddcf3",
       "version": "1.6.4"
@@ -167,7 +131,7 @@
       "licenseID": "Apache-2.0",
       "notice": null,
       "revision": "48473106a93b2d8dfb114b82f0628ebbb71734e7",
-      "scope": "application-and-owned-runtime",
+      "scope": "application",
       "sourceURL": "https://github.com/huggingface/swift-transformers",
       "upstreamLicenseSHA256": "648b81e6c6f9975c3b6cf6d630229b6c8d6f1ddaef55f5770f576adda19f3495",
       "version": "1.3.5"
@@ -179,7 +143,7 @@
       "licenseID": "Apache-2.0",
       "notice": "\n                            The SwiftASN1 Project\n                            =====================\n\nPlease visit the SwiftASN1 web site for more information:\n\n  * https://github.com/apple/swift-asn1\n\nCopyright 2022 The SwiftASN1 Project\n\nThe SwiftASN1 Project licenses this file to you under the Apache License,\nversion 2.0 (the \"License\"); you may not use this file except in compliance\nwith the License. You may obtain a copy of the License at:\n\n  https://www.apache.org/licenses/LICENSE-2.0\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT\nWARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the\nLicense for the specific language governing permissions and limitations\nunder the License.\n\nAlso, please refer to each LICENSE.txt file, which is located in\nthe 'license' directory of the distribution file, for the license terms of the\ncomponents that this product depends on.\n\n---\n\nThis product contains derivations of various scripts from SwiftNIO.\n\n  * LICENSE (Apache License 2.0):\n    * https://www.apache.org/licenses/LICENSE-2.0\n  * HOMEPAGE:\n    * https://github.com/apple/swift-nio\n    \n---\n\nThis product contains derivations of various scripts from Swift OpenAPI Generator.\n\n  * LICENSE (Apache License 2.0):\n    * https://www.apache.org/licenses/LICENSE-2.0\n  * HOMEPAGE:\n    * https://github.com/apple/swift-openapi-generator\n",
       "revision": "eb50cbd14606a9161cbc5d452f18797c90ef0bab",
-      "scope": "application-and-owned-runtime",
+      "scope": "application",
       "sourceURL": "https://github.com/apple/swift-asn1",
       "upstreamLicenseSHA256": "8c6db340475136df3c1201d458fa5755698eace76e510471ecc9d857d6083dac",
       "version": "1.7.0"
@@ -191,22 +155,10 @@
       "licenseID": "Apache-2.0",
       "notice": "\n                            The SwiftNIO Project\n                            ====================\n\nPlease visit the SwiftNIO web site for more information:\n\n  * https://github.com/apple/swift-nio\n\nCopyright 2017, 2018 The SwiftNIO Project\n\nThe SwiftNIO Project licenses this file to you under the Apache License,\nversion 2.0 (the \"License\"); you may not use this file except in compliance\nwith the License. You may obtain a copy of the License at:\n\n  https://www.apache.org/licenses/LICENSE-2.0\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS, WITHOUT\nWARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the\nLicense for the specific language governing permissions and limitations\nunder the License.\n\nAlso, please refer to each LICENSE.<component>.txt file, which is located in\nthe 'license' directory of the distribution file, for the license terms of the\ncomponents that this product depends on.\n\n-------------------------------------------------------------------------------\n\nThis product is heavily influenced by Netty.\n\n  * LICENSE (Apache License 2.0):\n    * https://github.com/netty/netty/blob/4.1/LICENSE.txt\n  * HOMEPAGE:\n    * https://netty.io\n\n---\n\nThis product contains NodeJS's llhttp.\n\n  * LICENSE (MIT):\n    * https://github.com/nodejs/llhttp/blob/1e1c5b43326494e97cf8244ff57475eb72a1b62c/LICENSE-MIT\n  * HOMEPAGE:\n    * https://github.com/nodejs/llhttp\n\n---\n\nThis product contains \"cpp_magic.h\" from Thomas Nixon & Jonathan Heathcote's uSHET\n\n  * LICENSE (MIT):\n    * https://github.com/18sg/uSHET/blob/c09e0acafd86720efe42dc15c63e0cc228244c32/lib/cpp_magic.h\n  * HOMEPAGE:\n    * https://github.com/18sg/uSHET\n\n---\n\nThis product contains \"sha1.c\" and \"sha1.h\" from FreeBSD (Copyright (C) 1995, 1996, 1997, and 1998 WIDE Project)\n\n  * LICENSE (BSD-3):\n    * https://opensource.org/licenses/BSD-3-Clause\n  * HOMEPAGE:\n    * https://github.com/freebsd/freebsd-src\n\n---\n\nThis product contains a derivation of Fabian Fett's 'Base64.swift'.\n\n  * LICENSE (Apache License 2.0):\n    * https://github.com/swift-extras/swift-extras-base64/blob/b8af49699d59ad065b801715a5009619100245ca/LICENSE\n  * HOMEPAGE:\n    * https://github.com/fabianfett/swift-base64-kit\n\n---\n\nThis product contains a derivation of \"XCTest+AsyncAwait.swift\" & \"StructuredConcurrencyHelpers\" from AsyncHTTPClient.\n\n  * LICENSE (Apache License 2.0):\n    * https://www.apache.org/licenses/LICENSE-2.0\n  * HOMEPAGE:\n    * https://github.com/swift-server/async-http-client\n\n---\n\nThis product contains a derivation of \"_TinyArray.swift\" from SwiftCertificates.\n\n  * LICENSE (Apache License 2.0):\n    * https://www.apache.org/licenses/LICENSE-2.0\n  * HOMEPAGE:\n    * https://github.com/apple/swift-certificates\n\n---\n\nThis product contains a derivation of the mocking infrastructure from Swift System.\n\n  * LICENSE (Apache License 2.0):\n    * https://www.apache.org/licenses/LICENSE-2.0\n  * HOMEPAGE:\n    * https://github.com/apple/swift-system\n\n---\n\nThis product contains a derivation of \"TokenBucket.swift\" from Swift Package Manager.\n\n  * LICENSE (Apache License 2.0):\n    * https://www.apache.org/licenses/LICENSE-2.0\n  * HOMEPAGE:\n    * https://github.com/swiftlang/swift-package-manager\n",
       "revision": "57c0a08a331aaea9f5d7a932ad94ef43be942a95",
-      "scope": "application-and-owned-runtime",
+      "scope": "application",
       "sourceURL": "https://github.com/apple/swift-nio",
       "upstreamLicenseSHA256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
       "version": "2.100.0"
-    },
-    {
-      "copyrightNotice": null,
-      "displayName": "SwiftSyntax",
-      "id": "swift-syntax",
-      "licenseID": "Apache-2.0",
-      "notice": null,
-      "revision": "79e4b74a295b6eb74a8b585e3a39d29e70c1dbd1",
-      "scope": "application-and-owned-runtime",
-      "sourceURL": "https://github.com/swiftlang/swift-syntax",
-      "upstreamLicenseSHA256": "770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55",
-      "version": "603.0.2"
     },
     {
       "copyrightNotice": "Copyright (c) 2026 PowerBeef",
@@ -243,7 +195,7 @@
       "licenseID": "MIT",
       "notice": null,
       "revision": "8b4a38dc994a110abaec8a400615567bd996105f",
-      "scope": "application-and-owned-runtime",
+      "scope": "application",
       "sourceURL": "https://github.com/ibireme/yyjson",
       "upstreamLicenseSHA256": "45e384d3d52c73cba3a64d6e6c25d47cd738cd8a55c30629e3201046eda62947",
       "version": "0.12.0"
@@ -277,9 +229,9 @@
     }
   ],
   "generatedFrom": {
-    "applicationPackageResolutionSHA256": "925d49ee1e34ca36aed94f4b360628af1f94eadda04d3dc90a5441a59cc2b4dd",
-    "ownedRuntimePackageResolutionSHA256": "f0d6902e9f07a0a68b597a4f3dff097f6baff57cb0c0b2a48144490363799068",
-    "policySHA256": "9cff079b0a2619cc1412c269244ae001bb0fd64cbc1f79b72180df57d5e21307",
+    "applicationPackageResolutionSHA256": "4d2783427289c92b7e75c8d8db6d6cf56dc765fa978963cc09cb2d1cee3503e7",
+    "ownedRuntimePackageResolutionSHA256": "d2d4206018993c63fc5777c71527239db519d42d71094c1a983e38b14aaff771",
+    "policySHA256": "85e31ad38113b7281fea3bc6388218ddae9775ec28fa5c81a196fac683812839",
     "productionModelCatalogSHA256": "fd2bd3b9b82b54d4cac593acb2327e961a2f7d9905d6c7810616bf9d47217c8d"
   },
   "licenses": [
@@ -412,7 +364,7 @@
   ],
   "schemaVersion": 1,
   "summary": {
-    "componentCount": 20,
+    "componentCount": 16,
     "modelArtifactCount": 4,
     "pendingContentRightsCount": 0
   }

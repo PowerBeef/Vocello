@@ -1,17 +1,26 @@
 {
   "schemaVersion": 1,
-  "primaryPlan": "release-first-3-0-2026-09",
+  "primaryPlan": "release-4-0-2026-12",
   "focusLock": {
-    "plan": "release-first-3-0-2026-09",
+    "plan": "release-4-0-2026-12",
     "decided": "2026-12-10",
-    "decision": "Vocello 3.2.1 shipped publicly across Mac, CLI (2026-12-09) and the iOS App Store (2026-12-10, build 36, READY_FOR_DISTRIBUTION across 174 territories including EU-27), completing release-3-2-1-2026-12 (archived). Restored focusLock to release-first-3-0-2026-09 pending the next major release plan decision.",
+    "decision": "Maintainer decision of 2026-12-10: after Apple approved and maintainer released Vocello 3.2.1 for iOS (build 36, READY_FOR_DISTRIBUTION across 174 territories including EU-27) and pushed the 3.2.1 live public update (35ddd301), merge v4.0 (native Metal 4 VocelloMetal4Core engine, zero MLX) into local main and complete R400-09 (4.0.0 version bump, curated release notes, and full Mac + physical-iPhone promotion qualification). Freeze commit is 35ddd301 (3.2.1 live baseline on main); every subsequent commit names an R400-* item in its subject.",
     "maxInFlight": 3,
     "freeze": {
-      "commit": "4ef4db99a1fe8cbd2199c41a17001e91a7d723c9"
+      "commit": "35ddd3016a3a2eb844a02191b2949360e70d6dfb"
     }
   },
   "description": "Single source of truth for open work: active plans and their unfinished items. Finished items and completed plans live in config/roadmap-archive.json (history and progress counts only). Validated by scripts/roadmap.py; rendered to docs/ROADMAP.md.",
   "plans": [
+    {
+      "id": "release-4-0-2026-12",
+      "title": "Vocello 4.0: native Metal 4 engine (VocelloMetal4Core) with zero-copy mmap and Mac batching",
+      "status": "active",
+      "owner": "backend-and-platform",
+      "adopted": "2026-12-09",
+      "goal": "Replace the MLX/C++ inference stack with a pure Swift 6 + Metal 4 engine (Packages/VocelloMetal4Core) on macOS 26+ and iOS 26+ while keeping zero model re-download on existing unmodified SHA-256 safetensors, passing strict Stage A numerical parity against MLX and Stage B pre-registered RF-57 audio quality gates, adding Mac B=2..4 batched synthesis, and preserving full iOS App Store conformance.",
+      "authority": "docs/development-progress.md"
+    },
     {
       "id": "macos-ui-fidelity-2026-09",
       "title": "macOS UI reset — adapt the approved iOS implementation",
@@ -24,7 +33,7 @@
     {
       "id": "release-first-3-0-2026-09",
       "title": "Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission",
-      "status": "active",
+      "status": "parked",
       "owner": "release-qa",
       "adopted": "2026-09-04",
       "rebaselined": "2026-10-12",
@@ -169,6 +178,28 @@
   ],
   "items": [
     {
+      "id": "R400-09",
+      "plan": "release-4-0-2026-12",
+      "title": "Vocello 4.0.0 version bump, release notes, and full Mac + physical-iPhone promotion qualification",
+      "status": "in-flight",
+      "blockedBy": [
+        "R400-08"
+      ],
+      "gate": "Remove temporary v4.0 branch commit-lint exception, bump MARKETING_VERSION to 4.0.0 and build to 37, author docs/releases/v4.0.0.md, update public-product-facts candidateRelease, and pass full deterministic checks plus exact-tag Mac and physical-iPhone 4.0.0 promotion qualification before cutting release tags.",
+      "sourceOfTruth": [
+        "project.yml",
+        "config/public-product-facts.json",
+        "docs/development-progress.md"
+      ],
+      "needs": [
+        "mac",
+        "keyboard",
+        "iphone"
+      ],
+      "updated": "2026-12-10",
+      "notes": "v4.0 merged into local main after iOS 3.2.1 release (35ddd301). Ready for temporary branch-lint cleanup, 4.0.0 build 37 bump, release notes, and full qualification."
+    },
+    {
       "id": "RF-06",
       "plan": "post-3-0-backlog-2026-10",
       "title": "characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)",
@@ -178,8 +209,7 @@
       ],
       "gate": "Per the September 7 scheduling amendment in docs/reference/release-first-execution-2026-09.md: keep the English long-form generated-code failure as an open known limitation with its original code/audio/seed/receipt evidence and uncertainty preserved; verify explicit rejection, recovery and accepted-output preservation on current source; measure incidence and workflow impact through RF-11's frozen 201-take campaign rather than a new research matrix. The separate French interior-gap and Chinese trailing-silence/cadence findings stay open under VLR-07/ICA-15. QC, seeds, prompts, token caps and model pins stay unchanged absent causal proof; no sampled-output pathology becomes harness PASS, and shipping with an unresolved required failure needs a separately recorded risk decision.",
       "sourceOfTruth": [
-        "Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3TalkerReplayDiagnosticTests.swift",
-        "Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3SamplerBoundaryTests.swift",
+        "Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift",
         "Tests/VocelloCoreTests/DiagnosticMemoryPolicyExportTests.swift",
         "Sources/VocelloCLI/BenchCodecReplay.swift",
         "Sources/QwenVoiceCore/StartupReliabilityDiagnosticEvidence.swift",
@@ -721,7 +751,7 @@
       "gate": "Preserve the exact custom-005 Eric, Calm Strong, Italian, Consistent request and independently reproduce its sampled-output failure across warm/cold and streaming/non-streaming paths. The retained codec traces, full and incremental decoder replays, final model counters, EOS/token-cap state, AudioQC, memory, and publication outcome must identify the first divergent layer. Evaluate any continuation-budget candidate on a pre-registered representative CustomVoice corpus spanning script lengths, languages, deliveries, speakers, seeds, and both output modes. A production change qualifies only if it prevents the reproduced pathological continuation without converting valid speech to token-cap/incomplete failures, worsening WER/CER or delivery evidence, changing sampling defaults, or weakening mandatory QC. If no candidate qualifies, preserve fail-closed rejection and explicit user-controlled retry; never trim, silently regenerate, or substitute a seed.",
       "sourceOfTruth": [
         "Sources/QwenVoiceCore/GenerationOutputAdapter.swift",
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift",
         "config/ios-startup-reliability-result-schema-v2.json",
         "scripts/ios_startup_reliability.py",
         "docs/reference/ios-device-testing.md"
@@ -920,7 +950,7 @@
       "status": "parked",
       "gate": "The per-step token dedup is a set membership test; runtime parity is proven by the seeded runtime tests and the gate bench shows no regression.",
       "sourceOfTruth": [
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift",
         "docs/audits/2026-10-13-core-engine-review.md"
       ],
       "needs": [
@@ -1013,7 +1043,7 @@
       "status": "parked",
       "gate": "The decoder transformer applies its 72-frame sliding window with a bounded KV cache; the encoder keeps full causal attention, as the reference runs it (corrected 2026-11-11: the codec guide and the model research say not to add its 250-frame window); a reference-parity fixture against the upstream tokenizer passes, and the fixed-seed QC battery and gate bench show no regression.",
       "sourceOfTruth": [
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift",
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift",
         "docs/reference/mimi-codec-guide.md",
         "docs/audits/2026-10-13-core-engine-review.md"
       ],
@@ -1090,7 +1120,7 @@
         "Sources/iOS/History/HistoryScreen.swift",
         "Sources/SharedSupport/Database/LongFormHistoryAcceptance.swift",
         "Sources/SharedSupport/Database/GenerationHistoryOutbox.swift",
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift"
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift"
       ],
       "needs": [
         "mac",
@@ -1708,9 +1738,9 @@
       "blockedBy": [],
       "gate": "The four compile-time empty-JSON try! default decodes in MLXAudioTTS and the as! casts in Qwen3TTSSpeechTokenizer.swift and MLXAudioCodecs/Mimi/Transformer.swift are replaced with explicit Swift defaults and typed layer dispatch, with Qwen3RuntimeTests passing.",
       "sourceOfTruth": [
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
-        "Packages/VocelloQwen3Core/Sources/MLXAudioCodecs/Mimi/Transformer.swift",
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift"
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift",
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift",
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift"
       ],
       "needs": [
         "mac"
@@ -1975,7 +2005,7 @@
       "gate": "PERF-1, the decoder mask and chunked encoder (A-27, A-28), the decode-cost levers (D-10, D-11), the per-chunk clear (PERF-7) and a talker KV window, allowed only with the full-text layout (A-05), each land with a pre-registered machine screen and the gate bench.",
       "sourceOfTruth": [
         "docs/audits/2026-10-16-engine-runtime-audit.md",
-        "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift"
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift"
       ],
       "needs": [
         "mac"

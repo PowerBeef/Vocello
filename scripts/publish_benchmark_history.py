@@ -4410,8 +4410,7 @@ def extract_trace_data_summary(
             for take in incomplete
         )
         raise PublicationError(
-            "trace lost decode-loop signpost intervals "
-            f"({trace_intervals.LOOP_INTERVALS_PER_STEP} per decode step required): {detail}"
+            f"trace lost decode-loop signpost intervals: {detail}"
         )
     summary.update({
         "signpostSummaryVersion": trace_intervals.SIGNPOST_SUMMARY_VERSION,

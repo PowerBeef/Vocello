@@ -1,7 +1,5 @@
 import Combine
 import Dispatch
-import Metal
-import MLX
 import SwiftUI
 import UIKit
 import QwenVoiceCore
@@ -36,12 +34,6 @@ struct QVoiceiOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        // RF-65 / R321-02: raise MLX's Metal command-buffer budget only on pre-NAX
-        // phone GPUs (`applegpu_g<18>p`, A17 Pro / A18 / A18 Pro) before any subsystem
-        // touches MLX and lazily initializes mlx::core::metal::Device.
-        IOSMLXMetalSubmissionBudget.applyDefaultsIfUnset(
-            gpuArchitectureName: MTLCreateSystemDefaultDevice()?.architecture.name
-        )
         // PA-30: audio written from here on is never offered as a leftover of
         // an earlier History clear, so a take in flight is never removed.
         _ = IOSLeftoverAudioCleanup.sessionStart
@@ -460,7 +452,7 @@ struct QVoiceiOSApp: App {
     }
 
     private func clearNativeRuntimeCacheIfAvailable() {
-        Memory.clearCache()
+        NativeMemoryPolicyResolver.clearAllocatorCache()
     }
 
     private func performRuntimeRelease(reason: String, wasDeferred: Bool) {
@@ -494,10 +486,14 @@ struct QVoiceiOSApp: App {
                     engine.clearVisibleError()
                 }
             }
-            do {
-                try await engine.unloadModel()
-            } catch {
-                engine.clearVisibleError()
+            if reason == IOSBackgroundGenerationPolicy.releaseReason, engine.supportsFastHibernation {
+                await engine.hibernateModel(reason: reason)
+            } else {
+                do {
+                    try await engine.unloadModel()
+                } catch {
+                    engine.clearVisibleError()
+                }
             }
             audioPlayer.abortLivePreviewIfNeeded()
             engine.clearGenerationActivity()

@@ -41,8 +41,10 @@ from lib import vocello_cli_json  # noqa: E402
 from lib import jsonio  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLES = ("mlx-swift_Cmlx.bundle", "swift-transformers_Hub.bundle",
-           "swift-crypto_Crypto.bundle", "GRDB_GRDB.bundle")
+BUNDLES = ("VocelloMetal4Shaders.bundle",
+           "swift-transformers_Hub.bundle", "swift-crypto_Crypto.bundle",
+           "GRDB_GRDB.bundle")
+SHADER_BUNDLES = ("VocelloMetal4Shaders.bundle",)
 CATALOGS = ("qwenvoice_contract.json", "qwenvoice_production_model_catalog.json")
 COMPLETION = "_vocello"
 UNINSTALLER = "uninstall.sh"
@@ -132,8 +134,11 @@ def inventory(directory: Path) -> list[dict]:
     for bundle in BUNDLES:
         if not any(name.startswith(bundle + "/") for name in names):
             raise ValueError("CLI resource bundle is missing or empty")
-    if not any(name.startswith(BUNDLES[0] + "/") and name.endswith("/default.metallib") for name in names):
-        raise ValueError("CLI MLX shader library is missing")
+    for shader_bundle in SHADER_BUNDLES:
+        if not any(name.startswith(shader_bundle + "/") and name.endswith("/default.metallib") for name in names):
+            raise ValueError(f"CLI shader library is missing from {shader_bundle}")
+    if any(name.lower().endswith(".metal") for name in names):
+        raise ValueError("CLI payload must not include raw .metal shader sources")
     return entries
 
 

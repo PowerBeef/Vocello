@@ -245,32 +245,19 @@ public struct VocelloQwen3SamplingConfiguration: Codable, Hashable, Sendable {
 
 /// Per-request memory policy resolved by the host before it crosses the facade.
 public struct VocelloQwen3MemoryConfiguration: Codable, Hashable, Sendable {
-    /// Compatibility behavior used only by legacy callers that have not yet
-    /// supplied an explicit host-resolved tier policy.
     public static let compatibilityDefault = Self(
-        clearCacheOnStreamChunk: true,
-        tokenMemoryClearCadence: 50,
         talkerKVGeneratedWindow: nil
     )
 
-    public let clearCacheOnStreamChunk: Bool
-    public let tokenMemoryClearCadence: Int
     public let talkerKVGeneratedWindow: Int?
 
     public init(
-        clearCacheOnStreamChunk: Bool,
-        tokenMemoryClearCadence: Int,
         talkerKVGeneratedWindow: Int? = nil
     ) {
-        self.clearCacheOnStreamChunk = clearCacheOnStreamChunk
-        self.tokenMemoryClearCadence = tokenMemoryClearCadence
         self.talkerKVGeneratedWindow = talkerKVGeneratedWindow
     }
 
     public func validated() throws -> Self {
-        guard tokenMemoryClearCadence > 0 else {
-            throw VocelloQwen3ContractError.invalidMemoryClearCadence
-        }
         if let talkerKVGeneratedWindow, talkerKVGeneratedWindow <= 0 {
             throw VocelloQwen3ContractError.invalidTalkerKVWindow
         }
@@ -578,7 +565,6 @@ public enum VocelloQwen3ContractError: Error, Equatable, Sendable {
     // adapter no longer emits these failures because both values are carried.
     case unsupportedRequestTopK(Int)
     case unsupportedRequestSeed
-    case invalidMemoryClearCadence
     case invalidTalkerKVWindow
     case invalidChunkConfiguration
     case invalidEOSSuppressionFrames

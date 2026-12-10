@@ -50,6 +50,30 @@ LOOP_STEP_INTERVALS: dict[str, int] = {
     "EOS Read": 1,
 }
 LOOP_INTERVALS_PER_STEP = sum(LOOP_STEP_INTERVALS.values())
+# Metal 4 fuses the 28-layer Talker + GPU Philox sampler + 15-pass Code Predictor
+# into one GPU command buffer per decode step (1 signpost per step: step 0 emits
+# `Metal4 Prefill Frame`, steps 1..N emit `Metal4 Decode Frame`).
+METAL4_LOOP_STEP_INTERVALS: frozenset[str] = frozenset({
+    "Metal4 Prefill Frame",
+    "Metal4 Decode Frame",
+})
+METAL4_LOOP_INTERVALS_PER_STEP = 1
+METAL4_TIMING_KEYS: frozenset[str] = frozenset({
+    "metal4_prefill_ms",
+    "metal4_decode_ms",
+    "metal4_mimi_ms",
+    "metal4_total_ms",
+})
+MLX_LOOP_TIMING_KEYS: frozenset[str] = frozenset({
+    "qwen_talker_forward_total",
+    "qwen_sample_first_codebook_total",
+    "qwen_code_predictor_total",
+    "qwen_code_predictor_step_total",
+    "qwen_sample_predicted_codebook_total",
+    "qwen_codec_embedding_assembly_total",
+    "qwen_stream_step_eval_total",
+    "qwen_stream_step_eos_read_total",
+})
 # Decode steps beyond the generated tokens, by the engine's
 # `generation_end_reason`: the EOS step samples no code; the loop stops at the
 # token cap without one.
@@ -76,7 +100,11 @@ INTERVAL_KEYS: dict[str, str] = {
     "Audio Decoder": "audioDecoder",
     "Audio Chunk Eval": "audioChunkEval",
     "Audio Chunk Flush": "audioChunkFlush",
+    "Metal4 Prefill Frame": "metal4PrefillFrame",
+    "Metal4 Decode Frame": "metal4DecodeFrame",
 }
+MLX_LOOP_INTERVAL_KEYS = frozenset(INTERVAL_KEYS[name] for name in LOOP_STEP_INTERVALS)
+METAL4_LOOP_INTERVAL_KEYS = frozenset(INTERVAL_KEYS[name] for name in METAL4_LOOP_STEP_INTERVALS)
 INTERVAL_STAT_KEYS = frozenset({"count", "totalMS", "medianMS", "p95MS", "maxMS"})
 
 # The JSONL timing key the engine sums each interval's span into.
@@ -92,6 +120,9 @@ WITNESS_TIMINGS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("EOS Read",), "qwen_stream_step_eos_read_total"),
     (("Audio Decoder",), "qwen_stream_decoder_total"),
     (("Audio Chunk Eval", "Audio Chunk Flush"), "qwen_audio_chunk_eval_total"),
+    (("Metal4 Prefill Frame",), "metal4_prefill_ms"),
+    (("Metal4 Decode Frame",), "metal4_decode_ms"),
+    (("Audio Decoder",), "metal4_mimi_ms"),
 )
 TAKE_KEYS = frozenset({
     "takeIndex", "generatedTokens", "endReason", "loopSteps", "loopIntervalCount",
@@ -220,8 +251,22 @@ def take_statistics(
             "p95MS": _milliseconds(_nearest_rank(durations, 0.95)),
             "maxMS": _milliseconds(durations[-1]),
         }
-    loop_count = sum(len(by_name.get(name, [])) for name in LOOP_STEP_INTERVALS)
-    expected = LOOP_INTERVALS_PER_STEP * steps
+    has_mlx_loop = any(name in by_name for name in LOOP_STEP_INTERVALS)
+    has_metal4_loop = any(name in by_name for name in METAL4_LOOP_STEP_INTERVALS)
+    if has_mlx_loop and has_metal4_loop:
+        raise ValueError(f"take {take_index} mixes MLX and Metal 4 decode-loop intervals")
+    timing_keys = set(timings_ms) if isinstance(timings_ms, Mapping) else set()
+    has_metal4_timings = bool(METAL4_TIMING_KEYS & timing_keys)
+    has_mlx_timings = bool(MLX_LOOP_TIMING_KEYS & timing_keys)
+    if (has_mlx_loop and has_metal4_timings) or (has_metal4_loop and has_mlx_timings):
+        raise ValueError(f"take {take_index} mixes MLX and Metal 4 trace intervals and timings")
+    is_metal4 = has_metal4_loop or (not has_mlx_loop and has_metal4_timings)
+    if is_metal4:
+        loop_count = sum(len(by_name.get(name, [])) for name in METAL4_LOOP_STEP_INTERVALS)
+        expected = METAL4_LOOP_INTERVALS_PER_STEP * steps
+    else:
+        loop_count = sum(len(by_name.get(name, [])) for name in LOOP_STEP_INTERVALS)
+        expected = LOOP_INTERVALS_PER_STEP * steps
     compared = outside = 0
     maximum_drift = 0.0
     for names, key in WITNESS_TIMINGS:
@@ -332,16 +377,31 @@ def validate_signpost_summary(
         expected = _require_count(
             take["expectedLoopIntervalCount"], f"{location} expectedLoopIntervalCount"
         )
-        if expected != LOOP_INTERVALS_PER_STEP * take["loopSteps"]:
+        intervals = take["intervals"]
+        if not isinstance(intervals, dict) or not set(intervals) <= set(INTERVAL_KEYS.values()):
+            raise ValueError(f"{location} names an unknown interval")
+        has_metal4 = bool(METAL4_LOOP_INTERVAL_KEYS & set(intervals))
+        has_mlx = bool(MLX_LOOP_INTERVAL_KEYS & set(intervals))
+        if has_metal4 and has_mlx:
+            raise ValueError(f"{location} mixes MLX and Metal 4 decode-loop intervals")
+        if has_metal4:
+            allowed_expected = {METAL4_LOOP_INTERVALS_PER_STEP * take["loopSteps"]}
+        elif has_mlx:
+            allowed_expected = {LOOP_INTERVALS_PER_STEP * take["loopSteps"]}
+        else:
+            if count != 0:
+                raise ValueError(f"{location} reports loopIntervalCount without any loop interval statistics")
+            allowed_expected = {
+                LOOP_INTERVALS_PER_STEP * take["loopSteps"],
+                METAL4_LOOP_INTERVALS_PER_STEP * take["loopSteps"],
+            }
+        if expected not in allowed_expected:
             raise ValueError(f"{location} expects the wrong number of loop intervals")
         if take["complete"] is not (count >= expected):
             raise ValueError(f"{location} completeness does not match its counts")
         if require_complete and take["complete"] is not True:
             raise ValueError(f"{location} lost loop intervals ({count} of {expected})")
         _require_milliseconds(take["windowMS"], f"{location} windowMS")
-        intervals = take["intervals"]
-        if not isinstance(intervals, dict) or not set(intervals) <= set(INTERVAL_KEYS.values()):
-            raise ValueError(f"{location} names an unknown interval")
         for key, stats in intervals.items():
             if not isinstance(stats, dict) or set(stats) != INTERVAL_STAT_KEYS:
                 raise ValueError(f"{location} interval {key} has unexpected fields")

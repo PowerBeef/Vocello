@@ -8,10 +8,14 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 PROJECT_DIR="$(cd -- "$SCRIPT_DIR/.." &>/dev/null && pwd)"
-TTS_ROOT="$PROJECT_DIR/Packages/VocelloQwen3Core/Sources/MLXAudioTTS"
-MODELS_ROOT="$TTS_ROOT/Models"
+RETIRED_MLX_DIRS=(
+  "Packages/VocelloQwen3Core/Sources/MLXAudioCore"
+  "Packages/VocelloQwen3Core/Sources/MLXAudioCodecs"
+  "Packages/VocelloQwen3Core/Sources/MLXAudioMark"
+  "Packages/VocelloQwen3Core/Sources/MLXAudioTTS"
+)
+METAL4_ENGINE_PATH="$PROJECT_DIR/Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift"
 CONTRACT_PATH="$PROJECT_DIR/Sources/Resources/qwenvoice_contract.json"
-TTS_MODEL_PATH="$TTS_ROOT/TTSModel.swift"
 
 REMOVED_MODEL_DIRS=(
   Chatterbox EchoTTS FishSpeech Llama Marvis PocketTTS Qwen3 Soprano StyleTTS2
@@ -56,20 +60,29 @@ fail() {
 }
 
 validate_removed_model_dirs() {
-  for dirname in "${REMOVED_MODEL_DIRS[@]}"; do
-    if [[ -d "$MODELS_ROOT/$dirname" ]]; then
-      fail "non-Qwen3-TTS model directory is present in the owned runtime: ${MODELS_ROOT#$PROJECT_DIR/}/$dirname"
+  for rel in "${RETIRED_MLX_DIRS[@]}"; do
+    if [[ -e "$PROJECT_DIR/$rel" ]]; then
+      fail "retired MLXAudio directory must stay absent after Metal 4 migration (R400-07): $rel"
     fi
   done
+  local mlx_imports
+  mlx_imports="$(
+    rg -n --glob '*.swift' \
+      '^\s*(?:@[\w()]+\s+)*(?:internal\s+|public\s+|private\s+|fileprivate\s+)?import\s+MLX(?:NN|Random|Fast|FFT|LMCommon|Audio\w*)?\b' \
+      "$PROJECT_DIR/Sources" "$PROJECT_DIR/Tests" "$PROJECT_DIR/Packages" || true
+  )"
+  if [[ -n "$mlx_imports" ]]; then
+    fail "retired MLX module import remains in Swift sources:\n$mlx_imports"
+  fi
 }
 
 validate_tts_model_switch() {
-  if [[ ! -f "$TTS_MODEL_PATH" ]]; then
-    fail "missing TTS model entrypoint: ${TTS_MODEL_PATH#$PROJECT_DIR/}"
+  if [[ ! -f "$METAL4_ENGINE_PATH" ]]; then
+    fail "missing Metal 4 Qwen3-TTS engine entrypoint: ${METAL4_ENGINE_PATH#$PROJECT_DIR/}"
   fi
   for marker in "${FORBIDDEN_SWITCH_MARKERS[@]}"; do
-    if grep -qF -- "$marker" "$TTS_MODEL_PATH"; then
-      fail "generic TTS model switch marker remains in TTSModel.swift: $marker"
+    if grep -qF -- "$marker" "$METAL4_ENGINE_PATH"; then
+      fail "generic TTS model switch marker remains in Metal4SpeechEngine.swift: $marker"
     fi
   done
 }

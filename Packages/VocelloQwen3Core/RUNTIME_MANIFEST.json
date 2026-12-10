@@ -23,25 +23,18 @@
     "upstreamBaseline": "UPSTREAM_BASELINE.json"
   },
   "products": [
-    "VocelloQwen3Core",
-    "MLXAudioCore",
-    "MLXAudioCodecs",
-    "MLXAudioTTS"
+    "VocelloQwen3Core"
   ],
   "targets": [
     "VocelloQwen3Core",
-    "MLXAudioCore",
-    "MLXAudioCodecs",
-    "MLXAudioMark",
-    "MLXAudioTTS",
     "Qwen3RuntimeTests"
   ],
   "retainedSurface": [
-    "Qwen3-TTS 12 Hz Custom Voice, Voice Design, and Voice Clone",
-    "Mimi transformer, convolution, quantization, and SEANet primitives",
-    "Vocello-owned preparation, streaming, clone-artifact, telemetry, and memory behavior"
+    "VocelloQwen3Core actor-owned contracts, classified generation session, and schema-3 clone artifacts",
+    "VocelloMetal4Core-backed AudioSeal watermarking and reference-audio conditioning"
   ],
   "omittedSurface": [
+    "mlx-swift, mlx-swift-lm, and MLXAudio* implementation targets (retired in Vocello 4.0 / R400-07)",
     "STT, STS, VAD, LID, G2P, UI, and generic tool products",
     "non-Qwen TTS model families",
     "non-Mimi codec families",

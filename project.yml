@@ -70,9 +70,6 @@ packages:
     exactVersion: "7.10.0"
   MLXAudio:
     path: Packages/VocelloQwen3Core
-  MLXSwift:
-    url: https://github.com/ml-explore/mlx-swift.git
-    exactVersion: "0.32.3"
   # RF-23: the macOS app's updater, a signed binary framework; only the macOS
   # app links it. The app is not sandboxed: the target's post-build phase
   # drops Sparkle's XPC services and thins it to arm64, and scripts/release.sh
@@ -86,6 +83,11 @@ packages:
   SwiftHuggingFace:
     url: https://github.com/huggingface/swift-huggingface.git
     exactVersion: "1.0.0"
+  SwiftTransformers:
+    url: https://github.com/huggingface/swift-transformers.git
+    exactVersion: "1.3.5"
+  VocelloMetal4Core:
+    path: Packages/VocelloMetal4Core
 
 schemes:
   QwenVoice:
@@ -231,6 +233,7 @@ targets:
           # SEC-8 (BKL-09): the previews' developer notes stay in the repository.
           - "Resources/voice-previews/README.md"
           - "InfoPlist.xcstrings"
+          - "VocelloMetal4Shaders-Info.plist"
       # PA-20 (MAC-11): the microphone and Speech purpose strings in every
       # interface language, bundled explicitly like the iOS permission catalog.
       - path: Sources/InfoPlist.xcstrings
@@ -298,8 +301,17 @@ targets:
       - target: VocelloSharedPolicies
       - package: MLXAudio
         product: VocelloQwen3Core
-      - package: MLXSwift
-        product: MLX
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - target: VocelloMetal4Shaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
       - package: Sparkle
     postBuildScripts:
       # RF-23: arm64-only Sparkle without its sandbox-only XPC services,
@@ -366,7 +378,7 @@ targets:
         # RF-28: `voices enroll --transcribe` recognizes the reference on device;
         # macOS refuses Speech to a binary without this string.
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Vocello transcribes a reference clip on this Mac so a saved voice records what it says."
-        # Ad-hoc signed, no hardened runtime: a plain CLI runs Metal/MLX fine
+        # Ad-hoc signed, no hardened runtime: a plain CLI runs Metal 4 fine
         # without extra entitlements.
         CODE_SIGN_IDENTITY: "-"
     dependencies:
@@ -375,8 +387,15 @@ targets:
       - target: QwenVoiceCore
       - package: MLXAudio
         product: VocelloQwen3Core
-      - package: MLXSwift
-        product: MLX
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - target: VocelloMetal4Shaders
+        embed: false
+        link: false
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
 
   # The UI-free app logic the CLI shares with the Mac app (RF-26, RF-27): History,
   # settings, catalogs, the engine store, the long-form runner and the line batch
@@ -446,8 +465,12 @@ targets:
       - target: VocelloSharedPolicies
       - package: MLXAudio
         product: VocelloQwen3Core
-      - package: MLXSwift
-        product: MLX
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
       - package: GRDB
 
   # The CLI's runtime, argument parsing, consent and batch execution (workflow audit P2-3):
@@ -487,8 +510,12 @@ targets:
       - target: QwenVoiceCore
       - package: MLXAudio
         product: VocelloQwen3Core
-      - package: MLXSwift
-        product: MLX
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
       - package: GRDB
 
   QwenVoiceCore:
@@ -515,8 +542,12 @@ targets:
       - target: QwenVoiceBackendCore
       - package: MLXAudio
         product: VocelloQwen3Core
-      - package: MLXSwift
-        product: MLX
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
 
   QwenVoiceBackendCore:
     type: framework.static
@@ -532,6 +563,38 @@ targets:
         MACOSX_DEPLOYMENT_TARGET: "26.0"
         IPHONEOS_DEPLOYMENT_TARGET: "26.0"
         GENERATE_INFOPLIST_FILE: YES
+
+  # AOT-compiled Metal 4.0 shader library (`default.metallib`) built with strict
+  # IEEE math (`MTL_MATH_MODE=SAFE`, `MTL_FAST_MATH=NO`) for macOS 26.0 and iOS
+  # 26.0 so shipping apps and CLI load precompiled GPU binaries with zero runtime
+  # shader compilation and ship zero raw `.metal` source files.
+  VocelloMetal4Shaders:
+    type: bundle
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.qwenvoice.metal4-shaders
+        PRODUCT_NAME: VocelloMetal4Shaders
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        SKIP_INSTALL: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_IDENTITY: ""
+        # Resource-only BNDL: omit CFBundleExecutable so App Store Connect
+        # validation never rejects a missing bundle binary (ITMS-90035/90171).
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Sources/VocelloMetal4Shaders-Info.plist
+        MTL_FAST_MATH: NO
+        MTL_MATH_MODE: SAFE
+        MTL_MATH_FP32_FUNCTIONS: PRECISE
+        MTL_LANGUAGE_REVISION: Metal40
+        MTL_TREAT_WARNINGS_AS_ERRORS: YES
+
   # Pure platform-neutral Studio, engine-ownership, background-transition and
   # runtime-release policies (workflow audit P2-3 / DW-03). Compiled once in one
   # multiplatform static framework instead of 4-5x by path across apps, desktop
@@ -560,12 +623,17 @@ targets:
     dependencies:
       - target: QwenVoiceCore
       # Explicit-module Clang dependency scanning traverses QwenVoiceCore's
-      # Swift interface into VocelloQwen3Core/MLX (Cmlx/yyjson), so this
-      # multiplatform static framework must declare the same SPM packages.
+      # Swift interface into VocelloQwen3Core/VocelloMetal4Core/SwiftTransformers
+      # (Hub/yyjson), so this multiplatform static framework must declare the
+      # same SPM packages.
       - package: MLXAudio
         product: VocelloQwen3Core
-      - package: MLXSwift
-        product: MLX
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
 
   # Pure platform-neutral iOS policies (startup recovery, storage protection,
   # device eligibility, download admission/cancellation/progress mapping,
@@ -605,8 +673,12 @@ targets:
       - target: QwenVoiceCore
       - package: MLXAudio
         product: VocelloQwen3Core
-      - package: MLXSwift
-        product: MLX
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
 
   VocelloiOS:
     type: application
@@ -712,10 +784,19 @@ targets:
       - target: QwenVoiceCore
       - target: VocelloSharedPolicies
       - target: VocelloiOSPolicies
+      - target: VocelloMetal4Shaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
       - package: MLXAudio
         product: VocelloQwen3Core
-      - package: MLXSwift
-        product: MLX
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
 
   # Pure logic unit tests for QwenVoiceCore language/model-delivery semantics and
   # platform-neutral iOS policies (no models, no network, no Simulator, no XPC).
@@ -869,6 +950,17 @@ targets:
       # RF-26: the CLI's read-only History, settings and catalogs, through their public API.
       - target: VocelloDesktopCore
       - package: GRDB
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - target: VocelloMetal4Shaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.qwenvoice.core.tests
@@ -916,6 +1008,17 @@ targets:
       - target: QwenVoiceCore
       - target: VocelloSharedPolicies
       - target: VocelloiOSPolicies
+      - package: VocelloMetal4Core
+        product: VocelloMetal4Core
+      - target: VocelloMetal4Shaders
+        link: false
+        codeSign: false
+        copy:
+          destination: resources
+      - package: SwiftTransformers
+        product: Tokenizers
+      - package: SwiftTransformers
+        product: Hub
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.patricedery.vocello.logic-tests

@@ -229,6 +229,9 @@ class VerifyReleaseBundleNestedCodeTests(unittest.TestCase):
         self.app = self.sandbox.path / "dist/Vocello.app"
         contents = self.app / "Contents"
         (contents / "Resources").mkdir(parents=True)
+        shader_resources = contents / "Resources/VocelloMetal4Shaders.bundle/Contents/Resources"
+        shader_resources.mkdir(parents=True)
+        (shader_resources / "default.metallib").write_bytes(b"MTLBfixture")
         macho(contents / "MacOS/Vocello")
         (contents / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleExecutable": "Vocello", "CFBundleIdentifier": "com.qwenvoice.app",
@@ -359,6 +362,21 @@ class VerifyReleaseBundleNestedCodeTests(unittest.TestCase):
         checked = [Path(arguments[-1]) for arguments in self.sandbox.calls_to(
             "scripts/entitlement_contract.py", "verify-bundle", "--role", "macos-framework")]
         self.assertEqual(checked, [self.core, self.core / "Versions/A/QwenVoiceCore"])
+
+    def test_missing_metal4_metallib_or_leaked_metal_source_fails(self) -> None:
+        metallib = self.app / "Contents/Resources/VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
+        original = metallib.read_bytes()
+        metallib.unlink()
+        completed = self.verify(signed=False)
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("Required AOT Metal 4 shader library is missing or empty", completed.stderr)
+        metallib.write_bytes(original)
+
+        leaked = self.app / "Contents/Resources/VocelloMetal4Shaders.bundle/Contents/Resources/TalkerKernels.metal"
+        leaked.write_text("kernel void leak() {}", encoding="utf-8")
+        completed = self.verify(signed=False)
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("Raw .metal shader sources must not be packaged", completed.stderr)
 
 
 ISSUER = "12345678-abcd-4def-8abc-1234567890ab"

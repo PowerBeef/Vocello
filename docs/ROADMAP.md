@@ -4,20 +4,20 @@
 > Open work lives in `config/roadmap.json`; finished items and completed plans are in
 > `config/roadmap-archive.json` and only count toward progress here.
 
-**Current execution plan: Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission** (`release-first-3-0-2026-09`).
+**Current execution plan: Vocello 4.0: native Metal 4 engine (VocelloMetal4Core) with zero-copy mmap and Mac batching** (`release-4-0-2026-12`).
 Follow its ordered milestones; the other plans retain the underlying defect records
 and deferred backlog. Milestone progress is not a release-readiness score.
 
-**Focus lock** (decided 2026-12-10): Vocello 3.2.1 shipped publicly across Mac, CLI (2026-12-09) and the iOS App Store (2026-12-10, build 36, READY_FOR_DISTRIBUTION across 174 territories including EU-27), completing release-3-2-1-2026-12 (archived). Restored focusLock to release-first-3-0-2026-09 pending the next major release plan decision.
+**Focus lock** (decided 2026-12-10): Maintainer decision of 2026-12-10: after Apple approved and maintainer released Vocello 3.2.1 for iOS (build 36, READY_FOR_DISTRIBUTION across 174 territories including EU-27) and pushed the 3.2.1 live public update (35ddd301), merge v4.0 (native Metal 4 VocelloMetal4Core engine, zero MLX) into local main and complete R400-09 (4.0.0 version bump, curated release notes, and full Mac + physical-iPhone promotion qualification). Freeze commit is 35ddd301 (3.2.1 live baseline on main); every subsequent commit names an R400-* item in its subject.
 Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
-**Frozen** at `4ef4db99a1fe8cbd2199c41a17001e91a7d723c9`: every later commit names an item of this plan in its subject.
+**Frozen** at `35ddd3016a3a2eb844a02191b2949360e70d6dfb`: every later commit names an item of this plan in its subject.
 
 ## Plans
 
 | Plan | Status | Owner | Progress |
 | --- | --- | --- | --- |
-| `release-first-3-0-2026-09` | active | release-qa | 91/96 (95%) |
+| `release-4-0-2026-12` | active | backend-and-platform | 9/10 (90%) |
 | `audit-remediation-2026-09` | parked | backend-and-platform | 3/8 (38%) |
 | `autonomous-validation-remediation-2026-08` | parked | release-qa | 13/17 (76%) |
 | `benchmark-telemetry-audit-2026-09` | parked | backend-and-platform | 2/6 (33%) |
@@ -33,13 +33,14 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 | `project-audit-2026-09` | parked | backend-and-platform | 26/32 (81%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
+| `release-first-3-0-2026-09` | parked | release-qa | 91/96 (95%) |
 | `voice-identity-language-reliability-2026-08` | parked | backend-and-platform | 9/10 (90%) |
 
 ## Open work by what it needs
 
 Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
 
-### Mac, remotely (69)
+### Mac, remotely (70)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
@@ -108,12 +109,13 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `QC-04` (parked) Lanes on QC v2
 - `QC-06` (parked) Product follow-ups surfaced by QC
 - `QC-08` (parked) In-app Fast QC v9: relative silence, ending fade and loudness
+- `R400-09` (in-flight) Vocello 4.0.0 version bump, release notes, and full Mac + physical-iPhone promotion qualification (also: At the keyboard, iPhone)
 - `RF-06` (parked) characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)
 - `RF-30` (parked) Cross-process History for the app and the CLI
 - `RF-31` (parked) CLI parity record, documentation and qualification
 - `UIF-08` (parked) Native acceptance of the iOS-derived screens on current source
 
-### At the keyboard (8)
+### At the keyboard (9)
 
 Needs the maintainer present: a permission prompt, a keychain or password, a release or account action only they may perform.
 
@@ -124,9 +126,10 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: Mac, remotely)
 - `ER-07` (parked) iPhone memory budget from measured limits
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: Mac, remotely)
+- `R400-09` (in-flight) Vocello 4.0.0 version bump, release notes, and full Mac + physical-iPhone promotion qualification (also: Mac, remotely, iPhone)
 - `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
 
-### iPhone (33)
+### iPhone (34)
 
 Needs the paired iPhone, in a window the maintainer announces.
 
@@ -162,45 +165,25 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `ISU-5` (parked) AX-XXXL reachability: cap the tab dock's Dynamic Type growth, restore the switch role and adapt the App Language rows
 - `PA-20` (parked) Accessibility and localization reach every surface (also: Mac, remotely)
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: Mac, remotely)
+- `R400-09` (in-flight) Vocello 4.0.0 version bump, release notes, and full Mac + physical-iPhone promotion qualification (also: Mac, remotely, At the keyboard)
 - `VLR-07` (parked) Complete physical-device closure and publish the privacy-safe report
 
-## Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission
+## Vocello 4.0: native Metal 4 engine (VocelloMetal4Core) with zero-copy mmap and Mac batching
 
-`release-first-3-0-2026-09` · **active** · release-qa · adopted 2026-09-04
+`release-4-0-2026-12` · **active** · backend-and-platform · adopted 2026-12-09
 
-November 21 restatement (focusLock): Mac and CLI 3.1.0 shipped on 2026-11-17 (RF-61) and there are no more 3.1 TestFlight builds or iOS 3.1 release; Pack B (RF-68, RF-69) and Pack C (RF-70) land before 3.2, Mac and CLI 3.2 ship (RF-71), and 3.2.0 is the new target for the iOS App Store submission (v3.2.0-ios.N candidates). November 14 restatement (focusLock): Vocello 3.1 ships on the Mac and the CLI first (RF-61), then on the iPhone; there is no iOS 3.0 release. October 12 rebaseline (focusLock): submit Vocello 3.0 for iPhone through eight ordered steps. (1) Maintainer decisions: account prerequisites, privacy answers, content rights and region scope (RF-02, ASR-02, ASR-04, ASR-09). (2) Before the freeze: the timeboxed quality A/B (RF-14) and the confirmed blockers' code fixes (AUD-01, AUD-02, AUD-07, AUD-09, F-01, F-16, DA-04). (3) The export purchase on the phone (RF-13). (4) Build-number check and freeze (ASR-08, RF-09). (5) Signed archive, IPA verification and internal TestFlight: each candidate is a v<version>-ios.N tag cut by scripts/ios_candidate_tag.py (ASR-10, ASR-07, RF-12). (6) Risk-based acceptance of the processed candidate and the exact-tag quality promotion (RF-15, ASR-06, RF-17). (7) Screenshots, metadata and the App Store Connect check (ASR-05, ASR-11). (8) Submission on the maintainer's explicit go (RF-16). The Mac app and the CLI 3.0.0 shipped first (2026-10-23; RF-10 finishes their qualification); the full 201-take campaign, the QC detector programme and the CLI's History and parity work (RF-30, RF-31) follow the submission.
+Replace the MLX/C++ inference stack with a pure Swift 6 + Metal 4 engine (Packages/VocelloMetal4Core) on macOS 26+ and iOS 26+ while keeping zero model re-download on existing unmodified SHA-256 safetensors, passing strict Stage A numerical parity against MLX and Stage B pre-registered RF-57 audio quality gates, adding Mac B=2..4 batched synthesis, and preserving full iOS App Store conformance.
 
-Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](reference/release-first-execution-2026-09.md)
+Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
-| `DW-03` | parked | Development workflow: product-side quality (audit Phase 2) | — |
-| `DW-04` | parked | Development workflow: longer-term modernization (audit Phase 3) | — |
-| `RF-23` | parked | The Mac app offers new versions and installs them through Sparkle | — |
-| `RF-30` | parked | Cross-process History for the app and the CLI | — |
-| `RF-31` | parked | CLI parity record, documentation and qualification | — |
+| `R400-09` | in-flight | Vocello 4.0.0 version bump, release notes, and full Mac + physical-iPhone promotion qualification | `R400-08` |
 
 ### Open items in detail
 
-- **`DW-03`** (parked) — Development workflow: product-side quality (audit Phase 2).
-  gate: Audit P2-1 to P2-7 land with the release candidate's evidence: target-scoped dev optimization so MLX and packages build at -O, dwarf test builds and a registered compilation cache, a shared framework instead of compiling app files into VocelloCoreTests by path, Swift Testing for new parametrized and property tests, test-adequacy work (fakes that reach the code, ground-truth assertions, load-coordinator and runtime seam tests, interleavings, a nightly shipped-configuration run), the strictness ratchet and the observability items; release build settings stay identical unless a change is reviewed as a release change.
-  unparkWhen: The 3.2 submission is done: P2-3 steps 2-4 change the iOS app, and package warnings-as-errors waits on the MLXArray Sendable warnings.
-
-- **`DW-04`** (parked) — Development workflow: longer-term modernization (audit Phase 3).
-  gate: Audit P3-1 to P3-5: CI on Xcode 27 with CONV-21 once runners offer it; @Observable, Mutex and fewer AnyView; NonisolatedNonsendingByDefault and strict memory safety behind the UI stall gate; Periphery, a Python type checker and website type checks (each new tool approved first); lane orchestration moved into tested Python modules.
-  unparkWhen: After the 3.2 iPhone App Review submission (RF-16), by maintainer decision 2026-11-01.
-
-- **`RF-23`** (parked) — The Mac app offers new versions and installs them through Sparkle.
-  gate: Maintainer request 2026-10-20, for the Mac 3.0 release (RF-10); no iPhone change. Sparkle 2.10.0 pinned exactly through SwiftPM (MIT) with the supply-chain, attribution and license inventories updated, and the release tool pin tied to it. One SPUStandardUpdaterController: Vocello > Check for Updates… and a Settings > Updates category; Sparkle's own permission prompt on the second launch, no system profile, no silent installs (SUAllowsAutomaticUpdates off), a signed feed required (SURequireSignedFeed) and updates verified before extraction. SUFeedURL is the latest GitHub release's appcast.xml; SUPublicEDKey comes from the maintainer's EdDSA key, the private half the release environment's secret. The release workflow signs the notarized DMG and the feed in a minimal job from the shipped app; the privacy page names the check. Deterministic tests cover the pipeline, the Mac layout lane covers the menu item and Settings, and one end-to-end update between two signed builds proves download, verification, install and relaunch before the first public Mac release with Sparkle.
-  unparkWhen: After the 3.2 iPhone App Review submission (RF-16), by maintainer decision 2026-11-01.
-
-- **`RF-30`** (parked) — Cross-process History for the app and the CLI.
-  gate: A History process lock wraps every History mutation in the app and the CLI, with a macOS busy timeout, a schema-skew guard, change notifications the app observes and the engine lease in the app; CLI History on by default with delete, clear and recover; iOS behaviour identical; cross-process tests and the Mac smoke pass.
-  unparkWhen: The iOS 3.2 submission is done.
-
-- **`RF-31`** (parked) — CLI parity record, documentation and qualification.
-  gate: config/cli-parity.json maps every app feature to a command or a recorded exclusion; cli.md and an agent guide document the contract and MCP; the extended qualifier proves the History round trip, voices, long-form, MCP generate and cancel and app coexistence on the installed pkg and the copied DMG folder (RF-10); the CLI ships with the Mac release.
-  unparkWhen: The iOS 3.2 submission is done.
+- **`R400-09`** (in-flight) — Vocello 4.0.0 version bump, release notes, and full Mac + physical-iPhone promotion qualification.
+  gate: Remove temporary v4.0 branch commit-lint exception, bump MARKETING_VERSION to 4.0.0 and build to 37, author docs/releases/v4.0.0.md, update public-product-facts candidateRelease, and pass full deterministic checks plus exact-tag Mac and physical-iPhone 4.0.0 promotion qualification before cutting release tags.
 
 ## Specialist-audit remediation
 
@@ -836,6 +819,44 @@ Narrative authority: [`docs/reference/qc.md`](reference/qc.md)
 - **`QC-08`** (parked) — In-app Fast QC v9: relative silence, ending fade and loudness.
   gate: Fast QC measures silence in 20 ms frames relative to the take's median speech level (20 dB under it), keeping the -60 dBFS floor for true dropouts, so a pause holding breath or low noise feeds the existing cadence:excess warning; single takes get a short fade and a fixed tail, and a loudness gain toward -23 LUFS. Each change is first measured on QC v2's human controls; fastqc@9 ships with a new calibration record, the Swift, Python mirror and record edited together, and a re-seeded benchmark lineage.
   unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+
+## Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission
+
+`release-first-3-0-2026-09` · **parked** · release-qa · adopted 2026-09-04
+
+November 21 restatement (focusLock): Mac and CLI 3.1.0 shipped on 2026-11-17 (RF-61) and there are no more 3.1 TestFlight builds or iOS 3.1 release; Pack B (RF-68, RF-69) and Pack C (RF-70) land before 3.2, Mac and CLI 3.2 ship (RF-71), and 3.2.0 is the new target for the iOS App Store submission (v3.2.0-ios.N candidates). November 14 restatement (focusLock): Vocello 3.1 ships on the Mac and the CLI first (RF-61), then on the iPhone; there is no iOS 3.0 release. October 12 rebaseline (focusLock): submit Vocello 3.0 for iPhone through eight ordered steps. (1) Maintainer decisions: account prerequisites, privacy answers, content rights and region scope (RF-02, ASR-02, ASR-04, ASR-09). (2) Before the freeze: the timeboxed quality A/B (RF-14) and the confirmed blockers' code fixes (AUD-01, AUD-02, AUD-07, AUD-09, F-01, F-16, DA-04). (3) The export purchase on the phone (RF-13). (4) Build-number check and freeze (ASR-08, RF-09). (5) Signed archive, IPA verification and internal TestFlight: each candidate is a v<version>-ios.N tag cut by scripts/ios_candidate_tag.py (ASR-10, ASR-07, RF-12). (6) Risk-based acceptance of the processed candidate and the exact-tag quality promotion (RF-15, ASR-06, RF-17). (7) Screenshots, metadata and the App Store Connect check (ASR-05, ASR-11). (8) Submission on the maintainer's explicit go (RF-16). The Mac app and the CLI 3.0.0 shipped first (2026-10-23; RF-10 finishes their qualification); the full 201-take campaign, the QC detector programme and the CLI's History and parity work (RF-30, RF-31) follow the submission.
+
+Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](reference/release-first-execution-2026-09.md)
+
+| Item | Status | Title | Blocked by |
+| --- | --- | --- | --- |
+| `DW-03` | parked | Development workflow: product-side quality (audit Phase 2) | — |
+| `DW-04` | parked | Development workflow: longer-term modernization (audit Phase 3) | — |
+| `RF-23` | parked | The Mac app offers new versions and installs them through Sparkle | — |
+| `RF-30` | parked | Cross-process History for the app and the CLI | — |
+| `RF-31` | parked | CLI parity record, documentation and qualification | — |
+
+### Open items in detail
+
+- **`DW-03`** (parked) — Development workflow: product-side quality (audit Phase 2).
+  gate: Audit P2-1 to P2-7 land with the release candidate's evidence: target-scoped dev optimization so MLX and packages build at -O, dwarf test builds and a registered compilation cache, a shared framework instead of compiling app files into VocelloCoreTests by path, Swift Testing for new parametrized and property tests, test-adequacy work (fakes that reach the code, ground-truth assertions, load-coordinator and runtime seam tests, interleavings, a nightly shipped-configuration run), the strictness ratchet and the observability items; release build settings stay identical unless a change is reviewed as a release change.
+  unparkWhen: The 3.2 submission is done: P2-3 steps 2-4 change the iOS app, and package warnings-as-errors waits on the MLXArray Sendable warnings.
+
+- **`DW-04`** (parked) — Development workflow: longer-term modernization (audit Phase 3).
+  gate: Audit P3-1 to P3-5: CI on Xcode 27 with CONV-21 once runners offer it; @Observable, Mutex and fewer AnyView; NonisolatedNonsendingByDefault and strict memory safety behind the UI stall gate; Periphery, a Python type checker and website type checks (each new tool approved first); lane orchestration moved into tested Python modules.
+  unparkWhen: After the 3.2 iPhone App Review submission (RF-16), by maintainer decision 2026-11-01.
+
+- **`RF-23`** (parked) — The Mac app offers new versions and installs them through Sparkle.
+  gate: Maintainer request 2026-10-20, for the Mac 3.0 release (RF-10); no iPhone change. Sparkle 2.10.0 pinned exactly through SwiftPM (MIT) with the supply-chain, attribution and license inventories updated, and the release tool pin tied to it. One SPUStandardUpdaterController: Vocello > Check for Updates… and a Settings > Updates category; Sparkle's own permission prompt on the second launch, no system profile, no silent installs (SUAllowsAutomaticUpdates off), a signed feed required (SURequireSignedFeed) and updates verified before extraction. SUFeedURL is the latest GitHub release's appcast.xml; SUPublicEDKey comes from the maintainer's EdDSA key, the private half the release environment's secret. The release workflow signs the notarized DMG and the feed in a minimal job from the shipped app; the privacy page names the check. Deterministic tests cover the pipeline, the Mac layout lane covers the menu item and Settings, and one end-to-end update between two signed builds proves download, verification, install and relaunch before the first public Mac release with Sparkle.
+  unparkWhen: After the 3.2 iPhone App Review submission (RF-16), by maintainer decision 2026-11-01.
+
+- **`RF-30`** (parked) — Cross-process History for the app and the CLI.
+  gate: A History process lock wraps every History mutation in the app and the CLI, with a macOS busy timeout, a schema-skew guard, change notifications the app observes and the engine lease in the app; CLI History on by default with delete, clear and recover; iOS behaviour identical; cross-process tests and the Mac smoke pass.
+  unparkWhen: The iOS 3.2 submission is done.
+
+- **`RF-31`** (parked) — CLI parity record, documentation and qualification.
+  gate: config/cli-parity.json maps every app feature to a command or a recorded exclusion; cli.md and an agent guide document the contract and MCP; the extended qualifier proves the History round trip, voices, long-form, MCP generate and cancel and app coexistence on the installed pkg and the copied DMG folder (RF-10); the CLI ships with the Mac release.
+  unparkWhen: The iOS 3.2 submission is done.
 
 ## Clone identity, enrollment transcription, and French Voice Design reliability
 

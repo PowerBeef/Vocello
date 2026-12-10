@@ -76,7 +76,8 @@ public enum NativeRuntimeFactory {
         storeVersionSeed: String,
         telemetryRecorder: NativeTelemetryRecorder? = nil,
         customPrewarmPolicy: NativeCustomPrewarmPolicy = .eager,
-        qwenPreparedLoadProfile: NativeQwenPreparedLoadProfile = .fullCapabilities
+        qwenPreparedLoadProfile: NativeQwenPreparedLoadProfile = .fullCapabilities,
+        inferenceBackend: NativeInferenceBackend = NativeInferenceBackend.resolved()
     ) throws -> NativeRuntimeComponents {
         let registry = try ContractBackedModelRegistry(manifestURL: manifestURL)
         return try make(
@@ -85,7 +86,8 @@ public enum NativeRuntimeFactory {
             storeVersionSeed: storeVersionSeed,
             telemetryRecorder: telemetryRecorder,
             customPrewarmPolicy: customPrewarmPolicy,
-            qwenPreparedLoadProfile: qwenPreparedLoadProfile
+            qwenPreparedLoadProfile: qwenPreparedLoadProfile,
+            inferenceBackend: inferenceBackend
         )
     }
 
@@ -95,8 +97,10 @@ public enum NativeRuntimeFactory {
         storeVersionSeed: String,
         telemetryRecorder: NativeTelemetryRecorder? = nil,
         customPrewarmPolicy: NativeCustomPrewarmPolicy = .eager,
-        qwenPreparedLoadProfile: NativeQwenPreparedLoadProfile = .fullCapabilities
+        qwenPreparedLoadProfile: NativeQwenPreparedLoadProfile = .fullCapabilities,
+        inferenceBackend: NativeInferenceBackend = NativeInferenceBackend.resolved()
     ) throws -> NativeRuntimeComponents {
+        NativeMemoryPolicyResolver.swapAllocatorBackend(Metal4MemoryAllocatorBackend())
         let modelAssetStore = LocalModelAssetStore(
             modelRegistry: registry,
             rootDirectory: paths.modelsDirectory,
@@ -117,7 +121,8 @@ public enum NativeRuntimeFactory {
             streamSessionsDirectory: paths.streamSessionsDirectory,
             telemetryRecorder: telemetryRecorder,
             customPrewarmPolicy: customPrewarmPolicy,
-            qwenPreparedLoadProfile: qwenPreparedLoadProfile
+            qwenPreparedLoadProfile: qwenPreparedLoadProfile,
+            inferenceBackend: inferenceBackend
         )
         return NativeRuntimeComponents(
             modelRegistry: registry,

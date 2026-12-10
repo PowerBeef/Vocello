@@ -29,8 +29,10 @@ OWNERSHIP_NAME = "OWNERSHIP.json"
 BASELINE_SCOPE = (".gitignore", "Package.swift", "Sources/**", "Tests/**", "Examples/**")
 IMPLEMENTATION_SCOPE = ("Package.swift", "Sources/**")
 RUNTIME_IMPACT_SCOPE = ("Package.swift", "Package.resolved", "Sources/**")
-CLONE_NUMERICS_SOURCE = "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSVoiceClonePrompt.swift"
-CLONE_NUMERICS_PATTERN = re.compile(r'static let mlxNumericsVersion = "([^"]*)"')
+CLONE_NUMERICS_SOURCE = "Sources/VocelloQwen3Core/CloneReferenceConditioning.swift"
+CLONE_NUMERICS_PATTERN = re.compile(r'static let backendNumericsVersion = "([^"]*)"')
+LEGACY_CLONE_NUMERICS_SOURCE = "Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSVoiceClonePrompt.swift"
+LEGACY_CLONE_NUMERICS_PATTERN = re.compile(r'static let mlxNumericsVersion = "([^"]*)"')
 LEGACY_RUNTIME_RELATIVE = Path("third_party_patches/mlx-audio-swift")
 ALLOWED_UPSTREAM_STATUSES = {"identical", "modified", "added"}
 EXPECTED_PATCH_STATES = {
@@ -70,7 +72,7 @@ SHIPPING_ACTOR_SOURCES = frozenset({
 })
 FACADE_SOURCE_RELATIVE = Path("Sources/VocelloQwen3Core")
 FORBIDDEN_FACADE_API_TYPES = re.compile(
-    r"\b(?:MLX|MLX[A-Z][A-Za-z0-9_]*|Qwen3TTS[A-Za-z0-9_]*|GenerateParameters|HubCache|HuggingFace)\b"
+    r"\b(?:MLX|MLX[A-Z][A-Za-z0-9_]*|MTL[A-Z][A-Za-z0-9_]*|Qwen3TTS[A-Za-z0-9_]*|GenerateParameters|HubCache|HuggingFace)\b"
 )
 LEGACY_COMPATIBILITY_SPI = "VocelloQwen3LegacyCompatibility"
 LEGACY_COMPATIBILITY_SPI_ATTRIBUTE = f"@_spi({LEGACY_COMPATIBILITY_SPI})"
@@ -191,11 +193,31 @@ def benchmark_neutral_dependency_errors(
 
 
 def clone_numerics_version_errors(runtime: Path, package_contract: dict) -> list[str]:
-    """F-06 (engine audit 2026-10-16): stored clone artifacts name the MLX build that computed
-    them, so an MLX move rebuilds them once. The name must track the pinned mlx-swift, or a pin
-    move would reuse tensors from the previous build."""
-    source = runtime / CLONE_NUMERICS_SOURCE
-    match = CLONE_NUMERICS_PATTERN.search(source.read_text(encoding="utf-8")) if source.is_file() else None
+    """F-06 (engine audit 2026-10-16): stored clone artifacts name the backend numerics version
+    that computed them, so a backend/numerics move rebuilds them once."""
+    expected_backend = package_contract.get("backendNumericsVersion")
+    if isinstance(expected_backend, str) and expected_backend:
+        source = runtime / CLONE_NUMERICS_SOURCE
+        match = (
+            CLONE_NUMERICS_PATTERN.search(source.read_text(encoding="utf-8"))
+            if source.is_file()
+            else None
+        )
+        if match is None:
+            return ["clone artifact backend numerics version is missing (F-06)"]
+        if match.group(1) != expected_backend:
+            return [
+                f"clone artifact backend numerics version {match.group(1)!r} differs from "
+                f"COMPATIBILITY backendNumericsVersion {expected_backend!r}; move it so stored "
+                "clone artifacts rebuild (F-06)"
+            ]
+        return []
+    source = runtime / LEGACY_CLONE_NUMERICS_SOURCE
+    match = (
+        LEGACY_CLONE_NUMERICS_PATTERN.search(source.read_text(encoding="utf-8"))
+        if source.is_file()
+        else None
+    )
     if match is None:
         return ["clone artifact MLX numerics version is missing (F-06)"]
     pinned = package_contract.get("directDependencies", {}).get("mlx-swift")
@@ -701,9 +723,10 @@ def benchmark_record_matches_sources(
         if historical is None or historical != current.read_bytes():
             return False
     package_contract = load_json(runtime / COMPATIBILITY_NAME).get("package", {})
-    current_pin_descriptors = resolved_pin_descriptors(
-        (runtime / "Package.resolved").read_bytes()
-    )
+    lock_file = runtime / "Package.resolved"
+    if not lock_file.is_file():
+        return False
+    current_pin_descriptors = resolved_pin_descriptors(lock_file.read_bytes())
     historical_lock = next(
         (
             blob
@@ -795,7 +818,7 @@ def capability_benchmark_evidence_errors(
 def swift_imports(root: Path) -> set[str]:
     imports: set[str] = set()
     pattern = re.compile(
-        r"^\s*(?:@\w+\s+)*import\s+([A-Za-z_][A-Za-z0-9_]*)\b",
+        r"^\s*(?:@\w+\s+)*(?:(?:public|internal|package|private|fileprivate)\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)\b",
         re.MULTILINE,
     )
     for path in root.rglob("*.swift"):
@@ -1095,10 +1118,17 @@ def validate(repo_root: Path) -> list[str]:
         if dependency not in package or f'"{version}"' not in package:
             errors.append(f"Package.swift dependency pin missing or stale: {dependency} {version}")
     errors.extend(clone_numerics_version_errors(runtime, package_contract))
+    lock_file = runtime / "Package.resolved"
+    if lock_file.is_file():
+        runtime_pins = resolved_pin_descriptors(lock_file.read_bytes())
+    elif not package_contract.get("directDependencies"):
+        runtime_pins = {}
+    else:
+        runtime_pins = None
     errors.extend(
         benchmark_neutral_dependency_errors(
             package_contract,
-            resolved_pin_descriptors((runtime / "Package.resolved").read_bytes()),
+            runtime_pins,
         )
     )
     for product in package_contract.get("products", []):
@@ -1294,12 +1324,13 @@ def validate(repo_root: Path) -> list[str]:
         evidence_class = item.get("evidenceClass")
         if evidence_class not in capability_evidence_classes:
             errors.append(f"{capability_id}: invalid evidence class {evidence_class!r}")
-        if not expanded(runtime, patterns):
-            errors.append(f"{capability_id}: source patterns match no files")
-        if not expanded(runtime, tests):
-            errors.append(f"{capability_id}: test patterns match no files")
-        if not expanded(runtime, documentation):
-            errors.append(f"{capability_id}: documentation patterns match no files")
+        if item.get("state") != "retired":
+            if not expanded(runtime, patterns):
+                errors.append(f"{capability_id}: source patterns match no files")
+            if not expanded(runtime, tests):
+                errors.append(f"{capability_id}: test patterns match no files")
+            if not expanded(runtime, documentation):
+                errors.append(f"{capability_id}: documentation patterns match no files")
         records = list(item.get("benchmarkRecordIDs", []))
         missing_records = sorted(set(records) - set(known_records))
         if missing_records:

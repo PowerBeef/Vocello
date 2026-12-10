@@ -457,14 +457,14 @@ class CheckIOSUIBenchmarkTests(unittest.TestCase):
                 row["summary"]["runEnvironment"]["runtimeDebugProvenance"] = {
                     "internalDiagnosticsAvailable": True, "masterGateRequested": True,
                     "activeOverrideKeys": [
-                        "QVOICE_IOS_DEVICE_RUN_ID", "QWENVOICE_BENCH_SEED_POLICY", "QWENVOICE_MIXED_PRECISION",
+                        "QVOICE_IOS_DEVICE_RUN_ID", "QWENVOICE_BENCH_SEED_POLICY", "QWENVOICE_TALKER_TEMP",
                     ],
                     "activeOverrideDigest": "d" * 64,
                 }
 
         result = self.run_checker(self.expected_order, mutate_engine_after_upgrade=armed, evidence=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.last_manifest["armedRuntimeOverrideKeys"], ["QWENVOICE_MIXED_PRECISION"])
+        self.assertEqual(self.last_manifest["armedRuntimeOverrideKeys"], ["QWENVOICE_TALKER_TEMP"])
 
     def test_takes_sample_under_the_seed_policy_the_lane_selected(self) -> None:
         """audit #29: seed = hash(cell) per take; generated seeds differ per take."""

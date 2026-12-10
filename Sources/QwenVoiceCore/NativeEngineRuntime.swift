@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import MLX
 import VocelloQwen3Core
 import OSLog
 
@@ -616,12 +615,12 @@ actor NativeEngineRuntime {
     }
 
     private func recordCodecReplayLoadMemory(stage: String) throws {
-        let snapshot = Memory.snapshot()
+        let snapshot = NativeMemoryPolicyResolver.rawAllocatorSnapshot()
         let data = try JSONSerialization.data(withJSONObject: [
             "event": "codec_replay_memory", "stage": stage,
             "timestampUnixMS": Int64(Date().timeIntervalSince1970 * 1_000),
-            "activeBytes": snapshot.activeMemory, "cacheBytes": snapshot.cacheMemory,
-            "peakBytes": snapshot.peakMemory, "cacheLimitBytes": Memory.cacheLimit
+            "activeBytes": snapshot.activeBytes, "cacheBytes": snapshot.cacheBytes,
+            "peakBytes": snapshot.peakBytes, "cacheLimitBytes": snapshot.cacheLimitBytes
         ], options: [.sortedKeys])
         // Immediate, privacy-safe stderr survives supervisor termination.
         try FileHandle.standardError.write(contentsOf: data + Data([0x0A]))
@@ -2585,9 +2584,7 @@ actor NativeEngineRuntime {
             )
             let shadowMemoryPolicy = RuntimeMemoryPolicy(
                 tier: memoryPolicy.deviceClass,
-                clearCacheOnStreamChunk: memoryPolicy.clearMLXCacheOnStreamChunkEmit,
                 clearCacheAfterGeneration: memoryPolicy.clearCacheAfterGeneration,
-                tokenMemoryClearCadence: memoryPolicy.mlxTokenMemoryClearCadence,
                 talkerKVGeneratedWindow: talkerKVWindow,
                 retentionPolicy: memoryPolicy.unloadAfterIdleSeconds == nil
                     ? .retainUntilPressure

@@ -220,9 +220,138 @@ class TraceIntervalTests(unittest.TestCase):
 
     def test_only_owned_loop_intervals_are_engine_intervals(self) -> None:
         self.assertTrue(intervals.is_engine_interval("Talker Forward", intervals.QWEN3_SIGNPOST_SUBSYSTEM))
+        self.assertTrue(intervals.is_engine_interval("Metal4 Prefill Frame", intervals.QWEN3_SIGNPOST_SUBSYSTEM))
+        self.assertTrue(intervals.is_engine_interval("Metal4 Decode Frame", intervals.QWEN3_SIGNPOST_SUBSYSTEM))
         self.assertTrue(intervals.is_engine_interval("Token Read", ""))
         self.assertFalse(intervals.is_engine_interval("Talker Forward", "com.qwenvoice.engine"))
+        self.assertFalse(intervals.is_engine_interval("Metal4 Decode Frame", "com.qwenvoice.engine"))
         self.assertFalse(intervals.is_engine_interval("Native Generation Stream", ""))
+
+    def test_metal4_fused_frame_completeness_and_witness(self) -> None:
+        tokens = 4
+        # EOS take: 1 Metal4 Prefill Frame + 4 Metal4 Decode Frames = 5 steps.
+        metal4_spans = [
+            intervals.Interval("Metal4 Prefill Frame", 10 * MS, 45.0 * MS),
+            intervals.Interval("Metal4 Decode Frame", 60 * MS, 30.0 * MS),
+            intervals.Interval("Metal4 Decode Frame", 95 * MS, 30.0 * MS),
+            intervals.Interval("Metal4 Decode Frame", 130 * MS, 30.0 * MS),
+            intervals.Interval("Metal4 Decode Frame", 165 * MS, 30.0 * MS),
+            intervals.Interval("Audio Decoder", 200 * MS, 20.0 * MS),
+            intervals.Interval("Audio Decoder", 230 * MS, 22.0 * MS),
+        ]
+        timings = {
+            "metal4_prefill_ms": 45,
+            "metal4_decode_ms": 120,
+            "metal4_mimi_ms": 42,
+            "metal4_total_ms": 207,
+        }
+        eos_stats = intervals.take_statistics(
+            take_index=1, window=(0, 500 * MS), intervals=metal4_spans,
+            generated_tokens=tokens, end_reason="eos", timings_ms=timings,
+        )
+        self.assertEqual(eos_stats["loopSteps"], 5)
+        self.assertEqual(eos_stats["expectedLoopIntervalCount"], 5)
+        self.assertEqual(eos_stats["loopIntervalCount"], 5)
+        self.assertTrue(eos_stats["complete"])
+        self.assertEqual(eos_stats["intervals"]["metal4PrefillFrame"]["count"], 1)
+        self.assertEqual(eos_stats["intervals"]["metal4DecodeFrame"]["count"], 4)
+        self.assertEqual(eos_stats["intervals"]["audioDecoder"]["count"], 2)
+        self.assertEqual(eos_stats["witness"]["comparedCount"], 3)
+        self.assertEqual(eos_stats["witness"]["outsideToleranceCount"], 0)
+        self.assertEqual(eos_stats["witness"]["maximumDriftMS"], 0.0)
+
+        summary = {
+            "signpostSummaryVersion": 1,
+            "signpostIntervalCount": 9,
+            "signpostBeginCount": 0,
+            "signpostEndCount": 0,
+            "signpostPointCount": 0,
+            "orphanIntervalCount": 0,
+            "intervalStatistics": {"version": 1, "takes": [eos_stats]},
+        }
+        intervals.validate_signpost_summary(summary, take_indices=[1], require_complete=True)
+
+        # Dropping 1 fused frame makes it incomplete and fails require_complete=True.
+        dropped = intervals.take_statistics(
+            take_index=1, window=(0, 500 * MS), intervals=metal4_spans[:-3],
+            generated_tokens=tokens, end_reason="eos", timings_ms=timings,
+        )
+        self.assertEqual(dropped["loopIntervalCount"], 4)
+        self.assertEqual(dropped["expectedLoopIntervalCount"], 5)
+        self.assertFalse(dropped["complete"])
+
+        # Token-capped Metal 4 take ran exactly `tokens` steps (1 prefill + tokens-1 decode).
+        capped = intervals.take_statistics(
+            take_index=1, window=(0, 500 * MS),
+            intervals=metal4_spans[:4],
+            generated_tokens=tokens, end_reason="token_cap", timings_ms=timings,
+        )
+        self.assertEqual(capped["loopSteps"], 4)
+        self.assertEqual(capped["expectedLoopIntervalCount"], 4)
+        self.assertTrue(capped["complete"])
+
+        # Empty intervals with Metal 4 timings still fail closed as incomplete with expected = steps.
+        empty = intervals.take_statistics(
+            take_index=1, window=(0, 500 * MS), intervals=[],
+            generated_tokens=tokens, end_reason="eos", timings_ms=timings,
+        )
+        self.assertEqual(empty["expectedLoopIntervalCount"], 5)
+        self.assertEqual(empty["loopIntervalCount"], 0)
+        self.assertFalse(empty["complete"])
+        empty_summary = copy.deepcopy(summary)
+        empty_summary["intervalStatistics"]["takes"] = [empty]
+        intervals.validate_signpost_summary(empty_summary, take_indices=[1], require_complete=False)
+        with self.assertRaises(ValueError):
+            intervals.validate_signpost_summary(empty_summary, take_indices=[1], require_complete=True)
+
+        # Mixing MLX and Metal 4 decode-loop intervals is rejected both at computation and validation.
+        with self.assertRaises(ValueError):
+            intervals.take_statistics(
+                take_index=1, window=(0, 500 * MS),
+                intervals=[metal4_spans[0], intervals.Interval("Talker Forward", 20 * MS, 1 * MS)],
+                generated_tokens=1, end_reason="eos", timings_ms=timings,
+            )
+        # Cross-backend mismatch between intervals and timingsMS is rejected.
+        with self.assertRaises(ValueError):
+            intervals.take_statistics(
+                take_index=1, window=(0, 500 * MS),
+                intervals=metal4_spans,
+                generated_tokens=tokens, end_reason="eos",
+                timings_ms={"qwen_talker_forward_total": 100},
+            )
+        with self.assertRaises(ValueError):
+            intervals.take_statistics(
+                take_index=1, window=(0, 10_000 * MS),
+                intervals=loop_intervals(0, tokens + 1),
+                generated_tokens=tokens, end_reason="eos",
+                timings_ms=timings,
+            )
+        # Metal 4 witness reports out-of-tolerance drift when timingsMS diverges from trace spans.
+        drifted = intervals.take_statistics(
+            take_index=1, window=(0, 500 * MS), intervals=metal4_spans,
+            generated_tokens=tokens, end_reason="eos",
+            timings_ms={**timings, "metal4_decode_ms": 200},
+        )
+        self.assertEqual(drifted["witness"]["comparedCount"], 3)
+        self.assertEqual(drifted["witness"]["outsideToleranceCount"], 1)
+        self.assertEqual(drifted["witness"]["maximumDriftMS"], 80.0)
+        # Cross-backend expectedLoopIntervalCount (36x on a Metal 4 take) is rejected.
+        wrong_expected = copy.deepcopy(summary)
+        wrong_expected["intervalStatistics"]["takes"][0]["expectedLoopIntervalCount"] = 36 * 5
+        wrong_expected["intervalStatistics"]["takes"][0]["complete"] = False
+        with self.assertRaises(ValueError):
+            intervals.validate_signpost_summary(wrong_expected, take_indices=[1], require_complete=False)
+        # Corrupt empty-interval summary claiming non-zero loopIntervalCount is rejected.
+        corrupt_empty = copy.deepcopy(empty_summary)
+        corrupt_empty["intervalStatistics"]["takes"][0].update(loopIntervalCount=5, complete=True)
+        with self.assertRaises(ValueError):
+            intervals.validate_signpost_summary(corrupt_empty, take_indices=[1], require_complete=True)
+        mixed_summary = copy.deepcopy(summary)
+        mixed_summary["intervalStatistics"]["takes"][0]["intervals"]["talkerForward"] = {
+            "count": 1, "totalMS": 1.0, "medianMS": 1.0, "p95MS": 1.0, "maxMS": 1.0,
+        }
+        with self.assertRaises(ValueError):
+            intervals.validate_signpost_summary(mixed_summary, take_indices=[1], require_complete=True)
 
 
 if __name__ == "__main__":

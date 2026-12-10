@@ -454,20 +454,14 @@ public actor VocelloQwen3Engine {
         loadedModel != nil && runtimeFailureModelEpoch == modelEpoch
     }
 
-    /// Marks the leased model for unload when MLX recorded a failure during an
-    /// operation, including one that ends cancelled because cancellation won
-    /// its terminal.
+    /// Marks the leased model for unload when a typed runtime failure occurred
+    /// during an operation, including one that ends cancelled because
+    /// cancellation won its terminal.
     private func recordRuntimeFailure(
         _ error: any Error,
-        in mlxErrors: VocelloQwen3MLXErrorScope,
         lease: VocelloQwen3RuntimeOperationLease
     ) {
-        // A nested `withError` (an F-03 readback probe) intercepts its
-        // evaluation error before `mlxErrors` sees it, so the error itself
-        // counts too, raw or already mapped by a capture.
-        if mlxErrors.failure != nil
-            || error is VocelloQwen3RuntimeFailure
-            || VocelloQwen3RuntimeFailure(mlxError: error) != nil {
+        if error is VocelloQwen3RuntimeFailure {
             runtimeFailureModelEpoch = lease.modelEpoch
         }
     }
@@ -526,8 +520,7 @@ public actor VocelloQwen3Engine {
         }
     }
 
-    /// An MLX error raised while the weights load surfaces as a thrown
-    /// `VocelloQwen3RuntimeFailure` and the model is not committed.
+    /// Loads a prepared bundle into this actor.
     @discardableResult
     public func load(
         _ bundle: VocelloQwen3PreparedModelBundle,
@@ -535,27 +528,6 @@ public actor VocelloQwen3Engine {
         cachePolicy: VocelloQwen3CachePolicy = .systemDefault,
         diagnosticSink: VocelloQwen3DiagnosticSink? = nil,
         verboseDiagnosticSink: VocelloQwen3VerboseLoadDiagnosticSink? = nil
-    ) async throws -> VocelloQwen3ModelIdentity {
-        let mlxErrors = VocelloQwen3MLXErrorScope()
-        return try await mlxErrors.captureAsync { @Sendable in
-            try await self.performLoad(
-                bundle,
-                behavior: behavior,
-                cachePolicy: cachePolicy,
-                diagnosticSink: diagnosticSink,
-                verboseDiagnosticSink: verboseDiagnosticSink,
-                mlxErrors: mlxErrors
-            )
-        }
-    }
-
-    private func performLoad(
-        _ bundle: VocelloQwen3PreparedModelBundle,
-        behavior: VocelloQwen3LoadBehavior?,
-        cachePolicy: VocelloQwen3CachePolicy,
-        diagnosticSink: VocelloQwen3DiagnosticSink?,
-        verboseDiagnosticSink: VocelloQwen3VerboseLoadDiagnosticSink?,
-        mlxErrors: VocelloQwen3MLXErrorScope
     ) async throws -> VocelloQwen3ModelIdentity {
         let lease = try beginOperation(kind: .load, generationID: nil, phase: .loading)
         do {
@@ -567,17 +539,7 @@ public actor VocelloQwen3Engine {
                 verboseDiagnosticSink: verboseDiagnosticSink,
                 isolation: self
             )
-            // Weights that raised an MLX error never evaluated; never commit them.
-            try mlxErrors.check()
             try revalidate(lease)
-            // Once the loader has returned, the multi-second load is complete
-            // and committing it is the only non-wasteful outcome. A late task
-            // cancellation (for example a SwiftUI priming task restarted by an
-            // identity change mid-load) must not discard the finished model;
-            // cancellation before or during the load still aborts through the
-            // loader's own cooperative checkpoints, and cancelled callers
-            // observe cancellation at their next checkpoint with the model
-            // committed. Only the lease revalidation above may veto commit.
             loadedModel = model
             modelEpoch &+= 1
             runtimeFailureModelEpoch = nil
@@ -613,16 +575,13 @@ public actor VocelloQwen3Engine {
             generationID: nil,
             phase: .prewarming
         )
-        let cloneErrors = VocelloQwen3MLXErrorScope()
         do {
             try Task.checkCancellation()
-            let prompt = try cloneErrors.capture {
-                try model.makeClonePrompt(
-                    referenceSamples: referenceSamples,
-                    referenceText: referenceText,
-                    xVectorOnlyMode: xVectorOnlyMode
-                )
-            }
+            let prompt = try model.makeClonePrompt(
+                referenceSamples: referenceSamples,
+                referenceText: referenceText,
+                xVectorOnlyMode: xVectorOnlyMode
+            )
             guard prompt.xVectorOnlyMode == xVectorOnlyMode,
                   prompt.inContextLearningMode == !xVectorOnlyMode else {
                 throw VocelloQwen3EngineError.cloneConditioningIdentityMismatch
@@ -640,7 +599,7 @@ public actor VocelloQwen3Engine {
             phase = .ready
             return handle
         } catch {
-            recordRuntimeFailure(error, in: cloneErrors, lease: lease)
+            recordRuntimeFailure(error, lease: lease)
             failOperationIfCurrent(lease)
             throw error
         }
@@ -725,7 +684,7 @@ public actor VocelloQwen3Engine {
         guard let record = validCloneRecord(for: handle) else {
             throw VocelloQwen3EngineError.invalidCloneHandle
         }
-        try capturingUnleasedMLX {
+        try capturingUnleasedRuntimeFailure {
             try record.prompt.withArtifactMetadata(metadata).writeAtomically(to: directory)
         }
     }
@@ -738,7 +697,7 @@ public actor VocelloQwen3Engine {
         expectedMetadata: VocelloQwen3CloneArtifactMetadata,
         conditioningDigest: String
     ) throws -> VocelloQwen3CloneHandle {
-        let prompt = try capturingUnleasedMLX {
+        let prompt = try capturingUnleasedRuntimeFailure {
             try VocelloQwen3ClonePrompt.load(
                 from: directory,
                 expectedMetadata: expectedMetadata
@@ -751,28 +710,18 @@ public actor VocelloQwen3Engine {
         )
     }
 
-    /// BG-01 / F-01 (engine audit 2026-10-16): artifact adoption and
-    /// persistence evaluate MLX arrays outside a lease. An MLX error there
-    /// (a refused or out-of-memory command buffer) surfaces as a typed
-    /// `VocelloQwen3RuntimeFailure` instead of mlx-swift's `fatalError`.
-    private func capturingUnleasedMLX<R>(_ body: () throws -> R) throws -> R {
-        let mlxErrors = VocelloQwen3MLXErrorScope()
+    private func capturingUnleasedRuntimeFailure<R>(_ body: () throws -> R) throws -> R {
         do {
-            return try mlxErrors.capture(body)
+            return try body()
         } catch {
             if loadedModel != nil,
-               Self.unleasedFailureMarksModelForUnload(recorded: mlxErrors.failure, error: error) {
+               Self.unleasedFailureMarksModelForUnload(recorded: nil, error: error) {
                 runtimeFailureModelEpoch = modelEpoch
             }
             throw error
         }
     }
 
-    /// Whether an unleased artifact operation's failure marks the loaded model
-    /// for unload: an evaluation error the scope recorded, or an allocation
-    /// failure. mlx-swift's own file I/O (`MLX.save`, `loadArrays`) reports an
-    /// unwritable or malformed file as an MLX error too; that leaves the
-    /// model's state intact, so it fails the operation without an unload.
     static func unleasedFailureMarksModelForUnload(
         recorded: VocelloQwen3RuntimeFailure?,
         error: any Error
@@ -781,29 +730,10 @@ public actor VocelloQwen3Engine {
     }
 
     /// Prepares the currently loaded model without exposing its mutable facade.
-    /// An MLX error raised while warming surfaces as a thrown
-    /// `VocelloQwen3RuntimeFailure`.
     public func prewarm(
         request: VocelloQwen3SynthesisRequest,
         cloneHandle: VocelloQwen3CloneHandle? = nil,
         customDepth: String? = nil
-    ) async throws {
-        let mlxErrors = VocelloQwen3MLXErrorScope()
-        try await mlxErrors.captureAsync { @Sendable in
-            try await self.performPrewarm(
-                request: request,
-                cloneHandle: cloneHandle,
-                customDepth: customDepth,
-                mlxErrors: mlxErrors
-            )
-        }
-    }
-
-    private func performPrewarm(
-        request: VocelloQwen3SynthesisRequest,
-        cloneHandle: VocelloQwen3CloneHandle?,
-        customDepth: String?,
-        mlxErrors: VocelloQwen3MLXErrorScope
     ) async throws {
         guard let model = loadedModel else {
             throw VocelloQwen3EngineError.noLoadedModel
@@ -847,13 +777,11 @@ public actor VocelloQwen3Engine {
                 )
             }
             try revalidate(lease)
-            // Cancellation wins over an MLX failure recorded while warming.
             try Task.checkCancellation()
-            try mlxErrors.check()
             activeOperation = nil
             phase = .ready
         } catch {
-            recordRuntimeFailure(error, in: mlxErrors, lease: lease)
+            recordRuntimeFailure(error, lease: lease)
             failOperationIfCurrent(lease)
             throw error
         }
@@ -861,26 +789,10 @@ public actor VocelloQwen3Engine {
 
     /// Runs one bounded actor-owned priming generation and discards the audio
     /// inside the actor. Hosts use this to warm conditioning paths beyond
-    /// prewarm depth (for example first-generation Clone priming) without a
-    /// model handle; only frame counts cross the boundary.
+    /// prewarm depth without a model handle; only frame counts cross the boundary.
     public func prime(
         request: VocelloQwen3SynthesisRequest,
         cloneHandle: VocelloQwen3CloneHandle? = nil
-    ) async throws -> VocelloQwen3PrimeResult {
-        let mlxErrors = VocelloQwen3MLXErrorScope()
-        return try await mlxErrors.captureAsync { @Sendable in
-            try await self.performPrime(
-                request: request,
-                cloneHandle: cloneHandle,
-                mlxErrors: mlxErrors
-            )
-        }
-    }
-
-    private func performPrime(
-        request: VocelloQwen3SynthesisRequest,
-        cloneHandle: VocelloQwen3CloneHandle?,
-        mlxErrors: VocelloQwen3MLXErrorScope
     ) async throws -> VocelloQwen3PrimeResult {
         guard let model = loadedModel else {
             throw VocelloQwen3EngineError.noLoadedModel
@@ -921,9 +833,7 @@ public actor VocelloQwen3Engine {
                 )
             }
             try revalidate(lease)
-            // Cancellation wins over an MLX failure recorded while priming.
             try Task.checkCancellation()
-            try mlxErrors.check()
             activeOperation = nil
             phase = .ready
             return VocelloQwen3PrimeResult(
@@ -931,7 +841,7 @@ public actor VocelloQwen3Engine {
                 sampleRate: model.sampleRate
             )
         } catch {
-            recordRuntimeFailure(error, in: mlxErrors, lease: lease)
+            recordRuntimeFailure(error, lease: lease)
             failOperationIfCurrent(lease)
             throw error
         }
@@ -948,23 +858,20 @@ public actor VocelloQwen3Engine {
             throw VocelloQwen3EngineError.noLoadedModel
         }
         let lease = try beginOperation(kind: .prewarm, generationID: nil, phase: .prewarming)
-        let mlxErrors = VocelloQwen3MLXErrorScope()
         do {
             try Task.checkCancellation()
-            let result = try mlxErrors.capture {
-                try model.replayCodecTrace(
-                    frames: frames,
-                    incrementalRanges: incrementalRanges,
-                    memory: memory
-                )
-            }
+            let result = try model.replayCodecTrace(
+                frames: frames,
+                incrementalRanges: incrementalRanges,
+                memory: memory
+            )
             try revalidate(lease)
             try Task.checkCancellation()
             activeOperation = nil
             phase = .ready
             return result
         } catch {
-            recordRuntimeFailure(error, in: mlxErrors, lease: lease)
+            recordRuntimeFailure(error, lease: lease)
             failOperationIfCurrent(lease)
             throw error
         }
@@ -972,11 +879,7 @@ public actor VocelloQwen3Engine {
 
     /// Round-trips bounded mono PCM at the model's 24 kHz through the loaded
     /// model's speech tokenizer (audio QC population N2) while the actor
-    /// exclusively owns the model and its mutable encoder and decoder state:
-    /// the clone path's encoder input (trailing silence included) at every
-    /// codebook, then the production non-streaming decode the replay's
-    /// `fullAudio` uses, trimmed to the input's sample count. Only a model
-    /// with a speech-tokenizer encoder (Base) can serve it.
+    /// exclusively owns the model and its mutable encoder and decoder state.
     public func codecRoundTrip(
         samples: [Float],
         memory: VocelloQwen3MemoryConfiguration = .compatibilityDefault
@@ -989,19 +892,16 @@ public actor VocelloQwen3Engine {
         }
         try VocelloQwen3CodecRoundTripResult.validateInput(samples)
         let lease = try beginOperation(kind: .prewarm, generationID: nil, phase: .prewarming)
-        let mlxErrors = VocelloQwen3MLXErrorScope()
         do {
             try Task.checkCancellation()
-            let result = try mlxErrors.capture {
-                try model.codecRoundTrip(samples: samples, memory: memory)
-            }
+            let result = try model.codecRoundTrip(samples: samples, memory: memory)
             try revalidate(lease)
             try Task.checkCancellation()
             activeOperation = nil
             phase = .ready
             return result
         } catch {
-            recordRuntimeFailure(error, in: mlxErrors, lease: lease)
+            recordRuntimeFailure(error, lease: lease)
             failOperationIfCurrent(lease)
             throw error
         }
@@ -1145,14 +1045,8 @@ public actor VocelloQwen3Engine {
 
         current.lifecycle = .generating
         phase = .generating
-        // The MLX error scope is task-local, so the model's producer tasks
-        // started inside `runGeneration` inherit it; an MLX error ends the take
-        // through the typed failure path instead of mlx-swift's `fatalError`.
-        let mlxErrors = VocelloQwen3MLXErrorScope()
         let task = Task { [self] in
-            await mlxErrors.scope { @Sendable in
-                await self.runGeneration(reservationID: reservationID, mlxErrors: mlxErrors)
-            }
+            await self.runGeneration(reservationID: reservationID)
         }
         current.task = task
         current.session.cancellation.installCancelAction { task.cancel() }
@@ -1493,8 +1387,7 @@ public actor VocelloQwen3Engine {
     }
 
     private func runGeneration(
-        reservationID: UUID,
-        mlxErrors: VocelloQwen3MLXErrorScope
+        reservationID: UUID
     ) async {
         guard let pending = pendingGeneration,
               pending.reservationID == reservationID,
@@ -1510,9 +1403,6 @@ public actor VocelloQwen3Engine {
 
             let sink: @Sendable (VocelloQwen3GenerationSignal) async throws -> Void = {
                 [self] signal in
-                // MLX keeps returning after an error without evaluating; stop
-                // the producer at its next signal instead of streaming garbage.
-                try mlxErrors.check()
                 try await consumeGenerationSignal(
                     signal,
                     reservationID: reservationID,
@@ -1538,7 +1428,6 @@ public actor VocelloQwen3Engine {
                     isolation: self
                 )
             }
-            try mlxErrors.check()
             try revalidate(pending.lease)
             guard let completed = pendingGeneration,
                   completed.reservationID == reservationID else {
@@ -1596,14 +1485,8 @@ public actor VocelloQwen3Engine {
                 : nil
             let tokenCount = current?.generatedTokenCount ?? 0
             let frameCount = current?.emittedAudioFrameCount ?? 0
-            // A captured MLX failure is the cause even when the producer
-            // later threw something else. Record it for the model epoch before
-            // the terminal resumes the product, so a take that ends cancelled
-            // still has its model unloaded.
-            let mlxFailure = mlxErrors.failure
-                ?? (error as? VocelloQwen3RuntimeFailure)
-                ?? VocelloQwen3RuntimeFailure(mlxError: error)
-            if mlxFailure != nil {
+            let runtimeFailure = error as? VocelloQwen3RuntimeFailure
+            if runtimeFailure != nil {
                 runtimeFailureModelEpoch = pending.lease.modelEpoch
             }
             // Publish the phase before resolving the model terminal. Terminal
@@ -1626,12 +1509,9 @@ public actor VocelloQwen3Engine {
                 )
                 await pending.session.cancelModelTerminal(terminal, reason: reason)
             } else {
-                // The MLX failure carries the typed failure code (allocation
-                // is memory pressure) and reaches the audio consumer as
-                // `VocelloQwen3RuntimeFailure`.
                 let terminal = VocelloQwen3TerminalEvent(
                     generationID: pending.request.generationID,
-                    outcome: .failed(mlxFailure?.failureCode ?? .runtime),
+                    outcome: .failed(runtimeFailure?.failureCode ?? .runtime),
                     generatedTokenCount: tokenCount,
                     emittedAudioFrameCount: frameCount,
                     elapsedMilliseconds: startedAt.elapsedMilliseconds,
@@ -1640,8 +1520,8 @@ public actor VocelloQwen3Engine {
                     codecTrace: current?.codecTrace
                 )
                 let terminalError: any Error & Sendable
-                if let mlxFailure {
-                    terminalError = mlxFailure
+                if let runtimeFailure {
+                    terminalError = runtimeFailure
                 } else if let outputFailure = error as? VocelloQwen3GenerationOutputFailure {
                     terminalError = outputFailure
                 } else {

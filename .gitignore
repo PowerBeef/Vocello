@@ -25,6 +25,10 @@ __pycache__/
 Packages/*
 !Packages/VocelloQwen3Core/
 !Packages/VocelloQwen3Core/**
+!Packages/VocelloMetal4Core/
+!Packages/VocelloMetal4Core/**
+Packages/VocelloMetal4Core/.build/
+Packages/VocelloMetal4Core/.swiftpm/
 
 # Release build output
 build/

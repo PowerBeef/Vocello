@@ -4364,6 +4364,89 @@ class PublisherTests(unittest.TestCase):
                     engine_row=engine,
                 )
 
+    def test_metal4_fused_frame_signpost_trace_extracts_and_validates(self) -> None:
+        trace = self.root / "metal4-profile.trace"
+        trace.mkdir(exist_ok=True)
+        message = "runID=m4-run generationID=m4-gen-1 takeIndex=1 cell=custom/speed/medium/warm#0"
+        columns = ("start", "duration", "process", "subsystem", "category", "name", "start-message")
+        schema = "".join(f"<col><mnemonic>{name}</mnemonic></col>" for name in columns)
+        interval_xml = (
+            "<trace-query-result><node>"
+            f"<schema name='OSSignpostIntervals'>{schema}</schema>"
+            "<row><start-time>1000000</start-time><duration>5000000</duration>"
+            "<process id='p' fmt='Vocello (4242)'><pid id='pp' fmt='4242'>4242</pid></process>"
+            "<subsystem id='se' fmt='com.qwenvoice.engine'>com.qwenvoice.engine</subsystem>"
+            "<category id='cr' fmt='NativeRuntime'>NativeRuntime</category>"
+            "<signpost-name fmt='Native Prepare Generation'>Native Prepare Generation</signpost-name>"
+            f"<os-log-metadata fmt='{message}'/></row>"
+            "<row><start-time>7000000</start-time><duration>500000000</duration><process ref='p'/>"
+            "<subsystem ref='se'/><category ref='cr'/>"
+            "<signpost-name fmt='Native Generation Stream'>Native Generation Stream</signpost-name>"
+            f"<os-log-metadata fmt='{message}'/></row>"
+            "<row><start-time>10000000</start-time><duration>45000000</duration><process ref='p'/>"
+            "<subsystem id='sq' fmt='com.qwenvoice.engine.qwen3'>com.qwenvoice.engine.qwen3</subsystem>"
+            "<category id='cg' fmt='generation'>generation</category>"
+            "<signpost-name fmt='Metal4 Prefill Frame'>Metal4 Prefill Frame</signpost-name><sentinel/></row>"
+            "<row><start-time>60000000</start-time><duration>30000000</duration><process ref='p'/>"
+            "<subsystem ref='sq'/><category ref='cg'/>"
+            "<signpost-name id='df' fmt='Metal4 Decode Frame'>Metal4 Decode Frame</signpost-name><sentinel/></row>"
+            "<row><start-time>95000000</start-time><duration>30000000</duration><process ref='p'/>"
+            "<subsystem ref='sq'/><category ref='cg'/><signpost-name ref='df'/><sentinel/></row>"
+            "<row><start-time>130000000</start-time><duration>20000000</duration><process ref='p'/>"
+            "<subsystem ref='sq'/><category ref='cg'/>"
+            "<signpost-name fmt='Audio Decoder'>Audio Decoder</signpost-name><sentinel/></row>"
+            "</node></trace-query-result>"
+        )
+
+        def fake_export(command, **_kwargs):
+            output = Path(command[command.index("--output") + 1])
+            xpath = command[command.index("--xpath") + 1]
+            if "OSSignpostIntervals" in xpath:
+                xml = interval_xml
+            else:
+                xml = f"""<trace-query-result><node>
+                <schema name='os-signpost'><col><mnemonic>time</mnemonic></col>
+                <col><mnemonic>event-type</mnemonic></col><col><mnemonic>process</mnemonic></col>
+                <col><mnemonic>message</mnemonic></col></schema>
+                <row><event-time>7000000</event-time><event-type fmt='Begin'>Begin</event-type>
+                <process pid='4242'/><os-log-metadata fmt='{message}'/></row>
+                <row><event-time>507000000</event-time><event-type fmt='End'>End</event-type>
+                <process pid='4242'/><os-log-metadata fmt='{message}'/></row>
+                </node></trace-query-result>"""
+            output.write_text(xml, encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(publisher.subprocess, "run", side_effect=fake_export):
+            summary = publisher.extract_trace_data_summary(
+                trace, {"os-signpost", "OSSignpostIntervals"},
+                run_id="m4-run", target_pid=4242,
+                expected_correlations={("m4-gen-1", 1, "custom/speed/medium/warm#0")},
+                take_expectations={
+                    ("m4-gen-1", 1, "custom/speed/medium/warm#0"): {
+                        "generatedTokens": 2,
+                        "endReason": "eos",
+                        "timingsMS": {
+                            "metal4_prefill_ms": 45,
+                            "metal4_decode_ms": 60,
+                            "metal4_mimi_ms": 20,
+                            "metal4_total_ms": 125,
+                        },
+                    }
+                },
+                require_complete_intervals=True,
+                require_cpu_samples=False,
+                forbid_cpu_samples=True,
+            )
+        take = summary["intervalStatistics"]["takes"][0]
+        self.assertTrue(take["complete"])
+        self.assertEqual(take["loopSteps"], 3)
+        self.assertEqual(take["expectedLoopIntervalCount"], 3)
+        self.assertEqual(take["loopIntervalCount"], 3)
+        self.assertEqual(take["witness"], {"comparedCount": 3, "outsideToleranceCount": 0, "maximumDriftMS": 0.0})
+        publisher.trace_intervals.validate_signpost_summary(
+            summary, take_indices=[1], require_complete=True,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

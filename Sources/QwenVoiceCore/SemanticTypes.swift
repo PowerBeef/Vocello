@@ -1149,8 +1149,6 @@ public struct NativeMemoryPolicy: Hashable, Codable, Sendable {
     public let cacheLimitBytes: Int
     public let memoryLimitBytes: Int?
     public let clearCacheAfterGeneration: Bool
-    public let clearMLXCacheOnStreamChunkEmit: Bool
-    public let mlxTokenMemoryClearCadence: Int
     public let unloadAfterIdleSeconds: Double?
 
     public init(
@@ -1159,8 +1157,6 @@ public struct NativeMemoryPolicy: Hashable, Codable, Sendable {
         cacheLimitBytes: Int,
         memoryLimitBytes: Int? = nil,
         clearCacheAfterGeneration: Bool,
-        clearMLXCacheOnStreamChunkEmit: Bool = true,
-        mlxTokenMemoryClearCadence: Int = 50,
         unloadAfterIdleSeconds: Double?
     ) {
         self.name = name
@@ -1168,8 +1164,6 @@ public struct NativeMemoryPolicy: Hashable, Codable, Sendable {
         self.cacheLimitBytes = cacheLimitBytes
         self.memoryLimitBytes = memoryLimitBytes
         self.clearCacheAfterGeneration = clearCacheAfterGeneration
-        self.clearMLXCacheOnStreamChunkEmit = clearMLXCacheOnStreamChunkEmit
-        self.mlxTokenMemoryClearCadence = mlxTokenMemoryClearCadence
         self.unloadAfterIdleSeconds = unloadAfterIdleSeconds
     }
 }

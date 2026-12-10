@@ -83,11 +83,15 @@ prepare_build_inputs() {
         dev QwenVoice Release "$DESTINATION"
 }
 
-assert_mlx_metallibs() {
+assert_metal4_metallibs() {
     local app_bundle="$1"
-    local relative_path="Contents/Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"
-    if [ ! -s "$app_bundle/$relative_path" ]; then
-        echo "error: required native MLX Metal library is missing or empty: $app_bundle/$relative_path" >&2
+    local metal4_path="Contents/Resources/VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
+    if [ ! -s "$app_bundle/$metal4_path" ]; then
+        echo "error: required AOT Metal 4 shader library is missing or empty: $app_bundle/$metal4_path" >&2
+        return 1
+    fi
+    if find "$app_bundle" -name '*.metal' -print -quit | grep -q .; then
+        echo "error: shipping app bundle must not contain raw .metal shader sources: $app_bundle" >&2
         return 1
     fi
 }
@@ -163,7 +167,7 @@ build_app() {
         echo "==> CodeQL traced Swift build completed (analysis-only product)"
         return 0
     fi
-    assert_mlx_metallibs "$XCODEBUILD_APP"
+    assert_metal4_metallibs "$XCODEBUILD_APP"
     assert_macos_bundle_arm64_only "$XCODEBUILD_APP"
     assert_signing_identity "$XCODEBUILD_APP" "$signing_identity"
     if [ "$CODEQL_BUILD_PHASE" = "prepare" ]; then
@@ -370,9 +374,18 @@ build_cli() {
         echo "error: vocello binary not found at $CLI_BUILT" >&2
         exit 1
     fi
-    # Run IN PLACE: MLX's Metal shader bundle (mlx-swift_Cmlx.bundle, holding
-    # default.metallib) and the other SPM resource bundles live next to this
-    # binary — copying it elsewhere breaks metallib lookup. Expose a convenience
+    local cli_metal4_bundle="$DERIVED_DATA/Build/Products/Release/VocelloMetal4Shaders.bundle"
+    if [ ! -s "$cli_metal4_bundle/Contents/Resources/default.metallib" ]; then
+        echo "error: required AOT Metal 4 shader library is missing or empty beside CLI: $cli_metal4_bundle/Contents/Resources/default.metallib" >&2
+        return 1
+    fi
+    if find "$cli_metal4_bundle" -name '*.metal' -print -quit | grep -q .; then
+        echo "error: CLI shader bundle must not contain raw .metal shader sources: $cli_metal4_bundle" >&2
+        return 1
+    fi
+    # Run IN PLACE: the AOT Metal 4 shader bundle (VocelloMetal4Shaders.bundle,
+    # holding default.metallib) and the other SPM resource bundles live next to
+    # this binary; copying it elsewhere breaks metallib lookup. Expose a convenience
     # symlink at build/vocello; macOS resolves it to the real path, so the
     # bundles stay adjacent.
     if [ "$architecture" = arm64 ]; then

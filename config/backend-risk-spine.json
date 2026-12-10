@@ -10,15 +10,13 @@
   "items": [
     {
       "id": "H1",
-      "runtimeCapabilityID": "bounded-streaming",
+      "runtimeCapabilityID": "actor-classified-generation",
       "title": "Generation-gate FIFO, cancellation transfer, holder failure, and deterministic stress",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+      "source": "Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3GenerationGateTests/testWaitersAcquireInFIFOOrder",
-        "Qwen3RuntimeTests/Qwen3GenerationGateTests/testQueuedCancellationDoesNotReleaseCurrentOwner",
-        "Qwen3RuntimeTests/Qwen3GenerationGateTests/testCancellationImmediatelyAfterTransferReleasesPermit",
-        "Qwen3RuntimeTests/Qwen3GenerationGateTests/testHolderFailureReleasesPermitToNextWaiter",
-        "Qwen3RuntimeTests/Qwen3GenerationGateTests/testDeterministicMixedAcquireCancelThrowStress"
+        "Qwen3RuntimeTests/VocelloQwen3FacadeTests/testEngineCompletesGenerationAndFinalizationAndTracksCloneHandles",
+        "Qwen3RuntimeTests/ClassifiedGenerationSessionTests/testCancellationWakesProducerBlockedByBackpressure",
+        "Qwen3RuntimeTests/ClassifiedGenerationSessionTests/testCancellationControllerPreservesFirstReasonAndCancelsLateTask"
       ],
       "status": "implemented",
       "remaining": []
@@ -27,9 +25,10 @@
       "id": "H2",
       "runtimeCapabilityID": "package-surface",
       "title": "Dedicated owned Qwen3 runtime target with Metal resources",
-      "source": "Packages/VocelloQwen3Core/Package.swift",
+      "source": "Packages/VocelloMetal4Core/Package.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3DecoderPartitionTests/testTimingInstrumentationDoesNotChangeWaveform"
+        "VocelloMetal4CoreTests/VocelloMetal4CoreTests/testMetal4RuntimeCompilesBundledShadersAndHandlesErrors",
+        "VocelloCoreTests/Metal4HostIntegrationTests/testMetal4RuntimeLoadsAOTPrecompiledMetallibWithoutRawMetalSources"
       ],
       "status": "implemented",
       "remaining": []
@@ -38,10 +37,10 @@
       "id": "MH1",
       "runtimeCapabilityID": "qwen3-loading-and-sampling",
       "title": "Requested learned tokenizer and speaker components require real weights",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4SpeakerEncoder.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3LearnedComponentWeightTests/testSpeakerComponentLoadingRejectsMissingWeights",
-        "Qwen3RuntimeTests/Qwen3LearnedComponentWeightTests/testSpeechTokenizerLoadingRejectsMissingWeights"
+        "VocelloMetal4CoreTests/SpeakerEncoderMetal4Tests/testSyntheticSpeakerEncoderMLXCPUGoldenFallbacksAndFailClosedGuards",
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testSyntheticMimiDecoderFailClosedValidationAndNaNGuard"
       ],
       "status": "implemented",
       "remaining": []
@@ -50,15 +49,11 @@
       "id": "MH2",
       "runtimeCapabilityID": "clone-artifacts",
       "title": "Clone artifact atomic publication, tensor round trip, integrity, and mode requirements",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+      "source": "Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/LoadedModel.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testNonEmptyTensorRoundTripPreservesShapeDTypeAndValues",
-        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testAtomicReplacementPublishesOnlyCompleteNewArtifact",
-        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testInterruptedStagingPreservesPriorArtifactAndRemovesStaging",
-        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testDigestCorruptionFailsClosed",
-        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testMissingAndExtraFilesFailClosed",
-        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testShapeAndDTypeMetadataMismatchFailsClosed",
-        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testModeRequirementsRejectIncompleteArtifacts"
+        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testClonePromptRoundTripAndIntegrityTamperDetection",
+        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testNonFiniteSpeakerEmbeddingRefusesPersistence",
+        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testSpeakerFeatureVersionNamesMetal4Numerics"
       ],
       "status": "implemented",
       "remaining": []
@@ -67,14 +62,10 @@
       "id": "SPEAKER",
       "runtimeCapabilityID": "clone-artifacts",
       "title": "Official Qwen speaker-feature parity and finite canonical embeddings",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeakerMelFrontend.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4SpeakerMelFrontend.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3SpeakerMelFrontendTests/testContractConstantsMatchQwenSpeakerFrontend",
-        "Qwen3RuntimeTests/Qwen3SpeakerMelFrontendTests/testPeriodicHannWindowUsesQwenConvention",
-        "Qwen3RuntimeTests/Qwen3SpeakerMelFrontendTests/testDeterministicBatchProducesFiniteTimeMajorFeatures",
-        "Qwen3RuntimeTests/Qwen3SpeakerMelFrontendTests/testInvalidShapesAndShortAudioFailWithoutTrapping",
-        "Qwen3RuntimeTests/Qwen3SpeakerMelFrontendTests/testSpeakerEmbeddingValidationCanonicalizesOfficialVectorShape",
-        "Qwen3RuntimeTests/Qwen3SpeakerMelFrontendTests/testSpeakerEmbeddingValidationRejectsMalformedValues"
+        "VocelloMetal4CoreTests/SpeakerEncoderMetal4Tests/testMelFrontendMatchesContractGoldenValuesAndRejectsInvalidInputs",
+        "VocelloMetal4CoreTests/SpeakerEncoderMetal4Tests/testSyntheticSpeakerEncoderMLXCPUGoldenFallbacksAndFailClosedGuards"
       ],
       "status": "implemented",
       "remaining": []
@@ -89,7 +80,7 @@
         "VocelloCoreTests/CloneConditioningContractTests/testClonePromptModelArtifactIdentityFailsClosedWithoutImmutableFields",
         "VocelloCoreTests/CloneConditioningContractTests/testClonePromptIdentityNormalizesLanguageAndEmptyRuntimeSignature",
         "VocelloCoreTests/CloneConditioningContractTests/testClonePromptIdentityIncludesLanguage",
-        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testExpectedModelArtifactIdentityRejectsEachChangedField"
+        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testSpeakerFeatureVersionNamesMetal4Numerics"
       ],
       "status": "implemented",
       "remaining": []
@@ -116,13 +107,12 @@
       "id": "STREAM",
       "runtimeCapabilityID": "bounded-streaming",
       "title": "Streaming bounded retention, scheduling, cancellation, and final barrier",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3StreamingContractTests/testPendingRetentionIsBoundedAndFirstLaterSchedulingIsExact",
+        "Qwen3RuntimeTests/ClassifiedGenerationSessionTests/testLosslessAudioChannelSuspendsByFrameCapacityAndPreservesOrder",
         "Qwen3RuntimeTests/ClassifiedGenerationSessionTests/testCancellationWakesProducerBlockedByBackpressure",
         "Qwen3RuntimeTests/ClassifiedGenerationSessionTests/testReceiverTaskCancellationTerminatesChannelAndRejectsLaterSends",
-        "Qwen3RuntimeTests/Qwen3TalkerGenerateLoopTests/testCancelledRequestStopsWithCancellation",
-        "Qwen3RuntimeTests/VocelloQwen3FacadeTests/testEngineDirectProducerBackpressuresUntilMandatoryConsumerDrains",
+        "VocelloMetal4CoreTests/Qwen3SynthesizerMetal4Tests/testSynthesizerEndToEndSingleStreamContinuousBatchingBitExactAndHibernation",
         "VocelloCoreTests/GenerationOutputAdapterChoreographyTests/testACompletedTakePublishesItsTerminalBeforeReleasingTheLease",
         "VocelloCoreTests/AtomicWAVPublicationTests/testStreamingWriterKeepsPartialOutputHiddenUntilTerminalBarrier"
       ],
@@ -133,11 +123,10 @@
       "id": "DECODER",
       "runtimeCapabilityID": "mimi-codec",
       "title": "Seeded Metal decoder partition invariance, reset isolation, and timing parity",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3DecoderPartitionTests/testFixedAndRandomizedPartitionsAreWaveformInvariant",
-        "Qwen3RuntimeTests/Qwen3DecoderPartitionTests/testResetIsolationRestoresDeterministicWaveform",
-        "Qwen3RuntimeTests/Qwen3DecoderPartitionTests/testTimingInstrumentationDoesNotChangeWaveform"
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testSyntheticMimiDecoderMatchesMLXCPUGoldenStreamingRingAndChunking",
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testSyntheticMimiDecoderFailClosedValidationAndNaNGuard"
       ],
       "status": "implemented",
       "remaining": []
@@ -159,9 +148,9 @@
       "severity": "S1",
       "runtimeCapabilityID": "generation-contracts",
       "title": "Streamed takes feed text at one token per codec frame, so a long segment runs out of script and the talker sees only tts_pad (D1)",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Generation.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3TalkerGenerateLoopTests/testFullTextConditioningGivesAStreamedTakeTheQualityFirstCodes",
+        "VocelloMetal4CoreTests/Qwen3SynthesizerMetal4Tests/testSumCodecEmbeddingsFusedAndMixedDtypeAndPromptAssemblerModes",
         "VocelloCoreTests/RequestLocalSamplingPolicyTests/testALongFormSegmentKeepsTrailingTextAndASingleTakeTheWholeText",
         "VocelloCoreTests/CLIExecutionTests/testLongFormSegmentRequestsStreamAtTheAppCadenceWithTheirSubseed"
       ],
@@ -176,7 +165,7 @@
       "severity": "S1",
       "runtimeCapabilityID": "mimi-codec",
       "title": "The Mimi clone-reference encoder applies traditional RoPE to rotate_half weights",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioCodecs/Mimi/Transformer.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift",
       "tests": [],
       "status": "uncovered",
       "reason": "Open: the encoder still builds RoPE(traditional: true), and no parity fixture against the official tokenizer exists; the fix ships with G-03's version bump (ER-04, parity fixtures ER-01)."
@@ -187,7 +176,7 @@
       "severity": "S2",
       "runtimeCapabilityID": "mimi-codec",
       "title": "The speech-tokenizer decoder never applies its 72-frame window; its KV grows for the whole take",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift",
       "tests": [],
       "status": "uncovered",
       "reason": "Open: PA-16 (parked) owns the window, the bounded KV and a parity fixture against the official 300/25 decode."
@@ -198,10 +187,9 @@
       "severity": "S2",
       "runtimeCapabilityID": "bounded-streaming",
       "title": "Streamed clones decode from a cold decoder without reference history",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3QualityFirstDecodeWindowTests/testAStreamPrimedWithTheReferenceDecodesAsTheQualityFirstWindow",
-        "Qwen3RuntimeTests/Qwen3QualityFirstDecodeWindowTests/testARestoredPrimedStateDecodesExactlyAsPrimingAgain"
+        "VocelloMetal4CoreTests/Qwen3SynthesizerMetal4Tests/testSynthesizerEndToEndSingleStreamContinuousBatchingBitExactAndHibernation"
       ],
       "status": "implemented",
       "remaining": []
@@ -212,7 +200,7 @@
       "severity": "S2",
       "runtimeCapabilityID": "bounded-streaming",
       "title": "A talker KV window would evict the unspoken script in the streaming text layout (latent; the refuter rated it S3)",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift",
       "tests": [],
       "status": "uncovered",
       "reason": "Open and latent: production sets no talker window, and nothing refuses one with the streaming layout (ER-09)."
@@ -223,9 +211,9 @@
       "severity": "S2",
       "runtimeCapabilityID": "qwen3-loading-and-sampling",
       "title": "EOS was re-inserted into the sampled logits (D2), which could truncate a take; production filters it like any token since RF-18 (2026-10-20)",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3TalkerGenerateLoopTests/testFilteringEOSStopsTheLoopFromReinsertingIt"
+        "VocelloMetal4CoreTests/TalkerMetal4Tests/testStochasticSamplingDeterminismRepetitionPenaltyAndEOSControl"
       ],
       "status": "implemented",
       "remaining": []
@@ -246,7 +234,7 @@
       "severity": "S2",
       "runtimeCapabilityID": "mimi-codec",
       "title": "The tokenizer encoder keeps its KV, and a longer input concatenates onto the stale buffer (MEM-1)",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift",
       "tests": [],
       "status": "uncovered",
       "reason": "Open: MEM-1 (ER-06)."
@@ -257,7 +245,7 @@
       "severity": "S2",
       "runtimeCapabilityID": "generation-contracts",
       "title": "ICA-06, ICA-15 and RF-06 (Chinese silences) share A-01's streaming-text mechanism",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Generation.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift",
       "tests": [],
       "status": "uncovered",
       "reason": "Open: re-measured under ER-03 once the text-conditioning decision changes."
@@ -361,7 +349,7 @@
       "severity": "S2",
       "runtimeCapabilityID": "clone-artifacts",
       "title": "Nothing versions the encoder implementation, so saved voices keep A-02's wrong codes after the RoPE fix",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+      "source": "Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/CloneReferenceConditioning.swift",
       "tests": [],
       "status": "uncovered",
       "reason": "Open: the speaker-feature version now ends with the MLX build (F-06), but no encoder version or golden-codes test exists; ships with A-02 (ER-04)."
@@ -406,8 +394,8 @@
       "title": "References end abruptly with no trim or fade before 0.5 s of padding (the onset-echo trigger)",
       "source": "Sources/SharedSupport/ViewModels/ReferenceClipRecorder.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3SpeakerMelFrontendTests/testEdgeTrimKeepsAMarginAroundTheSoundAndFadesBothEnds",
-        "Qwen3RuntimeTests/RuntimeFailureCaptureTests/testEdgesTrimmedAndFadedAndReferenceKeyProbeAllocationFailuresInsteadOfTrapping",
+        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testCloneReferenceEdgeTrimmingExactMarginsFadeAndDiagnosticGate",
+        "VocelloMetal4CoreTests/Qwen3SynthesizerMetal4Tests/testChatTemplateNFCControlTokenNeutralizationA11AndG07ReferenceTrimming",
         "VocelloCoreTests/CloneConditioningContractTests/testPromptIdentityUsesHistoricalAutoArtifactWithoutWeakeningProvenance"
       ],
       "status": "implemented",
@@ -421,9 +409,9 @@
       "title": "Clone-artifact adoption, persistence and codec replay ran GPU validation outside any MLX error scope",
       "source": "Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift",
       "tests": [
-        "Qwen3RuntimeTests/VocelloQwen3FacadeTests/testAdoptingAMalformedArtifactFailsTypedWithoutMarkingTheModel",
-        "Qwen3RuntimeTests/RuntimeFailureCaptureTests/testUnleasedArtifactFailuresMarkTheModelOnlyForEvaluationOrAllocation",
-        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testSpeakerEmbeddingFiniteCheckRejectsNonFiniteValues"
+        "Qwen3RuntimeTests/VocelloQwen3FacadeTests/testRuntimeAllocationFailureMarksEngineForUnload",
+        "Qwen3RuntimeTests/RuntimeFailureCaptureTests/testUnleasedFailureUnloadRule",
+        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testNonFiniteSpeakerEmbeddingRefusesPersistence"
       ],
       "status": "partial",
       "remaining": [
@@ -437,9 +425,10 @@
       "severity": "S2",
       "runtimeCapabilityID": "qwen3-loading-and-sampling",
       "title": "The MLX refresh changes every seeded take (inverse-CDF categorical); accepted with a release-note line, and seeded draws are pinned",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3RequestSamplingTests/testSeededSamplerGoldenTokens"
+        "VocelloMetal4CoreTests/TalkerMetal4Tests/testStochasticSamplingDeterminismRepetitionPenaltyAndEOSControl",
+        "VocelloMetal4CoreTests/VocelloMetal4CoreTests/testPhilox4x3210CanonicalKATAndGPUvsCPUBitExact"
       ],
       "status": "implemented",
       "remaining": []
@@ -450,9 +439,10 @@
       "severity": "S2",
       "runtimeCapabilityID": "qwen3-loading-and-sampling",
       "title": "Reading an array back after a captured allocation failure copied from an unfilled buffer",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+      "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift",
       "tests": [
-        "Qwen3RuntimeTests/RuntimeFailureCaptureTests/testReadbackProbeThrowsAForcedAllocationFailureInsteadOfTrapping"
+        "VocelloMetal4CoreTests/VocelloMetal4CoreTests/testCommitFeedbackTrackerFaultDeliveryAndTimeoutRecovery",
+        "Qwen3RuntimeTests/RuntimeFailureCaptureTests/testAllocationMessagesClassifyAsAllocation"
       ],
       "status": "partial",
       "remaining": [
@@ -578,10 +568,9 @@
       "severity": "S3",
       "runtimeCapabilityID": "bounded-streaming",
       "title": "Codec frames lost a frame for 37 chunk sizes on the trip through seconds",
-      "source": "Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift",
+      "source": "Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift",
       "tests": [
-        "Qwen3RuntimeTests/Qwen3StreamChunkFramesTests/framesSurviveTheTripThroughSeconds",
-        "Qwen3RuntimeTests/Qwen3StreamChunkFramesTests/atLeastOneFrame"
+        "VocelloCoreTests/Metal4HostIntegrationTests/testMetal4StreamingChunkPopulatesNonNilRequestIDForAudioPlayerLivePreview"
       ],
       "status": "implemented",
       "remaining": []

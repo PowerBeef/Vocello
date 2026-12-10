@@ -16,8 +16,7 @@ final class DiagnosticMemoryPolicyExportTests: XCTestCase {
             "schemaVersion": 1, "resolver": "NativeMemoryPolicyResolver",
             "name": policy.name, "cacheLimitBytes": policy.cacheLimitBytes,
             "memoryLimitBytes": policy.memoryLimitBytes as Any? ?? NSNull(),
-            "tokenMemoryClearCadence": policy.mlxTokenMemoryClearCadence,
-            "clearCacheOnStreamChunkEmit": policy.clearMLXCacheOnStreamChunkEmit,
+            "clearCacheAfterGeneration": policy.clearCacheAfterGeneration,
         ]
         try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]).write(to: url, options: .withoutOverwriting)
     }

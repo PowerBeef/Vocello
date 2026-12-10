@@ -1,26 +1,17 @@
 {
   "schemaVersion": 1,
-  "primaryPlan": "release-3-2-1-2026-12",
+  "primaryPlan": "release-first-3-0-2026-09",
   "focusLock": {
-    "plan": "release-3-2-1-2026-12",
-    "decided": "2026-12-07",
-    "decision": "Vocello 3.2.0 shipped publicly on Mac, CLI (2026-11-26, RF-71) and the iOS App Store (2026-12-06, RF-16, 147 territories; EU-27 pending DSA under BKL-41). Maintainer decision of 2026-12-07: open release-3-2-1-2026-12 for the sample-preserving 3.2.1 maintenance update across iOS, macOS, CLI/MCP, website, and release/CI tooling (iPhone A19 Pro NAX Metal batching regression fix, shared engine/player optimizations, runtime/CLI/MCP/iOS reliability and App Store conformance fixes, and post-launch docs sync). All 3.2.1 code changes are 100% sample-preserving (zero RF-57 sample drift) and preserve App Store conformance. Freeze commit is 6dc08764 (pre-3.2.1 main); every subsequent commit names an R321-* item in its subject. Unfinished items in release-first-3-0-2026-09 (RF-23, RF-30, RF-31, DW-03, DW-04) remain parked alongside post-3-0-backlog-2026-10.",
+    "plan": "release-first-3-0-2026-09",
+    "decided": "2026-12-10",
+    "decision": "Vocello 3.2.1 shipped publicly across Mac, CLI (2026-12-09) and the iOS App Store (2026-12-10, build 36, READY_FOR_DISTRIBUTION across 174 territories including EU-27), completing release-3-2-1-2026-12 (archived). Restored focusLock to release-first-3-0-2026-09 pending the next major release plan decision.",
     "maxInFlight": 3,
     "freeze": {
-      "commit": "6dc08764f921aa6d1042a9f6a1eb5b20469c71cf"
+      "commit": "4ef4db99a1fe8cbd2199c41a17001e91a7d723c9"
     }
   },
   "description": "Single source of truth for open work: active plans and their unfinished items. Finished items and completed plans live in config/roadmap-archive.json (history and progress counts only). Validated by scripts/roadmap.py; rendered to docs/ROADMAP.md.",
   "plans": [
-    {
-      "id": "release-3-2-1-2026-12",
-      "title": "Vocello 3.2.1 — cross-platform performance, reliability, and App Store conformance update",
-      "status": "active",
-      "owner": "backend-and-platform",
-      "adopted": "2026-12-07",
-      "goal": "Deliver the first post-launch 3.2.1 maintenance release across iOS, macOS, CLI/MCP, website, and release/CI tooling while keeping every code change 100% sample-preserving (zero RF-57 drift) and strictly App Store conformant. Recovers iPhone 17 Pro (A19 Pro NAX) Metal submission latency/memory regressions without giving back iPhone 15 Pro/16/16 Pro gains, adds shared engine and clone-cache wins, hardens runtime, CLI/MCP, and iOS audio/privacy/UX lifecycles, and reconciles release/CI gates and post-3.2.0 documentation.",
-      "authority": "docs/development-progress.md"
-    },
     {
       "id": "macos-ui-fidelity-2026-09",
       "title": "macOS UI reset — adapt the approved iOS implementation",
@@ -33,7 +24,7 @@
     {
       "id": "release-first-3-0-2026-09",
       "title": "Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission",
-      "status": "parked",
+      "status": "active",
       "owner": "release-qa",
       "adopted": "2026-09-04",
       "rebaselined": "2026-10-12",
@@ -177,35 +168,6 @@
     }
   ],
   "items": [
-    {
-      "id": "R321-09",
-      "plan": "release-3-2-1-2026-12",
-      "title": "Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates",
-      "status": "in-flight",
-      "blockedBy": [
-        "R321-01",
-        "R321-02",
-        "R321-03",
-        "R321-04",
-        "R321-05",
-        "R321-06",
-        "R321-07",
-        "R321-08"
-      ],
-      "gate": "With maintainer authorization: install pinned xcodegen 2.46.0 if needed, bump project.yml and regenerated project to 3.2.1 (build 35), empirically test signed Hardened Runtime entitlements (BKL-92), run exact-tag Mac and physical-iPhone qualification, and cut signed release tags on explicit request.",
-      "sourceOfTruth": [
-        "project.yml",
-        "Sources/QwenVoice.entitlements",
-        "config/macos-entitlement-policy.json"
-      ],
-      "needs": [
-        "mac",
-        "keyboard",
-        "iphone"
-      ],
-      "updated": "2026-12-09",
-      "notes": "macOS + CLI v3.2.1 (1d0cd995, build 35) passed 7/7 exact-tag qualification lanes (quality-promotion digest ea202a9b) and published publicly (Promote verified release 48379620861 PASS, Sparkle appcast live). iOS v3.2.1-ios.3 (21f0e483, build 36) passed 6/6 exact-tag lanes (digest 011d39a1), staged across 12 App Info/Version/IAP locales (0 blocking), and submitted to App Review (WAITING_FOR_REVIEW, d61904bc, MANUAL release). EU DSA cleared (BKL-41 done, 174/175 territories live on App + IAP). Public surfaces (public-product-facts, README, charts, benchmarks, website) flipped to 3.2.1 + EU. Close R321-09 after Apple approves iOS 3.2.1 and maintainer releases it manually."
-    },
     {
       "id": "RF-06",
       "plan": "post-3-0-backlog-2026-10",

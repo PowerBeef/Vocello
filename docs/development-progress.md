@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-09
+reviewed: 2026-12-10
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,6 +17,13 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
 through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every checkpoint before them.
 
 ## Resume now
+
+### December 10 (`v3.2.1` live across macOS, CLI, and iOS App Store; `release-3-2-1-2026-12` complete)
+
+- **iOS `3.2.1` (build `36`, `f9ab64b0-9ebc-4e65-9579-cb7d3e914d68`) APPROVED & RELEASED (`READY_FOR_DISTRIBUTION`):**
+  - Apple approved iOS `3.2.1` (`PENDING_DEVELOPER_RELEASE`); released manually on App Store Connect via `asc versions release --version-id f9ab64b0-9ebc-4e65-9579-cb7d3e914d68 --confirm` (`READY_FOR_DISTRIBUTION` across `174` territories, including all 27 EU member states).
+  - Flipped `config/public-product-facts.json` (`ios.version` -> `3.2.1`), regenerated `docs/readme/download-iphone.svg`, updated `README.md` and `website/` (`index.html`, `PRODUCT.md`, `whatsnew.js`, `IphoneBeta.jsx`, `Limitations.jsx`) so every public surface reflects `3.2.1` across Mac, CLI, and iPhone, and closed `R321-09`.
+- **Next:** push `main` when requested (triggers Vercel website deploy for iOS `3.2.1` live), then decide on merging the strictly local `v4.0` Metal 4 branch into `main` for `R400-09`.
 
 ### December 9 (`v3.2.1` macOS + CLI live, iOS `3.2.1` build `36` in App Review, EU-27 live across `174` territories)
 

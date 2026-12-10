@@ -131,6 +131,16 @@
       "adopted": "2026-09-25",
       "goal": "Make the audio QC and speech-analysis harness measure its own accuracy and judge audio autonomously on the Mac mini M6, with no human ear as the judge: license-cleared pinned judges, construction-labeled qualification with measured false-alarm and miss rates, one staged pipeline, and one reference page per judge. Legacy evidence is never rewritten.",
       "authority": "docs/reference/qc.md#why-v2"
+    },
+    {
+      "id": "release-3-2-1-2026-12",
+      "title": "Vocello 3.2.1 — cross-platform performance, reliability, and App Store conformance update",
+      "status": "complete",
+      "owner": "backend-and-platform",
+      "adopted": "2026-12-07",
+      "goal": "Deliver the first post-launch 3.2.1 maintenance release across iOS, macOS, CLI/MCP, website, and release/CI tooling while keeping every code change 100% sample-preserving (zero RF-57 drift) and strictly App Store conformant. Recovers iPhone 17 Pro (A19 Pro NAX) Metal submission latency/memory regressions without giving back iPhone 15 Pro/16/16 Pro gains, adds shared engine and clone-cache wins, hardens runtime, CLI/MCP, and iOS audio/privacy/UX lifecycles, and reconciles release/CI gates and post-3.2.0 documentation.",
+      "authority": "docs/development-progress.md",
+      "completed": "2026-12-10"
     }
   ],
   "items": [
@@ -8092,6 +8102,33 @@
       "evidence": [
         "doc:docs/development-progress.md",
         "file:README.md"
+      ]
+    },
+    {
+      "id": "R321-09",
+      "plan": "release-3-2-1-2026-12",
+      "title": "Bump 3.2.1 (build 35), verify BKL-92 entitlements, and qualify release candidates",
+      "status": "done",
+      "blockedBy": [
+        "R321-01",
+        "R321-02",
+        "R321-03",
+        "R321-04",
+        "R321-05",
+        "R321-06",
+        "R321-07",
+        "R321-08"
+      ],
+      "gate": "With maintainer authorization: install pinned xcodegen 2.46.0 if needed, bump project.yml and regenerated project to 3.2.1 (build 35), empirically test signed Hardened Runtime entitlements (BKL-92), run exact-tag Mac and physical-iPhone qualification, and cut signed release tags on explicit request.",
+      "sourceOfTruth": [
+        "project.yml",
+        "Sources/QwenVoice.entitlements",
+        "config/macos-entitlement-policy.json"
+      ],
+      "updated": "2026-12-10",
+      "notes": "macOS + CLI v3.2.1 (1d0cd995, build 35) passed 7/7 exact-tag qualification lanes (quality-promotion digest ea202a9b) and published publicly (Promote verified release 48379620861 PASS, Sparkle appcast live). iOS v3.2.1-ios.3 (21f0e483, build 36) passed 6/6 exact-tag lanes (digest 011d39a1), staged across 12 App Info/Version/IAP locales (0 blocking), and submitted to App Review (WAITING_FOR_REVIEW, d61904bc, MANUAL release). EU DSA cleared (BKL-41 done, 174/175 territories live on App + IAP). Public surfaces (public-product-facts, README, charts, benchmarks, website) flipped to 3.2.1 + EU. Close R321-09 after Apple approves iOS 3.2.1 and maintainer releases it manually. iOS 3.2.1 (build 36, f9ab64b0-9ebc-4e65-9579-cb7d3e914d68) approved by Apple and released via asc versions release (READY_FOR_DISTRIBUTION across 174 territories including EU-27); public surfaces flipped to 3.2.1 across Mac, CLI, and iPhone.",
+      "evidence": [
+        "file:config/public-product-facts.json"
       ]
     }
   ]

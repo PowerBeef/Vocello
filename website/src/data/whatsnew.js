@@ -5,8 +5,8 @@
 export const WHATS_NEW_VERSION = "3.2.1";
 
 // The release's changes, in the release notes' order. `short` is the home page's
-// one-line summary of each; `v` is the full account. 3.2.1 ships on Mac and the
-// command line; iPhone is live on the App Store (IPHONE_NOTE).
+// one-line summary of each; `v` is the full account. 3.2.1 ships on Mac, the
+// command line, and iPhone on the App Store (IPHONE_NOTE).
 export const HIGHLIGHTS = [
   {
     k: "Faster repeated Voice Cloning",
@@ -40,10 +40,10 @@ export const HIGHLIGHTS = [
   },
 ];
 
-// The iPhone app's current status (matches IphoneBeta.jsx): Vocello 3.2.0 for
+// The iPhone app's current status (matches IphoneBeta.jsx): Vocello 3.2.1 for
 // iPhone is live on the App Store across 174 territories including the EU.
 export const IPHONE_NOTE =
-  "Vocello 3.2.0 for iPhone is live on the App Store across 174 territories, including the European Union, running the same engine and admitting eligible 8 GB+ iPads in portrait compatibility mode.";
+  "Vocello 3.2.1 for iPhone is live on the App Store across 174 territories, including the European Union, running the same engine and admitting eligible 8 GB+ iPads in portrait compatibility mode.";
 
 export const UPGRADE_NOTE =
   "Upgrading from 3.2.0 or 3.1? Choose Vocello > Check for Updates, or install the new DMG as usual. History, saved voices, settings and installed models carry over with no new model download. Upgrading from 3.0? Choose Vocello > Check for Updates; on first launch Vocello replaces your 3.0 models by the one model per mode on an unmetered network (about 4.7 GB for all three; Not Now stops it). Upgrading from 2.x? Install the new DMG by hand once, then install each mode's model from Settings > Models & Files.";

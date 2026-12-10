@@ -41,7 +41,7 @@ const LIMITATIONS = [
   },
   {
     k: "iPhone requirements and export",
-    v: "Vocello 3.2.0 for iPhone is on the App Store across 174 territories, including the European Union. It needs an iPhone 15 Pro or newer (or an eligible Apple silicon or A17 Pro iPad with 8 GB+ memory in portrait compatibility mode) with iOS 26 or later. Generation, listening, History, Saved Voices and Built-in Voice export are free; an optional one-time purchase unlocks exporting Voice Design and Voice Cloning audio.",
+    v: "Vocello 3.2.1 for iPhone is on the App Store across 174 territories, including the European Union. It needs an iPhone 15 Pro or newer (or an eligible Apple silicon or A17 Pro iPad with 8 GB+ memory in portrait compatibility mode) with iOS 26 or later. Generation, listening, History, Saved Voices and Built-in Voice export are free; an optional one-time purchase unlocks exporting Voice Design and Voice Cloning audio.",
   },
   {
     k: "Cloning varies",

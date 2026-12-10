@@ -1398,11 +1398,27 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             }
             let diagnostics: InteractivePrefetchDiagnostics?
             if metal4Engine != nil {
-                _ = try await ensureMetal4ModelLoaded(
+                let prefetchStart = ContinuousClock.now
+                let loadOutcome = try await ensureMetal4ModelLoaded(
                     id: request.modelID,
                     capabilityProfile: loadCapabilityProfile(forModelID: request.modelID)
                 )
-                diagnostics = nil
+                let elapsed = prefetchStart.duration(to: .now)
+                let elapsedMS = max(
+                    0,
+                    Int(
+                        (Double(elapsed.components.seconds) * 1_000.0
+                            + Double(elapsed.components.attoseconds) / 1e15).rounded()
+                    )
+                )
+                diagnostics = InteractivePrefetchDiagnostics(
+                    timingsMS: ["metal4_model_load_ms": elapsedMS],
+                    booleanFlags: [
+                        "metal4_native_backend": true,
+                        "cold_load": loadOutcome.didColdLoad,
+                    ],
+                    requestKey: "metal4|\(request.modelID)|\(request.mode.rawValue)"
+                )
             } else {
                 diagnostics = try await runtime.prepareInteractiveReadiness(
                     for: request,

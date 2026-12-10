@@ -298,21 +298,35 @@ final class Metal4HostIntegrationTests: XCTestCase {
     }
 
     func testInferenceBackendResolutionHonorsDebugGateAndHardwareCapability() {
-        // Default nil metal4Available with empty env stays `.mlx` without touching Metal.
-        XCTAssertEqual(NativeInferenceBackend.resolved(environment: [:]), .mlx)
+        // Default on Metal 4 hardware selects `.metal4`; non-Metal-4 hosts fall back to `.mlx`.
         XCTAssertEqual(
             NativeInferenceBackend.resolved(environment: [:], metal4Available: true),
+            .metal4
+        )
+        XCTAssertEqual(
+            NativeInferenceBackend.resolved(environment: [:], metal4Available: false),
             .mlx
         )
-        // Without QWENVOICE_DEBUG=1, production-affecting knob stays inert.
+        // Without QWENVOICE_DEBUG=1, production-affecting MLX opt-out knob stays inert.
         XCTAssertEqual(
             NativeInferenceBackend.resolved(
-                environment: ["QWENVOICE_INFERENCE_BACKEND": "metal4"],
+                environment: ["QWENVOICE_INFERENCE_BACKEND": "mlx"],
+                metal4Available: true
+            ),
+            .metal4
+        )
+        // With debug gate + explicit MLX opt-out, resolves to `.mlx` for side-by-side comparison.
+        XCTAssertEqual(
+            NativeInferenceBackend.resolved(
+                environment: [
+                    "QWENVOICE_DEBUG": "1",
+                    "QWENVOICE_INFERENCE_BACKEND": "mlx",
+                ],
                 metal4Available: true
             ),
             .mlx
         )
-        // With debug gate + Metal 4 hardware, resolves to .metal4.
+        // With debug gate + explicit Metal 4 + hardware, resolves to `.metal4`.
         XCTAssertEqual(
             NativeInferenceBackend.resolved(
                 environment: [
@@ -323,7 +337,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
             ),
             .metal4
         )
-        // Without Metal 4 hardware, falls back safely to .mlx.
+        // Without Metal 4 hardware, falls back safely to `.mlx` even when Metal 4 is requested.
         XCTAssertEqual(
             NativeInferenceBackend.resolved(
                 environment: [
@@ -334,6 +348,52 @@ final class Metal4HostIntegrationTests: XCTestCase {
             ),
             .mlx
         )
+        // Shorthand "m4", whitespace/case normalization, unrecognized fallback, and nil device probe.
+        XCTAssertEqual(
+            NativeInferenceBackend.resolved(
+                environment: [
+                    "QWENVOICE_DEBUG": "1",
+                    "QWENVOICE_INFERENCE_BACKEND": " M4 ",
+                ],
+                metal4Available: true
+            ),
+            .metal4
+        )
+        XCTAssertEqual(
+            NativeInferenceBackend.resolved(
+                environment: [
+                    "QWENVOICE_DEBUG": "1",
+                    "QWENVOICE_INFERENCE_BACKEND": " MLX ",
+                ],
+                metal4Available: true
+            ),
+            .mlx
+        )
+        XCTAssertEqual(
+            NativeInferenceBackend.resolved(
+                environment: [
+                    "QWENVOICE_DEBUG": "1",
+                    "QWENVOICE_INFERENCE_BACKEND": "unknown-backend",
+                ],
+                metal4Available: true
+            ),
+            .metal4
+        )
+        XCTAssertFalse(NativeInferenceBackend.supportsMetal4Hardware(device: nil))
+    }
+
+    func testMetal4MemoryAllocatorBackendNilDeviceAndDefaultInitAreSafe() {
+        let nilBackend = Metal4MemoryAllocatorBackend(device: nil)
+        nilBackend.apply(cacheLimitBytes: 64 * 1_048_576, memoryLimitBytes: nil)
+        let snap = nilBackend.rawSnapshot()
+        XCTAssertEqual(snap.activeBytes, 0)
+        XCTAssertEqual(snap.cacheBytes, 0)
+        XCTAssertEqual(snap.peakBytes, 0)
+        XCTAssertEqual(snap.cacheLimitBytes, 64 * 1_048_576)
+        XCTAssertEqual(nilBackend.resetPeakMemory(), 0)
+        // Default lazy device construction is safe without querying GPU memory.
+        let defaultBackend = Metal4MemoryAllocatorBackend()
+        defaultBackend.clearCache()
     }
 
     func testParallelBatchSizePolicyMatchesDeviceTiers() {

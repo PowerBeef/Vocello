@@ -1,4 +1,3 @@
-import Foundation
 import Metal
 import os
 
@@ -10,7 +9,7 @@ import os
 /// or background entry). Live GPU allocated bytes come directly from `MTLDevice`
 /// with a monotonic process high-water mark reset per request.
 public final class Metal4MemoryAllocatorBackend: NativeMemoryAllocatorBackend {
-    private struct State {
+    private struct State: Sendable {
         var cacheLimitBytes: Int = 0
         var memoryLimitBytes: Int?
         var peakAllocatedBytes: Int = 0
@@ -19,7 +18,15 @@ public final class Metal4MemoryAllocatorBackend: NativeMemoryAllocatorBackend {
     private let allocatedBytesProvider: @Sendable () -> Int
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    public init(device: (any MTLDevice)? = MTLCreateSystemDefaultDevice()) {
+    private static let lazyDefaultDevice: (any MTLDevice)? = MTLCreateSystemDefaultDevice()
+
+    public init() {
+        self.allocatedBytesProvider = {
+            Self.lazyDefaultDevice.map { Int($0.currentAllocatedSize) } ?? 0
+        }
+    }
+
+    public init(device: (any MTLDevice)?) {
         self.allocatedBytesProvider = {
             device.map { Int($0.currentAllocatedSize) } ?? 0
         }

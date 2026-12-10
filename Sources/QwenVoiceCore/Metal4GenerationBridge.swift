@@ -103,6 +103,34 @@ enum Metal4GenerationBridge {
         let cacheHit: Bool
     }
 
+    final class AllocatorStageTracker: Sendable {
+        private let enabled: Bool
+        private let snapshotProvider: @Sendable () -> NativeMLXMemorySnapshot
+        private let stages = Mutex<[String: NativeMLXMemorySnapshot]>([:])
+
+        init(
+            enabled: Bool,
+            snapshotProvider: @escaping @Sendable () -> NativeMLXMemorySnapshot = {
+                NativeMemoryPolicyResolver.stageSnapshot()
+            }
+        ) {
+            self.enabled = enabled
+            self.snapshotProvider = snapshotProvider
+        }
+
+        func record(_ stage: String) {
+            guard enabled else { return }
+            let captured = snapshotProvider()
+            stages.withLock { $0[stage] = captured }
+        }
+
+        func snapshot() -> [String: NativeMLXMemorySnapshot]? {
+            guard enabled else { return nil }
+            let captured = stages.withLock { $0 }
+            return captured.isEmpty ? nil : captured
+        }
+    }
+
     private struct ChunkStreamState {
         let writer: IncrementalPCM16WAVFileWriter
         let scratchBuffer: PCM16ScratchBuffer
@@ -533,6 +561,7 @@ enum Metal4GenerationBridge {
             || previewDataPolicy == .skip
             || item.request.suppressStreamingPreview == true
         let telemetryTerminalGate = NativeTelemetryTerminalGate()
+        let allocatorStages = AllocatorStageTracker(enabled: item.telemetry.workPlan.writesSink)
 
         do {
             try FileManager.default.createDirectory(
@@ -569,12 +598,14 @@ enum Metal4GenerationBridge {
                             stage: GenerationStartupBoundary.firstPublishedStreamChunk.telemetryStage
                         )
                         await item.telemetry.telemetrySampler?.captureBoundary("first_chunk")
+                        allocatorStages.record("first_chunk")
                     }
                 }
             }
 
             await item.telemetry.telemetryRecorder?.mark(stage: .streamStartup)
             await item.telemetry.telemetrySampler?.captureBoundary("session_start")
+            allocatorStages.record("before_stream")
             await item.telemetry.telemetryRecorder?.mark(
                 stage: GenerationStartupBoundary.engineOpened.telemetryStage
             )
@@ -688,7 +719,8 @@ enum Metal4GenerationBridge {
                 synthResult: synthResult,
                 actor: actor,
                 cancellationIngress: cancellationIngress,
-                telemetryTerminalGate: telemetryTerminalGate
+                telemetryTerminalGate: telemetryTerminalGate,
+                allocatorStages: allocatorStages
             )
             await emitEvent(item.generationID, .completed(result))
             return result
@@ -712,7 +744,8 @@ enum Metal4GenerationBridge {
                 isCancelled: isCancelled,
                 usedStreaming: itemStreams,
                 counters: [:],
-                terminalGate: telemetryTerminalGate
+                terminalGate: telemetryTerminalGate,
+                allocatorStages: allocatorStages
             )
             throw error
         }
@@ -735,6 +768,9 @@ enum Metal4GenerationBridge {
         let sampleRate = await actor.sampleRate()
         let previewDataPolicy = NativeStreamingPreviewDataPolicy.current()
         let terminalGates = items.map { _ in NativeTelemetryTerminalGate() }
+        let allocatorStageTrackers = items.map {
+            AllocatorStageTracker(enabled: $0.telemetry.workPlan.writesSink)
+        }
         var publishedCount = 0
 
         do {
@@ -782,13 +818,15 @@ enum Metal4GenerationBridge {
                             stage: GenerationStartupBoundary.firstPublishedStreamChunk.telemetryStage
                         )
                         await seg0Item.telemetry.telemetrySampler?.captureBoundary("first_chunk")
+                        allocatorStageTrackers[0].record("first_chunk")
                     }
                 }
             }
 
-            for item in items {
+            for (idx, item) in items.enumerated() {
                 await item.telemetry.telemetryRecorder?.mark(stage: .streamStartup)
                 await item.telemetry.telemetrySampler?.captureBoundary("session_start")
+                allocatorStageTrackers[idx].record("before_stream")
                 await item.telemetry.telemetryRecorder?.mark(
                     stage: GenerationStartupBoundary.engineOpened.telemetryStage
                 )
@@ -925,7 +963,8 @@ enum Metal4GenerationBridge {
                         synthResult: synthResult,
                         actor: actor,
                         cancellationIngress: cancellationIngress,
-                        telemetryTerminalGate: terminalGates[idx]
+                        telemetryTerminalGate: terminalGates[idx],
+                        allocatorStages: allocatorStageTrackers[idx]
                     )
                 } else {
                     let segScratch = PCM16ScratchBuffer()
@@ -965,7 +1004,8 @@ enum Metal4GenerationBridge {
                         synthResult: synthResult,
                         actor: actor,
                         cancellationIngress: cancellationIngress,
-                        telemetryTerminalGate: terminalGates[idx]
+                        telemetryTerminalGate: terminalGates[idx],
+                        allocatorStages: allocatorStageTrackers[idx]
                     )
                 }
                 await emitEvent(item.generationID, .completed(result))
@@ -999,7 +1039,8 @@ enum Metal4GenerationBridge {
                     isCancelled: isCancelled,
                     usedStreaming: item.synthesisRequest.streaming,
                     counters: [:],
-                    terminalGate: terminalGates[idx]
+                    terminalGate: terminalGates[idx],
+                    allocatorStages: allocatorStageTrackers[idx]
                 )
             }
             throw error
@@ -1019,7 +1060,8 @@ enum Metal4GenerationBridge {
         synthResult: Metal4Qwen3Synthesizer.SynthesisResult,
         actor: Metal4SpeechEngineActor,
         cancellationIngress: GenerationCancellationIngress,
-        telemetryTerminalGate: NativeTelemetryTerminalGate
+        telemetryTerminalGate: NativeTelemetryTerminalGate,
+        allocatorStages: AllocatorStageTracker
     ) async throws -> GenerationResult {
         await item.telemetry.telemetrySampler?.captureBoundary("before_final_wav")
         let stagingURL = try writer.finishStaging()
@@ -1043,7 +1085,6 @@ enum Metal4GenerationBridge {
         let markingEnabled = item.markingConfiguration != nil
             && AudioMarkingPolicy.resolvedEnabled()
 
-        await item.telemetry.telemetrySampler?.captureBoundary("before_audio_qc")
         let audioQC = try await StreamingExecutionContext.judgePublication(
             stagingURL: stagingURL,
             marks: markingEnabled,
@@ -1051,6 +1092,9 @@ enum Metal4GenerationBridge {
                 do {
                     try cancellationIngress.checkCancellation()
                     guard let config = item.markingConfiguration else { return }
+                    await item.telemetry.telemetrySampler?.captureBoundary("before_marking")
+                    NativeMemoryPolicyResolver.clearAllocatorCache()
+                    allocatorStages.record("before_marking")
                     let layout = try WAVDataLayout(contentsOf: stagingURL)
                     let rawPCM = try layout.readSamples(from: stagingURL)
                     let markedPCM = try await actor.markPCM(rawPCM, weightsURL: config.weightsURL)
@@ -1060,6 +1104,9 @@ enum Metal4GenerationBridge {
                         configuration: config,
                         transform: { _ in markedPCM }
                     )
+                    NativeMemoryPolicyResolver.clearAllocatorCache()
+                    allocatorStages.record("after_marking")
+                    await item.telemetry.telemetrySampler?.captureBoundary("after_marking")
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
@@ -1067,7 +1114,8 @@ enum Metal4GenerationBridge {
                 }
             },
             judge: { unmarkedSilence in
-                try StreamingExecutionContext.makePersistedWAVAudioQCReport(
+                await item.telemetry.telemetrySampler?.captureBoundary("before_audio_qc")
+                return try StreamingExecutionContext.makePersistedWAVAudioQCReport(
                     at: stagingURL,
                     preWriteMetrics: limiterMetrics,
                     unmarkedSilenceMetrics: unmarkedSilence,
@@ -1091,8 +1139,10 @@ enum Metal4GenerationBridge {
         // B-08: final cancellation barrier immediately before atomic publication.
         try cancellationIngress.checkCancellation()
         try writer.publish()
+        allocatorStages.record("after_final_write")
         await item.telemetry.telemetrySampler?.captureBoundary("after_final_wav")
         await item.telemetry.telemetryRecorder?.mark(stage: .streamCompleted)
+        allocatorStages.record("after_stream")
 
         let durationSeconds = Double(totalFramesWritten) / Double(sampleRate)
         let usedStreaming = item.synthesisRequest.streaming
@@ -1106,22 +1156,21 @@ enum Metal4GenerationBridge {
             throw CancellationError()
         }
 
-        var timingsMS: [String: Int] = [
-            "metal4_prefill_ms": Int(synthResult.prefillMilliseconds.rounded()),
-            "metal4_decode_ms": Int(synthResult.decodeMilliseconds.rounded()),
-            "metal4_mimi_ms": Int(synthResult.mimiMilliseconds.rounded()),
-            "metal4_total_ms": Int(synthResult.totalMilliseconds.rounded()),
-        ]
-        if let eosSuppressionFrames = item.samplingConfiguration.eosSuppressionFrames {
-            timingsMS["talker_eos_suppression_frames"] = eosSuppressionFrames
-            if let startFrame = synthResult.eosSuppressionStartFrame {
-                timingsMS["talker_eos_suppression_start_frame"] = startFrame
-            }
-        }
+        let telemetryMetadata = Self.makeSuccessTelemetryMetadata(
+            prefillMilliseconds: synthResult.prefillMilliseconds,
+            decodeMilliseconds: synthResult.decodeMilliseconds,
+            mimiMilliseconds: synthResult.mimiMilliseconds,
+            totalMilliseconds: synthResult.totalMilliseconds,
+            generatedCodeCount: synthResult.codes.count,
+            finishReason: finishReason,
+            eosSuppressionFrames: item.samplingConfiguration.eosSuppressionFrames,
+            eosSuppressionStartFrame: synthResult.eosSuppressionStartFrame
+        )
+        let timingsMS = telemetryMetadata.timingsMS
 
         var stringFlags: [String: String] = [
             "inference_backend": NativeInferenceBackend.metal4.rawValue,
-            "generation_end_reason": finishReason == .eos ? "eos" : "token_cap",
+            "generation_end_reason": telemetryMetadata.endReasonNote,
             "sampling_effective_seed": String(item.samplingConfiguration.effectiveSeed),
             "sampling_algorithm_version": String(item.samplingConfiguration.algorithmVersion),
             "sampling_talker_top_k": String(item.samplingConfiguration.talker.topK),
@@ -1152,6 +1201,10 @@ enum Metal4GenerationBridge {
         }
 
         await item.telemetry.telemetrySampler?.captureBoundary("post_generation")
+        if item.telemetry.memoryPolicy.clearCacheAfterGeneration {
+            NativeMemoryPolicyResolver.clearAllocatorCache()
+            allocatorStages.record("after_generation_trim")
+        }
         await item.telemetry.telemetrySampler?.captureBoundary("terminal_success")
         let stageMarks = await item.telemetry.telemetryRecorder?.snapshot() ?? []
         let (summary, rawSamples) = await Self.stopTelemetrySampler(
@@ -1159,11 +1212,7 @@ enum Metal4GenerationBridge {
             stageMarks: stageMarks
         )
 
-        var successNotes: [String: String] = [
-            "inferenceBackend": NativeInferenceBackend.metal4.rawValue,
-            "outputReadableWAV": "true",
-            "outputAtomicallyPublished": "true",
-        ]
+        var successNotes = telemetryMetadata.baseSuccessNotes
         if let wavDigest = publishedWAVDigest {
             let evidence = SamplingTakeEvidence(
                 algorithmVersion: item.samplingConfiguration.algorithmVersion,
@@ -1211,6 +1260,7 @@ enum Metal4GenerationBridge {
             timingsMS: timingsMS,
             derivedMetrics: derivedMetrics,
             audioQC: audioQC,
+            mlxMemoryByStage: allocatorStages.snapshot(),
             rawSamples: NativeTelemetryMode.current().persistsRawSamples ? rawSamples : nil,
             terminalGate: telemetryTerminalGate
         )
@@ -1324,6 +1374,49 @@ enum Metal4GenerationBridge {
         }
     }
 
+    struct SuccessTelemetryMetadata: Equatable, Sendable {
+        let timingsMS: [String: Int]
+        let endReasonNote: String
+        let baseSuccessNotes: [String: String]
+    }
+
+    static func makeSuccessTelemetryMetadata(
+        prefillMilliseconds: Double,
+        decodeMilliseconds: Double,
+        mimiMilliseconds: Double,
+        totalMilliseconds: Double,
+        generatedCodeCount: Int,
+        finishReason: GenerationFinishReason,
+        eosSuppressionFrames: Int?,
+        eosSuppressionStartFrame: Int?
+    ) -> SuccessTelemetryMetadata {
+        var timingsMS: [String: Int] = [
+            "metal4_prefill_ms": Int(prefillMilliseconds.rounded()),
+            "metal4_decode_ms": Int(decodeMilliseconds.rounded()),
+            "metal4_mimi_ms": Int(mimiMilliseconds.rounded()),
+            "metal4_total_ms": Int(totalMilliseconds.rounded()),
+            "qwen_generated_code_count": generatedCodeCount,
+        ]
+        if let eosSuppressionFrames {
+            timingsMS["talker_eos_suppression_frames"] = eosSuppressionFrames
+            if let eosSuppressionStartFrame {
+                timingsMS["talker_eos_suppression_start_frame"] = eosSuppressionStartFrame
+            }
+        }
+        let endReasonNote = finishReason == .eos ? "eos" : "token_cap"
+        let baseSuccessNotes: [String: String] = [
+            "inferenceBackend": NativeInferenceBackend.metal4.rawValue,
+            "generation_end_reason": endReasonNote,
+            "outputReadableWAV": "true",
+            "outputAtomicallyPublished": "true",
+        ]
+        return SuccessTelemetryMetadata(
+            timingsMS: timingsMS,
+            endReasonNote: endReasonNote,
+            baseSuccessNotes: baseSuccessNotes
+        )
+    }
+
     private static func computeDerivedMetrics(
         audioSeconds: Double,
         stageMarks: [NativeTelemetryStageMark],
@@ -1368,7 +1461,8 @@ enum Metal4GenerationBridge {
         isCancelled: Bool = false,
         usedStreaming: Bool,
         counters: [String: Int],
-        terminalGate: NativeTelemetryTerminalGate
+        terminalGate: NativeTelemetryTerminalGate,
+        allocatorStages: AllocatorStageTracker
     ) async {
         let reason: GenerationTerminalReason = isCancelled
             ? .cancelled
@@ -1404,6 +1498,7 @@ enum Metal4GenerationBridge {
             timingsMS: [:],
             derivedMetrics: nil,
             audioQC: nil,
+            mlxMemoryByStage: allocatorStages.snapshot(),
             rawSamples: NativeTelemetryMode.current().persistsRawSamples ? rawSamples : nil,
             terminalGate: terminalGate
         )
@@ -1420,6 +1515,7 @@ enum Metal4GenerationBridge {
         timingsMS: [String: Int],
         derivedMetrics: [String: Double]?,
         audioQC: AudioQCReport?,
+        mlxMemoryByStage: [String: NativeMLXMemorySnapshot]?,
         rawSamples: [TelemetrySample]?,
         terminalGate: NativeTelemetryTerminalGate
     ) async {
@@ -1473,7 +1569,7 @@ enum Metal4GenerationBridge {
             counters: counters,
             notes: notesWithTier,
             derivedMetrics: derivedMetrics,
-            mlxMemoryByStage: nil,
+            mlxMemoryByStage: mlxMemoryByStage,
             chunkTimeline: nil,
             audioQC: audioQC,
             modelRuntimeIdentity: item.telemetry.modelRuntimeIdentity,

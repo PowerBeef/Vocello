@@ -396,6 +396,123 @@ final class Metal4HostIntegrationTests: XCTestCase {
         defaultBackend.clearCache()
     }
 
+    func testMetal4AllocatorStageTrackerCapturesRequiredRetainedMemoryStages() async {
+        let disabled = Metal4GenerationBridge.AllocatorStageTracker(enabled: false) {
+            XCTFail("disabled tracker must not query allocator snapshot")
+            return NativeMLXMemorySnapshot(activeMB: 0, cacheMB: 0, peakMB: 0)
+        }
+        disabled.record("before_stream")
+        XCTAssertNil(disabled.snapshot())
+
+        let step = OSAllocatedUnfairLock(initialState: 0)
+        let enabled = Metal4GenerationBridge.AllocatorStageTracker(enabled: true) {
+            let count = step.withLock { value -> Int in
+                value += 1
+                return value
+            }
+            return NativeMLXMemorySnapshot(
+                activeMB: Double(count * 100),
+                cacheMB: 0,
+                peakMB: Double(count * 110)
+            )
+        }
+        // Empty enabled tracker returns nil before any stage is recorded.
+        XCTAssertNil(enabled.snapshot())
+
+        let expectedStages = [
+            "before_stream",
+            "first_chunk",
+            "before_marking",
+            "after_marking",
+            "after_final_write",
+            "after_stream",
+            "after_generation_trim",
+        ]
+        await withTaskGroup(of: Void.self) { group in
+            for stage in expectedStages {
+                group.addTask {
+                    enabled.record(stage)
+                }
+            }
+        }
+        let captured = enabled.snapshot()
+        XCTAssertEqual(captured?.count, 7)
+        let metrics = GenerationMemoryMetrics(
+            summary: TelemetrySummary.empty(stageMarks: []),
+            stageMarks: [],
+            mlxMemoryByStage: captured
+        )
+        XCTAssertEqual(metrics.mlxStageCount, 7)
+        for stage in expectedStages {
+            XCTAssertTrue(metrics.mlxStageNames.contains(stage), "missing \(stage)")
+        }
+
+        // Verify success telemetry metadata populates qwen_generated_code_count and generation_end_reason.
+        let eosMeta = Metal4GenerationBridge.makeSuccessTelemetryMetadata(
+            prefillMilliseconds: 169.4,
+            decodeMilliseconds: 3604.6,
+            mimiMilliseconds: 1102.8,
+            totalMilliseconds: 5061.2,
+            generatedCodeCount: 121,
+            finishReason: .eos,
+            eosSuppressionFrames: 12,
+            eosSuppressionStartFrame: 48
+        )
+        XCTAssertEqual(eosMeta.timingsMS["qwen_generated_code_count"], 121)
+        XCTAssertEqual(eosMeta.timingsMS["talker_eos_suppression_frames"], 12)
+        XCTAssertEqual(eosMeta.timingsMS["talker_eos_suppression_start_frame"], 48)
+        XCTAssertEqual(eosMeta.endReasonNote, "eos")
+        XCTAssertEqual(eosMeta.baseSuccessNotes["generation_end_reason"], "eos")
+        XCTAssertEqual(eosMeta.baseSuccessNotes["inferenceBackend"], "metal4")
+
+        let capMeta = Metal4GenerationBridge.makeSuccessTelemetryMetadata(
+            prefillMilliseconds: 100,
+            decodeMilliseconds: 200,
+            mimiMilliseconds: 50,
+            totalMilliseconds: 350,
+            generatedCodeCount: 99,
+            finishReason: .maxTokens,
+            eosSuppressionFrames: nil,
+            eosSuppressionStartFrame: nil
+        )
+        XCTAssertEqual(capMeta.timingsMS["qwen_generated_code_count"], 99)
+        XCTAssertNil(capMeta.timingsMS["talker_eos_suppression_frames"])
+        XCTAssertEqual(capMeta.endReasonNote, "token_cap")
+        XCTAssertEqual(capMeta.baseSuccessNotes["generation_end_reason"], "token_cap")
+
+        let record = GenerationTelemetryRecord(
+            generationID: UUID().uuidString,
+            layer: .engine,
+            recordedAt: "2026-12-10T08:00:00Z",
+            mode: "custom",
+            modelID: "pro_custom",
+            warmState: .warm,
+            usedStreaming: true,
+            finishReason: GenerationFinishReason.eos.rawValue,
+            stageMarks: [],
+            summary: TelemetrySummary.empty(stageMarks: []),
+            thermalState: nil,
+            timingsMS: eosMeta.timingsMS,
+            counters: ["chunkCount": 17, "codecFrames": 121],
+            notes: eosMeta.baseSuccessNotes,
+            derivedMetrics: nil,
+            mlxMemoryByStage: captured,
+            chunkTimeline: nil,
+            audioQC: nil,
+            modelRuntimeIdentity: nil,
+            streamingTelemetryV9: nil,
+            requestReceipt: nil,
+            engineIntrospection: nil
+        )
+        XCTAssertEqual(record.notes["generation_end_reason"], "eos")
+        XCTAssertEqual(record.timingsMS["qwen_generated_code_count"], 121)
+        XCTAssertEqual(record.memoryMetrics?.mlxStageCount, 7)
+        XCTAssertEqual(
+            record.backendMetrics?.counters.first(where: { $0.key == .generatedCodes })?.value,
+            121
+        )
+    }
+
     func testParallelBatchSizePolicyMatchesDeviceTiers() {
         XCTAssertEqual(
             NativeInferenceBackend.resolvedParallelBatchSize(deviceClass: .highMemoryMac, backend: .metal4),

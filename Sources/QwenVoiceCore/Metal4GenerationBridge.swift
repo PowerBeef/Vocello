@@ -112,6 +112,7 @@ enum Metal4GenerationBridge {
         let warmState: EngineWarmState
         let retryAttempt: Int
         let clonePromptCacheHit: Bool?
+        let resolvedPromptAssemblyDigest: String?
 
         var workPlan: NativeTelemetryWorkPlan {
             NativeTelemetryWorkPlan(
@@ -442,6 +443,25 @@ enum Metal4GenerationBridge {
             spokenText: spokenText,
             speakerNativeLanguage: speakerNativeLanguage
         )
+        // Request-resolved prompt digest (Custom and Design only, matching
+        // IOSDeviceDiagnosticsRunner's sentinel and NativeEngineRuntime): proves
+        // Auto language resolution matches its pinned twin on macOS and iOS.
+        let resolvedPromptAssemblyDigest: String?
+        if telemetryRecorder != nil {
+            switch request.payload {
+            case .custom, .design:
+                resolvedPromptAssemblyDigest = GenerationSemantics.promptAssemblyDigest(
+                    GenerationSemantics.qwen3PromptAssembly(
+                        for: request,
+                        capabilities: capabilities
+                    )
+                )
+            case .clone:
+                resolvedPromptAssemblyDigest = nil
+            }
+        } else {
+            resolvedPromptAssemblyDigest = nil
+        }
 
         let mode: Metal4Qwen3Synthesizer.SynthesisMode
         let receiptConditioningMode: String
@@ -572,7 +592,8 @@ enum Metal4GenerationBridge {
             modelRuntimeIdentity: modelRuntimeIdentity,
             warmState: warmState,
             retryAttempt: retryAttempt,
-            clonePromptCacheHit: clonePromptCacheHit
+            clonePromptCacheHit: clonePromptCacheHit,
+            resolvedPromptAssemblyDigest: resolvedPromptAssemblyDigest
         )
         return PreparedSynthesisItem(
             request: request,
@@ -1289,6 +1310,10 @@ enum Metal4GenerationBridge {
             "sampling_talker_top_k": String(item.samplingConfiguration.talker.topK),
             "sampling_subtalker_top_k": String(item.samplingConfiguration.subtalker.topK),
         ]
+        stringFlags.merge(Self.makeRequestReceiptStringFlags(from: item.requestReceipt)) { _, receipt in receipt }
+        if let promptDigest = item.telemetry.resolvedPromptAssemblyDigest {
+            stringFlags["resolved_prompt_assembly_digest"] = promptDigest
+        }
         var booleanFlags: [String: Bool] = [
             "generation_ended_by_eos": finishReason == .eos,
             "generation_hit_token_cap": finishReason == .maxTokens,
@@ -1660,6 +1685,161 @@ enum Metal4GenerationBridge {
         )
     }
 
+    static func makeRequestReceiptStringFlags(
+        from requestReceipt: GenerationRequestReceipt
+    ) -> [String: String] {
+        var flags: [String: String] = [
+            "request_receipt_schema_version": String(requestReceipt.schemaVersion),
+        ]
+        if let language = requestReceipt.instructionLanguage {
+            flags["delivery_instruction_language"] = language
+        }
+        if let language = requestReceipt.modelFacingInstructionLanguage {
+            flags["request_receipt_model_facing_instruction_language"] = language
+        }
+        if let digest = requestReceipt.instructionDigest {
+            flags["delivery_instruction_digest"] = digest
+        }
+        if let deliveryID = requestReceipt.deliveryID {
+            flags["delivery_instruction_cell_id"] = deliveryID
+        }
+        if let value = requestReceipt.storedLanguageSelection {
+            flags["request_receipt_stored_language_selection"] = value
+        }
+        if let value = requestReceipt.detectedTargetLanguage {
+            flags["request_receipt_detected_target_language"] = value
+        }
+        if let value = requestReceipt.finalModelLanguage {
+            flags["request_receipt_final_model_language"] = value
+        }
+        if let value = requestReceipt.languageTokenMode {
+            flags["request_receipt_language_token_mode"] = value
+        }
+        if let value = requestReceipt.conditioningMode {
+            flags["request_receipt_conditioning_mode"] = value
+        }
+        if let value = requestReceipt.normalizedTargetTextDigest {
+            flags["request_receipt_target_text_digest"] = value
+        }
+        if let value = requestReceipt.normalizedTargetTextCharacters {
+            flags["request_receipt_target_text_characters"] = String(value)
+        }
+        if let value = requestReceipt.modelArtifactVersion {
+            flags["request_receipt_model_artifact_version"] = value
+        }
+        if let value = requestReceipt.modelIntegrityManifestDigest {
+            flags["request_receipt_model_integrity_manifest_digest"] = value
+        }
+        if let value = requestReceipt.speechTokenizerDigest {
+            flags["request_receipt_speech_tokenizer_digest"] = value
+        }
+        if let value = requestReceipt.referenceTranscriptLanguage {
+            flags["request_receipt_reference_transcript_language"] = value
+        }
+        if let value = requestReceipt.referenceTranscriptDigest {
+            flags["request_receipt_reference_transcript_digest"] = value
+        }
+        if let value = requestReceipt.referenceTranscriptCharacters {
+            flags["request_receipt_reference_transcript_characters"] = String(value)
+        }
+        if let value = requestReceipt.referenceAudioDigest {
+            flags["request_receipt_reference_audio_digest"] = value
+        }
+        return flags
+    }
+
+    static func makeTierTelemetryNotes(
+        request: GenerationRequest,
+        spokenText: String,
+        samplingConfiguration: VocelloQwen3SamplingConfiguration,
+        memoryPolicy: NativeMemoryPolicy,
+        summary: TelemetrySummary,
+        resolvedPromptAssemblyDigest: String?,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        simulatedProcessLimitBytes: UInt64? = IOSMemorySnapshot.simulatedProcessLimitBytes,
+        hostMemoryEmulation: NativeHostMemoryEmulation? = NativeHostMemoryEmulation.current
+    ) -> [String: String] {
+        var tierNotes: [String: String] = [
+            "deviceClass": NativeMemoryPolicyResolver.deviceClass().rawValue,
+            "deviceClassForced": NativeDeviceClassGate.resolvedTierIsDiagnostic ? "true" : "false",
+            "promptChars": String(request.text.count),
+            "promptDigest": SHA256.hash(data: Data(request.text.utf8))
+                .map { unsafe String(format: "%02x", $0) }.joined(),
+            "languageHint": GenerationSemantics.qwenLanguageHint(
+                for: request,
+                textOverride: spokenText
+            ),
+            "samplingVariation": Qwen3SamplingVariation.expressive.rawValue,
+            "samplingAlgorithmVersion": String(samplingConfiguration.algorithmVersion),
+            "samplingSeed": String(samplingConfiguration.effectiveSeed),
+            "samplingSeedSource": request.seed == nil ? "generated" : "requested",
+            "samplingTalkerTopK": String(samplingConfiguration.talker.topK),
+            "samplingSubtalkerTopK": String(samplingConfiguration.subtalker.topK),
+        ]
+        if let deliveryInstruction = request.payload.deliveryInstructionText,
+           !deliveryInstruction.isEmpty {
+            tierNotes["instructChars"] = String(deliveryInstruction.count)
+            tierNotes["instructDigest"] = SHA256.hash(data: Data(deliveryInstruction.utf8))
+                .map { unsafe String(format: "%02x", $0) }.joined()
+        }
+        if let spokenTextPlan = try? SpokenTextPlanner.plan(originalText: request.text),
+           spokenTextPlan.transformationCount > 0 {
+            tierNotes["spokenTextTransformations"] = String(spokenTextPlan.transformationCount)
+            tierNotes["spokenTextDigest"] = spokenTextPlan.spokenTextDigest
+        }
+        if let seedPolicy = BenchSeedPolicy.activePolicy {
+            tierNotes["samplingSeedPolicy"] = seedPolicy
+        }
+        if let resolvedPromptAssemblyDigest {
+            tierNotes["resolvedPromptAssemblyDigest"] = resolvedPromptAssemblyDigest
+        }
+        if let simLimit = simulatedProcessLimitBytes {
+            tierNotes["simulatedProcessLimitMB"] = String(simLimit / 1_048_576)
+            #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS)
+            if let profile = RuntimeDebugGate.value(
+                for: "QVOICE_IOS_MEMORY_PROFILE",
+                environment: environment
+            ) {
+                tierNotes["memoryProfile"] = profile
+            }
+            #endif
+        }
+        if let emulation = hostMemoryEmulation {
+            tierNotes["simulatedPhysicalMemoryMB"] = String(emulation.physicalMemoryMB)
+            tierNotes["simulatedMetalWorkingSetMB"] = String(emulation.metalWorkingSetMB)
+        }
+        #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
+        if let delivery = RuntimeDebugGate.observabilityValue(
+            for: "QWENVOICE_BENCH_DELIVERY",
+            environment: environment
+        ), !delivery.isEmpty {
+            tierNotes["delivery"] = delivery
+        }
+        #endif
+        let policyNotes = NativeMemoryPolicyResolver.currentPolicyNotes(for: memoryPolicy)
+        tierNotes.merge(policyNotes) { _, policy in policy }
+        if let worstBand = GenerationMemoryMetrics.worstPressureBand(for: summary) {
+            tierNotes["memoryPressureBandWorst"] = worstBand.rawValue
+        }
+        switch request.payload {
+        case .design(let voiceDescription, let deliveryStyle):
+            let desc = voiceDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !desc.isEmpty { tierNotes["voiceDescriptionChars"] = String(desc.count) }
+            if let d = deliveryStyle?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty {
+                tierNotes["deliveryInstructionChars"] = String(d.count)
+            }
+        case .custom(let speakerID, let deliveryStyle):
+            let speaker = speakerID.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !speaker.isEmpty { tierNotes["customSpeakerID"] = speaker }
+            if let d = deliveryStyle?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty {
+                tierNotes["deliveryInstructionChars"] = String(d.count)
+            }
+        case .clone:
+            break
+        }
+        return tierNotes
+    }
+
     @concurrent private static func writeEngineTelemetryRecord(
         for item: PreparedSynthesisItem,
         summary: TelemetrySummary,
@@ -1678,31 +1858,14 @@ enum Metal4GenerationBridge {
         guard item.telemetry.workPlan.writesSink else { return }
         guard let appSupportDirectory = item.telemetry.diagnosticAppSupportBox?.url else { return }
         guard await terminalGate.claim() else { return }
-        var tierNotes: [String: String] = [
-            "deviceClass": NativeMemoryPolicyResolver.deviceClass().rawValue,
-            "deviceClassForced": NativeDeviceClassGate.resolvedTierIsDiagnostic ? "true" : "false",
-            "promptChars": String(item.request.text.count),
-            "promptDigest": SHA256.hash(data: Data(item.request.text.utf8))
-                .map { unsafe String(format: "%02x", $0) }.joined(),
-            "languageHint": GenerationSemantics.qwenLanguageHint(
-                for: item.request,
-                textOverride: item.spokenText
-            ),
-            "samplingVariation": Qwen3SamplingVariation.expressive.rawValue,
-            "samplingAlgorithmVersion": String(item.samplingConfiguration.algorithmVersion),
-            "samplingSeed": String(item.samplingConfiguration.effectiveSeed),
-            "samplingSeedSource": item.request.seed == nil ? "generated" : "requested",
-            "samplingTalkerTopK": String(item.samplingConfiguration.talker.topK),
-            "samplingSubtalkerTopK": String(item.samplingConfiguration.subtalker.topK),
-        ]
-        if let seedPolicy = BenchSeedPolicy.activePolicy {
-            tierNotes["samplingSeedPolicy"] = seedPolicy
-        }
-        let policyNotes = NativeMemoryPolicyResolver.currentPolicyNotes(for: item.telemetry.memoryPolicy)
-        tierNotes.merge(policyNotes) { _, policy in policy }
-        if let worstBand = GenerationMemoryMetrics.worstPressureBand(for: summary) {
-            tierNotes["memoryPressureBandWorst"] = worstBand.rawValue
-        }
+        let tierNotes = Self.makeTierTelemetryNotes(
+            request: item.request,
+            spokenText: item.spokenText,
+            samplingConfiguration: item.samplingConfiguration,
+            memoryPolicy: item.telemetry.memoryPolicy,
+            summary: summary,
+            resolvedPromptAssemblyDigest: item.telemetry.resolvedPromptAssemblyDigest
+        )
         let notesWithTier = tierNotes
             .merging(notes) { _, caller in caller }
             .merging(currentTaskQOSNotes()) { current, _ in current }

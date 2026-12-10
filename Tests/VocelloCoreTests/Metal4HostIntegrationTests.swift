@@ -442,6 +442,126 @@ final class Metal4HostIntegrationTests: XCTestCase {
         )
     }
 
+    func testMetal4TierTelemetryNotesPopulateDeliveryReceiptAndPromptDigest() throws {
+        let instruction = "Speak in an upbeat, enthusiastic voice."
+        let expectedInstructDigest = SHA256.hash(data: Data(instruction.utf8))
+            .map { unsafe String(format: "%02x", $0) }.joined()
+        let transformedText = "Release  ready."
+        let spokenPlan = try SpokenTextPlanner.plan(originalText: transformedText)
+        XCTAssertGreaterThan(spokenPlan.transformationCount, 0)
+
+        let instructedRequest = GenerationRequest(
+            modelID: "pro_custom_speed",
+            text: transformedText,
+            outputPath: "/tmp/out.wav",
+            shouldStream: true,
+            payload: .custom(speakerID: " serena ", deliveryStyle: instruction),
+            seed: 42
+        )
+        let neutralRequest = GenerationRequest(
+            modelID: "pro_custom_speed",
+            text: "Hello world.",
+            outputPath: "/tmp/out.wav",
+            shouldStream: true,
+            payload: .custom(speakerID: "serena", deliveryStyle: ""),
+            seed: 42
+        )
+        let designDescription = "A warm, steady radio narrator."
+        let designRequest = GenerationRequest(
+            modelID: "pro_design_speed",
+            text: "Hello world.",
+            outputPath: "/tmp/out.wav",
+            shouldStream: true,
+            payload: .design(voiceDescription: designDescription, deliveryStyle: instruction),
+            seed: 42
+        )
+        let sampling = VocelloQwen3SamplingConfiguration(
+            algorithmVersion: 2,
+            effectiveSeed: 42,
+            talker: .init(temperature: 0.9, topP: 1.0, topK: 50, minP: 0),
+            subtalker: .init(temperature: 0.9, topP: 1.0, topK: 50, minP: 0),
+            repetitionPenalty: 1.05,
+            maxNewTokens: 2048
+        )
+        let policy = NativeMemoryPolicyResolver.policy(
+            mode: .custom,
+            isBatch: false
+        )
+        let summary = TelemetrySummary.empty(stageMarks: [])
+        let expectedDigest = String(repeating: "a", count: 64)
+        let emulation = NativeHostMemoryEmulation(physicalMemoryBytes: 8 * 1_073_741_824)
+
+        // Observability knob works without QWENVOICE_DEBUG=1; QVOICE_IOS_MEMORY_PROFILE requires QWENVOICE_DEBUG=1.
+        let instructedNotes = Metal4GenerationBridge.makeTierTelemetryNotes(
+            request: instructedRequest,
+            spokenText: spokenPlan.spokenText,
+            samplingConfiguration: sampling,
+            memoryPolicy: policy,
+            summary: summary,
+            resolvedPromptAssemblyDigest: expectedDigest,
+            environment: [
+                "QWENVOICE_BENCH_DELIVERY": "happy.strong",
+                "QVOICE_IOS_MEMORY_PROFILE": "iphone-15-pro",
+            ],
+            simulatedProcessLimitBytes: 4_096 * 1_048_576,
+            hostMemoryEmulation: emulation
+        )
+        XCTAssertEqual(instructedNotes["instructChars"], String(instruction.count))
+        XCTAssertEqual(instructedNotes["instructDigest"], expectedInstructDigest)
+        XCTAssertEqual(instructedNotes["customSpeakerID"], "serena")
+        XCTAssertEqual(instructedNotes["deliveryInstructionChars"], String(instruction.count))
+        XCTAssertEqual(instructedNotes["delivery"], "happy.strong")
+        XCTAssertEqual(instructedNotes["resolvedPromptAssemblyDigest"], expectedDigest)
+        XCTAssertEqual(instructedNotes["spokenTextTransformations"], String(spokenPlan.transformationCount))
+        XCTAssertEqual(instructedNotes["spokenTextDigest"], spokenPlan.spokenTextDigest)
+        XCTAssertEqual(instructedNotes["simulatedProcessLimitMB"], "4096")
+        XCTAssertNil(instructedNotes["memoryProfile"], "memoryProfile must stay gated behind QWENVOICE_DEBUG=1")
+        XCTAssertEqual(instructedNotes["simulatedPhysicalMemoryMB"], String(emulation.physicalMemoryMB))
+        XCTAssertEqual(instructedNotes["simulatedMetalWorkingSetMB"], String(emulation.metalWorkingSetMB))
+
+        let debugProfileNotes = Metal4GenerationBridge.makeTierTelemetryNotes(
+            request: designRequest,
+            spokenText: "Hello world.",
+            samplingConfiguration: sampling,
+            memoryPolicy: policy,
+            summary: summary,
+            resolvedPromptAssemblyDigest: expectedDigest,
+            environment: [
+                "QWENVOICE_DEBUG": "1",
+                "QVOICE_IOS_MEMORY_PROFILE": "iphone-15-pro",
+                "QWENVOICE_BENCH_DELIVERY": "",
+            ],
+            simulatedProcessLimitBytes: 4_096 * 1_048_576,
+            hostMemoryEmulation: nil
+        )
+        XCTAssertEqual(debugProfileNotes["memoryProfile"], "iphone-15-pro")
+        XCTAssertEqual(debugProfileNotes["voiceDescriptionChars"], String(designDescription.count))
+        XCTAssertEqual(debugProfileNotes["deliveryInstructionChars"], String(instruction.count))
+        XCTAssertNil(debugProfileNotes["customSpeakerID"])
+        XCTAssertNil(debugProfileNotes["delivery"])
+        XCTAssertNil(debugProfileNotes["simulatedPhysicalMemoryMB"])
+
+        let neutralNotes = Metal4GenerationBridge.makeTierTelemetryNotes(
+            request: neutralRequest,
+            spokenText: "Hello world.",
+            samplingConfiguration: sampling,
+            memoryPolicy: policy,
+            summary: summary,
+            resolvedPromptAssemblyDigest: nil,
+            environment: [:],
+            simulatedProcessLimitBytes: nil,
+            hostMemoryEmulation: nil
+        )
+        XCTAssertEqual(neutralNotes["customSpeakerID"], "serena")
+        XCTAssertNil(neutralNotes["instructChars"])
+        XCTAssertNil(neutralNotes["instructDigest"])
+        XCTAssertNil(neutralNotes["deliveryInstructionChars"])
+        XCTAssertNil(neutralNotes["delivery"])
+        XCTAssertNil(neutralNotes["resolvedPromptAssemblyDigest"])
+        XCTAssertNil(neutralNotes["spokenTextTransformations"])
+        XCTAssertNil(neutralNotes["simulatedProcessLimitMB"])
+    }
+
     func testMetal4ModelRuntimeIdentityPopulatesCanonicalQuantizationAndFixtureDigest() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("metal4-identity-\(UUID().uuidString)", isDirectory: true)
@@ -1221,6 +1341,79 @@ final class Metal4HostIntegrationTests: XCTestCase {
         XCTAssertEqual(receipt.samplingPolicy?.effectiveSeed, 12345)
         XCTAssertEqual(receipt.modelRuntimeIdentity?.resolvedModelID, descriptor.id)
         XCTAssertEqual(receipt.modelRuntimeIdentity?.quantization, "hybrid")
+        XCTAssertNil(
+            zeroItem.telemetry.resolvedPromptAssemblyDigest,
+            "resolvedPromptAssemblyDigest stays nil when telemetryRecorder is nil"
+        )
+
+        // Verify prepareItem computes request-level resolvedPromptAssemblyDigest when a recorder is present,
+        // matching GenerationSemantics.promptAssemblyDigest and keeping Auto vs pinned English identical.
+        let recorder = NativeTelemetryRecorder(clock: NativeTelemetryClock())
+        let recordedItem = try await Metal4GenerationBridge.prepareItem(
+            request: request,
+            modelDescriptor: descriptor,
+            modelDirectory: modelDir,
+            actor: actor,
+            audioPreparationService: audioPrep,
+            normalizedCloneReferenceDirectory: normDir,
+            voicesDirectory: nil,
+            speakerNativeLanguages: ["serena": "english"],
+            samplingConfiguration: zeroSuppressSampling,
+            parityOptions: .production,
+            warmState: .warm,
+            operationGeneration: 7,
+            loadCapabilityProfile: .customOnly,
+            retryAttempt: 0,
+            telemetryRecorder: recorder,
+            streamingOverride: false
+        )
+        let autoRequest = GenerationRequest(
+            modelID: descriptor.id,
+            text: request.text,
+            outputPath: request.outputPath,
+            shouldStream: true,
+            languageHint: "auto",
+            payload: request.payload,
+            generationID: UUID(),
+            seed: 12345
+        )
+        let autoItem = try await Metal4GenerationBridge.prepareItem(
+            request: autoRequest,
+            modelDescriptor: descriptor,
+            modelDirectory: modelDir,
+            actor: actor,
+            audioPreparationService: audioPrep,
+            normalizedCloneReferenceDirectory: normDir,
+            voicesDirectory: nil,
+            speakerNativeLanguages: ["serena": "english"],
+            samplingConfiguration: zeroSuppressSampling,
+            parityOptions: .production,
+            warmState: .warm,
+            operationGeneration: 7,
+            loadCapabilityProfile: .customOnly,
+            retryAttempt: 0,
+            telemetryRecorder: recorder,
+            streamingOverride: false
+        )
+        let capabilities = try XCTUnwrap(descriptor.model.qwen3Capabilities)
+        let expectedPromptDigest = GenerationSemantics.promptAssemblyDigest(
+            GenerationSemantics.qwen3PromptAssembly(
+                for: request,
+                capabilities: capabilities
+            )
+        )
+        XCTAssertNotNil(expectedPromptDigest)
+        XCTAssertEqual(recordedItem.telemetry.resolvedPromptAssemblyDigest, expectedPromptDigest)
+        XCTAssertEqual(
+            autoItem.telemetry.resolvedPromptAssemblyDigest,
+            expectedPromptDigest,
+            "Auto English must match pinned English prompt assembly digest"
+        )
+        let receiptFlags = Metal4GenerationBridge.makeRequestReceiptStringFlags(from: recordedItem.requestReceipt)
+        XCTAssertEqual(receiptFlags["request_receipt_conditioning_mode"], "custom_voice")
+        XCTAssertEqual(receiptFlags["request_receipt_final_model_language"], "english")
+        XCTAssertEqual(receiptFlags["request_receipt_schema_version"], String(recordedItem.requestReceipt.schemaVersion))
+        XCTAssertNotNil(receiptFlags["delivery_instruction_digest"])
         XCTAssertEqual(receipt.modelRuntimeIdentity?.speechTokenizerDigest, expectedTokenizerSHA)
         XCTAssertEqual(receipt.modelRuntimeIdentity?.nativeLoadCapabilityProfile, NativeLoadCapabilityProfile.customOnly.rawValue)
         XCTAssertNotNil(receipt.modelRuntimeIdentity?.integrityManifestDigest)

@@ -14,7 +14,7 @@ The job: bring text, leave with audio that sounds right, in seconds, without lea
 
 ## Product Purpose
 
-Vocello is a local-first text-to-speech application that runs Qwen3-TTS / MLX models entirely on-device. Three generation modes share one chrome:
+Vocello is a local-first text-to-speech application that runs Qwen3-TTS models entirely on-device on Apple Silicon. Three generation modes share one chrome:
 
 - **Built-in Voice** (internal mode id `custom`) — generate with a chosen preset speaker and one of eight delivery presets or a delivery described in free text.
 - **Voice Design** — describe a voice in natural language; the model produces it.

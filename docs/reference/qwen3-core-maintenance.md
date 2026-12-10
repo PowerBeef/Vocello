@@ -1,10 +1,11 @@
 ---
 status: active
-owner: backend-mlx
-reviewed: 2026-11-25
-summary: Maintaining the owned Qwen3 core package — first-party posture, the authority order of its contracts, the production contracts it must keep, the selective upstream-intake procedure (moved here from UPSTREAM.md) and the review checklist guarded by `scripts/qwen3_core_contract.py`.
+owner: backend-and-platform
+reviewed: 2026-12-10
+summary: Maintaining the owned Qwen3 core package — zero-MLX contract posture alongside VocelloMetal4Core, the authority order of its contracts, and the review checklist guarded by `scripts/qwen3_core_contract.py`.
 sourceOfTruth:
   - Packages/VocelloQwen3Core/Package.swift
+  - Packages/VocelloMetal4Core/Package.swift
   - Packages/VocelloQwen3Core/LINEAGE.json
   - Packages/VocelloQwen3Core/RUNTIME_CAPABILITIES.json
   - Packages/VocelloQwen3Core/SEMANTIC_DELTAS.json
@@ -12,11 +13,14 @@ sourceOfTruth:
 ---
 # Maintaining Vocello Qwen3 Core
 
-The source under `Packages/VocelloQwen3Core/` is an owned, specialized product runtime, not a thin
-patch stack. It moved from `third_party_patches/mlx-audio-swift/` because that path misrepresented
-its first-party ownership. Product sources consume the stable `VocelloQwen3Core` facade; the legacy
-package, product, target, module and public API identities remain behind it for implementation
-compatibility. See the [owned Qwen3 runtime ADR](../decisions/owned-qwen3-runtime-monorepo.md).
+The source under `Packages/VocelloQwen3Core/` is Vocello's owned Qwen3 contract, capability,
+clone-manifest, and lineage package, originally derived from `mlx-audio-swift` `v0.1.2`. In Vocello
+4.0 (`R400-07`), all MLX dependencies and `MLXAudio*` execution modules were retired and replaced by
+[`Packages/VocelloMetal4Core/`](../../Packages/VocelloMetal4Core/README.md), Vocello's pure Swift 6 +
+Metal 4 inference engine. Product sources continue to consume the stable `VocelloQwen3Core` facade
+for typed model-bundle, capability, sampling, memory, session, clone-prompt manifest, and
+audio-marking contracts (`scripts/qwen3_core_contract.py`), while `VocelloMetal4Core` executes all
+GPU inference. See the [owned Qwen3 runtime ADR](../decisions/owned-qwen3-runtime-monorepo.md).
 
 What this doc does not cover: MLX semantics, error scopes and the dependency pins are
 [`mlx-guide.md`](mlx-guide.md)'s; the model, its generation semantics and the parity ledger are

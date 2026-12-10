@@ -1,16 +1,17 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-11-27
-summary: System architecture — engine core, the in-process request lifecycle on macOS and iOS, model management, telemetry layers, and the engine invariants each surface must preserve.
+reviewed: 2026-12-10
+summary: System architecture — pure Swift 6 + Metal 4 engine core, the in-process request lifecycle on macOS and iOS, model management, telemetry layers, and the engine invariants each surface must preserve.
 sourceOfTruth:
   - project.yml
   - config/runtime-refactor-contract.json
   - Sources/Resources/qwenvoice_contract.json
-  - Sources/QwenVoiceCore/UnsafeSpeechGenerationModel.swift
+  - Packages/VocelloMetal4Core/Package.swift
+  - Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift
+  - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
   - Sources/QwenVoiceCore/NativeCloneSupport.swift
   - Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift
-  - docs/audits/2026-10-16-engine-runtime-audit.md
 ---
 # Vocello (QwenVoice) — Architecture Reference
 
@@ -30,16 +31,19 @@ sourceOfTruth:
 
 **Vocello** (repo *Vocello*, formerly *QwenVoice*; macOS app module `QwenVoice`, iOS app module
 `QVoiceiOS`) is a local-first, private text-to-speech app for Apple Silicon. It
-synthesizes speech **on-device** with **Qwen3-TTS** models accelerated through
-**MLX** — native Swift packages, no Python runtime, no bundled weights, no cloud
-generation. Models download on demand from Hugging Face after install.
+synthesizes speech **on-device** with **Qwen3-TTS** models accelerated directly on
+**Metal 4** (`Packages/VocelloMetal4Core` + ahead-of-time compiled
+`VocelloMetal4Shaders.bundle/default.metallib`) — pure Swift 6 packages, no MLX/C++ runtime, no
+Python runtime, no bundled weights, no cloud generation. Models download on demand from Hugging Face
+after install (`PowerBeef02/*-hybrid-attn`, shared unchanged across `3.1`, `3.2.x`, and `4.0`).
 
-One engine core (`QwenVoiceCore` / `MLXTTSEngine`) is hosted three ways:
+One engine core (`QwenVoiceCore` / `MLXTTSEngine` driving `Metal4GenerationBridge` and
+`Metal4SpeechEngineActor`) is hosted three ways:
 
 | Host | Process model | Wired by | Used by |
 | --- | --- | --- | --- |
-| **macOS app** | Engine runs **in-process** (`MLXTTSEngine` via `NativeRuntimeFactory`, since 2026-09-15) | `MacEngineBootstrap` + the shared `Sources/iOS/TTSEngineStore.swift` | `Vocello.app` |
-| **iOS app** | Engine runs **in-process** (`MLXTTSEngine` via `NativeRuntimeFactory`) | `Sources/iOS/TTSEngineStore.swift` | `VocelloiOS` |
+| **macOS app** | Engine runs **in-process** (`MLXTTSEngine` → `Metal4SpeechEngineActor` via `NativeRuntimeFactory`) | `MacEngineBootstrap` + the shared `Sources/iOS/TTSEngineStore.swift` | `Vocello.app` |
+| **iOS app** | Engine runs **in-process** (`MLXTTSEngine` → `Metal4SpeechEngineActor` via `NativeRuntimeFactory`) | `Sources/iOS/TTSEngineStore.swift` | `VocelloiOS` |
 | **CLI** | Engine runs **in-process** | `VocelloCLI` (`CLIRuntime`) | `vocello` binary |
 
 Platforms: macOS 26+, iOS 26+, Apple Silicon (`arm64`), Swift 6; CI pins Xcode 27.2 / Swift 6.4.2
@@ -49,11 +53,11 @@ hardware support is an Apple Silicon Mac with 8 GB, an iPhone 15 Pro or newer, o
 hardware is separately defined as Mac mini M6 16 GB (since 2026-09-22; the retired Mac mini M2
 8 GB records stay history) and iPhone 17 Pro.
 Release identities live in [`project.yml`](../project.yml) (`MARKETING_VERSION`,
-`CURRENT_PROJECT_VERSION`); public facts live in `config/public-product-facts.json`: the stable
-macOS release is **Vocello 3.2.0** (build `32`, Mac app plus signed `vocello` CLI package), and the
-iPhone app is **live on the App Store as Vocello 3.2.0** (build `34`, `v3.2.0-ios.4`, `147`
-territories, with EU-27 pending EU DSA trader verification under `BKL-41`). Post-launch `3.2.1`
-reliability, performance, and conformance fixes are tracked under `release-3-2-1-2026-12`.
+`CURRENT_PROJECT_VERSION`); public facts live in `config/public-product-facts.json`: the current
+public release is **Vocello 3.2.1** across macOS (build `35`, Mac app plus signed `vocello` CLI
+package) and the iOS App Store (build `36`, `v3.2.1-ios.3`, live across `174` territories including
+all 27 EU member states). On `main`, **Vocello 4.0.0** (build `37`, unpublished candidate under
+`release-4-0-2026-12` / `R400-09`) replaces MLX with `VocelloMetal4Core`.
 
 > For repo conventions,
 > build commands, engine invariants, and release process, read [`AGENTS.md`](../AGENTS.md).
@@ -64,11 +68,13 @@ reliability, performance, and conformance fixes are tracked under `release-3-2-1
 ## 1. Module & target dependency graph
 
 The Xcode project is generated from [`project.yml`](../project.yml) (XcodeGen
-2.46.0). There are 15 targets split into **frameworks** and **apps/CLI/tests**; since
+2.46.0). There are 16 targets split into **frameworks/bundles** and **apps/CLI/tests**; since
 2026-09-15 no target is macOS-only except the app, the CLI, the CLI's `VocelloCLICore` framework
 (2026-10-19), the CLI's share of the app, `VocelloDesktopCore` (2026-10-21), and their test bundles.
 Since 2026-11-21 (`deca64ee`), `VocelloiOSPolicies` isolates pure iOS-only policies into a static
-framework linked only by `VocelloiOS`, `VocelloCoreTests` and `VocelloiOSLogicTests`.
+framework linked only by `VocelloiOS`, `VocelloCoreTests` and `VocelloiOSLogicTests`; since
+2026-12-10 (`R400-06`/`R400-07`), `VocelloMetal4Shaders` compiles all Metal 4 `.metal` kernels ahead
+of time into `VocelloMetal4Shaders.bundle/default.metallib` for macOS, iOS, CLI, and tests.
 
 ```mermaid
 graph TD
@@ -83,6 +89,7 @@ graph TD
 
     QwenVoiceCore["QwenVoiceCore<br/>(engine core · iOS+macOS)"]:::fw
     QwenVoiceBackendCore["QwenVoiceBackendCore<br/>(provenance + policy vocabulary · iOS+macOS)"]:::fw
+    VocelloMetal4Shaders["VocelloMetal4Shaders<br/>(AOT default.metallib bundle · iOS+macOS)"]:::fw
     VocelloSharedPolicies["VocelloSharedPolicies<br/>(runtime/Studio policies · iOS+macOS)"]:::fw
     VocelloiOSPolicies["VocelloiOSPolicies<br/>(pure iOS policies · iOS+macOS host tests)"]:::fw
     VocelloCLICore["VocelloCLICore<br/>(CLI runtime + parsing · macOS)"]:::macfw
@@ -90,21 +97,25 @@ graph TD
     VocelloCoreTests["VocelloCoreTests<br/>(macOS unit tests)"]:::app
 
     GRDB["GRDB.swift"]:::spm
-    MLXAudio["VocelloQwen3Core<br/>(MLXAudio Core, Codecs, TTS) — owned"]:::spm
-    MLXSwift["MLXSwift<br/>(MLX, MLXRandom)"]:::spm
+    Metal4Core["VocelloMetal4Core<br/>(pure Swift 6 + Metal 4 engine) — owned"]:::spm
+    Qwen3Contracts["VocelloQwen3Core<br/>(Qwen3 contracts + clone manifests) — owned"]:::spm
+    SwiftTransformers["SwiftTransformers (Tokenizers)"]:::spm
     SwiftHuggingFace["SwiftHuggingFace"]:::spm
 
     QwenVoice --> QwenVoiceCore
     QwenVoice --> VocelloSharedPolicies
+    QwenVoice --> VocelloMetal4Shaders
     QwenVoice --> GRDB
 
     VocelloiOS --> QwenVoiceCore
     VocelloiOS --> VocelloSharedPolicies
     VocelloiOS --> VocelloiOSPolicies
+    VocelloiOS --> VocelloMetal4Shaders
     VocelloiOS --> GRDB
 
     VocelloCLI --> VocelloCLICore
     VocelloCLI --> QwenVoiceCore
+    VocelloCLI --> VocelloMetal4Shaders
     VocelloCLICore --> VocelloDesktopCore
     VocelloCLICore --> QwenVoiceCore
     VocelloDesktopCore --> QwenVoiceCore
@@ -114,20 +125,21 @@ graph TD
     VocelloCoreTests --> QwenVoiceCore
     VocelloCoreTests --> VocelloSharedPolicies
     VocelloCoreTests --> VocelloiOSPolicies
+    VocelloCoreTests --> VocelloMetal4Shaders
     VocelloCoreTests -.->|"@testable import"| VocelloCLICore
 
     VocelloiOSPolicies --> QwenVoiceCore
     VocelloSharedPolicies --> QwenVoiceCore
     QwenVoiceCore --> QwenVoiceBackendCore
 
-    QwenVoiceCore --> MLXAudio
-    QwenVoiceCore --> MLXSwift
-    MLXAudio --> SwiftHuggingFace
+    QwenVoiceCore --> Metal4Core
+    QwenVoiceCore --> Qwen3Contracts
+    QwenVoiceCore --> SwiftTransformers
+    Qwen3Contracts --> Metal4Core
+    SwiftTransformers --> SwiftHuggingFace
 ```
 
-(SPM products are also linked directly by the apps and the CLI where
-needed; the owned package uses `MLXRandom` for request-local seeding. Only
-the architectural edges are shown above, and of the test bundles only `VocelloCoreTests`, which
+(Only architectural edges are shown above, and of the test bundles only `VocelloCoreTests`, which
 imports `VocelloCLICore` `@testable` instead of compiling the CLI's files by path; see `project.yml`
 for the exact link graph.)
 
@@ -140,8 +152,9 @@ for the exact link graph.)
 | `VocelloCLI` | tool | macOS | `VocelloCLI` | `com.qwenvoice.cli` | Headless `vocello` binary; engine in-process. Its entry point, the bench commands and the small catalog commands (`speakers`, `deliveries`, `languages`) over `VocelloCLICore`. |
 | `VocelloCLICore` | framework.static | macOS | `VocelloCLICore` | `com.qwenvoice.cli.core` | The CLI's runtime, argument parsing and routing, consent, process supervision, batch execution and the command handlers for `generate`, `modes`, `run`, `models`, `voices`, `history`, `batch` and `doctor`: linked into `vocello` and imported `@testable` by `VocelloCoreTests` instead of compiled there by path (workflow audit P2-3). |
 | `VocelloDesktopCore` | framework.static | macOS | `VocelloDesktopCore` | `com.qwenvoice.desktop.core` | The Mac app logic the CLI shares (RF-26, RF-27): app files compiled by path (the engine store and Mac memory budget, History records and migrations, model-variant resolution) plus `Sources/DesktopShared` (also compiled by the app; it holds the engine-host lease the app and the CLI both write, and the one admission rule both apply). `DesktopEngineHost` hosts the engine as `MacEngineBootstrap` does and runs long-form projects through the apps' `IOSLongFormProjectRunner` (compiled by path) headless; read-only History, app settings (CFPreferences), model selection and inventory. |
-| `QwenVoiceCore` | framework.static | iOS + macOS | `QwenVoiceCore` | `com.qwenvoice.core` | **Engine core**: `TTSEngine` protocol, `MLXTTSEngine`, generation semantics, runtime, memory policy, telemetry. |
-| `QwenVoiceBackendCore` | framework.static | iOS + macOS | `QwenVoiceBackendCore` | `com.qwenvoice.backend-core` | Backend provenance, generation defaults and policy vocabulary, finish reason, and the minimal synthesis abstraction. MLX loading, synthesis, and codecs live in `QwenVoiceCore` and the owned Qwen3 runtime. |
+| `QwenVoiceCore` | framework.static | iOS + macOS | `QwenVoiceCore` | `com.qwenvoice.core` | **Engine core**: `TTSEngine` protocol, `MLXTTSEngine` host coordinator, `Metal4GenerationBridge`, `Metal4SpeechEngineActor`, `Metal4TokenizerLoader`, generation semantics, memory policy, telemetry. |
+| `QwenVoiceBackendCore` | framework.static | iOS + macOS | `QwenVoiceBackendCore` | `com.qwenvoice.backend-core` | Backend provenance, generation defaults and policy vocabulary, finish reason, and the minimal synthesis abstraction. Metal 4 loading, synthesis, and codecs live in `QwenVoiceCore` and `VocelloMetal4Core`. |
+| `VocelloMetal4Shaders` | bundle | iOS + macOS | `VocelloMetal4Shaders` | `com.qwenvoice.metal4.shaders` | Ahead-of-time compiled Metal 4 shader library (`VocelloMetal4Shaders.bundle/default.metallib`) built from `Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/*.metal`; ships zero raw `.metal` source files in release bundles (Guideline 2.5.19). |
 | `VocelloSharedPolicies` | framework.static | iOS + macOS | `VocelloSharedPolicies` | `com.qwenvoice.shared-policies` | Pure platform-neutral runtime-release, generation-ownership, Studio attempt-authority, foreground-exit, retry-policy, handoff and notification types compiled once instead of 4-5x by path across `QwenVoice`, `VocelloiOS`, `VocelloDesktopCore`, `VocelloCoreTests` and `VocelloiOSLogicTests` (P2-3 / DW-03). |
 | `VocelloiOSPolicies` | framework.static | iOS + macOS | `VocelloiOSPolicies` | `com.qwenvoice.ios-policies` | Thirteen pure iOS-only policy files (startup recovery/reliability, download admission/cancellation/progress mapping, storage protection, device eligibility, export access/purchase state, audio session, Studio draft persistence, leftover-audio analysis, attribution manifest) linked only by `VocelloiOS`, `VocelloCoreTests` and `VocelloiOSLogicTests` with zero link on `QwenVoice` or `VocelloCLI` (Wave 4 / DW-03). |
 | `VocelloCoreTests` | bundle.unit-test | macOS | `VocelloCoreTests` | `com.qwenvoice.core.tests` | Core semantics, typed telemetry compatibility, atomic/readable output contracts, the host-runnable iOS policy assertions from `Tests/VocelloiOSLogicTests`, which this target also compiles, and the shared orchestrators compiled by path (engine store over a fake engine, Studio coordinator, History database service, export gate, iPhone model inventory, long-form coordinator and runner). |
@@ -155,7 +168,7 @@ for the exact link graph.)
 
 | Layer | macOS | iOS | Development publishing policy |
 | --- | --- | --- | --- |
-| **Deterministic verification** | Core + `Qwen3RuntimeTests` + the host-runnable iOS policy assertions + app build | Project-input checks + app and standalone logic-test bundle physical-device SDK compile | Required by push CI on `main` (the gate, `CI required`); locally only `scripts/hooks/commit_lint.sh` blocks a commit and `scripts/dev.sh check` is advisory |
+| **Deterministic verification** | Core + `VocelloMetal4CoreTests` + `Qwen3RuntimeTests` + the host-runnable iOS policy assertions + app build | Project-input checks + app and standalone logic-test bundle physical-device SDK compile | Required by push CI on `main` (the gate, `CI required`); locally only `scripts/hooks/commit_lint.sh` blocks a commit and `scripts/dev.sh check` is advisory |
 | **Platform runtime gate** | `macos_test.sh gate` | `ios_device.sh gate` | Deterministic/device diagnostics; independent of XCUITest |
 | **UI regression** | `ui_test.sh macos smoke\|benchmark` XCUITest | `ui_test.sh ios smoke\|benchmark` XCUITest on a paired physical iPhone | Explicit frontend QA only; never required for publishing or packaging |
 | **Model-delivery lifecycle** | Isolated CLI install | `ui_test.sh ios model-download` on a paired physical iPhone | Opt-in diagnostic only; never part of smoke, benchmark, CI, or release |
@@ -222,37 +235,30 @@ into `VocelloiOS`, `VocelloCoreTests` and `VocelloiOSLogicTests`. Every host rea
 ## 2. Technology stack & SPM dependencies
 
 SPM dependencies are **pinned to exact versions** for backend determinism. `project.yml`
-declares GRDB, the local `MLXAudio` package (`Packages/VocelloQwen3Core`), MLXSwift, Sparkle and
-SwiftHuggingFace; `mlx-swift-lm` and `swift-transformers` are declared only in
-`Packages/VocelloQwen3Core/Package.swift`, which also repeats the mlx-swift and swift-huggingface
-pins. [`reference/mlx-guide.md`](reference/mlx-guide.md) §9 owns the pin list and where each pin
-is declared. `mlx-swift` and `mlx-swift-lm` must move **in lockstep**
-(never one alone); don't float pins without a benchmark-gated review. The Qwen3 runtime
-is an **owned monorepo core package** under `Packages/VocelloQwen3Core/` (see
-[`reference/qwen3-core-maintenance.md`](reference/qwen3-core-maintenance.md)).
+declares the two owned zero-remote-dependency local packages (`Packages/VocelloMetal4Core` and
+`Packages/VocelloQwen3Core` under the compatibility key `MLXAudio`) alongside GRDB, Sparkle,
+SwiftHuggingFace, and SwiftTransformers (`config/swift-dependency-update-policy.json` owns the pin
+update rules; `mlx-swift` and `mlx-swift-lm` were retired in `R400-07`).
 
 Resolved versions (`QwenVoice.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`):
 
 | Package | Version | Role |
 | --- | --- | --- |
-| **mlx-swift** | `0.32.3` | MLX runtime bindings (`MLX`, `MLXRandom`). Bumped 2026-10-16 (CONV-21): it vendors mlx core 0.32.2, whose command-buffer errors reach the engine's error scopes as typed failures instead of aborting (ml-explore/mlx#3523); never 0.32.2, which crashes at launch below iOS 26.4. The 26.0 OS floors stand. |
-| **mlx-swift-lm** | `3.32.3` | LM utilities (through the owned Qwen3 core package). The 3.x major externalized the Hub/Tokenizers implementations, which is why swift-transformers is now a direct dependency. |
-| **VocelloQwen3Core** | owned package derived from `mlx-audio-swift` `v0.1.2` | Stable first-party `VocelloQwen3Core` facade for model-bundle, capability, sampling, memory, synthesis, terminal, cancellation, and diagnostic contracts. Compatibility-preserved `MLXAudioCore`, `MLXAudioCodecs`, and `MLXAudioTTS` modules remain implementation surfaces for Qwen3-TTS load, tokenize, and decode. |
+| **VocelloMetal4Core** | owned local package (`Packages/VocelloMetal4Core`) | Pure Swift 6 + Metal 4 Qwen3-TTS engine: 28-layer hybrid Q8/Q4 Talker, 5-layer 15-pass Code Predictor, 12 Hz Mimi speech codec, ECAPA-TDNN speaker encoder, AudioSeal `0x56C0` watermark generator, `MAP_SHARED` `MappedSafetensors` residency, deterministic GPU Philox4x32-10 sampling, and `B = 1..4` Talker batching. Zero external dependencies. |
+| **VocelloQwen3Core** | owned local package (`Packages/VocelloQwen3Core`, derived from `mlx-audio-swift` `v0.1.2`) | Zero-MLX first-party Qwen3 facade for model-bundle, capability, sampling, memory, engine-lease, classified session, clone-prompt manifest, audio-marking, terminal, cancellation, and diagnostic contracts (`scripts/qwen3_core_contract.py`). |
 | **GRDB.swift** | `7.10.0` | SQLite for local `history.sqlite`. |
 | **Sparkle** | `2.10.0` | The macOS app's updater (RF-23); only the macOS app links it, thinned to arm64 without its XPC services. |
-| **SwiftHuggingFace** | `1.0.0` | Hugging Face hub client, a dependency of the owned package; `project.yml` declares the same exact pin but links it to no product target. Owned product sources download through `HuggingFaceDownloader` (`URLSession`) and import no `HuggingFace` module. |
-| **swift-transformers** | `1.3.5` | Hub/Tokenizers implementation — a **direct**, exact-pinned dependency of `MLXAudioTTS`, which links only its `Hub` and `Tokenizers` products (F-11); the owned package manifest and resolved graph are authoritative. 1.3.5 is the first release that allows swift-huggingface 1.x (F-19). |
+| **SwiftTransformers** | `1.3.5` | Hugging Face BPE `Tokenizers` implementation linked by `QwenVoiceCore` (`Metal4TokenizerSupport.swift`) to tokenize ChatML Qwen3-TTS prompts offline from the verified local model directory. |
+| **SwiftHuggingFace** | `1.0.0` | Hugging Face hub client dependency of `swift-transformers`; `project.yml` pins `1.0.0` explicitly. Owned product sources download weights through `HuggingFaceDownloader` (`URLSession`) and import no `HuggingFace` module. |
 | swift-jinja | `2.4.2` | Chat/template formatting (transitive via swift-transformers). |
 | yyjson | `0.12.0` | JSON parsing (transitive via swift-transformers). |
-| swift-nio | `2.100.0` | Networking primitives (transitive, via SwiftHuggingFace/EventSource); minimum security baseline includes the `ByteBuffer` bounds fix. |
+| swift-nio | `2.100.0` | Networking primitives (transitive via SwiftHuggingFace/EventSource); minimum security baseline includes the `ByteBuffer` bounds fix. |
 | swift-crypto | `4.4.0` | Hashing (transitive). |
 | swift-collections | `1.4.1` | Deque/OrderedSet (transitive). |
 | swift-atomics | `1.3.0` | Atomics (transitive). |
-| swift-numerics | `1.1.1` | Numerics (transitive). |
 | swift-system | `1.6.4` | System types (transitive). |
 | swift-asn1 | `1.7.0` | ASN.1 parsing (transitive). |
 | EventSource | `1.4.1` | Server-sent events (transitive). |
-| swift-syntax | `603.0.2` | Macro support (transitive). |
 
 Shipped models (`Sources/Resources/qwenvoice_contract.json`): Qwen3-TTS 1.7B as one mixed-precision
 model per mode (the `attn` hybrid, RF-59; a 3.0 install's Speed and Quality folders update to it) —
@@ -320,24 +326,26 @@ Defined in `Sources/QwenVoiceCore/TTSEngine.swift`. `TTSEngine` is an
 `@MainActor … ObservableObject` protocol; the streaming surface is split into a
 companion `TTSEngineEventStreaming` protocol (`func events(for generationID: UUID) -> AsyncStream<GenerationEvent>`).
 
-`MLXTTSEngine` (`MLXTTSEngine.swift`) is the single concrete implementation. It
-exposes generation, model load/unload, prewarm, clone-reference
-priming, cancellation, and capability queries; it publishes `loadState`,
+`MLXTTSEngine` (`MLXTTSEngine.swift`, compatibility class name retained across apps, CLI, and tests)
+is the single concrete implementation. In Vocello 4.0 (`R400-05`–`R400-07`), it routes all model
+loading, prewarm, clone conditioning, single-take and batched synthesis (`B = 2..4` on 16 GB+ Macs),
+AudioSeal watermarking, hibernation, and unload through `Metal4GenerationBridge` and
+`Metal4SpeechEngineActor` over `VocelloMetal4Core`. It publishes `loadState`,
 `clonePreparationState`, `latestEvent`, and snapshot state. Around it sit several
-actors that own the heavy, isolated work:
+actors and coordinators that own the isolated work:
 
 | Type | File | Role |
 | --- | --- | --- |
-| `NativeEngineRuntime` | `NativeEngineRuntime.swift` | Owns the transitional model-load/prewarm + clone/design conditioning bridge; serializes prewarm through the reentrancy gate. |
-| `MLXModelLoadCoordinator` | `MLXModelLoadCoordinator.swift` | Loads/validates/unloads Qwen3-TTS checkpoints; manages the prepared-cache trust markers. |
-| `VocelloQwen3Engine` | `Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift` | Shipping Custom/Design/Clone generation mutation authority; holds one operation lease through explicit product finalization. |
-| `GenerationOutputAdapter` | `GenerationOutputAdapter.swift` | QwenVoiceCore product authority for lossless frame drain, limiter, atomic WAV, Fast QC, telemetry, product terminal, and finalization acknowledgment. |
-| `GenerationPlanShadowMapper` | `GenerationPlanShadowMapper.swift` | Builds privacy-separated product/core/evidence plans and compares them with independently resolved shipping values; shadow work never starts a second generation. |
-| `NativePreparedCloneConditioningCache` | `NativeCloneSupport.swift` | Three-level clone cache (normalized audio → decoded `MLXArray` → prompt artifact). |
-| `NativeMemoryPolicyResolver` | `NativeMemoryPolicyResolver.swift` | Per-device-tier MLX memory policy (see [§4.5](#45-memory-policy)). |
+| `Metal4SpeechEngineActor` | `Metal4SpeechEngineActor.swift` | Single-owner Swift 6 actor bound to a dedicated serial `DispatchSerialQueue` (`com.vocello.metal4.speech-engine`) off `MainActor` and off the cooperative pool; owns `Metal4Runtime`, `Metal4Qwen3Synthesizer`, `MTLResidencySet` hibernation/wake, bounded LRU clone-prompt cache, and `Metal4AudioSealGenerator`. |
+| `Metal4GenerationBridge` | `Metal4GenerationBridge.swift` | Coordinates `Metal4SpeechEngineActor` with `PCM16StreamLimiter`, `AtomicPCM16WAVWriter`, `AudioPublicationMarker` (`0x56C0` AudioSeal + `LIST`/`INFO` provenance), Fast QC, typed v8/v9 telemetry, and multi-row `B = 2..4` batch execution. |
+| `NativeEngineRuntime` | `NativeEngineRuntime.swift` | Owns model-load/prewarm + clone/design conditioning coordination; serializes prewarm through `PrewarmSlotGate`. |
+| `MLXModelLoadCoordinator` | `MLXModelLoadCoordinator.swift` | Validates Qwen3-TTS model directories, tokenizer profiles, and prepared-cache trust markers before `Metal4SpeechEngineActor.ensureLoaded` memory-maps safetensors via `MAP_SHARED`. |
+| `VocelloQwen3Engine` | `Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift` | Typed operation-lease, classified-session, and relief state machine retained for contract and choreography verification (`Qwen3RuntimeTests`). |
+| `GenerationOutputAdapter` | `GenerationOutputAdapter.swift` | QwenVoiceCore product output helper for lossless frame drain, limiter, atomic WAV, Fast QC, telemetry, product terminal, and finalization acknowledgment. |
+| `NativePreparedCloneConditioningCache` | `NativeCloneSupport.swift` | Three-level clone cache (normalized 24 kHz audio → ECAPA-TDNN `x_vector` + 12 Hz Mimi reference codes → persisted clone-prompt artifact). |
+| `NativeMemoryPolicyResolver` | `NativeMemoryPolicyResolver.swift` | Per-device-tier memory, clone-slot, idle-unload, and KV policy (see [§4.5](#45-memory-policy)). |
 | `ActiveGenerationCoordinator` | `ActiveGenerationCoordinator.swift` | One active task, typed cancellation reason, and awaited terminal barrier. |
 | `GenerationScopedEventRouter` | `GenerationEventDeliveryProbe.swift` | Per-generation bounded suspending frontend-event routing plus accepted/terminated/unobserved accounting; audio-bearing preview events are never evicted. |
-| `UnsafeSpeechGenerationModel` | `UnsafeSpeechGenerationModel.swift` | `Sendable` single-owner pairing of the runtime actor with immutable post-load facts and request bindings; all mutation routes through `VocelloQwen3Engine`. |
 
 ### 4.2 Generation domain model
 
@@ -1494,7 +1502,7 @@ Most-frequent imports across `Sources/**/*.swift`:
 | Speech | On-device recognition for clone transcripts. |
 | NaturalLanguage | Language detection. |
 | CryptoKit | SHA-256 download integrity. |
-| Metal / MLX | GPU compute via MLX. |
+| Metal | Native Metal 4 GPU compute (`VocelloMetal4Core` + `VocelloMetal4Shaders`). |
 | CoreMedia / Accelerate | Media timing/types, DSP. |
 | UniformTypeIdentifiers | File-type handling. |
 | OSLog / os | Logging + signposts. |
@@ -1503,7 +1511,7 @@ Most-frequent imports across `Sources/**/*.swift`:
 
 ## 15. Key design decisions
 
-- **No Python backend** — everything runs natively in Swift + MLX.
+- **No Python or C++ ML backend** — everything runs natively in Swift 6 + Metal 4 (`VocelloMetal4Core`).
 - **No bundled weights** — models download on demand from Hugging Face.
 - **Single shippable config** — `Release` only; debug is runtime-gated (`DebugMode`), not compiled.
 - **Engine in-process on every host** (macOS since 2026-09-15; the XPC service's crash isolation and retirement were traded for one architecture; iOS ExtensionKit removed over Jetsam caps).
@@ -1516,7 +1524,9 @@ Most-frequent imports across `Sources/**/*.swift`:
 | Term | Meaning |
 | --- | --- |
 | `TTSEngine` | `@MainActor ObservableObject` protocol — the engine abstraction (`Sources/QwenVoiceCore/TTSEngine.swift`). |
-| `MLXTTSEngine` | The single concrete `TTSEngine`, built on MLX. |
+| `MLXTTSEngine` | The single concrete `TTSEngine` host coordinator (compatibility name kept), backed by `Metal4GenerationBridge` and `Metal4SpeechEngineActor`. |
+| `Metal4SpeechEngineActor` | Serial-GPU-queue Swift 6 actor owning `Metal4Runtime`, `Metal4Qwen3Synthesizer`, `MTLResidencySet` hibernation/wake, clone-prompt LRU, and `Metal4AudioSealGenerator`. |
+| `VocelloMetal4Core` | Zero-dependency Swift 6 + Metal 4 Qwen3-TTS package (`Packages/VocelloMetal4Core`) implementing Talker, Code Predictor, Mimi 12 Hz codec, ECAPA-TDNN speaker encoder, and AudioSeal watermarking. |
 | `TTSEngineStore` | Observable engine facade over the in-process engine (`Sources/iOS`, compiled into both apps). |
 | `NativeRuntimeFactory` | Builds the whole core (registry, asset store, audio prep, engine) from a contract + paths root. |
 | `NativeEngineRuntime` | Actor owning the transitional model-load/prewarm + conditioning bridge. |

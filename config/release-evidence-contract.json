@@ -26,7 +26,8 @@
     "requiredInputsDigest": [
       "project.yml",
       "QwenVoice.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
-      "Packages/VocelloQwen3Core/Package.resolved",
+      "Packages/VocelloMetal4Core/Package.swift",
+      "Packages/VocelloQwen3Core/Package.swift",
       "website/package-lock.json",
       "Sources/Resources/qwenvoice_contract.json",
       "Sources/Resources/qwenvoice_production_model_catalog.json",
@@ -40,7 +41,8 @@
     "projectInputsDigest": [
       "project.yml",
       "QwenVoice.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
-      "Packages/VocelloQwen3Core/Package.resolved",
+      "Packages/VocelloMetal4Core/Package.swift",
+      "Packages/VocelloQwen3Core/Package.swift",
       "website/package-lock.json"
     ],
     "projectDigest": [

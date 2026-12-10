@@ -11,7 +11,7 @@
 
 <br>
 
-**[What it does](#what-it-does)** · **[How it performs](#how-it-performs)** · **[Install](#install-and-requirements)** · **[Under the hood](#under-the-hood)**
+**[What it does](#what-it-does)** · **[How it performs](#how-it-performs)** · **[Install](#install-and-requirements)** · **[Under the hood](#under-the-hood)** · **[What's next](#whats-next-for-vocello)**
 
 </div>
 
@@ -168,9 +168,20 @@ cd Vocello
 ./scripts/build.sh build
 ```
 
-`project.yml` generates the Xcode project, and the repository scripts are the build and test interface: `scripts/dev.sh check` runs the lint, contracts and tests your change touches. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md).
+`project.yml` generates the Xcode project, and the repository scripts are the build and test interface: `scripts/dev.sh check` runs the lint, contracts and tests your change touches. (`main` currently tracks in-progress Vocello 4.0 development; check out tag `v3.2.1` to build the exact source of the current stable release.) Start with [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 → [Architecture](docs/ARCHITECTURE.md) · [CLI reference](docs/reference/cli.md) · [Benchmarks](benchmarks/HISTORY.md) · [Testing runbook](docs/reference/testing-runbook.md) · [Release notes](docs/releases/) · [Roadmap](docs/ROADMAP.md)
+
+## What's next for Vocello
+
+**Vocello 3.2.1** is the current stable release for Mac, the command line and iPhone. On `main`, active development is underway on **Vocello 4.0**, a major architectural upgrade that is still in qualification and not completed yet:
+
+- **A pure Swift 6 and Metal 4 engine (`VocelloMetal4Core`).** Vocello 4.0 replaces the third-party MLX and C++ inference stack with a first-party Metal 4 runtime across all five speech stages (Talker, Code Predictor, 12 Hz speech codec, speaker encoder and AudioSeal watermark), shipping ahead-of-time compiled Metal 4 shaders with zero first-launch shader compilation.
+- **Dramatically lower active memory.** In Vocello 4.0, clean read-only memory-mapped weights (`MAP_SHARED` with Metal 4 residency sets) keep the 2.2 GB model files out of dirty app memory, bringing active process memory down to roughly 220 to 445 MB across Mac and iPhone in early 4.0 qualification runs while speeding up cold loads and post-take watermarking.
+- **Parallel batched generation on 16 GB+ Macs.** Long scripts and multi-line batches in Vocello 4.0 can synthesize two to four segments in parallel on Metal 4 with deterministic per-take GPU sampling.
+- **Smooth upgrade with zero model re-download.** Vocello 4.0 uses the exact same `Qwen3-TTS` hybrid models already installed by 3.1 and 3.2.x, along with your existing History, saved voices and settings, so upgrading will not re-download gigabytes of model weights.
+
+Before Vocello 4.0 is tagged or released, it still has to clear full Mac and physical-iPhone UI, accessibility, localization, App Store conformance and exact-tag release qualification. Follow the live progress in the [Roadmap](docs/ROADMAP.md) and [Development checkpoint](docs/development-progress.md).
 
 ## License and acknowledgements
 

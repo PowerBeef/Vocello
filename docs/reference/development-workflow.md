@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-27
+reviewed: 2026-12-10
 summary: Setting up a new Mac, the local edit loop, the commit lint and how push CI routes lanes; scripts/dev.sh is the interface and CI on main is the gate.
 sourceOfTruth:
   - scripts/dev.sh
@@ -46,7 +46,8 @@ cd Vocello
   xcodebuild -runFirstLaunch
   ```
 
-- MLX compiles Metal shaders. Xcode 27 ships the Metal toolchain as a separate one-time download:
+- Xcode compiles the ahead-of-time Metal 4 shader bundle (`VocelloMetal4Shaders`). Xcode 27 ships the
+  Metal toolchain as a separate one-time download:
   `xcodebuild -downloadComponent MetalToolchain`.
 - The phone-free iOS compile (`scripts/dev.sh ios`) needs the iOS platform component:
   `xcodebuild -downloadPlatform iOS -architectureVariant arm64`, then

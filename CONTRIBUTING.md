@@ -45,9 +45,10 @@ The Xcode project is generated from [`project.yml`](project.yml). Never edit `Qw
 Sources/                 the apps and the engine
   QwenVoiceApp.swift       macOS app (Views/, ViewModels/, Services/)
   iOS/                     iPhone app
-  QwenVoiceCore/           engine host: runtime factory, generation, model delivery
-  VocelloCLI/              the vocello command line
-Packages/VocelloQwen3Core/ the owned Qwen3-TTS runtime on MLX, with its own tests
+  QwenVoiceCore/             engine host: runtime factory, generation, Metal 4 bridge, model delivery
+  VocelloCLI/                the vocello command line
+Packages/VocelloMetal4Core/  the owned pure Swift 6 + Metal 4 Qwen3-TTS engine, with its own XCTests
+Packages/VocelloQwen3Core/   the owned Qwen3 runtime contracts, clone manifests, and lineage
 Tests/                   unit and iPhone logic tests, Mac and iPhone UI tests
 scripts/                 build, test, benchmark and release lanes, and the README art generator
 config/                  machine-readable contracts: models, privacy, release, roadmap
@@ -97,7 +98,7 @@ stale. The screenshots under `docs/screenshots/` come from the marketing capture
 - Code and machine-readable contracts take precedence over prose.
 - Update relevant documentation in the same change when behavior, public facts, commands, platform support, models, or test contracts change.
 - Keep dated run details in preserved evidence/checkpoints, not general instructions. During a frozen acceptance campaign, record progress untracked; a deliberate source/documentation checkpoint creates a new acceptance identity.
-- Keep dependencies pinned. MLX dependency changes require the backend review and benchmark process in the [native engineering rules](docs/reference/native-engineering.md).
+- Keep dependencies pinned. Swift package dependency changes require maintainer authorization and the review and evidence process in [`config/swift-dependency-update-policy.json`](config/swift-dependency-update-policy.json) and the [native engineering rules](docs/reference/native-engineering.md).
 - Keep external Actions pinned to the full SHA in [`config/toolchain.json`](config/toolchain.json).
   Dependabot proposals must update that manifest and the adjacent workflow version comment together.
 - Do not commit prompts, transcripts, usernames, device identifiers, absolute paths, secrets, raw telemetry, WAV evidence, screenshots from test results, traces, or `.xcresult` bundles.

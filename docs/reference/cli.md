@@ -1,8 +1,8 @@
 ---
 status: active
-owner: backend-mlx
-reviewed: 2026-11-29
-summary: The vocello CLI, the user-facing generation surface and deterministic benchmark/test driver over the same in-process MLX engine as the app.
+owner: backend-and-platform
+reviewed: 2026-12-10
+summary: The vocello CLI, the user-facing generation surface and deterministic benchmark/test driver over the same in-process engine as the app.
 sourceOfTruth:
   - project.yml
   - Sources/VocelloCLI
@@ -14,11 +14,11 @@ sourceOfTruth:
 ---
 # The `vocello` CLI
 
-> **Install (Vocello 3.2.0):** the [v3.2.0 release](https://github.com/PowerBeef/Vocello/releases/tag/v3.2.0)
+> **Install (Vocello 3.2.1):** the [v3.2.1 release](https://github.com/PowerBeef/Vocello/releases/tag/v3.2.1)
 > ships `vocello` two ways, both signed with Developer ID and notarized, for Apple Silicon (arm64
 > only) on macOS 26.0 or later:
 >
-> - **Installer package,** [`Vocello-macos26-cli.pkg`](https://github.com/PowerBeef/Vocello/releases/download/v3.2.0/Vocello-macos26-cli.pkg).
+> - **Installer package,** [`Vocello-macos26-cli.pkg`](https://github.com/PowerBeef/Vocello/releases/download/v3.2.1/Vocello-macos26-cli.pkg).
 >   Open it and follow Installer, which asks for an administrator password. It puts the CLI folder at
 >   `/usr/local/lib/vocello`, links `/usr/local/bin/vocello` to it and adds zsh completion in
 >   `/usr/local/share/zsh/site-functions`; the shell profile is not changed. It adds a link only in a
@@ -27,7 +27,7 @@ sourceOfTruth:
 >   `/usr/local/lib/vocello/vocello` or link it into your path yourself. A newer package replaces
 >   the previous files. `sudo sh /usr/local/lib/vocello/uninstall.sh` removes it and leaves the
 >   models, saved voices and History untouched.
-> - **Folder copy,** [`Vocello-macos26-cli.dmg`](https://github.com/PowerBeef/Vocello/releases/download/v3.2.0/Vocello-macos26-cli.dmg).
+> - **Folder copy,** [`Vocello-macos26-cli.dmg`](https://github.com/PowerBeef/Vocello/releases/download/v3.2.1/Vocello-macos26-cli.dmg).
 >   Copy the whole **Vocello CLI** folder to a folder you own, keep the executable and its resource
 >   bundles together, and run it by its quoted path. Delete the folder to remove it; its
 >   `uninstall.sh` is only for the installer package.
@@ -36,7 +36,8 @@ sourceOfTruth:
 > CLI takes are saved as files and do not appear in History yet; a later update adds that with the
 > cross-process History lock (RF-30). AI agents connect through [`vocello mcp`](#mcp-serve-ai-agents-over-the-model-context-protocol).
 
-`vocello` is a headless macOS command-line surface over the same in-process MLX engine the app uses.
+`vocello` is a headless macOS command-line surface over the same in-process engine the app uses
+(pure Swift 6 + Metal 4 `VocelloMetal4Core` on `main` for 4.0; MLX on released 3.2.1).
 It serves two roles:
 
 - **User-facing generation:** synthesize speech from the terminal (Built-in Voice / Voice Design /
@@ -46,7 +47,7 @@ It serves two roles:
   privacy-safe PASS-only benchmark record when running inside this checkout.
 
 It links the engine framework directly, like the apps, **ships no model weights and no Python**, and runs
-**in place** beside its MLX metallib bundle. It shares the same on-disk model store as the app
+**in place** beside its ahead-of-time Metal shader bundle (`VocelloMetal4Shaders.bundle/default.metallib` on `main`). It shares the same on-disk model store as the app
 (`~/Library/Application Support/QwenVoice/models` by default). Install weights via the app
 (Settings → Models & Files) or headlessly with `vocello models install <id>`, with the same
 HuggingFace downloader the app uses. `generate`/`bench` fail fast if a requested model isn't

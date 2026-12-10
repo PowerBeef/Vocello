@@ -1,29 +1,33 @@
 ---
 status: active
 owner: backend-and-platform
-summary: Native engineering rule for the engine, macOS app and iOS app; Antigravity loads it on demand through .agents/plugins/vocello/rules/native.md when matching files are touched.
-reviewed: 2026-11-27
+summary: Native engineering rule for the Metal 4 engine, macOS app and iOS app; Antigravity loads it on demand through .agents/plugins/vocello/rules/native.md when matching files are touched.
+reviewed: 2026-12-10
 ---
 # Native rule — engine, macOS app, iOS app
 
-References, read only what the change needs: `docs/reference/mlx-guide.md`,
+References, read only what the change needs: `docs/reference/performance-guide.md`,
 `docs/reference/macos-app-guide.md`, `docs/reference/ios-app-guide.md`,
-`docs/reference/localization.md`, `docs/reference/qc.md` (audio QC), `docs/ARCHITECTURE.md`.
+`docs/reference/localization.md`, `docs/reference/qc.md` (audio QC), `docs/ARCHITECTURE.md`
+(`docs/reference/mlx-guide.md` is historical 3.x MLX reference only).
 Verification: `scripts/dev.sh test` (macOS unit and owned-runtime tests), `scripts/dev.sh ios`
 (generic device-SDK compile). Push CI, and `dev.sh check` when UI-test sources or `project.yml`
 change, compile the XCUITest bundles but never run them (routing:
 `docs/reference/development-workflow.md`, Daily loop). Use the smallest relevant
 physical-device or macOS XCUITest lane at a coherent checkpoint.
 
-## Engine and runtime (owned package `Packages/VocelloQwen3Core`, `Sources/QwenVoiceCore`)
+## Engine and runtime (`Packages/VocelloMetal4Core`, `Packages/VocelloQwen3Core`, `Sources/QwenVoiceCore`)
 
-- **MLX is the only backend.** No Core ML or other runtime. The exact pins move only with maintainer
-  authorization and a benchmark-gated review: the mlx pair together, swift-huggingface with
-  swift-transformers, and the swift-transformers pin reviewed in every mlx move
-  (`docs/reference/mlx-guide.md` §9).
-- **Owned-package boundary.** Product code imports the `VocelloQwen3Core` facade, never MLXAudio
-  implementation modules. MLX arrays stay inside their owning isolation domain; evaluate lazily built
-  results before they cross an allowed boundary.
+- **Metal 4 (`VocelloMetal4Core`) is the only backend.** No MLX (`R400-07`), Core ML, or other third-party
+  ML runtime. All `.metal` kernels compile ahead of time into `VocelloMetal4Shaders.bundle/default.metallib`
+  with zero runtime shader source compilation in shipping builds. Exact SwiftPM pins in `project.yml`
+  (`GRDB`, `Sparkle`, `swift-transformers`, `swift-huggingface`) move only with maintainer
+  authorization and evidence (`config/swift-dependency-update-policy.json`).
+- **Owned-package & isolation boundaries.** `Packages/VocelloMetal4Core` has zero external dependencies;
+  `Packages/VocelloQwen3Core` owns typed contracts, capabilities, clone-prompt manifests, and lineage
+  (`scripts/qwen3_core_contract.py`). `Metal4SpeechEngineActor` binds a dedicated serial
+  `DispatchSerialQueue` executor off `MainActor` and off Swift's cooperative thread pool so synchronous
+  GPU waits and `MTLResidencySet` transitions never block cooperative tasks or cross actor domains.
 - **Prewarm reentrancy gate.** `acquirePrewarmSlot()` / `releasePrewarmSlot()` stay paired; never pair a
   throwing `try? await acquirePrewarmSlot()` with an unconditional `defer { releasePrewarmSlot() }`.
 - **Lossless core audio; non-dropping frontend events.** Final PCM crosses the actor-owned,
@@ -35,11 +39,13 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
   `memoryPressure`, `superseded`, `shutdown`) and awaits task termination before trim, unload or release.
   Typed cancellation emits `.cancelled`, never `.failed`, and cannot publish a late result; a completed
   output keeps its History ownership without stale player takeover.
-- **Per-tier memory.** `NativeMemoryPolicyResolver` sets policy per device class; no hard
-  `Memory.memoryLimit` in production and no Quality→Speed OOM fallback. Clear cadence and KV window
-  travel in immutable `VocelloQwen3MemoryConfiguration` / `Qwen3RequestMemoryPolicy` values.
-- **Sampling is request-local.** Every request gets an effective seed and a fresh
-  `MLXRandom.RandomState`; never reintroduce `MLXRandom.seed` or a process-global override.
+- **Per-tier memory & zero-copy weights.** `MappedSafetensors` maps model weights read-only with
+  `MAP_SHARED` + `makeBuffer(bytesNoCopy:)` + `MTLResidencySet` so weights stay outside dirty
+  `phys_footprint`. `NativeMemoryPolicyResolver` sets clone-slot, idle-unload, and KV policy per device
+  class (`VocelloQwen3MemoryConfiguration`).
+- **Sampling is request-local.** Every request gets an effective seed and deterministic GPU
+  Philox4x32-10 sampling state (`Metal4TalkerEngine` / `Metal4TalkerBatchSession`); never introduce
+  process-global RNG state.
 - **Actor-owned surfaces.** Prepared-model loading, metadata, priming and clone-artifact persistence are
   actor-owned public surfaces; the legacy compatibility SPI is retired. Reserved / generating / aborting
   ownership is explicit: open fails once abort owns the reservation and duplicate aborts join one
@@ -141,7 +147,8 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
 - **Saved-voice review is shared and typed** (`ReferenceTranscriptionReviewState`); Save stays blocked
   while recognition is unresolved; user edits win; persisted metadata comes only from
   `VoiceClipTranscriber.preparedVoiceEnrollmentMetadata(...)`.
-- **Entitlements.** App sandbox stays off for MLX; the app is the only entitled Mach-O;
+- **Entitlements.** App sandbox stays off (`com.apple.security.app-sandbox = false`) with zero
+  hardened-runtime CS exceptions (`BKL-92`); the app is the only entitled Mach-O;
   `config/macos-entitlement-policy.json` changes need a security review.
 
 ## iOS app (`Sources/iOS`, `Sources/iOSSupport`, `Tests/VocelloiOSLogicTests`)
@@ -190,9 +197,9 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
   (`SWIFT_TREAT_WARNINGS_AS_ERRORS` in `project.yml`; `VocelloiOSUITests` and
   `VocelloiOSCandidateUITests` enforce warnings as errors since Wave 1, while
   `VocelloiOSPurchaseUITests` keeps warnings visible because Apple's `StoreKitTest` Clang module
-  header deprecates `SKPaymentTransactionState`). The owned MLX package enforces warnings as errors
-  on 4 of its 5 targets (`MLXAudioTTS` waits on upstream `MLXArray: Sendable`). Fix the warning;
-  don't silence it with a pragma.
+  header deprecates `SKPaymentTransactionState`). Both owned packages (`Packages/VocelloMetal4Core`
+  and `Packages/VocelloQwen3Core`) enforce warnings as errors across all of their targets. Fix the
+  warning; don't silence it with a pragma.
 - **Strict memory safety is on** (`SWIFT_STRICT_MEMORY_SAFETY`):
   - Mark every unsafe construct with `unsafe`.
   - A `@preconcurrency import` needs `@unsafe` as well.

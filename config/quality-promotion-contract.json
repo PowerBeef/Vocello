@@ -585,7 +585,8 @@
         ],
         "exclude": [
           "Packages/VocelloQwen3Core/README.md",
-          "Packages/VocelloQwen3Core/PERFORMANCE.md"
+          "Packages/VocelloQwen3Core/PERFORMANCE.md",
+          "Packages/VocelloMetal4Core/README.md"
         ],
         "requiredEvidence": [
           "macos-ui-benchmark",

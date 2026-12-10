@@ -17,10 +17,6 @@ RETIRED_MLX_DIRS=(
 METAL4_ENGINE_PATH="$PROJECT_DIR/Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift"
 CONTRACT_PATH="$PROJECT_DIR/Sources/Resources/qwenvoice_contract.json"
 
-REMOVED_MODEL_DIRS=(
-  Chatterbox EchoTTS FishSpeech Llama Marvis PocketTTS Qwen3 Soprano StyleTTS2
-)
-
 # Switch markers that would indicate a generic multi-model TTS surface; the
 # Qwen3-only backend must not contain any of them.
 FORBIDDEN_SWITCH_MARKERS=(

@@ -14,9 +14,9 @@ Preserve unrelated edits and prior commits; stage explicit paths, never stash or
    `docs/reference/native-engineering.md`; `tooling.md` → `docs/reference/tooling-and-evidence.md`.
    `website/AGENTS.md` loads for website work. Loop, CI, agents, hooks and routing:
    `docs/reference/development-workflow.md`.
-3. Inspect source/tests; load only applicable Axiom skills (`axiom` MCP), `swift-mlx` /
-   `swift-mlx-lm` skills (advisory; `docs/reference/mlx-guide.md` and pinned packages win),
-   or `docs/reference/mlx-guide.md`.
+3. Inspect source/tests; load only applicable Axiom skills (`axiom` MCP),
+   `docs/reference/performance-guide.md`, or `docs/ARCHITECTURE.md` (`docs/reference/mlx-guide.md`
+   and `swift-mlx*` skills are historical 3.x reference only since `R400-07` retired MLX).
 4. Implement, verify, review the diff and commit assigned files on `main`. Substantive Swift gets
    read-only `vocello-swift-review` (`--trailer 'Reviewed-by: vocello-swift-review'`); hooks,
    security, persistence and release edits get focused review.
@@ -24,10 +24,12 @@ Preserve unrelated edits and prior commits; stage explicit paths, never stash or
 
 ## Product and authority
 
-Vocello is local-first Qwen3-TTS on MLX in Swift 6: in-process runtime on macOS and iOS, `vocello`
-CLI, Python tooling and React/Vite website. No bundled weights or cloud inference. iOS is
-compile-safe only on `main`, iPhone-targeted (`TARGETED_DEVICE_FAMILY=1`) while admitting eligible
-8 GB+ iPads in portrait compatibility mode.
+Vocello is local-first Qwen3-TTS on Metal 4 in Swift 6: in-process native runtime on macOS and iOS,
+`vocello` CLI, Python tooling and React/Vite website. No bundled weights, no MLX/C++ runtime and no
+cloud inference. Public stable release is `3.2.1` across macOS, CLI and the iOS App Store (`174`
+territories including EU-27); `main` carries `4.0.0` in pre-release qualification (`R400-09`). iOS
+is compile-safe only on `main`, iPhone-targeted (`TARGETED_DEVICE_FAMILY=1`) while admitting
+eligible 8 GB+ iPads in portrait compatibility mode.
 
 Authority: `Sources/` → `project.yml` → `config/` contracts → `scripts/` → CI → this file and
 reference rules → other prose (fix conflicting active prose in the same change).
@@ -37,12 +39,13 @@ reference rules → other prose (fix conflicting active prose in the same change
 
 ## Architecture
 
-- **Targets** (`project.yml`, 15 targets, Release-only, macOS/iOS 26.0, Swift 6, strict memory
+- **Targets** (`project.yml`, 16 targets, Release-only, macOS/iOS 26.0, Swift 6, strict memory
   safety, `NonisolatedNonsendingByDefault`, `InferIsolatedConformances`, `MemberImportVisibility`,
   warnings-as-errors except `VocelloiOSPurchaseUITests`): `QwenVoice`, `VocelloiOS` (`QVoiceiOS`),
-  `VocelloCLI`; 6 static frameworks (`QwenVoiceBackendCore`, `QwenVoiceCore`,
-  `VocelloSharedPolicies`, `VocelloiOSPolicies`, `VocelloDesktopCore`, `VocelloCLICore`); 2 unit-test
-  and 4 XCUITest bundles (`docs/ARCHITECTURE.md` §1).
+  `VocelloCLI`; `VocelloMetal4Shaders` AOT shader bundle (`default.metallib`); 6 static frameworks
+  (`QwenVoiceBackendCore`, `QwenVoiceCore`, `VocelloSharedPolicies`, `VocelloiOSPolicies`,
+  `VocelloDesktopCore`, `VocelloCLICore`); 2 unit-test and 4 XCUITest bundles
+  (`docs/ARCHITECTURE.md` §1).
 - **Layering:** `QwenVoiceBackendCore` ← `QwenVoiceCore` ← {`VocelloSharedPolicies`,
   `VocelloiOSPolicies`} ← hosts (`VocelloiOSPolicies` links only `VocelloiOS`, `VocelloCoreTests`,
   `VocelloiOSLogicTests`, zero link on macOS/CLI; `VocelloDesktopCore` ← `VocelloCLICore` ← CLI).
@@ -50,16 +53,26 @@ reference rules → other prose (fix conflicting active prose in the same change
   `QVoiceiOSApp.makeBackend`, `CLIRuntime`) calling `NativeRuntimeFactory.make`. Never reintroduce a
   separate engine process.
 - **Generation flow:** view → `StudioGenerationCoordinator` → `IOSSingleTakeGenerationExecutor` →
-  `TTSEngineStore.generate` → `MLXTTSEngine` → `VocelloQwen3Engine` actor (`Packages/VocelloQwen3Core`)
-  → suspending PCM channel → limiter, atomic WAV, watermark, Fast QC → `GenerationPersistence`
-  (outbox + GRDB). CLI shares `TTSEngineStore` via `DesktopEngineHost`; `bench` drives `MLXTTSEngine`.
-- **Owned package** `Packages/VocelloQwen3Core` (`MLXAudio`): Qwen3-TTS-only fork; product code
-  imports only `VocelloQwen3Core` (`scripts/qwen3_core_contract.py`). Exact `mlx-swift`,
-  `mlx-swift-lm`, `swift-transformers` and `swift-huggingface` pins move only with authorization and
-  benchmark review (`docs/reference/mlx-guide.md` §9).
+  `TTSEngineStore.generate` → `MLXTTSEngine` → `Metal4GenerationBridge` → `Metal4SpeechEngineActor`
+  (`DispatchSerialQueue`-backed actor) → `Metal4Qwen3Synthesizer` (`Packages/VocelloMetal4Core`,
+  single take or `B=2..4` batch on 16 GB+ Macs) → ordered PCM chunks → limiter, atomic WAV,
+  `Metal4AudioSealGenerator` (`0x56C0` watermark + `LIST`/`INFO` provenance), Fast QC →
+  `GenerationPersistence` (outbox + GRDB). CLI shares `TTSEngineStore` via `DesktopEngineHost`;
+  `bench` drives `MLXTTSEngine`.
+- **Owned packages:** `Packages/VocelloMetal4Core` is the pure Swift 6 + Metal 4 Qwen3-TTS engine
+  (28-layer hybrid Q8/Q4 Talker, 5-layer 15-pass Code Predictor, 12 Hz Mimi encoder/decoder,
+  ECAPA-TDNN speaker encoder, AudioSeal watermark generator, `MAP_SHARED` `MappedSafetensors`,
+  `B=1..4` batched decode, zero external dependencies) paired with
+  `VocelloMetal4Shaders.bundle/default.metallib` (zero runtime shader compilation).
+  `Packages/VocelloQwen3Core` (`MLXAudio` compatibility package identity) is the zero-MLX Qwen3
+  contract, capability, clone-prompt manifest and audio-marking facade
+  (`scripts/qwen3_core_contract.py`). Exact `GRDB`, `Sparkle`, `swift-transformers` and
+  `swift-huggingface` pins move only with authorization and evidence
+  (`config/swift-dependency-update-policy.json`).
 - **Model delivery:** `qwenvoice_contract.json` and the generated production catalog
-  (`qwenvoice_ios_model_catalog.json` + `config/model-artifact-receipts.json`) pin exact sizes and
-  SHA-256 digests; hosts download, verify, then atomically activate.
+  (`qwenvoice_production_model_catalog.json` + `config/model-artifact-receipts.json`) pin exact
+  sizes and SHA-256 digests (`PowerBeef02/*-hybrid-attn`, reused unchanged across 3.1, 3.2.x and
+  4.0); hosts download, verify, then atomically activate.
 - **Audio quality:** Fast QC gates takes. Offline QC v2 (`scripts/qc.py`, exit 0/1/2/3/4
   `NOT_ASSESSED`) and the separate `RF-72` Gemini 4 Neon multimodal complement (`scripts/qc.py
   multimodal`, `vocello-audio-qc`, outside QC v2 `SCORING_SOURCES`/Fast QC, blocking personal audio)
@@ -107,8 +120,8 @@ Lane notes:
 ## Hard boundaries
 
 - **Release focus:** `focusLock` in `config/roadmap.json` owns the active plan
-  (`release-first-3-0-2026-09`), `maxInFlight`, freeze commit and release order (`SessionStart`
-  injects live status; no target dates; no more 3.1 TestFlight builds).
+  (`release-4-0-2026-12`), `maxInFlight`, freeze commit and release order (`SessionStart` injects
+  live status; no target dates; no more TestFlight beta builds).
   - **Classify findings:** release blockers (App Review risk, crash/hang, data loss, broken
     purchase/restore, iOS privacy/metadata mismatch) join the plan with a gate; everything else gets
     one parked line in `post-3-0-backlog-2026-10` without investigation.
@@ -142,8 +155,11 @@ Lane notes:
   controls, no hidden test UI/coordinates, never `cua-driver` for Vocello UI checks, quit iPhone
   Mirroring before phone lanes, review `<run>/screenshots/index.json`; system
   prompts/settings/purchases stay maintainer-by-hand (`docs/reference/development-workflow.md`).
-- **Runtime:** MLX only, in-process, actor-owned lifecycle, typed cancellation barrier, serialized
-  prewarm, request-local sampling/memory, suspending bounded audio. Register unsafe concurrency in
+- **Runtime:** Metal 4 native only (`Packages/VocelloMetal4Core` + AOT
+  `VocelloMetal4Shaders.bundle/default.metallib`, zero MLX/Core ML), in-process, actor-owned
+  lifecycle on a dedicated serial GPU queue (`Metal4SpeechEngineActor`), zero-copy `MAP_SHARED`
+  weight residency, typed cancellation barrier, serialized prewarm, request-local GPU Philox4x32-10
+  sampling/memory, suspending bounded audio. Register unsafe concurrency in
   `config/concurrency-safety.json`.
 - **Release-only:** no Debug config or generic `DEBUG`. Overrides need registered knobs,
   `VOCELLO_INTERNAL_DIAGNOSTICS` and `QWENVOICE_DEBUG=1`. Shipping iOS builds also compile out

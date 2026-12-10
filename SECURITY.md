@@ -6,14 +6,14 @@ Security fixes are applied to the current source on `main` and, when practical, 
 public macOS release and the latest iPhone build. The macOS release covers the Mac app, the `vocello` command line in both of its forms (the signed
 and notarized installer package, including the `uninstall.sh` it installs, and the folder in
 `Vocello-macos26-cli.dmg`) and the `vocello mcp` server. The iPhone app reaches people through the
-public TestFlight beta, and through the App Store once it is published there; a fix ships in a new
-build of that channel. Older releases and development snapshots are not supported security branches.
+App Store (live across 174 territories, including the European Union); a fix ships in a new
+App Store build. Older releases and development snapshots are not supported security branches.
 
 | Surface | Supported |
 | --- | --- |
 | Current `main` | Yes |
 | Latest signed and notarized macOS release (the Mac app, the CLI package and folder, `vocello mcp`) | Yes |
-| Latest iPhone build in the public TestFlight beta or the App Store | Yes |
+| Latest iPhone build on the App Store | Yes |
 | Older releases, earlier iPhone builds and development snapshots | No |
 | iPhone builds distributed outside an official project channel | No |
 
@@ -21,8 +21,8 @@ build of that channel. Older releases and development snapshots are not supporte
 
 Dependabot monitors the repository's GitHub Actions, website npm lock, and owned Swift package
 declarations. Every push to `main` also submits a privacy-safe Swift dependency snapshot built from
-both tracked `Package.resolved` files (the `dependency-submission` job in `ci.yml`, via
-`scripts/swift_dependency_snapshot.py`). These snapshots make the root Xcode workspace and the owned Qwen3 runtime
+the tracked `Package.resolved` lockfile (the `dependency-submission` job in `ci.yml`, via
+`scripts/swift_dependency_snapshot.py`). These snapshots make the root Xcode workspace dependencies
 visible to GitHub's dependency graph and advisory matching without uploading source, credentials,
 absolute paths, or local device data.
 
@@ -110,6 +110,6 @@ response times are not promised for this maintainer-run project.
 
 In scope: the Vocello macOS/iPhone applications, the `vocello` CLI, signed release artifacts,
 release automation, model-download integrity, local persistence, and the project
-website. Upstream vulnerabilities in Qwen, MLX, Apple frameworks, GitHub Actions, npm packages, or
+website. Upstream vulnerabilities in Qwen, Apple frameworks, Swift packages, GitHub Actions, npm packages, or
 Hugging Face should also be reported to their owners; report them here when Vocello needs a
 mitigation or ships an affected version.

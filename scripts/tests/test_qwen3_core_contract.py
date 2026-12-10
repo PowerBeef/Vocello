@@ -468,7 +468,6 @@ public func stableFacadeEntryPoint() -> Bool { true }
             )
 
     def test_benchmark_neutral_security_dependency_drift_preserves_evidence(self) -> None:
-        runtime = ROOT / MODULE.RUNTIME_RELATIVE
         records = MODULE.benchmark_records(ROOT)
         record = records[macos_ui_record_ids(records)[-1]]
         git_blob = MODULE.git_blob

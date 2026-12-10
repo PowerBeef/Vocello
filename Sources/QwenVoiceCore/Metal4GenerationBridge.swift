@@ -86,6 +86,7 @@ enum Metal4GenerationBridge {
     struct PreparedSynthesisItem: Sendable {
         let request: GenerationRequest
         let generationID: UUID
+        let requestID: Int
         let spokenText: String
         let samplingConfiguration: VocelloQwen3SamplingConfiguration
         let synthesisRequest: Metal4Qwen3Synthesizer.SynthesisRequest
@@ -316,6 +317,7 @@ enum Metal4GenerationBridge {
         parityOptions: ReferenceParityOptions,
         warmState: EngineWarmState,
         operationGeneration: UInt64,
+        requestID: Int = 1,
         loadCapabilityProfile: NativeLoadCapabilityProfile = .fullCapabilities,
         retryAttempt: Int = 0,
         telemetryRecorder: NativeTelemetryRecorder? = nil,
@@ -535,6 +537,7 @@ enum Metal4GenerationBridge {
         return PreparedSynthesisItem(
             request: request,
             generationID: generationID,
+            requestID: requestID,
             spokenText: spokenText,
             samplingConfiguration: samplingConfiguration,
             synthesisRequest: synthesisRequest,
@@ -638,36 +641,24 @@ enum Metal4GenerationBridge {
                             let frameOffset = current.totalFramesWritten
                             try current.writer.append(pcmSamples: current.pcmScratch)
                             current.totalFramesWritten += Int64(current.pcmScratch.count)
-                            let chunkDuration = Double(current.pcmScratch.count) / Double(sampleRate)
-                            let cumulative = Double(current.totalFramesWritten) / Double(sampleRate)
                             let seq = current.chunkSequence
                             current.chunkSequence &+= 1
-                            let previewAudio: StreamingAudioChunk? = suppressesPreview
-                                ? nil
-                                : StreamingAudioChunk(
-                                    generationID: item.generationID,
-                                    requestID: nil,
-                                    sampleRate: sampleRate,
-                                    frameOffset: frameOffset,
-                                    frameCount: current.pcmScratch.count,
-                                    pcm16LE: current.scratchBuffer.pcm16LittleEndianData(from: current.pcmScratch),
-                                    isFinal: false
-                                )
-                            state = current
-                            guard itemStreams else { return nil }
-                            return GenerationChunk(
+                            let chunk = Self.makeStreamingChunk(
                                 generationID: item.generationID,
-                                requestID: nil,
+                                requestID: item.requestID,
                                 mode: item.request.mode.rawValue,
-                                title: String(item.spokenText.prefix(40)),
-                                chunkPath: nil,
-                                isFinal: false,
-                                chunkDurationSeconds: chunkDuration,
-                                cumulativeDurationSeconds: cumulative,
-                                streamSessionDirectory: nil,
-                                previewAudio: previewAudio,
-                                chunkSequence: seq
+                                spokenText: item.spokenText,
+                                sampleRate: sampleRate,
+                                frameOffset: frameOffset,
+                                totalFramesWritten: current.totalFramesWritten,
+                                pcmSamples: current.pcmScratch,
+                                scratchBuffer: current.scratchBuffer,
+                                chunkSequence: seq,
+                                itemStreams: itemStreams,
+                                suppressesPreview: suppressesPreview
                             )
+                            state = current
+                            return chunk
                         }
                         if let emittedChunk {
                             chunkContinuation.yield(.chunk(emittedChunk))
@@ -863,36 +854,24 @@ enum Metal4GenerationBridge {
                             let frameOffset = current.totalFramesWritten
                             try current.writer.append(pcmSamples: current.pcmScratch)
                             current.totalFramesWritten += Int64(current.pcmScratch.count)
-                            let chunkDuration = Double(current.pcmScratch.count) / Double(sampleRate)
-                            let cumulative = Double(current.totalFramesWritten) / Double(sampleRate)
                             let seq = current.chunkSequence
                             current.chunkSequence &+= 1
-                            let previewAudio: StreamingAudioChunk? = seg0SuppressesPreview
-                                ? nil
-                                : StreamingAudioChunk(
-                                    generationID: seg0Item.generationID,
-                                    requestID: nil,
-                                    sampleRate: sampleRate,
-                                    frameOffset: frameOffset,
-                                    frameCount: current.pcmScratch.count,
-                                    pcm16LE: current.scratchBuffer.pcm16LittleEndianData(from: current.pcmScratch),
-                                    isFinal: false
-                                )
-                            state = current
-                            guard seg0Streams else { return nil }
-                            return GenerationChunk(
+                            let chunk = Self.makeStreamingChunk(
                                 generationID: seg0Item.generationID,
-                                requestID: nil,
+                                requestID: seg0Item.requestID,
                                 mode: seg0Item.request.mode.rawValue,
-                                title: String(seg0Item.spokenText.prefix(40)),
-                                chunkPath: nil,
-                                isFinal: false,
-                                chunkDurationSeconds: chunkDuration,
-                                cumulativeDurationSeconds: cumulative,
-                                streamSessionDirectory: nil,
-                                previewAudio: previewAudio,
-                                chunkSequence: seq
+                                spokenText: seg0Item.spokenText,
+                                sampleRate: sampleRate,
+                                frameOffset: frameOffset,
+                                totalFramesWritten: current.totalFramesWritten,
+                                pcmSamples: current.pcmScratch,
+                                scratchBuffer: current.scratchBuffer,
+                                chunkSequence: seq,
+                                itemStreams: seg0Streams,
+                                suppressesPreview: seg0SuppressesPreview
                             )
+                            state = current
+                            return chunk
                         }
                         if let emittedChunk {
                             seg0ChunkContinuation.yield(.chunk(emittedChunk))
@@ -1374,6 +1353,49 @@ enum Metal4GenerationBridge {
                 subdirectory: "engine"
             )
         }
+    }
+
+    static func makeStreamingChunk(
+        generationID: UUID,
+        requestID: Int,
+        mode: String,
+        spokenText: String,
+        sampleRate: Int,
+        frameOffset: Int64,
+        totalFramesWritten: Int64,
+        pcmSamples: [Int16],
+        scratchBuffer: PCM16ScratchBuffer,
+        chunkSequence: UInt64,
+        itemStreams: Bool,
+        suppressesPreview: Bool
+    ) -> GenerationChunk? {
+        guard itemStreams else { return nil }
+        let chunkDuration = Double(pcmSamples.count) / Double(sampleRate)
+        let cumulative = Double(totalFramesWritten) / Double(sampleRate)
+        let previewAudio: StreamingAudioChunk? = suppressesPreview
+            ? nil
+            : StreamingAudioChunk(
+                generationID: generationID,
+                requestID: requestID,
+                sampleRate: sampleRate,
+                frameOffset: frameOffset,
+                frameCount: pcmSamples.count,
+                pcm16LE: scratchBuffer.pcm16LittleEndianData(from: pcmSamples),
+                isFinal: false
+            )
+        return GenerationChunk(
+            generationID: generationID,
+            requestID: requestID,
+            mode: mode,
+            title: String(spokenText.prefix(40)),
+            chunkPath: nil,
+            isFinal: false,
+            chunkDurationSeconds: chunkDuration,
+            cumulativeDurationSeconds: cumulative,
+            streamSessionDirectory: nil,
+            previewAudio: previewAudio,
+            chunkSequence: chunkSequence
+        )
     }
 
     struct SuccessTelemetryMetadata: Equatable, Sendable {

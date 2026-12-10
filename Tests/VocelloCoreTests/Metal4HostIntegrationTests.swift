@@ -633,6 +633,74 @@ final class Metal4HostIntegrationTests: XCTestCase {
         XCTAssertEqual(cloneFallbackIdent.fixtureDigest, expectedDiskRefSHA)
     }
 
+    func testMetal4StreamingChunkPopulatesNonNilRequestIDForAudioPlayerLivePreview() throws {
+        let genID = UUID()
+        let scratch = PCM16ScratchBuffer()
+        let samples: [Int16] = [100, -200, 300, -400]
+
+        let chunk = try XCTUnwrap(
+            Metal4GenerationBridge.makeStreamingChunk(
+                generationID: genID,
+                requestID: 42,
+                mode: "custom",
+                spokenText: "Hello live preview on Metal 4.",
+                sampleRate: 24_000,
+                frameOffset: 1_920,
+                totalFramesWritten: 1_924,
+                pcmSamples: samples,
+                scratchBuffer: scratch,
+                chunkSequence: 1,
+                itemStreams: true,
+                suppressesPreview: false
+            )
+        )
+        XCTAssertEqual(chunk.generationID, genID)
+        XCTAssertEqual(chunk.requestID, 42)
+        XCTAssertEqual(chunk.previewAudio?.generationID, genID)
+        XCTAssertEqual(chunk.previewAudio?.requestID, 42)
+        XCTAssertEqual(chunk.previewAudio?.frameOffset, 1_920)
+        XCTAssertEqual(chunk.previewAudio?.frameCount, 4)
+        XCTAssertEqual(chunk.previewAudio?.pcm16LE.count, 8)
+        XCTAssertEqual(chunk.chunkSequence, 1)
+        XCTAssertEqual(chunk.isFinal, false)
+
+        let suppressed = try XCTUnwrap(
+            Metal4GenerationBridge.makeStreamingChunk(
+                generationID: genID,
+                requestID: 43,
+                mode: "custom",
+                spokenText: "Suppressed preview.",
+                sampleRate: 24_000,
+                frameOffset: 0,
+                totalFramesWritten: 4,
+                pcmSamples: samples,
+                scratchBuffer: scratch,
+                chunkSequence: 0,
+                itemStreams: true,
+                suppressesPreview: true
+            )
+        )
+        XCTAssertEqual(suppressed.requestID, 43)
+        XCTAssertNil(suppressed.previewAudio)
+
+        XCTAssertNil(
+            Metal4GenerationBridge.makeStreamingChunk(
+                generationID: genID,
+                requestID: 44,
+                mode: "custom",
+                spokenText: "Non-streaming.",
+                sampleRate: 24_000,
+                frameOffset: 0,
+                totalFramesWritten: 4,
+                pcmSamples: samples,
+                scratchBuffer: scratch,
+                chunkSequence: 0,
+                itemStreams: false,
+                suppressesPreview: false
+            )
+        )
+    }
+
     func testParallelBatchSizePolicyMatchesDeviceTiers() {
         XCTAssertEqual(
             NativeInferenceBackend.resolvedParallelBatchSize(deviceClass: .highMemoryMac, backend: .metal4),

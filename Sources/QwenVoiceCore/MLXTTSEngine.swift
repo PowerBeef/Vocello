@@ -653,6 +653,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     private var metal4PrimedCloneUIIdentityKey: String?
     private var metal4IsIdleHibernated = false
     private var metal4ClonePrimeToken: UUID?
+    private var nextMetal4RequestID = 1
     private let streamingSessionFactory: StreamingSessionFactory
     private let idleUnloadDelayOverride: Double?
     private let allocatorControl: NativeMLXAllocatorControl
@@ -3359,6 +3360,15 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         return (descriptor, modelDirectory, didColdLoad)
     }
 
+    private func allocateMetal4RequestID() -> Int {
+        let allocated = nextMetal4RequestID
+        nextMetal4RequestID &+= 1
+        if nextMetal4RequestID <= 0 {
+            nextMetal4RequestID = 1
+        }
+        return allocated
+    }
+
     private func runMetal4GenerationAttempt(
         _ request: GenerationRequest,
         actor: Metal4SpeechEngineActor,
@@ -3427,6 +3437,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 parityOptions: parity,
                 warmState: warmState,
                 operationGeneration: operationGeneration,
+                requestID: allocateMetal4RequestID(),
                 loadCapabilityProfile: capabilityProfile,
                 retryAttempt: retryAttempt,
                 telemetryRecorder: genTelemetryRecorder,
@@ -3574,6 +3585,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                         parityOptions: parity,
                         warmState: warmState,
                         operationGeneration: opGen,
+                        requestID: allocateMetal4RequestID(),
                         loadCapabilityProfile: capabilityProfile,
                         retryAttempt: 0,
                         telemetryRecorder: itemRecorder,

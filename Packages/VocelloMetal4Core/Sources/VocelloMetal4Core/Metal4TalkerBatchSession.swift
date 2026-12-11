@@ -91,6 +91,25 @@ public final class Metal4TalkerBatchSession {
         var seenMaskStride: UInt32
     }
 
+    private struct TalkerBatchCPFusedAttnParams: BitwiseCopyable {
+        var batchSize: UInt32
+        var seqPerRow: UInt32
+        var numQHeads: UInt32
+        var numKVHeads: UInt32
+        var headDim: UInt32
+        var ropeTheta: Float
+        var rmsNormEps: Float
+        var scale: Float
+        var kvCapacity: UInt32
+        var flags: UInt32
+        var activeMask: UInt32
+        var reserved: UInt32
+        var pos0: UInt32
+        var pos1: UInt32
+        var pos2: UInt32
+        var pos3: UInt32
+    }
+
     /// Preallocated static parameter buffers for a given `activeSpan` (`1 ... batchSize`) so
     /// trailing inactive slots automatically shrink all GEMV/RMSNorm/CP dispatches with zero
     /// runtime allocations and 0-ULP bit-identity to full-batch execution.
@@ -184,8 +203,10 @@ public final class Metal4TalkerBatchSession {
 
     private let cpQKParamBuf: any MTLBuffer
     private let cpSDPAParamBuf: any MTLBuffer
+    private let cpFusedAttnParamBuf: any MTLBuffer
     private let cpSampleSlotsBuf: any MTLBuffer // passCount * batchSize slots (64B each)
     private let cpSampleMetaBuf: any MTLBuffer
+    private let cpSampleEmbedParamBuf: any MTLBuffer // 0: BF16, 64: F32
     private let batchSumCodecParamBuf: any MTLBuffer
 
     private let scratchBuffers: [any MTLBuffer]
@@ -293,8 +314,13 @@ public final class Metal4TalkerBatchSession {
 
         self.cpQKParamBuf = try runtime.makeSharedBuffer(byteCount: max(64, passCount * 64), label: "TalkerBatch.CP.QKP")
         self.cpSDPAParamBuf = try runtime.makeSharedBuffer(byteCount: max(64, passCount * 64), label: "TalkerBatch.CP.SDPAP")
+        self.cpFusedAttnParamBuf = try runtime.makeSharedBuffer(byteCount: max(64, passCount * 64), label: "TalkerBatch.CP.FusedAttnP")
         self.cpSampleSlotsBuf = try runtime.makeSharedBuffer(byteCount: max(64, passCount * batchSize * 64), label: "TalkerBatch.CP.SampleSlots")
         self.cpSampleMetaBuf = try runtime.makeSharedBuffer(byteCount: 64, label: "TalkerBatch.CP.SampleMeta")
+        self.cpSampleEmbedParamBuf = try engine.makeAlignedParamsBuffer([
+            Metal4TalkerEngine.TalkerCPSampleEmbedParams(dim: UInt32(cfg.hiddenSize), vocabSize: UInt32(cfg.cpVocabSize), isF32: 0, reserved: 0),
+            Metal4TalkerEngine.TalkerCPSampleEmbedParams(dim: UInt32(cfg.hiddenSize), vocabSize: UInt32(cfg.cpVocabSize), isF32: 1, reserved: 0),
+        ], label: "TalkerBatch.CP.SampleEmbP")
         self.batchSumCodecParamBuf = try runtime.makeSharedBuffer(byteCount: 64, label: "TalkerBatch.SumCodecP")
 
         let allScratch: [any MTLBuffer] = committed + cpKs + cpVs + spanBufs + [
@@ -302,7 +328,7 @@ public final class Metal4TalkerBatchSession {
             actA, actB, qBuf, kBuf, vBuf, sdpaBuf, mlpGateBuf, mlpUpBuf, logitsBuf,
             cpEmbedInBuf, cpActA, cpActB, cpLastActBuf, cpQBuf, cpKBuf, cpVBuf, cpSDPABuf, cpGateBuf, cpUpBuf, cpLogitsBuf,
             talkerQKParamBuf, talkerSDPAParamBuf, talkerSampleSlotsBuf, talkerSampleMetaBuf,
-            cpQKParamBuf, cpSDPAParamBuf, cpSampleSlotsBuf, cpSampleMetaBuf, batchSumCodecParamBuf,
+            cpQKParamBuf, cpSDPAParamBuf, cpFusedAttnParamBuf, cpSampleSlotsBuf, cpSampleMetaBuf, cpSampleEmbedParamBuf, batchSumCodecParamBuf,
         ]
         self.scratchBuffers = allScratch
         self.scratchResidency = try runtime.makeResidencySet(buffers: allScratch, label: "Vocello.TalkerBatch.ScratchRes")
@@ -530,6 +556,7 @@ public final class Metal4TalkerBatchSession {
         if kvIsFP32 != 0 { cpQKFlags |= 4 }
         var pfCPQKs: [Metal4TalkerEngine.TalkerQKNormRoPEKVParams] = []
         var pfCPSDPA: [Metal4TalkerEngine.TalkerSDPAParams] = []
+        var pfCPFusedAttn: [Metal4TalkerEngine.TalkerCPFusedAttnParams] = []
         var pfSampleList: [Metal4TalkerEngine.TalkerSampleParams] = [
             engine.makeSampleParams(
                 vocabSize: cfg.vocabSize, codecVocabSize: cfg.codecVocabSize, eosTokenId: UInt32(cfg.codecEosTokenId),
@@ -541,6 +568,7 @@ public final class Metal4TalkerBatchSession {
             temperature: subtalkerSampling.temperature, topP: subtalkerSampling.topP, topK: subtalkerSampling.topK,
             minP: subtalkerSampling.minP, repetitionPenalty: 1.0, seed: subtalkerSampling.seed, reinsertsEOSAfterFiltering: false
         )
+        let cpScale: Float = 1.0 / sqrt(Float(cfg.cpHeadDim))
         for passIdx in 0 ..< passCount {
             let sLen: UInt32 = (passIdx == 0) ? 2 : 1
             let pOff: UInt32 = (passIdx == 0) ? 0 : UInt32(passIdx + 1)
@@ -552,7 +580,12 @@ public final class Metal4TalkerBatchSession {
             pfCPSDPA.append(Metal4TalkerEngine.TalkerSDPAParams(
                 seqLen: sLen, numQHeads: UInt32(cfg.cpNumQHeads), numKVHeads: UInt32(cfg.cpNumKVHeads),
                 headDim: UInt32(cfg.cpHeadDim), posOffset: pOff, kvCapacity: cpKVCap, kvKeep: 0, kvWindow: 0,
-                scale: 1.0 / sqrt(Float(cfg.cpHeadDim)), kvIsFP32: kvIsFP32
+                scale: cpScale, kvIsFP32: kvIsFP32
+            ))
+            pfCPFusedAttn.append(Metal4TalkerEngine.TalkerCPFusedAttnParams(
+                seqLen: sLen, numQHeads: UInt32(cfg.cpNumQHeads), numKVHeads: UInt32(cfg.cpNumKVHeads),
+                headDim: UInt32(cfg.cpHeadDim), posOffset: pOff, ropeTheta: cfg.ropeTheta, rmsNormEps: cfg.rmsNormEps,
+                scale: cpScale, kvCapacity: cpKVCap, flags: cpQKFlags
             ))
             pfSampleList.append(engine.makeSampleParams(
                 vocabSize: cfg.cpVocabSize, codecVocabSize: cfg.cpVocabSize, eosTokenId: 0xFFFF_FFFF,
@@ -563,6 +596,7 @@ public final class Metal4TalkerBatchSession {
         }
         let pfCPQKBuf = try engine.makeAlignedParamsBuffer(pfCPQKs, label: "BatchPf.CP.QK")
         let pfCPSDPABuf = try engine.makeAlignedParamsBuffer(pfCPSDPA, label: "BatchPf.CP.SDPA")
+        let pfCPFusedAttnBuf = try engine.makeAlignedParamsBuffer(pfCPFusedAttn, label: "BatchPf.CP.FusedAttn")
         let pfSampleBuf = try engine.makeAlignedParamsBuffer(pfSampleList, label: "BatchPf.Sample")
 
         let codecIsF32: UInt32 = if case .dense(_, let f32) = engine.codecEmbedding.encoding, f32 { 2 } else { 0 }
@@ -593,7 +627,7 @@ public final class Metal4TalkerBatchSession {
             ),
             label: "BatchPf.SumCodec"
         )
-        tempBuffers.append(contentsOf: [pfLinBuf, pfNormBuf, pfQKBuf, pfSDPABuf, pfSwigluBuf, pfCPQKBuf, pfCPSDPABuf, pfSampleBuf, pfEmbBuf, pfSumBuf])
+        tempBuffers.append(contentsOf: [pfLinBuf, pfNormBuf, pfQKBuf, pfSDPABuf, pfSwigluBuf, pfCPQKBuf, pfCPSDPABuf, pfCPFusedAttnBuf, pfSampleBuf, pfEmbBuf, pfSumBuf])
 
         var retained: [any MTLBuffer] = [engine.mapped.buffer] + scratchBuffers + talkerKCaches + talkerVCaches
         if let offsBuf = engine.codecEmbedTablePtrsBuf {
@@ -738,30 +772,22 @@ public final class Metal4TalkerBatchSession {
                 encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
             }
 
+            let cpGQARatio = cfg.cpNumQHeads / cfg.cpNumKVHeads
+            let canFuseCPAttn = (cpGQARatio >= 1 && cpGQARatio <= 8)
             for passIdx in 0 ..< passCount {
                 let sLen = (passIdx == 0) ? 2 : 1
                 let cOffs = (passIdx == 0) ? pfCPOffs0 : pfCPOffs1
                 let cpNormBase: UInt64 = normBase + ((passIdx == 0) ? 128 : 256)
-                if passIdx > 0 {
-                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    args.setAddress(codesOutBuf.gpuAddress, index: 0)
-                    args.setAddress(denseAddr(engine.cpCodecEmbeddings[passIdx - 1]), index: 1)
-                    args.setAddress(cpEmbedInBuf.gpuAddress, index: 2)
-                    args.setAddress(pfEmbBuf.gpuAddress + UInt64((2 + passIdx - 1) * 64), index: 3)
-                    encoder.setComputePipelineState(engine.embedDensePipe)
-                    encoder.setArgumentTable(args)
-                    encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
-                }
                 if let mtp = engine.mtpProjection {
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     engine.encodeLinear(encoder, args, inAddr: cpEmbedInBuf.gpuAddress, w: mtp, outBuf: cpActA, rows: sLen, paramAddr: linBase + ((passIdx == 0) ? pfMTP0Off : pfMTP1Off))
-                } else {
+                } else if passIdx == 0 {
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
                     encoder.copy(sourceBuffer: cpEmbedInBuf, sourceOffset: 0, destinationBuffer: cpActA, destinationOffset: 0, size: sLen * cfg.cpHiddenSize * 4)
                 }
                 for (lIdx, layer) in engine.cpLayers.enumerated() {
                     let offs = cOffs[lIdx]
-                    if lIdx == 0 && engine.mtpProjection == nil {
+                    if lIdx == 0 && passIdx == 0 && engine.mtpProjection == nil {
                         encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     } else {
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
@@ -769,34 +795,47 @@ public final class Metal4TalkerBatchSession {
                     engine.encodeRMSNorm(encoder, args, inBuf: cpActA, norm: layer.inputNorm, outBuf: cpActB, rows: sLen, paramAddr: cpNormBase + (layer.inputNorm.isBF16 ? 0 : 64))
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     engine.encodeLinear(encoder, args, inAddr: cpActB.gpuAddress, w: layer.qProj, outBuf: cpQBuf, rows: sLen, paramAddr: linBase + offs.q)
-                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     engine.encodeLinear(encoder, args, inAddr: cpActB.gpuAddress, w: layer.kProj, outBuf: cpKBuf, rows: sLen, paramAddr: linBase + offs.k)
-                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     engine.encodeLinear(encoder, args, inAddr: cpActB.gpuAddress, w: layer.vProj, outBuf: cpVBuf, rows: sLen, paramAddr: linBase + offs.v)
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    args.setAddress(cpQBuf.gpuAddress, index: 0)
-                    args.setAddress(cpKBuf.gpuAddress, index: 1)
-                    args.setAddress(cpVBuf.gpuAddress, index: 2)
-                    args.setAddress(layer.qNorm.addr, index: 3)
-                    args.setAddress(layer.kNorm.addr, index: 4)
-                    args.setAddress(codesOutBuf.gpuAddress, index: 5)
-                    args.setAddress(cpKCaches[lIdx].gpuAddress, index: 6)
-                    args.setAddress(cpVCaches[lIdx].gpuAddress, index: 7)
-                    args.setAddress(pfCPQKBuf.gpuAddress + UInt64(passIdx * 64), index: 8)
-                    encoder.setComputePipelineState(engine.qkNormRopeKVPipe)
-                    encoder.setArgumentTable(args)
-                    encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads + cfg.cpNumKVHeads, height: sLen, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+                    if canFuseCPAttn {
+                        args.setAddress(cpQBuf.gpuAddress, index: 0)
+                        args.setAddress(cpKBuf.gpuAddress, index: 1)
+                        args.setAddress(cpVBuf.gpuAddress, index: 2)
+                        args.setAddress(layer.qNorm.addr, index: 3)
+                        args.setAddress(layer.kNorm.addr, index: 4)
+                        args.setAddress(cpKCaches[lIdx].gpuAddress, index: 5)
+                        args.setAddress(cpVCaches[lIdx].gpuAddress, index: 6)
+                        args.setAddress(cpSDPABuf.gpuAddress, index: 7)
+                        args.setAddress(pfCPFusedAttnBuf.gpuAddress + UInt64(passIdx * 64), index: 8)
+                        encoder.setComputePipelineState(engine.cpFusedAttnPipe)
+                        encoder.setArgumentTable(args)
+                        encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: cfg.cpNumKVHeads, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32 * cpGQARatio, height: 1, depth: 1))
+                    } else {
+                        args.setAddress(cpQBuf.gpuAddress, index: 0)
+                        args.setAddress(cpKBuf.gpuAddress, index: 1)
+                        args.setAddress(cpVBuf.gpuAddress, index: 2)
+                        args.setAddress(layer.qNorm.addr, index: 3)
+                        args.setAddress(layer.kNorm.addr, index: 4)
+                        args.setAddress(codesOutBuf.gpuAddress, index: 5)
+                        args.setAddress(cpKCaches[lIdx].gpuAddress, index: 6)
+                        args.setAddress(cpVCaches[lIdx].gpuAddress, index: 7)
+                        args.setAddress(pfCPQKBuf.gpuAddress + UInt64(passIdx * 64), index: 8)
+                        encoder.setComputePipelineState(engine.qkNormRopeKVPipe)
+                        encoder.setArgumentTable(args)
+                        encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads + cfg.cpNumKVHeads, height: sLen, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
 
-                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    args.setAddress(cpQBuf.gpuAddress, index: 0)
-                    args.setAddress(cpKCaches[lIdx].gpuAddress, index: 1)
-                    args.setAddress(cpVCaches[lIdx].gpuAddress, index: 2)
-                    args.setAddress(cpSDPABuf.gpuAddress, index: 3)
-                    args.setAddress(pfCPSDPABuf.gpuAddress + UInt64(passIdx * 64), index: 4)
-                    encoder.setComputePipelineState(engine.gqaSDPAPipe)
-                    encoder.setArgumentTable(args)
-                    encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads, height: sLen, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+                        encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                        args.setAddress(cpQBuf.gpuAddress, index: 0)
+                        args.setAddress(cpKCaches[lIdx].gpuAddress, index: 1)
+                        args.setAddress(cpVCaches[lIdx].gpuAddress, index: 2)
+                        args.setAddress(cpSDPABuf.gpuAddress, index: 3)
+                        args.setAddress(pfCPSDPABuf.gpuAddress + UInt64(passIdx * 64), index: 4)
+                        encoder.setComputePipelineState(engine.gqaSDPAPipe)
+                        encoder.setArgumentTable(args)
+                        encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads, height: sLen, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+                    }
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     engine.encodeLinear(encoder, args, inAddr: cpSDPABuf.gpuAddress, w: layer.oProj, outBuf: cpActA, resBuf: cpActA, rows: sLen, paramAddr: linBase + offs.o)
@@ -822,7 +861,6 @@ public final class Metal4TalkerBatchSession {
                         encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: (cfg.cpIntermediateSize + 7) / 8, height: sLen, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
                     } else {
                         engine.encodeLinear(encoder, args, inAddr: cpActB.gpuAddress, w: layer.gateProj, outBuf: cpGateBuf, rows: sLen, paramAddr: linBase + offs.gate)
-                        encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         engine.encodeLinear(encoder, args, inAddr: cpActB.gpuAddress, w: layer.upProj, outBuf: cpUpBuf, rows: sLen, paramAddr: linBase + offs.up)
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         let total = sLen * cfg.cpIntermediateSize
@@ -851,7 +889,16 @@ public final class Metal4TalkerBatchSession {
                 args.setAddress(codesOutBuf.gpuAddress, index: 2)
                 args.setAddress(introspectOutBuf.gpuAddress, index: 3)
                 args.setAddress(pfSampleBuf.gpuAddress + UInt64((1 + passIdx) * 64), index: 4)
-                encoder.setComputePipelineState(engine.samplePipe)
+                if passIdx + 1 < passCount {
+                    let nextEmb = denseInfo(engine.cpCodecEmbeddings[passIdx])
+                    let nextDst = (engine.mtpProjection == nil) ? cpActA.gpuAddress : cpEmbedInBuf.gpuAddress
+                    args.setAddress(nextEmb.addr, index: 5)
+                    args.setAddress(nextDst, index: 6)
+                    args.setAddress(cpSampleEmbedParamBuf.gpuAddress + UInt64(nextEmb.isF32 ? 64 : 0), index: 7)
+                    encoder.setComputePipelineState(engine.cpSampleAndEmbedPipe)
+                } else {
+                    encoder.setComputePipelineState(engine.samplePipe)
+                }
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
             }
@@ -1035,27 +1082,41 @@ public final class Metal4TalkerBatchSession {
 
         let passCount = cfg.numCodeGroups - 1
         let cpKVCap = UInt32(cfg.numCodeGroups + 1)
+        let cpGQARatio = cfg.cpNumQHeads / cfg.cpNumKVHeads
+        let canFuseCPAttn = (cpGQARatio >= 1 && cpGQARatio <= 8)
+        let cpScale: Float = 1.0 / sqrt(Float(cfg.cpHeadDim))
         var cpQKFlags: UInt32 = engine.cpLayers[0].qNorm.isBF16 ? 1 : 0
         if kvIsFP32 != 0 { cpQKFlags |= 4 }
         for passIdx in 0 ..< passCount {
             let sLen: UInt32 = (passIdx == 0) ? 2 : 1
             let pOff: UInt32 = (passIdx == 0) ? 0 : UInt32(passIdx + 1)
-            let cq = TalkerBatchQKNormRoPEKVParams(
-                batchSize: UInt32(activeSpan), seqPerRow: sLen, numQHeads: UInt32(cfg.cpNumQHeads),
-                numKVHeads: UInt32(cfg.cpNumKVHeads), headDim: UInt32(cfg.cpHeadDim),
-                ropeTheta: cfg.ropeTheta, rmsNormEps: cfg.rmsNormEps, kvCapacity: cpKVCap,
-                kvKeep: 0, kvWindow: 0, flags: cpQKFlags, activeMask: activeMask,
-                pos0: pOff, pos1: pOff, pos2: pOff, pos3: pOff
-            )
-            storeStruct(cq, into: cpQKParamBuf, byteOffset: passIdx * 64)
-            let cs = TalkerBatchSDPAParams(
-                batchSize: UInt32(activeSpan), seqPerRow: sLen, numQHeads: UInt32(cfg.cpNumQHeads),
-                numKVHeads: UInt32(cfg.cpNumKVHeads), headDim: UInt32(cfg.cpHeadDim),
-                kvCapacity: cpKVCap, kvKeep: 0, kvWindow: 0, scale: 1.0 / sqrt(Float(cfg.cpHeadDim)),
-                kvIsFP32: kvIsFP32, activeMask: activeMask, reserved: 0,
-                pos0: pOff, pos1: pOff, pos2: pOff, pos3: pOff
-            )
-            storeStruct(cs, into: cpSDPAParamBuf, byteOffset: passIdx * 64)
+            if canFuseCPAttn {
+                let cf = TalkerBatchCPFusedAttnParams(
+                    batchSize: UInt32(activeSpan), seqPerRow: sLen, numQHeads: UInt32(cfg.cpNumQHeads),
+                    numKVHeads: UInt32(cfg.cpNumKVHeads), headDim: UInt32(cfg.cpHeadDim),
+                    ropeTheta: cfg.ropeTheta, rmsNormEps: cfg.rmsNormEps, scale: cpScale,
+                    kvCapacity: cpKVCap, flags: cpQKFlags, activeMask: activeMask, reserved: 0,
+                    pos0: pOff, pos1: pOff, pos2: pOff, pos3: pOff
+                )
+                storeStruct(cf, into: cpFusedAttnParamBuf, byteOffset: passIdx * 64)
+            } else {
+                let cq = TalkerBatchQKNormRoPEKVParams(
+                    batchSize: UInt32(activeSpan), seqPerRow: sLen, numQHeads: UInt32(cfg.cpNumQHeads),
+                    numKVHeads: UInt32(cfg.cpNumKVHeads), headDim: UInt32(cfg.cpHeadDim),
+                    ropeTheta: cfg.ropeTheta, rmsNormEps: cfg.rmsNormEps, kvCapacity: cpKVCap,
+                    kvKeep: 0, kvWindow: 0, flags: cpQKFlags, activeMask: activeMask,
+                    pos0: pOff, pos1: pOff, pos2: pOff, pos3: pOff
+                )
+                storeStruct(cq, into: cpQKParamBuf, byteOffset: passIdx * 64)
+                let cs = TalkerBatchSDPAParams(
+                    batchSize: UInt32(activeSpan), seqPerRow: sLen, numQHeads: UInt32(cfg.cpNumQHeads),
+                    numKVHeads: UInt32(cfg.cpNumKVHeads), headDim: UInt32(cfg.cpHeadDim),
+                    kvCapacity: cpKVCap, kvKeep: 0, kvWindow: 0, scale: cpScale,
+                    kvIsFP32: kvIsFP32, activeMask: activeMask, reserved: 0,
+                    pos0: pOff, pos1: pOff, pos2: pOff, pos3: pOff
+                )
+                storeStruct(cs, into: cpSDPAParamBuf, byteOffset: passIdx * 64)
+            }
 
             for b in 0 ..< activeSpan {
                 let row = inputs[b]
@@ -1243,34 +1304,20 @@ public final class Metal4TalkerBatchSession {
                     let normRowBase: UInt64 = (passIdx == 0) ? 0 : 128
                     let swigluCntAddr = span.cpSwigluCntBuf.gpuAddress + UInt64((passIdx == 0 ? 0 : 1) * 64)
 
-                    if passIdx > 0 {
-                        encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                        args.setAddress(codesOutBuf.gpuAddress, index: 0)
-                        args.setAddress(denseAddr(engine.cpCodecEmbeddings[passIdx - 1]), index: 1)
-                        args.setAddress(cpEmbedInBuf.gpuAddress, index: 2)
-                        args.setAddress(cpEmbBase + span.cpEmbedPassOffs[passIdx - 1], index: 3)
-                        encoder.setComputePipelineState(engine.batchEmbedDensePipe)
-                        encoder.setArgumentTable(args)
-                        encoder.dispatchThreadgroups(
-                            threadgroupsPerGrid: MTLSize(width: (cfg.hiddenSize + 255) / 256, height: activeSpan, depth: 1),
-                            threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
-                        )
-                    }
-
                     if let mtp = engine.mtpProjection {
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         encodeBatchLinear(
                             encoder, args, inAddr: cpEmbedInBuf.gpuAddress, w: mtp, outBuf: cpActA,
                             rows: totalRows, paramAddr: cpLinBase + ((passIdx == 0) ? span.cpMTPPass0Off : span.cpMTPPass1Off)
                         )
-                    } else {
+                    } else if passIdx == 0 {
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
                         encoder.copy(sourceBuffer: cpEmbedInBuf, sourceOffset: 0, destinationBuffer: cpActA, destinationOffset: 0, size: totalRows * cfg.cpHiddenSize * 4)
                     }
 
                     for (lIdx, layer) in engine.cpLayers.enumerated() {
                         let offs = layerOffs[lIdx]
-                        if lIdx == 0 && engine.mtpProjection == nil {
+                        if lIdx == 0 && passIdx == 0 && engine.mtpProjection == nil {
                             encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         } else {
                             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
@@ -1286,33 +1333,51 @@ public final class Metal4TalkerBatchSession {
                         )
 
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                        args.setAddress(cpQBuf.gpuAddress, index: 0)
-                        args.setAddress(cpKBuf.gpuAddress, index: 1)
-                        args.setAddress(cpVBuf.gpuAddress, index: 2)
-                        args.setAddress(layer.qNorm.addr, index: 3)
-                        args.setAddress(layer.kNorm.addr, index: 4)
-                        args.setAddress(cpKCaches[lIdx].gpuAddress, index: 5)
-                        args.setAddress(cpVCaches[lIdx].gpuAddress, index: 6)
-                        args.setAddress(cpQKParamBuf.gpuAddress + UInt64(passIdx * 64), index: 7)
-                        encoder.setComputePipelineState(engine.batchQKNormRopeKVPipe)
-                        encoder.setArgumentTable(args)
-                        encoder.dispatchThreadgroups(
-                            threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads + cfg.cpNumKVHeads, height: seqPerRow, depth: activeSpan),
-                            threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
-                        )
+                        if canFuseCPAttn {
+                            args.setAddress(cpQBuf.gpuAddress, index: 0)
+                            args.setAddress(cpKBuf.gpuAddress, index: 1)
+                            args.setAddress(cpVBuf.gpuAddress, index: 2)
+                            args.setAddress(layer.qNorm.addr, index: 3)
+                            args.setAddress(layer.kNorm.addr, index: 4)
+                            args.setAddress(cpKCaches[lIdx].gpuAddress, index: 5)
+                            args.setAddress(cpVCaches[lIdx].gpuAddress, index: 6)
+                            args.setAddress(cpSDPABuf.gpuAddress, index: 7)
+                            args.setAddress(cpFusedAttnParamBuf.gpuAddress + UInt64(passIdx * 64), index: 8)
+                            encoder.setComputePipelineState(engine.batchCPFusedAttnPipe)
+                            encoder.setArgumentTable(args)
+                            encoder.dispatchThreadgroups(
+                                threadgroupsPerGrid: MTLSize(width: cfg.cpNumKVHeads, height: 1, depth: activeSpan),
+                                threadsPerThreadgroup: MTLSize(width: 32 * cpGQARatio, height: 1, depth: 1)
+                            )
+                        } else {
+                            args.setAddress(cpQBuf.gpuAddress, index: 0)
+                            args.setAddress(cpKBuf.gpuAddress, index: 1)
+                            args.setAddress(cpVBuf.gpuAddress, index: 2)
+                            args.setAddress(layer.qNorm.addr, index: 3)
+                            args.setAddress(layer.kNorm.addr, index: 4)
+                            args.setAddress(cpKCaches[lIdx].gpuAddress, index: 5)
+                            args.setAddress(cpVCaches[lIdx].gpuAddress, index: 6)
+                            args.setAddress(cpQKParamBuf.gpuAddress + UInt64(passIdx * 64), index: 7)
+                            encoder.setComputePipelineState(engine.batchQKNormRopeKVPipe)
+                            encoder.setArgumentTable(args)
+                            encoder.dispatchThreadgroups(
+                                threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads + cfg.cpNumKVHeads, height: seqPerRow, depth: activeSpan),
+                                threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
+                            )
 
-                        encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                        args.setAddress(cpQBuf.gpuAddress, index: 0)
-                        args.setAddress(cpKCaches[lIdx].gpuAddress, index: 1)
-                        args.setAddress(cpVCaches[lIdx].gpuAddress, index: 2)
-                        args.setAddress(cpSDPABuf.gpuAddress, index: 3)
-                        args.setAddress(cpSDPAParamBuf.gpuAddress + UInt64(passIdx * 64), index: 4)
-                        encoder.setComputePipelineState(engine.batchGQASDPAPipe)
-                        encoder.setArgumentTable(args)
-                        encoder.dispatchThreadgroups(
-                            threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads, height: seqPerRow, depth: activeSpan),
-                            threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
-                        )
+                            encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                            args.setAddress(cpQBuf.gpuAddress, index: 0)
+                            args.setAddress(cpKCaches[lIdx].gpuAddress, index: 1)
+                            args.setAddress(cpVCaches[lIdx].gpuAddress, index: 2)
+                            args.setAddress(cpSDPABuf.gpuAddress, index: 3)
+                            args.setAddress(cpSDPAParamBuf.gpuAddress + UInt64(passIdx * 64), index: 4)
+                            encoder.setComputePipelineState(engine.batchGQASDPAPipe)
+                            encoder.setArgumentTable(args)
+                            encoder.dispatchThreadgroups(
+                                threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads, height: seqPerRow, depth: activeSpan),
+                                threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
+                            )
+                        }
 
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         encodeBatchLinear(encoder, args, inAddr: cpSDPABuf.gpuAddress, w: layer.oProj, outBuf: cpActA, resBuf: cpActA, rows: totalRows, paramAddr: cpLinBase + offs.o)
@@ -1363,7 +1428,16 @@ public final class Metal4TalkerBatchSession {
                     args.setAddress(introspectOutBuf.gpuAddress, index: 3)
                     args.setAddress(cpSampleSlotsBuf.gpuAddress + UInt64(passIdx * batchSize * 64), index: 4)
                     args.setAddress(cpSampleMetaBuf.gpuAddress, index: 5)
-                    encoder.setComputePipelineState(engine.batchSamplePipe)
+                    if passIdx + 1 < passCount {
+                        let nextEmb = denseInfo(engine.cpCodecEmbeddings[passIdx])
+                        let nextDst = (engine.mtpProjection == nil) ? cpActA.gpuAddress : cpEmbedInBuf.gpuAddress
+                        args.setAddress(nextEmb.addr, index: 6)
+                        args.setAddress(nextDst, index: 7)
+                        args.setAddress(cpSampleEmbedParamBuf.gpuAddress + UInt64(nextEmb.isF32 ? 64 : 0), index: 8)
+                        encoder.setComputePipelineState(engine.batchCPSampleAndEmbedPipe)
+                    } else {
+                        encoder.setComputePipelineState(engine.batchSamplePipe)
+                    }
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
                         threadgroupsPerGrid: MTLSize(width: activeSpan, height: 1, depth: 1),
@@ -1882,11 +1956,15 @@ public final class Metal4TalkerBatchSession {
         kvResidency = newRes
     }
 
-    private func denseAddr(_ emb: Metal4TalkerEngine.EmbeddingWeights) -> UInt64 {
+    private func denseInfo(_ emb: Metal4TalkerEngine.EmbeddingWeights) -> (addr: UInt64, isF32: Bool) {
         switch emb.encoding {
-        case .dense(let addr, _): return addr
+        case .dense(let addr, let isF32): return (addr, isF32)
         case .q8: preconditionFailure("codec_embedding must be dense (validated in Talker init)")
         }
+    }
+
+    private func denseAddr(_ emb: Metal4TalkerEngine.EmbeddingWeights) -> UInt64 {
+        denseInfo(emb).addr
     }
 
     private func storeStruct<T: BitwiseCopyable>(_ value: T, into buffer: any MTLBuffer, byteOffset: Int) {

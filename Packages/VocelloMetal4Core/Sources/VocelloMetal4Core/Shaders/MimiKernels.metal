@@ -24,7 +24,8 @@ struct MimiConv1dParams {
     uint32_t dilation;
     uint32_t padLeft;
     uint32_t padMode; // 0: constant zero, 1: edge clamp
-    uint32_t flags;   // bit 0: hasBias, bit 1: preElu, bit 2: addResidual, bit 3: clampMinus1To1
+    uint32_t flags;   // bit 0: hasBias, bit 1: preElu, bit 2: addResidual, bit 3: clampMinus1To1, bit 4: hasPostSnake
+    uint32_t histLen; // leading causal frames served directly from hist buffer (0: disabled)
 };
 
 struct MimiConvTranspose1dParams {
@@ -36,6 +37,7 @@ struct MimiConvTranspose1dParams {
     uint32_t stride;
     uint32_t dropLeft; // 0 in batch/first-chunk, stride in overlap-and-discard streaming
     uint32_t flags;    // bit 0: hasBias
+    uint32_t histLen;  // leading overlap frames served directly from hist buffer (0: disabled)
 };
 
 struct MimiDWConv1dParams {
@@ -44,6 +46,7 @@ struct MimiDWConv1dParams {
     uint32_t channels;
     uint32_t kernelSize;
     uint32_t padLeft;
+    uint32_t histLen;  // leading causal frames served directly from hist buffer (0: disabled)
 };
 
 struct MimiLinearParams {
@@ -294,6 +297,7 @@ kernel void vocello_mimi_conv1d_tiled_f32(
     device const float* residual [[buffer(4)]],
     constant MimiConv1dParams& p [[buffer(5)]],
     device const float2* postSnake [[buffer(6)]], // Optional precomputed (exp(alpha), 1/(exp(beta)+1e-9))
+    device const float* hist [[buffer(7)]],       // Optional leading p.histLen causal history frames
     uint2 tgid [[threadgroup_position_in_grid]],
     uint tid [[thread_index_in_threadgroup]],
     uint sgid [[simdgroup_index_in_threadgroup]]
@@ -335,7 +339,13 @@ kernel void vocello_mimi_conv1d_tiled_f32(
         } else {
             xValid = xValid && (tIn >= 0) && (tIn < int64_t(p.inLen));
         }
-        uint64_t xRowBase = xValid ? (uint64_t(tIn) * uint64_t(cIn)) : 0ULL;
+        device const float* xRow = nullptr;
+        if (xValid) {
+            uint tU = uint(tIn);
+            xRow = (tU < p.histLen)
+                ? (hist + uint64_t(tU) * uint64_t(cIn))
+                : (x + uint64_t(tU - p.histLen) * uint64_t(cIn));
+        }
         uint64_t wOutBase = wValid ? (uint64_t(coLoad) * uint64_t(cIn) * uint64_t(K)) : 0ULL;
 
         for (uint ciBase = 0; ciBase < cIn; ciBase += 16u) {
@@ -344,7 +354,7 @@ kernel void vocello_mimi_conv1d_tiled_f32(
             uint ci = ciBase + loadCol4;
             uint xIdx = loadRow * 16u + loadCol4;
             for (uint u = 0; u < 4u; ++u) {
-                float xv = (xValid && (ci + u) < cIn) ? x[xRowBase + uint64_t(ci + u)] : 0.0f;
+                float xv = (xValid && (ci + u) < cIn) ? xRow[ci + u] : 0.0f;
                 if (preElu && xValid && (ci + u) < cIn) {
                     xv = mimi_elu(xv);
                 }
@@ -417,6 +427,7 @@ kernel void vocello_mimi_conv1d_1d_f32(
     device const float* residual [[buffer(4)]],
     constant MimiConv1dParams& p [[buffer(5)]],
     device const float2* postSnake [[buffer(6)]],
+    device const float* hist [[buffer(7)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint64_t total = uint64_t(p.outLen) * uint64_t(p.outChannels);
@@ -445,7 +456,10 @@ kernel void vocello_mimi_conv1d_1d_f32(
             valid = (tIn >= 0 && tIn < int64_t(p.inLen));
         }
         if (valid) {
-            device const float* xRow = x + uint64_t(tIn) * uint64_t(cIn);
+            uint tU = uint(tIn);
+            device const float* xRow = (tU < p.histLen)
+                ? (hist + uint64_t(tU) * uint64_t(cIn))
+                : (x + uint64_t(tU - p.histLen) * uint64_t(cIn));
             for (uint ci = 0; ci < cIn; ++ci) {
                 float xv = xRow[ci];
                 if (preElu) xv = mimi_elu(xv);
@@ -472,11 +486,12 @@ kernel void vocello_mimi_conv1d_1d_f32(
 //     evaluating 64 output audio samples across 8 simdgroups (3 channels/lane).
 // ---------------------------------------------------------------------------
 kernel void vocello_mimi_output_conv_96to1_f32(
-    device const float* x [[buffer(0)]],          // [inLen, 96] channels-last FP32
+    device const float* x [[buffer(0)]],          // [inLen - histLen, 96] channels-last FP32
     device const float* weight [[buffer(1)]],     // PyTorch layout [1, 96, 7]
     device const float* bias [[buffer(2)]],       // [1]
     device float* y [[buffer(3)]],                // [outLen] 24 kHz mono PCM
     constant MimiConv1dParams& p [[buffer(4)]],
+    device const float* hist [[buffer(5)]],       // Optional [histLen, 96] leading causal frames
     uint tgid [[threadgroup_position_in_grid]],
     uint tid [[thread_index_in_threadgroup]],
     uint sgid [[simdgroup_index_in_threadgroup]],
@@ -502,9 +517,14 @@ kernel void vocello_mimi_output_conv_96to1_f32(
         uint tLoc = idx / CIN;
         uint ci = idx - tLoc * CIN;
         int64_t gT = tStart + int64_t(tLoc);
-        xStage[tLoc][ci] = (gT >= 0 && gT < int64_t(p.inLen))
-            ? x[uint64_t(gT) * uint64_t(CIN) + uint64_t(ci)]
-            : 0.0f;
+        if (gT >= 0 && gT < int64_t(p.inLen)) {
+            uint tU = uint(gT);
+            xStage[tLoc][ci] = (tU < p.histLen)
+                ? hist[uint64_t(tU) * uint64_t(CIN) + uint64_t(ci)]
+                : x[uint64_t(tU - p.histLen) * uint64_t(CIN) + uint64_t(ci)];
+        } else {
+            xStage[tLoc][ci] = 0.0f;
+        }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -547,6 +567,7 @@ kernel void vocello_mimi_conv_transpose1d_tiled_f32(
     device const float* bias [[buffer(2)]],
     device float* y [[buffer(3)]],
     constant MimiConvTranspose1dParams& p [[buffer(4)]],
+    device const float* hist [[buffer(5)]],   // Optional leading p.histLen overlap frames
     uint3 tgid [[threadgroup_position_in_grid]],
     uint tid [[thread_index_in_threadgroup]],
     uint sgid [[simdgroup_index_in_threadgroup]]
@@ -579,7 +600,13 @@ kernel void vocello_mimi_conv_transpose1d_tiled_f32(
     for (uint k = phase; k < K; k += p.stride) {
         int64_t tIn = int64_t(qLoad) - int64_t(k / p.stride);
         bool xValid = (tIn >= 0) && (tIn < int64_t(p.inLen));
-        uint64_t xRowBase = xValid ? (uint64_t(tIn) * uint64_t(cIn)) : 0ULL;
+        device const float* xRow = nullptr;
+        if (xValid) {
+            uint tU = uint(tIn);
+            xRow = (tU < p.histLen)
+                ? (hist + uint64_t(tU) * uint64_t(cIn))
+                : (x + uint64_t(tU - p.histLen) * uint64_t(cIn));
+        }
 
         for (uint ciBase = 0; ciBase < cIn; ciBase += 16u) {
             threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -587,7 +614,7 @@ kernel void vocello_mimi_conv_transpose1d_tiled_f32(
             uint ci = ciBase + loadCol4;
             uint xIdx = loadRow * 16u + loadCol4;
             for (uint u = 0; u < 4u; ++u) {
-                xTile[xIdx + u] = (xValid && (ci + u) < cIn) ? x[xRowBase + uint64_t(ci + u)] : 0.0f;
+                xTile[xIdx + u] = (xValid && (ci + u) < cIn) ? xRow[ci + u] : 0.0f;
             }
 
             // PyTorch ConvTranspose1d weight [cIn, cOut, K]
@@ -645,6 +672,7 @@ kernel void vocello_mimi_dwconv1d_f32(
     device const float* bias [[buffer(2)]],
     device float* y [[buffer(3)]],
     constant MimiDWConv1dParams& p [[buffer(4)]],
+    device const float* hist [[buffer(5)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
     uint c = gid.x;
@@ -656,7 +684,11 @@ kernel void vocello_mimi_dwconv1d_f32(
     for (uint k = 0; k < p.kernelSize; ++k) {
         int64_t tIn = int64_t(tOut) + int64_t(k) - int64_t(p.padLeft);
         if (tIn >= 0 && tIn < int64_t(p.inLen)) {
-            acc += x[uint64_t(tIn) * uint64_t(p.channels) + uint64_t(c)] * wRow[k];
+            uint tU = uint(tIn);
+            float xv = (tU < p.histLen)
+                ? hist[uint64_t(tU) * uint64_t(p.channels) + uint64_t(c)]
+                : x[uint64_t(tU - p.histLen) * uint64_t(p.channels) + uint64_t(c)];
+            acc += xv * wRow[k];
         }
     }
     y[uint64_t(tOut) * uint64_t(p.channels) + uint64_t(c)] = acc;

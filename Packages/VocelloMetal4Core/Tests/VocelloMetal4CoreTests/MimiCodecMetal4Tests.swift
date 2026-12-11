@@ -724,6 +724,7 @@ final class MimiCodecMetal4Tests: XCTestCase {
             var padLeft: UInt32
             var padMode: UInt32
             var flags: UInt32
+            var histLen: UInt32
         }
 
         let runtime = try TestMetal4Runtime.make(maxArgumentBuffers: 8)
@@ -769,7 +770,7 @@ final class MimiCodecMetal4Tests: XCTestCase {
                 inLen: UInt32(tLen), outLen: UInt32(tLen),
                 inChannels: UInt32(cIn), outChannels: 1,
                 kernelSize: UInt32(kSize), stride: 1, dilation: 1,
-                padLeft: UInt32(kSize - 1), padMode: 0, flags: 1 | 8
+                padLeft: UInt32(kSize - 1), padMode: 0, flags: 1 | 8, histLen: 0
             ),
             label: "Test.OutConv96.P"
         )
@@ -780,6 +781,7 @@ final class MimiCodecMetal4Tests: XCTestCase {
             args.setAddress(bBuf.gpuAddress, index: 2)
             args.setAddress(yBuf.gpuAddress, index: 3)
             args.setAddress(pBuf.gpuAddress, index: 4)
+            args.setAddress(xBuf.gpuAddress, index: 5)
             encoder.setComputePipelineState(pipe)
             encoder.setArgumentTable(args)
             encoder.dispatchThreadgroups(
@@ -800,8 +802,9 @@ final class MimiCodecMetal4Tests: XCTestCase {
         }
         XCTAssertLessThan(maxErr, 1e-5, "vocello_mimi_output_conv_96to1_f32 batch maxErr=\(maxErr)")
 
-        // Streaming history mode: padLeft = 0, inLen = outLen + 6, hasBias = 0, clampUnit = 0.
-        let streamOutLen = tLen - (kSize - 1)
+        // Streaming split-history mode: histLen = 6 in separate histBuf, newFrames in newXBuf, padLeft = 0!
+        let streamHistLen = kSize - 1
+        let streamOutLen = tLen - streamHistLen
         var streamExpected = [Float](repeating: 0, count: streamOutLen)
         for t in 0 ..< streamOutLen {
             var acc: Float = 0
@@ -812,22 +815,27 @@ final class MimiCodecMetal4Tests: XCTestCase {
             }
             streamExpected[t] = acc
         }
+        let histSlice = Array(x[0 ..< (streamHistLen * cIn)])
+        let newSlice = Array(x[(streamHistLen * cIn)...])
+        let histBuf = try runtime.makeSharedBuffer(copying: histSlice, label: "Test.OutConv96.Hist")
+        let newXBuf = try runtime.makeSharedBuffer(copying: newSlice, label: "Test.OutConv96.NewX")
         let streamYBuf = try runtime.makeSharedBuffer(byteCount: streamOutLen * 4, label: "Test.OutConv96.StreamY")
         let streamPBuf = try runtime.makeConstantBuffer(
             Conv1DParams(
                 inLen: UInt32(tLen), outLen: UInt32(streamOutLen),
                 inChannels: UInt32(cIn), outChannels: 1,
                 kernelSize: UInt32(kSize), stride: 1, dilation: 1,
-                padLeft: 0, padMode: 0, flags: 0
+                padLeft: 0, padMode: 0, flags: 0, histLen: UInt32(streamHistLen)
             ),
             label: "Test.OutConv96.StreamP"
         )
-        try runtime.submitAndWait(temporaryBuffers: [xBuf, wBuf, bBuf, streamYBuf, streamPBuf]) { encoder, args in
-            args.setAddress(xBuf.gpuAddress, index: 0)
+        try runtime.submitAndWait(temporaryBuffers: [histBuf, newXBuf, wBuf, bBuf, streamYBuf, streamPBuf]) { encoder, args in
+            args.setAddress(newXBuf.gpuAddress, index: 0)
             args.setAddress(wBuf.gpuAddress, index: 1)
             args.setAddress(bBuf.gpuAddress, index: 2)
             args.setAddress(streamYBuf.gpuAddress, index: 3)
             args.setAddress(streamPBuf.gpuAddress, index: 4)
+            args.setAddress(histBuf.gpuAddress, index: 5)
             encoder.setComputePipelineState(pipe)
             encoder.setArgumentTable(args)
             encoder.dispatchThreadgroups(

@@ -176,6 +176,42 @@ struct TalkerBatchSampleMeta {
     uint32_t seenMaskStride;    // >= vocabSize (aligned)
 };
 
+struct TalkerCPFusedAttnParams {
+    uint32_t seqLen;            // 1 or 2
+    uint32_t numQHeads;
+    uint32_t numKVHeads;
+    uint32_t headDim;
+    uint32_t posOffset;
+    float ropeTheta;
+    float rmsNormEps;
+    float scale;
+    uint32_t kvCapacity;
+    uint32_t flags;             // bit 0: normIsBF16, bit 2: kvIsFP32
+};
+
+struct TalkerBatchCPFusedAttnParams {
+    uint32_t batchSize;         // 1..4
+    uint32_t seqPerRow;         // 1 or 2
+    uint32_t numQHeads;
+    uint32_t numKVHeads;
+    uint32_t headDim;
+    float ropeTheta;
+    float rmsNormEps;
+    float scale;
+    uint32_t kvCapacity;
+    uint32_t flags;             // bit 0: normIsBF16, bit 2: kvIsFP32
+    uint32_t activeMask;        // bit b = 1 if slot b is active
+    uint32_t reserved;
+    uint32_t posOffsets[4];
+}; // 64 bytes exact
+
+struct TalkerCPSampleEmbedParams {
+    uint32_t dim;               // hiddenSize
+    uint32_t vocabSize;         // cpVocabSize
+    uint32_t isF32;             // 1: F32 embed table, 0: BF16 embed table
+    uint32_t reserved;
+};
+
 inline float talker_silu(float x) {
     if (x >= 0.0f) {
         return x / (1.0f + exp(-x));
@@ -3713,4 +3749,432 @@ kernel void vocello_talker_batch_sample_and_introspect_f32(
         tgLogits, sgFloat, sgUint, anyNonFiniteShared, sharedScalars, tVals, tIdxs,
         tid, sgid, lane
     );
+}
+
+// ---------------------------------------------------------------------------
+// 7. Phase 3A Occupancy-Safe CodePredictor Head Fusions (0-ULP Bit-Identical)
+//    - Fused QK-Norm + 1D Split-Half RoPE + KV Append + Online-Softmax GQA SDPA
+//      (eliminates 75 dispatches + 75 .device barriers/frame in B=1 & B=1..4)
+//    - Fused CP Sample + Next-Pass Codec Embedding Copy
+//      (eliminates 14 dispatches + 14 .device barriers/frame, and 14 blits on 0.6B)
+// ---------------------------------------------------------------------------
+inline void cp_fused_qk_rope_kv_sdpa_body(
+    device const float* qIn,
+    device const float* kIn,
+    device const float* vIn,
+    device const void* qNormW,
+    device const void* kNormW,
+    device void* kSlice,
+    device void* vSlice,
+    device float* sdpaOut,
+    uint batchRowBase,
+    uint seqPerRow,
+    uint posOffset,
+    uint numQHeads,
+    uint numKVHeads,
+    uint D,
+    uint kvCapacity,
+    float ropeTheta,
+    float rmsNormEps,
+    float scale,
+    bool normIsBF16,
+    bool kvIsFP32,
+    uint kvh,
+    uint sgid,
+    uint lane,
+    threadgroup float* kNew,
+    threadgroup float* vNew,
+    threadgroup float* qScratch
+) {
+    const uint halfD = D >> 1;
+    const uint gqaRatio = numQHeads / numKVHeads;
+    const uint kvStride = numKVHeads * D;
+    const uint qStride = numQHeads * D;
+
+    // Phase 1A: K-Norm into TG SRAM (sgid 0).
+    if (sgid == 0u) {
+        for (uint t = 0u; t < seqPerRow; ++t) {
+            uint flatRow = batchRowBase + t;
+            uint64_t inBase = uint64_t(flatRow) * uint64_t(kvStride) + uint64_t(kvh * D);
+            threadgroup float* kn = kNew + t * 128u;
+            float sumSq = 0.0f;
+            for (uint d = lane; d < D; d += 32u) {
+                float v = kIn[inBase + d];
+                kn[d] = v;
+                sumSq += v * v;
+            }
+            sumSq = simd_sum(sumSq);
+            float invRms = rsqrt(sumSq / float(D) + rmsNormEps);
+            for (uint d = lane; d < D; d += 32u) {
+                float w = normIsBF16 ? float(((device const bfloat*)kNormW)[d]) : ((device const float*)kNormW)[d];
+                kn[d] = kn[d] * invRms * w;
+            }
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    // Phase 1B: 1D Split-Half RoPE on K, KV Cache Append, and exact post-KV-precision TG staging.
+    if (sgid == 0u) {
+        for (uint t = 0u; t < seqPerRow; ++t) {
+            uint absPos = posOffset + t;
+            if (absPos >= kvCapacity) continue;
+            uint flatRow = batchRowBase + t;
+            uint64_t inBase = uint64_t(flatRow) * uint64_t(kvStride) + uint64_t(kvh * D);
+            uint64_t kvBase = uint64_t(absPos) * uint64_t(kvStride) + uint64_t(kvh * D);
+            threadgroup float* kn = kNew + t * 128u;
+            threadgroup float* vn = vNew + t * 128u;
+            for (uint pair = lane; pair < halfD; pair += 32u) {
+                float exponent = float(2u * pair) / float(D);
+                float invFreq = 1.0f / pow(ropeTheta, exponent);
+                float angle = float(absPos) * invFreq;
+                float c = cos(angle);
+                float s = sin(angle);
+                float x0 = kn[pair];
+                float x1 = kn[pair + halfD];
+                float y0 = x0 * c - x1 * s;
+                float y1 = x1 * c + x0 * s;
+                float vv0 = vIn[inBase + pair];
+                float vv1 = vIn[inBase + pair + halfD];
+                if (kvIsFP32) {
+                    device float* kCache = (device float*)kSlice;
+                    device float* vCache = (device float*)vSlice;
+                    kCache[kvBase + pair] = y0;
+                    kCache[kvBase + pair + halfD] = y1;
+                    vCache[kvBase + pair] = vv0;
+                    vCache[kvBase + pair + halfD] = vv1;
+                    kn[pair] = y0;
+                    kn[pair + halfD] = y1;
+                    vn[pair] = vv0;
+                    vn[pair + halfD] = vv1;
+                } else {
+                    half hy0 = half(y0);
+                    half hy1 = half(y1);
+                    half hv0 = half(vv0);
+                    half hv1 = half(vv1);
+                    device half* kCache = (device half*)kSlice;
+                    device half* vCache = (device half*)vSlice;
+                    kCache[kvBase + pair] = hy0;
+                    kCache[kvBase + pair + halfD] = hy1;
+                    vCache[kvBase + pair] = hv0;
+                    vCache[kvBase + pair + halfD] = hv1;
+                    kn[pair] = float(hy0);
+                    kn[pair + halfD] = float(hy1);
+                    vn[pair] = float(hv0);
+                    vn[pair + halfD] = float(hv1);
+                }
+            }
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    // Phase 2: All gqaRatio Q heads in parallel (Q-Norm -> 1D RoPE in TG SRAM -> Online-Softmax SDPA).
+    const uint qh = kvh * gqaRatio + sgid;
+    threadgroup float* qs = qScratch + sgid * 128u;
+    const uint cachedEnd = min(posOffset, kvCapacity);
+
+    for (uint t = 0u; t < seqPerRow; ++t) {
+        uint flatRow = batchRowBase + t;
+        uint64_t qBase = uint64_t(flatRow) * uint64_t(qStride) + uint64_t(qh * D);
+
+        float sumSq = 0.0f;
+        for (uint d = lane; d < D; d += 32u) {
+            float v = qIn[qBase + d];
+            qs[d] = v;
+            sumSq += v * v;
+        }
+        sumSq = simd_sum(sumSq);
+        float invRms = rsqrt(sumSq / float(D) + rmsNormEps);
+        for (uint d = lane; d < D; d += 32u) {
+            float w = normIsBF16 ? float(((device const bfloat*)qNormW)[d]) : ((device const float*)qNormW)[d];
+            qs[d] = qs[d] * invRms * w;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        uint absPos = posOffset + t;
+        for (uint pair = lane; pair < halfD; pair += 32u) {
+            float exponent = float(2u * pair) / float(D);
+            float invFreq = 1.0f / pow(ropeTheta, exponent);
+            float angle = float(absPos) * invFreq;
+            float c = cos(angle);
+            float s = sin(angle);
+            float x0 = qs[pair];
+            float x1 = qs[pair + halfD];
+            qs[pair] = x0 * c - x1 * s;
+            qs[pair + halfD] = x1 * c + x0 * s;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        float runningMax = -INFINITY;
+        float runningSum = 0.0f;
+        if (D == 128u) {
+            uint d4 = lane * 4u;
+            float4 q4 = float4(qs[d4], qs[d4 + 1u], qs[d4 + 2u], qs[d4 + 3u]);
+            float4 acc4 = float4(0.0f);
+            for (uint slot = 0u; slot < cachedEnd; ++slot) {
+                sdpa_attend_slot_d128(slot, kvStride, kvh, lane, scale, kvIsFP32, kSlice, vSlice, q4, runningMax, runningSum, acc4);
+            }
+            for (uint lt = 0u; lt <= t; ++lt) {
+                if (posOffset + lt < kvCapacity) {
+                    threadgroup const float* kn = kNew + lt * 128u;
+                    threadgroup const float* vn = vNew + lt * 128u;
+                    float4 k4 = float4(kn[d4], kn[d4 + 1u], kn[d4 + 2u], kn[d4 + 3u]);
+                    float4 v4 = float4(vn[d4], vn[d4 + 1u], vn[d4 + 2u], vn[d4 + 3u]);
+                    float dotVal = simd_sum(dot(q4, k4)) * scale;
+                    float newMax = (isnan(dotVal) || dotVal > runningMax) ? dotVal : runningMax;
+                    float rescale = (runningMax == -INFINITY && !isnan(newMax)) ? 0.0f : exp(runningMax - newMax);
+                    float w = (dotVal == -INFINITY && newMax == -INFINITY) ? 0.0f : exp(dotVal - newMax);
+                    acc4 = acc4 * rescale + w * v4;
+                    runningSum = runningSum * rescale + w;
+                    runningMax = newMax;
+                }
+            }
+            *(device float4*)(sdpaOut + qBase + uint64_t(d4)) = acc4 * (1.0f / runningSum);
+        } else {
+            float q0 = (lane       < D) ? qs[lane      ] : 0.0f;
+            float q1 = (lane + 32u < D) ? qs[lane + 32u] : 0.0f;
+            float q2 = (lane + 64u < D) ? qs[lane + 64u] : 0.0f;
+            float q3 = (lane + 96u < D) ? qs[lane + 96u] : 0.0f;
+            float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;
+            for (uint slot = 0u; slot < cachedEnd; ++slot) {
+                sdpa_attend_slot(slot, kvStride, kvh, D, lane, scale, kvIsFP32, kSlice, vSlice, q0, q1, q2, q3, runningMax, runningSum, acc0, acc1, acc2, acc3);
+            }
+            for (uint lt = 0u; lt <= t; ++lt) {
+                if (posOffset + lt < kvCapacity) {
+                    threadgroup const float* kn = kNew + lt * 128u;
+                    threadgroup const float* vn = vNew + lt * 128u;
+                    float k0 = (lane       < D) ? kn[lane      ] : 0.0f;
+                    float k1 = (lane + 32u < D) ? kn[lane + 32u] : 0.0f;
+                    float k2 = (lane + 64u < D) ? kn[lane + 64u] : 0.0f;
+                    float k3 = (lane + 96u < D) ? kn[lane + 96u] : 0.0f;
+                    float v0 = (lane       < D) ? vn[lane      ] : 0.0f;
+                    float v1 = (lane + 32u < D) ? vn[lane + 32u] : 0.0f;
+                    float v2 = (lane + 64u < D) ? vn[lane + 64u] : 0.0f;
+                    float v3 = (lane + 96u < D) ? vn[lane + 96u] : 0.0f;
+                    float dotVal = simd_sum(q0 * k0 + q1 * k1 + q2 * k2 + q3 * k3) * scale;
+                    float newMax = (isnan(dotVal) || dotVal > runningMax) ? dotVal : runningMax;
+                    float rescale = (runningMax == -INFINITY && !isnan(newMax)) ? 0.0f : exp(runningMax - newMax);
+                    float w = (dotVal == -INFINITY && newMax == -INFINITY) ? 0.0f : exp(dotVal - newMax);
+                    acc0 = acc0 * rescale + w * v0;
+                    acc1 = acc1 * rescale + w * v1;
+                    acc2 = acc2 * rescale + w * v2;
+                    acc3 = acc3 * rescale + w * v3;
+                    runningSum = runningSum * rescale + w;
+                    runningMax = newMax;
+                }
+            }
+            float invSum = 1.0f / runningSum;
+            if (lane       < D) sdpaOut[qBase + lane      ] = acc0 * invSum;
+            if (lane + 32u < D) sdpaOut[qBase + lane + 32u] = acc1 * invSum;
+            if (lane + 64u < D) sdpaOut[qBase + lane + 64u] = acc2 * invSum;
+            if (lane + 96u < D) sdpaOut[qBase + lane + 96u] = acc3 * invSum;
+        }
+    }
+}
+
+// Grid: (numKVHeads, 1, 1), TG: (32 * gqaRatio, 1, 1), gqaRatio <= 8, seqLen <= 2
+kernel void vocello_talker_cp_fused_qk_rope_kv_sdpa_f32(
+    device const float* qIn [[buffer(0)]],
+    device const float* kIn [[buffer(1)]],
+    device const float* vIn [[buffer(2)]],
+    device const void* qNormW [[buffer(3)]],
+    device const void* kNormW [[buffer(4)]],
+    device void* kCacheRaw [[buffer(5)]],
+    device void* vCacheRaw [[buffer(6)]],
+    device float* sdpaOut [[buffer(7)]],
+    constant TalkerCPFusedAttnParams& p [[buffer(8)]],
+    uint tgid [[threadgroup_position_in_grid]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    if (tgid >= p.numKVHeads) return;
+    threadgroup float kNew[2 * 128];
+    threadgroup float vNew[2 * 128];
+    threadgroup float qScratch[8 * 128];
+
+    cp_fused_qk_rope_kv_sdpa_body(
+        qIn, kIn, vIn, qNormW, kNormW, kCacheRaw, vCacheRaw, sdpaOut,
+        0u, p.seqLen, p.posOffset,
+        p.numQHeads, p.numKVHeads, p.headDim, p.kvCapacity,
+        p.ropeTheta, p.rmsNormEps, p.scale,
+        (p.flags & 1u) != 0u, (p.flags & 4u) != 0u,
+        tgid, sgid, lane,
+        kNew, vNew, qScratch
+    );
+}
+
+// Grid: (numKVHeads, 1, batchSize), TG: (32 * gqaRatio, 1, 1), gqaRatio <= 8, seqPerRow <= 2
+kernel void vocello_talker_batch_cp_fused_qk_rope_kv_sdpa_f32(
+    device const float* qIn [[buffer(0)]],
+    device const float* kIn [[buffer(1)]],
+    device const float* vIn [[buffer(2)]],
+    device const void* qNormW [[buffer(3)]],
+    device const void* kNormW [[buffer(4)]],
+    device void* kCacheRaw [[buffer(5)]],
+    device void* vCacheRaw [[buffer(6)]],
+    device float* sdpaOut [[buffer(7)]],
+    constant TalkerBatchCPFusedAttnParams& p [[buffer(8)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    uint kvh = tgid.x;
+    uint b = tgid.z;
+    if (b >= p.batchSize || kvh >= p.numKVHeads) return;
+
+    const uint D = p.headDim;
+    const uint gqaRatio = p.numQHeads / p.numKVHeads;
+    const uint batchRowBase = b * p.seqPerRow;
+
+    if ((p.activeMask & (1u << b)) == 0u) {
+        const uint qh = kvh * gqaRatio + sgid;
+        const uint qStride = p.numQHeads * D;
+        for (uint t = 0u; t < p.seqPerRow; ++t) {
+            uint64_t qBase = uint64_t(batchRowBase + t) * uint64_t(qStride) + uint64_t(qh * D);
+            if (lane       < D) sdpaOut[qBase + lane      ] = 0.0f;
+            if (lane + 32u < D) sdpaOut[qBase + lane + 32u] = 0.0f;
+            if (lane + 64u < D) sdpaOut[qBase + lane + 64u] = 0.0f;
+            if (lane + 96u < D) sdpaOut[qBase + lane + 96u] = 0.0f;
+        }
+        return;
+    }
+
+    const bool kvIsFP32 = (p.flags & 4u) != 0u;
+    const uint kvStride = p.numKVHeads * D;
+    const uint64_t kvElemBytes = kvIsFP32 ? 4ULL : 2ULL;
+    const uint64_t kvBatchByteOffset = uint64_t(b) * uint64_t(p.kvCapacity) * uint64_t(kvStride) * kvElemBytes;
+    device void* kSlice = ((device uint8_t*)kCacheRaw) + kvBatchByteOffset;
+    device void* vSlice = ((device uint8_t*)vCacheRaw) + kvBatchByteOffset;
+
+    threadgroup float kNew[2 * 128];
+    threadgroup float vNew[2 * 128];
+    threadgroup float qScratch[8 * 128];
+
+    cp_fused_qk_rope_kv_sdpa_body(
+        qIn, kIn, vIn, qNormW, kNormW, kSlice, vSlice, sdpaOut,
+        batchRowBase, p.seqPerRow, p.posOffsets[b],
+        p.numQHeads, p.numKVHeads, D, p.kvCapacity,
+        p.ropeTheta, p.rmsNormEps, p.scale,
+        (p.flags & 1u) != 0u, kvIsFP32,
+        kvh, sgid, lane,
+        kNew, vNew, qScratch
+    );
+}
+
+inline void cp_embed_row_coop(
+    int32_t tok,
+    device const void* embedTable,
+    device float* embedOut,
+    uint64_t dstBase,
+    uint dim,
+    uint vocabSize,
+    bool isF32,
+    uint tid
+) {
+    if (tok < 0 || uint(tok) >= vocabSize) {
+        for (uint d = tid; d < dim; d += 256u) {
+            embedOut[dstBase + d] = NAN;
+        }
+        return;
+    }
+    if (isF32) {
+        device const float* src = ((device const float*)embedTable) + uint64_t(tok) * uint64_t(dim);
+        for (uint d = tid; d < dim; d += 256u) {
+            embedOut[dstBase + d] = src[d];
+        }
+    } else {
+        device const bfloat* src = ((device const bfloat*)embedTable) + uint64_t(tok) * uint64_t(dim);
+        for (uint d = tid; d < dim; d += 256u) {
+            embedOut[dstBase + d] = float(src[d]);
+        }
+    }
+}
+
+// Fused CP Sample + Next-Pass Codec Embedding Lookup (B=1).
+// Grid: (1, 1, 1), TG: (256, 1, 1)
+kernel void vocello_talker_cp_sample_and_embed_f32(
+    device const float* logits [[buffer(0)]],
+    device uint8_t* seenMask [[buffer(1)]],
+    device int32_t* outCodes [[buffer(2)]],
+    device float* outIntrospect [[buffer(3)]],
+    constant TalkerSampleParams& p [[buffer(4)]],
+    device const void* embedTable [[buffer(5)]],
+    device float* embedOut [[buffer(6)]],
+    constant TalkerCPSampleEmbedParams& ep [[buffer(7)]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    threadgroup float tgLogits[4096];
+    threadgroup float sgFloat[8];
+    threadgroup uint sgUint[8];
+    threadgroup uint anyNonFiniteShared;
+    threadgroup float sharedScalars[2];
+    threadgroup float tVals[256];
+    threadgroup uint tIdxs[256];
+
+    talker_sample_and_introspect_body(
+        logits, seenMask, outCodes, outIntrospect, p,
+        tgLogits, sgFloat, sgUint, anyNonFiniteShared, sharedScalars, tVals, tIdxs,
+        tid, sgid, lane
+    );
+    threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+    int32_t tok = outCodes[p.outCodeOffset];
+    cp_embed_row_coop(tok, embedTable, embedOut, 0ULL, ep.dim, ep.vocabSize, ep.isF32 != 0u, tid);
+}
+
+// Fused Batched CP Sample + Next-Pass Codec Embedding Lookup (B=1..4).
+// Grid: (activeSpan, 1, 1), TG: (256, 1, 1)
+kernel void vocello_talker_batch_cp_sample_and_embed_f32(
+    device const float* logits [[buffer(0)]],
+    device uint8_t* seenMasks [[buffer(1)]],
+    device int32_t* outCodes [[buffer(2)]],
+    device float* outIntrospect [[buffer(3)]],
+    device const uint8_t* paramsSlots [[buffer(4)]],
+    constant TalkerBatchSampleMeta& meta [[buffer(5)]],
+    device const void* embedTable [[buffer(6)]],
+    device float* embedOut [[buffer(7)]],
+    constant TalkerCPSampleEmbedParams& ep [[buffer(8)]],
+    uint b [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    if (b >= meta.batchSize) return;
+    TalkerSampleParams p = *(device const TalkerSampleParams*)(paramsSlots + uint64_t(b) * 64u);
+    device int32_t* rowCodes = outCodes + uint64_t(b) * uint64_t(meta.codeGroupStride);
+    device float* rowIntrospect = outIntrospect + uint64_t(b) * 2u;
+    uint64_t dstBase = uint64_t(b) * uint64_t(ep.dim);
+
+    if ((meta.activeMask & (1u << b)) == 0u) {
+        if (tid == 0u) {
+            rowCodes[p.outCodeOffset] = 0;
+            if ((p.flags & 16u) != 0u) {
+                rowIntrospect[0] = 0.0f;
+                rowIntrospect[1] = 0.0f;
+            }
+        }
+        cp_embed_row_coop(0, embedTable, embedOut, dstBase, ep.dim, ep.vocabSize, ep.isF32 != 0u, tid);
+        return;
+    }
+
+    threadgroup float tgLogits[4096];
+    threadgroup float sgFloat[8];
+    threadgroup uint sgUint[8];
+    threadgroup uint anyNonFiniteShared;
+    threadgroup float sharedScalars[2];
+    threadgroup float tVals[256];
+    threadgroup uint tIdxs[256];
+
+    talker_sample_and_introspect_body(
+        logits + uint64_t(b) * uint64_t(p.vocabSize),
+        seenMasks + uint64_t(b) * uint64_t(meta.seenMaskStride),
+        rowCodes,
+        rowIntrospect,
+        p,
+        tgLogits, sgFloat, sgUint, anyNonFiniteShared, sharedScalars, tVals, tIdxs,
+        tid, sgid, lane
+    );
+    threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+    int32_t tok = rowCodes[p.outCodeOffset];
+    cp_embed_row_coop(tok, embedTable, embedOut, dstBase, ep.dim, ep.vocabSize, ep.isF32 != 0u, tid);
 }

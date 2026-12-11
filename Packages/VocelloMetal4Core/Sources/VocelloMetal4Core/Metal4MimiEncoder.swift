@@ -54,6 +54,7 @@ public final class Metal4MimiEncoder {
         var padLeft: UInt32
         var padMode: UInt32
         var flags: UInt32
+        var histLen: UInt32
     }
 
     private struct MimiLinearParams: BitwiseCopyable {
@@ -213,6 +214,9 @@ public final class Metal4MimiEncoder {
         }
         if let slidingWindow, slidingWindow > Int(UInt32.max) {
             throw Metal4Error.invalidInput("Mimi encoder slidingWindow \(slidingWindow) exceeds UInt32.max.")
+        }
+        guard runtime.maxArgumentBuffers >= 8 else {
+            throw Metal4Error.invalidInput("Metal4Runtime requires maxArgumentBuffers >= 8 for Mimi encoder.")
         }
 
         self.runtime = runtime
@@ -604,7 +608,8 @@ public final class Metal4MimiEncoder {
                 dilation: 1,
                 padLeft: UInt32(padLeft),
                 padMode: padMode,
-                flags: flags
+                flags: flags,
+                histLen: 0
             ))
             return idx
         }
@@ -722,6 +727,7 @@ public final class Metal4MimiEncoder {
             args.setAddress((resBuf ?? outBuf).gpuAddress, index: 4)
             args.setAddress(convParamBuf.gpuAddress + UInt64(pIdx * slotStride), index: 5)
             args.setAddress(outBuf.gpuAddress, index: 6)
+            args.setAddress(inBuf.gpuAddress, index: 7)
             if w.inChannels >= 16 && w.outChannels >= 16 {
                 encoder.setComputePipelineState(conv1dTiledPipe)
                 encoder.setArgumentTable(args)

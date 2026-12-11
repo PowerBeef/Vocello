@@ -111,6 +111,9 @@ fi
 if [ ! -s "$RESOURCES_DIR/VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib" ]; then
     fail "Required AOT Metal 4 shader library is missing or empty: VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
 fi
+if /usr/bin/strings -a "$RESOURCES_DIR/VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib" | grep -Eq '/Users/|/private/var/folders/'; then
+    fail "AOT Metal 4 shader library leaks local build paths: VocelloMetal4Shaders.bundle/Contents/Resources/default.metallib"
+fi
 if find "$APP_PATH" -name "*.metal" -print -quit | grep -q .; then
     fail "Raw .metal shader sources must not be packaged into the release app bundle"
 fi

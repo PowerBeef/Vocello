@@ -413,6 +413,16 @@ class IOSReleaseArtifactVerificationTests(unittest.TestCase):
                     module._validate_bundle_hygiene(app, "export", "Vocello")
 
             (app / "helper").unlink()
+            leaked_metallib_path = str(Path("/").joinpath("Users", "builder", "Shaders", "TalkerKernels.metal")).encode()
+            def leaked_metallib_tool(arguments: list[str]) -> tuple[bytes, bytes]:
+                if arguments[0] == "/usr/bin/strings" and arguments[-1].endswith("default.metallib"):
+                    return leaked_metallib_path + b"\n", b""
+                return b"", b""
+
+            with mock.patch.object(module, "_run_bytes", side_effect=leaked_metallib_tool):
+                with self.assertRaisesRegex(module.VerificationError, r"default\.metallib.*prohibited release"):
+                    module._validate_bundle_hygiene(app, "export", "Vocello")
+
             (shader_bundle / "default.metallib").unlink()
             with mock.patch.object(module, "_run_bytes", return_value=(b"", b"")):
                 with self.assertRaisesRegex(module.VerificationError, "AOT Metal 4 shader library"):

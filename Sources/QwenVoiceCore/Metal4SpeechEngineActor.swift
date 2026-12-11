@@ -37,6 +37,15 @@ actor Metal4SpeechEngineActor {
     }
 
     private var runtime: Metal4Runtime?
+    /// Previously poisoned runtimes whose GPU work did not finish within the
+    /// bounded teardown wait. Retained here until `drainAllInFlightSubmissions(timeoutMS: 0)`
+    /// confirms GPU completion so `RetainedInFlightSubmission` keeps mapped
+    /// weight and temporary buffers alive (preventing premature `munmap`).
+    private var retiringRuntimes: [Metal4Runtime] = []
+    /// Monotonically incremented whenever a poisoned `Metal4Runtime` is retired,
+    /// allowing callers (such as `Metal4GenerationBridge.runBatch`) to detect a
+    /// fatal GPU fault even after `defer` has already torn down the runtime.
+    private var runtimeFaultEpoch: UInt64 = 0
     private var synthesizer: Metal4Qwen3Synthesizer?
     private var loadedKey: LoadKey?
     private var standaloneAudioSeal: (url: URL, generator: Metal4AudioSealGenerator)?
@@ -68,6 +77,44 @@ actor Metal4SpeechEngineActor {
         runtime?.attachedResidencySetCount ?? 0
     }
 
+    func runtimeFaultEpochValue() -> UInt64 {
+        runtimeFaultEpoch
+    }
+
+    private func pruneRetiringRuntimes() {
+        guard !retiringRuntimes.isEmpty else { return }
+        retiringRuntimes.removeAll { $0.drainAllInFlightSubmissions(timeoutMS: 0) }
+    }
+
+    private func retireRuntime(_ rt: Metal4Runtime, timeoutMS: UInt64 = 100) {
+        let drained = rt.drainAllInFlightSubmissions(timeoutMS: timeoutMS)
+        if rt.isPoisoned {
+            runtimeFaultEpoch &+= 1
+        }
+        standaloneAudioSeal?.generator.hibernate()
+        standaloneAudioSeal = nil
+        synthesizer?.hibernate()
+        synthesizer = nil
+        loadedKey = nil
+        clonePromptCache.removeAll(keepingCapacity: false)
+        clonePromptLRUOrder.removeAll(keepingCapacity: false)
+        if !drained {
+            retiringRuntimes.append(rt)
+        }
+        if runtime === rt {
+            runtime = nil
+        }
+    }
+
+    private func drainAndTearDownIfPoisoned(timeoutMS: UInt64 = 100) {
+        pruneRetiringRuntimes()
+        guard let rt = runtime else { return }
+        _ = rt.drainAllInFlightSubmissions(timeoutMS: timeoutMS)
+        if rt.isPoisoned {
+            retireRuntime(rt, timeoutMS: 0)
+        }
+    }
+
     /// Ensures the Metal 4 synthesizer for `modelID` at `modelDirectory` is
     /// mapped and awake. Returns `true` if a cold model load ran, `false` if
     /// already mapped (including fast `~22 ms` wake from hibernation).
@@ -79,6 +126,7 @@ actor Metal4SpeechEngineActor {
         slidingWindow: Int?,
         splitHalfRotary: Bool
     ) async throws -> Bool {
+        pruneRetiringRuntimes()
         let desired = LoadKey(
             modelID: modelID,
             modelDirectory: modelDirectory.standardizedFileURL,
@@ -88,6 +136,7 @@ actor Metal4SpeechEngineActor {
         )
         if let current = loadedKey,
            let synth = synthesizer,
+           runtime?.isPoisoned != true,
            current.modelID == desired.modelID,
            current.modelDirectory == desired.modelDirectory,
            current.slidingWindow == desired.slidingWindow,
@@ -103,14 +152,18 @@ actor Metal4SpeechEngineActor {
         // peak footprint never stacks two models simultaneously.
         lifecycleEpoch &+= 1
         let loadEpoch = lifecycleEpoch
-        synthesizer?.hibernate()
-        synthesizer = nil
-        loadedKey = nil
-        clonePromptCache.removeAll(keepingCapacity: false)
-        clonePromptLRUOrder.removeAll(keepingCapacity: false)
+        if let existing = runtime, existing.isPoisoned {
+            retireRuntime(existing, timeoutMS: 100)
+        } else {
+            synthesizer?.hibernate()
+            synthesizer = nil
+            loadedKey = nil
+            clonePromptCache.removeAll(keepingCapacity: false)
+            clonePromptLRUOrder.removeAll(keepingCapacity: false)
+        }
 
         let rt: Metal4Runtime
-        if let existing = runtime {
+        if let existing = runtime, !existing.isPoisoned {
             rt = existing
         } else {
             rt = try Metal4Runtime()
@@ -146,13 +199,23 @@ actor Metal4SpeechEngineActor {
         return true
     }
 
-    /// Fast hibernation (`~5 ms`): detaches every `MTLResidencySet`, issues
-    /// `MADV_DONTNEED` on clean mapped weight pages, and clears transient
-    /// prefix/primed-decoder caches while retaining parsed model metadata for
-    /// instant `~22 ms` wake on the next take.
+    /// Fast hibernation (`~5 ms`): boundedly drains any in-flight GPU work,
+    /// detaches every `MTLResidencySet`, issues `MADV_DONTNEED` on clean mapped
+    /// weight pages, and clears transient prefix/primed-decoder caches while
+    /// retaining parsed model metadata for instant `~22 ms` wake on the next take.
+    /// Returns `false` when no synthesizer remains hibernated (including when a
+    /// poisoned runtime forced a full teardown).
     @discardableResult
     func hibernate() -> Bool {
         lifecycleEpoch &+= 1
+        pruneRetiringRuntimes()
+        if let rt = runtime {
+            _ = rt.drainAllInFlightSubmissions(timeoutMS: 100)
+            if rt.isPoisoned {
+                retireRuntime(rt, timeoutMS: 0)
+                return false
+            }
+        }
         standaloneAudioSeal?.generator.hibernate()
         standaloneAudioSeal = nil
         clonePromptCache.removeAll(keepingCapacity: false)
@@ -162,9 +225,19 @@ actor Metal4SpeechEngineActor {
         return true
     }
 
-    /// Drops the resident synthesizer and cached prompts completely.
+    /// Drops the resident synthesizer and cached prompts completely, draining any
+    /// in-flight GPU submissions first and retiring a poisoned runtime so the
+    /// next request starts on a clean command queue and allocator.
     func unload() {
         lifecycleEpoch &+= 1
+        pruneRetiringRuntimes()
+        if let rt = runtime {
+            _ = rt.drainAllInFlightSubmissions(timeoutMS: 100)
+            if rt.isPoisoned {
+                retireRuntime(rt, timeoutMS: 0)
+                return
+            }
+        }
         standaloneAudioSeal?.generator.hibernate()
         standaloneAudioSeal = nil
         synthesizer?.hibernate()
@@ -212,6 +285,7 @@ actor Metal4SpeechEngineActor {
             synth.wake()
         }
         try Task.checkCancellation()
+        defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
         let prompt = try synth.extractVoiceClonePrompt(
             referenceAudio24kHz: referenceAudio24kHz,
             refText: refText,
@@ -244,6 +318,7 @@ actor Metal4SpeechEngineActor {
         if synth.isHibernated {
             synth.wake()
         }
+        defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
         return try synth.synthesize(
             request,
             onAudioChunk: onAudioChunk,
@@ -267,6 +342,7 @@ actor Metal4SpeechEngineActor {
         if synth.isHibernated {
             synth.wake()
         }
+        defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
         return try synth.synthesizeBatch(
             requests,
             batchSize: batchSize,
@@ -281,6 +357,10 @@ actor Metal4SpeechEngineActor {
     /// AudioSeal never lingers in GPU residency between takes (CP-2).
     func markPCM(_ pcm: [Float], weightsURL: URL) throws -> [Float] {
         try Task.checkCancellation()
+        pruneRetiringRuntimes()
+        if let existing = runtime, existing.isPoisoned {
+            retireRuntime(existing, timeoutMS: 100)
+        }
         let rt: Metal4Runtime
         if let existing = runtime {
             rt = existing
@@ -299,7 +379,13 @@ actor Metal4SpeechEngineActor {
             standaloneAudioSeal = (url: standardized, generator: created)
             generator = created
         }
-        defer { generator.hibernate() }
+        defer {
+            _ = rt.drainAllInFlightSubmissions(timeoutMS: 100)
+            generator.hibernate()
+            if rt.isPoisoned {
+                retireRuntime(rt, timeoutMS: 0)
+            }
+        }
         try Task.checkCancellation()
         return try generator.watermark(pcm: pcm)
     }
@@ -333,6 +419,7 @@ actor Metal4SpeechEngineActor {
         if synth.isHibernated {
             synth.wake()
         }
+        defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
         let encInput: [Float]
         if trailingSilenceSamples > 0 {
             encInput = samples + [Float](repeating: 0, count: trailingSilenceSamples)
@@ -398,6 +485,7 @@ actor Metal4SpeechEngineActor {
         if synth.isHibernated {
             synth.wake()
         }
+        defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
         mimiDecoder.resetStreamingState()
         defer { mimiDecoder.resetStreamingState() }
 

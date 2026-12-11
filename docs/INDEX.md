@@ -11,7 +11,7 @@
 
 ## docs/reference
 
-- [app-store-listing.md](reference/app-store-listing.md): Live App Store listing record for Vocello for iPhone 3.2.0 (en-US, READY_FOR_SALE since 2026-12-06 at 147 territories; EU-27 pending EU DSA trader verification under BKL-41). Any update to App Store Connect requires an explicit maintainer request.
+- [app-store-listing.md](reference/app-store-listing.md): Live App Store listing record for Vocello for iPhone 3.2.1 (READY_FOR_DISTRIBUTION across 174 territories including EU-27, 12 locales) plus the unpublished 4.0.0 Metal 4 draft notes ahead of v4.0.0-ios.1 submission. Any update to App Store Connect requires an explicit maintainer request.
 - [cli.md](reference/cli.md): The vocello CLI, the user-facing generation surface and deterministic benchmark/test driver over the same in-process engine as the app.
 - [content-rights-review.md](reference/content-rights-review.md): The maintainer's recorded privacy, region and content-rights decisions for the 3.2 App Store submission, with the evidence behind them for model artifacts, built-in voice previews, marketing audio, product artwork and the App Store Connect declarations.
 - [development-history.md](reference/development-history.md): Point-in-time forensic development history and institutional memory from v1.0.0 through v3.1.0 (dea8ec6e, Nov 20, 2026) — architectural eras, releases, harness transitions, development-hell postmortems, measurement traps and anti-regression rules (predates the Nov 21-25 3.2.0 pivot).

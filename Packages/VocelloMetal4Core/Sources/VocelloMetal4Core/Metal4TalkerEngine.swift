@@ -425,6 +425,10 @@ public final class Metal4TalkerEngine {
     let runtime: Metal4Runtime
     let mapped: MappedSafetensors
     private let residencySet: any MTLResidencySet
+    /// Pre-coalesced page-aligned byte spans for active Talker + Code Predictor weights
+    /// (explicitly excluding the 315 MB `talker.model.text_embedding.*` table and
+    /// `speaker_encoder.*` so `wake()` never prefetches cold pages via `MADV_WILLNEED`).
+    internal let wakePrefetchByteRanges: [Range<Int>]
     private var liveBatchSessions: [WeakBatchSession] = []
     let codecEmbedTablePtrsBuf: (any MTLBuffer)?
     let codecEmbedSumFlags: UInt32
@@ -974,6 +978,15 @@ public final class Metal4TalkerEngine {
             self.codecEmbedSumFlags = 0
         }
 
+        self.wakePrefetchByteRanges = mapped.coalescedPageAlignedRanges(
+            mapped.tensors.values.compactMap { view in
+                guard view.name.hasPrefix("talker."),
+                      !view.name.hasPrefix("talker.model.text_embedding.") else {
+                    return nil
+                }
+                return view.byteOffset ..< (view.byteOffset + view.byteLength)
+            }
+        )
         var residentBuffers: [any MTLBuffer] = [mapped.buffer]
         if let ptrsBuf = self.codecEmbedTablePtrsBuf {
             residentBuffers.append(ptrsBuf)
@@ -1073,11 +1086,12 @@ public final class Metal4TalkerEngine {
         isHibernated = true
     }
 
-    /// Re-attaches weight residency ahead of synthesis (also invoked automatically on demand).
+    /// Re-attaches weight residency ahead of synthesis (also invoked automatically on demand),
+    /// prefetching only active Talker/Code-Predictor pages while keeping `text_embedding` demand-paged.
     public func wake() {
         guard isHibernated else { return }
         runtime.attachResidencySet(residencySet)
-        mapped.retainResidency(adviseIfFirst: true)
+        mapped.retainResidency(willNeedByteRanges: wakePrefetchByteRanges)
         isHibernated = false
     }
 

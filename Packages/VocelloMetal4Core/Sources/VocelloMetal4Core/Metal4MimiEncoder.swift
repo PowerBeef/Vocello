@@ -145,6 +145,7 @@ public final class Metal4MimiEncoder {
     private let runtime: Metal4Runtime
     private let mapped: MappedSafetensors
     private let residencySet: any MTLResidencySet
+    internal let wakePrefetchByteRanges: [Range<Int>]
 
     private let initConv: ConvWeights
     private let seanetStages: [SeanetStageWeights]
@@ -450,6 +451,12 @@ public final class Metal4MimiEncoder {
             maxPositionEmbeddings: 8_000
         )
 
+        self.wakePrefetchByteRanges = mapped.coalescedPageAlignedRanges(
+            mapped.tensors.values.compactMap { view in
+                guard view.name.hasPrefix("encoder.") else { return nil }
+                return view.byteOffset ..< (view.byteOffset + view.byteLength)
+            }
+        )
         self.residencySet = try runtime.makeResidencySet(buffers: [mapped.buffer], label: "Vocello.MimiEnc.Residency")
         runtime.attachResidencySet(self.residencySet)
         mapped.retainResidency()
@@ -478,11 +485,12 @@ public final class Metal4MimiEncoder {
         isHibernated = true
     }
 
-    /// Re-attaches weight residency ahead of Mimi encoding (also invoked automatically on demand).
+    /// Re-attaches weight residency ahead of Mimi encoding (also invoked automatically on demand),
+    /// prefetching only `encoder.*` pages.
     public func wake() {
         guard isHibernated else { return }
         runtime.attachResidencySet(residencySet)
-        mapped.retainResidency(adviseIfFirst: true)
+        mapped.retainResidency(willNeedByteRanges: wakePrefetchByteRanges)
         isHibernated = false
     }
 

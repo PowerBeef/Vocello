@@ -96,6 +96,7 @@ public final class Metal4SpeakerEncoder {
     private let stagedBuffer: (any MTLBuffer)?
     private let persistentBuffers: [any MTLBuffer]
     private let residencySet: any MTLResidencySet
+    internal let wakePrefetchByteRanges: [Range<Int>]
     private let melFrontend: Metal4SpeakerMelFrontend
 
     private let block0: ConvWeights
@@ -383,6 +384,14 @@ public final class Metal4SpeakerEncoder {
         if let stagedBuf {
             residentBuffers.append(stagedBuf)
         }
+        self.wakePrefetchByteRanges = usesZeroCopy
+            ? mapped.coalescedPageAlignedRanges(
+                suffixToFullName.values.compactMap { fullName in
+                    guard let view = mapped.tensors[fullName] else { return nil }
+                    return view.byteOffset ..< (view.byteOffset + view.byteLength)
+                }
+            )
+            : []
         self.persistentBuffers = residentBuffers
         self.residencySet = try runtime.makeResidencySet(buffers: residentBuffers, label: "Vocello.ECAPA.Residency")
         runtime.attachResidencySet(self.residencySet)
@@ -422,12 +431,13 @@ public final class Metal4SpeakerEncoder {
         isHibernated = true
     }
 
-    /// Re-attaches weight residency ahead of speaker encoding (also invoked automatically on demand).
+    /// Re-attaches weight residency ahead of speaker encoding (also invoked automatically on demand),
+    /// prefetching only `speaker_encoder.*` pages when zero-copy mapped.
     public func wake() {
         guard isHibernated else { return }
         runtime.attachResidencySet(residencySet)
         if usesZeroCopyMappedBuffer {
-            mapped.retainResidency(adviseIfFirst: true)
+            mapped.retainResidency(willNeedByteRanges: wakePrefetchByteRanges)
         }
         isHibernated = false
     }

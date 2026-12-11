@@ -224,6 +224,15 @@
       "env": "QVOICE_SWIFTPM_RUNTIME_CACHE"
     },
     {
+      "id": "swiftpm-vocello-metal4-core",
+      "path": "build/cache/swiftpm/vocello-metal4-core",
+      "class": "cache",
+      "owner": "Owned Vocello Metal 4 Core SwiftPM commands",
+      "cleanup": "aggressive",
+      "retention": "Persistent package-specific SwiftPM scratch cache",
+      "env": "QVOICE_SWIFTPM_METAL4_CACHE"
+    },
+    {
       "id": "delivery-analysis-cache",
       "path": "build/cache/delivery-analysis",
       "class": "cache",

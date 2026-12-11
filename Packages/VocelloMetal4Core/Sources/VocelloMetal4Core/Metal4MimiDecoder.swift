@@ -373,6 +373,9 @@ public final class Metal4MimiDecoder {
     private let rvqRefsBuf: any MTLBuffer
     private let persistentBuffers: [any MTLBuffer]
     private let residencySet: any MTLResidencySet
+    /// Pre-coalesced page-aligned byte spans for `decoder.*` tensors only so `wake()` never
+    /// prefetches unused Mimi `encoder.*` pages via `MADV_WILLNEED`.
+    internal let wakePrefetchByteRanges: [Range<Int>]
     private var streamingScratchPool: StreamingScratchPool?
 
     private let rvqFirstOutProj: LinearWeights
@@ -720,6 +723,12 @@ public final class Metal4MimiDecoder {
             maxPositionEmbeddings: 8_000
         )
 
+        self.wakePrefetchByteRanges = mapped.coalescedPageAlignedRanges(
+            mapped.tensors.values.compactMap { view in
+                guard view.name.hasPrefix("decoder.") else { return nil }
+                return view.byteOffset ..< (view.byteOffset + view.byteLength)
+            }
+        )
         self.persistentBuffers = [mapped.buffer, rvqRefsBuf]
         self.residencySet = try runtime.makeResidencySet(buffers: persistentBuffers, label: "Vocello.MimiDec.Residency")
         runtime.attachResidencySet(self.residencySet)
@@ -762,11 +771,12 @@ public final class Metal4MimiDecoder {
         isHibernated = true
     }
 
-    /// Re-attaches weight residency ahead of Mimi decoding (also invoked automatically on demand).
+    /// Re-attaches weight residency ahead of Mimi decoding (also invoked automatically on demand),
+    /// prefetching only `decoder.*` pages while leaving unused `encoder.*` pages un-prefetched.
     public func wake() {
         guard isHibernated else { return }
         runtime.attachResidencySet(residencySet)
-        mapped.retainResidency(adviseIfFirst: true)
+        mapped.retainResidency(willNeedByteRanges: wakePrefetchByteRanges)
         isHibernated = false
     }
 

@@ -38,6 +38,11 @@ public final class Metal4MemoryAllocatorBackend: NativeMemoryAllocatorBackend {
         self.allocatedBytesProvider = allocatedBytesProvider
     }
 
+    /// Intentional compatibility facade for `NativeMemoryAllocatorBackend`:
+    /// records the policy's configured cache/memory limits for telemetry
+    /// (`NativeAllocatorRawSnapshot.cacheLimitBytes`) without enforcing an
+    /// MLX allocator cap, because Metal 4 maps weights via `MAP_SHARED` and
+    /// holds no allocator cache pool (`cacheBytes == 0`).
     public func apply(cacheLimitBytes: Int, memoryLimitBytes: Int?) {
         state.withLock { state in
             state.cacheLimitBytes = max(0, cacheLimitBytes)

@@ -1,32 +1,23 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-07
-summary: Live App Store listing record for Vocello for iPhone 3.2.0 (en-US, READY_FOR_SALE since 2026-12-06 at 147 territories; EU-27 pending EU DSA trader verification under BKL-41). Any update to App Store Connect requires an explicit maintainer request.
+reviewed: 2026-12-10
+summary: Live App Store listing record for Vocello for iPhone 3.2.1 (READY_FOR_DISTRIBUTION across 174 territories including EU-27, 12 locales) plus the unpublished 4.0.0 Metal 4 draft notes ahead of v4.0.0-ios.1 submission. Any update to App Store Connect requires an explicit maintainer request.
 sourceOfTruth:
   - config/public-product-facts.json
   - Sources/Resources/qwenvoice_contract.json
   - Sources/Resources/Localizable.xcstrings
   - Sources/Resources/qwenvoice_production_model_catalog.json
   - config/support-contact.json
-  - docs/releases/v3.1.0.md
+  - docs/releases/v3.2.1.md
+  - docs/releases/v4.0.0.md
   - docs/reference/content-rights-review.md
 ---
-# App Store listing: Vocello for iPhone 3.2.0 (en-US)
+# App Store listing: Vocello for iPhone (3.2.1 live; 4.0.0 draft)
 
-**Status: Live on the App Store since `2026-12-06` (`READY_FOR_SALE` / `READY_FOR_DISTRIBUTION`). First-try App Review approval (`958be849-7f34-4dfc-8bfc-500a69ff5cf6` `COMPLETE`) shipped iOS `3.2.0` (`9b81e984-745c-4fa9-898b-3acd1fee09ea`, build `34` / `v3.2.0-ios.4`) and `Design & Clone Export` (`6809878634`, `APPROVED`) across `147` territories (`CHN` excluded; EU-27 pending EU DSA Trader verification under `BKL-41`).**
-On 2026-11-01 (ASR-05), at the maintainer's request, the subtitle "Local AI voice studio", the
-promotional text, description, keywords and marketing URL, and the App Review contact and notes were
-entered in App Store Connect on version 3.0.0 and read back byte-identical. On 2026-11-02 (iPhone 15
-Pro floor), 2026-11-04 (App Review readiness audit, archived in git history,
-Safeguards paragraph), and 2026-11-10 (RF-41 download confirmation and RF-42 iPad refusal on build 30),
-the listing and review notes were updated and read back byte-identical. By the maintainer's 2026-11-21
-decision there is no iPhone 3.0 or 3.1 App Store release and no more 3.1 TestFlight builds: iPhone
-submits directly as **3.2.0** after Pack B (`RF-68`, `RF-69`), Pack C (`RF-70`), and `RF-73` land.
-`RF-70` closed keeping `main`'s `artifactVersion` `2026.11.13.1` hybrid model byte counts and
-storage headroom unchanged for 3.2. Any change to App Store Connect requires a separate, explicit
-maintainer request; keep this file and [`ios-appstore-submission.md`](ios-appstore-submission.md) in
-step with live App Store Connect state.
+**Status: Vocello 3.2.1 (build `36`, `v3.2.1-ios.3`, version ID `f9ab64b0-9ebc-4e65-9579-cb7d3e914d68`) is live on the App Store (`READY_FOR_DISTRIBUTION`, released 2026-12-10) across `174` territories including all 27 EU member states (`CHN` excluded; EU DSA trader contact verified 2026-12-09 under `BKL-41`) and localized across 12 App Store locales, alongside `Design & Clone Export` (`6809878634`, `APPROVED`).**
+Vocello 4.0.0 (`v4.0.0-ios.1`, build `37+`) is unpublished and still in qualification (`R400-09`); its draft updates live below under [Draft updates for upcoming Version 4.0.0](#draft-updates-for-upcoming-version-400-unpublished) and must NOT be uploaded to App Store Connect until exact-tag UI qualification completes and the maintainer explicitly requests submission.
+Keep this file and [`ios-appstore-submission.md`](ios-appstore-submission.md) in step with live App Store Connect state.
 
 The copy follows `website/PRODUCT.md`:
 - it says local, not on-device;
@@ -45,9 +36,9 @@ Every claim below traces to a source listed above. Counts in parentheses are App
 | Privacy Policy URL | https://vocello.vercel.app/privacy/ | Matches the website canonical URL and in-app Settings link. |
 | Terms of Use URL | https://vocello.vercel.app/terms/ | Linked from onboarding, inline cloning consent, Export Purchase, and Settings → Privacy & Permissions. |
 | Age Rating | 13+ (`RF-62` closed 2026-11-27) | Raised from 4+ on 2026-11-25 (`THIRTEEN_PLUS`) and completed on 2026-11-27 with Apple's Nov 16 descriptors (`Shared Location = No`, `Dating and Relationships = No`), verified via read-only `asc age-rating view` readback. |
-| Territories | 147 live → 174 target (of 175) | Live on the App Store at 147 territories (27 EU + `CN` excluded, `KR` enabled). Once EU DSA Trader verification completes, enable the 27 EU territories on both app and export IAP (`BKL-41`) to reach **174 territories** (`CN` stays excluded). |
+| Territories | 174 live (of 175) | Live on the App Store across 174 territories including all 27 EU member states (`BKL-41` closed 2026-12-09 after EU DSA Trader verification; `CN` excluded, `KR` enabled) on both app and export IAP. |
 
-## Version 3.2.0
+## Live Version 3.2.1 (en-US; 12 locales live)
 
 ### Promotional text (170)
 
@@ -115,15 +106,30 @@ names only descriptively.
 | Support URL | https://vocello.vercel.app/support/ (already set; matches `config/support-contact.json`) |
 | Marketing URL | https://vocello.vercel.app |
 
-### What's New (4000)
-
-App Store Connect may not offer this field on an app's first App Store version. If it does:
+### What's New (live 3.2.1)
 
 ```text
-Vocello 3.2 runs on an improved local engine with one model per mode. Built-in Voice and Voice Design takes read the whole script before they speak, every generated take is marked as AI-generated, a take's seed can be pinned from History, the interface is available in ten languages, and imported Clone references are reviewed before they are saved.
+Vocello 3.2.1 improves reliability, Voice Cloning prompt reuse, accessibility hit targets across all ten interface languages, and offline export behavior. Your installed 3.2 models stay ready with no new download.
 ```
 
-## App Review notes (4000)
+## Draft updates for upcoming Version 4.0.0 (unpublished, pending `v4.0.0-ios.1` qualification)
+
+Before submitting `v4.0.0-ios.1` to App Store Connect (requires explicit maintainer request after exact-tag UI benchmark and qualification pass):
+
+- **Description updates (Guideline 2.3.1(a)):**
+  - Replace `"running locally on Apple Silicon in Swift and MLX"` with `"running locally on Apple Silicon in Swift and Metal 4"`.
+  - Replace the measured iPhone 17 Pro median real-time factor (`0.59` from 3.2) with the exact-tag `v4.0.0-ios.1` `ios-xcui-benchmark` median RTF once recorded, and note the dramatically lower active memory footprint (`~227-443 MB` in pre-tag `R400-09` qualification) with zero model re-download for existing `3.2.x` users.
+- **What's New draft (4.0.0, en-US, to localize across all 12 App Store locales before submission):**
+
+```text
+Vocello 4.0 moves to a brand-new native Swift and Metal 4 speech engine built specifically for Apple Silicon. Cold model loads and post-take AudioSeal marking are faster, active app memory drops substantially across Built-in Voice, Voice Design and Voice Cloning, and your installed 3.2 models stay ready with no re-download. Note: Vocello 4.0 uses a new deterministic Metal 4 sampler, so seeds pinned in 3.2 or earlier will not reproduce the same takes in 4.0; seeds pinned in 4.0 reproduce reliably in 4.0.
+```
+
+- **App Review notes updates (4.0.0):**
+  - Replace MLX references with `"the bundled native Swift 6 and Metal 4 runtime (`VocelloMetal4Core` with ahead-of-time compiled `default.metallib`, zero `.metal` sources, zero `_dlopen`)"`.
+  - Update territory scope to `174 territories (all 27 EU member states live; China Mainland excluded)` and attach the fresh `4.0.0` `RF-66` demo video and exact `4.0.0` build number.
+
+## App Review notes (live 3.2.1 / 3.2.0 baseline, <= 4000 UTF-8 bytes)
 
 For App Review Information → Notes (limit: **4,000 UTF-8 bytes**). No demo account is needed. The
 download requirement is spelled out so the app is not judged non-functional under Guideline 2.1.
@@ -174,7 +180,7 @@ on the phone (RF-12), and one account step is RF-02's.
 - **Subtitle:** "Local AI voice studio", chosen 2026-11-01.
 - **Naming the model:** the description does not mention Qwen3-TTS. ASR-04's confirmation 12 (Qwen
   and Hugging Face names used only descriptively) is recorded since 2026-11-01, so a descriptive line
-  such as "Vocello runs the open-source Qwen3-TTS models with Apple's MLX" may be added on request.
+  such as "Vocello runs the open-source Qwen3-TTS models locally in Swift and Metal 4" (for 4.0.0) may be added on request.
 - **Speaker names:** none appear here; ASR-04's confirmation 13 (2026-11-01) covers presenting them
   in the app.
 - **The purchase line:** it describes Design & Clone Export as offered; `RF-02`'s Paid Apps

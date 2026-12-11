@@ -1,6 +1,6 @@
 import Foundation
 import Metal
-import VocelloMetal4Core
+@testable import VocelloMetal4Core
 import XCTest
 
 final class TalkerBatchAndHibernationTests: XCTestCase {
@@ -1533,5 +1533,17 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
         }
         rotSession.hibernate()
         engine.hibernate()
+        // F-02: wake prefetch ranges must exactly match coalesced active non-text_embedding Talker ranges.
+        let expectedRanges = engine.mapped.coalescedPageAlignedRanges(
+            engine.mapped.tensors.values.compactMap { view in
+                guard view.name.hasPrefix("talker."),
+                      !view.name.hasPrefix("talker.model.text_embedding.") else {
+                    return nil
+                }
+                return view.byteOffset ..< (view.byteOffset + view.byteLength)
+            }
+        )
+        XCTAssertFalse(engine.wakePrefetchByteRanges.isEmpty)
+        XCTAssertEqual(engine.wakePrefetchByteRanges, expectedRanges)
     }
 }

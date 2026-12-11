@@ -81,7 +81,6 @@ public final class MappedSafetensors {
     public let mappedByteLength: Int
     public let dataStart: Int
     public let buffer: any MTLBuffer
-    public let residencySet: any MTLResidencySet
     public let tensors: [String: SafetensorsTensorView]
 
     /// Number of awake engines currently keeping this mapped weight buffer attached to a GPU residency set.
@@ -145,19 +144,6 @@ public final class MappedSafetensors {
         mtlBuf.label = "Vocello.MappedSafetensors.\(fileName)"
         self.buffer = mtlBuf
 
-        let resDesc = MTLResidencySetDescriptor()
-        resDesc.label = "Vocello.Residency.\(fileName)"
-        resDesc.initialCapacity = 2
-        let resSet: any MTLResidencySet
-        do {
-            resSet = try device.makeResidencySet(descriptor: resDesc)
-        } catch {
-            throw Metal4Error.resourceCreationFailed("makeResidencySet failed for \(fileName)")
-        }
-        resSet.addAllocation(mtlBuf)
-        resSet.commit()
-        self.residencySet = resSet
-
         let rawHeaderLen = UInt64(littleEndian: unsafe mappedPtr.loadUnaligned(as: UInt64.self))
         let maxRemaining = UInt64(fileLen - 8)
         guard rawHeaderLen > 0,
@@ -196,8 +182,60 @@ public final class MappedSafetensors {
         buffer.gpuAddress + UInt64(view.byteOffset)
     }
 
+    /// Creates a committed `MTLResidencySet` covering `buffer` on demand for standalone callers
+    /// (such as `Metal4Runtime.verifyZeroCopyPageChecksum` or tests). Production engines construct
+    /// a single combined residency set containing `buffer` alongside their auxiliary buffers.
+    public func makeResidencySet(label: String? = nil) throws -> any MTLResidencySet {
+        let resDesc = MTLResidencySetDescriptor()
+        resDesc.label = label ?? "Vocello.Residency.\(url.lastPathComponent)"
+        resDesc.initialCapacity = 2
+        let resSet: any MTLResidencySet
+        do {
+            resSet = try buffer.device.makeResidencySet(descriptor: resDesc)
+        } catch {
+            throw Metal4Error.resourceCreationFailed("makeResidencySet failed for \(url.lastPathComponent)")
+        }
+        resSet.addAllocation(buffer)
+        resSet.commit()
+        return resSet
+    }
+
+    /// Coalesces `byteRanges` into sorted, page-aligned, non-overlapping spans inside
+    /// `0 ..< mappedByteLength` for targeted `MADV_WILLNEED` prefetching.
+    public func coalescedPageAlignedRanges(_ byteRanges: [Range<Int>]) -> [Range<Int>] {
+        let pageSize = max(1, Int(getpagesize()))
+        var aligned: [Range<Int>] = []
+        aligned.reserveCapacity(byteRanges.count)
+        for range in byteRanges {
+            let lower = max(0, min(range.lowerBound, mappedByteLength))
+            let upper = max(0, min(range.upperBound, mappedByteLength))
+            guard lower < upper else { continue }
+            let startPage = (lower / pageSize) * pageSize
+            let endPages = ((upper - 1) / pageSize) + 1
+            let endPage = min(mappedByteLength, endPages * pageSize)
+            if startPage < endPage {
+                aligned.append(startPage ..< endPage)
+            }
+        }
+        guard !aligned.isEmpty else { return [] }
+        aligned.sort { lhs, rhs in
+            if lhs.lowerBound != rhs.lowerBound { return lhs.lowerBound < rhs.lowerBound }
+            return lhs.upperBound < rhs.upperBound
+        }
+        var merged: [Range<Int>] = [aligned[0]]
+        for span in aligned.dropFirst() {
+            let lastIdx = merged.count - 1
+            if span.lowerBound <= merged[lastIdx].upperBound {
+                merged[lastIdx] = merged[lastIdx].lowerBound ..< max(merged[lastIdx].upperBound, span.upperBound)
+            } else {
+                merged.append(span)
+            }
+        }
+        return merged
+    }
+
     /// Advises the kernel that clean file-backed pages may be evicted from the page cache.
-    /// Call after removing `residencySet` from the `MTL4CommandQueue`.
+    /// Call after removing every engine's residency set from the `MTL4CommandQueue`.
     @discardableResult
     public func adviseDontNeed() -> Int32 {
         let rc = unsafe madvise(buffer.contents(), mappedByteLength, MADV_DONTNEED)
@@ -214,13 +252,34 @@ public final class MappedSafetensors {
         return unsafe madvise(buffer.contents(), mappedByteLength, MADV_WILLNEED)
     }
 
+    /// Advises `MADV_WILLNEED` strictly for the coalesced page-aligned `byteRanges`, avoiding
+    /// read-ahead of cold tables (such as the 315 MB `text_embedding` table or unused Mimi
+    /// encoder weights) during engine wake.
+    @discardableResult
+    public func adviseWillNeed(byteRanges: [Range<Int>]) -> Int32 {
+        isAdvisedDontNeed = false
+        let spans = coalescedPageAlignedRanges(byteRanges)
+        guard !spans.isEmpty else { return 0 }
+        var lastError: Int32 = 0
+        for span in spans {
+            let rc = unsafe madvise(buffer.contents().advanced(by: span.lowerBound), span.count, MADV_WILLNEED)
+            if rc != 0 {
+                lastError = rc
+            }
+        }
+        return lastError
+    }
+
     /// Records an awake engine owning GPU residency on this mapping (e.g. shared between
     /// `Metal4MimiDecoder` and `Metal4MimiEncoder`, or `Metal4TalkerEngine` and `Metal4SpeakerEncoder`).
-    /// Advises `MADV_WILLNEED` only on the `0 -> 1` transition when requested.
-    func retainResidency(adviseIfFirst: Bool = false) {
+    /// When `willNeedByteRanges` is provided, advises `MADV_WILLNEED` only for those active tensor
+    /// pages (leaving cold tables demand-paged).
+    func retainResidency(adviseIfFirst: Bool = false, willNeedByteRanges: [Range<Int>]? = nil) {
         activeResidentOwnerCount += 1
         needsDeferredDontNeed = false
-        if activeResidentOwnerCount == 1 {
+        if let ranges = willNeedByteRanges {
+            adviseWillNeed(byteRanges: ranges)
+        } else if activeResidentOwnerCount == 1 {
             if adviseIfFirst {
                 adviseWillNeed()
             } else {

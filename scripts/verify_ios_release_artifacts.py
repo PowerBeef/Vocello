@@ -430,6 +430,8 @@ def _validate_metal4_shader_bundle(app: Path, label: str) -> None:
         raise VerificationError(
             f"{label} bundle is missing required AOT Metal 4 shader library (VocelloMetal4Shaders.bundle/default.metallib)"
         )
+    strings, _ = _run_bytes(["/usr/bin/strings", "-a", str(metallib)])
+    _validate_release_strings(strings.decode("utf-8", errors="replace"), f"{label} default.metallib")
     for leaked in app.rglob("*.metal"):
         if leaked.is_file() or leaked.is_symlink():
             raise VerificationError(f"{label} bundle must not contain raw .metal shader sources")

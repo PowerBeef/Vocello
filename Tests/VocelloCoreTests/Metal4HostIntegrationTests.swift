@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import Metal
 import os
+import Synchronization
 import XCTest
 @testable import QwenVoiceCore
 import VocelloMetal4Core
@@ -48,6 +49,8 @@ final class Metal4HostIntegrationTests: XCTestCase {
         /// deadlocks when `generateBatch` throws).
         var leavesEventStreamOpenOnError = false
         var batchErrorToThrow: (any Error)?
+        var skippedFailedOffsetsInBatch: Set<Int> = []
+        var partialBatchTrailingError: (any Error)?
         var writeWAVOnBatch = false
         var silenceWaveOffsets: Set<Int> = []
         var onBeforeSegmentCallback: (@MainActor (Int) async -> Void)?
@@ -123,6 +126,9 @@ final class Metal4HostIntegrationTests: XCTestCase {
             }
             var results: [GenerationResult] = []
             for (index, request) in requests.enumerated() {
+                if skippedFailedOffsetsInBatch.contains(index) {
+                    continue
+                }
                 if writeWAVOnBatch {
                     try Self.writeWAV(
                         silence: silenceWaveOffsets.contains(index),
@@ -143,6 +149,9 @@ final class Metal4HostIntegrationTests: XCTestCase {
                 if let onSegmentCompleted {
                     try await onSegmentCompleted(index, result)
                 }
+            }
+            if let trailingError = partialBatchTrailingError {
+                throw trailingError
             }
             return results
         }
@@ -1142,6 +1151,39 @@ final class Metal4HostIntegrationTests: XCTestCase {
             XCTAssertEqual(Set(services.failedRecords.map(\.0)).count, 2)
             XCTAssertEqual(Set(hooks.finalizedIDs).count, hooks.finalizedIDs.count)
         }
+
+        // Case 4 (F-03): middle slot (offset 1) hits maximumTokenLimit while sibling slots 0 and 2
+        // publish normally; slots 0 and 2 stay saved and only slot 1 fails (so Resume skips 0 & 2).
+        do {
+            let (engine, services, hooks, runner, _, request, studio, attempt) = try makeHarness()
+            engine.skippedFailedOffsetsInBatch = [1]
+            engine.partialBatchTrailingError = NativeRuntimeError.maximumTokenLimit()
+            let initial = request.lines.enumerated().map {
+                IOSLongFormSegmentState(index: $0.offset, line: $0.element, status: .pending)
+            }
+            let outcome = await runner.run(
+                request: request,
+                initialSegments: initial,
+                priorReplacements: [],
+                onProgress: { _ in },
+                onSegmentsUpdated: { _ in },
+                studioCoordinator: studio,
+                studioAttempt: attempt
+            )
+            guard case .failed(let segments, _) = outcome else {
+                XCTFail("Expected failed outcome on partial batch slot failure, got \(outcome)")
+                return
+            }
+            XCTAssertTrue(segments[0].isSaved, "Sibling slot 0 must stay saved when slot 1 fails")
+            XCTAssertTrue(segments[2].isSaved, "Sibling slot 2 must stay saved when slot 1 fails")
+            if case .failed = segments[1].status {
+                // Expected: only the truncated slot 1 fails.
+            } else {
+                XCTFail("Expected slot 1 to be marked failed, got \(segments[1].status)")
+            }
+            XCTAssertEqual(services.failedRecords.count, 1)
+            XCTAssertEqual(Set(hooks.finalizedIDs).count, 3)
+        }
     }
 
     func testMetal4TokenizerLoaderSynthesizesCacheWithoutTouchingModelDirectory() async throws {
@@ -1858,6 +1900,303 @@ final class Metal4HostIntegrationTests: XCTestCase {
             } catch is CancellationError {
                 // Expected
             }
+        }
+    }
+
+    func testMetal4GenerationBridgeRunBatchIsolatesSlotMaxTokensAndPublishesSiblings() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Metal4RunBatchIsolation-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let registry = try ContractBackedModelRegistry(manifestURL: contractURL)
+        let descriptor = try XCTUnwrap(registry.models.first { $0.mode == .custom })
+        let sampleRate = 24_000
+        let tone: [Float] = (0 ..< 12_000).map { idx in
+            Float(sin(2.0 * Double.pi * 240.0 * Double(idx) / Double(sampleRate)) * 0.25)
+        }
+
+        func makePreparedItem(index: Int, text: String, streaming: Bool) -> Metal4GenerationBridge.PreparedSynthesisItem {
+            let genID = UUID()
+            let outputURL = root.appendingPathComponent("slot-\(index).wav")
+            let request = GenerationRequest(
+                mode: .custom,
+                modelID: descriptor.id,
+                text: text,
+                outputPath: outputURL.path,
+                shouldStream: streaming,
+                payload: .custom(speakerID: "serena", deliveryStyle: nil),
+                generationID: genID,
+                seed: UInt64(100 + index),
+                suppressStreamingPreview: true
+            )
+            let synthReq = Metal4Qwen3Synthesizer.SynthesisRequest(
+                text: text,
+                language: "english",
+                mode: .customVoice(speaker: "serena", instruct: nil),
+                talkerSampling: .greedy(),
+                subtalkerSampling: .greedy(),
+                maxNewTokens: 12,
+                minimumFramesBeforeEOS: 2,
+                streaming: streaming,
+                applyWatermark: false
+            )
+            let memoryPolicy = NativeMemoryPolicyResolver.policy(
+                deviceClass: .mid16GBMac,
+                mode: .custom,
+                isBatch: true
+            )
+            let samplingConfig = VocelloQwen3SamplingConfiguration(
+                maxNewTokens: 12,
+                temperature: 0.9,
+                topP: 1.0,
+                topK: 50,
+                repetitionPenalty: 1.05,
+                seed: UInt64(100 + index)
+            )
+            let assetDescriptor = ModelAssetDescriptor(
+                model: descriptor,
+                version: "test",
+                artifacts: []
+            )
+            let identity = Metal4GenerationBridge.makeModelRuntimeIdentity(
+                for: assetDescriptor,
+                modelDirectory: root,
+                capabilityProfile: .fullCapabilities,
+                request: request,
+                referenceAudioDigest: nil
+            )
+            let receipt = GenerationRequestReceipt(
+                request: request,
+                resolvedInstruction: nil,
+                instructionLanguage: nil,
+                modelFacingText: text,
+                modelFacingLanguage: "english",
+                conditioningMode: "custom_voice",
+                referenceTranscript: nil,
+                referenceAudioDigest: nil,
+                normalizedReferenceAudioDigest: nil,
+                referenceTranscriptSource: nil,
+                modelRuntimeIdentity: identity,
+                samplingPolicy: nil,
+                samplingEOSSuppressionFrames: nil,
+                generationID: genID,
+                effectiveSeed: UInt64(100 + index),
+                warmState: .warm,
+                predecessorIdentityDigest: nil,
+                retryAttempt: 0,
+                operationGeneration: 1
+            )
+            let telemetry = Metal4GenerationBridge.TelemetryContext(
+                telemetryRecorder: nil,
+                telemetrySampler: nil,
+                telemetryTerminalPolicy: .publish,
+                diagnosticAppSupportBox: nil,
+                memoryPolicy: memoryPolicy,
+                loadCapabilityProfile: .fullCapabilities,
+                modelRuntimeIdentity: identity,
+                warmState: .warm,
+                retryAttempt: 0,
+                clonePromptCacheHit: nil,
+                resolvedPromptAssemblyDigest: nil
+            )
+            return Metal4GenerationBridge.PreparedSynthesisItem(
+                request: request,
+                generationID: genID,
+                requestID: index + 1,
+                spokenText: text,
+                samplingConfiguration: samplingConfig,
+                synthesisRequest: synthReq,
+                markingConfiguration: nil,
+                requestReceipt: receipt,
+                telemetry: telemetry
+            )
+        }
+
+        let makeSynthResult: @Sendable ([Float], Metal4Qwen3Synthesizer.FinishReason) -> Metal4Qwen3Synthesizer.SynthesisResult = {
+            audio,
+            finishReason in
+            Metal4Qwen3Synthesizer.SynthesisResult(
+                audio: audio,
+                sampleRate: sampleRate,
+                codes: [[1, 2], [3, 4]],
+                entropies: [0.5, 0.5],
+                eosProbabilities: [0.01, 0.99],
+                finishReason: finishReason,
+                prefillSeqLen: 8,
+                targetTokenCount: 4,
+                prefillMilliseconds: 1.0,
+                decodeMilliseconds: 2.0,
+                mimiMilliseconds: 1.0,
+                watermarkMilliseconds: 0.0,
+                totalMilliseconds: 4.0
+            )
+        }
+
+        let expectedMaxTokens = NativeRuntimeError.maximumTokenLimit()
+
+        // Case A: slot 1 hits maximumTokens while slots 0 (streamed) and 2 finish normally.
+        do {
+            let items = [
+                makePreparedItem(index: 0, text: "First line.", streaming: true),
+                makePreparedItem(index: 1, text: "Truncated middle line.", streaming: false),
+                makePreparedItem(index: 2, text: "Third line.", streaming: false),
+            ]
+            let actor = Metal4SpeechEngineActor()
+            let publishedIndices = Mutex<[Int]>([])
+            let completedGenIDs = Mutex<[UUID]>([])
+
+            do {
+                _ = try await Metal4GenerationBridge.runBatch(
+                    items: items,
+                    batchSize: 3,
+                    actor: actor,
+                    cancellationIngress: GenerationCancellationIngress(),
+                    emitEvent: { @concurrent (genID, event) async in
+                        if case .completed = event {
+                            completedGenIDs.withLock { $0.append(genID) }
+                        }
+                    },
+                    onSegmentPublished: { @concurrent (idx, _) async in
+                        publishedIndices.withLock { $0.append(idx) }
+                    },
+                    synthesizeBatchOverride: { _, _, onSeg0Chunk, _ in
+                        try onSeg0Chunk?(tone)
+                        return [
+                            makeSynthResult(tone, .endOfSequence),
+                            makeSynthResult(tone, .maximumTokens),
+                            makeSynthResult(tone, .endOfSequence),
+                        ]
+                    }
+                )
+                XCTFail("Expected NativeRuntimeError.maximumTokenLimit() after publishing sibling slots")
+            } catch let error as NativeRuntimeError {
+                XCTAssertEqual(error.stage, expectedMaxTokens.stage)
+                XCTAssertEqual(error.message, expectedMaxTokens.message)
+            }
+
+            XCTAssertEqual(publishedIndices.withLock { $0 }, [0, 2])
+            XCTAssertEqual(completedGenIDs.withLock { $0 }, [items[0].generationID, items[2].generationID])
+            XCTAssertTrue(FileManager.default.fileExists(atPath: items[0].request.outputPath))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: items[1].request.outputPath))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: items[2].request.outputPath))
+        }
+
+        // Case B: slot 0 streams audio then hits maximumTokens; seg0 partial WAV is discarded while slot 1 publishes.
+        do {
+            let items = [
+                makePreparedItem(index: 10, text: "Truncated lead line.", streaming: true),
+                makePreparedItem(index: 11, text: "Valid sibling line.", streaming: false),
+            ]
+            let actor = Metal4SpeechEngineActor()
+            let publishedIndices = Mutex<[Int]>([])
+
+            do {
+                _ = try await Metal4GenerationBridge.runBatch(
+                    items: items,
+                    batchSize: 2,
+                    actor: actor,
+                    cancellationIngress: GenerationCancellationIngress(),
+                    emitEvent: { @concurrent (_, _) async in },
+                    onSegmentPublished: { @concurrent (idx, _) async in
+                        publishedIndices.withLock { $0.append(idx) }
+                    },
+                    synthesizeBatchOverride: { _, _, onSeg0Chunk, _ in
+                        try onSeg0Chunk?(tone)
+                        return [
+                            makeSynthResult(tone, .maximumTokens),
+                            makeSynthResult(tone, .endOfSequence),
+                        ]
+                    }
+                )
+                XCTFail("Expected NativeRuntimeError.maximumTokenLimit() for truncated slot 0")
+            } catch let error as NativeRuntimeError {
+                XCTAssertEqual(error.stage, expectedMaxTokens.stage)
+                XCTAssertEqual(error.message, expectedMaxTokens.message)
+            }
+
+            XCTAssertEqual(publishedIndices.withLock { $0 }, [1])
+            XCTAssertFalse(FileManager.default.fileExists(atPath: items[0].request.outputPath))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: items[1].request.outputPath))
+            let rootEntries = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            XCTAssertFalse(
+                rootEntries.contains(where: { $0.hasPrefix(".") || $0.hasSuffix(".tmp") }),
+                "Failed streaming seg0 must not leak staged temp files: \(rootEntries)"
+            )
+        }
+
+        // Case C: mid-slot cancellation takes priority over slot errors and stops publishing remaining slots.
+        do {
+            let items = [
+                makePreparedItem(index: 20, text: "Lead line before cancel.", streaming: false),
+                makePreparedItem(index: 21, text: "Cancelled sibling line.", streaming: false),
+            ]
+            let actor = Metal4SpeechEngineActor()
+            let ingress = GenerationCancellationIngress()
+            let publishedIndices = Mutex<[Int]>([])
+
+            do {
+                _ = try await Metal4GenerationBridge.runBatch(
+                    items: items,
+                    batchSize: 2,
+                    actor: actor,
+                    cancellationIngress: ingress,
+                    emitEvent: { @concurrent (_, _) async in },
+                    onSegmentPublished: { @concurrent (idx, _) async in
+                        publishedIndices.withLock { $0.append(idx) }
+                        ingress.request(.user)
+                    },
+                    synthesizeBatchOverride: { _, _, onSeg0Chunk, _ in
+                        try onSeg0Chunk?(tone)
+                        return [
+                            makeSynthResult(tone, .endOfSequence),
+                            makeSynthResult(tone, .maximumTokens),
+                        ]
+                    }
+                )
+                XCTFail("Expected CancellationError when cancellation arrives mid-batch")
+            } catch is CancellationError {
+                // Expected: cancellation preempts sibling slot error.
+            }
+
+            XCTAssertEqual(publishedIndices.withLock { $0 }, [0])
+            XCTAssertFalse(FileManager.default.fileExists(atPath: items[1].request.outputPath))
+        }
+
+        // Case D: fatal GPU timeout aborts the batch before publishing any slot.
+        do {
+            let items = [
+                makePreparedItem(index: 30, text: "Timeout lead line.", streaming: false),
+                makePreparedItem(index: 31, text: "Timeout sibling line.", streaming: false),
+            ]
+            let actor = Metal4SpeechEngineActor()
+            let publishedIndices = Mutex<[Int]>([])
+
+            do {
+                _ = try await Metal4GenerationBridge.runBatch(
+                    items: items,
+                    batchSize: 2,
+                    actor: actor,
+                    cancellationIngress: GenerationCancellationIngress(),
+                    emitEvent: { @concurrent (_, _) async in },
+                    onSegmentPublished: { @concurrent (idx, _) async in
+                        publishedIndices.withLock { $0.append(idx) }
+                    },
+                    synthesizeBatchOverride: { _, _, _, _ in
+                        throw Metal4Error.gpuExecutionTimeout(eventValue: 1)
+                    }
+                )
+                XCTFail("Expected fatal GPU timeout to abort batch")
+            } catch let error as Metal4Error {
+                guard case .gpuExecutionTimeout(let eventValue) = error else {
+                    return XCTFail("Expected gpuExecutionTimeout, got \(error)")
+                }
+                XCTAssertEqual(eventValue, 1)
+            }
+
+            XCTAssertEqual(publishedIndices.withLock { $0 }, [])
+            XCTAssertFalse(FileManager.default.fileExists(atPath: items[0].request.outputPath))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: items[1].request.outputPath))
         }
     }
 }

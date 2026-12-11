@@ -237,7 +237,104 @@ final class VocelloMetal4CoreTests: XCTestCase {
             tracker.waitForCompletion(target: 4, deadline: .now() + .seconds(2)),
             .completed(error: nil)
         )
-        XCTAssertEqual(tracker.completedSequence, 4)
+        // 4. Two consecutive unconsumed faults must NOT overwrite the earlier submission's root cause.
+        tracker.recordFeedback(error: "MTLCommandBufferError.pageFault")
+        tracker.recordFeedback(error: "MTLCommandBufferError.timeout")
+        XCTAssertEqual(tracker.completedSequence, 6)
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 5, deadline: .now() + .milliseconds(50)),
+            .completed(error: "MTLCommandBufferError.pageFault")
+        )
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 6, deadline: .now() + .milliseconds(50)),
+            .completed(error: "MTLCommandBufferError.timeout")
+        )
+    }
+
+    func testMetal4RuntimeDrainFastPathAndPoisonedRefusal() throws {
+        let runtime = try requireMetal4Runtime()
+        XCTAssertFalse(runtime.isPoisoned)
+        XCTAssertTrue(runtime.drainAllInFlightSubmissions(timeoutMS: 100))
+
+        // Create a dedicated runtime instance so poisoning never affects the shared test runtime.
+        let disposable = try TestMetal4Runtime.make()
+        XCTAssertFalse(disposable.isPoisoned)
+        XCTAssertTrue(disposable.drainAllInFlightSubmissions(timeoutMS: 100))
+        try disposable.requireIdle()
+
+        disposable.markPoisonedForTesting()
+        XCTAssertTrue(disposable.isPoisoned)
+        XCTAssertThrowsError(try disposable.requireIdle()) { error in
+            guard case .gpuExecutionTimeout? = error as? Metal4Error else {
+                return XCTFail("Expected gpuExecutionTimeout from poisoned runtime, got \(error)")
+            }
+        }
+        XCTAssertThrowsError(try disposable.submitAndWait { _, _ in }) { error in
+            guard case .gpuExecutionTimeout? = error as? Metal4Error else {
+                return XCTFail("Expected gpuExecutionTimeout from poisoned submitAndWait, got \(error)")
+            }
+        }
+    }
+
+    func testCommitFeedbackTrackerEvictsOldestFaultPast64EntryCap() {
+        let tracker = Metal4Runtime.CommitFeedbackTracker()
+        for seq in 1 ... 70 {
+            tracker.recordFeedback(error: "err-\(seq)")
+        }
+        XCTAssertEqual(tracker.completedSequence, 70)
+        // Oldest 6 entries (1...6) were evicted to keep the fault map bounded at 64 entries.
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 1, deadline: .now() + .milliseconds(20)),
+            .completed(error: nil)
+        )
+        // Entries 7...70 remain intact and retrievable in order.
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 7, deadline: .now() + .milliseconds(20)),
+            .completed(error: "err-7")
+        )
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 70, deadline: .now() + .milliseconds(20)),
+            .completed(error: "err-70")
+        )
+    }
+
+    func testMappedSafetensorsMultiPageCoalescingExcludesInteriorColdPages() throws {
+        let runtime = try requireMetal4Runtime()
+        let tempDir = try makeTempDir()
+        let pageSize = max(4096, Int(getpagesize()))
+        // Build a 6-page safetensors file: [hot_a (1 page), cold_mid (3 pages), hot_b (1 page)].
+        let hotBytes = Data(repeating: 0x3F, count: pageSize)
+        let coldBytes = Data(repeating: 0x11, count: pageSize * 3)
+        let fileURL = tempDir.appendingPathComponent("multipage.safetensors")
+        try writeSyntheticSafetensors(
+            to: fileURL,
+            tensors: [
+                ("hot_a", "U8", [hotBytes.count], hotBytes),
+                ("cold_mid", "U8", [coldBytes.count], coldBytes),
+                ("hot_b", "U8", [hotBytes.count], hotBytes),
+            ]
+        )
+
+        let mapped = try MappedSafetensors(url: fileURL, device: runtime.device)
+        let hotA = try mapped.tensor("hot_a")
+        let coldMid = try mapped.tensor("cold_mid")
+        let hotB = try mapped.tensor("hot_b")
+
+        // Feed unsorted + out-of-bounds ranges for hot_a and hot_b only.
+        let spans = mapped.coalescedPageAlignedRanges([
+            hotB.byteOffset ..< (hotB.byteOffset + hotB.byteLength),
+            hotA.byteOffset ..< (hotA.byteOffset + hotA.byteLength),
+            -128 ..< 0,
+            mapped.mappedByteLength ..< (mapped.mappedByteLength + 4096),
+        ])
+        XCTAssertEqual(spans.count, 2, "Disjoint hot spans separated by a 3-page cold tensor must stay separate")
+        XCTAssertLessThan(spans[0].upperBound, spans[1].lowerBound)
+        // The interior page of cold_mid must NOT be included in either wake prefetch span.
+        let coldInteriorOffset = coldMid.byteOffset + pageSize
+        XCTAssertFalse(spans.contains { $0.contains(coldInteriorOffset) })
+        let totalSpanBytes = spans.reduce(0) { $0 + $1.count }
+        XCTAssertLessThan(totalSpanBytes, mapped.mappedByteLength)
+        XCTAssertEqual(mapped.adviseWillNeed(byteRanges: spans), 0)
     }
 
     // MARK: - Safetensors Zero-Copy, Aligned Staging & Failure Modes
@@ -268,11 +365,21 @@ final class VocelloMetal4CoreTests: XCTestCase {
         XCTAssertEqual(try mapped.readFloatArray(named: "c_bf16"), [1.0, -2.0, 0.5, 3.0])
         XCTAssertEqual(mapped.adviseDontNeed(), 0)
         XCTAssertEqual(mapped.adviseWillNeed(), 0)
+        let aView = try mapped.tensor("a_f32")
+        let cView = try mapped.tensor("c_bf16")
+        let coalesced = mapped.coalescedPageAlignedRanges([
+            aView.byteOffset ..< (aView.byteOffset + aView.byteLength),
+            cView.byteOffset ..< (cView.byteOffset + cView.byteLength),
+        ])
+        XCTAssertEqual(coalesced.count, 1)
+        XCTAssertEqual(coalesced[0].lowerBound, 0)
+        XCTAssertEqual(mapped.adviseWillNeed(byteRanges: coalesced), 0)
 
         // Checksum must match CPU XOR and leave residency set detached after returning.
-        XCTAssertFalse(runtime.isResidencySetAttached(mapped.residencySet))
+        let resSet = try mapped.makeResidencySet()
+        XCTAssertFalse(runtime.isResidencySetAttached(resSet))
         let gpuXor = try runtime.verifyZeroCopyPageChecksum(for: mapped)
-        XCTAssertFalse(runtime.isResidencySetAttached(mapped.residencySet))
+        XCTAssertFalse(runtime.isResidencySetAttached(resSet))
         let wordCount = (mapped.fileByteLength / 16) * 4
         let cpuPtr = unsafe mapped.buffer.contents().bindMemory(to: UInt32.self, capacity: max(1, wordCount))
         var cpuXor: UInt32 = 0
@@ -517,8 +624,9 @@ final class VocelloMetal4CoreTests: XCTestCase {
         )
 
         let mapped = try MappedSafetensors(url: fileURL, device: runtime.device)
-        runtime.attachResidencySet(mapped.residencySet)
-        defer { runtime.detachResidencySet(mapped.residencySet) }
+        let resSet = try mapped.makeResidencySet()
+        runtime.attachResidencySet(resSet)
+        defer { runtime.detachResidencySet(resSet) }
         try assertQuantizedGEMV(runtime: runtime, mapped: mapped, prefix: "q4", bits: 4)
         try assertQuantizedGEMV(runtime: runtime, mapped: mapped, prefix: "q8", bits: 8)
     }
@@ -643,8 +751,9 @@ final class VocelloMetal4CoreTests: XCTestCase {
             "MAP_SHARED zero-copy phys_footprint grew unexpectedly by \(footprintDeltaMB) MB."
         )
 
-        runtime.attachResidencySet(mapped.residencySet)
-        defer { runtime.detachResidencySet(mapped.residencySet) }
+        let resSet = try mapped.makeResidencySet()
+        runtime.attachResidencySet(resSet)
+        defer { runtime.detachResidencySet(resSet) }
 
         try assertQuantizedGEMV(
             runtime: runtime,

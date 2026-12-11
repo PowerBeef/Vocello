@@ -25,12 +25,14 @@ public final class Metal4Runtime {
 
         private struct State: Sendable {
             var completedSeq: UInt64 = 0
-            var faultSeq: UInt64 = 0
-            var faultMessage: String?
+            /// Per-sequence unconsumed fault messages, bounded so cascading faults on later
+            /// submissions never overwrite an unconsumed earlier submission's root cause.
+            var faultsBySeq: [UInt64: String] = [:]
             var waiter: DispatchSemaphore?
             var waiterTargetSeq: UInt64 = 0
         }
 
+        private static let maxRetainedFaultEntries = 64
         private let state = OSAllocatedUnfairLock<State>(initialState: State())
         private let semaphore = DispatchSemaphore(value: 0)
 
@@ -42,8 +44,11 @@ public final class Metal4Runtime {
             let semToSignal: DispatchSemaphore? = state.withLock { st in
                 st.completedSeq &+= 1
                 if let error {
-                    st.faultSeq = st.completedSeq
-                    st.faultMessage = error
+                    if st.faultsBySeq.count >= Self.maxRetainedFaultEntries,
+                       let oldestKey = st.faultsBySeq.keys.min() {
+                        st.faultsBySeq.removeValue(forKey: oldestKey)
+                    }
+                    st.faultsBySeq[st.completedSeq] = error
                 }
                 if let waiter = st.waiter, st.completedSeq >= st.waiterTargetSeq {
                     st.waiter = nil
@@ -54,11 +59,18 @@ public final class Metal4Runtime {
             semToSignal?.signal()
         }
 
+        private static func consumeFault(for target: UInt64, in st: inout State) -> String? {
+            let err = st.faultsBySeq.removeValue(forKey: target)
+            if !st.faultsBySeq.isEmpty {
+                st.faultsBySeq = st.faultsBySeq.filter { $0.key > target }
+            }
+            return err
+        }
+
         func waitForCompletion(target: UInt64, deadline: DispatchTime) -> WaitOutcome {
             let immediate: (done: Bool, error: String?) = state.withLock { st in
                 if st.completedSeq >= target {
-                    let err = (st.faultSeq == target) ? st.faultMessage : nil
-                    return (true, err)
+                    return (true, Self.consumeFault(for: target, in: &st))
                 }
                 st.waiter = semaphore
                 st.waiterTargetSeq = target
@@ -87,8 +99,7 @@ public final class Metal4Runtime {
 
             return state.withLock { st in
                 if st.completedSeq >= target {
-                    let err = (st.faultSeq == target) ? st.faultMessage : nil
-                    return .completed(error: err)
+                    return .completed(error: Self.consumeFault(for: target, in: &st))
                 }
                 return .timedOut
             }
@@ -125,6 +136,10 @@ public final class Metal4Runtime {
     private var pendingDetachResidencySets: [(targetEvent: UInt64, set: any MTLResidencySet)] = []
     private var pipelines: [String: any MTLComputePipelineState] = [:]
     private var attachedResidencySets: [ObjectIdentifier: any MTLResidencySet] = [:]
+    /// Set once a GPU submission times out or reports a Metal driver commit-feedback fault,
+    /// preventing reuse of an un-reset command allocator or wedged queue until the host
+    /// constructs a fresh `Metal4Runtime`.
+    public private(set) var isPoisoned: Bool = false
 
     /// Initializes the Metal 4 runtime from either a precompiled `.metallib` (explicit URL or
     /// the AOT-compiled `VocelloMetal4Shaders.bundle`) or, when explicitly provided by standalone
@@ -312,10 +327,38 @@ public final class Metal4Runtime {
         drainCompletedInFlightResources()
     }
 
+    /// Boundedly waits for any in-flight GPU submission (for example, a recently timed-out
+    /// command buffer) to complete and drains retained submission resources and deferred
+    /// residency-set removals. Fast-paths in `< 1 µs` when no submission is in flight.
+    /// Returns `true` when the command queue is completely idle on return.
+    @discardableResult
+    public func drainAllInFlightSubmissions(timeoutMS: UInt64 = 100) -> Bool {
+        drainCompletedInFlightResources()
+        guard hasInFlightSubmissions else { return true }
+        let target = lastCommittedEventValue
+        let clampedTimeoutMS = Int(min(timeoutMS, UInt64(Int.max / 2)))
+        let deadline = DispatchTime.now() + .milliseconds(clampedTimeoutMS)
+        if sharedEvent.signaledValue < target {
+            _ = sharedEvent.wait(untilSignaledValue: target, timeoutMS: timeoutMS)
+        }
+        if feedbackTracker.completedSequence < target {
+            _ = feedbackTracker.waitForCompletion(target: target, deadline: deadline)
+        }
+        drainCompletedInFlightResources()
+        return !hasInFlightSubmissions
+    }
+
+    internal func markPoisonedForTesting() {
+        isPoisoned = true
+    }
+
     public func requireIdle() throws {
         drainCompletedInFlightResources()
         guard !hasInFlightSubmissions else {
             throw Metal4Error.gpuStillBusy(eventValue: lastCommittedEventValue)
+        }
+        guard !isPoisoned else {
+            throw Metal4Error.gpuExecutionTimeout(eventValue: lastCommittedEventValue)
         }
     }
 
@@ -443,8 +486,10 @@ public final class Metal4Runtime {
             if sharedEvent.signaledValue < target {
                 let signaled = sharedEvent.wait(untilSignaledValue: target, timeoutMS: timeoutMS)
                 if !signaled && sharedEvent.signaledValue < target {
-                    // Keep temporary residency and both temporary + persistent buffers alive until GPU finishes.
+                    // Keep temporary residency and both temporary + persistent buffers alive until GPU finishes,
+                    // and poison the runtime so the host replaces it instead of reusing an un-reset allocator.
                     retainedInFlight = true
+                    isPoisoned = true
                     inFlightSubmissions.append(
                         RetainedInFlightSubmission(
                             targetEvent: target,
@@ -464,10 +509,12 @@ public final class Metal4Runtime {
             switch feedbackTracker.waitForCompletion(target: target, deadline: feedbackDeadline) {
             case .completed(let gpuFailure):
                 if let gpuFailure {
+                    isPoisoned = true
                     caughtError = Metal4Error.gpuExecutionFailed(gpuFailure)
                 }
             case .timedOut:
                 retainedInFlight = true
+                isPoisoned = true
                 inFlightSubmissions.append(
                     RetainedInFlightSubmission(
                         targetEvent: target,
@@ -491,15 +538,9 @@ public final class Metal4Runtime {
     /// Computes a GPU 128-bit XOR checksum across every 16-byte chunk of `mapped`,
     /// touching 100% of its VM pages through the Metal 4 command queue.
     public func verifyZeroCopyPageChecksum(for mapped: MappedSafetensors) throws -> UInt32 {
-        let alreadyAttached = isResidencySetAttached(mapped.residencySet)
-        if !alreadyAttached {
-            attachResidencySet(mapped.residencySet)
-        }
-        defer {
-            if !alreadyAttached {
-                detachResidencySet(mapped.residencySet)
-            }
-        }
+        let resSet = try mapped.makeResidencySet(label: "Vocello.PageChecksum.\(mapped.url.lastPathComponent)")
+        attachResidencySet(resSet)
+        defer { detachResidencySet(resSet) }
 
         let pipe = try pipeline(named: "vocello_page_checksum")
         let blockCount = 1024

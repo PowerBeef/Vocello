@@ -848,7 +848,15 @@ enum Metal4GenerationBridge {
         actor: Metal4SpeechEngineActor,
         cancellationIngress: GenerationCancellationIngress,
         emitEvent: @escaping @Sendable @concurrent (UUID, GenerationEvent) async -> Void,
-        onSegmentPublished: (@Sendable @concurrent (Int, GenerationResult) async throws -> Void)?
+        onSegmentPublished: (@Sendable @concurrent (Int, GenerationResult) async throws -> Void)?,
+        synthesizeBatchOverride: (
+            @Sendable (
+                [Metal4Qwen3Synthesizer.SynthesisRequest],
+                Int,
+                (@Sendable ([Float]) throws -> Void)?,
+                @escaping @Sendable () -> Bool
+            ) async throws -> [Metal4Qwen3Synthesizer.SynthesisResult]
+        )? = nil
     ) async throws -> [GenerationResult] {
         guard !items.isEmpty else { return [] }
         NativeMemoryPolicyResolver.resetPeakMemory()
@@ -887,7 +895,7 @@ enum Metal4GenerationBridge {
         let allocatorStageTrackers = items.map {
             AllocatorStageTracker(enabled: $0.telemetry.workPlan.writesSink)
         }
-        var publishedCount = 0
+        var handledIndices: Set<Int> = []
 
         do {
             for item in items {
@@ -954,67 +962,78 @@ enum Metal4GenerationBridge {
                 : nil
             let synthRequests = items.map(\.synthesisRequest)
             let synthResults: [Metal4Qwen3Synthesizer.SynthesisResult]
-            do {
-                synthResults = try await actor.synthesizeBatch(
-                    synthRequests,
-                    batchSize: batchSize,
-                    onSegment0AudioChunk: { rawChunk in
-                        guard !rawChunk.isEmpty else { return }
-                        let emittedChunk: GenerationChunk? = try seg0Lock.withLock { state in
-                            guard var current = state else { return nil }
-                            current.scratchBuffer.convertLimited(rawChunk, into: &current.pcmScratch)
-                            if let runaway = current.runawaySilence.observeChunk(
-                                current.pcmScratch,
-                                streaming: true,
-                                sampleRate: sampleRate
-                            ) {
-                                state = current
-                                throw runaway
-                            }
-                            guard !current.pcmScratch.isEmpty else {
-                                state = current
-                                return nil
-                            }
-                            if current.totalFramesWritten > 0 {
-                                current.seamFrameOffsets.append(Int(current.totalFramesWritten))
-                            }
-                            let frameOffset = current.totalFramesWritten
-                            try current.writer.append(pcmSamples: current.pcmScratch)
-                            current.totalFramesWritten += Int64(current.pcmScratch.count)
-                            let seq = current.chunkSequence
-                            current.chunkSequence &+= 1
-                            if let seg0TelemetryClock {
-                                current.chunkTimeline.append(
-                                    Self.makeChunkTelemetry(
-                                        chunkIndex: Int(seq),
-                                        clock: seg0TelemetryClock
-                                    )
-                                )
-                            }
-                            let chunk = Self.makeStreamingChunk(
-                                generationID: seg0Item.generationID,
-                                requestID: seg0Item.requestID,
-                                mode: seg0Item.request.mode.rawValue,
-                                spokenText: seg0Item.spokenText,
-                                sampleRate: sampleRate,
-                                frameOffset: frameOffset,
-                                totalFramesWritten: current.totalFramesWritten,
-                                pcmSamples: current.pcmScratch,
-                                scratchBuffer: current.scratchBuffer,
-                                chunkSequence: seq,
-                                itemStreams: seg0Streams,
-                                suppressesPreview: seg0SuppressesPreview
+            let onSeg0Chunk: @Sendable ([Float]) throws -> Void = { rawChunk in
+                guard !rawChunk.isEmpty else { return }
+                let emittedChunk: GenerationChunk? = try seg0Lock.withLock { state in
+                    guard var current = state else { return nil }
+                    current.scratchBuffer.convertLimited(rawChunk, into: &current.pcmScratch)
+                    if let runaway = current.runawaySilence.observeChunk(
+                        current.pcmScratch,
+                        streaming: true,
+                        sampleRate: sampleRate
+                    ) {
+                        state = current
+                        throw runaway
+                    }
+                    guard !current.pcmScratch.isEmpty else {
+                        state = current
+                        return nil
+                    }
+                    if current.totalFramesWritten > 0 {
+                        current.seamFrameOffsets.append(Int(current.totalFramesWritten))
+                    }
+                    let frameOffset = current.totalFramesWritten
+                    try current.writer.append(pcmSamples: current.pcmScratch)
+                    current.totalFramesWritten += Int64(current.pcmScratch.count)
+                    let seq = current.chunkSequence
+                    current.chunkSequence &+= 1
+                    if let seg0TelemetryClock {
+                        current.chunkTimeline.append(
+                            Self.makeChunkTelemetry(
+                                chunkIndex: Int(seq),
+                                clock: seg0TelemetryClock
                             )
-                            state = current
-                            return chunk
-                        }
-                        if let emittedChunk {
-                            seg0ChunkContinuation.yield(.chunk(emittedChunk))
-                        }
-                    },
-                    onSegmentCompleted: nil,
-                    isCancelled: { cancellationIngress.reason != nil || Task.isCancelled }
-                )
+                        )
+                    }
+                    let chunk = Self.makeStreamingChunk(
+                        generationID: seg0Item.generationID,
+                        requestID: seg0Item.requestID,
+                        mode: seg0Item.request.mode.rawValue,
+                        spokenText: seg0Item.spokenText,
+                        sampleRate: sampleRate,
+                        frameOffset: frameOffset,
+                        totalFramesWritten: current.totalFramesWritten,
+                        pcmSamples: current.pcmScratch,
+                        scratchBuffer: current.scratchBuffer,
+                        chunkSequence: seq,
+                        itemStreams: seg0Streams,
+                        suppressesPreview: seg0SuppressesPreview
+                    )
+                    state = current
+                    return chunk
+                }
+                if let emittedChunk {
+                    seg0ChunkContinuation.yield(.chunk(emittedChunk))
+                }
+            }
+            let isBatchCancelled: @Sendable () -> Bool = { cancellationIngress.reason != nil || Task.isCancelled }
+            do {
+                if let synthesizeBatchOverride {
+                    synthResults = try await synthesizeBatchOverride(
+                        synthRequests,
+                        batchSize,
+                        onSeg0Chunk,
+                        isBatchCancelled
+                    )
+                } else {
+                    synthResults = try await actor.synthesizeBatch(
+                        synthRequests,
+                        batchSize: batchSize,
+                        onSegment0AudioChunk: onSeg0Chunk,
+                        onSegmentCompleted: nil,
+                        isCancelled: isBatchCancelled
+                    )
+                }
                 seg0ChunkContinuation.finish()
                 await seg0DrainTask.value
             } catch {
@@ -1032,116 +1051,169 @@ enum Metal4GenerationBridge {
 
             // Publish every segment in strict original order 0..<N through the
             // exact same AudioSeal + Fast QC + atomic publish pipeline.
+            // Isolate slot-scoped failures (such as one slot hitting maxNewTokens
+            // or failing Fast QC) so completed sibling segments still publish
+            // cleanly before reporting the first slot error (F-03).
             var publishedResults: [GenerationResult] = []
             publishedResults.reserveCapacity(items.count)
+            var firstSlotError: (any Error)?
+            let initialRuntimeFaultEpoch = await actor.runtimeFaultEpochValue()
 
             for idx in 0 ..< items.count {
                 try cancellationIngress.checkCancellation()
                 let item = items[idx]
                 let synthResult = synthResults[idx]
 
-                // B-02: classify cancellation and max-token termination BEFORE
-                // checking audio emptiness or staging a WAV (matching runSingle).
+                // B-02: classify cancellation BEFORE per-slot handling (cancellation
+                // aborts the entire batch immediately).
                 if synthResult.finishReason == .cancelled {
                     throw CancellationError()
                 }
-                guard synthResult.finishReason == .endOfSequence else {
-                    throw NativeRuntimeError.maximumTokenLimit()
-                }
-                await item.telemetry.telemetryRecorder?.mark(stage: .streamGenerationEnded)
-                await item.telemetry.telemetrySampler?.captureBoundary("final_audio_materialized")
 
-                let result: GenerationResult
-                if idx == 0 {
-                    let taken = seg0Lock.withLock { state -> ChunkStreamState? in
-                        let cur = state
-                        state = nil
-                        return cur
+                let publishedResult: GenerationResult
+                do {
+                    guard synthResult.finishReason == .endOfSequence else {
+                        throw NativeRuntimeError.maximumTokenLimit()
                     }
-                    guard let seg0State = taken else {
-                        throw MLXTTSEngineError.generationFailed("Segment 0 writer missing.")
-                    }
-                    defer { seg0State.writer.discard() }
-                    guard seg0State.totalFramesWritten > 0 else {
-                        if seg0State.scratchBuffer.leadingSilenceMetrics.suppressedAllAudio {
-                            throw StreamingExecutionContext.finalAudioQCRejectionError(flags: ["empty"])
+                    await item.telemetry.telemetryRecorder?.mark(stage: .streamGenerationEnded)
+                    await item.telemetry.telemetrySampler?.captureBoundary("final_audio_materialized")
+
+                    if idx == 0 {
+                        let taken = seg0Lock.withLock { state -> ChunkStreamState? in
+                            let cur = state
+                            state = nil
+                            return cur
                         }
-                        throw VocelloQwen3GenerationOutputFailure.noAudioProduced
-                    }
-                    result = try await finalizeAndPublishStagedWAV(
-                        item: item,
-                        writer: seg0State.writer,
-                        limiterMetrics: seg0State.scratchBuffer.limiterMetrics,
-                        totalFramesWritten: seg0State.totalFramesWritten,
-                        seamFrameOffsets: seg0State.seamFrameOffsets,
-                        chunkCount: Int(seg0State.chunkSequence),
-                        chunkTimeline: seg0State.chunkTimeline.isEmpty ? nil : seg0State.chunkTimeline,
-                        sampleRate: sampleRate,
-                        synthResult: synthResult,
-                        actor: actor,
-                        cancellationIngress: cancellationIngress,
-                        telemetryTerminalGate: terminalGates[idx],
-                        allocatorStages: allocatorStageTrackers[idx],
-                        signpostCorrelation: batchSignpostCorrelations[idx]
-                    )
-                } else {
-                    let segScratch = PCM16ScratchBuffer()
-                    if item.request.mode == .clone {
-                        segScratch.configureLeadingSilenceGate(.cloneEdgeV1, sampleRate: sampleRate)
-                    }
-                    var pcm: [Int16] = []
-                    segScratch.convertLimited(synthResult.audio, into: &pcm)
-                    // S-03: enforce the same runaway-silence rejection on batch
-                    // segments 1..<N before writing any staged WAV to disk.
-                    var segRunaway = RunawaySilenceTracker()
-                    if let runaway = segRunaway.observeChunk(
-                        pcm,
-                        streaming: true,
-                        sampleRate: sampleRate
-                    ) {
-                        throw runaway
-                    }
-                    guard !pcm.isEmpty else {
-                        if segScratch.leadingSilenceMetrics.suppressedAllAudio {
-                            throw StreamingExecutionContext.finalAudioQCRejectionError(flags: ["empty"])
+                        guard let seg0State = taken else {
+                            throw MLXTTSEngineError.generationFailed("Segment 0 writer missing.")
                         }
-                        throw VocelloQwen3GenerationOutputFailure.noAudioProduced
+                        defer { seg0State.writer.discard() }
+                        guard seg0State.totalFramesWritten > 0 else {
+                            if seg0State.scratchBuffer.leadingSilenceMetrics.suppressedAllAudio {
+                                throw StreamingExecutionContext.finalAudioQCRejectionError(flags: ["empty"])
+                            }
+                            throw VocelloQwen3GenerationOutputFailure.noAudioProduced
+                        }
+                        publishedResult = try await finalizeAndPublishStagedWAV(
+                            item: item,
+                            writer: seg0State.writer,
+                            limiterMetrics: seg0State.scratchBuffer.limiterMetrics,
+                            totalFramesWritten: seg0State.totalFramesWritten,
+                            seamFrameOffsets: seg0State.seamFrameOffsets,
+                            chunkCount: Int(seg0State.chunkSequence),
+                            chunkTimeline: seg0State.chunkTimeline.isEmpty ? nil : seg0State.chunkTimeline,
+                            sampleRate: sampleRate,
+                            synthResult: synthResult,
+                            actor: actor,
+                            cancellationIngress: cancellationIngress,
+                            telemetryTerminalGate: terminalGates[idx],
+                            allocatorStages: allocatorStageTrackers[idx],
+                            signpostCorrelation: batchSignpostCorrelations[idx]
+                        )
+                    } else {
+                        let segScratch = PCM16ScratchBuffer()
+                        if item.request.mode == .clone {
+                            segScratch.configureLeadingSilenceGate(.cloneEdgeV1, sampleRate: sampleRate)
+                        }
+                        var pcm: [Int16] = []
+                        segScratch.convertLimited(synthResult.audio, into: &pcm)
+                        // S-03: enforce the same runaway-silence rejection on batch
+                        // segments 1..<N before writing any staged WAV to disk.
+                        var segRunaway = RunawaySilenceTracker()
+                        if let runaway = segRunaway.observeChunk(
+                            pcm,
+                            streaming: true,
+                            sampleRate: sampleRate
+                        ) {
+                            throw runaway
+                        }
+                        guard !pcm.isEmpty else {
+                            if segScratch.leadingSilenceMetrics.suppressedAllAudio {
+                                throw StreamingExecutionContext.finalAudioQCRejectionError(flags: ["empty"])
+                            }
+                            throw VocelloQwen3GenerationOutputFailure.noAudioProduced
+                        }
+                        let outputURL = URL(fileURLWithPath: item.request.outputPath)
+                        let segWriter = try IncrementalPCM16WAVFileWriter(
+                            sampleRate: sampleRate,
+                            outputURL: outputURL,
+                            signpostCorrelation: batchSignpostCorrelations[idx].nativeCorrelation
+                        )
+                        defer { segWriter.discard() }
+                        try segWriter.append(pcmSamples: pcm)
+                        let segChunkTimeline: [GenerationChunkTelemetry]? = item.telemetry.workPlan.computesDerivedDiagnostics
+                            ? item.telemetry.telemetryRecorder.map { [Self.makeChunkTelemetry(chunkIndex: 0, clock: $0.clock)] }
+                            : nil
+                        publishedResult = try await finalizeAndPublishStagedWAV(
+                            item: item,
+                            writer: segWriter,
+                            limiterMetrics: segScratch.limiterMetrics,
+                            totalFramesWritten: Int64(pcm.count),
+                            seamFrameOffsets: [],
+                            chunkCount: 0,
+                            chunkTimeline: segChunkTimeline,
+                            sampleRate: sampleRate,
+                            synthResult: synthResult,
+                            actor: actor,
+                            cancellationIngress: cancellationIngress,
+                            telemetryTerminalGate: terminalGates[idx],
+                            allocatorStages: allocatorStageTrackers[idx],
+                            signpostCorrelation: batchSignpostCorrelations[idx]
+                        )
                     }
-                    let outputURL = URL(fileURLWithPath: item.request.outputPath)
-                    let segWriter = try IncrementalPCM16WAVFileWriter(
-                        sampleRate: sampleRate,
-                        outputURL: outputURL,
-                        signpostCorrelation: batchSignpostCorrelations[idx].nativeCorrelation
+                } catch {
+                    if idx == 0 {
+                        seg0Lock.withLock { state in
+                            state?.writer.discard()
+                            state = nil
+                        }
+                    }
+                    let slotCancelled = NativeGenerationTerminalClassifier.reason(for: error) == .cancelled
+                        || cancellationIngress.reason != nil
+                        || Task.isCancelled
+                    if slotCancelled {
+                        throw CancellationError()
+                    }
+                    let runtimePoisonedDuringSlot = await actor.runtimeFaultEpochValue() != initialRuntimeFaultEpoch
+                    if Self.isFatalBatchError(error) || runtimePoisonedDuringSlot {
+                        throw error
+                    }
+                    closeBatchStreamSignpost(at: idx)
+                    GenerationFailureDiagnosticLogger.shared.log(
+                        surfacedMessage: "Metal 4 batch segment failed",
+                        stage: NativeRuntimeStage.streamFailed.description,
+                        underlyingError: error,
+                        request: item.request,
+                        receipt: item.requestReceipt,
+                        appSupportDirectory: item.telemetry.diagnosticAppSupportBox?.url
                     )
-                    defer { segWriter.discard() }
-                    try segWriter.append(pcmSamples: pcm)
-                    let segChunkTimeline: [GenerationChunkTelemetry]? = item.telemetry.workPlan.computesDerivedDiagnostics
-                        ? item.telemetry.telemetryRecorder.map { [Self.makeChunkTelemetry(chunkIndex: 0, clock: $0.clock)] }
-                        : nil
-                    result = try await finalizeAndPublishStagedWAV(
-                        item: item,
-                        writer: segWriter,
-                        limiterMetrics: segScratch.limiterMetrics,
-                        totalFramesWritten: Int64(pcm.count),
-                        seamFrameOffsets: [],
-                        chunkCount: 0,
-                        chunkTimeline: segChunkTimeline,
-                        sampleRate: sampleRate,
-                        synthResult: synthResult,
-                        actor: actor,
-                        cancellationIngress: cancellationIngress,
-                        telemetryTerminalGate: terminalGates[idx],
-                        allocatorStages: allocatorStageTrackers[idx],
-                        signpostCorrelation: batchSignpostCorrelations[idx]
+                    await writeFailureTelemetry(
+                        for: item,
+                        error: error,
+                        isCancelled: false,
+                        usedStreaming: item.synthesisRequest.streaming,
+                        counters: [:],
+                        terminalGate: terminalGates[idx],
+                        allocatorStages: allocatorStageTrackers[idx]
                     )
+                    handledIndices.insert(idx)
+                    if firstSlotError == nil {
+                        firstSlotError = error
+                    }
+                    continue
                 }
+
                 closeBatchStreamSignpost(at: idx)
-                await emitEvent(item.generationID, .completed(result))
-                publishedResults.append(result)
-                publishedCount += 1
+                await emitEvent(item.generationID, .completed(publishedResult))
+                publishedResults.append(publishedResult)
+                handledIndices.insert(idx)
                 if let onSegmentPublished {
-                    try await onSegmentPublished(idx, result)
+                    try await onSegmentPublished(idx, publishedResult)
                 }
+            }
+
+            if let firstSlotError {
+                throw firstSlotError
             }
 
             return publishedResults
@@ -1149,7 +1221,7 @@ enum Metal4GenerationBridge {
             let isCancelled = NativeGenerationTerminalClassifier.reason(for: error) == .cancelled
                 || cancellationIngress.reason != nil
                 || Task.isCancelled
-            for idx in publishedCount ..< items.count {
+            for idx in 0 ..< items.count where !handledIndices.contains(idx) {
                 let item = items[idx]
                 if !isCancelled {
                     GenerationFailureDiagnosticLogger.shared.log(
@@ -1171,7 +1243,31 @@ enum Metal4GenerationBridge {
                     allocatorStages: allocatorStageTrackers[idx]
                 )
             }
+            if isCancelled {
+                throw CancellationError()
+            }
             throw error
+        }
+    }
+
+    /// Fatal Metal 4 hardware/runtime failures must abort the entire batch immediately
+    /// instead of continuing to publish remaining slots.
+    private static func isFatalBatchError(_ error: any Error) -> Bool {
+        guard let metalError = error as? Metal4Error else { return false }
+        switch metalError {
+        case .noMetalDevice,
+             .metal4Unsupported,
+             .resourceCreationFailed,
+             .shaderLibraryUnavailable,
+             .shaderCompilationFailed,
+             .missingShaderFunction,
+             .pipelineCreationFailed,
+             .gpuExecutionTimeout,
+             .gpuStillBusy,
+             .gpuExecutionFailed:
+            return true
+        case .ioFailed, .invalidSafetensors, .missingTensor, .shapeMismatch, .invalidInput:
+            return false
         }
     }
 

@@ -285,10 +285,13 @@ final class MacLineBatchRunner {
                             || Task.isCancelled
                             || cancellationFlagged
                         let isLastOverallLine = lineIndex == self.items.indices.last
-                        let admittedFinalization = isLastOverallLine
-                            ? studioCoordinator.beginFinalization(attempt: attempt)
-                            : !studioCoordinator.isCancellationRequested(for: attempt)
-                        if isCancelledNow || !admittedFinalization {
+                            && savedOffsets.count == offset
+                        let admittedFinalization = !isCancelledNow && (
+                            isLastOverallLine
+                                ? studioCoordinator.beginFinalization(attempt: attempt)
+                                : !studioCoordinator.isCancellationRequested(for: attempt)
+                        )
+                        if !admittedFinalization {
                             handledOffsets.insert(offset)
                             await hooks.generationCancelled(materializedResult: result, plan: plan)
                             throw CancellationError()

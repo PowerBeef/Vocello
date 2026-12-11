@@ -93,7 +93,7 @@ class GenerateReadmeChartsTests(unittest.TestCase):
         medians, _ = MODULE.load_rtf_medians(pool)
         self.assertEqual(
             MODULE.README_PATH.read_text(encoding="utf-8"),
-            MODULE.render_readme(medians, MODULE.pool_model_label(pool)),
+            MODULE.render_readme(medians, MODULE.pool_model_label(pool), MODULE.v4_preview_comparison()),
             "README rtf-chart block is stale: run scripts/generate_readme_charts.py",
         )
         alt = MODULE.readme_alt_text(medians)
@@ -103,6 +103,27 @@ class GenerateReadmeChartsTests(unittest.TestCase):
             for length in MODULE.LENGTHS:
                 value = medians[f"{mode}/{length}/warm"]
                 self.assertLess(value, 1.0, "the chart claims every bar sits below the real-time line")
+
+    def test_v4_preview_comparison_cards_cite_shipped_mlx_and_preview_records(self) -> None:
+        preview = MODULE.v4_preview_comparison()
+        self.assertIsNotNone(preview)
+        assert preview is not None
+        # Baseline must select true 3.2.1 MLX runs (> 2 GB peak), never pre-bump Metal 4 branch runs.
+        for platform in (preview.mac, preview.ios):
+            self.assertGreater(min(platform.baseline_peak_mb.values()), 2000.0)
+            self.assertLess(max(platform.preview_peak_mb.values()), 550.0)
+        rendered = MODULE.render_all()
+        for name in (
+            "v4-memory-comparison.svg",
+            "v4-memory-comparison-narrow.svg",
+            "v4-speed-comparison.svg",
+            "v4-speed-comparison-narrow.svg",
+        ):
+            svg = rendered[name]
+            self.assertIn(preview.mac.baseline_record, svg, name)
+            self.assertIn(preview.mac.preview_record, svg, name)
+            self.assertIn(preview.ios.baseline_record, svg, name)
+            self.assertIn(preview.ios.preview_record, svg, name)
 
     def test_rtf_chart_uses_the_standard_definition(self) -> None:
         for name in ("rtf-by-mode.svg", "rtf-by-mode-narrow.svg"):

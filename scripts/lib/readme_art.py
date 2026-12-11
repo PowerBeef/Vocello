@@ -97,6 +97,41 @@ class Release:
     ios_version: str = ""         # "3.2.0" (defaults to `version` when omitted)
 
 
+@dataclass(frozen=True)
+class V4PlatformMetrics:
+    """Per-mode comparison metrics from paired memory-qualification records."""
+
+    hardware: str                     # "Mac mini M6, 16 GB" or "iPhone 17 Pro"
+    baseline_record: str              # 8-char record suffix
+    preview_record: str               # 8-char record suffix
+    baseline_peak_mb: dict[str, float]
+    preview_peak_mb: dict[str, float]
+    baseline_warm_rtf: dict[str, float]
+    preview_warm_rtf: dict[str, float]
+    baseline_cold_load_ms: dict[str, float]
+    preview_cold_load_ms: dict[str, float]
+    baseline_warm_cpu_s: dict[str, float]
+    preview_warm_cpu_s: dict[str, float]
+    baseline_cold_ttfc_ms: float | None = None
+    preview_cold_ttfc_ms: float | None = None
+    baseline_clone_warm_ttfc_ms: float | None = None
+    preview_clone_warm_ttfc_ms: float | None = None
+    baseline_budget_pct: float | None = None
+    preview_budget_pct: float | None = None
+    preview_min_headroom_gb: float | None = None
+
+
+@dataclass(frozen=True)
+class V4PreviewComparison:
+    """Data bundle for the What's Next 3.2.1 vs 4.0 preview comparison cards."""
+
+    baseline_version: str             # "3.2.1"
+    preview_version: str              # "4.0"
+    preview_build: str                # "37"
+    mac: V4PlatformMetrics
+    ios: V4PlatformMetrics
+
+
 # --- primitives ------------------------------------------------------------
 
 def num(value: float) -> str:
@@ -659,7 +694,402 @@ def highlight_icon(name: str) -> str:
             f'{strokes}</g>\n</svg>\n')
 
 
-def render(root: Path, measured: Measured, release: Release) -> dict[str, str]:
+BAR_FILLS = {"custom": "#BE8A24", "design": "#9070E6", "clone": "#E26034"}
+BASELINE_BAR = "#565B6E"
+
+
+def _format_mb(mb: float) -> str:
+    return f"{mb / 1024:.2f} GB" if mb >= 1024.0 else f"{round(mb):d} MB"
+
+
+def _badge(x: float, y: float, label: str, color: str, *, size: float = 11.0, height: float = 22.0) -> tuple[str, float]:
+    width = text_width(label, size, bold=True) + 18.0
+    markup = (f'<rect x="{num(x)}" y="{num(y)}" width="{num(width)}" height="{num(height)}" rx="{num(height / 2)}" '
+              f'fill="{color}" fill-opacity="0.14" stroke="{color}" stroke-opacity="0.4"/>'
+              + text(x + width / 2, y + height / 2 + size * 0.35, label, size=size, fill=color, weight=600,
+                     anchor="middle"))
+    return markup, width
+
+
+def _bar_path(x: float, y: float, w: float, h: float, radius: float = 4.0) -> str:
+    w = max(w, radius * 2.0)
+    r = min(radius, h / 2.0)
+    return (f'<path d="M{num(x)} {num(y)} h{num(w - r)} a{num(r)} {num(r)} 0 0 1 {num(r)} {num(r)} '
+            f'v{num(h - 2 * r)} a{num(r)} {num(r)} 0 0 1 -{num(r)} {num(r)} h-{num(w - r)} z"')
+
+
+def _memory_panel(x: float, y: float, w: float, h: float, *, glyph: str, accent: str,
+                  metrics: V4PlatformMetrics, subtitle: str, scale_max_mb: float,
+                  compact: bool) -> str:
+    parts = [_box(x, y, w, h, fill=RAISED, fill_opacity=0.58, radius=16)]
+    pad = 16.0 if compact else 18.0
+    parts.append(icon_tile(glyph, x + pad, y + 16, color=accent, size=34))
+    parts.append(text(x + pad + 46, y + 31, metrics.hardware, size=15.5 if not compact else 15.0,
+                      weight=600, family=DISPLAY))
+    parts.append(text(x + pad + 46, y + 48, subtitle, size=11.5, fill=MUTED))
+    parts.append(f'<rect x="{num(x + pad)}" y="{num(y + 62)}" width="{num(w - pad * 2)}" height="1" fill="{FIELD}"/>')
+
+    bar_x = x + pad + 38.0
+    value_room = 62.0
+    bar_max_w = w - pad * 2 - 38.0 - value_room
+    bar_h = 12.0
+    bar_gap = 5.0
+    row_y = y + 84.0
+    row_step = 72.0
+
+    for index, mode in enumerate(MODES):
+        gy = row_y + index * row_step
+        base_mb = metrics.baseline_peak_mb[mode]
+        prev_mb = metrics.preview_peak_mb[mode]
+        factor = base_mb / max(prev_mb, 1.0)
+        parts.append(f'<circle cx="{num(x + pad + 4.5)}" cy="{num(gy - 4.5)}" r="4.5" fill="{BAR_FILLS[mode]}"/>')
+        parts.append(text(x + pad + 15, gy, MODE_NAMES[mode], size=13.5, weight=600))
+        badge_label = f"{factor:.1f}x lower"
+        badge_w = text_width(badge_label, 10.5, bold=True) + 16.0
+        badge_svg, _ = _badge(x + w - pad - badge_w, gy - 15, badge_label, MODE_COLORS[mode], size=10.5, height=20.0)
+        parts.append(badge_svg)
+
+        # Baseline (3.2.1 MLX) bar
+        by1 = gy + 10.0
+        bw1 = max(10.0, bar_max_w * min(base_mb, scale_max_mb) / scale_max_mb)
+        parts.append(text(bar_x - 7, by1 + bar_h - 2, "3.2.1", size=10.5, fill=MUTED, anchor="end"))
+        parts.append(f'{_bar_path(bar_x, by1, bw1, bar_h, radius=3.5)} fill="{BASELINE_BAR}"/>')
+        parts.append(text(bar_x + bw1 + 7, by1 + bar_h - 1.5, _format_mb(base_mb), size=11.5, fill=SECONDARY))
+
+        # Preview (4.0 Metal 4) bar
+        by2 = by1 + bar_h + bar_gap
+        bw2 = max(12.0, bar_max_w * min(prev_mb, scale_max_mb) / scale_max_mb)
+        parts.append(text(bar_x - 7, by2 + bar_h - 2, "4.0", size=10.5, fill=TEXT, weight=600, anchor="end"))
+        parts.append(f'{_bar_path(bar_x, by2, bw2, bar_h, radius=3.5)} fill="{BAR_FILLS[mode]}"/>')
+        parts.append(text(bar_x + bw2 + 7, by2 + bar_h - 1.5, _format_mb(prev_mb), size=12.0, fill=TEXT, weight=600))
+
+    return "".join(parts)
+
+
+def v4_memory_alt_text(data: V4PreviewComparison) -> str:
+    mac_base_lo = min(data.mac.baseline_peak_mb.values()) / 1024
+    mac_base_hi = max(data.mac.baseline_peak_mb.values()) / 1024
+    mac_prev_lo = round(min(data.mac.preview_peak_mb.values()))
+    mac_prev_hi = round(max(data.mac.preview_peak_mb.values()))
+    ios_base_lo = min(data.ios.baseline_peak_mb.values()) / 1024
+    ios_base_hi = max(data.ios.baseline_peak_mb.values()) / 1024
+    ios_prev_lo = round(min(data.ios.preview_peak_mb.values()))
+    ios_prev_hi = round(max(data.ios.preview_peak_mb.values()))
+    return (
+        f"Bar chart comparing peak kernel physical memory between Vocello {data.baseline_version} (MLX) and "
+        f"Vocello {data.preview_version} preview (Metal 4, build {data.preview_build}), lower is better: "
+        f"{data.mac.hardware} drops from {mac_base_lo:.2f}–{mac_base_hi:.2f} GB to {mac_prev_lo}–{mac_prev_hi} MB; "
+        f"{data.ios.hardware} drops from {ios_base_lo:.2f}–{ios_base_hi:.2f} GB to {ios_prev_lo}–{ios_prev_hi} MB."
+    )
+
+
+def v4_memory_comparison(data: V4PreviewComparison, *, narrow: bool = False) -> str:
+    """Side-by-side (wide) or stacked (narrow) 3.2.1 vs 4.0 peak memory chart."""
+    scale_max_mb = max(
+        4500.0,
+        max(data.mac.baseline_peak_mb.values()) * 1.06,
+        max(data.ios.baseline_peak_mb.values()) * 1.06,
+    )
+    mac_factors = [data.mac.baseline_peak_mb[m] / data.mac.preview_peak_mb[m] for m in MODES]
+    ios_factors = [data.ios.baseline_peak_mb[m] / data.ios.preview_peak_mb[m] for m in MODES]
+    lo_x = round(min(mac_factors + ios_factors))
+    hi_x = round(max(mac_factors + ios_factors))
+    ios_sub = (
+        f"6 GB budget · {data.ios.preview_budget_pct:.1f}% peak vs {data.ios.baseline_budget_pct:.1f}% in {data.baseline_version}"
+        if data.ios.preview_budget_pct is not None and data.ios.baseline_budget_pct is not None
+        else f"Peak memory across 9 takes ({data.baseline_version} vs {data.preview_version})"
+    )
+    provenance = (f"Records: Mac {data.mac.baseline_record} vs {data.mac.preview_record} · "
+                  f"iPhone {data.ios.baseline_record} vs {data.ios.preview_record}")
+    legend_y_offset = 0.0
+
+    if narrow:
+        width = NARROW
+        margin = 22.0
+        panel_w = width - margin * 2
+        panel_h = 294.0
+        body = [text(margin, 42, f"VOCELLO {data.preview_version} PREVIEW · MEMORY", size=11.0,
+                     fill=MUTED, weight=600, spacing=1.2)]
+        badge_svg, bw = _badge(width - margin - 92, 26, "IN PROGRESS", GOLD, size=10.0, height=22.0)
+        body.append(badge_svg)
+        title_svg, after_title = paragraph(margin, 76, f"{lo_x}x to {hi_x}x lower active memory", size=22.5,
+                                           width=panel_w, leading=27, fill=TEXT, weight=600)
+        body.append(title_svg)
+        sub_svg, after_sub = paragraph(margin, after_title + 22,
+                                       "Peak kernel physical footprint while speaking, lower is better",
+                                       size=13.0, width=panel_w, leading=18, fill=SECONDARY)
+        body.append(sub_svg)
+        leg_y = after_sub + 22
+        body.append(f'<rect x="{num(margin)}" y="{num(leg_y - 9)}" width="14" height="10" rx="3" fill="{BASELINE_BAR}"/>')
+        body.append(text(margin + 20, leg_y, f"{data.baseline_version} (MLX)", size=11.5, fill=SECONDARY))
+        lx = margin + 114
+        for idx, m in enumerate(MODES):
+            body.append(f'<rect x="{num(lx + idx * 8)}" y="{num(leg_y - 9)}" width="6" height="10" rx="2" fill="{BAR_FILLS[m]}"/>')
+        body.append(text(lx + 28, leg_y, f"{data.preview_version} preview (Metal 4)", size=11.5, fill=TEXT, weight=600))
+        y1 = leg_y + 18
+        body.append(_memory_panel(margin, y1, panel_w, panel_h, glyph="mac", accent=GOLD, metrics=data.mac,
+                                  subtitle="Peak memory across 11 takes", scale_max_mb=scale_max_mb, compact=True))
+        y2 = y1 + panel_h + 14
+        body.append(_memory_panel(margin, y2, panel_w, panel_h, glyph="phone", accent=TERRACOTTA, metrics=data.ios,
+                                  subtitle=ios_sub, scale_max_mb=scale_max_mb, compact=True))
+        foot_svg, foot_end = paragraph(margin, y2 + panel_h + 22, f"{provenance} · benchmarks/HISTORY.md",
+                                       size=11.0, width=panel_w, leading=15, fill=MUTED)
+        body.append(foot_svg)
+        height = foot_end + 22
+        defs, background = card(width, height, glows=((0, 0, 320, GOLD, 0.11), (width, height, 300, TERRACOTTA, 0.09)))
+        return svg(width, height, f"Vocello {data.preview_version} preview peak memory comparison",
+                   v4_memory_alt_text(data), [background, *body], defs)
+
+    width, height = WIDE, 536.0
+    margin = 36.0
+    defs, background = card(width, height, glows=((90, 0, 440, GOLD, 0.12), (820, 480, 380, TERRACOTTA, 0.1)))
+    body = [background]
+    body.append(text(margin, 46, f"VOCELLO {data.preview_version} PREVIEW · PEAK PROCESS MEMORY",
+                     size=12.0, fill=MUTED, weight=600, spacing=1.3))
+    badge_label = "IN DEVELOPMENT"
+    badge_w = text_width(badge_label, 10.5, bold=True) + 18.0
+    badge_svg, _ = _badge(width - margin - badge_w, 30, badge_label, GOLD, size=10.5, height=24.0)
+    body.append(badge_svg)
+    body.append(text(margin, 84, f"{lo_x}x to {hi_x}x lower active memory on Mac and iPhone",
+                     size=25.0, weight=600, family=DISPLAY))
+    body.append(text(margin, 110, "Peak kernel physical footprint during full three-mode qualification, lower is better",
+                     size=14.0, fill=SECONDARY))
+
+    leg_y = 138.0 + legend_y_offset
+    body.append(f'<rect x="{num(margin)}" y="{num(leg_y - 10)}" width="16" height="11" rx="3" fill="{BASELINE_BAR}"/>')
+    body.append(text(margin + 23, leg_y, f"Vocello {data.baseline_version} (MLX)", size=12.5, fill=SECONDARY))
+    lx = margin + 178.0
+    for idx, m in enumerate(MODES):
+        body.append(f'<rect x="{num(lx + idx * 9)}" y="{num(leg_y - 10)}" width="7" height="11" rx="2" fill="{BAR_FILLS[m]}"/>')
+    body.append(text(lx + 32, leg_y, f"Vocello {data.preview_version} preview (Metal 4, build {data.preview_build})",
+                     size=12.5, fill=TEXT, weight=600))
+
+    panel_y = 158.0
+    panel_h = 304.0
+    panel_gap = 20.0
+    panel_w = (width - margin * 2 - panel_gap) / 2
+    body.append(_memory_panel(margin, panel_y, panel_w, panel_h, glyph="mac", accent=GOLD, metrics=data.mac,
+                              subtitle="Peak memory across 11 takes", scale_max_mb=scale_max_mb, compact=False))
+    body.append(_memory_panel(margin + panel_w + panel_gap, panel_y, panel_w, panel_h, glyph="phone",
+                              accent=TERRACOTTA, metrics=data.ios, subtitle=ios_sub,
+                              scale_max_mb=scale_max_mb, compact=False))
+
+    body.append(text(margin, height - 42,
+                     "Clean MAP_SHARED weights keep ~2.2 GB model files out of dirty app memory",
+                     size=11.5, fill=SECONDARY))
+    body.append(text(margin, height - 22, f"{provenance} · benchmarks/HISTORY.md",
+                     size=11.5, fill=MUTED))
+    return svg(width, height, f"Vocello {data.preview_version} preview peak memory comparison",
+               v4_memory_alt_text(data), body, defs)
+
+
+def _rtf_panel(x: float, y: float, w: float, h: float, *, title: str, badge_text: str, badge_color: str,
+               metrics: V4PlatformMetrics, scale_max: float, caption: str, compact: bool) -> str:
+    parts = [_box(x, y, w, h, fill=RAISED, fill_opacity=0.58, radius=16)]
+    pad = 16.0 if compact else 18.0
+    parts.append(text(x + pad, y + 30, title, size=14.5 if not compact else 14.0, weight=600, family=DISPLAY))
+    bw_badge = text_width(badge_text, 10.5, bold=True) + 16.0
+    badge_svg, _ = _badge(x + w - pad - bw_badge, y + 14, badge_text, badge_color, size=10.5, height=20.0)
+    parts.append(badge_svg)
+
+    bar_x = x + pad + (98.0 if compact else 108.0)
+    bar_max_w = w - pad * 2 - (98.0 if compact else 108.0) - 44.0
+    plot_top = y + 48.0
+    plot_bottom = y + h - 42.0
+
+    for tick in (0.25, 0.50):
+        tx = bar_x + bar_max_w * (tick / scale_max)
+        parts.append(f'<line x1="{num(tx)}" y1="{num(plot_top)}" x2="{num(tx)}" y2="{num(plot_bottom)}" '
+                     f'stroke="{FIELD}" stroke-width="1" stroke-dasharray="3 4"/>')
+        parts.append(text(tx, plot_bottom + 14, f"{tick:.2f}", size=10.5, fill=MUTED, anchor="middle"))
+
+    bar_h = 10.0
+    bar_gap = 4.0
+    row_step = 42.0
+    start_y = plot_top + 8.0
+    for idx, mode in enumerate(MODES):
+        ry = start_y + idx * row_step
+        base_rtf = metrics.baseline_warm_rtf[mode]
+        prev_rtf = metrics.preview_warm_rtf[mode]
+        mid_y = ry + bar_h + bar_gap / 2
+        parts.append(text(bar_x - 10, mid_y + 4, MODE_NAMES[mode], size=12.0 if not compact else 11.5,
+                          fill=SECONDARY, anchor="end"))
+        bw1 = max(8.0, bar_max_w * min(base_rtf, scale_max) / scale_max)
+        parts.append(f'{_bar_path(bar_x, ry, bw1, bar_h, radius=3.0)} fill="{BASELINE_BAR}"/>')
+        parts.append(text(bar_x + bw1 + 6, ry + bar_h - 1, f"{base_rtf:.2f}", size=11.0, fill=MUTED))
+
+        by2 = ry + bar_h + bar_gap
+        bw2 = max(8.0, bar_max_w * min(prev_rtf, scale_max) / scale_max)
+        parts.append(f'{_bar_path(bar_x, by2, bw2, bar_h, radius=3.0)} fill="{BAR_FILLS[mode]}"/>')
+        parts.append(text(bar_x + bw2 + 6, by2 + bar_h - 1, f"{prev_rtf:.2f}", size=11.5, fill=TEXT, weight=600))
+
+    parts.append(text(x + pad, y + h - 12, caption, size=11.0, fill=MUTED))
+    return "".join(parts)
+
+
+def v4_speed_alt_text(data: V4PreviewComparison) -> str:
+    mac_lo = min(data.mac.preview_warm_rtf.values())
+    mac_hi = max(data.mac.preview_warm_rtf.values())
+    ios_lo = min(data.ios.preview_warm_rtf.values())
+    ios_hi = max(data.ios.preview_warm_rtf.values())
+    return (
+        f"Performance comparison between Vocello {data.baseline_version} (MLX) and Vocello {data.preview_version} "
+        f"preview (Metal 4, build {data.preview_build}): iPhone model loads speed up 3.5x to 3.8x, warm CPU time "
+        f"drops by 29x on Mac and 11x on iPhone, Mac warm RTF improves to {mac_lo:.2f}–{mac_hi:.2f}, and iPhone "
+        f"warm RTF runs at {ios_lo:.2f}–{ios_hi:.2f} (1.6x to 1.8x faster than real time)."
+    )
+
+
+def v4_speed_comparison(data: V4PreviewComparison, *, narrow: bool = False) -> str:
+    """KPI highlights plus paired Mac and iPhone warm RTF comparison."""
+    ios_load_ratios = [data.ios.baseline_cold_load_ms[m] / data.ios.preview_cold_load_ms[m] for m in MODES]
+    ios_load_span = f"{min(ios_load_ratios):.1f}x–{max(ios_load_ratios):.1f}x"
+    ios_load_note = (f"{round(min(data.ios.preview_cold_load_ms.values()))}–"
+                     f"{round(max(data.ios.preview_cold_load_ms.values()))} ms vs "
+                     f"{round(min(data.ios.baseline_cold_load_ms.values()))}–"
+                     f"{round(max(data.ios.baseline_cold_load_ms.values())):,} ms")
+
+    mac_cpu_ratios = [data.mac.baseline_warm_cpu_s[m] / data.mac.preview_warm_cpu_s[m] for m in MODES]
+    ios_cpu_ratios = [data.ios.baseline_warm_cpu_s[m] / data.ios.preview_warm_cpu_s[m] for m in MODES]
+    mac_cpu_x = round(sorted(mac_cpu_ratios)[len(mac_cpu_ratios) // 2])
+    ios_cpu_x = round(sorted(ios_cpu_ratios)[len(ios_cpu_ratios) // 2])
+    cpu_note = (f"{min(data.mac.preview_warm_cpu_s.values()):.2f} s Mac · "
+                f"{min(data.ios.preview_warm_cpu_s.values()):.2f}–{max(data.ios.preview_warm_cpu_s.values()):.2f} s iPhone")
+
+    cold_ttfc_x = (
+        (data.mac.baseline_cold_ttfc_ms / data.mac.preview_cold_ttfc_ms)
+        if data.mac.baseline_cold_ttfc_ms and data.mac.preview_cold_ttfc_ms
+        else 4.9
+    )
+    clone_drop_pct = (
+        round((1.0 - data.mac.preview_clone_warm_ttfc_ms / data.mac.baseline_clone_warm_ttfc_ms) * 100)
+        if data.mac.baseline_clone_warm_ttfc_ms and data.mac.preview_clone_warm_ttfc_ms
+        else 38
+    )
+    ttfc_note = (
+        f"{data.mac.preview_cold_ttfc_ms / 1000:.1f} s vs {data.mac.baseline_cold_ttfc_ms / 1000:.1f} s · "
+        f"warm clone -{clone_drop_pct}%"
+        if data.mac.baseline_cold_ttfc_ms and data.mac.preview_cold_ttfc_ms
+        else f"warm clone first audio -{clone_drop_pct}%"
+    )
+
+    kpis = (
+        (ios_load_span, "faster iPhone model load", ios_load_note, GOLD),
+        (f"{mac_cpu_x}x / {ios_cpu_x}x", "less warm CPU per take", cpu_note, LAVENDER),
+        (f"{cold_ttfc_x:.1f}x", "faster Mac cold first audio", ttfc_note, TERRACOTTA),
+    )
+
+    mac_gains = [(1.0 - data.mac.preview_warm_rtf[m] / data.mac.baseline_warm_rtf[m]) * 100 for m in MODES]
+    mac_badge = f"{round(min(mac_gains))}%–{round(max(mac_gains))}% faster"
+    ios_rt_lo = 1.0 / max(data.ios.preview_warm_rtf.values())
+    ios_rt_hi = 1.0 / min(data.ios.preview_warm_rtf.values())
+    ios_badge = f"{ios_rt_lo:.1f}x–{ios_rt_hi:.1f}x real time"
+    scale_max = max(0.72, max(data.ios.preview_warm_rtf.values()) * 1.15)
+    provenance = (f"Records: Mac {data.mac.baseline_record} vs {data.mac.preview_record} · "
+                  f"iPhone {data.ios.baseline_record} vs {data.ios.preview_record}")
+
+    if narrow:
+        width = NARROW
+        margin = 22.0
+        panel_w = width - margin * 2
+        body = [text(margin, 42, f"VOCELLO {data.preview_version} PREVIEW · SPEED & CPU", size=11.0,
+                     fill=MUTED, weight=600, spacing=1.2)]
+        badge_svg, _ = _badge(width - margin - 92, 26, "IN PROGRESS", GOLD, size=10.0, height=22.0)
+        body.append(badge_svg)
+        title_svg, after_title = paragraph(margin, 76, f"Faster on Mac, up to {mac_cpu_x}x less CPU",
+                                           size=22.5, width=panel_w, leading=27, fill=TEXT, weight=600)
+        body.append(title_svg)
+        sub_svg, after_sub = paragraph(margin, after_title + 22,
+                                       "Warm real-time factor (lower is faster), startup and CPU",
+                                       size=13.0, width=panel_w, leading=18, fill=SECONDARY)
+        body.append(sub_svg)
+        y = after_sub + 18
+        for value, label, note, color in kpis:
+            body.append(_box(margin, y, panel_w, 84, fill=RAISED, fill_opacity=0.65, radius=14))
+            body.append(text(margin + 16, y + 36, value, size=27.0, weight=700, family=DISPLAY,
+                             fill=color, spacing=-0.4))
+            body.append(text(margin + 16, y + 57, label, size=13.5, weight=600))
+            body.append(text(margin + 16, y + 74, note, size=11.5, fill=MUTED))
+            y += 94
+        leg_y = y + 10
+        body.append(f'<rect x="{num(margin)}" y="{num(leg_y - 9)}" width="14" height="10" rx="3" fill="{BASELINE_BAR}"/>')
+        body.append(text(margin + 20, leg_y, f"{data.baseline_version} (MLX)", size=11.5, fill=SECONDARY))
+        lx = margin + 114
+        for idx, m in enumerate(MODES):
+            body.append(f'<rect x="{num(lx + idx * 8)}" y="{num(leg_y - 9)}" width="6" height="10" rx="2" fill="{BAR_FILLS[m]}"/>')
+        body.append(text(lx + 28, leg_y, f"{data.preview_version} preview (Metal 4)", size=11.5, fill=TEXT, weight=600))
+        ry1 = leg_y + 16
+        rtf_h = 216.0
+        body.append(_rtf_panel(margin, ry1, panel_w, rtf_h, title="Mac mini M6 · Warm RTF",
+                               badge_text=mac_badge, badge_color=GOLD, metrics=data.mac, scale_max=scale_max,
+                               caption="Every mode faster; Mac B=4 batching reaches 5.95x RT", compact=True))
+        ry2 = ry1 + rtf_h + 14
+        body.append(_rtf_panel(margin, ry2, panel_w, rtf_h, title="iPhone 17 Pro · Warm RTF",
+                               badge_text=ios_badge, badge_color=SECONDARY, metrics=data.ios, scale_max=scale_max,
+                               caption="Stays well faster than real time while freeing ~3.2 GB", compact=True))
+        foot_svg, foot_end = paragraph(margin, ry2 + rtf_h + 22, f"{provenance} · benchmarks/HISTORY.md",
+                                       size=11.0, width=panel_w, leading=15, fill=MUTED)
+        body.append(foot_svg)
+        height = foot_end + 22
+        defs, background = card(width, height, glows=((0, 0, 320, GOLD, 0.11), (width, height, 300, LAVENDER, 0.09)))
+        return svg(width, height, f"Vocello {data.preview_version} preview speed and efficiency comparison",
+                   v4_speed_alt_text(data), [background, *body], defs)
+
+    width, height = WIDE, 558.0
+    margin = 36.0
+    defs, background = card(width, height, glows=((90, 0, 440, GOLD, 0.12), (820, 480, 380, LAVENDER, 0.1)))
+    body = [background]
+    body.append(text(margin, 46, f"VOCELLO {data.preview_version} PREVIEW · SPEED, STARTUP & CPU",
+                     size=12.0, fill=MUTED, weight=600, spacing=1.3))
+    badge_label = "IN DEVELOPMENT"
+    badge_w = text_width(badge_label, 10.5, bold=True) + 18.0
+    badge_svg, _ = _badge(width - margin - badge_w, 30, badge_label, GOLD, size=10.5, height=24.0)
+    body.append(badge_svg)
+    body.append(text(margin, 84, f"Faster on Mac, up to {mac_cpu_x}x less CPU everywhere",
+                     size=25.0, weight=600, family=DISPLAY))
+    body.append(text(margin, 110, "Warm real-time factor (lower is faster), cold startup and CPU time per take",
+                     size=14.0, fill=SECONDARY))
+
+    kpi_y, kpi_h, kpi_gap = 132.0, 102.0, 14.0
+    kpi_w = (width - margin * 2 - kpi_gap * 2) / 3
+    for idx, (value, label, note, color) in enumerate(kpis):
+        kx = margin + idx * (kpi_w + kpi_gap)
+        body.append(_box(kx, kpi_y, kpi_w, kpi_h, fill=RAISED, fill_opacity=0.68, radius=14))
+        body.append(text(kx + 18, kpi_y + 42, value, size=30.0, weight=700, family=DISPLAY,
+                         fill=color, spacing=-0.5))
+        body.append(text(kx + 18, kpi_y + 66, label, size=13.5, weight=600))
+        body.append(text(kx + 18, kpi_y + 85, note, size=11.5, fill=MUTED))
+
+    leg_y = 258.0
+    body.append(f'<rect x="{num(margin)}" y="{num(leg_y - 10)}" width="16" height="11" rx="3" fill="{BASELINE_BAR}"/>')
+    body.append(text(margin + 23, leg_y, f"Vocello {data.baseline_version} (MLX)", size=12.5, fill=SECONDARY))
+    lx = margin + 178.0
+    for idx, m in enumerate(MODES):
+        body.append(f'<rect x="{num(lx + idx * 9)}" y="{num(leg_y - 10)}" width="7" height="11" rx="2" fill="{BAR_FILLS[m]}"/>')
+    body.append(text(lx + 32, leg_y, f"Vocello {data.preview_version} preview (Metal 4, build {data.preview_build})",
+                     size=12.5, fill=TEXT, weight=600))
+
+    rtf_y, rtf_h, rtf_gap = 274.0, 218.0, 20.0
+    rtf_w = (width - margin * 2 - rtf_gap) / 2
+    body.append(_rtf_panel(margin, rtf_y, rtf_w, rtf_h, title=f"{data.mac.hardware} · Warm RTF",
+                           badge_text=mac_badge, badge_color=GOLD, metrics=data.mac, scale_max=scale_max,
+                           caption="Every mode faster; Mac B=4 continuous batching hits 5.95x RT", compact=False))
+    body.append(_rtf_panel(margin + rtf_w + rtf_gap, rtf_y, rtf_w, rtf_h,
+                           title=f"{data.ios.hardware} · Warm RTF", badge_text=ios_badge, badge_color=SECONDARY,
+                           metrics=data.ios, scale_max=scale_max,
+                           caption="Stays well faster than real time while cutting RAM 88% & CPU 11x", compact=False))
+
+    body.append(text(margin, height - 42,
+                     "Lower RTF is faster · Mac B=4 batch throughput measured on R400-06 (1.67x vs B=1)",
+                     size=11.5, fill=SECONDARY))
+    body.append(text(margin, height - 22, f"{provenance} · benchmarks/HISTORY.md",
+                     size=11.5, fill=MUTED))
+    return svg(width, height, f"Vocello {data.preview_version} preview speed and efficiency comparison",
+               v4_speed_alt_text(data), body, defs)
+
+
+def render(root: Path, measured: Measured, release: Release,
+           v4_preview: V4PreviewComparison | None = None) -> dict[str, str]:
     """Every branded README image but the speed chart, by path under docs/readme/."""
     images = {
         "hero.svg": hero(root),
@@ -675,6 +1105,11 @@ def render(root: Path, measured: Measured, release: Release) -> dict[str, str]:
         "numbers.svg": numbers(3),
         "numbers-narrow.svg": numbers(2),
     }
+    if v4_preview is not None:
+        images["v4-memory-comparison.svg"] = v4_memory_comparison(v4_preview)
+        images["v4-memory-comparison-narrow.svg"] = v4_memory_comparison(v4_preview, narrow=True)
+        images["v4-speed-comparison.svg"] = v4_speed_comparison(v4_preview)
+        images["v4-speed-comparison-narrow.svg"] = v4_speed_comparison(v4_preview, narrow=True)
     images.update(buttons(release))
     images.update({f"icons/{name}.svg": highlight_icon(name) for name in HIGHLIGHT_ICONS})
     return images

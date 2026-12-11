@@ -1409,6 +1409,12 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-09-26 | [`mac-memory-qualification-20260926-020021-1d3d43bf`](runs/memory-qualification/mac-memory-qualification-20260926-020021-1d3d43bf.json) | focused | exploratory (emulated 8192 MB) | passed | qualified | 11 | 0.27 | `8fd7ceae5400` | `excluded` | baseline | floor-emulated |
 
+## memory-qualification / macos / mac-mini-m6-16gb / config `661b702d5527`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-11 | [`mac-memory-qualification-20261211-100306-f2a59e3d`](runs/memory-qualification/mac-memory-qualification-20261211-100306-f2a59e3d.json) | focused | focused | passed | qualified | 11 | 0.23 | `de9dede3d717` | `661b702d5527` | baseline | r400-09-phase5-fp16 |
+
 ## memory-qualification / macos / mac-mini-m6-16gb / config `82fd4e3aa017`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |

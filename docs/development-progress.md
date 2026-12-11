@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-10
+reviewed: 2026-12-11
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,6 +17,22 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
 through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every checkpoint before them.
 
 ## Resume now
+
+### December 11 (`R400-09` Metal 4 RTF optimization Phases 0 through 5 complete, RF-57 `ADOPT`, Mac memory qualification PASS)
+
+- **Metal 4 RTF optimization suite landed on local `main` (`7159273d..de9dede3`, unpushed):**
+  - **Phases 0-2 (`7159273d`, `Reviewed-by: vocello-swift-review`):** Mimi 96->1 output conv, precomputed SnakeBeta LUT + fused `postSnake`, unified `4/8, 5/10, 7/14` chunking, `warmResidency()`, 256-thread AudioSeal SkipLSTM, 128-bit `packed_uint4`/`packed_float4` Talker GEMVs, XOR-swizzled `xNorm4`, Code Predictor Pass 0 `r2` fusions, and 2-out/sg zero-TG-SRAM GEMVs.
+  - **Phase 3 (`7d0977ca`, `Reviewed-by: vocello-swift-review`):** fused `vocello_talker_cp_fused_qk_rope_kv_sdpa_f32` (-75 dispatches/barriers/frame), `vocello_talker_cp_sample_and_embed_f32` (-14 dispatches/barriers/frame), and zero-blit split-history Mimi streaming (`histLen` + direct `hist` binding + concurrent `saveTailOnly`).
+  - **Phase 4 (`72a5bad2`, `Reviewed-by: vocello-swift-review`):** Apple10+ strict-FP32 NAX Mimi kernels (`mpp::tensor_ops::matmul2d`, `relaxed_precision = false`), bounded 3-slot `MTL4CommandAllocator` ring (`maxInFlightSubmissions = 2`) with sequence-aware `CommitFeedbackTracker`, and async Mimi/Talker streaming overlap.
+  - **Phase 5A & 5B (`2b4fb179`, `de9dede3`, `Reviewed-by: vocello-swift-review`):** purgable, iCloud-Backup-excluded (`2.23`) read-only `MAP_SHARED` derived FP16 Mimi decoder matrix cache (`0 B` added dirty RAM) with Apple7-9 SIMD and Apple10+ NAX `float x half -> float` kernels (`*_w16`). Pre-registered `RF-57` single quality screen (`mimi-derived-fp16-cache-single`, `144` takes/arm across 6 strata, seedSet 20 vs 21) returned **`ADOPT`** (144/144 identical durations, 0 gross failures, self-test noise-floor shares `0.404` / `0.212`, paired deltas `-0.000248` WER and `+0.000063` speaker spread), promoting the derived FP16 Mimi cache to default on macOS and iOS (`QWENVOICE_MIMI_DECODER_WEIGHTS=fp32` opt-out on macOS debug only). `PowerBeef02/*-hybrid-attn` weights remain untouched (`0 B` model re-download).
+- **Mac qualification on `de9dede3` (`QVOICE_LEAD_ONLY=1`):**
+  - `VocelloMetal4Core` 63/63 PASS, `Metal4HostIntegrationTests` PASS, `scripts/dev.sh ios --fast` PASS (`iOS executable scan: PASS`), `scripts/macos_test.sh tsan` PASS, `scripts/runtime_security_contract.py --check` PASS.
+  - Retained-memory qualification (`mac-memory-qualification-20261211-100306-f2a59e3d`): **11/11 PASS**, `RTF = 0.23`, active GPU working set down `-200 MB` (`2,416-2,522 MB`), `phys_footprint` `244-345 MB`.
+  - End-to-end `vocello bench` (`custom/speed`, `seed 19790615`, `-O`): warm medium **`RTF = 0.23`** (`4.35x RT`, down from Build 37 `0.280`, `-17.9%`), warm long **`RTF = 0.22`** (`4.55x RT`), warm first chunk **`144 ms`** (down from `161 ms`, `-10.6%`), cold medium `RTF = 0.32` / `1309 ms` (down from `0.397` / `1484 ms`).
+- **Next (`R400-09`):**
+  1. Maintainer removes stale pre-existing `build/cache/swiftpm/vocello-qwen3-core` and runs `QWENVOICE_GATE_BENCH=1 scripts/macos_test.sh --lead-only gate` (or refreshes `mac-gate-bench.json` baseline after push).
+  2. When physical iPhone 17 Pro reconnects on USB: run `scripts/ios_device.sh speech-assets`, cold Clone memory gate, 50-cycle background hibernation stress test, iPhone 17 Pro RTF/TTFC bench, and Mac + iPhone XCUITest UI qualification windows (`benchmark`, `perf`, `purchase`, `localization`).
+  3. Push `main` and cut `v4.0.0` / `v4.0.0-ios.1` only on explicit maintainer request.
 
 ### December 10 (`v3.2.1` live across macOS, CLI, and iOS App Store; `v4.0` Metal 4 merged to local `main` and bumped to `4.0.0` build `37`)
 

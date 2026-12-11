@@ -3,14 +3,17 @@ import Darwin
 import Foundation
 import Metal
 
-/// Purgable, iCloud-Backup-excluded, read-only `MAP_SHARED` derived FP16 weight cache for
+/// Purgable, iCloud-Backup-excluded, read-only `MAP_SHARED` derived weight cache for
 /// `Metal4MimiDecoder` (Phase 5 / RF-57).
 ///
-/// Stores ONLY the dense 2D/3D matrix weights of Mimi's decoder (`Linear`, `Conv1d` with
-/// `inChannels >= 16 && outChannels >= 16`, and `ConvTranspose1d`) pre-transposed into
-/// NAX/SIMD-contiguous `[K, outChannels, inChannels]` IEEE `Float16` layout, while keeping
-/// all biases, norms, layer-scales, RVQ codebooks, `SnakeBeta`, depthwise conv, and
-/// `outputConv` strictly FP32 in the source safetensors mapping.
+/// Self-contained decoder weight store: packs Mimi's dense 2D/3D matrix weights (`Linear`,
+/// `Conv1d` with `inChannels >= 16 && outChannels >= 16`, and `ConvTranspose1d`) pre-transposed
+/// into NAX/SIMD-contiguous `[K, outChannels, inChannels]` IEEE `Float16` layout, alongside
+/// verbatim bit-identical FP32 copies of all remaining decoder tensors (RVQ codebooks, biases,
+/// norms, layer-scales, depthwise conv, and `outputConv`). Because every decoder tensor lives in
+/// this single `MAP_SHARED` file (~236 MB), `Metal4MimiDecoder` releases the 682 MB source
+/// `speech_tokenizer/model.safetensors` `MTLBuffer` immediately after init (`-446 MB` GPU
+/// working set and `-682 MB` `MTLDevice.currentAllocatedSize` when the encoder is not loaded).
 ///
 /// Memory and App Store compliance:
 /// - Stored under `Library/Caches/...` with `NSURLIsExcludedFromBackupKey = true` (Guideline 2.23).
@@ -28,19 +31,24 @@ internal final class Metal4MimiDerivedWeightsCache {
         case conv1d = 2
         /// PyTorch `[inC, outC, K]` -> `[K, outC, inC]` row-major `half`.
         case convTranspose1d = 3
+        /// Verbatim bit-identical FP32 bytes (RVQ codebooks, biases, norms, scales, dwConv, outputConv).
+        case rawF32 = 4
     }
 
     struct TensorSpec {
         let name: String
         let kind: LayoutKind
-        let dim0: Int // outF | outC | outC
-        let dim1: Int // inF  | inC  | inC
-        let dim2: Int // 1    | K    | K
+        let dim0: Int // outF | outC | outC | elemCount
+        let dim1: Int // inF  | inC  | inC  | 1
+        let dim2: Int // 1    | K    | K    | 1
         let sourceView: SafetensorsTensorView
 
-        func validatedCounts() throws -> (elementCount: Int, fp16ByteLength: Int, fp32ByteLength: Int) {
-            guard dim0 > 0, dim1 > 0, dim2 > 0 else {
-                throw Metal4Error.invalidInput("Mimi derived FP16 spec \(name) has non-positive dimensions.")
+        func validatedCounts() throws -> (elementCount: Int, storedByteLength: Int, fp32ByteLength: Int) {
+            guard dim0 > 0, dim1 > 0, dim2 > 0,
+                  UInt32(exactly: dim0) != nil,
+                  UInt32(exactly: dim1) != nil,
+                  UInt32(exactly: dim2) != nil else {
+                throw Metal4Error.invalidInput("Mimi derived FP16 spec \(name) has invalid dimensions.")
             }
             let (d01, ovf1) = dim0.multipliedReportingOverflow(by: dim1)
             guard !ovf1 else {
@@ -55,12 +63,13 @@ internal final class Metal4MimiDerivedWeightsCache {
             guard !ovf3, !ovf4 else {
                 throw Metal4Error.invalidInput("Mimi derived FP16 spec \(name) byte length overflows Int.")
             }
-            return (elems, fp16Bytes, fp32Bytes)
+            let storedBytes = (kind == .rawF32) ? fp32Bytes : fp16Bytes
+            return (elems, storedBytes, fp32Bytes)
         }
     }
 
     private static let magic: UInt64 = 0x5643_4C4D_4631_3601 // "VCLMF16\x01"
-    private static let formatVersion: UInt32 = 1
+    private static let formatVersion: UInt32 = 2
     private static let headerBytes = 64
     private static let directoryEntryBytes = 48
     private static let payloadSliceBytes = 4_096
@@ -125,6 +134,7 @@ internal final class Metal4MimiDerivedWeightsCache {
             finalURL: finalURL
         )
         pruneOrphanedTempFiles(in: directoryURL, prefix: "\(finalURL.lastPathComponent).")
+        pruneObsoleteVersionFiles(in: directoryURL, prefix: "mimi-dec-fp16-v1-")
 
         guard let opened = tryOpenValidated(
             url: finalURL,
@@ -228,6 +238,30 @@ internal final class Metal4MimiDerivedWeightsCache {
         }
     }
 
+    private static func pruneObsoleteVersionFiles(in directoryURL: URL, prefix: String) {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: directoryURL,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsSubdirectoryDescendants]
+        ) else {
+            return
+        }
+        let cutoff = Date().addingTimeInterval(-60)
+        for url in entries {
+            let name = url.lastPathComponent
+            guard name.hasPrefix(prefix) else { continue }
+            if name.hasSuffix(".bin") {
+                try? FileManager.default.removeItem(at: url)
+            } else if name.hasSuffix(".tmp") {
+                if let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                   modified > cutoff {
+                    continue
+                }
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
     // MARK: - Fingerprint & Integrity Hashing
 
     private static func hashName64(_ name: String) -> UInt64 {
@@ -246,7 +280,7 @@ internal final class Metal4MimiDerivedWeightsCache {
         specs: [TensorSpec]
     ) -> [UInt8] {
         var hasher = SHA256()
-        hasher.update(data: Data("vocello-mimi-dec-fp16-v1".utf8))
+        hasher.update(data: Data("vocello-mimi-dec-fp16-v2".utf8))
         var fileLen = UInt64(mapped.fileByteLength).littleEndian
         var dataStart = UInt64(mapped.dataStart).littleEndian
         withUnsafeBytes(of: &fileLen) { unsafe hasher.update(bufferPointer: $0) }
@@ -323,8 +357,11 @@ internal final class Metal4MimiDerivedWeightsCache {
         return checksum
     }
 
-    private static func align16(_ value: Int) -> Int {
-        (value + 15) & ~15
+    private static func checkedAlign16(_ value: Int) -> Int? {
+        guard value >= 0 else { return nil }
+        let (sum, ovf) = value.addingReportingOverflow(15)
+        guard !ovf else { return nil }
+        return sum & ~15
     }
 
     // MARK: - Open & Validate Existing Read-Only MAP_SHARED Cache
@@ -348,11 +385,11 @@ internal final class Metal4MimiDerivedWeightsCache {
             return nil
         }
 
+        guard UInt32(exactly: specs.count) != nil else { return nil }
         let (dirTotalBytes, dirOvf) = specs.count.multipliedReportingOverflow(by: directoryEntryBytes)
         guard !dirOvf else { return nil }
         let (metaRaw, metaOvf) = headerBytes.addingReportingOverflow(dirTotalBytes)
-        guard !metaOvf else { return nil }
-        let expectedDataStart = align16(metaRaw)
+        guard !metaOvf, let expectedDataStart = checkedAlign16(metaRaw) else { return nil }
         guard fileLen >= expectedDataStart else { return nil }
 
         let pageSize = max(1, Int(getpagesize()))
@@ -409,7 +446,7 @@ internal final class Metal4MimiDerivedWeightsCache {
         var tensorRanges: [(offset: Int, length: Int)] = []
         tensorRanges.reserveCapacity(specs.count)
         for (i, spec) in specs.enumerated() {
-            guard let (_, expectedFP16Bytes, _) = try? spec.validatedCounts() else {
+            guard let (_, expectedStoredBytes, _) = try? spec.validatedCounts() else {
                 _ = unsafe munmap(mappedPtr, alignedLen)
                 return nil
             }
@@ -427,7 +464,7 @@ internal final class Metal4MimiDerivedWeightsCache {
                   Int(d0) == spec.dim0,
                   Int(d1) == spec.dim1,
                   Int(d2) == spec.dim2,
-                  byteLength == UInt64(expectedFP16Bytes),
+                  byteLength == UInt64(expectedStoredBytes),
                   byteOffset >= UInt64(expectedDataStart),
                   (byteOffset & 15) == 0,
                   !endOvf,
@@ -437,7 +474,7 @@ internal final class Metal4MimiDerivedWeightsCache {
                 return nil
             }
             offsets[spec.name] = intOffset
-            tensorRanges.append((offset: intOffset, length: expectedFP16Bytes))
+            tensorRanges.append((offset: intOffset, length: expectedStoredBytes))
         }
 
         let computedChecksum = unsafe computeIntegrityChecksum(
@@ -480,8 +517,17 @@ internal final class Metal4MimiDerivedWeightsCache {
         directoryURL: URL,
         finalURL: URL
     ) throws {
-        let dirTotalBytes = specs.count * directoryEntryBytes
-        let dataStart = align16(headerBytes + dirTotalBytes)
+        guard let specCountU32 = UInt32(exactly: specs.count) else {
+            throw Metal4Error.invalidInput("Mimi derived cache tensor count overflows UInt32.")
+        }
+        let (dirTotalBytes, dirOvf) = specs.count.multipliedReportingOverflow(by: directoryEntryBytes)
+        guard !dirOvf else {
+            throw Metal4Error.invalidInput("Mimi derived cache directory size overflows Int.")
+        }
+        let (metaRaw, metaOvf) = headerBytes.addingReportingOverflow(dirTotalBytes)
+        guard !metaOvf, let dataStart = checkedAlign16(metaRaw) else {
+            throw Metal4Error.invalidInput("Mimi derived cache header alignment overflows Int.")
+        }
 
         var layoutOffsets: [Int] = []
         var tensorLengths: [Int] = []
@@ -491,18 +537,23 @@ internal final class Metal4MimiDerivedWeightsCache {
         tensorElemCounts.reserveCapacity(specs.count)
         var cursor = dataStart
         for spec in specs {
-            let (elems, fp16Bytes, _) = try spec.validatedCounts()
-            cursor = align16(cursor)
+            let (elems, storedBytes, _) = try spec.validatedCounts()
+            guard let alignedCursor = checkedAlign16(cursor) else {
+                throw Metal4Error.invalidInput("Mimi derived FP16 cache offset alignment overflows Int.")
+            }
+            cursor = alignedCursor
             layoutOffsets.append(cursor)
-            tensorLengths.append(fp16Bytes)
+            tensorLengths.append(storedBytes)
             tensorElemCounts.append(elems)
-            let (nextCursor, ovf) = cursor.addingReportingOverflow(fp16Bytes)
+            let (nextCursor, ovf) = cursor.addingReportingOverflow(storedBytes)
             guard !ovf else {
                 throw Metal4Error.invalidInput("Mimi derived FP16 cache total size overflows Int.")
             }
             cursor = nextCursor
         }
-        let totalFileBytes = align16(cursor)
+        guard let totalFileBytes = checkedAlign16(cursor) else {
+            throw Metal4Error.invalidInput("Mimi derived FP16 cache total aligned size overflows Int.")
+        }
         let payloadBytes = totalFileBytes - dataStart
 
         // Build header (checksum placeholder 0 at offset 56, patched via pwrite after streaming) + directory table.
@@ -519,7 +570,7 @@ internal final class Metal4MimiDerivedWeightsCache {
             }
             writeU64(0, magic)
             writeU32(8, formatVersion)
-            writeU32(12, UInt32(specs.count))
+            writeU32(12, specCountU32)
             writeU64(16, UInt64(payloadBytes))
             fingerprint.withUnsafeBytes { fp in
                 if let fpBase = fp.baseAddress {
@@ -628,60 +679,62 @@ internal final class Metal4MimiDerivedWeightsCache {
             var tensorBytesWritten = 0
             tailWindow.removeAll(keepingCapacity: true)
 
+            func writeAndHashBytes(_ base: UnsafeRawPointer, count: Int) throws {
+                guard count > 0 else { return }
+                try unsafe writeAll(base, count: count)
+
+                // Feed leading 4 KiB of this tensor into `integrityHasher`.
+                if tensorBytesWritten < payloadSliceBytes {
+                    let leadNeed = min(count, payloadSliceBytes - tensorBytesWritten)
+                    unsafe integrityHasher.update(
+                        bufferPointer: UnsafeRawBufferPointer(start: base, count: leadNeed)
+                    )
+                }
+                // Track trailing 4 KiB of this tensor (when total tensor bytes > 4 KiB).
+                if expectedBytes > payloadSliceBytes {
+                    if count >= payloadSliceBytes {
+                        tailWindow.removeAll(keepingCapacity: true)
+                        unsafe tailWindow.append(
+                            contentsOf: UnsafeRawBufferPointer(
+                                start: base.advanced(by: count - payloadSliceBytes),
+                                count: payloadSliceBytes
+                            )
+                        )
+                    } else {
+                        let overflow = (tailWindow.count + count) - payloadSliceBytes
+                        if overflow > 0 {
+                            tailWindow.removeFirst(overflow)
+                        }
+                        unsafe tailWindow.append(
+                            contentsOf: UnsafeRawBufferPointer(start: base, count: count)
+                        )
+                    }
+                }
+                tensorBytesWritten += count
+            }
+
             func flushChunk() throws {
                 guard !chunkBuf.isEmpty else { return }
                 try chunkBuf.withUnsafeBytes { raw in
                     guard let base = raw.baseAddress else { return }
-                    let count = raw.count
-                    try unsafe writeAll(base, count: count)
-
-                    // Feed leading 4 KiB of this tensor into `integrityHasher`.
-                    if tensorBytesWritten < payloadSliceBytes {
-                        let leadNeed = min(count, payloadSliceBytes - tensorBytesWritten)
-                        unsafe integrityHasher.update(
-                            bufferPointer: UnsafeRawBufferPointer(start: base, count: leadNeed)
-                        )
-                    }
-                    // Track trailing 4 KiB of this tensor (when total tensor bytes > 4 KiB).
-                    if expectedBytes > payloadSliceBytes {
-                        if count >= payloadSliceBytes {
-                            tailWindow.removeAll(keepingCapacity: true)
-                            unsafe tailWindow.append(
-                                UnsafeBufferPointer(
-                                    start: base.advanced(by: count - payloadSliceBytes).assumingMemoryBound(to: UInt8.self),
-                                    count: payloadSliceBytes
-                                )
-                            )
-                        } else {
-                            let overflow = (tailWindow.count + count) - payloadSliceBytes
-                            if overflow > 0 {
-                                tailWindow.removeFirst(overflow)
-                            }
-                            unsafe tailWindow.append(
-                                UnsafeBufferPointer(
-                                    start: base.assumingMemoryBound(to: UInt8.self),
-                                    count: count
-                                )
-                            )
-                        }
-                    }
-                    tensorBytesWritten += count
+                    try unsafe writeAndHashBytes(base, count: raw.count)
                 }
                 chunkBuf.removeAll(keepingCapacity: true)
             }
 
             let elemCount = tensorElemCounts[idx]
-            let srcPtr = unsafe srcBase.advanced(by: spec.sourceView.byteOffset)
-                .bindMemory(to: Float.self, capacity: elemCount)
+            let tensorRawPtr = unsafe srcBase.advanced(by: spec.sourceView.byteOffset)
 
             switch spec.kind {
             case .linear:
+                let srcPtr = unsafe tensorRawPtr.bindMemory(to: Float.self, capacity: elemCount)
                 for i in 0 ..< elemCount {
                     chunkBuf.append(try convertToFP16Bits(unsafe srcPtr[i], tensorName: spec.name))
                     if chunkBuf.count >= maxChunkElems { try flushChunk() }
                 }
 
             case .conv1d:
+                let srcPtr = unsafe tensorRawPtr.bindMemory(to: Float.self, capacity: elemCount)
                 // Source: [outC, inC, K] -> Dest: [K, outC, inC]
                 let outC = spec.dim0
                 let inC = spec.dim1
@@ -705,6 +758,7 @@ internal final class Metal4MimiDerivedWeightsCache {
                 }
 
             case .convTranspose1d:
+                let srcPtr = unsafe tensorRawPtr.bindMemory(to: Float.self, capacity: elemCount)
                 // Source: [inC, outC, K] -> Dest: [K, outC, inC]
                 let outC = spec.dim0
                 let inC = spec.dim1
@@ -719,6 +773,16 @@ internal final class Metal4MimiDerivedWeightsCache {
                             if chunkBuf.count >= maxChunkElems { try flushChunk() }
                         }
                     }
+                }
+
+            case .rawF32:
+                // Verbatim bit-identical FP32 copy in bounded 4 MiB chunks.
+                let maxRawChunkBytes = 4_194_304
+                var copied = 0
+                while copied < expectedBytes {
+                    let sliceLen = min(maxRawChunkBytes, expectedBytes - copied)
+                    try unsafe writeAndHashBytes(tensorRawPtr.advanced(by: copied), count: sliceLen)
+                    copied += sliceLen
                 }
             }
             try flushChunk()

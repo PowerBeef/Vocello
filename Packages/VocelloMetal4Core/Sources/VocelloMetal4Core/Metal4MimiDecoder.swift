@@ -153,17 +153,19 @@ public final class Metal4MimiDecoder {
 
     private struct LinearWeights {
         let tensorName: String
+        let biasTensorName: String?
         let weightAddr: UInt64
         let biasAddr: UInt64 // 0 when hasBias == false
         let inFeatures: Int
         let outFeatures: Int
         var hasBias: Bool { biasAddr != 0 }
 
-        func rebindingWeight(to address: UInt64) -> LinearWeights {
+        func rebinding(weightTo weightAddress: UInt64, biasTo biasAddress: UInt64) -> LinearWeights {
             LinearWeights(
                 tensorName: tensorName,
-                weightAddr: address,
-                biasAddr: biasAddr,
+                biasTensorName: biasTensorName,
+                weightAddr: weightAddress,
+                biasAddr: biasAddress,
                 inFeatures: inFeatures,
                 outFeatures: outFeatures
             )
@@ -172,6 +174,7 @@ public final class Metal4MimiDecoder {
 
     private struct ConvWeights {
         let tensorName: String
+        let biasTensorName: String?
         let weightAddr: UInt64
         let biasAddr: UInt64
         let inChannels: Int
@@ -181,11 +184,12 @@ public final class Metal4MimiDecoder {
         let dilation: Int
         var hasBias: Bool { biasAddr != 0 }
 
-        func rebindingWeight(to address: UInt64) -> ConvWeights {
+        func rebinding(weightTo weightAddress: UInt64, biasTo biasAddress: UInt64) -> ConvWeights {
             ConvWeights(
                 tensorName: tensorName,
-                weightAddr: address,
-                biasAddr: biasAddr,
+                biasTensorName: biasTensorName,
+                weightAddr: weightAddress,
+                biasAddr: biasAddress,
                 inChannels: inChannels,
                 outChannels: outChannels,
                 kernelSize: kernelSize,
@@ -448,15 +452,19 @@ public final class Metal4MimiDecoder {
     public private(set) var isHibernated: Bool = false
 
     private let runtime: Metal4Runtime
-    private let mapped: MappedSafetensors
+    /// Retained only in `.fp32` mode; nil when `.derivedFP16Cache` is active so the 682 MB
+    /// `speech_tokenizer/model.safetensors` `MTLBuffer` can unmap immediately after init.
+    private let mapped: MappedSafetensors?
     private let derivedFP16Cache: Metal4MimiDerivedWeightsCache?
     private var needsDeferredDerivedDontNeed: Bool = false
     internal var derivedFP16CacheFileURL: URL? { derivedFP16Cache?.cacheFileURL }
     internal var derivedFP16CacheHit: Bool { derivedFP16Cache?.wasCacheHit ?? false }
+    internal var retainsSourceMapping: Bool { mapped != nil }
     private let rvqRefsBuf: any MTLBuffer
     private let snakeTableBuf: any MTLBuffer
     private let persistentBuffers: [any MTLBuffer]
     internal var residencyRetainedBuffers: [any MTLBuffer] { persistentBuffers }
+    internal var residencyRetainedByteLength: Int { persistentBuffers.reduce(0) { $0 + $1.length } }
     private let residencySet: any MTLResidencySet
     /// Pre-coalesced page-aligned byte spans for `decoder.*` tensors only so `wake()` never
     /// prefetches unused Mimi `encoder.*` pages via `MADV_WILLNEED`.
@@ -538,7 +546,6 @@ public final class Metal4MimiDecoder {
             throw Metal4Error.invalidInput("Metal4Runtime requires maxArgumentBuffers >= 8 for Mimi decoder.")
         }
         self.runtime = runtime
-        self.mapped = mapped
         self.weightPrecision = weightPrecision
 
         let useFP16Weights: Bool
@@ -580,6 +587,12 @@ public final class Metal4MimiDecoder {
 
         let baseAddr = mapped.buffer.gpuAddress
         var derivedSpecs: [Metal4MimiDerivedWeightsCache.TensorSpec] = []
+        var registeredRawF32Names = Set<String>()
+
+        struct RawF32Ref {
+            let name: String
+            let addr: UInt64
+        }
 
         func requireF32View(_ name: String) throws -> (view: SafetensorsTensorView, addr: UInt64) {
             let v = try mapped.tensor(name)
@@ -592,17 +605,25 @@ public final class Metal4MimiDecoder {
             return (v, baseAddr + UInt64(v.byteOffset))
         }
 
+        func registerRawF32(_ name: String, view: SafetensorsTensorView, addr: UInt64) -> RawF32Ref {
+            if useFP16Weights && registeredRawF32Names.insert(name).inserted {
+                let elemCount = view.byteLength / MemoryLayout<Float>.stride
+                derivedSpecs.append(.init(name: name, kind: .rawF32, dim0: elemCount, dim1: 1, dim2: 1, sourceView: view))
+            }
+            return RawF32Ref(name: name, addr: addr)
+        }
+
         func requireF32(_ name: String) throws -> (addr: UInt64, shape: [Int]) {
             let (v, addr) = try requireF32View(name)
             return (addr, v.shape)
         }
 
-        func load1D(_ name: String, expected: Int) throws -> UInt64 {
-            let (addr, shape) = try requireF32(name)
-            guard shape == [expected] else {
-                throw Metal4Error.shapeMismatch("\(name): expected [\(expected)], got \(shape)")
+        func load1D(_ name: String, expected: Int) throws -> RawF32Ref {
+            let (v, addr) = try requireF32View(name)
+            guard v.shape == [expected] else {
+                throw Metal4Error.shapeMismatch("\(name): expected [\(expected)], got \(v.shape)")
             }
-            return addr
+            return registerRawF32(name, view: v, addr: addr)
         }
 
         func loadLinear(_ prefix: String, inF: Int, outF: Int, hasBias: Bool) throws -> LinearWeights {
@@ -615,8 +636,15 @@ public final class Metal4MimiDecoder {
             if useFP16Weights {
                 derivedSpecs.append(.init(name: wName, kind: .linear, dim0: outF, dim1: inF, dim2: 1, sourceView: view))
             }
-            let bAddr: UInt64 = hasBias ? try load1D("\(prefix).bias", expected: outF) : 0
-            return LinearWeights(tensorName: wName, weightAddr: wAddr, biasAddr: bAddr, inFeatures: inF, outFeatures: outF)
+            let biasRef: RawF32Ref? = hasBias ? try load1D("\(prefix).bias", expected: outF) : nil
+            return LinearWeights(
+                tensorName: wName,
+                biasTensorName: biasRef?.name,
+                weightAddr: wAddr,
+                biasAddr: biasRef?.addr ?? 0,
+                inFeatures: inF,
+                outFeatures: outF
+            )
         }
 
         func loadConv(_ prefix: String, inC: Int, outC: Int, k: Int, stride: Int = 1, dilation: Int = 1, hasBias: Bool = true) throws -> ConvWeights {
@@ -625,13 +653,28 @@ public final class Metal4MimiDecoder {
             guard view.shape == [outC, inC, k] else {
                 throw Metal4Error.shapeMismatch("\(wName): expected [\(outC), \(inC), \(k)], got \(view.shape)")
             }
-            // Only tiled/NAX convs (`inC >= 16 && outC >= 16`) use the derived FP16 cache;
-            // `outputConv` (`outC == 1`) and narrow 1D fallback convs remain strictly FP32.
-            if useFP16Weights && inC >= 16 && outC >= 16 {
-                derivedSpecs.append(.init(name: wName, kind: .conv1d, dim0: outC, dim1: inC, dim2: k, sourceView: view))
+            // Only tiled/NAX convs (`inC >= 16 && outC >= 16`) use FP16 weights;
+            // `outputConv` (`outC == 1`) and narrow 1D fallback convs stay strictly FP32
+            // (stored verbatim in the self-contained derived cache when enabled).
+            if useFP16Weights {
+                if inC >= 16 && outC >= 16 {
+                    derivedSpecs.append(.init(name: wName, kind: .conv1d, dim0: outC, dim1: inC, dim2: k, sourceView: view))
+                } else {
+                    _ = registerRawF32(wName, view: view, addr: wAddr)
+                }
             }
-            let bAddr: UInt64 = hasBias ? try load1D("\(prefix).bias", expected: outC) : 0
-            return ConvWeights(tensorName: wName, weightAddr: wAddr, biasAddr: bAddr, inChannels: inC, outChannels: outC, kernelSize: k, stride: stride, dilation: dilation)
+            let biasRef: RawF32Ref? = hasBias ? try load1D("\(prefix).bias", expected: outC) : nil
+            return ConvWeights(
+                tensorName: wName,
+                biasTensorName: biasRef?.name,
+                weightAddr: wAddr,
+                biasAddr: biasRef?.addr ?? 0,
+                inChannels: inC,
+                outChannels: outC,
+                kernelSize: k,
+                stride: stride,
+                dilation: dilation
+            )
         }
 
         func loadConvT(_ prefix: String, inC: Int, outC: Int, k: Int, stride: Int, hasBias: Bool = true) throws -> ConvWeights {
@@ -643,8 +686,18 @@ public final class Metal4MimiDecoder {
             if useFP16Weights {
                 derivedSpecs.append(.init(name: wName, kind: .convTranspose1d, dim0: outC, dim1: inC, dim2: k, sourceView: view))
             }
-            let bAddr: UInt64 = hasBias ? try load1D("\(prefix).bias", expected: outC) : 0
-            return ConvWeights(tensorName: wName, weightAddr: wAddr, biasAddr: bAddr, inChannels: inC, outChannels: outC, kernelSize: k, stride: stride, dilation: 1)
+            let biasRef: RawF32Ref? = hasBias ? try load1D("\(prefix).bias", expected: outC) : nil
+            return ConvWeights(
+                tensorName: wName,
+                biasTensorName: biasRef?.name,
+                weightAddr: wAddr,
+                biasAddr: biasRef?.addr ?? 0,
+                inChannels: inC,
+                outChannels: outC,
+                kernelSize: k,
+                stride: stride,
+                dilation: 1
+            )
         }
 
         var snakeTableEntries: [SIMD2<Float>] = []
@@ -731,50 +784,75 @@ public final class Metal4MimiDecoder {
         }
 
         // RVQ codebook pointer table [numQuantizers] (tiny constant buffer: 16 * 16 = 256 bytes!).
-        var rvqRefs: [MimiRVQCodebookRef] = []
-        rvqRefs.reserveCapacity(numQuantizers)
-        let (fEmb, _) = try requireF32("decoder.quantizer.rvq_first.vq.layers.0._codebook.embedding_sum")
-        let fUse = try load1D("decoder.quantizer.rvq_first.vq.layers.0._codebook.cluster_usage", expected: codebookSize)
-        rvqRefs.append(MimiRVQCodebookRef(embSumAddr: fEmb, usageAddr: fUse))
+        var rvqRefsRaw: [(emb: RawF32Ref, usage: RawF32Ref)] = []
+        rvqRefsRaw.reserveCapacity(numQuantizers)
+        let fEmbName = "decoder.quantizer.rvq_first.vq.layers.0._codebook.embedding_sum"
+        let (fEmbView, fEmb) = try requireF32View(fEmbName)
+        let fEmbRef = registerRawF32(fEmbName, view: fEmbView, addr: fEmb)
+        let fUseRef = try load1D("decoder.quantizer.rvq_first.vq.layers.0._codebook.cluster_usage", expected: codebookSize)
+        rvqRefsRaw.append((emb: fEmbRef, usage: fUseRef))
         for q in 0 ..< restQuantizerCount {
-            let (eAddr, eShape) = try requireF32("decoder.quantizer.rvq_rest.vq.layers.\(q)._codebook.embedding_sum")
-            guard eShape == [codebookSize, codebookDim] else {
-                throw Metal4Error.shapeMismatch("rvq_rest layer \(q) embedding_sum shape \(eShape)")
+            let eName = "decoder.quantizer.rvq_rest.vq.layers.\(q)._codebook.embedding_sum"
+            let (eView, eAddr) = try requireF32View(eName)
+            guard eView.shape == [codebookSize, codebookDim] else {
+                throw Metal4Error.shapeMismatch("rvq_rest layer \(q) embedding_sum shape \(eView.shape)")
             }
-            let uAddr = try load1D("decoder.quantizer.rvq_rest.vq.layers.\(q)._codebook.cluster_usage", expected: codebookSize)
-            rvqRefs.append(MimiRVQCodebookRef(embSumAddr: eAddr, usageAddr: uAddr))
+            let eRef = registerRawF32(eName, view: eView, addr: eAddr)
+            let uRef = try load1D("decoder.quantizer.rvq_rest.vq.layers.\(q)._codebook.cluster_usage", expected: codebookSize)
+            rvqRefsRaw.append((emb: eRef, usage: uRef))
         }
-        self.rvqRefsBuf = try runtime.makeSharedBuffer(copying: rvqRefs, label: "Vocello.MimiDec.RVQRefs")
         let rvqFirstOutProjRaw = try loadLinear("decoder.quantizer.rvq_first.output_proj", inF: codebookDim, outF: quantizerOutDim, hasBias: false)
         let rvqRestOutProjRaw = try loadLinear("decoder.quantizer.rvq_rest.output_proj", inF: codebookDim, outF: quantizerOutDim, hasBias: false)
 
         let preConvRaw = try loadConv("decoder.pre_conv.conv", inC: quantizerOutDim, outC: latentDim, k: preConvK)
         let tfInputProjRaw = try loadLinear("decoder.pre_transformer.input_proj", inF: latentDim, outF: hiddenSize, hasBias: true)
 
-        var layersRaw: [TransformerLayerWeights] = []
+        struct RawTransformerLayerWeights {
+            let inputNorm: RawF32Ref
+            let qProj: LinearWeights
+            let kProj: LinearWeights
+            let vProj: LinearWeights
+            let oProj: LinearWeights
+            let attnScale: RawF32Ref
+            let postNorm: RawF32Ref
+            let gateProj: LinearWeights
+            let upProj: LinearWeights
+            let downProj: LinearWeights
+            let mlpScale: RawF32Ref
+        }
+        var layersRaw: [RawTransformerLayerWeights] = []
         layersRaw.reserveCapacity(numTfLayers)
         for i in 0 ..< numTfLayers {
             let p = "decoder.pre_transformer.layers.\(i)"
-            layersRaw.append(TransformerLayerWeights(
-                inputNormAddr: try load1D("\(p).input_layernorm.weight", expected: hiddenSize),
+            layersRaw.append(RawTransformerLayerWeights(
+                inputNorm: try load1D("\(p).input_layernorm.weight", expected: hiddenSize),
                 qProj: try loadLinear("\(p).self_attn.q_proj", inF: hiddenSize, outF: qkvOutDim, hasBias: false),
                 kProj: try loadLinear("\(p).self_attn.k_proj", inF: hiddenSize, outF: qkvOutDim, hasBias: false),
                 vProj: try loadLinear("\(p).self_attn.v_proj", inF: hiddenSize, outF: qkvOutDim, hasBias: false),
                 oProj: try loadLinear("\(p).self_attn.o_proj", inF: qkvOutDim, outF: hiddenSize, hasBias: false),
-                attnScaleAddr: try load1D("\(p).self_attn_layer_scale.scale", expected: hiddenSize),
-                postNormAddr: try load1D("\(p).post_attention_layernorm.weight", expected: hiddenSize),
+                attnScale: try load1D("\(p).self_attn_layer_scale.scale", expected: hiddenSize),
+                postNorm: try load1D("\(p).post_attention_layernorm.weight", expected: hiddenSize),
                 gateProj: try loadLinear("\(p).mlp.gate_proj", inF: hiddenSize, outF: intermediateSize, hasBias: false),
                 upProj: try loadLinear("\(p).mlp.up_proj", inF: hiddenSize, outF: intermediateSize, hasBias: false),
                 downProj: try loadLinear("\(p).mlp.down_proj", inF: intermediateSize, outF: hiddenSize, hasBias: false),
-                mlpScaleAddr: try load1D("\(p).mlp_layer_scale.scale", expected: hiddenSize)
+                mlpScale: try load1D("\(p).mlp_layer_scale.scale", expected: hiddenSize)
             ))
         }
-        self.tfNormAddr = try load1D("decoder.pre_transformer.norm.weight", expected: hiddenSize)
+        let tfNormRef = try load1D("decoder.pre_transformer.norm.weight", expected: hiddenSize)
         let tfOutputProjRaw = try loadLinear("decoder.pre_transformer.output_proj", inF: hiddenSize, outF: latentDim, hasBias: true)
 
         // Upsample stages (ConvTranspose + ConvNeXt)
+        struct RawUpsampleStageWeights {
+            let convT: ConvWeights
+            let dwConv: ConvWeights
+            let normWeight: RawF32Ref
+            let normBias: RawF32Ref
+            let pwConv1: LinearWeights
+            let pwConv2: LinearWeights
+            let gamma: RawF32Ref
+        }
         var upRatios: [Int] = []
-        var upStagesRaw: [UpsampleStageWeights] = []
+        var upStagesRaw: [RawUpsampleStageWeights] = []
         var upIdx = 0
         while mapped.tensors["decoder.upsample.\(upIdx).0.conv.weight"] != nil {
             let (_, ctShape) = try requireF32("decoder.upsample.\(upIdx).0.conv.weight")
@@ -784,24 +862,35 @@ public final class Metal4MimiDecoder {
             let factor = ctShape[2]
             upRatios.append(factor)
             let dwName = "decoder.upsample.\(upIdx).1.dwconv.conv.weight"
-            let (dwAddr, dwShape) = try requireF32(dwName)
-            guard dwShape.count == 3, dwShape[0] == latentDim, dwShape[1] == 1, dwShape[2] > 0 else {
-                throw Metal4Error.shapeMismatch("Invalid upsample.\(upIdx).1.dwconv shape \(dwShape)")
+            let (dwView, dwAddr) = try requireF32View(dwName)
+            guard dwView.shape.count == 3, dwView.shape[0] == latentDim, dwView.shape[1] == 1, dwView.shape[2] > 0 else {
+                throw Metal4Error.shapeMismatch("Invalid upsample.\(upIdx).1.dwconv shape \(dwView.shape)")
             }
-            let dwBias = try load1D("decoder.upsample.\(upIdx).1.dwconv.conv.bias", expected: latentDim)
+            _ = registerRawF32(dwName, view: dwView, addr: dwAddr)
+            let dwBiasRef = try load1D("decoder.upsample.\(upIdx).1.dwconv.conv.bias", expected: latentDim)
             let (_, pw1Shape) = try requireF32("decoder.upsample.\(upIdx).1.pwconv1.weight")
             guard pw1Shape.count == 2, pw1Shape[0] > 0, pw1Shape[1] == latentDim else {
                 throw Metal4Error.shapeMismatch("Invalid upsample.\(upIdx).1.pwconv1 shape \(pw1Shape)")
             }
             let pwHidden = pw1Shape[0]
-            upStagesRaw.append(UpsampleStageWeights(
+            upStagesRaw.append(RawUpsampleStageWeights(
                 convT: try loadConvT("decoder.upsample.\(upIdx).0.conv", inC: latentDim, outC: latentDim, k: factor, stride: factor),
-                dwConv: ConvWeights(tensorName: dwName, weightAddr: dwAddr, biasAddr: dwBias, inChannels: latentDim, outChannels: latentDim, kernelSize: dwShape[2], stride: 1, dilation: 1),
-                normWeightAddr: try load1D("decoder.upsample.\(upIdx).1.norm.weight", expected: latentDim),
-                normBiasAddr: try load1D("decoder.upsample.\(upIdx).1.norm.bias", expected: latentDim),
+                dwConv: ConvWeights(
+                    tensorName: dwName,
+                    biasTensorName: dwBiasRef.name,
+                    weightAddr: dwAddr,
+                    biasAddr: dwBiasRef.addr,
+                    inChannels: latentDim,
+                    outChannels: latentDim,
+                    kernelSize: dwView.shape[2],
+                    stride: 1,
+                    dilation: 1
+                ),
+                normWeight: try load1D("decoder.upsample.\(upIdx).1.norm.weight", expected: latentDim),
+                normBias: try load1D("decoder.upsample.\(upIdx).1.norm.bias", expected: latentDim),
                 pwConv1: try loadLinear("decoder.upsample.\(upIdx).1.pwconv1", inF: latentDim, outF: pwHidden, hasBias: true),
                 pwConv2: try loadLinear("decoder.upsample.\(upIdx).1.pwconv2", inF: pwHidden, outF: latentDim, hasBias: true),
-                gammaAddr: try load1D("decoder.upsample.\(upIdx).1.gamma", expected: latentDim)
+                gamma: try load1D("decoder.upsample.\(upIdx).1.gamma", expected: latentDim)
             ))
             upIdx += 1
         }
@@ -851,10 +940,12 @@ public final class Metal4MimiDecoder {
         guard outConvShape.count == 3, outConvShape[0] == 1, outConvShape[1] == curDim, outConvShape[2] > 0 else {
             throw Metal4Error.shapeMismatch("Invalid decoder output conv shape \(outConvShape)")
         }
-        self.outputConv = try loadConv("decoder.decoder.\(bIdx + 1).conv", inC: curDim, outC: 1, k: outConvShape[2])
+        let outputConvRaw = try loadConv("decoder.decoder.\(bIdx + 1).conv", inC: curDim, outC: 1, k: outConvShape[2])
 
-        // Build or open derived on-disk MAP_SHARED FP16 matrix cache when requested, rebinding
-        // promoted weights to the pre-transposed [K, outC, inC] FP16 buffer (0 B dirty RAM).
+        // Build or open self-contained derived on-disk MAP_SHARED weight cache when requested,
+        // rebinding EVERY decoder GPU address (FP16 matrices + verbatim FP32 aux tensors) into
+        // `derivedCache.buffer` so the 682 MB source `speech_tokenizer/model.safetensors` mapping
+        // can be released immediately after init (`0 B` dirty RAM).
         let derivedCache: Metal4MimiDerivedWeightsCache?
         if case .derivedFP16Cache(let cacheDir) = weightPrecision {
             derivedCache = try Metal4MimiDerivedWeightsCache.openOrBuild(
@@ -868,61 +959,97 @@ public final class Metal4MimiDecoder {
         }
         self.derivedFP16Cache = derivedCache
 
-        func rebindLinear(_ w: LinearWeights) -> LinearWeights {
-            guard let cache = derivedCache, let off = cache.offsetsByName[w.tensorName] else { return w }
-            return w.rebindingWeight(to: cache.buffer.gpuAddress + UInt64(off))
+        func rebindRawF32(_ ref: RawF32Ref) throws -> UInt64 {
+            guard let cache = derivedCache else { return ref.addr }
+            guard let off = cache.offsetsByName[ref.name] else {
+                throw Metal4Error.resourceCreationFailed("Mimi derived cache missing FP32 tensor \(ref.name).")
+            }
+            return cache.buffer.gpuAddress + UInt64(off)
         }
-        func rebindConv(_ w: ConvWeights) -> ConvWeights {
-            guard let cache = derivedCache, let off = cache.offsetsByName[w.tensorName] else { return w }
-            return w.rebindingWeight(to: cache.buffer.gpuAddress + UInt64(off))
+        func rebindBias(name: String?, addr: UInt64) throws -> UInt64 {
+            guard let cache = derivedCache, addr != 0 else { return addr }
+            guard let name, let off = cache.offsetsByName[name] else {
+                throw Metal4Error.resourceCreationFailed("Mimi derived cache missing bias tensor \(name ?? "<unnamed>").")
+            }
+            return cache.buffer.gpuAddress + UInt64(off)
+        }
+        func rebindLinear(_ w: LinearWeights) throws -> LinearWeights {
+            guard let cache = derivedCache else { return w }
+            guard let off = cache.offsetsByName[w.tensorName] else {
+                throw Metal4Error.resourceCreationFailed("Mimi derived cache missing linear tensor \(w.tensorName).")
+            }
+            return w.rebinding(
+                weightTo: cache.buffer.gpuAddress + UInt64(off),
+                biasTo: try rebindBias(name: w.biasTensorName, addr: w.biasAddr)
+            )
+        }
+        func rebindConv(_ w: ConvWeights) throws -> ConvWeights {
+            guard let cache = derivedCache else { return w }
+            guard let off = cache.offsetsByName[w.tensorName] else {
+                throw Metal4Error.resourceCreationFailed("Mimi derived cache missing conv tensor \(w.tensorName).")
+            }
+            return w.rebinding(
+                weightTo: cache.buffer.gpuAddress + UInt64(off),
+                biasTo: try rebindBias(name: w.biasTensorName, addr: w.biasAddr)
+            )
         }
 
-        self.rvqFirstOutProj = rebindLinear(rvqFirstOutProjRaw)
-        self.rvqRestOutProj = rebindLinear(rvqRestOutProjRaw)
-        self.preConv = rebindConv(preConvRaw)
-        self.tfInputProj = rebindLinear(tfInputProjRaw)
-        self.tfLayers = layersRaw.map { l in
+        let rvqRefs: [MimiRVQCodebookRef] = try rvqRefsRaw.map { ref in
+            MimiRVQCodebookRef(
+                embSumAddr: try rebindRawF32(ref.emb),
+                usageAddr: try rebindRawF32(ref.usage)
+            )
+        }
+        self.rvqRefsBuf = try runtime.makeSharedBuffer(copying: rvqRefs, label: "Vocello.MimiDec.RVQRefs")
+
+        self.rvqFirstOutProj = try rebindLinear(rvqFirstOutProjRaw)
+        self.rvqRestOutProj = try rebindLinear(rvqRestOutProjRaw)
+        self.preConv = try rebindConv(preConvRaw)
+        self.tfInputProj = try rebindLinear(tfInputProjRaw)
+        self.tfLayers = try layersRaw.map { l in
             TransformerLayerWeights(
-                inputNormAddr: l.inputNormAddr,
-                qProj: rebindLinear(l.qProj),
-                kProj: rebindLinear(l.kProj),
-                vProj: rebindLinear(l.vProj),
-                oProj: rebindLinear(l.oProj),
-                attnScaleAddr: l.attnScaleAddr,
-                postNormAddr: l.postNormAddr,
-                gateProj: rebindLinear(l.gateProj),
-                upProj: rebindLinear(l.upProj),
-                downProj: rebindLinear(l.downProj),
-                mlpScaleAddr: l.mlpScaleAddr
+                inputNormAddr: try rebindRawF32(l.inputNorm),
+                qProj: try rebindLinear(l.qProj),
+                kProj: try rebindLinear(l.kProj),
+                vProj: try rebindLinear(l.vProj),
+                oProj: try rebindLinear(l.oProj),
+                attnScaleAddr: try rebindRawF32(l.attnScale),
+                postNormAddr: try rebindRawF32(l.postNorm),
+                gateProj: try rebindLinear(l.gateProj),
+                upProj: try rebindLinear(l.upProj),
+                downProj: try rebindLinear(l.downProj),
+                mlpScaleAddr: try rebindRawF32(l.mlpScale)
             )
         }
-        self.tfOutputProj = rebindLinear(tfOutputProjRaw)
-        self.upsampleStages = upStagesRaw.map { st in
+        self.tfNormAddr = try rebindRawF32(tfNormRef)
+        self.tfOutputProj = try rebindLinear(tfOutputProjRaw)
+        self.upsampleStages = try upStagesRaw.map { st in
             UpsampleStageWeights(
-                convT: rebindConv(st.convT),
-                dwConv: st.dwConv,
-                normWeightAddr: st.normWeightAddr,
-                normBiasAddr: st.normBiasAddr,
-                pwConv1: rebindLinear(st.pwConv1),
-                pwConv2: rebindLinear(st.pwConv2),
-                gammaAddr: st.gammaAddr
+                convT: try rebindConv(st.convT),
+                dwConv: try rebindConv(st.dwConv),
+                normWeightAddr: try rebindRawF32(st.normWeight),
+                normBiasAddr: try rebindRawF32(st.normBias),
+                pwConv1: try rebindLinear(st.pwConv1),
+                pwConv2: try rebindLinear(st.pwConv2),
+                gammaAddr: try rebindRawF32(st.gamma)
             )
         }
-        self.initConv = rebindConv(initConvRaw)
-        self.decoderBlocks = decBlocksRaw.map { blk in
+        self.initConv = try rebindConv(initConvRaw)
+        self.decoderBlocks = try decBlocksRaw.map { blk in
             DecoderBlockWeights(
                 preSnake: blk.preSnake,
-                upsample: rebindConv(blk.upsample),
-                resUnits: blk.resUnits.map { u in
+                upsample: try rebindConv(blk.upsample),
+                resUnits: try blk.resUnits.map { u in
                     ResUnitWeights(
                         act1: u.act1,
-                        conv1: rebindConv(u.conv1),
+                        conv1: try rebindConv(u.conv1),
                         act2: u.act2,
-                        conv2: rebindConv(u.conv2)
+                        conv2: try rebindConv(u.conv2)
                     )
                 }
             )
         }
+        self.outputConv = try rebindConv(outputConvRaw)
 
         var totalUpsample = 1
         for r in upRatios + decRates {
@@ -963,21 +1090,25 @@ public final class Metal4MimiDecoder {
         }
         self.snakeTableBuf = snakeTableBuf
 
-        let promotedNames = Set(derivedSpecs.map(\.name))
-        self.wakePrefetchByteRanges = mapped.coalescedPageAlignedRanges(
-            mapped.tensors.values.compactMap { view in
-                guard view.name.hasPrefix("decoder."), !promotedNames.contains(view.name) else { return nil }
-                return view.byteOffset ..< (view.byteOffset + view.byteLength)
-            }
-        )
-        var buffers: [any MTLBuffer] = [mapped.buffer, rvqRefsBuf, snakeTableBuf]
         if let derivedCache {
-            buffers.append(derivedCache.buffer)
+            // Self-contained derived cache owns every decoder weight/aux tensor; drop `mapped`
+            // so the 682 MB `speech_tokenizer/model.safetensors` `MTLBuffer` unmaps immediately.
+            self.mapped = nil
+            self.wakePrefetchByteRanges = []
+            self.persistentBuffers = [derivedCache.buffer, rvqRefsBuf, snakeTableBuf]
+        } else {
+            self.mapped = mapped
+            self.wakePrefetchByteRanges = mapped.coalescedPageAlignedRanges(
+                mapped.tensors.values.compactMap { view in
+                    guard view.name.hasPrefix("decoder.") else { return nil }
+                    return view.byteOffset ..< (view.byteOffset + view.byteLength)
+                }
+            )
+            self.persistentBuffers = [mapped.buffer, rvqRefsBuf, snakeTableBuf]
         }
-        self.persistentBuffers = buffers
         self.residencySet = try runtime.makeResidencySet(buffers: persistentBuffers, label: "Vocello.MimiDec.Residency")
         runtime.attachResidencySet(self.residencySet)
-        mapped.retainResidency()
+        self.mapped?.retainResidency()
     }
 
     deinit {
@@ -1000,10 +1131,10 @@ public final class Metal4MimiDecoder {
         let idle = !runtime.hasInFlightSubmissions
         if !isHibernated {
             runtime.detachResidencySet(residencySet)
-            mapped.releaseResidency(canAdviseDontNeed: idle)
+            mapped?.releaseResidency(canAdviseDontNeed: idle)
             derivedFP16Cache?.adviseDontNeed(canAdvise: idle)
         } else {
-            mapped.flushDeferredDontNeedIfIdle(canAdviseDontNeed: idle)
+            mapped?.flushDeferredDontNeedIfIdle(canAdviseDontNeed: idle)
             if needsDeferredDerivedDontNeed && idle {
                 derivedFP16Cache?.adviseDontNeed(canAdvise: true)
                 needsDeferredDerivedDontNeed = false
@@ -1026,7 +1157,7 @@ public final class Metal4MimiDecoder {
         releaseScratchPool()
         let idle = !runtime.hasInFlightSubmissions
         if isHibernated {
-            mapped.flushDeferredDontNeedIfIdle(canAdviseDontNeed: idle)
+            mapped?.flushDeferredDontNeedIfIdle(canAdviseDontNeed: idle)
             if needsDeferredDerivedDontNeed && idle {
                 derivedFP16Cache?.adviseDontNeed(canAdvise: true)
                 needsDeferredDerivedDontNeed = false
@@ -1034,7 +1165,7 @@ public final class Metal4MimiDecoder {
             return
         }
         runtime.detachResidencySet(residencySet)
-        mapped.releaseResidency(canAdviseDontNeed: idle)
+        mapped?.releaseResidency(canAdviseDontNeed: idle)
         if let derivedFP16Cache {
             if idle {
                 derivedFP16Cache.adviseDontNeed(canAdvise: true)
@@ -1052,7 +1183,7 @@ public final class Metal4MimiDecoder {
     public func wake() {
         guard isHibernated else { return }
         runtime.attachResidencySet(residencySet)
-        mapped.retainResidency(willNeedByteRanges: wakePrefetchByteRanges)
+        mapped?.retainResidency(willNeedByteRanges: wakePrefetchByteRanges)
         derivedFP16Cache?.adviseWillNeed()
         needsDeferredDerivedDontNeed = false
         isHibernated = false

@@ -1289,25 +1289,50 @@ final class MimiCodecMetal4Tests: XCTestCase {
             .appendingPathComponent("vocello-mimi-fp16-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: cacheDir) }
 
-        // 1. Synthetic cache miss -> atomic build -> backup-excluded -> cache hit -> tight SNR & streaming parity.
+        // 1. Synthetic cache miss -> atomic build -> backup-excluded -> v1 pruning -> cache hit -> tight SNR & streaming parity.
         let decURL = try writeSyntheticDecoderSafetensors()
         defer { try? FileManager.default.removeItem(at: decURL) }
 
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let obsoleteV1Bin = cacheDir.appendingPathComponent("mimi-dec-fp16-v1-0123456789abcdef.bin")
+        let unrelatedBin = cacheDir.appendingPathComponent("keep-unrelated.bin")
+        try Data([0x01, 0x02]).write(to: obsoleteV1Bin)
+        try Data([0x03, 0x04]).write(to: unrelatedBin)
+
+        let baselineResidencyCount = runtime.attachedResidencySetCount
         let fp32Dec = try Metal4MimiDecoder(weightsURL: decURL, runtime: runtime, slidingWindow: 12)
+        let sharedMapped = try MappedSafetensors(url: decURL, device: runtime.device)
         let fp16Dec1 = try Metal4MimiDecoder(
-            weightsURL: decURL, runtime: runtime, slidingWindow: 12,
+            mapped: sharedMapped, runtime: runtime, slidingWindow: 12,
             weightPrecision: .derivedFP16Cache(directoryURL: cacheDir)
         )
         XCTAssertFalse(fp16Dec1.derivedFP16CacheHit, "First open must build derived FP16 cache")
         let cacheFile = try XCTUnwrap(fp16Dec1.derivedFP16CacheFileURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: cacheFile.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: obsoleteV1Bin.path), "Obsolete v1 cache file must be pruned on v2 build")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unrelatedBin.path), "Unrelated cache files must not be pruned")
         let dirValues = try cacheDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
         let fileValues = try cacheFile.resourceValues(forKeys: [.isExcludedFromBackupKey])
         XCTAssertEqual(dirValues.isExcludedFromBackup, true, "Derived cache directory must be excluded from iCloud Backup (2.23)")
         XCTAssertEqual(fileValues.isExcludedFromBackup, true, "Derived cache file must be excluded from iCloud Backup (2.23)")
+        XCTAssertTrue(fp32Dec.retainsSourceMapping, "FP32 decoder must retain source mapping")
+        XCTAssertFalse(fp16Dec1.retainsSourceMapping, "Self-contained derived FP16 cache must release source mapping")
+        XCTAssertFalse(
+            fp16Dec1.residencyRetainedBuffers.contains(where: { ObjectIdentifier($0) == ObjectIdentifier(sharedMapped.buffer) }),
+            "Self-contained derived FP16 cache must NOT retain source safetensors MTLBuffer in residencySet"
+        )
+        XCTAssertEqual(sharedMapped.activeResidentOwnerCount, 0, "Derived FP16 decoder must not retain residency on shared source mapping")
         let fp32PrefetchBytes = fp32Dec.wakePrefetchByteRanges.reduce(0) { $0 + $1.count }
         let fp16PrefetchBytes = fp16Dec1.wakePrefetchByteRanges.reduce(0) { $0 + $1.count }
+        XCTAssertEqual(fp16PrefetchBytes, 0, "Self-contained derived FP16 cache must not prefetch source safetensors")
         XCTAssertLessThan(fp16PrefetchBytes, fp32PrefetchBytes, "Derived FP16 must strictly reduce FP32 wake prefetch bytes")
+        fp16Dec1.hibernate()
+        XCTAssertEqual(sharedMapped.activeResidentOwnerCount, 0)
+        XCTAssertEqual(runtime.attachedResidencySetCount, baselineResidencyCount + 1, "Hibernating derived FP16 decoder must detach its residency set")
+        fp16Dec1.wake()
+        XCTAssertEqual(sharedMapped.activeResidentOwnerCount, 0)
+        XCTAssertEqual(runtime.attachedResidencySetCount, baselineResidencyCount + 2, "Waking derived FP16 decoder must re-attach its residency set")
+        fp16Dec1.hibernate()
 
         let fp16Dec2 = try Metal4MimiDecoder(
             weightsURL: decURL, runtime: runtime, slidingWindow: 12,
@@ -1435,6 +1460,36 @@ final class MimiCodecMetal4Tests: XCTestCase {
                 return XCTFail("Expected invalidInput for NaN weight, got \(error)")
             }
         }
+
+        // 4. Direct `.rawF32` verbatim bit-exactness (values > FP16 max 65504) + kindRaw corruption rebuild.
+        let rawF32Values: [Float] = [100_000.5, -250_000.25, 1.2345678e-20, 0.0]
+        let rawF32URL = try Self.writeF32Safetensors(
+            entries: [("raw_bias", [4], rawF32Values)],
+            filename: "mimi-raw-f32-exact"
+        )
+        defer { try? FileManager.default.removeItem(at: rawF32URL) }
+        let mappedRawF32 = try MappedSafetensors(url: rawF32URL, device: runtime.device)
+        let rawView = try mappedRawF32.tensor("raw_bias")
+        let rawSpec: [Metal4MimiDerivedWeightsCache.TensorSpec] = [
+            .init(name: "raw_bias", kind: .rawF32, dim0: 4, dim1: 1, dim2: 1, sourceView: rawView)
+        ]
+        let rawCache1 = try Metal4MimiDerivedWeightsCache.openOrBuild(
+            mapped: mappedRawF32, specs: rawSpec, directoryURL: cacheDir, device: runtime.device
+        )
+        XCTAssertFalse(rawCache1.wasCacheHit)
+        let rawOff = try XCTUnwrap(rawCache1.offsetsByName["raw_bias"])
+        let rawPtr = unsafe rawCache1.buffer.contents().advanced(by: rawOff).bindMemory(to: Float.self, capacity: 4)
+        for i in 0 ..< 4 {
+            XCTAssertEqual(unsafe rawPtr[i].bitPattern, rawF32Values[i].bitPattern, ".rawF32 must preserve exact FP32 bits")
+        }
+        // Flip directory entry kindRaw (header 64 + field offset 36) -> must fail closed and rebuild.
+        var badKindData = try Data(contentsOf: rawCache1.cacheFileURL)
+        badKindData[64 + 36] ^= 0x01
+        try badKindData.write(to: rawCache1.cacheFileURL, options: .atomic)
+        let rawCache2 = try Metal4MimiDerivedWeightsCache.openOrBuild(
+            mapped: mappedRawF32, specs: rawSpec, directoryURL: cacheDir, device: runtime.device
+        )
+        XCTAssertFalse(rawCache2.wasCacheHit, "Corrupted kindRaw in directory must fail closed and rebuild")
     }
 
     func testRealInstalledDerivedFP16MimiCacheBenchmarkAndMemoryReduction() throws {
@@ -1470,8 +1525,13 @@ final class MimiCodecMetal4Tests: XCTestCase {
         let cacheSizeMB = Double((try FileManager.default.attributesOfItem(atPath: realCacheFile.path)[.size] as? Int) ?? 0) / 1_048_576.0
 
         let realFP32 = try Metal4MimiDecoder(weightsURL: mimiURL, runtime: runtime)
+        XCTAssertFalse(realFP16Reopen.retainsSourceMapping, "Derived FP16 decoder must release 682 MB speech_tokenizer mapping")
+        let fp32RetainedMB = Double(realFP32.residencyRetainedByteLength) / 1_048_576.0
+        let fp16RetainedMB = Double(realFP16Reopen.residencyRetainedByteLength) / 1_048_576.0
+        XCTAssertLessThan(fp16RetainedMB, fp32RetainedMB - 400.0, "Self-contained derived FP16 cache must drop retained GPU residency by > 400 MB (fp32=\(fp32RetainedMB) MB, fp16=\(fp16RetainedMB) MB)")
         let fp32MappedMB = Double(realFP32.wakePrefetchByteRanges.reduce(0) { $0 + $1.count }) / 1_048_576.0
         let fp16MappedMB = Double(realFP16Reopen.wakePrefetchByteRanges.reduce(0) { $0 + $1.count }) / 1_048_576.0
+        XCTAssertEqual(fp16MappedMB, 0.0, "Self-contained derived FP16 cache must not prefetch source safetensors")
         XCTAssertLessThan(fp16MappedMB + cacheSizeMB, fp32MappedMB - 150.0, "Derived FP16 cache must cut total wake physical working set by > 150 MB")
 
         var st: UInt64 = 0x4D49_4D49_2026_4003

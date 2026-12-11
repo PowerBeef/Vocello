@@ -26,6 +26,12 @@ engine's first-chunk latency, or the app's submit→first-chunk span for UI reco
 keyed by a lineage contract (`inputs.lineageContractVersion`) note "harness changed" when
 their harness files differ from the baseline's.
 
+## engine-generation / ios / iphone-17-pro / config `0247cad58f0c`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-11 | [`ios-engine-20261211-212631-cc7eb5a2`](runs/engine-generation/ios-engine-20261211-212631-cc7eb5a2.json) | focused | focused | passed | qualified | 1 | 0.59 | `07b1e85d93b4` | `0247cad58f0c` | baseline | r400-09-phase5-v2 |
+
 ## engine-generation / ios / iphone-17-pro / config `1f7856b56aef`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
@@ -1326,6 +1332,12 @@ their harness files differ from the baseline's.
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-11-21 | [`ios-memory-qualification-20261121-182637-c2b75046`](runs/memory-qualification/ios-memory-qualification-20261121-182637-c2b75046.json) | focused | focused | passed | qualified | 9 | 0.52 | `05e4386cee42` | `bb6149770133` | baseline | ios-memory-qualification-20261121-182637-c2b75046 |
 
+## memory-qualification / ios / iphone-17-pro / config `d8b8e73ade69`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-11 | [`ios-memory-qualification-20261211-213016-cfe68b41`](runs/memory-qualification/ios-memory-qualification-20261211-213016-cfe68b41.json) | focused | focused | passed | qualified | 9 | 0.52 | `07b1e85d93b4` | `d8b8e73ade69` | baseline | ios-memory-qualification-20261211-213016-cfe68b41 |
+
 ## memory-qualification / ios / iphone-17-pro / config `dcec19b63f13`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
@@ -1641,6 +1653,12 @@ their harness files differ from the baseline's.
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-07-19 | [`ios-xcui-benchmark-20260719-234454-7df6a1e0`](runs/ui-generation/ios-xcui-benchmark-20260719-234454-7df6a1e0.json) | focused | exploratory | passedWithWarnings | qualified-with-warnings | 5 | ~0.66 | `d07384473fe9` dirty | `excluded` | baseline | secret-sauce-ios-20260719 |
+
+## ui-generation / ios / iphone-17-pro / config `ee1fc73f6938`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-11 | [`ios-xcui-benchmark-20261211-214709-3bb2a78a`](runs/ui-generation/ios-xcui-benchmark-20261211-214709-3bb2a78a.json) | canonical | canonical | passed | qualified | 29 | 0.53 | `07b1e85d93b4` | `ee1fc73f6938` | baseline | ios-xcui-benchmark-20261211-214709-3bb2a78a |
 
 ## ui-generation / ios / iphone-17-pro / config `ef1fb93b4162`
 
@@ -2045,6 +2063,12 @@ their harness files differ from the baseline's.
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
 |---|---|---|---|---|---|---:|---:|---|---|---|---|
 | 2026-08-29 | [`ios-xcui-perf-20260829-180027-45adde8a`](runs/ui-perf/ios-xcui-perf-20260829-180027-45adde8a.json) | canonical | exploratory | passed | not-applicable | 9 | — | `343635cb47df` dirty | `excluded` | baseline | ios-xcui-perf-20260829-180027-45adde8a |
+
+## ui-perf / ios / iphone-17-pro / config `fe0b14c354f8`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-11 | [`ios-xcui-perf-20261211-220340-e5ba1eb8`](runs/ui-perf/ios-xcui-perf-20261211-220340-e5ba1eb8.json) | canonical | canonical | passedWithWarnings | not-applicable | 12 | — | `07b1e85d93b4` | `fe0b14c354f8` | baseline | ios-xcui-perf-20261211-220340-e5ba1eb8 |
 
 ## ui-perf / macos / mac-mini-m2-8gb / config `13c54095581f`
 

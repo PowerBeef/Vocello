@@ -134,7 +134,7 @@ public final class Metal4AudioSealGenerator {
     private let convT1dTiledPipe: any MTLComputePipelineState
     private let lstmProjPipe: any MTLComputePipelineState
     private let lstmStepPipe: any MTLComputePipelineState
-    private let addInplacePipe: any MTLComputePipelineState
+    private let lstmStepSkipPipe: any MTLComputePipelineState
     private let addBiasInplacePipe: any MTLComputePipelineState
 
     public init(weightsURL: URL, runtime: Metal4Runtime) throws {
@@ -144,7 +144,7 @@ public final class Metal4AudioSealGenerator {
         self.convT1dTiledPipe = try runtime.pipeline(named: "vocello_audioseal_conv_transpose1d_tiled_f32_w16")
         self.lstmProjPipe = try runtime.pipeline(named: "vocello_audioseal_lstm_project_ih_f32_w16")
         self.lstmStepPipe = try runtime.pipeline(named: "vocello_audioseal_lstm_step_f32_w16")
-        self.addInplacePipe = try runtime.pipeline(named: "vocello_audioseal_add_inplace_f32")
+        self.lstmStepSkipPipe = try runtime.pipeline(named: "vocello_audioseal_lstm_step_skip_f32_w16")
         self.addBiasInplacePipe = try runtime.pipeline(named: "vocello_audioseal_add_channel_bias_inplace_f32")
 
         let mapped = try MappedSafetensors(url: weightsURL, device: runtime.device)
@@ -1067,10 +1067,10 @@ public final class Metal4AudioSealGenerator {
         )
 
         // Pack all middle-stage constants into one 64B-aligned reusable param buffer:
-        // slot 0: projParams, 1: encOutParams, 2: decInParams, 3: seqCount,
-        // slot 4: msgDims, slots 5..<(5 + frames): LSTMStepParams[0..<frames].
+        // slot 0: projParams, 1: encOutParams, 2: decInParams, 3: msgDims,
+        // slots 4..<(4 + frames): LSTMStepParams[0..<frames].
         let stepStride = 64
-        let (totalParamSlots, slotsOverflow) = frames.addingReportingOverflow(5)
+        let (totalParamSlots, slotsOverflow) = frames.addingReportingOverflow(4)
         guard !slotsOverflow else {
             throw Metal4Error.invalidInput("AudioSeal.Params slot count overflow for \(frames) frames.")
         }
@@ -1099,18 +1099,16 @@ public final class Metal4AudioSealGenerator {
             makeConvParams(layer: decoderInput, inLen: encOutGeom.outLen, outLen: decInGeom.outLen, padLeft: decInGeom.padLeft, flags: 0),
             slot: 2
         )
-        writeParamSlot(UInt32(seqElems), slot: 3)
-        writeParamSlot(SIMD2<UInt32>(UInt32(encOutGeom.outLen), UInt32(Self.bottleneck)), slot: 4)
+        writeParamSlot(SIMD2<UInt32>(UInt32(encOutGeom.outLen), UInt32(Self.bottleneck)), slot: 3)
         for t in 0 ..< frames {
-            writeParamSlot(LSTMStepParams(frameIndex: UInt32(t), hidden: UInt32(hidden)), slot: 5 + t)
+            writeParamSlot(LSTMStepParams(frameIndex: UInt32(t), hidden: UInt32(hidden)), slot: 4 + t)
         }
 
         let projParamsAddr = paramBuf.gpuAddress
         let encOutParamsAddr = paramBuf.gpuAddress + UInt64(1 * stepStride)
         let decInParamsAddr = paramBuf.gpuAddress + UInt64(2 * stepStride)
-        let seqCountAddr = paramBuf.gpuAddress + UInt64(3 * stepStride)
-        let msgDimsAddr = paramBuf.gpuAddress + UInt64(4 * stepStride)
-        let stepParamsBaseAddr = paramBuf.gpuAddress + UInt64(5 * stepStride)
+        let msgDimsAddr = paramBuf.gpuAddress + UInt64(3 * stepStride)
+        let stepParamsBaseAddr = paramBuf.gpuAddress + UInt64(4 * stepStride)
 
         let retained: [any MTLBuffer] = [
             weightBuffer, seqA, seqB, skipBuf, projBuf, hBuf0, hBuf1, cBuf,
@@ -1124,13 +1122,14 @@ public final class Metal4AudioSealGenerator {
             inBuf: any MTLBuffer,
             outBuf: any MTLBuffer
         ) {
-            // Save input to skipBuf for the SkipLSTM residual (layer 0 overwrites outBuf, layer 1 writes back).
-            encoder.copy(sourceBuffer: inBuf, sourceOffset: 0, destinationBuffer: skipBuf, destinationOffset: 0, size: seqElems * 4)
-            encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-
-            var curIn = inBuf
-            var curOut = outBuf
+            precondition(inBuf.gpuAddress != outBuf.gpuAddress, "encodeSkipLSTM requires distinct inBuf and outBuf")
+            // Layer 0 writes inBuf -> skipBuf (preserving original inBuf untouched as the SkipLSTM residual).
+            // Layer 1 writes skipBuf -> outBuf with fused `+ inBuf` epilogue (zero copies, zero trailing add dispatch).
+            let layerCount = lstm.layers.count
+            var curIn: any MTLBuffer = inBuf
             for (layerIdx, layer) in lstm.layers.enumerated() {
+                let isLastLayer = (layerIdx == layerCount - 1)
+                let curOut: any MTLBuffer = isLastLayer ? outBuf : skipBuf
                 if layerIdx > 0 {
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
                 }
@@ -1152,15 +1151,18 @@ public final class Metal4AudioSealGenerator {
                     threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
                 )
 
-                // Recurrent scan t = 0 ..< frames with fused 4-gate SIMD-group kernel.
+                // Recurrent scan t = 0 ..< frames with threadgroup-staged hShared (8 simdgroups = 256 threads/TG).
                 var hRead: any MTLBuffer = hBuf0
                 var hWrite: any MTLBuffer = hBuf1
-                encoder.setComputePipelineState(lstmStepPipe)
+                encoder.setComputePipelineState(isLastLayer ? lstmStepSkipPipe : lstmStepPipe)
                 args.setAddress(projBuf.gpuAddress, index: 0)
                 args.setAddress(weightBuffer.gpuAddress + UInt64(layer.wHHInterleavedOffset), index: 1)
                 args.setAddress(cBuf.gpuAddress, index: 3)
                 args.setAddress(curOut.gpuAddress, index: 5)
-                let tgCount = (hidden + 3) / 4
+                if isLastLayer {
+                    args.setAddress(inBuf.gpuAddress, index: 7)
+                }
+                let tgCount = (hidden + 7) / 8
 
                 for t in 0 ..< frames {
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
@@ -1170,30 +1172,12 @@ public final class Metal4AudioSealGenerator {
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
                         threadgroupsPerGrid: MTLSize(width: tgCount, height: 1, depth: 1),
-                        threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                        threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                     swap(&hRead, &hWrite)
                 }
 
-                // Feed layer 0 output into layer 1.
-                swap(&curIn, &curOut)
-            }
-
-            // After 2 layers, final sequence sits in `curIn` (which equals `inBuf`).
-            // Add saved residual skipBuf in place and ensure result ends in `outBuf`.
-            encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-            args.setAddress(curIn.gpuAddress, index: 0)
-            args.setAddress(skipBuf.gpuAddress, index: 1)
-            args.setAddress(seqCountAddr, index: 2)
-            encoder.setComputePipelineState(addInplacePipe)
-            encoder.setArgumentTable(args)
-            encoder.dispatchThreadgroups(
-                threadgroupsPerGrid: MTLSize(width: (seqElems + 255) / 256, height: 1, depth: 1),
-                threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
-            )
-            if curIn.gpuAddress != outBuf.gpuAddress {
-                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
-                encoder.copy(sourceBuffer: curIn, sourceOffset: 0, destinationBuffer: outBuf, destinationOffset: 0, size: seqElems * 4)
+                curIn = curOut
             }
         }
 

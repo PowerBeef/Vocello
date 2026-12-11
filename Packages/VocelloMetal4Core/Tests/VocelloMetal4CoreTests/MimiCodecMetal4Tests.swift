@@ -712,6 +712,142 @@ final class MimiCodecMetal4Tests: XCTestCase {
         XCTAssertLessThan(Double(crossMatches) / Double(m4Adj.codes.count), 0.70)
     }
 
+    func testMimiOutputConv96To1TiledMatchesCPUReference() throws {
+        struct Conv1DParams: BitwiseCopyable {
+            var inLen: UInt32
+            var outLen: UInt32
+            var inChannels: UInt32
+            var outChannels: UInt32
+            var kernelSize: UInt32
+            var stride: UInt32
+            var dilation: UInt32
+            var padLeft: UInt32
+            var padMode: UInt32
+            var flags: UInt32
+        }
+
+        let runtime = try TestMetal4Runtime.make(maxArgumentBuffers: 8)
+        let pipe = try runtime.pipeline(named: "vocello_mimi_output_conv_96to1_f32")
+
+        let cIn = 96
+        let kSize = 7
+        let tLen = 135 // spans 2 full TILE_T=64 tiles + 7-sample tail + causal padLeft=6
+        var x = [Float](repeating: 0, count: tLen * cIn) // channels-last [T, C]
+        for t in 0 ..< tLen {
+            for c in 0 ..< cIn {
+                x[t * cIn + c] = sin(Float(c * 13 + t * 7) * 0.031) * 0.45
+            }
+        }
+        var w = [Float](repeating: 0, count: cIn * kSize) // PyTorch [1, cIn, K]
+        for c in 0 ..< cIn {
+            for k in 0 ..< kSize {
+                w[c * kSize + k] = cos(Float(c * 11 + k * 5) * 0.047) * 0.12
+            }
+        }
+        let bias: [Float] = [0.275]
+
+        var expected = [Float](repeating: 0, count: tLen)
+        for t in 0 ..< tLen {
+            var acc: Float = bias[0]
+            for c in 0 ..< cIn {
+                for k in 0 ..< kSize {
+                    let src = t + k - (kSize - 1)
+                    if src >= 0 && src < tLen {
+                        acc += x[src * cIn + c] * w[c * kSize + k]
+                    }
+                }
+            }
+            expected[t] = max(-1.0, min(1.0, acc))
+        }
+
+        let xBuf = try runtime.makeSharedBuffer(copying: x, label: "Test.OutConv96.X")
+        let wBuf = try runtime.makeSharedBuffer(copying: w, label: "Test.OutConv96.W")
+        let bBuf = try runtime.makeSharedBuffer(copying: bias, label: "Test.OutConv96.B")
+        let yBuf = try runtime.makeSharedBuffer(byteCount: tLen * 4, label: "Test.OutConv96.Y")
+        let pBuf = try runtime.makeConstantBuffer(
+            Conv1DParams(
+                inLen: UInt32(tLen), outLen: UInt32(tLen),
+                inChannels: UInt32(cIn), outChannels: 1,
+                kernelSize: UInt32(kSize), stride: 1, dilation: 1,
+                padLeft: UInt32(kSize - 1), padMode: 0, flags: 1 | 8
+            ),
+            label: "Test.OutConv96.P"
+        )
+
+        try runtime.submitAndWait(temporaryBuffers: [xBuf, wBuf, bBuf, yBuf, pBuf]) { encoder, args in
+            args.setAddress(xBuf.gpuAddress, index: 0)
+            args.setAddress(wBuf.gpuAddress, index: 1)
+            args.setAddress(bBuf.gpuAddress, index: 2)
+            args.setAddress(yBuf.gpuAddress, index: 3)
+            args.setAddress(pBuf.gpuAddress, index: 4)
+            encoder.setComputePipelineState(pipe)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: (tLen + 63) / 64, height: 1, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+            )
+        }
+
+        var actual = [Float](repeating: 0, count: tLen)
+        actual.withUnsafeMutableBytes { dst in
+            if let base = dst.baseAddress {
+                _ = unsafe memcpy(base, yBuf.contents(), tLen * 4)
+            }
+        }
+        var maxErr: Float = 0
+        for i in 0 ..< tLen {
+            maxErr = max(maxErr, abs(actual[i] - expected[i]))
+        }
+        XCTAssertLessThan(maxErr, 1e-5, "vocello_mimi_output_conv_96to1_f32 batch maxErr=\(maxErr)")
+
+        // Streaming history mode: padLeft = 0, inLen = outLen + 6, hasBias = 0, clampUnit = 0.
+        let streamOutLen = tLen - (kSize - 1)
+        var streamExpected = [Float](repeating: 0, count: streamOutLen)
+        for t in 0 ..< streamOutLen {
+            var acc: Float = 0
+            for c in 0 ..< cIn {
+                for k in 0 ..< kSize {
+                    acc += x[(t + k) * cIn + c] * w[c * kSize + k]
+                }
+            }
+            streamExpected[t] = acc
+        }
+        let streamYBuf = try runtime.makeSharedBuffer(byteCount: streamOutLen * 4, label: "Test.OutConv96.StreamY")
+        let streamPBuf = try runtime.makeConstantBuffer(
+            Conv1DParams(
+                inLen: UInt32(tLen), outLen: UInt32(streamOutLen),
+                inChannels: UInt32(cIn), outChannels: 1,
+                kernelSize: UInt32(kSize), stride: 1, dilation: 1,
+                padLeft: 0, padMode: 0, flags: 0
+            ),
+            label: "Test.OutConv96.StreamP"
+        )
+        try runtime.submitAndWait(temporaryBuffers: [xBuf, wBuf, bBuf, streamYBuf, streamPBuf]) { encoder, args in
+            args.setAddress(xBuf.gpuAddress, index: 0)
+            args.setAddress(wBuf.gpuAddress, index: 1)
+            args.setAddress(bBuf.gpuAddress, index: 2)
+            args.setAddress(streamYBuf.gpuAddress, index: 3)
+            args.setAddress(streamPBuf.gpuAddress, index: 4)
+            encoder.setComputePipelineState(pipe)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: (streamOutLen + 63) / 64, height: 1, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+            )
+        }
+        var streamActual = [Float](repeating: 0, count: streamOutLen)
+        streamActual.withUnsafeMutableBytes { dst in
+            if let base = dst.baseAddress {
+                _ = unsafe memcpy(base, streamYBuf.contents(), streamOutLen * 4)
+            }
+        }
+        var streamMaxErr: Float = 0
+        for i in 0 ..< streamOutLen {
+            streamMaxErr = max(streamMaxErr, abs(streamActual[i] - streamExpected[i]))
+        }
+        XCTAssertLessThan(streamMaxErr, 1e-5, "vocello_mimi_output_conv_96to1_f32 streaming maxErr=\(streamMaxErr)")
+    }
+
     private static func makeVowelsLowGoldenClip() -> [Float] {
         func env(_ pos: Double, _ len: Double) -> Double {
             if pos < 0 || pos > len { return 0.0 }

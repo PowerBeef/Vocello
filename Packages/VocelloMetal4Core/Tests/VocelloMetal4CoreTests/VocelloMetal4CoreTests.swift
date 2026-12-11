@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import Metal
@@ -859,6 +860,230 @@ final class VocelloMetal4CoreTests: XCTestCase {
         for (_, view) in staged.tensors {
             XCTAssertTrue(view.isAligned(to: 256))
             XCTAssertEqual(view.dtype, .f32)
+        }
+    }
+
+    func testPhase0MicrobenchAndBaselineCanaries() throws {
+        let modelRoot = Self.localModelsRoot.appendingPathComponent("Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn")
+        let talkerURL = modelRoot.appendingPathComponent("model.safetensors")
+        let mimiURL = modelRoot.appendingPathComponent("speech_tokenizer/model.safetensors")
+        let sealURL = modelRoot.appendingPathComponent("marking/audioseal_wm16_generator_fp16.safetensors")
+        guard FileManager.default.isReadableFile(atPath: talkerURL.path),
+              FileManager.default.isReadableFile(atPath: mimiURL.path),
+              FileManager.default.isReadableFile(atPath: sealURL.path) else {
+            throw XCTSkip("Installed CustomVoice 1.7B model stack not present on this host.")
+        }
+
+        let runtime = try requireMetal4Runtime()
+        let clock = ContinuousClock()
+        func ms(_ d: Duration) -> Double {
+            Double(d.components.seconds) * 1_000.0 + Double(d.components.attoseconds) / 1e15
+        }
+        func hexDigest(_ digest: SHA256Digest) -> String {
+            digest.map { byte in
+                let hex = String(byte, radix: 16)
+                return byte < 16 ? "0\(hex)" : hex
+            }.joined()
+        }
+        func fmt2(_ value: Double) -> String {
+            let rounded = (value * 100.0).rounded() / 100.0
+            return "\(rounded)"
+        }
+        func sha256Int32(_ values: [Int32]) -> String {
+            let data = values.withUnsafeBufferPointer { unsafe Data(buffer: $0) }
+            return hexDigest(SHA256.hash(data: data))
+        }
+        func sha256Floats(_ values: [Float]) -> String {
+            let data = values.withUnsafeBufferPointer { unsafe Data(buffer: $0) }
+            return hexDigest(SHA256.hash(data: data))
+        }
+
+        // 1. Talker + CodePredictor B=1 (prefill 64 + prefill 244 + 16 warm decode frames) & B=4 (16 steps = 64 frames).
+        do {
+            let talker = try Metal4TalkerEngine(weightsURL: talkerURL, runtime: runtime, kvCachePrecision: .fp16)
+            let hidden = talker.configuration.hiddenSize
+            func syntheticEmbeds(seqLen: Int, seed: UInt64) -> [Float] {
+                var st = seed
+                var out = [Float](repeating: 0, count: seqLen * hidden)
+                for i in 0 ..< out.count {
+                    st = st &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                    let u = Float(UInt32(truncatingIfNeeded: st >> 40)) / Float(1 << 24)
+                    out[i] = (u * 2.0 - 1.0) * 0.05
+                }
+                return out
+            }
+            let prompt64 = syntheticEmbeds(seqLen: 64, seed: 0x4000_0001)
+            let prompt244 = syntheticEmbeds(seqLen: 244, seed: 0x4000_0002)
+            let trail = syntheticEmbeds(seqLen: 1, seed: 0x4000_0003)
+
+            // Warm up 1 prefill + 2 decode frames
+            talker.resetState()
+            _ = try talker.generateFrame(
+                inputEmbeddings: prompt64, seqLen: 64, positionIDs3D: nil,
+                talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: 0, allowsEOS: false
+            )
+            _ = try talker.generateFrame(
+                nextTextEmbed: trail,
+                talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: 1, allowsEOS: false
+            )
+
+            // Measure prefill 64 + 16 B=1 decode steps
+            talker.resetState()
+            var b1Codes: [Int32] = []
+            let pre64Start = clock.now
+            let f0 = try talker.generateFrame(
+                inputEmbeddings: prompt64, seqLen: 64, positionIDs3D: nil,
+                talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: 0, allowsEOS: false
+            )
+            let pre64Ms = ms(pre64Start.duration(to: clock.now))
+            b1Codes.append(contentsOf: f0.codes)
+
+            let decStart = clock.now
+            for step in 1 ... 16 {
+                let res = try talker.generateFrame(
+                    nextTextEmbed: trail,
+                    talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: step, allowsEOS: false
+                )
+                b1Codes.append(contentsOf: res.codes)
+            }
+            let dec16Ms = ms(decStart.duration(to: clock.now))
+
+            // Measure prefill 244 (ICL length)
+            talker.resetState()
+            let pre244Start = clock.now
+            _ = try talker.generateFrame(
+                inputEmbeddings: prompt244, seqLen: 244, positionIDs3D: nil,
+                talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: 0, allowsEOS: false
+            )
+            let pre244Ms = ms(pre244Start.duration(to: clock.now))
+
+            // Measure B=4 16 decode steps (64 frames total)
+            let session = try talker.makeBatchSession(batchSize: 4, cacheMode: .linear)
+            for slot in 0 ..< 4 {
+                _ = try session.prefillSlot(
+                    slot, inputEmbeddings: prompt64, seqLen: 64,
+                    talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: 0, allowsEOS: false
+                )
+            }
+            let b4Start = clock.now
+            var b4Slot0Codes: [Int32] = f0.codes
+            for step in 1 ... 16 {
+                let inputs = (0 ..< 4).map { _ in
+                    Metal4TalkerBatchSession.RowDecodeInput(
+                        nextTextEmbed: trail, talkerSampling: .greedy(), subtalkerSampling: .greedy(),
+                        stepIndex: step, allowsEOS: false
+                    )
+                }
+                let outs = try session.decodeBatchStep(inputs: inputs)
+                b4Slot0Codes.append(contentsOf: try XCTUnwrap(outs[0]).codes)
+            }
+            let b4Ms = ms(b4Start.duration(to: clock.now))
+            XCTAssertEqual(b1Codes, b4Slot0Codes, "B=4 slot 0 must stay bit-identical to B=1")
+            let b1Digest = sha256Int32(b1Codes)
+            XCTAssertEqual(
+                b1Digest,
+                "3f08918d94ba5a67bd1a756aa0a0bc01e6f560ce8f5b8582d90aacc7e648bd12",
+                "Talker + CodePredictor 17-frame canary must remain 0-ULP bit-identical to Build 37"
+            )
+            print(
+                "[PHASE0_TALKER] prefill64=\(fmt2(pre64Ms))ms prefill244=\(fmt2(pre244Ms))ms " +
+                "b1_16f=\(fmt2(dec16Ms))ms (\(fmt2(dec16Ms / 16.0))ms/f) " +
+                "b4_16step=\(fmt2(b4Ms))ms (\(fmt2(b4Ms / 16.0))ms/step, \(fmt2(b4Ms / 64.0))ms/f) sha256=\(b1Digest)"
+            )
+            talker.hibernate()
+        }
+
+        // 2. Mimi 74 frames (5.92s audio) across streaming schedules + whole decode.
+        do {
+            let dec = try Metal4MimiDecoder(weightsURL: mimiURL, runtime: runtime)
+            var st: UInt64 = 0x4D49_4D49_2026_4003
+            let totalFrames = 74
+            var codes74 = [Int32](repeating: 0, count: totalFrames * 16)
+            for t in 0 ..< totalFrames {
+                for q in 0 ..< 16 {
+                    st = st &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                    codes74[t * 16 + q] = Int32((st >> 40) % 2_048)
+                }
+            }
+            // Warm up
+            _ = try dec.streamingStep(codes: Array(codes74[0 ..< (7 * 16)]), frameCount: 7)
+            dec.resetStreamingState()
+
+            let wholeStart = clock.now
+            let whole74 = try dec.decodeWhole(codes: codes74, frameCount: totalFrames)
+            let wholeMs = ms(wholeStart.duration(to: clock.now))
+            XCTAssertEqual(whole74.count, totalFrames * 1_920)
+            XCTAssertTrue(whole74.allSatisfy(\.isFinite))
+
+            func benchSchedule(first: Int, later: Int) throws -> (ms: Double, chunks: Int, maxErr: Float) {
+                dec.resetStreamingState()
+                var out: [Float] = []
+                out.reserveCapacity(totalFrames * 1_920)
+                var pos = 0
+                var chunks = 0
+                let t0 = clock.now
+                while pos < totalFrames {
+                    let count = min(chunks == 0 ? first : later, totalFrames - pos)
+                    let slice = Array(codes74[(pos * 16) ..< ((pos + count) * 16)])
+                    out.append(contentsOf: try dec.streamingStep(codes: slice, frameCount: count))
+                    pos += count
+                    chunks += 1
+                }
+                let elapsed = ms(t0.duration(to: clock.now))
+                var maxErr: Float = 0
+                for i in 0 ..< whole74.count {
+                    maxErr = max(maxErr, abs(whole74[i] - out[i]))
+                }
+                return (elapsed, chunks, maxErr)
+            }
+
+            let s4_4 = try benchSchedule(first: 4, later: 4)
+            let s4_8 = try benchSchedule(first: 4, later: 8)
+            let s5_5 = try benchSchedule(first: 5, later: 5)
+            let s5_10 = try benchSchedule(first: 5, later: 10)
+            let s7_7 = try benchSchedule(first: 7, later: 7)
+            let s7_14 = try benchSchedule(first: 7, later: 14)
+            for (label, result) in [
+                ("(4,4)", s4_4), ("(4,8)", s4_8), ("(5,5)", s5_5),
+                ("(5,10)", s5_10), ("(7,7)", s7_7), ("(7,14)", s7_14),
+            ] {
+                XCTAssertLessThan(result.maxErr, 1e-4, "Mimi streaming schedule \(label) maxErr=\(result.maxErr)")
+            }
+            let mimiDigest = sha256Floats(whole74)
+            print(
+                "[PHASE0_MIMI_74F] whole=\(fmt2(wholeMs))ms " +
+                "(4,4)=\(fmt2(s4_4.ms))ms/\(s4_4.chunks)c (4,8)=\(fmt2(s4_8.ms))ms/\(s4_8.chunks)c " +
+                "(5,5)=\(fmt2(s5_5.ms))ms/\(s5_5.chunks)c (5,10)=\(fmt2(s5_10.ms))ms/\(s5_10.chunks)c " +
+                "(7,7)=\(fmt2(s7_7.ms))ms/\(s7_7.chunks)c (7,14)=\(fmt2(s7_14.ms))ms/\(s7_14.chunks)c " +
+                "maxErr=\(s7_14.maxErr) sha256=\(mimiDigest)"
+            )
+            dec.hibernate()
+        }
+
+        // 3. AudioSeal 10.0s (240,000 samples = 750 frames at 75 Hz).
+        do {
+            let gen = try Metal4AudioSealGenerator(weightsURL: sealURL, runtime: runtime)
+            let pcm: [Float] = (0 ..< 240_000).map { i in
+                let t = Float(i) / 24_000.0
+                return 0.35 * sin(2 * .pi * 220 * t) + 0.15 * sin(2 * .pi * 660 * t + 0.4)
+            }
+            // Warm up
+            _ = try gen.watermarkWithBreakdown(pcm: Array(pcm[0 ..< 24_000]), coreFrames: 64, marginFrames: 8)
+            let (marked, timing) = try gen.watermarkWithBreakdown(pcm: pcm, coreFrames: 64, marginFrames: 8)
+            let total = timing.encoderMs + timing.frameStagesMs + timing.decoderMs
+            XCTAssertEqual(marked.count, pcm.count)
+            XCTAssertTrue(marked.allSatisfy(\.isFinite))
+            let sealDigest = sha256Floats(marked)
+            XCTAssertEqual(
+                sealDigest,
+                "795dab0d12599a33327c664ce6eff932742215f3dea2a5321de0d181da283db0",
+                "AudioSeal 10s canary must remain 0-ULP bit-identical to Build 37"
+            )
+            print(
+                "[PHASE0_AUDIOSEAL_10S] enc=\(fmt2(timing.encoderMs))ms frameStages=\(fmt2(timing.frameStagesMs))ms " +
+                "dec=\(fmt2(timing.decoderMs))ms total=\(fmt2(total))ms sha256=\(sealDigest)"
+            )
+            gen.hibernate()
         }
     }
 }

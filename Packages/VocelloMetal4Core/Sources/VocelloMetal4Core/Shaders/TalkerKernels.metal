@@ -220,7 +220,25 @@ inline float load_bias_val(device const void* addBias, uint col, uint flags) {
 // ---------------------------------------------------------------------------
 // 1A. Ultra-Fast M=1..4 Decode GEMV: Q4, Q8, and Dense BF16/F32
 //     Grid: (ceil(outFeatures / 8), rows, 1), TG: (256, 1, 1) -> 8 simdgroups/TG
+//     Uses 128-bit `packed_uint4` weight loads (safe on 8-byte safetensors offsets),
+//     SWAR `uchar4` unpack, and threadgroup `xTile` + precomputed `xBlkSum`
+//     (exact Build 37 K-order & pairwise reduction -> 0-ULP bit-identical).
 // ---------------------------------------------------------------------------
+inline void unpack_q4_word(uint32_t packed, thread float4& q0, thread float4& q1) {
+    uchar4 b = as_type<uchar4>(packed);
+    uchar4 lo = b & uchar4(0x0Fu);
+    uchar4 hi = b >> 4u;
+    q0 = float4(float(lo.x), float(hi.x), float(lo.y), float(hi.y));
+    q1 = float4(float(lo.z), float(hi.z), float(lo.w), float(hi.w));
+}
+
+inline float4 unpack_q8_word(uint32_t packed) {
+    return float4(as_type<uchar4>(packed));
+}
+
+// 1A. Ultra-Fast M=1..4 Decode GEMV: Q4, Q8, and Dense BF16/F32
+//     Q4/Q8 GEMV compute 2 output rows per simdgroup (16 rows/TG) sharing x & xSum in registers
+//     with 0 TG SRAM, 0 barriers, and 2x 128-bit packed_uint4 DRAM load ILP (0-ULP bit-exact).
 kernel void vocello_talker_q4_gemv_f32(
     device const float* x [[buffer(0)]],
     device const uint32_t* wPacked [[buffer(1)]],
@@ -234,62 +252,72 @@ kernel void vocello_talker_q4_gemv_f32(
     uint sgid [[simdgroup_index_in_threadgroup]],
     uint lane [[thread_index_in_simdgroup]]
 ) {
-    uint outIdx = tgid.x * 8u + sgid;
+    uint out0 = tgid.x * 16u + sgid * 2u;
+    uint out1 = out0 + 1u;
     uint row = tgid.y;
-    if (outIdx >= p.outFeatures || row >= p.rows) return;
+    if (out0 >= p.outFeatures || row >= p.rows) return;
+    bool has1 = (out1 < p.outFeatures);
+    uint safe1 = has1 ? out1 : out0;
 
-    uint packedCols = p.inFeatures >> 3;
-    uint numGroups = p.inFeatures / p.groupSize;
-
-    device const float* xRow = x + uint64_t(row) * uint64_t(p.inFeatures);
-    device const uint32_t* wRow = wPacked + uint64_t(outIdx) * uint64_t(packedCols);
-    device const bfloat* sRow = scales + uint64_t(outIdx) * uint64_t(numGroups);
-    device const bfloat* bRow = biases + uint64_t(outIdx) * uint64_t(numGroups);
-
-    // Unroll 4 packed words (= 32 Q4 elements, always within one group for gs=32 or gs=64)
-    // to hoist scale/bias reads 4x and saturate 128-bit memory transactions.
-    float sum = 0.0f;
+    uint inF = p.inFeatures;
+    uint packedCols = inF >> 3;
+    uint numGroups = inF / p.groupSize;
     uint blocks = packedCols >> 2;
-    uint blockShift = (p.groupSize == 64u) ? 1u : 0u; // 2 blocks/group for gs=64, 1 block/group for gs=32
+    uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
+
+    device const float* xRow = x + uint64_t(row) * uint64_t(inF);
+    device const packed_uint4* wRow0 = (device const packed_uint4*)(wPacked + uint64_t(out0) * uint64_t(packedCols));
+    device const packed_uint4* wRow1 = (device const packed_uint4*)(wPacked + uint64_t(safe1) * uint64_t(packedCols));
+    device const bfloat* sRow0 = scales + uint64_t(out0) * uint64_t(numGroups);
+    device const bfloat* bRow0 = biases + uint64_t(out0) * uint64_t(numGroups);
+    device const bfloat* sRow1 = scales + uint64_t(safe1) * uint64_t(numGroups);
+    device const bfloat* bRow1 = biases + uint64_t(safe1) * uint64_t(numGroups);
+
+    float sum0 = 0.0f;
+    float sum1 = 0.0f;
     for (uint blk = lane; blk < blocks; blk += 32u) {
         uint groupIdx = blk >> blockShift;
-        float sc = float(sRow[groupIdx]);
-        float bi = float(bRow[groupIdx]);
-        uint baseW = blk << 2;
-        uint baseCol = baseW << 3;
+        float sc0 = float(sRow0[groupIdx]), bi0 = float(bRow0[groupIdx]);
+        float sc1 = float(sRow1[groupIdx]), bi1 = float(bRow1[groupIdx]);
+        uint4 wa = uint4(wRow0[blk]);
+        uint4 wb = uint4(wRow1[blk]);
+        uint32_t wA[4] = { wa.x, wa.y, wa.z, wa.w };
+        uint32_t wB[4] = { wb.x, wb.y, wb.z, wb.w };
+        uint baseCol = blk << 5;
 
-        float qDot = 0.0f;
+        float qDot0 = 0.0f;
+        float qDot1 = 0.0f;
         float xSum = 0.0f;
         #pragma unroll
         for (uint u = 0; u < 4u; ++u) {
-            uint32_t packed = wRow[baseW + u];
             float4 x0 = *(device const float4*)(xRow + baseCol + u * 8u);
             float4 x1 = *(device const float4*)(xRow + baseCol + u * 8u + 4u);
-            float4 q0 = float4(
-                float((packed >>  0) & 0xFu),
-                float((packed >>  4) & 0xFu),
-                float((packed >>  8) & 0xFu),
-                float((packed >> 12) & 0xFu)
-            );
-            float4 q1 = float4(
-                float((packed >> 16) & 0xFu),
-                float((packed >> 20) & 0xFu),
-                float((packed >> 24) & 0xFu),
-                float((packed >> 28) & 0xFu)
-            );
-            qDot += dot(x0, q0) + dot(x1, q1);
             float4 xs = x0 + x1;
             xSum += (xs.x + xs.y) + (xs.z + xs.w);
+            float4 q0, q1;
+            unpack_q4_word(wA[u], q0, q1);
+            qDot0 += dot(x0, q0) + dot(x1, q1);
+            unpack_q4_word(wB[u], q0, q1);
+            qDot1 += dot(x0, q0) + dot(x1, q1);
         }
-        sum += qDot * sc + xSum * bi;
+        sum0 += qDot0 * sc0 + xSum * bi0;
+        sum1 += qDot1 * sc1 + xSum * bi1;
     }
-    sum = simd_sum(sum);
+    sum0 = simd_sum(sum0);
+    sum1 = simd_sum(sum1);
     if (lane == 0u) {
-        sum += load_bias_val(addBias, outIdx, p.flags);
-        if ((p.flags & 4u) != 0u) sum = talker_silu(sum);
-        uint64_t outOff = uint64_t(row) * uint64_t(p.outFeatures) + uint64_t(outIdx);
-        if ((p.flags & 8u) != 0u) sum += residual[outOff];
-        y[outOff] = sum;
+        sum0 += load_bias_val(addBias, out0, p.flags);
+        if ((p.flags & 4u) != 0u) sum0 = talker_silu(sum0);
+        uint64_t off0 = uint64_t(row) * uint64_t(p.outFeatures) + uint64_t(out0);
+        if ((p.flags & 8u) != 0u) sum0 += residual[off0];
+        y[off0] = sum0;
+        if (has1) {
+            sum1 += load_bias_val(addBias, out1, p.flags);
+            if ((p.flags & 4u) != 0u) sum1 = talker_silu(sum1);
+            uint64_t off1 = off0 + 1u;
+            if ((p.flags & 8u) != 0u) sum1 += residual[off1];
+            y[off1] = sum1;
+        }
     }
 }
 
@@ -306,53 +334,67 @@ kernel void vocello_talker_q8_gemv_f32(
     uint sgid [[simdgroup_index_in_threadgroup]],
     uint lane [[thread_index_in_simdgroup]]
 ) {
-    uint outIdx = tgid.x * 8u + sgid;
+    uint out0 = tgid.x * 16u + sgid * 2u;
+    uint out1 = out0 + 1u;
     uint row = tgid.y;
-    if (outIdx >= p.outFeatures || row >= p.rows) return;
+    if (out0 >= p.outFeatures || row >= p.rows) return;
+    bool has1 = (out1 < p.outFeatures);
+    uint safe1 = has1 ? out1 : out0;
 
-    uint packedCols = p.inFeatures >> 2;
-    uint numGroups = p.inFeatures / p.groupSize;
-
-    device const float* xRow = x + uint64_t(row) * uint64_t(p.inFeatures);
-    device const uint32_t* wRow = wPacked + uint64_t(outIdx) * uint64_t(packedCols);
-    device const bfloat* sRow = scales + uint64_t(outIdx) * uint64_t(numGroups);
-    device const bfloat* bRow = biases + uint64_t(outIdx) * uint64_t(numGroups);
-
-    // Unroll 4 packed words (= 16 Q8 elements, always within one group for gs=32 or gs=64).
-    float sum = 0.0f;
+    uint inF = p.inFeatures;
+    uint packedCols = inF >> 2;
+    uint numGroups = inF / p.groupSize;
     uint blocks = packedCols >> 2;
-    uint blockShift = (p.groupSize == 64u) ? 2u : 1u; // 4 blocks/group for gs=64, 2 blocks/group for gs=32
+    uint blockShift = (p.groupSize == 64u) ? 2u : 1u;
+
+    device const float* xRow = x + uint64_t(row) * uint64_t(inF);
+    device const packed_uint4* wRow0 = (device const packed_uint4*)(wPacked + uint64_t(out0) * uint64_t(packedCols));
+    device const packed_uint4* wRow1 = (device const packed_uint4*)(wPacked + uint64_t(safe1) * uint64_t(packedCols));
+    device const bfloat* sRow0 = scales + uint64_t(out0) * uint64_t(numGroups);
+    device const bfloat* bRow0 = biases + uint64_t(out0) * uint64_t(numGroups);
+    device const bfloat* sRow1 = scales + uint64_t(safe1) * uint64_t(numGroups);
+    device const bfloat* bRow1 = biases + uint64_t(safe1) * uint64_t(numGroups);
+
+    float sum0 = 0.0f;
+    float sum1 = 0.0f;
     for (uint blk = lane; blk < blocks; blk += 32u) {
         uint groupIdx = blk >> blockShift;
-        float sc = float(sRow[groupIdx]);
-        float bi = float(bRow[groupIdx]);
-        uint baseW = blk << 2;
-        uint baseCol = baseW << 2;
+        float sc0 = float(sRow0[groupIdx]), bi0 = float(bRow0[groupIdx]);
+        float sc1 = float(sRow1[groupIdx]), bi1 = float(bRow1[groupIdx]);
+        uint4 wa = uint4(wRow0[blk]);
+        uint4 wb = uint4(wRow1[blk]);
+        uint32_t wA[4] = { wa.x, wa.y, wa.z, wa.w };
+        uint32_t wB[4] = { wb.x, wb.y, wb.z, wb.w };
+        uint baseCol = blk << 4;
 
-        float qDot = 0.0f;
+        float qDot0 = 0.0f;
+        float qDot1 = 0.0f;
         float xSum = 0.0f;
         #pragma unroll
         for (uint u = 0; u < 4u; ++u) {
-            uint32_t packed = wRow[baseW + u];
             float4 xv = *(device const float4*)(xRow + baseCol + u * 4u);
-            float4 qv = float4(
-                float((packed >>  0) & 0xFFu),
-                float((packed >>  8) & 0xFFu),
-                float((packed >> 16) & 0xFFu),
-                float((packed >> 24) & 0xFFu)
-            );
-            qDot += dot(xv, qv);
             xSum += (xv.x + xv.y) + (xv.z + xv.w);
+            qDot0 += dot(xv, unpack_q8_word(wA[u]));
+            qDot1 += dot(xv, unpack_q8_word(wB[u]));
         }
-        sum += qDot * sc + xSum * bi;
+        sum0 += qDot0 * sc0 + xSum * bi0;
+        sum1 += qDot1 * sc1 + xSum * bi1;
     }
-    sum = simd_sum(sum);
+    sum0 = simd_sum(sum0);
+    sum1 = simd_sum(sum1);
     if (lane == 0u) {
-        sum += load_bias_val(addBias, outIdx, p.flags);
-        if ((p.flags & 4u) != 0u) sum = talker_silu(sum);
-        uint64_t outOff = uint64_t(row) * uint64_t(p.outFeatures) + uint64_t(outIdx);
-        if ((p.flags & 8u) != 0u) sum += residual[outOff];
-        y[outOff] = sum;
+        sum0 += load_bias_val(addBias, out0, p.flags);
+        if ((p.flags & 4u) != 0u) sum0 = talker_silu(sum0);
+        uint64_t off0 = uint64_t(row) * uint64_t(p.outFeatures) + uint64_t(out0);
+        if ((p.flags & 8u) != 0u) sum0 += residual[off0];
+        y[off0] = sum0;
+        if (has1) {
+            sum1 += load_bias_val(addBias, out1, p.flags);
+            if ((p.flags & 4u) != 0u) sum1 = talker_silu(sum1);
+            uint64_t off1 = off0 + 1u;
+            if ((p.flags & 8u) != 0u) sum1 += residual[off1];
+            y[off1] = sum1;
+        }
     }
 }
 
@@ -395,7 +437,7 @@ kernel void vocello_talker_dense_gemv_f32(
     }
 }
 
-// Fused Q4 Gate + Up + SwiGLU GEMV for M=1..4 decode (eliminates intermediate buffer + barrier + SwiGLU launch!)
+// Fused Q4 Gate + Up + SwiGLU GEMV for M=1..4 decode (0 TG SRAM, 0 barriers, 128-bit packed_uint4).
 kernel void vocello_talker_q4_gate_up_swiglu_gemv_f32(
     device const float* x [[buffer(0)]],
     device const uint32_t* gateW [[buffer(1)]],
@@ -414,32 +456,36 @@ kernel void vocello_talker_q4_gate_up_swiglu_gemv_f32(
     uint row = tgid.y;
     if (outIdx >= p.outFeatures || row >= p.rows) return;
 
-    uint packedCols = p.inFeatures >> 3;
-    uint numGroups = p.inFeatures / p.groupSize;
+    uint inF = p.inFeatures;
+    uint packedCols = inF >> 3;
+    uint numGroups = inF / p.groupSize;
+    uint blocks = packedCols >> 2;
+    uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
 
-    device const float* xRow = x + uint64_t(row) * uint64_t(p.inFeatures);
+    device const float* xRow = x + uint64_t(row) * uint64_t(inF);
     uint64_t wOff = uint64_t(outIdx) * uint64_t(packedCols);
     uint64_t gOff = uint64_t(outIdx) * uint64_t(numGroups);
 
-    device const uint32_t* gwRow = gateW + wOff;
+    device const packed_uint4* gwRow4 = (device const packed_uint4*)(gateW + wOff);
     device const bfloat* gsRow = gateS + gOff;
     device const bfloat* gbRow = gateB + gOff;
-    device const uint32_t* uwRow = upW + wOff;
+    device const packed_uint4* uwRow4 = (device const packed_uint4*)(upW + wOff);
     device const bfloat* usRow = upS + gOff;
     device const bfloat* ubRow = upB + gOff;
 
     float gSum = 0.0f;
     float uSum = 0.0f;
-    uint blocks = packedCols >> 2;
-    uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
     for (uint blk = lane; blk < blocks; blk += 32u) {
         uint groupIdx = blk >> blockShift;
         float gsc = float(gsRow[groupIdx]);
         float gbi = float(gbRow[groupIdx]);
         float usc = float(usRow[groupIdx]);
         float ubi = float(ubRow[groupIdx]);
-        uint baseW = blk << 2;
-        uint baseCol = baseW << 3;
+        uint4 gw4 = uint4(gwRow4[blk]);
+        uint4 uw4 = uint4(uwRow4[blk]);
+        uint32_t gWords[4] = { gw4.x, gw4.y, gw4.z, gw4.w };
+        uint32_t uWords[4] = { uw4.x, uw4.y, uw4.z, uw4.w };
+        uint baseCol = blk << 5;
 
         float gDot = 0.0f;
         float uDot = 0.0f;
@@ -450,16 +496,11 @@ kernel void vocello_talker_q4_gate_up_swiglu_gemv_f32(
             float4 x1 = *(device const float4*)(xRow + baseCol + u * 8u + 4u);
             float4 xs = x0 + x1;
             xSum += (xs.x + xs.y) + (xs.z + xs.w);
-
-            uint32_t gp = gwRow[baseW + u];
-            float4 gq0 = float4(float((gp >> 0) & 0xFu), float((gp >> 4) & 0xFu), float((gp >> 8) & 0xFu), float((gp >> 12) & 0xFu));
-            float4 gq1 = float4(float((gp >> 16) & 0xFu), float((gp >> 20) & 0xFu), float((gp >> 24) & 0xFu), float((gp >> 28) & 0xFu));
-            gDot += dot(x0, gq0) + dot(x1, gq1);
-
-            uint32_t up = uwRow[baseW + u];
-            float4 uq0 = float4(float((up >> 0) & 0xFu), float((up >> 4) & 0xFu), float((up >> 8) & 0xFu), float((up >> 12) & 0xFu));
-            float4 uq1 = float4(float((up >> 16) & 0xFu), float((up >> 20) & 0xFu), float((up >> 24) & 0xFu), float((up >> 28) & 0xFu));
-            uDot += dot(x0, uq0) + dot(x1, uq1);
+            float4 q0, q1;
+            unpack_q4_word(gWords[u], q0, q1);
+            gDot += dot(x0, q0) + dot(x1, q1);
+            unpack_q4_word(uWords[u], q0, q1);
+            uDot += dot(x0, q0) + dot(x1, q1);
         }
         gSum += gDot * gsc + xSum * gbi;
         uSum += uDot * usc + xSum * ubi;
@@ -471,8 +512,14 @@ kernel void vocello_talker_q4_gate_up_swiglu_gemv_f32(
     }
 }
 
+// Bank-conflict-free float4 swizzle indices for threadgroup xNorm4 (bijections inside each block):
+// Q4: 8 float4/block -> XOR (blk & 7) distributes 8 consecutive blocks across all 8 float4 bank-groups.
+// Q8: 4 float4/block -> XOR ((blk >> 1) & 3) distributes 8 consecutive blocks across all 8 float4 bank-groups.
+inline uint swiz_q4(uint idx4) { return idx4 ^ ((idx4 >> 3) & 7u); }
+inline uint swiz_q8(uint idx4) { return idx4 ^ ((idx4 >> 3) & 3u); }
+
 // Fused RMSNorm + Q4/Q8 Q/K/V GEMV for M=1..4 decode (hiddenSize <= 2048).
-// Computes RMSNorm once into threadgroup SRAM, then projects Q, K, and V in one single dispatch!
+// Low-register 1 output/sg (8 rows/TG) to preserve high GPU occupancy alongside 8.5 KB TG SRAM.
 kernel void vocello_talker_rmsnorm_qkv_gemv_f32(
     device const float* x [[buffer(0)]],
     device const void* normW [[buffer(1)]],
@@ -497,10 +544,15 @@ kernel void vocello_talker_rmsnorm_qkv_gemv_f32(
     uint row = tgid.y;
     if (row >= p.rows) return;
     const uint inF = p.inFeatures;
+    const uint inF4 = inF >> 2;
     const uint totalOut = p.qOutFeatures + p.kOutFeatures + p.vOutFeatures;
     const uint gOutIdx = tgid.x * 8u + sgid;
+    const bool isQ8 = (p.flags & 2u) != 0u;
+    const bool normIsBF16 = (p.flags & 1u) != 0u;
 
-    threadgroup float xNorm[2048];
+    threadgroup float4 xNorm4[512];
+    threadgroup float* xNorm = (threadgroup float*)xNorm4;
+    threadgroup float xBlkSum[128];
     threadgroup float partial[8];
 
     device const float* xRow = x + uint64_t(row) * uint64_t(inF);
@@ -517,12 +569,45 @@ kernel void vocello_talker_rmsnorm_qkv_gemv_f32(
     float tot = (partial[0] + partial[1]) + (partial[2] + partial[3])
               + (partial[4] + partial[5]) + (partial[6] + partial[7]);
     float invRms = rsqrt(tot / float(inF) + p.rmsNormEps);
-    if ((p.flags & 1u) != 0u) {
-        device const bfloat* nw = (device const bfloat*)normW;
-        for (uint i = tid; i < inF; i += 256u) xNorm[i] = xNorm[i] * invRms * float(nw[i]);
-    } else {
-        device const float* nw = (device const float*)normW;
-        for (uint i = tid; i < inF; i += 256u) xNorm[i] = xNorm[i] * invRms * nw[i];
+    for (uint base4 = 0u; base4 < inF4; base4 += 256u) {
+        uint idx4 = base4 + tid;
+        float4 v = float4(0.0f);
+        if (idx4 < inF4) {
+            uint col = idx4 << 2;
+            float4 raw = xNorm4[idx4];
+            float4 wv;
+            if (normIsBF16) {
+                device const bfloat* nw = (device const bfloat*)normW;
+                wv = float4(float(nw[col]), float(nw[col + 1u]), float(nw[col + 2u]), float(nw[col + 3u]));
+            } else {
+                device const float* nw = (device const float*)normW;
+                wv = float4(*(device const packed_float4*)(nw + col));
+            }
+            v = raw * invRms * wv;
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        if (idx4 < inF4) {
+            xNorm4[isQ8 ? swiz_q8(idx4) : swiz_q4(idx4)] = v;
+        }
+        if (isQ8) {
+            float su = (v.x + v.y) + (v.z + v.w);
+            float s1 = simd_shuffle_down(su, 1u);
+            float s2 = simd_shuffle_down(su, 2u);
+            float s3 = simd_shuffle_down(su, 3u);
+            if ((lane & 3u) == 0u && idx4 < inF4) {
+                xBlkSum[idx4 >> 2] = (((0.0f + su) + s1) + s2) + s3;
+            }
+        } else {
+            float4 x1 = simd_shuffle_xor(v, 1u);
+            float4 xs = v + x1;
+            float su = (xs.x + xs.y) + (xs.z + xs.w);
+            float s1 = simd_shuffle_down(su, 2u);
+            float s2 = simd_shuffle_down(su, 4u);
+            float s3 = simd_shuffle_down(su, 6u);
+            if ((lane & 7u) == 0u && idx4 < inF4) {
+                xBlkSum[idx4 >> 3] = (((0.0f + su) + s1) + s2) + s3;
+            }
+        }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -550,63 +635,249 @@ kernel void vocello_talker_rmsnorm_qkv_gemv_f32(
     device const bfloat* bRow = bPtr + uint64_t(localIdx) * uint64_t(numGroups);
     float sum = 0.0f;
 
-    if ((p.flags & 2u) != 0u) {
-        // Q8
+    if (isQ8) {
         uint packedCols = inF >> 2;
-        device const uint32_t* wRow = wPtr + uint64_t(localIdx) * uint64_t(packedCols);
+        device const packed_uint4* wRow4 = (device const packed_uint4*)(wPtr + uint64_t(localIdx) * uint64_t(packedCols));
         uint blocks = packedCols >> 2;
         uint blockShift = (p.groupSize == 64u) ? 2u : 1u;
         for (uint blk = lane; blk < blocks; blk += 32u) {
             uint groupIdx = blk >> blockShift;
             float sc = float(sRow[groupIdx]);
             float bi = float(bRow[groupIdx]);
-            uint baseW = blk << 2;
-            uint baseCol = baseW << 2;
+            uint4 w4 = uint4(wRow4[blk]);
+            uint base4 = blk << 2;
+            uint sw = (blk >> 1) & 3u;
             float qDot = 0.0f;
-            float xSum = 0.0f;
-            #pragma unroll
-            for (uint u = 0; u < 4u; ++u) {
-                uint32_t packed = wRow[baseW + u];
-                uint col = baseCol + u * 4u;
-                float4 xv = float4(xNorm[col], xNorm[col + 1u], xNorm[col + 2u], xNorm[col + 3u]);
-                float4 qv = float4(float((packed >> 0) & 0xFFu), float((packed >> 8) & 0xFFu), float((packed >> 16) & 0xFFu), float((packed >> 24) & 0xFFu));
-                qDot += dot(xv, qv);
-                xSum += (xv.x + xv.y) + (xv.z + xv.w);
-            }
-            sum += qDot * sc + xSum * bi;
+            qDot += dot(xNorm4[base4 | (0u ^ sw)], unpack_q8_word(w4.x));
+            qDot += dot(xNorm4[base4 | (1u ^ sw)], unpack_q8_word(w4.y));
+            qDot += dot(xNorm4[base4 | (2u ^ sw)], unpack_q8_word(w4.z));
+            qDot += dot(xNorm4[base4 | (3u ^ sw)], unpack_q8_word(w4.w));
+            sum += qDot * sc + xBlkSum[blk] * bi;
         }
     } else {
-        // Q4
         uint packedCols = inF >> 3;
-        device const uint32_t* wRow = wPtr + uint64_t(localIdx) * uint64_t(packedCols);
+        device const packed_uint4* wRow4 = (device const packed_uint4*)(wPtr + uint64_t(localIdx) * uint64_t(packedCols));
         uint blocks = packedCols >> 2;
         uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
         for (uint blk = lane; blk < blocks; blk += 32u) {
             uint groupIdx = blk >> blockShift;
             float sc = float(sRow[groupIdx]);
             float bi = float(bRow[groupIdx]);
-            uint baseW = blk << 2;
-            uint baseCol = baseW << 3;
+            uint4 w4 = uint4(wRow4[blk]);
+            uint base4 = blk << 3;
+            uint sw = blk & 7u;
             float qDot = 0.0f;
-            float xSum = 0.0f;
-            #pragma unroll
-            for (uint u = 0; u < 4u; ++u) {
-                uint32_t packed = wRow[baseW + u];
-                uint col = baseCol + u * 8u;
-                float4 x0 = float4(xNorm[col], xNorm[col + 1u], xNorm[col + 2u], xNorm[col + 3u]);
-                float4 x1 = float4(xNorm[col + 4u], xNorm[col + 5u], xNorm[col + 6u], xNorm[col + 7u]);
-                float4 q0 = float4(float((packed >> 0) & 0xFu), float((packed >> 4) & 0xFu), float((packed >> 8) & 0xFu), float((packed >> 12) & 0xFu));
-                float4 q1 = float4(float((packed >> 16) & 0xFu), float((packed >> 20) & 0xFu), float((packed >> 24) & 0xFu), float((packed >> 28) & 0xFu));
-                qDot += dot(x0, q0) + dot(x1, q1);
-                float4 xs = x0 + x1;
-                xSum += (xs.x + xs.y) + (xs.z + xs.w);
-            }
-            sum += qDot * sc + xSum * bi;
+            float4 q0, q1;
+            unpack_q4_word(w4.x, q0, q1);
+            qDot += dot(xNorm4[base4 | (0u ^ sw)], q0) + dot(xNorm4[base4 | (1u ^ sw)], q1);
+            unpack_q4_word(w4.y, q0, q1);
+            qDot += dot(xNorm4[base4 | (2u ^ sw)], q0) + dot(xNorm4[base4 | (3u ^ sw)], q1);
+            unpack_q4_word(w4.z, q0, q1);
+            qDot += dot(xNorm4[base4 | (4u ^ sw)], q0) + dot(xNorm4[base4 | (5u ^ sw)], q1);
+            unpack_q4_word(w4.w, q0, q1);
+            qDot += dot(xNorm4[base4 | (6u ^ sw)], q0) + dot(xNorm4[base4 | (7u ^ sw)], q1);
+            sum += qDot * sc + xBlkSum[blk] * bi;
         }
     }
     sum = simd_sum(sum);
     if (lane == 0u) {
         dstPtr[uint64_t(row) * uint64_t(dstStride) + uint64_t(localIdx)] = sum;
+    }
+}
+
+// Weight-sharing R=2 Fused RMSNorm + Q/K/V GEMV for CodePredictor Pass 0 (sLen == 2, inFeatures <= 1024).
+kernel void vocello_talker_rmsnorm_qkv_gemv_r2_f32(
+    device const float* x [[buffer(0)]],
+    device const void* normW [[buffer(1)]],
+    device const uint32_t* qW [[buffer(2)]],
+    device const bfloat* qS [[buffer(3)]],
+    device const bfloat* qB [[buffer(4)]],
+    device const uint32_t* kW [[buffer(5)]],
+    device const bfloat* kS [[buffer(6)]],
+    device const bfloat* kB [[buffer(7)]],
+    device const uint32_t* vW [[buffer(8)]],
+    device const bfloat* vS [[buffer(9)]],
+    device const bfloat* vB [[buffer(10)]],
+    device float* qOut [[buffer(11)]],
+    device float* kOut [[buffer(12)]],
+    device float* vOut [[buffer(13)]],
+    constant TalkerFusedQKVParams& p [[buffer(14)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    uint rowBase = tgid.y * 2u;
+    if (rowBase >= p.rows) return;
+    const uint inF = p.inFeatures;
+    const uint inF4 = inF >> 2;
+    const uint totalOut = p.qOutFeatures + p.kOutFeatures + p.vOutFeatures;
+    const uint gOutIdx = tgid.x * 8u + sgid;
+    const bool isQ8 = (p.flags & 2u) != 0u;
+    const bool normIsBF16 = (p.flags & 1u) != 0u;
+    const bool hasRow1 = (rowBase + 1u) < p.rows;
+
+    threadgroup float4 xNorm4[2][256];
+    threadgroup float* xNorm0 = (threadgroup float*)xNorm4[0];
+    threadgroup float* xNorm1 = (threadgroup float*)xNorm4[1];
+    threadgroup float xBlkSum[2][64];
+    threadgroup float partial[16];
+
+    device const float* xR0 = x + uint64_t(rowBase) * uint64_t(inF);
+    device const float* xR1 = hasRow1 ? (x + uint64_t(rowBase + 1u) * uint64_t(inF)) : xR0;
+    float sumSq0 = 0.0f;
+    float sumSq1 = 0.0f;
+    for (uint i = tid; i < inF; i += 256u) {
+        float v0 = xR0[i];
+        xNorm0[i] = v0;
+        sumSq0 += v0 * v0;
+        float v1 = xR1[i];
+        xNorm1[i] = v1;
+        sumSq1 += v1 * v1;
+    }
+    sumSq0 = simd_sum(sumSq0);
+    sumSq1 = simd_sum(sumSq1);
+    if (lane == 0u) {
+        partial[sgid] = sumSq0;
+        partial[8u + sgid] = sumSq1;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    float tot0 = (partial[0] + partial[1]) + (partial[2] + partial[3])
+               + (partial[4] + partial[5]) + (partial[6] + partial[7]);
+    float tot1 = (partial[8] + partial[9]) + (partial[10] + partial[11])
+               + (partial[12] + partial[13]) + (partial[14] + partial[15]);
+    float invRms0 = rsqrt(tot0 / float(inF) + p.rmsNormEps);
+    float invRms1 = rsqrt(tot1 / float(inF) + p.rmsNormEps);
+
+    float4 v0 = float4(0.0f);
+    float4 v1 = float4(0.0f);
+    if (tid < inF4) {
+        uint col = tid << 2;
+        float4 wv;
+        if (normIsBF16) {
+            device const bfloat* nw = (device const bfloat*)normW;
+            wv = float4(float(nw[col]), float(nw[col + 1u]), float(nw[col + 2u]), float(nw[col + 3u]));
+        } else {
+            device const float* nw = (device const float*)normW;
+            wv = float4(*(device const packed_float4*)(nw + col));
+        }
+        v0 = xNorm4[0][tid] * invRms0 * wv;
+        v1 = xNorm4[1][tid] * invRms1 * wv;
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < inF4) {
+        uint swIdx = isQ8 ? swiz_q8(tid) : swiz_q4(tid);
+        xNorm4[0][swIdx] = v0;
+        xNorm4[1][swIdx] = v1;
+    }
+    if (isQ8) {
+        float su0 = (v0.x + v0.y) + (v0.z + v0.w);
+        float s0_1 = simd_shuffle_down(su0, 1u), s0_2 = simd_shuffle_down(su0, 2u), s0_3 = simd_shuffle_down(su0, 3u);
+        float su1 = (v1.x + v1.y) + (v1.z + v1.w);
+        float s1_1 = simd_shuffle_down(su1, 1u), s1_2 = simd_shuffle_down(su1, 2u), s1_3 = simd_shuffle_down(su1, 3u);
+        if ((lane & 3u) == 0u && tid < inF4) {
+            xBlkSum[0][tid >> 2] = (((0.0f + su0) + s0_1) + s0_2) + s0_3;
+            xBlkSum[1][tid >> 2] = (((0.0f + su1) + s1_1) + s1_2) + s1_3;
+        }
+    } else {
+        float4 xs0 = v0 + simd_shuffle_xor(v0, 1u);
+        float su0 = (xs0.x + xs0.y) + (xs0.z + xs0.w);
+        float s0_1 = simd_shuffle_down(su0, 2u), s0_2 = simd_shuffle_down(su0, 4u), s0_3 = simd_shuffle_down(su0, 6u);
+        float4 xs1 = v1 + simd_shuffle_xor(v1, 1u);
+        float su1 = (xs1.x + xs1.y) + (xs1.z + xs1.w);
+        float s1_1 = simd_shuffle_down(su1, 2u), s1_2 = simd_shuffle_down(su1, 4u), s1_3 = simd_shuffle_down(su1, 6u);
+        if ((lane & 7u) == 0u && tid < inF4) {
+            xBlkSum[0][tid >> 3] = (((0.0f + su0) + s0_1) + s0_2) + s0_3;
+            xBlkSum[1][tid >> 3] = (((0.0f + su1) + s1_1) + s1_2) + s1_3;
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (gOutIdx >= totalOut) return;
+
+    device const uint32_t* wPtr;
+    device const bfloat* sPtr;
+    device const bfloat* bPtr;
+    device float* dstPtr;
+    uint localIdx;
+    uint dstStride;
+    if (gOutIdx < p.qOutFeatures) {
+        localIdx = gOutIdx;
+        wPtr = qW; sPtr = qS; bPtr = qB; dstPtr = qOut; dstStride = p.qOutFeatures;
+    } else if (gOutIdx < p.qOutFeatures + p.kOutFeatures) {
+        localIdx = gOutIdx - p.qOutFeatures;
+        wPtr = kW; sPtr = kS; bPtr = kB; dstPtr = kOut; dstStride = p.kOutFeatures;
+    } else {
+        localIdx = gOutIdx - p.qOutFeatures - p.kOutFeatures;
+        wPtr = vW; sPtr = vS; bPtr = vB; dstPtr = vOut; dstStride = p.vOutFeatures;
+    }
+
+    uint numGroups = inF / p.groupSize;
+    device const bfloat* sRow = sPtr + uint64_t(localIdx) * uint64_t(numGroups);
+    device const bfloat* bRow = bPtr + uint64_t(localIdx) * uint64_t(numGroups);
+    float sum0 = 0.0f;
+    float sum1 = 0.0f;
+
+    if (isQ8) {
+        uint packedCols = inF >> 2;
+        device const packed_uint4* wRow4 = (device const packed_uint4*)(wPtr + uint64_t(localIdx) * uint64_t(packedCols));
+        uint blocks = packedCols >> 2;
+        uint blockShift = (p.groupSize == 64u) ? 2u : 1u;
+        for (uint blk = lane; blk < blocks; blk += 32u) {
+            uint groupIdx = blk >> blockShift;
+            float sc = float(sRow[groupIdx]);
+            float bi = float(bRow[groupIdx]);
+            uint4 w4 = uint4(wRow4[blk]);
+            uint base4 = blk << 2;
+            uint sw = (blk >> 1) & 3u;
+            float qDot0 = 0.0f, qDot1 = 0.0f;
+            float4 qv;
+            uint i0 = base4 | (0u ^ sw); qv = unpack_q8_word(w4.x); qDot0 += dot(xNorm4[0][i0], qv); qDot1 += dot(xNorm4[1][i0], qv);
+            uint i1 = base4 | (1u ^ sw); qv = unpack_q8_word(w4.y); qDot0 += dot(xNorm4[0][i1], qv); qDot1 += dot(xNorm4[1][i1], qv);
+            uint i2 = base4 | (2u ^ sw); qv = unpack_q8_word(w4.z); qDot0 += dot(xNorm4[0][i2], qv); qDot1 += dot(xNorm4[1][i2], qv);
+            uint i3 = base4 | (3u ^ sw); qv = unpack_q8_word(w4.w); qDot0 += dot(xNorm4[0][i3], qv); qDot1 += dot(xNorm4[1][i3], qv);
+            sum0 += qDot0 * sc + xBlkSum[0][blk] * bi;
+            sum1 += qDot1 * sc + xBlkSum[1][blk] * bi;
+        }
+    } else {
+        uint packedCols = inF >> 3;
+        device const packed_uint4* wRow4 = (device const packed_uint4*)(wPtr + uint64_t(localIdx) * uint64_t(packedCols));
+        uint blocks = packedCols >> 2;
+        uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
+        for (uint blk = lane; blk < blocks; blk += 32u) {
+            uint groupIdx = blk >> blockShift;
+            float sc = float(sRow[groupIdx]);
+            float bi = float(bRow[groupIdx]);
+            uint4 w4 = uint4(wRow4[blk]);
+            uint base4 = blk << 3;
+            uint sw = blk & 7u;
+            float qDot0 = 0.0f, qDot1 = 0.0f;
+            float4 q0, q1;
+            uint j0, j1;
+            unpack_q4_word(w4.x, q0, q1); j0 = base4 | (0u ^ sw); j1 = base4 | (1u ^ sw);
+            qDot0 += dot(xNorm4[0][j0], q0) + dot(xNorm4[0][j1], q1);
+            qDot1 += dot(xNorm4[1][j0], q0) + dot(xNorm4[1][j1], q1);
+            unpack_q4_word(w4.y, q0, q1); j0 = base4 | (2u ^ sw); j1 = base4 | (3u ^ sw);
+            qDot0 += dot(xNorm4[0][j0], q0) + dot(xNorm4[0][j1], q1);
+            qDot1 += dot(xNorm4[1][j0], q0) + dot(xNorm4[1][j1], q1);
+            unpack_q4_word(w4.z, q0, q1); j0 = base4 | (4u ^ sw); j1 = base4 | (5u ^ sw);
+            qDot0 += dot(xNorm4[0][j0], q0) + dot(xNorm4[0][j1], q1);
+            qDot1 += dot(xNorm4[1][j0], q0) + dot(xNorm4[1][j1], q1);
+            unpack_q4_word(w4.w, q0, q1); j0 = base4 | (6u ^ sw); j1 = base4 | (7u ^ sw);
+            qDot0 += dot(xNorm4[0][j0], q0) + dot(xNorm4[0][j1], q1);
+            qDot1 += dot(xNorm4[1][j0], q0) + dot(xNorm4[1][j1], q1);
+            sum0 += qDot0 * sc + xBlkSum[0][blk] * bi;
+            sum1 += qDot1 * sc + xBlkSum[1][blk] * bi;
+        }
+    }
+    sum0 = simd_sum(sum0);
+    sum1 = simd_sum(sum1);
+    if (lane == 0u) {
+        dstPtr[uint64_t(rowBase) * uint64_t(dstStride) + uint64_t(localIdx)] = sum0;
+        if (hasRow1) {
+            dstPtr[uint64_t(rowBase + 1u) * uint64_t(dstStride) + uint64_t(localIdx)] = sum1;
+        }
     }
 }
 
@@ -630,9 +901,12 @@ kernel void vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32(
     uint row = tgid.y;
     if (row >= p.rows) return;
     const uint inF = p.inFeatures;
+    const uint inF4 = inF >> 2;
     const uint outIdx = tgid.x * 8u + sgid;
 
-    threadgroup float xNorm[2048];
+    threadgroup float4 xNorm4[512];
+    threadgroup float* xNorm = (threadgroup float*)xNorm4;
+    threadgroup float xBlkSum[64];
     threadgroup float partial[8];
 
     device const float* xRow = x + uint64_t(row) * uint64_t(inF);
@@ -649,12 +923,33 @@ kernel void vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32(
     float tot = (partial[0] + partial[1]) + (partial[2] + partial[3])
               + (partial[4] + partial[5]) + (partial[6] + partial[7]);
     float invRms = rsqrt(tot / float(inF) + p.rmsNormEps);
-    if (p.normIsBF16 != 0u) {
-        device const bfloat* nw = (device const bfloat*)normW;
-        for (uint i = tid; i < inF; i += 256u) xNorm[i] = xNorm[i] * invRms * float(nw[i]);
-    } else {
-        device const float* nw = (device const float*)normW;
-        for (uint i = tid; i < inF; i += 256u) xNorm[i] = xNorm[i] * invRms * nw[i];
+    for (uint base4 = 0u; base4 < inF4; base4 += 256u) {
+        uint idx4 = base4 + tid;
+        float4 v = float4(0.0f);
+        if (idx4 < inF4) {
+            uint col = idx4 << 2;
+            float4 raw = xNorm4[idx4];
+            float4 wv;
+            if (p.normIsBF16 != 0u) {
+                device const bfloat* nw = (device const bfloat*)normW;
+                wv = float4(float(nw[col]), float(nw[col + 1u]), float(nw[col + 2u]), float(nw[col + 3u]));
+            } else {
+                device const float* nw = (device const float*)normW;
+                wv = float4(*(device const packed_float4*)(nw + col));
+            }
+            v = raw * invRms * wv;
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        if (idx4 < inF4) {
+            xNorm4[swiz_q4(idx4)] = v;
+        }
+        float4 x1 = simd_shuffle_xor(v, 1u);
+        float4 xs = v + x1;
+        float su = (xs.x + xs.y) + (xs.z + xs.w);
+        float s1 = simd_shuffle_down(su, 2u), s2 = simd_shuffle_down(su, 4u), s3 = simd_shuffle_down(su, 6u);
+        if ((lane & 7u) == 0u && idx4 < inF4) {
+            xBlkSum[idx4 >> 3] = (((0.0f + su) + s1) + s2) + s3;
+        }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -665,10 +960,10 @@ kernel void vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32(
     uint64_t wOff = uint64_t(outIdx) * uint64_t(packedCols);
     uint64_t gOff = uint64_t(outIdx) * uint64_t(numGroups);
 
-    device const uint32_t* gwRow = gateW + wOff;
+    device const packed_uint4* gwRow4 = (device const packed_uint4*)(gateW + wOff);
     device const bfloat* gsRow = gateS + gOff;
     device const bfloat* gbRow = gateB + gOff;
-    device const uint32_t* uwRow = upW + wOff;
+    device const packed_uint4* uwRow4 = (device const packed_uint4*)(upW + wOff);
     device const bfloat* usRow = upS + gOff;
     device const bfloat* ubRow = upB + gOff;
 
@@ -682,32 +977,34 @@ kernel void vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32(
         float gbi = float(gbRow[groupIdx]);
         float usc = float(usRow[groupIdx]);
         float ubi = float(ubRow[groupIdx]);
-        uint baseW = blk << 2;
-        uint baseCol = baseW << 3;
+        uint4 gw4 = uint4(gwRow4[blk]);
+        uint4 uw4 = uint4(uwRow4[blk]);
+        uint base4 = blk << 3;
+        uint sw = blk & 7u;
 
         float gDot = 0.0f;
         float uDot = 0.0f;
-        float xSum = 0.0f;
-        #pragma unroll
-        for (uint u = 0; u < 4u; ++u) {
-            uint col = baseCol + u * 8u;
-            float4 x0 = float4(xNorm[col], xNorm[col + 1u], xNorm[col + 2u], xNorm[col + 3u]);
-            float4 x1 = float4(xNorm[col + 4u], xNorm[col + 5u], xNorm[col + 6u], xNorm[col + 7u]);
-            float4 xs = x0 + x1;
-            xSum += (xs.x + xs.y) + (xs.z + xs.w);
+        float4 x0, x1r, q0, q1;
 
-            uint32_t gp = gwRow[baseW + u];
-            float4 gq0 = float4(float((gp >> 0) & 0xFu), float((gp >> 4) & 0xFu), float((gp >> 8) & 0xFu), float((gp >> 12) & 0xFu));
-            float4 gq1 = float4(float((gp >> 16) & 0xFu), float((gp >> 20) & 0xFu), float((gp >> 24) & 0xFu), float((gp >> 28) & 0xFu));
-            gDot += dot(x0, gq0) + dot(x1, gq1);
+        x0 = xNorm4[base4 | (0u ^ sw)]; x1r = xNorm4[base4 | (1u ^ sw)];
+        unpack_q4_word(gw4.x, q0, q1); gDot += dot(x0, q0) + dot(x1r, q1);
+        unpack_q4_word(uw4.x, q0, q1); uDot += dot(x0, q0) + dot(x1r, q1);
 
-            uint32_t up = uwRow[baseW + u];
-            float4 uq0 = float4(float((up >> 0) & 0xFu), float((up >> 4) & 0xFu), float((up >> 8) & 0xFu), float((up >> 12) & 0xFu));
-            float4 uq1 = float4(float((up >> 16) & 0xFu), float((up >> 20) & 0xFu), float((up >> 24) & 0xFu), float((up >> 28) & 0xFu));
-            uDot += dot(x0, uq0) + dot(x1, uq1);
-        }
-        gSum += gDot * gsc + xSum * gbi;
-        uSum += uDot * usc + xSum * ubi;
+        x0 = xNorm4[base4 | (2u ^ sw)]; x1r = xNorm4[base4 | (3u ^ sw)];
+        unpack_q4_word(gw4.y, q0, q1); gDot += dot(x0, q0) + dot(x1r, q1);
+        unpack_q4_word(uw4.y, q0, q1); uDot += dot(x0, q0) + dot(x1r, q1);
+
+        x0 = xNorm4[base4 | (4u ^ sw)]; x1r = xNorm4[base4 | (5u ^ sw)];
+        unpack_q4_word(gw4.z, q0, q1); gDot += dot(x0, q0) + dot(x1r, q1);
+        unpack_q4_word(uw4.z, q0, q1); uDot += dot(x0, q0) + dot(x1r, q1);
+
+        x0 = xNorm4[base4 | (6u ^ sw)]; x1r = xNorm4[base4 | (7u ^ sw)];
+        unpack_q4_word(gw4.w, q0, q1); gDot += dot(x0, q0) + dot(x1r, q1);
+        unpack_q4_word(uw4.w, q0, q1); uDot += dot(x0, q0) + dot(x1r, q1);
+
+        float xsBlk = xBlkSum[blk];
+        gSum += gDot * gsc + xsBlk * gbi;
+        uSum += uDot * usc + xsBlk * ubi;
     }
     gSum = simd_sum(gSum);
     uSum = simd_sum(uSum);
@@ -716,8 +1013,176 @@ kernel void vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32(
     }
 }
 
+// Weight-sharing R=2 Fused RMSNorm + Q4 Gate + Up + SwiGLU GEMV for CodePredictor Pass 0 (sLen == 2, inFeatures <= 1024).
+kernel void vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_r2_f32(
+    device const float* x [[buffer(0)]],
+    device const void* normW [[buffer(1)]],
+    device const uint32_t* gateW [[buffer(2)]],
+    device const bfloat* gateS [[buffer(3)]],
+    device const bfloat* gateB [[buffer(4)]],
+    device const uint32_t* upW [[buffer(5)]],
+    device const bfloat* upS [[buffer(6)]],
+    device const bfloat* upB [[buffer(7)]],
+    device float* y [[buffer(8)]],
+    constant TalkerFusedGateUpParams& p [[buffer(9)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    uint rowBase = tgid.y * 2u;
+    if (rowBase >= p.rows) return;
+    const uint inF = p.inFeatures;
+    const uint inF4 = inF >> 2;
+    const uint outIdx = tgid.x * 8u + sgid;
+    const bool hasRow1 = (rowBase + 1u) < p.rows;
+
+    threadgroup float4 xNorm4[2][256];
+    threadgroup float* xNorm0 = (threadgroup float*)xNorm4[0];
+    threadgroup float* xNorm1 = (threadgroup float*)xNorm4[1];
+    threadgroup float xBlkSum[2][32];
+    threadgroup float partial[16];
+
+    device const float* xR0 = x + uint64_t(rowBase) * uint64_t(inF);
+    device const float* xR1 = hasRow1 ? (x + uint64_t(rowBase + 1u) * uint64_t(inF)) : xR0;
+    float sumSq0 = 0.0f;
+    float sumSq1 = 0.0f;
+    for (uint i = tid; i < inF; i += 256u) {
+        float v0 = xR0[i];
+        xNorm0[i] = v0;
+        sumSq0 += v0 * v0;
+        float v1 = xR1[i];
+        xNorm1[i] = v1;
+        sumSq1 += v1 * v1;
+    }
+    sumSq0 = simd_sum(sumSq0);
+    sumSq1 = simd_sum(sumSq1);
+    if (lane == 0u) {
+        partial[sgid] = sumSq0;
+        partial[8u + sgid] = sumSq1;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    float tot0 = (partial[0] + partial[1]) + (partial[2] + partial[3])
+               + (partial[4] + partial[5]) + (partial[6] + partial[7]);
+    float tot1 = (partial[8] + partial[9]) + (partial[10] + partial[11])
+               + (partial[12] + partial[13]) + (partial[14] + partial[15]);
+    float invRms0 = rsqrt(tot0 / float(inF) + p.rmsNormEps);
+    float invRms1 = rsqrt(tot1 / float(inF) + p.rmsNormEps);
+
+    float4 v0 = float4(0.0f);
+    float4 v1 = float4(0.0f);
+    if (tid < inF4) {
+        uint col = tid << 2;
+        float4 wv;
+        if (p.normIsBF16 != 0u) {
+            device const bfloat* nw = (device const bfloat*)normW;
+            wv = float4(float(nw[col]), float(nw[col + 1u]), float(nw[col + 2u]), float(nw[col + 3u]));
+        } else {
+            device const float* nw = (device const float*)normW;
+            wv = float4(*(device const packed_float4*)(nw + col));
+        }
+        v0 = xNorm4[0][tid] * invRms0 * wv;
+        v1 = xNorm4[1][tid] * invRms1 * wv;
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < inF4) {
+        uint swIdx = swiz_q4(tid);
+        xNorm4[0][swIdx] = v0;
+        xNorm4[1][swIdx] = v1;
+    }
+    float4 xs0 = v0 + simd_shuffle_xor(v0, 1u);
+    float su0 = (xs0.x + xs0.y) + (xs0.z + xs0.w);
+    float s0_1 = simd_shuffle_down(su0, 2u), s0_2 = simd_shuffle_down(su0, 4u), s0_3 = simd_shuffle_down(su0, 6u);
+    float4 xs1 = v1 + simd_shuffle_xor(v1, 1u);
+    float su1 = (xs1.x + xs1.y) + (xs1.z + xs1.w);
+    float s1_1 = simd_shuffle_down(su1, 2u), s1_2 = simd_shuffle_down(su1, 4u), s1_3 = simd_shuffle_down(su1, 6u);
+    if ((lane & 7u) == 0u && tid < inF4) {
+        xBlkSum[0][tid >> 3] = (((0.0f + su0) + s0_1) + s0_2) + s0_3;
+        xBlkSum[1][tid >> 3] = (((0.0f + su1) + s1_1) + s1_2) + s1_3;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (outIdx >= p.outFeatures) return;
+
+    uint packedCols = inF >> 3;
+    uint numGroups = inF / p.groupSize;
+    uint64_t wOff = uint64_t(outIdx) * uint64_t(packedCols);
+    uint64_t gOff = uint64_t(outIdx) * uint64_t(numGroups);
+
+    device const packed_uint4* gwRow4 = (device const packed_uint4*)(gateW + wOff);
+    device const bfloat* gsRow = gateS + gOff;
+    device const bfloat* gbRow = gateB + gOff;
+    device const packed_uint4* uwRow4 = (device const packed_uint4*)(upW + wOff);
+    device const bfloat* usRow = upS + gOff;
+    device const bfloat* ubRow = upB + gOff;
+
+    float gSum0 = 0.0f, uSum0 = 0.0f;
+    float gSum1 = 0.0f, uSum1 = 0.0f;
+    uint blocks = packedCols >> 2;
+    uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
+    for (uint blk = lane; blk < blocks; blk += 32u) {
+        uint groupIdx = blk >> blockShift;
+        float gsc = float(gsRow[groupIdx]);
+        float gbi = float(gbRow[groupIdx]);
+        float usc = float(usRow[groupIdx]);
+        float ubi = float(ubRow[groupIdx]);
+        uint4 gw4 = uint4(gwRow4[blk]);
+        uint4 uw4 = uint4(uwRow4[blk]);
+        uint base4 = blk << 3;
+        uint sw = blk & 7u;
+
+        float gDot0 = 0.0f, uDot0 = 0.0f;
+        float gDot1 = 0.0f, uDot1 = 0.0f;
+        float4 gq0, gq1, uq0, uq1, x0, x1r;
+        uint j0, j1;
+
+        unpack_q4_word(gw4.x, gq0, gq1); unpack_q4_word(uw4.x, uq0, uq1);
+        j0 = base4 | (0u ^ sw); j1 = base4 | (1u ^ sw);
+        x0 = xNorm4[0][j0]; x1r = xNorm4[0][j1];
+        gDot0 += dot(x0, gq0) + dot(x1r, gq1); uDot0 += dot(x0, uq0) + dot(x1r, uq1);
+        x0 = xNorm4[1][j0]; x1r = xNorm4[1][j1];
+        gDot1 += dot(x0, gq0) + dot(x1r, gq1); uDot1 += dot(x0, uq0) + dot(x1r, uq1);
+
+        unpack_q4_word(gw4.y, gq0, gq1); unpack_q4_word(uw4.y, uq0, uq1);
+        j0 = base4 | (2u ^ sw); j1 = base4 | (3u ^ sw);
+        x0 = xNorm4[0][j0]; x1r = xNorm4[0][j1];
+        gDot0 += dot(x0, gq0) + dot(x1r, gq1); uDot0 += dot(x0, uq0) + dot(x1r, uq1);
+        x0 = xNorm4[1][j0]; x1r = xNorm4[1][j1];
+        gDot1 += dot(x0, gq0) + dot(x1r, gq1); uDot1 += dot(x0, uq0) + dot(x1r, uq1);
+
+        unpack_q4_word(gw4.z, gq0, gq1); unpack_q4_word(uw4.z, uq0, uq1);
+        j0 = base4 | (4u ^ sw); j1 = base4 | (5u ^ sw);
+        x0 = xNorm4[0][j0]; x1r = xNorm4[0][j1];
+        gDot0 += dot(x0, gq0) + dot(x1r, gq1); uDot0 += dot(x0, uq0) + dot(x1r, uq1);
+        x0 = xNorm4[1][j0]; x1r = xNorm4[1][j1];
+        gDot1 += dot(x0, gq0) + dot(x1r, gq1); uDot1 += dot(x0, uq0) + dot(x1r, uq1);
+
+        unpack_q4_word(gw4.w, gq0, gq1); unpack_q4_word(uw4.w, uq0, uq1);
+        j0 = base4 | (6u ^ sw); j1 = base4 | (7u ^ sw);
+        x0 = xNorm4[0][j0]; x1r = xNorm4[0][j1];
+        gDot0 += dot(x0, gq0) + dot(x1r, gq1); uDot0 += dot(x0, uq0) + dot(x1r, uq1);
+        x0 = xNorm4[1][j0]; x1r = xNorm4[1][j1];
+        gDot1 += dot(x0, gq0) + dot(x1r, gq1); uDot1 += dot(x0, uq0) + dot(x1r, uq1);
+
+        float xsBlk0 = xBlkSum[0][blk];
+        float xsBlk1 = xBlkSum[1][blk];
+        gSum0 += gDot0 * gsc + xsBlk0 * gbi;
+        uSum0 += uDot0 * usc + xsBlk0 * ubi;
+        gSum1 += gDot1 * gsc + xsBlk1 * gbi;
+        uSum1 += uDot1 * usc + xsBlk1 * ubi;
+    }
+    gSum0 = simd_sum(gSum0); uSum0 = simd_sum(uSum0);
+    gSum1 = simd_sum(gSum1); uSum1 = simd_sum(uSum1);
+    if (lane == 0u) {
+        y[uint64_t(rowBase) * uint64_t(p.outFeatures) + uint64_t(outIdx)] = talker_silu(gSum0) * uSum0;
+        if (hasRow1) {
+            y[uint64_t(rowBase + 1u) * uint64_t(p.outFeatures) + uint64_t(outIdx)] = talker_silu(gSum1) * uSum1;
+        }
+    }
+}
+
 // Fused RMSNorm + Q4 single-row/multi-row GEMV for M=1..4 decode (inFeatures <= 2048, no additive bias).
-// Used to fuse final CodePredictor RMSNorm + lm_head into one dispatch (eliminates 15 barriers/frame).
 kernel void vocello_talker_rmsnorm_q4_gemv_f32(
     device const float* x [[buffer(0)]],
     device const void* normW [[buffer(1)]],
@@ -734,9 +1199,12 @@ kernel void vocello_talker_rmsnorm_q4_gemv_f32(
     uint row = tgid.y;
     if (row >= p.rows) return;
     const uint inF = p.inFeatures;
+    const uint inF4 = inF >> 2;
     const uint outIdx = tgid.x * 8u + sgid;
 
-    threadgroup float xNorm[2048];
+    threadgroup float4 xNorm4[512];
+    threadgroup float* xNorm = (threadgroup float*)xNorm4;
+    threadgroup float xBlkSum[64];
     threadgroup float partial[8];
 
     device const float* xRow = x + uint64_t(row) * uint64_t(inF);
@@ -753,12 +1221,33 @@ kernel void vocello_talker_rmsnorm_q4_gemv_f32(
     float tot = (partial[0] + partial[1]) + (partial[2] + partial[3])
               + (partial[4] + partial[5]) + (partial[6] + partial[7]);
     float invRms = rsqrt(tot / float(inF) + p.rmsNormEps);
-    if (p.normIsBF16 != 0u) {
-        device const bfloat* nw = (device const bfloat*)normW;
-        for (uint i = tid; i < inF; i += 256u) xNorm[i] = xNorm[i] * invRms * float(nw[i]);
-    } else {
-        device const float* nw = (device const float*)normW;
-        for (uint i = tid; i < inF; i += 256u) xNorm[i] = xNorm[i] * invRms * nw[i];
+    for (uint base4 = 0u; base4 < inF4; base4 += 256u) {
+        uint idx4 = base4 + tid;
+        float4 v = float4(0.0f);
+        if (idx4 < inF4) {
+            uint col = idx4 << 2;
+            float4 raw = xNorm4[idx4];
+            float4 wv;
+            if (p.normIsBF16 != 0u) {
+                device const bfloat* nw = (device const bfloat*)normW;
+                wv = float4(float(nw[col]), float(nw[col + 1u]), float(nw[col + 2u]), float(nw[col + 3u]));
+            } else {
+                device const float* nw = (device const float*)normW;
+                wv = float4(*(device const packed_float4*)(nw + col));
+            }
+            v = raw * invRms * wv;
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        if (idx4 < inF4) {
+            xNorm4[swiz_q4(idx4)] = v;
+        }
+        float4 x1 = simd_shuffle_xor(v, 1u);
+        float4 xs = v + x1;
+        float su = (xs.x + xs.y) + (xs.z + xs.w);
+        float s1 = simd_shuffle_down(su, 2u), s2 = simd_shuffle_down(su, 4u), s3 = simd_shuffle_down(su, 6u);
+        if ((lane & 7u) == 0u && idx4 < inF4) {
+            xBlkSum[idx4 >> 3] = (((0.0f + su) + s1) + s2) + s3;
+        }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -766,7 +1255,7 @@ kernel void vocello_talker_rmsnorm_q4_gemv_f32(
 
     uint packedCols = inF >> 3;
     uint numGroups = inF / p.groupSize;
-    device const uint32_t* wRow = wPacked + uint64_t(outIdx) * uint64_t(packedCols);
+    device const packed_uint4* wRow4 = (device const packed_uint4*)(wPacked + uint64_t(outIdx) * uint64_t(packedCols));
     device const bfloat* sRow = scales + uint64_t(outIdx) * uint64_t(numGroups);
     device const bfloat* bRow = biases + uint64_t(outIdx) * uint64_t(numGroups);
 
@@ -777,23 +1266,20 @@ kernel void vocello_talker_rmsnorm_q4_gemv_f32(
         uint groupIdx = blk >> blockShift;
         float sc = float(sRow[groupIdx]);
         float bi = float(bRow[groupIdx]);
-        uint baseW = blk << 2;
-        uint baseCol = baseW << 3;
+        uint4 w4 = uint4(wRow4[blk]);
+        uint base4 = blk << 3;
+        uint sw = blk & 7u;
         float qDot = 0.0f;
-        float xSum = 0.0f;
-        #pragma unroll
-        for (uint u = 0; u < 4u; ++u) {
-            uint32_t packed = wRow[baseW + u];
-            uint col = baseCol + u * 8u;
-            float4 x0 = float4(xNorm[col], xNorm[col + 1u], xNorm[col + 2u], xNorm[col + 3u]);
-            float4 x1 = float4(xNorm[col + 4u], xNorm[col + 5u], xNorm[col + 6u], xNorm[col + 7u]);
-            float4 q0 = float4(float((packed >> 0) & 0xFu), float((packed >> 4) & 0xFu), float((packed >> 8) & 0xFu), float((packed >> 12) & 0xFu));
-            float4 q1 = float4(float((packed >> 16) & 0xFu), float((packed >> 20) & 0xFu), float((packed >> 24) & 0xFu), float((packed >> 28) & 0xFu));
-            qDot += dot(x0, q0) + dot(x1, q1);
-            float4 xs = x0 + x1;
-            xSum += (xs.x + xs.y) + (xs.z + xs.w);
-        }
-        sum += qDot * sc + xSum * bi;
+        float4 q0, q1;
+        unpack_q4_word(w4.x, q0, q1);
+        qDot += dot(xNorm4[base4 | (0u ^ sw)], q0) + dot(xNorm4[base4 | (1u ^ sw)], q1);
+        unpack_q4_word(w4.y, q0, q1);
+        qDot += dot(xNorm4[base4 | (2u ^ sw)], q0) + dot(xNorm4[base4 | (3u ^ sw)], q1);
+        unpack_q4_word(w4.z, q0, q1);
+        qDot += dot(xNorm4[base4 | (4u ^ sw)], q0) + dot(xNorm4[base4 | (5u ^ sw)], q1);
+        unpack_q4_word(w4.w, q0, q1);
+        qDot += dot(xNorm4[base4 | (6u ^ sw)], q0) + dot(xNorm4[base4 | (7u ^ sw)], q1);
+        sum += qDot * sc + xBlkSum[blk] * bi;
     }
     sum = simd_sum(sum);
     if (lane == 0u) {
@@ -2205,91 +2691,110 @@ inline void talker_batch_q4_gemv_impl(
     uint sgid,
     uint lane
 ) {
-    uint outIdx = tgid.x * 8u + sgid;
+    uint out0 = tgid.x * 16u + sgid * 2u;
+    uint out1 = out0 + 1u;
     uint rowBase = tgid.y * R;
-    if (outIdx >= p.outFeatures || rowBase >= p.rows) return;
+    if (out0 >= p.outFeatures || rowBase >= p.rows) return;
+    bool has1 = (out1 < p.outFeatures);
+    uint safe1 = has1 ? out1 : out0;
 
     uint inF = p.inFeatures;
     uint packedCols = inF >> 3;
     uint numGroups = inF / p.groupSize;
-    device const uint32_t* wRow = wPacked + uint64_t(outIdx) * uint64_t(packedCols);
-    device const bfloat* sRow = scales + uint64_t(outIdx) * uint64_t(numGroups);
-    device const bfloat* bRow = biases + uint64_t(outIdx) * uint64_t(numGroups);
+    device const packed_uint4* wRow0 = (device const packed_uint4*)(wPacked + uint64_t(out0) * uint64_t(packedCols));
+    device const packed_uint4* wRow1 = (device const packed_uint4*)(wPacked + uint64_t(safe1) * uint64_t(packedCols));
+    device const bfloat* sRow0 = scales + uint64_t(out0) * uint64_t(numGroups);
+    device const bfloat* bRow0 = biases + uint64_t(out0) * uint64_t(numGroups);
+    device const bfloat* sRow1 = scales + uint64_t(safe1) * uint64_t(numGroups);
+    device const bfloat* bRow1 = biases + uint64_t(safe1) * uint64_t(numGroups);
 
     device const float* xR0 = x + uint64_t(rowBase + 0u) * uint64_t(inF);
     device const float* xR1 = (R >= 2u && rowBase + 1u < p.rows) ? (x + uint64_t(rowBase + 1u) * uint64_t(inF)) : xR0;
     device const float* xR2 = (R >= 3u && rowBase + 2u < p.rows) ? (x + uint64_t(rowBase + 2u) * uint64_t(inF)) : xR0;
     device const float* xR3 = (R >= 4u && rowBase + 3u < p.rows) ? (x + uint64_t(rowBase + 3u) * uint64_t(inF)) : xR0;
 
-    float sum0 = 0.0f, sum1 = 0.0f, sum2 = 0.0f, sum3 = 0.0f;
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    float b0 = 0.0f, b1 = 0.0f, b2 = 0.0f, b3 = 0.0f;
     uint blocks = packedCols >> 2;
     uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
     for (uint blk = lane; blk < blocks; blk += 32u) {
         uint groupIdx = blk >> blockShift;
-        float sc = float(sRow[groupIdx]);
-        float bi = float(bRow[groupIdx]);
-        uint baseW = blk << 2;
-        uint baseCol = baseW << 3;
+        float sc0 = float(sRow0[groupIdx]), bi0 = float(bRow0[groupIdx]);
+        float sc1 = float(sRow1[groupIdx]), bi1 = float(bRow1[groupIdx]);
+        uint4 wa = uint4(wRow0[blk]);
+        uint4 wb = uint4(wRow1[blk]);
+        uint32_t wA[4] = { wa.x, wa.y, wa.z, wa.w };
+        uint32_t wB[4] = { wb.x, wb.y, wb.z, wb.w };
+        uint baseCol = blk << 5;
 
-        float qDot0 = 0.0f, xSum0 = 0.0f;
-        float qDot1 = 0.0f, xSum1 = 0.0f;
-        float qDot2 = 0.0f, xSum2 = 0.0f;
-        float qDot3 = 0.0f, xSum3 = 0.0f;
+        float qa0 = 0.0f, qb0 = 0.0f, xSum0 = 0.0f;
+        float qa1 = 0.0f, qb1 = 0.0f, xSum1 = 0.0f;
+        float qa2 = 0.0f, qb2 = 0.0f, xSum2 = 0.0f;
+        float qa3 = 0.0f, qb3 = 0.0f, xSum3 = 0.0f;
         #pragma unroll
         for (uint u = 0; u < 4u; ++u) {
-            uint32_t packed = wRow[baseW + u];
-            float4 q0 = float4(float((packed >> 0) & 0xFu), float((packed >> 4) & 0xFu), float((packed >> 8) & 0xFu), float((packed >> 12) & 0xFu));
-            float4 q1 = float4(float((packed >> 16) & 0xFu), float((packed >> 20) & 0xFu), float((packed >> 24) & 0xFu), float((packed >> 28) & 0xFu));
+            float4 aq0, aq1, bq0, bq1;
+            unpack_q4_word(wA[u], aq0, aq1);
+            unpack_q4_word(wB[u], bq0, bq1);
             uint colOff = baseCol + u * 8u;
             {
                 float4 x0 = *(device const float4*)(xR0 + colOff);
                 float4 x1 = *(device const float4*)(xR0 + colOff + 4u);
-                qDot0 += dot(x0, q0) + dot(x1, q1);
-                float4 xs = x0 + x1;
-                xSum0 += (xs.x + xs.y) + (xs.z + xs.w);
+                float4 xs = x0 + x1; xSum0 += (xs.x + xs.y) + (xs.z + xs.w);
+                qa0 += dot(x0, aq0) + dot(x1, aq1);
+                qb0 += dot(x0, bq0) + dot(x1, bq1);
             }
             if (R >= 2u) {
                 float4 x0 = *(device const float4*)(xR1 + colOff);
                 float4 x1 = *(device const float4*)(xR1 + colOff + 4u);
-                qDot1 += dot(x0, q0) + dot(x1, q1);
-                float4 xs = x0 + x1;
-                xSum1 += (xs.x + xs.y) + (xs.z + xs.w);
+                float4 xs = x0 + x1; xSum1 += (xs.x + xs.y) + (xs.z + xs.w);
+                qa1 += dot(x0, aq0) + dot(x1, aq1);
+                qb1 += dot(x0, bq0) + dot(x1, bq1);
             }
             if (R >= 3u) {
                 float4 x0 = *(device const float4*)(xR2 + colOff);
                 float4 x1 = *(device const float4*)(xR2 + colOff + 4u);
-                qDot2 += dot(x0, q0) + dot(x1, q1);
-                float4 xs = x0 + x1;
-                xSum2 += (xs.x + xs.y) + (xs.z + xs.w);
+                float4 xs = x0 + x1; xSum2 += (xs.x + xs.y) + (xs.z + xs.w);
+                qa2 += dot(x0, aq0) + dot(x1, aq1);
+                qb2 += dot(x0, bq0) + dot(x1, bq1);
             }
             if (R >= 4u) {
                 float4 x0 = *(device const float4*)(xR3 + colOff);
                 float4 x1 = *(device const float4*)(xR3 + colOff + 4u);
-                qDot3 += dot(x0, q0) + dot(x1, q1);
-                float4 xs = x0 + x1;
-                xSum3 += (xs.x + xs.y) + (xs.z + xs.w);
+                float4 xs = x0 + x1; xSum3 += (xs.x + xs.y) + (xs.z + xs.w);
+                qa3 += dot(x0, aq0) + dot(x1, aq1);
+                qb3 += dot(x0, bq0) + dot(x1, bq1);
             }
         }
-        sum0 += qDot0 * sc + xSum0 * bi;
-        if (R >= 2u) sum1 += qDot1 * sc + xSum1 * bi;
-        if (R >= 3u) sum2 += qDot2 * sc + xSum2 * bi;
-        if (R >= 4u) sum3 += qDot3 * sc + xSum3 * bi;
+        a0 += qa0 * sc0 + xSum0 * bi0; b0 += qb0 * sc1 + xSum0 * bi1;
+        if (R >= 2u) { a1 += qa1 * sc0 + xSum1 * bi0; b1 += qb1 * sc1 + xSum1 * bi1; }
+        if (R >= 3u) { a2 += qa2 * sc0 + xSum2 * bi0; b2 += qb2 * sc1 + xSum2 * bi1; }
+        if (R >= 4u) { a3 += qa3 * sc0 + xSum3 * bi0; b3 += qb3 * sc1 + xSum3 * bi1; }
     }
-    float ab = (lane == 0u) ? load_bias_val(addBias, outIdx, p.flags) : 0.0f;
-    auto emitRow = [&](uint rOff, float val) {
-        float tot = simd_sum(val);
+    float ab0 = (lane == 0u) ? load_bias_val(addBias, out0, p.flags) : 0.0f;
+    float ab1 = (lane == 0u && has1) ? load_bias_val(addBias, out1, p.flags) : 0.0f;
+    auto emitRow = [&](uint rOff, float val0, float val1) {
+        float t0 = simd_sum(val0);
+        float t1 = simd_sum(val1);
         if (lane == 0u && (rowBase + rOff) < p.rows) {
-            tot += ab;
-            if ((p.flags & 4u) != 0u) tot = talker_silu(tot);
-            uint64_t outOff = uint64_t(rowBase + rOff) * uint64_t(p.outFeatures) + uint64_t(outIdx);
-            if ((p.flags & 8u) != 0u) tot += residual[outOff];
-            y[outOff] = tot;
+            t0 += ab0;
+            if ((p.flags & 4u) != 0u) t0 = talker_silu(t0);
+            uint64_t off0 = uint64_t(rowBase + rOff) * uint64_t(p.outFeatures) + uint64_t(out0);
+            if ((p.flags & 8u) != 0u) t0 += residual[off0];
+            y[off0] = t0;
+            if (has1) {
+                t1 += ab1;
+                if ((p.flags & 4u) != 0u) t1 = talker_silu(t1);
+                uint64_t off1 = off0 + 1u;
+                if ((p.flags & 8u) != 0u) t1 += residual[off1];
+                y[off1] = t1;
+            }
         }
     };
-    emitRow(0u, sum0);
-    if (R >= 2u) emitRow(1u, sum1);
-    if (R >= 3u) emitRow(2u, sum2);
-    if (R >= 4u) emitRow(3u, sum3);
+    emitRow(0u, a0, b0);
+    if (R >= 2u) emitRow(1u, a1, b1);
+    if (R >= 3u) emitRow(2u, a2, b2);
+    if (R >= 4u) emitRow(3u, a3, b3);
 }
 
 #define DEFINE_BATCH_Q4_KERNEL(R) \
@@ -2327,82 +2832,101 @@ inline void talker_batch_q8_gemv_impl(
     uint sgid,
     uint lane
 ) {
-    uint outIdx = tgid.x * 8u + sgid;
+    uint out0 = tgid.x * 16u + sgid * 2u;
+    uint out1 = out0 + 1u;
     uint rowBase = tgid.y * R;
-    if (outIdx >= p.outFeatures || rowBase >= p.rows) return;
+    if (out0 >= p.outFeatures || rowBase >= p.rows) return;
+    bool has1 = (out1 < p.outFeatures);
+    uint safe1 = has1 ? out1 : out0;
 
     uint inF = p.inFeatures;
     uint packedCols = inF >> 2;
     uint numGroups = inF / p.groupSize;
-    device const uint32_t* wRow = wPacked + uint64_t(outIdx) * uint64_t(packedCols);
-    device const bfloat* sRow = scales + uint64_t(outIdx) * uint64_t(numGroups);
-    device const bfloat* bRow = biases + uint64_t(outIdx) * uint64_t(numGroups);
+    device const packed_uint4* wRow0 = (device const packed_uint4*)(wPacked + uint64_t(out0) * uint64_t(packedCols));
+    device const packed_uint4* wRow1 = (device const packed_uint4*)(wPacked + uint64_t(safe1) * uint64_t(packedCols));
+    device const bfloat* sRow0 = scales + uint64_t(out0) * uint64_t(numGroups);
+    device const bfloat* bRow0 = biases + uint64_t(out0) * uint64_t(numGroups);
+    device const bfloat* sRow1 = scales + uint64_t(safe1) * uint64_t(numGroups);
+    device const bfloat* bRow1 = biases + uint64_t(safe1) * uint64_t(numGroups);
 
     device const float* xR0 = x + uint64_t(rowBase + 0u) * uint64_t(inF);
     device const float* xR1 = (R >= 2u && rowBase + 1u < p.rows) ? (x + uint64_t(rowBase + 1u) * uint64_t(inF)) : xR0;
     device const float* xR2 = (R >= 3u && rowBase + 2u < p.rows) ? (x + uint64_t(rowBase + 2u) * uint64_t(inF)) : xR0;
     device const float* xR3 = (R >= 4u && rowBase + 3u < p.rows) ? (x + uint64_t(rowBase + 3u) * uint64_t(inF)) : xR0;
 
-    float sum0 = 0.0f, sum1 = 0.0f, sum2 = 0.0f, sum3 = 0.0f;
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    float b0 = 0.0f, b1 = 0.0f, b2 = 0.0f, b3 = 0.0f;
     uint blocks = packedCols >> 2;
     uint blockShift = (p.groupSize == 64u) ? 2u : 1u;
     for (uint blk = lane; blk < blocks; blk += 32u) {
         uint groupIdx = blk >> blockShift;
-        float sc = float(sRow[groupIdx]);
-        float bi = float(bRow[groupIdx]);
-        uint baseW = blk << 2;
-        uint baseCol = baseW << 2;
+        float sc0 = float(sRow0[groupIdx]), bi0 = float(bRow0[groupIdx]);
+        float sc1 = float(sRow1[groupIdx]), bi1 = float(bRow1[groupIdx]);
+        uint4 wa = uint4(wRow0[blk]);
+        uint4 wb = uint4(wRow1[blk]);
+        uint32_t wA[4] = { wa.x, wa.y, wa.z, wa.w };
+        uint32_t wB[4] = { wb.x, wb.y, wb.z, wb.w };
+        uint baseCol = blk << 4;
 
-        float qDot0 = 0.0f, xSum0 = 0.0f;
-        float qDot1 = 0.0f, xSum1 = 0.0f;
-        float qDot2 = 0.0f, xSum2 = 0.0f;
-        float qDot3 = 0.0f, xSum3 = 0.0f;
+        float qa0 = 0.0f, qb0 = 0.0f, xSum0 = 0.0f;
+        float qa1 = 0.0f, qb1 = 0.0f, xSum1 = 0.0f;
+        float qa2 = 0.0f, qb2 = 0.0f, xSum2 = 0.0f;
+        float qa3 = 0.0f, qb3 = 0.0f, xSum3 = 0.0f;
         #pragma unroll
         for (uint u = 0; u < 4u; ++u) {
-            uint32_t packed = wRow[baseW + u];
-            float4 qv = float4(float((packed >> 0) & 0xFFu), float((packed >> 8) & 0xFFu), float((packed >> 16) & 0xFFu), float((packed >> 24) & 0xFFu));
+            float4 qva = unpack_q8_word(wA[u]);
+            float4 qvb = unpack_q8_word(wB[u]);
             uint colOff = baseCol + u * 4u;
             {
                 float4 xv = *(device const float4*)(xR0 + colOff);
-                qDot0 += dot(xv, qv);
                 xSum0 += (xv.x + xv.y) + (xv.z + xv.w);
+                qa0 += dot(xv, qva); qb0 += dot(xv, qvb);
             }
             if (R >= 2u) {
                 float4 xv = *(device const float4*)(xR1 + colOff);
-                qDot1 += dot(xv, qv);
                 xSum1 += (xv.x + xv.y) + (xv.z + xv.w);
+                qa1 += dot(xv, qva); qb1 += dot(xv, qvb);
             }
             if (R >= 3u) {
                 float4 xv = *(device const float4*)(xR2 + colOff);
-                qDot2 += dot(xv, qv);
                 xSum2 += (xv.x + xv.y) + (xv.z + xv.w);
+                qa2 += dot(xv, qva); qb2 += dot(xv, qvb);
             }
             if (R >= 4u) {
                 float4 xv = *(device const float4*)(xR3 + colOff);
-                qDot3 += dot(xv, qv);
                 xSum3 += (xv.x + xv.y) + (xv.z + xv.w);
+                qa3 += dot(xv, qva); qb3 += dot(xv, qvb);
             }
         }
-        sum0 += qDot0 * sc + xSum0 * bi;
-        if (R >= 2u) sum1 += qDot1 * sc + xSum1 * bi;
-        if (R >= 3u) sum2 += qDot2 * sc + xSum2 * bi;
-        if (R >= 4u) sum3 += qDot3 * sc + xSum3 * bi;
+        a0 += qa0 * sc0 + xSum0 * bi0; b0 += qb0 * sc1 + xSum0 * bi1;
+        if (R >= 2u) { a1 += qa1 * sc0 + xSum1 * bi0; b1 += qb1 * sc1 + xSum1 * bi1; }
+        if (R >= 3u) { a2 += qa2 * sc0 + xSum2 * bi0; b2 += qb2 * sc1 + xSum2 * bi1; }
+        if (R >= 4u) { a3 += qa3 * sc0 + xSum3 * bi0; b3 += qb3 * sc1 + xSum3 * bi1; }
     }
-    float ab = (lane == 0u) ? load_bias_val(addBias, outIdx, p.flags) : 0.0f;
-    auto emitRow = [&](uint rOff, float val) {
-        float tot = simd_sum(val);
+    float ab0 = (lane == 0u) ? load_bias_val(addBias, out0, p.flags) : 0.0f;
+    float ab1 = (lane == 0u && has1) ? load_bias_val(addBias, out1, p.flags) : 0.0f;
+    auto emitRow = [&](uint rOff, float val0, float val1) {
+        float t0 = simd_sum(val0);
+        float t1 = simd_sum(val1);
         if (lane == 0u && (rowBase + rOff) < p.rows) {
-            tot += ab;
-            if ((p.flags & 4u) != 0u) tot = talker_silu(tot);
-            uint64_t outOff = uint64_t(rowBase + rOff) * uint64_t(p.outFeatures) + uint64_t(outIdx);
-            if ((p.flags & 8u) != 0u) tot += residual[outOff];
-            y[outOff] = tot;
+            t0 += ab0;
+            if ((p.flags & 4u) != 0u) t0 = talker_silu(t0);
+            uint64_t off0 = uint64_t(rowBase + rOff) * uint64_t(p.outFeatures) + uint64_t(out0);
+            if ((p.flags & 8u) != 0u) t0 += residual[off0];
+            y[off0] = t0;
+            if (has1) {
+                t1 += ab1;
+                if ((p.flags & 4u) != 0u) t1 = talker_silu(t1);
+                uint64_t off1 = off0 + 1u;
+                if ((p.flags & 8u) != 0u) t1 += residual[off1];
+                y[off1] = t1;
+            }
         }
     };
-    emitRow(0u, sum0);
-    if (R >= 2u) emitRow(1u, sum1);
-    if (R >= 3u) emitRow(2u, sum2);
-    if (R >= 4u) emitRow(3u, sum3);
+    emitRow(0u, a0, b0);
+    if (R >= 2u) emitRow(1u, a1, b1);
+    if (R >= 3u) emitRow(2u, a2, b2);
+    if (R >= 4u) emitRow(3u, a3, b3);
 }
 
 #define DEFINE_BATCH_Q8_KERNEL(R) \
@@ -2426,7 +2950,7 @@ DEFINE_BATCH_Q8_KERNEL(3)
 DEFINE_BATCH_Q8_KERNEL(4)
 #undef DEFINE_BATCH_Q8_KERNEL
 
-// Fused Weight-Sharing Q/K/V GEMV (Q4 or Q8) across R rows in ONE single dispatch (zero TG SRAM)!
+// Fused Weight-Sharing Q/K/V GEMV (Q4 or Q8) across R rows & 2 outputs/sg (16 rows/TG, 0 TG SRAM, 0 barriers).
 template <uint R>
 inline void talker_batch_qkv_gemv_impl(
     device const float* x,
@@ -2448,153 +2972,164 @@ inline void talker_batch_qkv_gemv_impl(
     uint lane
 ) {
     uint rowBase = tgid.y * R;
-    uint gOutIdx = tgid.x * 8u + sgid;
+    uint gOut0 = tgid.x * 16u + sgid * 2u;
+    uint gOut1 = gOut0 + 1u;
     uint totalOut = p.qOutFeatures + p.kOutFeatures + p.vOutFeatures;
-    if (gOutIdx >= totalOut || rowBase >= p.rows) return;
-
-    device const uint32_t* wPtr;
-    device const bfloat* sPtr;
-    device const bfloat* bPtr;
-    device float* dstPtr;
-    uint localIdx;
-    uint dstStride;
-    if (gOutIdx < p.qOutFeatures) {
-        localIdx = gOutIdx;
-        wPtr = qW; sPtr = qS; bPtr = qB; dstPtr = qOut; dstStride = p.qOutFeatures;
-    } else if (gOutIdx < p.qOutFeatures + p.kOutFeatures) {
-        localIdx = gOutIdx - p.qOutFeatures;
-        wPtr = kW; sPtr = kS; bPtr = kB; dstPtr = kOut; dstStride = p.kOutFeatures;
-    } else {
-        localIdx = gOutIdx - p.qOutFeatures - p.kOutFeatures;
-        wPtr = vW; sPtr = vS; bPtr = vB; dstPtr = vOut; dstStride = p.vOutFeatures;
-    }
+    if (gOut0 >= totalOut || rowBase >= p.rows) return;
+    bool has1 = (gOut1 < totalOut);
+    uint safe1 = has1 ? gOut1 : gOut0;
 
     uint inF = p.inFeatures;
     uint numGroups = inF / p.groupSize;
-    device const bfloat* sRow = sPtr + uint64_t(localIdx) * uint64_t(numGroups);
-    device const bfloat* bRow = bPtr + uint64_t(localIdx) * uint64_t(numGroups);
+    bool isQ8 = (p.flags & 2u) != 0u;
+    uint packedCols = isQ8 ? (inF >> 2) : (inF >> 3);
+
+    device const packed_uint4* wRow4[2];
+    device const bfloat* sRow[2];
+    device const bfloat* bRow[2];
+    device float* dstPtr[2];
+    uint localIdx[2];
+    uint dstStride[2];
+    uint gIds[2] = { gOut0, safe1 };
+    #pragma unroll
+    for (uint o = 0u; o < 2u; ++o) {
+        uint g = gIds[o];
+        device const uint32_t* wP; device const bfloat* sP; device const bfloat* bP;
+        if (g < p.qOutFeatures) {
+            localIdx[o] = g; wP = qW; sP = qS; bP = qB; dstPtr[o] = qOut; dstStride[o] = p.qOutFeatures;
+        } else if (g < p.qOutFeatures + p.kOutFeatures) {
+            localIdx[o] = g - p.qOutFeatures; wP = kW; sP = kS; bP = kB; dstPtr[o] = kOut; dstStride[o] = p.kOutFeatures;
+        } else {
+            localIdx[o] = g - p.qOutFeatures - p.kOutFeatures; wP = vW; sP = vS; bP = vB; dstPtr[o] = vOut; dstStride[o] = p.vOutFeatures;
+        }
+        wRow4[o] = (device const packed_uint4*)(wP + uint64_t(localIdx[o]) * uint64_t(packedCols));
+        sRow[o] = sP + uint64_t(localIdx[o]) * uint64_t(numGroups);
+        bRow[o] = bP + uint64_t(localIdx[o]) * uint64_t(numGroups);
+    }
 
     device const float* xR0 = x + uint64_t(rowBase + 0u) * uint64_t(inF);
     device const float* xR1 = (R >= 2u && rowBase + 1u < p.rows) ? (x + uint64_t(rowBase + 1u) * uint64_t(inF)) : xR0;
     device const float* xR2 = (R >= 3u && rowBase + 2u < p.rows) ? (x + uint64_t(rowBase + 2u) * uint64_t(inF)) : xR0;
     device const float* xR3 = (R >= 4u && rowBase + 3u < p.rows) ? (x + uint64_t(rowBase + 3u) * uint64_t(inF)) : xR0;
 
-    float sum0 = 0.0f, sum1 = 0.0f, sum2 = 0.0f, sum3 = 0.0f;
-    if ((p.flags & 2u) != 0u) {
-        uint packedCols = inF >> 2;
-        device const uint32_t* wRow = wPtr + uint64_t(localIdx) * uint64_t(packedCols);
-        uint blocks = packedCols >> 2;
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    float b0 = 0.0f, b1 = 0.0f, b2 = 0.0f, b3 = 0.0f;
+    uint blocks = packedCols >> 2;
+    if (isQ8) {
         uint blockShift = (p.groupSize == 64u) ? 2u : 1u;
         for (uint blk = lane; blk < blocks; blk += 32u) {
             uint groupIdx = blk >> blockShift;
-            float sc = float(sRow[groupIdx]);
-            float bi = float(bRow[groupIdx]);
-            uint baseW = blk << 2;
-            uint baseCol = baseW << 2;
+            float sc0 = float(sRow[0][groupIdx]), bi0 = float(bRow[0][groupIdx]);
+            float sc1 = float(sRow[1][groupIdx]), bi1 = float(bRow[1][groupIdx]);
+            uint4 wa = uint4(wRow4[0][blk]);
+            uint4 wb = uint4(wRow4[1][blk]);
+            uint32_t wA[4] = { wa.x, wa.y, wa.z, wa.w };
+            uint32_t wB[4] = { wb.x, wb.y, wb.z, wb.w };
+            uint baseCol = blk << 4;
 
-            float qDot0 = 0.0f, xSum0 = 0.0f;
-            float qDot1 = 0.0f, xSum1 = 0.0f;
-            float qDot2 = 0.0f, xSum2 = 0.0f;
-            float qDot3 = 0.0f, xSum3 = 0.0f;
+            float qa0 = 0.0f, qb0 = 0.0f, xSum0 = 0.0f;
+            float qa1 = 0.0f, qb1 = 0.0f, xSum1 = 0.0f;
+            float qa2 = 0.0f, qb2 = 0.0f, xSum2 = 0.0f;
+            float qa3 = 0.0f, qb3 = 0.0f, xSum3 = 0.0f;
             #pragma unroll
             for (uint u = 0; u < 4u; ++u) {
-                uint32_t packed = wRow[baseW + u];
-                float4 qv = float4(float((packed >> 0) & 0xFFu), float((packed >> 8) & 0xFFu), float((packed >> 16) & 0xFFu), float((packed >> 24) & 0xFFu));
+                float4 qva = unpack_q8_word(wA[u]);
+                float4 qvb = unpack_q8_word(wB[u]);
                 uint colOff = baseCol + u * 4u;
                 {
                     float4 xv = *(device const float4*)(xR0 + colOff);
-                    qDot0 += dot(xv, qv);
                     xSum0 += (xv.x + xv.y) + (xv.z + xv.w);
+                    qa0 += dot(xv, qva); qb0 += dot(xv, qvb);
                 }
                 if (R >= 2u) {
                     float4 xv = *(device const float4*)(xR1 + colOff);
-                    qDot1 += dot(xv, qv);
                     xSum1 += (xv.x + xv.y) + (xv.z + xv.w);
+                    qa1 += dot(xv, qva); qb1 += dot(xv, qvb);
                 }
                 if (R >= 3u) {
                     float4 xv = *(device const float4*)(xR2 + colOff);
-                    qDot2 += dot(xv, qv);
                     xSum2 += (xv.x + xv.y) + (xv.z + xv.w);
+                    qa2 += dot(xv, qva); qb2 += dot(xv, qvb);
                 }
                 if (R >= 4u) {
                     float4 xv = *(device const float4*)(xR3 + colOff);
-                    qDot3 += dot(xv, qv);
                     xSum3 += (xv.x + xv.y) + (xv.z + xv.w);
+                    qa3 += dot(xv, qva); qb3 += dot(xv, qvb);
                 }
             }
-            sum0 += qDot0 * sc + xSum0 * bi;
-            if (R >= 2u) sum1 += qDot1 * sc + xSum1 * bi;
-            if (R >= 3u) sum2 += qDot2 * sc + xSum2 * bi;
-            if (R >= 4u) sum3 += qDot3 * sc + xSum3 * bi;
+            a0 += qa0 * sc0 + xSum0 * bi0; b0 += qb0 * sc1 + xSum0 * bi1;
+            if (R >= 2u) { a1 += qa1 * sc0 + xSum1 * bi0; b1 += qb1 * sc1 + xSum1 * bi1; }
+            if (R >= 3u) { a2 += qa2 * sc0 + xSum2 * bi0; b2 += qb2 * sc1 + xSum2 * bi1; }
+            if (R >= 4u) { a3 += qa3 * sc0 + xSum3 * bi0; b3 += qb3 * sc1 + xSum3 * bi1; }
         }
     } else {
-        uint packedCols = inF >> 3;
-        device const uint32_t* wRow = wPtr + uint64_t(localIdx) * uint64_t(packedCols);
-        uint blocks = packedCols >> 2;
         uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
         for (uint blk = lane; blk < blocks; blk += 32u) {
             uint groupIdx = blk >> blockShift;
-            float sc = float(sRow[groupIdx]);
-            float bi = float(bRow[groupIdx]);
-            uint baseW = blk << 2;
-            uint baseCol = baseW << 3;
+            float sc0 = float(sRow[0][groupIdx]), bi0 = float(bRow[0][groupIdx]);
+            float sc1 = float(sRow[1][groupIdx]), bi1 = float(bRow[1][groupIdx]);
+            uint4 wa = uint4(wRow4[0][blk]);
+            uint4 wb = uint4(wRow4[1][blk]);
+            uint32_t wA[4] = { wa.x, wa.y, wa.z, wa.w };
+            uint32_t wB[4] = { wb.x, wb.y, wb.z, wb.w };
+            uint baseCol = blk << 5;
 
-            float qDot0 = 0.0f, xSum0 = 0.0f;
-            float qDot1 = 0.0f, xSum1 = 0.0f;
-            float qDot2 = 0.0f, xSum2 = 0.0f;
-            float qDot3 = 0.0f, xSum3 = 0.0f;
+            float qa0 = 0.0f, qb0 = 0.0f, xSum0 = 0.0f;
+            float qa1 = 0.0f, qb1 = 0.0f, xSum1 = 0.0f;
+            float qa2 = 0.0f, qb2 = 0.0f, xSum2 = 0.0f;
+            float qa3 = 0.0f, qb3 = 0.0f, xSum3 = 0.0f;
             #pragma unroll
             for (uint u = 0; u < 4u; ++u) {
-                uint32_t packed = wRow[baseW + u];
-                float4 q0 = float4(float((packed >> 0) & 0xFu), float((packed >> 4) & 0xFu), float((packed >> 8) & 0xFu), float((packed >> 12) & 0xFu));
-                float4 q1 = float4(float((packed >> 16) & 0xFu), float((packed >> 20) & 0xFu), float((packed >> 24) & 0xFu), float((packed >> 28) & 0xFu));
+                float4 aq0, aq1, bq0, bq1;
+                unpack_q4_word(wA[u], aq0, aq1);
+                unpack_q4_word(wB[u], bq0, bq1);
                 uint colOff = baseCol + u * 8u;
                 {
                     float4 x0 = *(device const float4*)(xR0 + colOff);
                     float4 x1 = *(device const float4*)(xR0 + colOff + 4u);
-                    qDot0 += dot(x0, q0) + dot(x1, q1);
-                    float4 xs = x0 + x1;
-                    xSum0 += (xs.x + xs.y) + (xs.z + xs.w);
+                    float4 xs = x0 + x1; xSum0 += (xs.x + xs.y) + (xs.z + xs.w);
+                    qa0 += dot(x0, aq0) + dot(x1, aq1); qb0 += dot(x0, bq0) + dot(x1, bq1);
                 }
                 if (R >= 2u) {
                     float4 x0 = *(device const float4*)(xR1 + colOff);
                     float4 x1 = *(device const float4*)(xR1 + colOff + 4u);
-                    qDot1 += dot(x0, q0) + dot(x1, q1);
-                    float4 xs = x0 + x1;
-                    xSum1 += (xs.x + xs.y) + (xs.z + xs.w);
+                    float4 xs = x0 + x1; xSum1 += (xs.x + xs.y) + (xs.z + xs.w);
+                    qa1 += dot(x0, aq0) + dot(x1, aq1); qb1 += dot(x0, bq0) + dot(x1, bq1);
                 }
                 if (R >= 3u) {
                     float4 x0 = *(device const float4*)(xR2 + colOff);
                     float4 x1 = *(device const float4*)(xR2 + colOff + 4u);
-                    qDot2 += dot(x0, q0) + dot(x1, q1);
-                    float4 xs = x0 + x1;
-                    xSum2 += (xs.x + xs.y) + (xs.z + xs.w);
+                    float4 xs = x0 + x1; xSum2 += (xs.x + xs.y) + (xs.z + xs.w);
+                    qa2 += dot(x0, aq0) + dot(x1, aq1); qb2 += dot(x0, bq0) + dot(x1, bq1);
                 }
                 if (R >= 4u) {
                     float4 x0 = *(device const float4*)(xR3 + colOff);
                     float4 x1 = *(device const float4*)(xR3 + colOff + 4u);
-                    qDot3 += dot(x0, q0) + dot(x1, q1);
-                    float4 xs = x0 + x1;
-                    xSum3 += (xs.x + xs.y) + (xs.z + xs.w);
+                    float4 xs = x0 + x1; xSum3 += (xs.x + xs.y) + (xs.z + xs.w);
+                    qa3 += dot(x0, aq0) + dot(x1, aq1); qb3 += dot(x0, bq0) + dot(x1, bq1);
                 }
             }
-            sum0 += qDot0 * sc + xSum0 * bi;
-            if (R >= 2u) sum1 += qDot1 * sc + xSum1 * bi;
-            if (R >= 3u) sum2 += qDot2 * sc + xSum2 * bi;
-            if (R >= 4u) sum3 += qDot3 * sc + xSum3 * bi;
+            a0 += qa0 * sc0 + xSum0 * bi0; b0 += qb0 * sc1 + xSum0 * bi1;
+            if (R >= 2u) { a1 += qa1 * sc0 + xSum1 * bi0; b1 += qb1 * sc1 + xSum1 * bi1; }
+            if (R >= 3u) { a2 += qa2 * sc0 + xSum2 * bi0; b2 += qb2 * sc1 + xSum2 * bi1; }
+            if (R >= 4u) { a3 += qa3 * sc0 + xSum3 * bi0; b3 += qb3 * sc1 + xSum3 * bi1; }
         }
     }
 
-    auto emitRow = [&](uint rOff, float val) {
-        float tot = simd_sum(val);
+    auto emitRow = [&](uint rOff, float val0, float val1) {
+        float t0 = simd_sum(val0);
+        float t1 = simd_sum(val1);
         if (lane == 0u && (rowBase + rOff) < p.rows) {
-            dstPtr[uint64_t(rowBase + rOff) * uint64_t(dstStride) + uint64_t(localIdx)] = tot;
+            dstPtr[0][uint64_t(rowBase + rOff) * uint64_t(dstStride[0]) + uint64_t(localIdx[0])] = t0;
+            if (has1) {
+                dstPtr[1][uint64_t(rowBase + rOff) * uint64_t(dstStride[1]) + uint64_t(localIdx[1])] = t1;
+            }
         }
     };
-    emitRow(0u, sum0);
-    if (R >= 2u) emitRow(1u, sum1);
-    if (R >= 3u) emitRow(2u, sum2);
-    if (R >= 4u) emitRow(3u, sum3);
+    emitRow(0u, a0, b0);
+    if (R >= 2u) emitRow(1u, a1, b1);
+    if (R >= 3u) emitRow(2u, a2, b2);
+    if (R >= 4u) emitRow(3u, a3, b3);
 }
 
 #define DEFINE_BATCH_QKV_KERNEL(R) \
@@ -2703,7 +3238,7 @@ DEFINE_BATCH_DENSE_KERNEL(3)
 DEFINE_BATCH_DENSE_KERNEL(4)
 #undef DEFINE_BATCH_DENSE_KERNEL
 
-// Weight-sharing Q4 Gate + Up + SwiGLU GEMV across R rows in pure scalar registers!
+// Weight-sharing Q4 Gate + Up + SwiGLU GEMV across R rows (0 TG SRAM, 0 barriers, 128-bit packed_uint4).
 template <uint R>
 inline void talker_batch_q4_gate_up_swiglu_gemv_impl(
     device const float* x,
@@ -2729,10 +3264,10 @@ inline void talker_batch_q4_gate_up_swiglu_gemv_impl(
     uint64_t wOff = uint64_t(outIdx) * uint64_t(packedCols);
     uint64_t gOff = uint64_t(outIdx) * uint64_t(numGroups);
 
-    device const uint32_t* gwRow = gateW + wOff;
+    device const packed_uint4* gwRow4 = (device const packed_uint4*)(gateW + wOff);
     device const bfloat* gsRow = gateS + gOff;
     device const bfloat* gbRow = gateB + gOff;
-    device const uint32_t* uwRow = upW + wOff;
+    device const packed_uint4* uwRow4 = (device const packed_uint4*)(upW + wOff);
     device const bfloat* usRow = upS + gOff;
     device const bfloat* ubRow = upB + gOff;
 
@@ -2751,8 +3286,11 @@ inline void talker_batch_q4_gate_up_swiglu_gemv_impl(
         float gbi = float(gbRow[groupIdx]);
         float usc = float(usRow[groupIdx]);
         float ubi = float(ubRow[groupIdx]);
-        uint baseW = blk << 2;
-        uint baseCol = baseW << 3;
+        uint4 gw4 = uint4(gwRow4[blk]);
+        uint4 uw4 = uint4(uwRow4[blk]);
+        uint32_t gWords[4] = { gw4.x, gw4.y, gw4.z, gw4.w };
+        uint32_t uWords[4] = { uw4.x, uw4.y, uw4.z, uw4.w };
+        uint baseCol = blk << 5;
 
         float gDot0 = 0.0f, uDot0 = 0.0f, xSum0 = 0.0f;
         float gDot1 = 0.0f, uDot1 = 0.0f, xSum1 = 0.0f;
@@ -2760,14 +3298,9 @@ inline void talker_batch_q4_gate_up_swiglu_gemv_impl(
         float gDot3 = 0.0f, uDot3 = 0.0f, xSum3 = 0.0f;
         #pragma unroll
         for (uint u = 0; u < 4u; ++u) {
-            uint32_t gp = gwRow[baseW + u];
-            float4 gq0 = float4(float((gp >> 0) & 0xFu), float((gp >> 4) & 0xFu), float((gp >> 8) & 0xFu), float((gp >> 12) & 0xFu));
-            float4 gq1 = float4(float((gp >> 16) & 0xFu), float((gp >> 20) & 0xFu), float((gp >> 24) & 0xFu), float((gp >> 28) & 0xFu));
-
-            uint32_t up = uwRow[baseW + u];
-            float4 uq0 = float4(float((up >> 0) & 0xFu), float((up >> 4) & 0xFu), float((up >> 8) & 0xFu), float((up >> 12) & 0xFu));
-            float4 uq1 = float4(float((up >> 16) & 0xFu), float((up >> 20) & 0xFu), float((up >> 24) & 0xFu), float((up >> 28) & 0xFu));
-
+            float4 gq0, gq1, uq0, uq1;
+            unpack_q4_word(gWords[u], gq0, gq1);
+            unpack_q4_word(uWords[u], uq0, uq1);
             uint colOff = baseCol + u * 8u;
             {
                 float4 x0 = *(device const float4*)(xR0 + colOff);

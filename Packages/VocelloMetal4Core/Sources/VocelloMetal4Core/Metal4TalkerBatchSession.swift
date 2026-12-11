@@ -1687,7 +1687,7 @@ public final class Metal4TalkerBatchSession {
             encoder.setComputePipelineState(engine.batchQKVGemvPipes[tile - 1])
             encoder.setArgumentTable(args)
             encoder.dispatchThreadgroups(
-                threadgroupsPerGrid: MTLSize(width: (totalOut + 7) / 8, height: (rows + tile - 1) / tile, depth: 1),
+                threadgroupsPerGrid: MTLSize(width: (totalOut + 15) / 16, height: (rows + tile - 1) / tile, depth: 1),
                 threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
             )
         } else {
@@ -1712,7 +1712,8 @@ public final class Metal4TalkerBatchSession {
         let biasAddr = w.hasAddBias ? w.addBiasAddr : outBuf.gpuAddress
         let resAddr = (resBuf ?? outBuf).gpuAddress
         let tile = batchRowTile(for: rows)
-        let grid = MTLSize(width: (w.outFeatures + 7) / 8, height: (rows + tile - 1) / tile, depth: 1)
+        let grid16 = MTLSize(width: (w.outFeatures + 15) / 16, height: (rows + tile - 1) / tile, depth: 1)
+        let grid8 = MTLSize(width: (w.outFeatures + 7) / 8, height: (rows + tile - 1) / tile, depth: 1)
         let tg = MTLSize(width: 256, height: 1, depth: 1)
 
         switch w.encoding {
@@ -1727,7 +1728,7 @@ public final class Metal4TalkerBatchSession {
             args.setAddress(paramAddr, index: 7)
             encoder.setComputePipelineState(engine.batchQ4GemvPipes[tile - 1])
             encoder.setArgumentTable(args)
-            encoder.dispatchThreadgroups(threadgroupsPerGrid: grid, threadsPerThreadgroup: tg)
+            encoder.dispatchThreadgroups(threadgroupsPerGrid: grid16, threadsPerThreadgroup: tg)
         case .q8(let wAddr, let sAddr, let bAddr, _):
             args.setAddress(inAddr, index: 0)
             args.setAddress(wAddr, index: 1)
@@ -1739,7 +1740,7 @@ public final class Metal4TalkerBatchSession {
             args.setAddress(paramAddr, index: 7)
             encoder.setComputePipelineState(engine.batchQ8GemvPipes[tile - 1])
             encoder.setArgumentTable(args)
-            encoder.dispatchThreadgroups(threadgroupsPerGrid: grid, threadsPerThreadgroup: tg)
+            encoder.dispatchThreadgroups(threadgroupsPerGrid: grid16, threadsPerThreadgroup: tg)
         case .dense(let wAddr, _):
             args.setAddress(inAddr, index: 0)
             args.setAddress(wAddr, index: 1)
@@ -1749,7 +1750,7 @@ public final class Metal4TalkerBatchSession {
             args.setAddress(paramAddr, index: 5)
             encoder.setComputePipelineState(engine.batchDenseGemvPipes[tile - 1])
             encoder.setArgumentTable(args)
-            encoder.dispatchThreadgroups(threadgroupsPerGrid: grid, threadsPerThreadgroup: tg)
+            encoder.dispatchThreadgroups(threadgroupsPerGrid: grid8, threadsPerThreadgroup: tg)
         }
     }
 

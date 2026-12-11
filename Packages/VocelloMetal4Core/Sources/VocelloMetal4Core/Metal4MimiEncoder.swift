@@ -721,6 +721,7 @@ public final class Metal4MimiEncoder {
             args.setAddress(outBuf.gpuAddress, index: 3)
             args.setAddress((resBuf ?? outBuf).gpuAddress, index: 4)
             args.setAddress(convParamBuf.gpuAddress + UInt64(pIdx * slotStride), index: 5)
+            args.setAddress(outBuf.gpuAddress, index: 6)
             if w.inChannels >= 16 && w.outChannels >= 16 {
                 encoder.setComputePipelineState(conv1dTiledPipe)
                 encoder.setArgumentTable(args)

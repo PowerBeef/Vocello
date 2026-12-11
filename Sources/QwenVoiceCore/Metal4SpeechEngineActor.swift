@@ -194,6 +194,13 @@ actor Metal4SpeechEngineActor {
             runtime: rt,
             options: options
         )
+        do {
+            try loaded.warmResidency()
+        } catch {
+            loaded.hibernate()
+            drainAndTearDownIfPoisoned(timeoutMS: 100)
+            throw error
+        }
         synthesizer = loaded
         loadedKey = desired
         return true

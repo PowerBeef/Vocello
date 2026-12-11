@@ -273,10 +273,10 @@ public enum VocelloQwen3StreamEvaluationPolicy: String, Codable, Hashable, Senda
 
 /// Explicit codec-frame schedule carried by every actor-owned request.
 ///
-/// The compatibility Qwen loop currently derives its first chunk from a
-/// 12.5-Hz interval and preserves the established mode-specific later-chunk
-/// multiplier. Keeping the exact frame counts in the request prevents an
-/// actor cutover from silently substituting a generic interval.
+/// The compatibility Qwen loop derives its first chunk from a 12.5-Hz interval
+/// and applies a uniform 2x post-first steady-state chunk multiplier across all
+/// modes. Keeping the exact frame counts in the request prevents an actor
+/// cutover from silently substituting a generic interval.
 public struct VocelloQwen3StreamChunkConfiguration: Codable, Hashable, Sendable {
     public let firstCodecFrames: Int
     public let laterCodecFrames: Int
@@ -301,23 +301,22 @@ public struct VocelloQwen3StreamChunkConfiguration: Codable, Hashable, Sendable 
     public static func currentConstrainedDefault(
         for mode: VocelloQwen3SynthesisMode
     ) -> Self {
+        _ = mode
         let first = 7
         return Self(
             firstCodecFrames: first,
-            laterCodecFrames: mode == .customVoice ? first : first * 2,
-            pendingFrameLimit: mode == .customVoice ? first : first * 2
+            laterCodecFrames: first * 2,
+            pendingFrameLimit: first * 2
         )
     }
 
     public func validated(for mode: VocelloQwen3SynthesisMode) throws -> Self {
-        let expectedLater = mode == .customVoice
-            ? firstCodecFrames
-            : firstCodecFrames * 2
-        // The Phase 3 direct producer currently forwards the first-frame
-        // interval and preserves the established later-frame multiplier. The
-        // remaining controls are carried for the converged contract but are
-        // not yet wired to Qwen. Reject non-control values instead of silently
-        // accepting policy that the runtime would ignore.
+        _ = mode
+        let expectedLater = firstCodecFrames * 2
+        // The direct producer forwards the first-frame interval and uses a 2x
+        // steady-state post-first chunk multiplier across all modes while
+        // preserving first-chunk TTFA. Reject non-control values instead of
+        // silently accepting policy that the runtime would ignore.
         guard firstCodecFrames > 0,
               laterCodecFrames == expectedLater,
               pendingFrameLimit == max(firstCodecFrames, laterCodecFrames),

@@ -855,6 +855,48 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertEqual(runtime.attachedResidencySetCount, baselineResSets, "hibernate must detach PrefillScratchPool residency")
     }
 
+    func testSyntheticF32Norm8ByteAlignedAndOddOutFeaturesMatches16ByteAligned() throws {
+        let runtime = try TestMetal4Runtime.make()
+        let url16 = try Self.writeSyntheticTalker(
+            withMTP: false, seed: 0x0808_2026_F320,
+            oddVocab: true, force8ByteDataStart: false
+        )
+        let url8 = try Self.writeSyntheticTalker(
+            withMTP: false, seed: 0x0808_2026_F320,
+            oddVocab: true, force8ByteDataStart: true
+        )
+        defer {
+            try? FileManager.default.removeItem(at: url16)
+            try? FileManager.default.removeItem(at: url8)
+        }
+        let eng16 = try Metal4TalkerEngine(weightsURL: url16, runtime: runtime, mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48)
+        let eng8 = try Metal4TalkerEngine(weightsURL: url8, runtime: runtime, mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48)
+        XCTAssertEqual(eng8.configuration.vocabSize, 65)
+        XCTAssertEqual(eng8.configuration.cpVocabSize, 33)
+
+        let hidden = eng16.configuration.hiddenSize
+        let prompt: [Float] = (0 ..< (3 * hidden)).map { i in sin(Float(i) * 0.037) * 0.4 }
+        let trail: [Float] = (0 ..< hidden).map { i in cos(Float(i) * 0.051) * 0.3 }
+        let a0 = try eng16.generateFrame(inputEmbeddings: prompt, seqLen: 3, allowsEOS: false)
+        let a1 = try eng16.generateFrame(nextTextEmbed: trail, allowsEOS: false)
+        let b0 = try eng8.generateFrame(inputEmbeddings: prompt, seqLen: 3, allowsEOS: false)
+        let b1 = try eng8.generateFrame(nextTextEmbed: trail, allowsEOS: false)
+        XCTAssertEqual(b0.codes, a0.codes, "8-byte-aligned F32 normW + odd vocab must match 16-byte-aligned")
+        XCTAssertEqual(b1.codes, a1.codes, "Decode step with 8-byte-aligned F32 normW + odd vocab must match 16-byte-aligned")
+
+        // Also verify B=2 batch path on 8-byte-aligned F32 weights + odd vocab.
+        let batch = try eng8.makeBatchSession(batchSize: 2, cacheMode: .linear)
+        let pf0 = try batch.prefillSlot(0, inputEmbeddings: prompt, seqLen: 3, allowsEOS: false)
+        _ = try batch.prefillSlot(1, inputEmbeddings: prompt, seqLen: 3, allowsEOS: false)
+        XCTAssertEqual(pf0.codes, b0.codes)
+        let stepOuts = try batch.decodeBatchStep(inputs: [
+            .init(nextTextEmbed: trail, talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: 1, allowsEOS: false),
+            .init(nextTextEmbed: trail, talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: 1, allowsEOS: false),
+        ])
+        XCTAssertEqual(try XCTUnwrap(stepOuts[0]).codes, b1.codes)
+        XCTAssertEqual(try XCTUnwrap(stepOuts[1]).codes, b1.codes)
+    }
+
     // MARK: - Deterministic Synthetic Safetensors Builder
 
     static func writeSyntheticTalker(
@@ -867,7 +909,9 @@ final class TalkerMetal4Tests: XCTestCase {
         q8CodecEmbedding: Bool = false,
         boostEOSBias: Float? = nil,
         corruptTensorRow: (name: String, row: Int)? = nil,
-        headDim: Int = 16
+        headDim: Int = 16,
+        oddVocab: Bool = false,
+        force8ByteDataStart: Bool = false
     ) throws -> URL {
         var st = seed
         func nextU64() -> UInt64 {
@@ -944,12 +988,12 @@ final class TalkerMetal4Tests: XCTestCase {
         let hidden = (headDim == 128) ? 256 : 64
         let inter = (headDim == 128) ? 256 : 128
         let numLayers = numTalkerLayers, numQ = 4, numKV = 2
-        let textVocab = 64, vocab = 64
+        let textVocab = 64, vocab = oddVocab ? 65 : 64
         let cpHidden = withMTP ? ((headDim == 128) ? 64 : 32) : hidden
         let cpInter = (headDim == 128) ? 128 : 64
         let cpLayers = 2, cpQ = 4, cpKV = 2
         let cpHeadDim = (headDim == 128) ? 16 : (withMTP ? 8 : 16)
-        let cpVocab = 32, cpHeads = 3, gs = 32
+        let cpVocab = oddVocab ? 33 : 32, cpHeads = 3, gs = 32
 
         addQuant("talker.model.text_embedding", outF: textVocab, inF: hidden, bits: 8, gs: gs, scale: 0.4, forceQuant: true)
         addQuant("talker.text_projection.linear_fc1", outF: hidden, inF: hidden, bits: 4, gs: gs, scale: 0.2, withBias: true)
@@ -1016,7 +1060,8 @@ final class TalkerMetal4Tests: XCTestCase {
             headerMap[name] = ["dtype": dtype, "shape": shape, "data_offsets": [start, payload.count]]
         }
         var headerData = try JSONSerialization.data(withJSONObject: headerMap, options: [.sortedKeys])
-        let hpad = (16 - ((8 + headerData.count) % 16)) % 16
+        let targetRem = force8ByteDataStart ? 8 : 0
+        let hpad = (16 + targetRem - ((8 + headerData.count) % 16)) % 16
         if hpad > 0 { headerData.append(Data(repeating: 0x20, count: hpad)) }
         var fileData = Data()
         var headerLen = UInt64(headerData.count).littleEndian

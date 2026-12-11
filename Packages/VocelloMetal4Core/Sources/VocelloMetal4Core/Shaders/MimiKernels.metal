@@ -293,6 +293,7 @@ kernel void vocello_mimi_conv1d_tiled_f32(
     device float* y [[buffer(3)]],
     device const float* residual [[buffer(4)]],
     constant MimiConv1dParams& p [[buffer(5)]],
+    device const float2* postSnake [[buffer(6)]], // Optional precomputed (exp(alpha), 1/(exp(beta)+1e-9))
     uint2 tgid [[threadgroup_position_in_grid]],
     uint tid [[thread_index_in_threadgroup]],
     uint sgid [[simdgroup_index_in_threadgroup]]
@@ -305,6 +306,7 @@ kernel void vocello_mimi_conv1d_tiled_f32(
     const bool preElu = (p.flags & 2u) != 0u;
     const bool addRes = (p.flags & 4u) != 0u;
     const bool clampUnit = (p.flags & 8u) != 0u;
+    const bool hasPostSnake = (p.flags & 16u) != 0u;
 
     threadgroup float xTile[32 * 16];
     threadgroup float wTile[16 * 32];
@@ -391,6 +393,11 @@ kernel void vocello_mimi_conv1d_tiled_f32(
             if (hasBias) val += bias[co];
             uint64_t outIdx = uint64_t(tOut) * uint64_t(p.outChannels) + uint64_t(co);
             if (addRes) val += residual[outIdx];
+            if (hasPostSnake) {
+                float2 sp = postSnake[co];
+                float s = sin(val * sp.x);
+                val = fma(sp.y, s * s, val);
+            }
             if (clampUnit) {
                 val = (val < -1.0f) ? -1.0f : ((val > 1.0f) ? 1.0f : val);
             }
@@ -400,7 +407,7 @@ kernel void vocello_mimi_conv1d_tiled_f32(
 }
 
 // ---------------------------------------------------------------------------
-// 3B. 1D-grid Conv1d fallback for cIn < 16 or outChannels < 16 (e.g. 96->1, 1->64)
+// 3B. 1D-grid Conv1d fallback for cIn < 16 or outChannels < 16 (e.g. 1->64, small synthetic)
 // ---------------------------------------------------------------------------
 kernel void vocello_mimi_conv1d_1d_f32(
     device const float* x [[buffer(0)]],
@@ -409,6 +416,7 @@ kernel void vocello_mimi_conv1d_1d_f32(
     device float* y [[buffer(3)]],
     device const float* residual [[buffer(4)]],
     constant MimiConv1dParams& p [[buffer(5)]],
+    device const float2* postSnake [[buffer(6)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint64_t total = uint64_t(p.outLen) * uint64_t(p.outChannels);
@@ -422,6 +430,7 @@ kernel void vocello_mimi_conv1d_1d_f32(
     const bool preElu = (p.flags & 2u) != 0u;
     const bool addRes = (p.flags & 4u) != 0u;
     const bool clampUnit = (p.flags & 8u) != 0u;
+    const bool hasPostSnake = (p.flags & 16u) != 0u;
 
     float acc = hasBias ? bias[co] : 0.0f;
     uint64_t wOutBase = uint64_t(co) * uint64_t(cIn) * uint64_t(K);
@@ -446,10 +455,86 @@ kernel void vocello_mimi_conv1d_1d_f32(
     }
 
     if (addRes) acc += residual[tid];
+    if (hasPostSnake) {
+        float2 sp = postSnake[co];
+        float s = sin(acc * sp.x);
+        acc = fma(sp.y, s * s, acc);
+    }
     if (clampUnit) {
         acc = (acc < -1.0f) ? -1.0f : ((acc > 1.0f) ? 1.0f : acc);
     }
     y[tid] = acc;
+}
+
+// ---------------------------------------------------------------------------
+// 3C. Channel-Parallel Tiled 24 kHz Output Conv1d (96 -> 1, kernel = 7, stride = 1, dilation = 1)
+//     Stages 70 x 96 input halo + 7 x 96 transposed weights (29.57 KB SRAM),
+//     evaluating 64 output audio samples across 8 simdgroups (3 channels/lane).
+// ---------------------------------------------------------------------------
+kernel void vocello_mimi_output_conv_96to1_f32(
+    device const float* x [[buffer(0)]],          // [inLen, 96] channels-last FP32
+    device const float* weight [[buffer(1)]],     // PyTorch layout [1, 96, 7]
+    device const float* bias [[buffer(2)]],       // [1]
+    device float* y [[buffer(3)]],                // [outLen] 24 kHz mono PCM
+    constant MimiConv1dParams& p [[buffer(4)]],
+    uint tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    constexpr uint TILE_T = 64u;
+    constexpr uint HALO_T = 70u; // TILE_T + 7 - 1
+    constexpr uint CIN = 96u;
+    constexpr uint K = 7u;
+
+    threadgroup float xStage[HALO_T][CIN]; // 26,880 B
+    threadgroup float wStage[K][CIN];      //  2,688 B (total 29,568 B <= 32 KB)
+
+    // Cooperatively transpose PyTorch [1, 96, 7] -> wStage[k][ci]
+    for (uint idx = tid; idx < K * CIN; idx += 256u) {
+        uint ci = idx / K;
+        uint k = idx - ci * K;
+        wStage[k][ci] = weight[idx];
+    }
+
+    const int64_t tStart = int64_t(tgid * TILE_T) - int64_t(p.padLeft);
+    for (uint idx = tid; idx < HALO_T * CIN; idx += 256u) {
+        uint tLoc = idx / CIN;
+        uint ci = idx - tLoc * CIN;
+        int64_t gT = tStart + int64_t(tLoc);
+        xStage[tLoc][ci] = (gT >= 0 && gT < int64_t(p.inLen))
+            ? x[uint64_t(gT) * uint64_t(CIN) + uint64_t(ci)]
+            : 0.0f;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    const uint tBase = tgid * TILE_T;
+    const bool hasBias = (p.flags & 1u) != 0u;
+    const bool clampUnit = (p.flags & 8u) != 0u;
+    const float b0 = hasBias ? bias[0] : 0.0f;
+    const uint c0 = lane * 3u;
+
+    // 8 simdgroups x 8 output samples = 64 samples per threadgroup; 32 lanes x 3 channels = 96 channels
+    for (uint s = sgid; s < TILE_T; s += 8u) {
+        uint gOut = tBase + s;
+        if (gOut < p.outLen) {
+            float acc = 0.0f;
+            #pragma unroll
+            for (uint k = 0; k < K; ++k) {
+                float3 xv = float3(xStage[s + k][c0], xStage[s + k][c0 + 1u], xStage[s + k][c0 + 2u]);
+                float3 wv = float3(wStage[k][c0], wStage[k][c0 + 1u], wStage[k][c0 + 2u]);
+                acc += dot(xv, wv);
+            }
+            float sum = simd_sum(acc);
+            if (lane == 0u) {
+                float val = sum + b0;
+                if (clampUnit) {
+                    val = (val < -1.0f) ? -1.0f : ((val > 1.0f) ? 1.0f : val);
+                }
+                y[gOut] = val;
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -582,20 +667,18 @@ kernel void vocello_mimi_dwconv1d_f32(
 // ---------------------------------------------------------------------------
 kernel void vocello_mimi_snake_beta_f32(
     device const float* x [[buffer(0)]],
-    device const float* alpha [[buffer(1)]],
-    device const float* beta [[buffer(2)]],
-    device float* y [[buffer(3)]],
-    constant uint2& dims [[buffer(4)]], // (frames, channels)
+    device const float2* snakeParams [[buffer(1)]], // Precomputed (exp(alpha), 1/(exp(beta)+1e-9))
+    device float* y [[buffer(2)]],
+    constant uint2& dims [[buffer(3)]], // (frames, channels)
     uint tid [[thread_position_in_grid]]
 ) {
     uint64_t total = uint64_t(dims.x) * uint64_t(dims.y);
     if (uint64_t(tid) >= total) return;
     uint c = tid % dims.y;
     float xv = x[tid];
-    float a = exp(alpha[c]);
-    float b = exp(beta[c]);
-    float s = sin(xv * a);
-    y[tid] = xv + (1.0f / (b + 1e-9f)) * s * s;
+    float2 sp = snakeParams[c];
+    float s = sin(xv * sp.x);
+    y[tid] = fma(sp.y, s * s, xv);
 }
 
 kernel void vocello_mimi_rmsnorm_f32(

@@ -159,8 +159,7 @@ public final class Metal4MimiDecoder {
     }
 
     private struct SnakeWeights {
-        let alphaAddr: UInt64
-        let betaAddr: UInt64
+        let tableByteOffset: Int
         let channels: Int
     }
 
@@ -360,7 +359,7 @@ public final class Metal4MimiDecoder {
     }
 
     #if os(iOS)
-    private static let maxPooledStreamingFrames = 8
+    private static let maxPooledStreamingFrames = 14
     #else
     private static let maxPooledStreamingFrames = 25
     #endif
@@ -371,7 +370,9 @@ public final class Metal4MimiDecoder {
     private let runtime: Metal4Runtime
     private let mapped: MappedSafetensors
     private let rvqRefsBuf: any MTLBuffer
+    private let snakeTableBuf: any MTLBuffer
     private let persistentBuffers: [any MTLBuffer]
+    internal var residencyRetainedBuffers: [any MTLBuffer] { persistentBuffers }
     private let residencySet: any MTLResidencySet
     /// Pre-coalesced page-aligned byte spans for `decoder.*` tensors only so `wake()` never
     /// prefetches unused Mimi `encoder.*` pages via `MADV_WILLNEED`.
@@ -395,6 +396,7 @@ public final class Metal4MimiDecoder {
     private let linearPipe: any MTLComputePipelineState
     private let conv1dTiledPipe: any MTLComputePipelineState
     private let conv1d1DPipe: any MTLComputePipelineState
+    private let conv1dOutput96Pipe: any MTLComputePipelineState
     private let convT1dPipe: any MTLComputePipelineState
     private let dwConvPipe: any MTLComputePipelineState
     private let snakePipe: any MTLComputePipelineState
@@ -447,6 +449,7 @@ public final class Metal4MimiDecoder {
         self.linearPipe = try runtime.pipeline(named: "vocello_mimi_linear_tiled_f32")
         self.conv1dTiledPipe = try runtime.pipeline(named: "vocello_mimi_conv1d_tiled_f32")
         self.conv1d1DPipe = try runtime.pipeline(named: "vocello_mimi_conv1d_1d_f32")
+        self.conv1dOutput96Pipe = try runtime.pipeline(named: "vocello_mimi_output_conv_96to1_f32")
         self.convT1dPipe = try runtime.pipeline(named: "vocello_mimi_conv_transpose1d_tiled_f32")
         self.dwConvPipe = try runtime.pipeline(named: "vocello_mimi_dwconv1d_f32")
         self.snakePipe = try runtime.pipeline(named: "vocello_mimi_snake_beta_f32")
@@ -506,12 +509,32 @@ public final class Metal4MimiDecoder {
             return ConvWeights(weightAddr: wAddr, biasAddr: bAddr, inChannels: inC, outChannels: outC, kernelSize: k, stride: stride, dilation: 1)
         }
 
+        var snakeTableEntries: [SIMD2<Float>] = []
+
         func loadSnake(_ prefix: String, channels: Int) throws -> SnakeWeights {
-            SnakeWeights(
-                alphaAddr: try load1D("\(prefix).alpha", expected: channels),
-                betaAddr: try load1D("\(prefix).beta", expected: channels),
-                channels: channels
-            )
+            let alphaView = try mapped.tensor("\(prefix).alpha")
+            let betaView = try mapped.tensor("\(prefix).beta")
+            guard alphaView.dtype == .f32, betaView.dtype == .f32 else {
+                throw Metal4Error.invalidInput("Mimi SnakeBeta \(prefix) alpha/beta must be F32.")
+            }
+            guard (alphaView.byteOffset & 3) == 0, (betaView.byteOffset & 3) == 0 else {
+                throw Metal4Error.invalidInput("Mimi SnakeBeta \(prefix) alpha/beta must be 4-byte aligned.")
+            }
+            guard alphaView.shape == [channels], betaView.shape == [channels] else {
+                throw Metal4Error.shapeMismatch("\(prefix): expected [\(channels)], got alpha=\(alphaView.shape) beta=\(betaView.shape)")
+            }
+            let offsetBytes = snakeTableEntries.count * MemoryLayout<SIMD2<Float>>.stride
+            let alphaPtr = unsafe mapped.buffer.contents().advanced(by: alphaView.byteOffset)
+                .bindMemory(to: Float.self, capacity: channels)
+            let betaPtr = unsafe mapped.buffer.contents().advanced(by: betaView.byteOffset)
+                .bindMemory(to: Float.self, capacity: channels)
+            snakeTableEntries.reserveCapacity(snakeTableEntries.count + channels)
+            for c in 0 ..< channels {
+                let a = Float(exp(Double(unsafe alphaPtr[c])))
+                let invB = Float(1.0 / (exp(Double(unsafe betaPtr[c])) + 1e-9))
+                snakeTableEntries.append(SIMD2<Float>(a, invB))
+            }
+            return SnakeWeights(tableByteOffset: offsetBytes, channels: channels)
         }
 
         // Discover exact dimensions from shipping weights.
@@ -723,13 +746,23 @@ public final class Metal4MimiDecoder {
             maxPositionEmbeddings: 8_000
         )
 
+        let snakeTableBytes = max(16, snakeTableEntries.count * MemoryLayout<SIMD2<Float>>.stride)
+        let snakeTableBuf = try runtime.makeSharedBuffer(byteCount: snakeTableBytes, label: "Vocello.MimiDec.SnakeTable")
+        if !snakeTableEntries.isEmpty {
+            let dst = unsafe snakeTableBuf.contents().bindMemory(to: SIMD2<Float>.self, capacity: snakeTableEntries.count)
+            for i in 0 ..< snakeTableEntries.count {
+                unsafe dst[i] = snakeTableEntries[i]
+            }
+        }
+        self.snakeTableBuf = snakeTableBuf
+
         self.wakePrefetchByteRanges = mapped.coalescedPageAlignedRanges(
             mapped.tensors.values.compactMap { view in
                 guard view.name.hasPrefix("decoder.") else { return nil }
                 return view.byteOffset ..< (view.byteOffset + view.byteLength)
             }
         )
-        self.persistentBuffers = [mapped.buffer, rvqRefsBuf]
+        self.persistentBuffers = [mapped.buffer, rvqRefsBuf, snakeTableBuf]
         self.residencySet = try runtime.makeResidencySet(buffers: persistentBuffers, label: "Vocello.MimiDec.Residency")
         runtime.attachResidencySet(self.residencySet)
         mapped.retainResidency()
@@ -1337,11 +1370,12 @@ public final class Metal4MimiDecoder {
             linParams.append(MimiLinearParams(rows: UInt32(rows), inFeatures: UInt32(w.inFeatures), outFeatures: UInt32(w.outFeatures), flags: flags))
             return idx
         }
-        func pushConv(_ inLen: Int, _ outLen: Int, _ w: ConvWeights, padLeft: Int, addRes: Bool = false, clampUnit: Bool = false) -> Int {
+        func pushConv(_ inLen: Int, _ outLen: Int, _ w: ConvWeights, padLeft: Int, addRes: Bool = false, clampUnit: Bool = false, postSnake: Bool = false) -> Int {
             let idx = convParams.count
             var flags: UInt32 = w.hasBias ? 1 : 0
             if addRes { flags |= 4 }
             if clampUnit { flags |= 8 }
+            if postSnake { flags |= 16 }
             convParams.append(MimiConv1dParams(
                 inLen: UInt32(inLen), outLen: UInt32(outLen),
                 inChannels: UInt32(w.inChannels), outChannels: UInt32(w.outChannels),
@@ -1437,16 +1471,16 @@ public final class Metal4MimiDecoder {
             uLen = nextLen
         }
 
-        // Stage 5: Decoder InitialConv + 4 DecoderBlocks + OutputSnake + OutputConv
+        // Stage 5: Decoder InitialConv (fused preSnake) + 4 DecoderBlocks (fused act2 + trailing preSnake/outputSnake) + OutputConv
         let initHistFrames = initConvSlot?.inFrames ?? 0
         let initPad = initConv.kernelSize - 1
-        let pInitConv = pushConv(initHistFrames + uLen, uLen, initConv, padLeft: initPad - initHistFrames)
+        let pInitConv = pushConv(initHistFrames + uLen, uLen, initConv, padLeft: initPad - initHistFrames, postSnake: true)
 
         struct ResParamIds {
-            let act1Dims, conv1, act2Dims, conv2, conv1InLen: Int
+            let act1Dims, conv1, conv2, conv1InLen: Int
         }
         struct BlockParamIds {
-            let inLen, outLen, preSnakeDims, upConvT, upInLen: Int
+            let inLen, outLen, upConvT, upInLen: Int
             let units: [ResParamIds]
         }
         var blkIds: [BlockParamIds] = []
@@ -1457,25 +1491,23 @@ public final class Metal4MimiDecoder {
             let ctxFrames = state != nil ? blockUpSlots[bIdx].inFrames : 0
             let upInLen = ctxFrames + dLen
             let dropLeft = ctxFrames * rate
-            let preSnakeDims = pushDims(dLen, blk.preSnake.channels)
             let upConvT = pushConvT(upInLen, nextLen, blk.upsample, dropLeft: dropLeft)
             var uIds: [ResParamIds] = []
             for (uIdx, unit) in blk.resUnits.enumerated() {
                 let c1Pad = (unit.conv1.kernelSize - 1) * unit.conv1.dilation
                 let c1Hist = state != nil ? blockResSlots[bIdx][uIdx].inFrames : 0
+                let isLastUnit = (uIdx == blk.resUnits.count - 1)
                 uIds.append(ResParamIds(
                     act1Dims: pushDims(nextLen, unit.act1.channels),
-                    conv1: pushConv(c1Hist + nextLen, nextLen, unit.conv1, padLeft: c1Pad - c1Hist),
-                    act2Dims: pushDims(nextLen, unit.act2.channels),
-                    conv2: pushConv(nextLen, nextLen, unit.conv2, padLeft: 0, addRes: true),
+                    conv1: pushConv(c1Hist + nextLen, nextLen, unit.conv1, padLeft: c1Pad - c1Hist, postSnake: true),
+                    conv2: pushConv(nextLen, nextLen, unit.conv2, padLeft: 0, addRes: true, postSnake: isLastUnit),
                     conv1InLen: c1Hist + nextLen
                 ))
             }
-            blkIds.append(BlockParamIds(inLen: dLen, outLen: nextLen, preSnakeDims: preSnakeDims, upConvT: upConvT, upInLen: upInLen, units: uIds))
+            blkIds.append(BlockParamIds(inLen: dLen, outLen: nextLen, upConvT: upConvT, upInLen: upInLen, units: uIds))
             dLen = nextLen
         }
 
-        let pOutSnakeDims = pushDims(dLen, outputSnake.channels)
         let outHistFrames = outConvSlot?.inFrames ?? 0
         let outPad = outputConv.kernelSize - 1
         let pOutConv = pushConv(outHistFrames + dLen, dLen, outputConv, padLeft: outPad - outHistFrames, clampUnit: true)
@@ -1635,14 +1667,31 @@ public final class Metal4MimiDecoder {
         func encConv(
             _ encoder: any MTL4ComputeCommandEncoder, _ args: any MTL4ArgumentTable,
             inBuf: any MTLBuffer, w: ConvWeights, outBuf: any MTLBuffer,
-            resBuf: any MTLBuffer? = nil, outLen: Int, pIdx: Int
+            resBuf: any MTLBuffer? = nil, postSnake: SnakeWeights? = nil, outLen: Int, pIdx: Int
         ) {
+            if w.inChannels == 96 && w.outChannels == 1 && w.kernelSize == 7 &&
+                w.stride == 1 && w.dilation == 1 && resBuf == nil && postSnake == nil {
+                args.setAddress(inBuf.gpuAddress, index: 0)
+                args.setAddress(w.weightAddr, index: 1)
+                args.setAddress(w.hasBias ? w.biasAddr : outBuf.gpuAddress, index: 2)
+                args.setAddress(outBuf.gpuAddress, index: 3)
+                args.setAddress(convParamBuf.gpuAddress + UInt64(pIdx * slotStride), index: 4)
+                encoder.setComputePipelineState(conv1dOutput96Pipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (outLen + 63) / 64, height: 1, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                )
+                return
+            }
             args.setAddress(inBuf.gpuAddress, index: 0)
             args.setAddress(w.weightAddr, index: 1)
             args.setAddress(w.hasBias ? w.biasAddr : outBuf.gpuAddress, index: 2)
             args.setAddress(outBuf.gpuAddress, index: 3)
             args.setAddress((resBuf ?? outBuf).gpuAddress, index: 4)
             args.setAddress(convParamBuf.gpuAddress + UInt64(pIdx * slotStride), index: 5)
+            let snakeAddr = postSnake.map { snakeTableBuf.gpuAddress + UInt64($0.tableByteOffset) } ?? outBuf.gpuAddress
+            args.setAddress(snakeAddr, index: 6)
             if w.inChannels >= 16 && w.outChannels >= 16 {
                 encoder.setComputePipelineState(conv1dTiledPipe)
                 encoder.setArgumentTable(args)
@@ -1687,10 +1736,9 @@ public final class Metal4MimiDecoder {
         ) {
             let total = frames * snake.channels
             args.setAddress(inBuf.gpuAddress, index: 0)
-            args.setAddress(snake.alphaAddr, index: 1)
-            args.setAddress(snake.betaAddr, index: 2)
-            args.setAddress(outBuf.gpuAddress, index: 3)
-            args.setAddress(dimsParamBuf.gpuAddress + UInt64(dimsIdx * slotStride), index: 4)
+            args.setAddress(snakeTableBuf.gpuAddress + UInt64(snake.tableByteOffset), index: 1)
+            args.setAddress(outBuf.gpuAddress, index: 2)
+            args.setAddress(dimsParamBuf.gpuAddress + UInt64(dimsIdx * slotStride), index: 3)
             encoder.setComputePipelineState(snakePipe)
             encoder.setArgumentTable(args)
             encoder.dispatchThreadgroups(
@@ -1978,78 +2026,70 @@ public final class Metal4MimiDecoder {
             } else {
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             }
-            encConv(encoder, args, inBuf: initSrc, w: initConv, outBuf: bufB, outLen: upFinalLen, pIdx: pInitConv)
-            // Current live tensor sits in bufB!
+            let firstSnake = decoderBlocks.first?.preSnake ?? outputSnake
+            encConv(encoder, args, inBuf: initSrc, w: initConv, outBuf: bufB, postSnake: firstSnake, outLen: upFinalLen, pIdx: pInitConv)
+            // liveBuf holds the SnakeBeta-activated input for block 0 (or outputConv if no blocks).
+            var liveBuf: any MTLBuffer = bufB
+            var scratchBuf: any MTLBuffer = bufA
 
             for (bIdx, blk) in decoderBlocks.enumerated() {
                 let ids = blkIds[bIdx]
-                // 1. Pre-SnakeBeta: bufB -> bufA
-                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                encSnake(encoder, args, inBuf: bufB, snake: blk.preSnake, outBuf: bufA, frames: ids.inLen, dimsIdx: ids.preSnakeDims)
-
-                // 2. Upsample ConvTranspose1d (with overlap-and-discard 1-frame context when streaming): -> bufB
-                var upSrc = bufA
-                var dropLeft = 0
+                // 1. Upsample ConvTranspose1d (preSnake already fused into prior conv epilogue!)
                 if state != nil {
                     let slot = blockUpSlots[bIdx]
-                    dropLeft = slot.inFrames * blk.upsample.stride
+                    let dropLeft = slot.inFrames * blk.upsample.stride
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
-                    composeHistoryAndSaveTail(encoder, srcBuf: bufA, composedDst: bufC, newFrames: ids.inLen, slot: slot)
+                    composeHistoryAndSaveTail(encoder, srcBuf: liveBuf, composedDst: bufC, newFrames: ids.inLen, slot: slot)
                     encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    upSrc = bufC
+                    encConvT(encoder, args, inBuf: bufC, w: blk.upsample, outBuf: liveBuf, outLen: ids.outLen, dropLeft: dropLeft, pIdx: ids.upConvT)
                 } else {
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                    encConvT(encoder, args, inBuf: liveBuf, w: blk.upsample, outBuf: scratchBuf, outLen: ids.outLen, dropLeft: 0, pIdx: ids.upConvT)
+                    swap(&liveBuf, &scratchBuf)
                 }
-                encConvT(encoder, args, inBuf: upSrc, w: blk.upsample, outBuf: bufB, outLen: ids.outLen, dropLeft: dropLeft, pIdx: ids.upConvT)
 
-                // 3. Three ResidualUnits (dilations 1, 3, 9): residual stays in bufB!
+                // 2. Three ResidualUnits (dilations 1, 3, 9): unactivated residual stays in liveBuf.
                 for (uIdx, unit) in blk.resUnits.enumerated() {
                     let uIds = ids.units[uIdx]
-                    // act1 (SnakeBeta): bufB -> bufA
+                    // act1 (precomputed SnakeBeta): liveBuf -> scratchBuf
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    encSnake(encoder, args, inBuf: bufB, snake: unit.act1, outBuf: bufA, frames: ids.outLen, dimsIdx: uIds.act1Dims)
+                    encSnake(encoder, args, inBuf: liveBuf, snake: unit.act1, outBuf: scratchBuf, frames: ids.outLen, dimsIdx: uIds.act1Dims)
 
-                    // conv1 (k=7 dilated causal): bufA (or composed bufC) -> bufA/bufC
-                    var c1Src = bufA
-                    var c1Out = bufC
+                    // conv1 (k=7 dilated causal) + fused act2 SnakeBeta epilogue
+                    let c1Out: any MTLBuffer
                     if state != nil {
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
-                        composeHistoryAndSaveTail(encoder, srcBuf: bufA, composedDst: bufC, newFrames: ids.outLen, slot: blockResSlots[bIdx][uIdx])
+                        composeHistoryAndSaveTail(encoder, srcBuf: scratchBuf, composedDst: bufC, newFrames: ids.outLen, slot: blockResSlots[bIdx][uIdx])
                         encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                        c1Src = bufC
-                        c1Out = bufA
+                        encConv(encoder, args, inBuf: bufC, w: unit.conv1, outBuf: scratchBuf, postSnake: unit.act2, outLen: ids.outLen, pIdx: uIds.conv1)
+                        c1Out = scratchBuf
                     } else {
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                        encConv(encoder, args, inBuf: scratchBuf, w: unit.conv1, outBuf: bufC, postSnake: unit.act2, outLen: ids.outLen, pIdx: uIds.conv1)
+                        c1Out = bufC
                     }
-                    encConv(encoder, args, inBuf: c1Src, w: unit.conv1, outBuf: c1Out, outLen: ids.outLen, pIdx: uIds.conv1)
 
-                    // act2 (SnakeBeta in-place on c1Out -> bufA if needed)
-                    let act2Out = (c1Out.gpuAddress == bufA.gpuAddress) ? bufC : bufA
+                    // conv2 (k=1 + residual liveBuf -> liveBuf); on last ResUnit fuse next block's preSnake (or outputSnake).
+                    let trailingSnake: SnakeWeights? = (uIdx == blk.resUnits.count - 1)
+                        ? ((bIdx + 1 < decoderBlocks.count) ? decoderBlocks[bIdx + 1].preSnake : outputSnake)
+                        : nil
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    encSnake(encoder, args, inBuf: c1Out, snake: unit.act2, outBuf: act2Out, frames: ids.outLen, dimsIdx: uIds.act2Dims)
-
-                    // conv2 (k=1 + residual bufB) -> bufB!
-                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    encConv(encoder, args, inBuf: act2Out, w: unit.conv2, outBuf: bufB, resBuf: bufB, outLen: ids.outLen, pIdx: uIds.conv2)
+                    encConv(encoder, args, inBuf: c1Out, w: unit.conv2, outBuf: liveBuf, resBuf: liveBuf, postSnake: trailingSnake, outLen: ids.outLen, pIdx: uIds.conv2)
                 }
             }
 
-            // Final OutputSnake: bufB -> bufA
-            encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-            encSnake(encoder, args, inBuf: bufB, snake: outputSnake, outBuf: bufA, frames: finalSamples, dimsIdx: pOutSnakeDims)
-
-            // Final OutputConv (96 -> 1, k=7 causal + clamp[-1, 1]): -> bufB
-            var outSrc = bufA
+            // Final OutputConv (96 -> 1, k=7 causal + clamp[-1, 1]; outputSnake already fused into last conv2!)
             if let slot = outConvSlot {
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
-                composeHistoryAndSaveTail(encoder, srcBuf: bufA, composedDst: bufC, newFrames: finalSamples, slot: slot)
+                composeHistoryAndSaveTail(encoder, srcBuf: liveBuf, composedDst: bufC, newFrames: finalSamples, slot: slot)
                 encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                outSrc = bufC
+                encConv(encoder, args, inBuf: bufC, w: outputConv, outBuf: liveBuf, outLen: finalSamples, pIdx: pOutConv)
+                finalWavBuf = liveBuf
             } else {
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                encConv(encoder, args, inBuf: liveBuf, w: outputConv, outBuf: scratchBuf, outLen: finalSamples, pIdx: pOutConv)
+                finalWavBuf = scratchBuf
             }
-            encConv(encoder, args, inBuf: outSrc, w: outputConv, outBuf: bufB, outLen: finalSamples, pIdx: pOutConv)
-            finalWavBuf = bufB
         }
 
         var result = [Float](repeating: 0, count: finalSamples)

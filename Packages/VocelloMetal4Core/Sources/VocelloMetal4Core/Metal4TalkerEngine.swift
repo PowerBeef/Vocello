@@ -452,7 +452,9 @@ public final class Metal4TalkerEngine {
     let denseGemvPipe: any MTLComputePipelineState
     let q4GateUpSwigluPipe: any MTLComputePipelineState
     let rmsnormQKVGemvPipe: any MTLComputePipelineState
+    let rmsnormQKVGemvR2Pipe: any MTLComputePipelineState
     let rmsnormQ4GateUpSwigluPipe: any MTLComputePipelineState
+    let rmsnormQ4GateUpSwigluR2Pipe: any MTLComputePipelineState
     let rmsnormQ4GemvPipe: any MTLComputePipelineState
     let sumCodecEmbedsPipe: any MTLComputePipelineState
     let q4GemmTiledPipe: any MTLComputePipelineState
@@ -587,7 +589,9 @@ public final class Metal4TalkerEngine {
         self.denseGemvPipe = try runtime.pipeline(named: "vocello_talker_dense_gemv_f32")
         self.q4GateUpSwigluPipe = try runtime.pipeline(named: "vocello_talker_q4_gate_up_swiglu_gemv_f32")
         self.rmsnormQKVGemvPipe = try runtime.pipeline(named: "vocello_talker_rmsnorm_qkv_gemv_f32")
+        self.rmsnormQKVGemvR2Pipe = try runtime.pipeline(named: "vocello_talker_rmsnorm_qkv_gemv_r2_f32")
         self.rmsnormQ4GateUpSwigluPipe = try runtime.pipeline(named: "vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32")
+        self.rmsnormQ4GateUpSwigluR2Pipe = try runtime.pipeline(named: "vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_r2_f32")
         self.rmsnormQ4GemvPipe = try runtime.pipeline(named: "vocello_talker_rmsnorm_q4_gemv_f32")
         self.sumCodecEmbedsPipe = try runtime.pipeline(named: "vocello_talker_sum_codec_embeds_f32")
         self.q4GemmTiledPipe = try runtime.pipeline(named: "vocello_talker_q4_gemm_tiled_f32")
@@ -2328,10 +2332,10 @@ public final class Metal4TalkerEngine {
                     args.setAddress(ub, index: 6)
                     args.setAddress(gateBuf.gpuAddress, index: 7)
                     args.setAddress(linBase + offs.gate, index: 8)
-                    encoder.setComputePipelineState(q4GateUpSwigluPipe)
+                    encoder.setComputePipelineState(batchQ4GateUpSwigluPipes[seqLen - 1])
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
-                        threadgroupsPerGrid: MTLSize(width: (cfg.intermediateSize + 7) / 8, height: seqLen, depth: 1),
+                        threadgroupsPerGrid: MTLSize(width: (cfg.intermediateSize + 7) / 8, height: 1, depth: 1),
                         threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                 } else {
@@ -2692,7 +2696,7 @@ public final class Metal4TalkerEngine {
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 }
 
-                // 1 & 2. Fused Input RMSNorm + Q/K/V GEMV
+                // 1 & 2. Fused Input RMSNorm + Q/K/V GEMV (weight-sharing R=2 on Pass 0 when cpHiddenSize <= 1024)
                 if cfg.cpHiddenSize <= 2_048, let qkv = fusedQKVInfo(layer) {
                     args.setAddress(state.cpActA.gpuAddress, index: 0)
                     args.setAddress(layer.inputNorm.addr, index: 1)
@@ -2709,20 +2713,19 @@ public final class Metal4TalkerEngine {
                     args.setAddress(state.cpKBuf.gpuAddress, index: 12)
                     args.setAddress(state.cpVBuf.gpuAddress, index: 13)
                     args.setAddress(cpParams.fusedQKVBuf.gpuAddress + UInt64((fusedLayerBase + lIdx) * 64), index: 14)
-                    encoder.setComputePipelineState(rmsnormQKVGemvPipe)
+                    let useR2 = (sLen == 2 && cfg.cpHiddenSize <= 1_024)
+                    encoder.setComputePipelineState(useR2 ? rmsnormQKVGemvR2Pipe : rmsnormQKVGemvPipe)
                     encoder.setArgumentTable(args)
                     let totalOut = layer.qProj.outFeatures + layer.kProj.outFeatures + layer.vProj.outFeatures
                     encoder.dispatchThreadgroups(
-                        threadgroupsPerGrid: MTLSize(width: (totalOut + 7) / 8, height: sLen, depth: 1),
+                        threadgroupsPerGrid: MTLSize(width: (totalOut + 7) / 8, height: useR2 ? 1 : sLen, depth: 1),
                         threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                 } else {
                     encodeRMSNorm(encoder, args, inBuf: state.cpActA, norm: layer.inputNorm, outBuf: state.cpActB, rows: sLen, paramAddr: normBase + normRowBase + (layer.inputNorm.isBF16 ? 0 : 64))
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     encodeLinear(encoder, args, inAddr: state.cpActB.gpuAddress, w: layer.qProj, outBuf: state.cpQBuf, rows: sLen, paramAddr: linBase + offs.q)
-                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     encodeLinear(encoder, args, inAddr: state.cpActB.gpuAddress, w: layer.kProj, outBuf: state.cpKBuf, rows: sLen, paramAddr: linBase + offs.k)
-                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     encodeLinear(encoder, args, inAddr: state.cpActB.gpuAddress, w: layer.vProj, outBuf: state.cpVBuf, rows: sLen, paramAddr: linBase + offs.v)
                 }
 
@@ -2759,7 +2762,7 @@ public final class Metal4TalkerEngine {
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 encodeLinear(encoder, args, inAddr: state.cpSDPABuf.gpuAddress, w: layer.oProj, outBuf: state.cpActA, resBuf: state.cpActA, rows: sLen, paramAddr: linBase + offs.o)
 
-                // 6 & 7. Fused Post-Attention RMSNorm + Q4 Gate + Up + SwiGLU GEMV
+                // 6 & 7. Fused Post-Attention RMSNorm + Q4 Gate + Up + SwiGLU GEMV (weight-sharing R=2 on Pass 0)
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 if cfg.cpHiddenSize <= 2_048,
                    case .q4(let gw, let gs, let gb, let ggs) = layer.gateProj.encoding,
@@ -2775,10 +2778,11 @@ public final class Metal4TalkerEngine {
                     args.setAddress(ub, index: 7)
                     args.setAddress(state.cpGateBuf.gpuAddress, index: 8)
                     args.setAddress(cpParams.fusedGateUpBuf.gpuAddress + UInt64((fusedLayerBase + lIdx) * 64), index: 9)
-                    encoder.setComputePipelineState(rmsnormQ4GateUpSwigluPipe)
+                    let useR2 = (sLen == 2 && cfg.cpHiddenSize <= 1_024)
+                    encoder.setComputePipelineState(useR2 ? rmsnormQ4GateUpSwigluR2Pipe : rmsnormQ4GateUpSwigluPipe)
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
-                        threadgroupsPerGrid: MTLSize(width: (cfg.cpIntermediateSize + 7) / 8, height: sLen, depth: 1),
+                        threadgroupsPerGrid: MTLSize(width: (cfg.cpIntermediateSize + 7) / 8, height: useR2 ? 1 : sLen, depth: 1),
                         threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                 } else {
@@ -2796,15 +2800,14 @@ public final class Metal4TalkerEngine {
                         args.setAddress(ub, index: 6)
                         args.setAddress(state.cpGateBuf.gpuAddress, index: 7)
                         args.setAddress(linBase + offs.gate, index: 8)
-                        encoder.setComputePipelineState(q4GateUpSwigluPipe)
+                        encoder.setComputePipelineState(batchQ4GateUpSwigluPipes[sLen - 1])
                         encoder.setArgumentTable(args)
                         encoder.dispatchThreadgroups(
-                            threadgroupsPerGrid: MTLSize(width: (cfg.cpIntermediateSize + 7) / 8, height: sLen, depth: 1),
+                            threadgroupsPerGrid: MTLSize(width: (cfg.cpIntermediateSize + 7) / 8, height: 1, depth: 1),
                             threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                         )
                     } else {
                         encodeLinear(encoder, args, inAddr: state.cpActB.gpuAddress, w: layer.gateProj, outBuf: state.cpGateBuf, rows: sLen, paramAddr: linBase + offs.gate)
-                        encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         encodeLinear(encoder, args, inAddr: state.cpActB.gpuAddress, w: layer.upProj, outBuf: state.cpUpBuf, rows: sLen, paramAddr: linBase + offs.up)
                         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                         let total = sLen * cfg.cpIntermediateSize
@@ -2977,10 +2980,11 @@ public final class Metal4TalkerEngine {
             args.setAddress(resAddr, index: 6)
             args.setAddress(paramAddr, index: 7)
             if useGEMV {
-                encoder.setComputePipelineState(q4GemvPipe)
+                let pipe = (rows >= 2) ? batchQ4GemvPipes[rows - 1] : q4GemvPipe
+                encoder.setComputePipelineState(pipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
-                    threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 7) / 8, height: rows, depth: 1),
+                    threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 15) / 16, height: 1, depth: 1),
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
             } else {
@@ -3002,10 +3006,11 @@ public final class Metal4TalkerEngine {
             args.setAddress(resAddr, index: 6)
             args.setAddress(paramAddr, index: 7)
             if useGEMV {
-                encoder.setComputePipelineState(q8GemvPipe)
+                let pipe = (rows >= 2) ? batchQ8GemvPipes[rows - 1] : q8GemvPipe
+                encoder.setComputePipelineState(pipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
-                    threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 7) / 8, height: rows, depth: 1),
+                    threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 15) / 16, height: 1, depth: 1),
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
             } else {
@@ -3025,10 +3030,11 @@ public final class Metal4TalkerEngine {
             args.setAddress(resAddr, index: 4)
             args.setAddress(paramAddr, index: 5)
             if useGEMV {
-                encoder.setComputePipelineState(denseGemvPipe)
+                let pipe = (rows >= 2) ? batchDenseGemvPipes[rows - 1] : denseGemvPipe
+                encoder.setComputePipelineState(pipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
-                    threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 7) / 8, height: rows, depth: 1),
+                    threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 7) / 8, height: 1, depth: 1),
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
             } else {

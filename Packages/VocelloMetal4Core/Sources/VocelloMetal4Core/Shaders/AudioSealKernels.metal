@@ -491,27 +491,37 @@ kernel void vocello_audioseal_lstm_project_ih_f32_w16(
 
 // ---------------------------------------------------------------------------
 // 4. SkipLSTM Step 2: Fused single-dispatch recurrent step per frame t
-//    4 simdgroups (128 threads) per threadgroup -> 128 threadgroups for H=512
-//    for high multi-core occupancy on Apple Silicon GPUs.
+//    8 simdgroups (256 threads) per threadgroup -> 64 threadgroups for H=512,
+//    staging hCurr (2 KB) once in threadgroup SRAM (8x fewer global reads) and
+//    optionally fusing the SkipLSTM residual addition on the final layer.
 // ---------------------------------------------------------------------------
-kernel void vocello_audioseal_lstm_step_f32_w16(
-    device const float* projected [[buffer(0)]],
-    device const half* wHHInterleaved [[buffer(1)]],
-    device const float* hCurr [[buffer(2)]],
-    device float* cState [[buffer(3)]],
-    device float* hNext [[buffer(4)]],
-    device float* outputSeq [[buffer(5)]],
-    constant LSTMStepParams& p [[buffer(6)]],
-    uint tgid [[threadgroup_position_in_grid]],
-    uint sgid [[simdgroup_index_in_threadgroup]],
-    uint lane [[thread_index_in_simdgroup]]
+inline void vocello_audioseal_lstm_step_impl(
+    device const float* projected,
+    device const half* wHHInterleaved,
+    device const float* hCurr,
+    device float* cState,
+    device float* hNext,
+    device float* outputSeq,
+    device const float* skipSeq,
+    constant LSTMStepParams& p,
+    threadgroup float4* hShared,
+    uint tgid,
+    uint tid,
+    uint sgid,
+    uint lane,
+    bool addSkip
 ) {
-    uint j = tgid * 4u + sgid;
-    uint H = p.hidden;
+    const uint H = p.hidden;
+    const uint h4 = H >> 2;
+    device const float4* h4Ptr = (device const float4*)hCurr;
+    if (tid < h4) {
+        hShared[tid] = h4Ptr[tid];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    uint j = tgid * 8u + sgid;
     if (j >= H) return;
 
-    uint h4 = H >> 2;
-    device const float4* h4Ptr = (device const float4*)hCurr;
     uint64_t baseOffset = uint64_t(j) * 4ULL * uint64_t(H);
     device const half4* wi4 = (device const half4*)(wHHInterleaved + baseOffset + 0ULL * uint64_t(H));
     device const half4* wf4 = (device const half4*)(wHHInterleaved + baseOffset + 1ULL * uint64_t(H));
@@ -524,7 +534,7 @@ kernel void vocello_audioseal_lstm_step_f32_w16(
     float accO = 0.0f;
 
     for (uint idx = lane; idx < h4; idx += 32u) {
-        float4 hv = h4Ptr[idx];
+        float4 hv = hShared[idx];
         accI += dot(hv, float4(wi4[idx]));
         accF += dot(hv, float4(wf4[idx]));
         accG += dot(hv, float4(wg4[idx]));
@@ -548,23 +558,55 @@ kernel void vocello_audioseal_lstm_step_f32_w16(
 
         cState[j] = cVal;
         hNext[j] = hVal;
-        outputSeq[uint64_t(p.frameIndex) * uint64_t(H) + uint64_t(j)] = hVal;
+        uint64_t outIdx = uint64_t(p.frameIndex) * uint64_t(H) + uint64_t(j);
+        outputSeq[outIdx] = addSkip ? (hVal + skipSeq[outIdx]) : hVal;
     }
 }
 
-// ---------------------------------------------------------------------------
-// 5. Elementwise helpers: residual add & broadcast channel bias add
-// ---------------------------------------------------------------------------
-kernel void vocello_audioseal_add_inplace_f32(
-    device float* dst [[buffer(0)]],
-    device const float* src [[buffer(1)]],
-    constant uint32_t& count [[buffer(2)]],
-    uint tid [[thread_position_in_grid]]
+kernel void vocello_audioseal_lstm_step_f32_w16(
+    device const float* projected [[buffer(0)]],
+    device const half* wHHInterleaved [[buffer(1)]],
+    device const float* hCurr [[buffer(2)]],
+    device float* cState [[buffer(3)]],
+    device float* hNext [[buffer(4)]],
+    device float* outputSeq [[buffer(5)]],
+    constant LSTMStepParams& p [[buffer(6)]],
+    uint tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
 ) {
-    if (tid >= count) return;
-    dst[tid] += src[tid];
+    threadgroup float4 hShared[128];
+    vocello_audioseal_lstm_step_impl(
+        projected, wHHInterleaved, hCurr, cState, hNext, outputSeq, outputSeq, p,
+        hShared, tgid, tid, sgid, lane, false
+    );
 }
 
+kernel void vocello_audioseal_lstm_step_skip_f32_w16(
+    device const float* projected [[buffer(0)]],
+    device const half* wHHInterleaved [[buffer(1)]],
+    device const float* hCurr [[buffer(2)]],
+    device float* cState [[buffer(3)]],
+    device float* hNext [[buffer(4)]],
+    device float* outputSeq [[buffer(5)]],
+    constant LSTMStepParams& p [[buffer(6)]],
+    device const float* skipSeq [[buffer(7)]],
+    uint tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    threadgroup float4 hShared[128];
+    vocello_audioseal_lstm_step_impl(
+        projected, wHHInterleaved, hCurr, cState, hNext, outputSeq, skipSeq, p,
+        hShared, tgid, tid, sgid, lane, true
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 5. Elementwise helper: broadcast channel bias add
+// ---------------------------------------------------------------------------
 kernel void vocello_audioseal_add_channel_bias_inplace_f32(
     device float* dst [[buffer(0)]],
     device const float* channelBias [[buffer(1)]],

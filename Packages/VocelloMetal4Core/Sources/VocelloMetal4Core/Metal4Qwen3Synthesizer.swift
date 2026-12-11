@@ -370,6 +370,17 @@ public final class Metal4Qwen3Synthesizer {
         isHibernated = false
     }
 
+    /// Submits a minimal zero-allocation GPU command buffer with Talker and Mimi
+    /// `MTLResidencySet`s attached so one-time IOGPU residency table wire-up completes
+    /// during model load/prewarm instead of stalling the first synthesis request.
+    public func warmResidency() throws {
+        if isHibernated {
+            wake()
+        }
+        let retained = [talker.mapped.buffer] + mimiDecoder.residencyRetainedBuffers
+        try runtime.submitAndWait(retainedBuffers: retained) { _, _ in }
+    }
+
     public func clearPrimedDecoderCache() {
         primedDecoderCache.removeAll(keepingCapacity: false)
         primedDecoderCacheOrder.removeAll(keepingCapacity: false)

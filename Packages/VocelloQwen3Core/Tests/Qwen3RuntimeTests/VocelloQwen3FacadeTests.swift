@@ -132,7 +132,7 @@ final class VocelloQwen3FacadeTests: XCTestCase {
 
     func testActorRequestCarriesExactCurrentChunkSchedulesAndLegacyDecodeDefaults() throws {
         let cases: [(VocelloQwen3SynthesisInput, Int, Int)] = [
-            (.customVoice(speakerID: "fixture", deliveryInstruction: nil), 7, 7),
+            (.customVoice(speakerID: "fixture", deliveryInstruction: nil), 7, 14),
             (.voiceDesign(description: "fixture"), 7, 14),
             (.voiceClone(referenceID: "fixture"), 7, 14),
         ]

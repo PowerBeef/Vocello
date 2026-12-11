@@ -1,20 +1,11 @@
 import Foundation
+import VocelloQwen3Core
 @testable import QwenVoiceCore
 import XCTest
 
 final class RuntimeRefactorContractTests: XCTestCase {
     func testCurrentConstrainedTierChunkDefaultsRemainExact() {
-        XCTAssertEqual(
-            StreamChunkPolicy.currentConstrainedTierDefault(for: .custom),
-            StreamChunkPolicy(
-                firstCodecFrames: 7,
-                laterCodecFrames: 7,
-                pendingFrameLimit: 7,
-                materializationLeadSteps: 0,
-                evaluationPolicy: .full
-            )
-        )
-        for mode in [GenerationMode.design, .clone] {
+        for mode in [GenerationMode.custom, .design, .clone] {
             XCTAssertEqual(
                 StreamChunkPolicy.currentConstrainedTierDefault(for: mode),
                 StreamChunkPolicy(
@@ -25,6 +16,41 @@ final class RuntimeRefactorContractTests: XCTestCase {
                     evaluationPolicy: .full
                 )
             )
+        }
+    }
+
+    func testCurrentShippingDefaultChunkScheduleAndFacadeValidation() throws {
+        let modePairs: [(GenerationMode, VocelloQwen3SynthesisMode)] = [
+            (.custom, .customVoice),
+            (.design, .voiceDesign),
+            (.clone, .voiceClone),
+        ]
+        let intervals: [(Double, Int, Int)] = [
+            (0.32, 4, 8),
+            (0.4, 5, 10),
+            (0.6, 7, 14),
+        ]
+        for (mode, facadeMode) in modePairs {
+            for (interval, expectedFirst, expectedLater) in intervals {
+                let policy = StreamChunkPolicy.currentShippingDefault(
+                    for: mode,
+                    effectiveStreamingInterval: interval
+                )
+                XCTAssertEqual(policy.firstCodecFrames, expectedFirst)
+                XCTAssertEqual(policy.laterCodecFrames, expectedLater)
+                XCTAssertEqual(policy.pendingFrameLimit, expectedLater)
+
+                let facadeChunking = VocelloQwen3StreamChunkConfiguration(
+                    firstCodecFrames: policy.firstCodecFrames,
+                    laterCodecFrames: policy.laterCodecFrames,
+                    pendingFrameLimit: policy.pendingFrameLimit,
+                    materializationLeadSteps: policy.materializationLeadSteps,
+                    evaluationPolicy: .full
+                )
+                let validated = try facadeChunking.validated(for: facadeMode)
+                XCTAssertEqual(validated.firstCodecFrames, expectedFirst)
+                XCTAssertEqual(validated.laterCodecFrames, expectedLater)
+            }
         }
     }
 
@@ -151,7 +177,7 @@ final class RuntimeRefactorContractTests: XCTestCase {
     func testEvidenceDigestHasFixedCanonicalValue() throws {
         XCTAssertEqual(
             try makePlan().evidenceIdentity.canonicalDigest(),
-            "85e4d0dceb8dfe78d0dc26c69419a52966aab536bb0a1bf35215880d90b32064"
+            "fa6e88e03c9d9e3fe29a246e53e646cac7b3fd4b3ad33444c588968f149a868d"
         )
     }
 

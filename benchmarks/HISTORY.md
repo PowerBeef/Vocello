@@ -1067,6 +1067,12 @@ their harness files differ from the baseline's.
 | 2026-11-16 | [`macos-engine-20261116-145238-b3fffea8`](runs/engine-generation/macos-engine-20261116-145238-b3fffea8.json) | focused | focused | passed | qualified | 5 | 0.30 | `5dc4be0aa762` | `5450b2687f95` | baseline | promo-delivery |
 | 2026-11-16 | [`macos-engine-20261116-220421-6c6226b3`](runs/engine-generation/macos-engine-20261116-220421-6c6226b3.json) | focused | focused | passed | qualified | 5 | 0.30 | `693f13d164da` | `5450b2687f95` | vs macos-engine-20261116-145238-b3fffea8: no cell with ≥3 takes (not trended) | promo-delivery |
 
+## engine-generation / macos / mac-mini-m6-16gb / config `56288db03ee7`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-11 | [`mac-gate-bench-20261211-121238-79535b18`](runs/engine-generation/mac-gate-bench-20261211-121238-79535b18.json) | focused | focused | passed | qualified | 6 | 0.23 | `27df688e5477` | `56288db03ee7` | baseline | mac-gate-bench |
+
 ## engine-generation / macos / mac-mini-m6-16gb / config `743236cbedc0`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |

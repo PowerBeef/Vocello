@@ -856,6 +856,433 @@ final class MimiCodecMetal4Tests: XCTestCase {
         XCTAssertLessThan(streamMaxErr, 1e-5, "vocello_mimi_output_conv_96to1_f32 streaming maxErr=\(streamMaxErr)")
     }
 
+    func testMimiDecoderAndEncoderRequireEightArgumentBuffersAndAsyncStreamingParity() throws {
+        let runtime = try requireMetal4Runtime()
+        let decURL = try writeSyntheticDecoderSafetensors()
+        let encURL = try writeSyntheticEncoderSafetensors()
+        defer {
+            try? FileManager.default.removeItem(at: decURL)
+            try? FileManager.default.removeItem(at: encURL)
+        }
+
+        // 1. Both decoder and encoder must fail closed when maxArgumentBuffers < 8 (index 7 hist binding).
+        let narrowRuntime = try TestMetal4Runtime.make(device: runtime.device, maxArgumentBuffers: 7)
+        XCTAssertThrowsError(try Metal4MimiDecoder(weightsURL: decURL, runtime: narrowRuntime)) { error in
+            guard case Metal4Error.invalidInput = error else {
+                return XCTFail("Expected invalidInput for Mimi decoder with 7 arg buffers, got \(error)")
+            }
+        }
+        XCTAssertThrowsError(try Metal4MimiEncoder(weightsURL: encURL, runtime: narrowRuntime, headDim: 16)) { error in
+            guard case Metal4Error.invalidInput = error else {
+                return XCTFail("Expected invalidInput for Mimi encoder with 7 arg buffers, got \(error)")
+            }
+        }
+
+        // 2. Async beginStreamingStep / finishStreamingStep must match synchronous streamingStep bit-for-bit,
+        // reject double-pending / double-consume misuse, and cleanly unwind via discardPendingStreamingStep.
+        let dec = try Metal4MimiDecoder(weightsURL: decURL, runtime: runtime, slidingWindow: 12)
+        let nQ = dec.configuration.numQuantizers
+        let codes: [Int32] = (0 ..< (6 * nQ)).map { Int32(($0 * 7 + 3) % dec.configuration.codebookSize) }
+        let c0 = Array(codes[0 ..< (2 * nQ)])
+        let c1 = Array(codes[(2 * nQ) ..< (4 * nQ)])
+        let c2 = Array(codes[(4 * nQ) ..< (6 * nQ)])
+
+        let syncOut = try dec.streamingStep(codes: c0, frameCount: 2)
+            + dec.streamingStep(codes: c1, frameCount: 2)
+            + dec.streamingStep(codes: c2, frameCount: 2)
+        dec.resetStreamingState()
+
+        let p0 = try dec.beginStreamingStep(codes: c0, frameCount: 2)
+        // Snapshot must fail closed (`nil`) while a PendingStreamingStep is live.
+        XCTAssertNil(dec.snapshotStreamingState())
+        XCTAssertThrowsError(try dec.beginStreamingStep(codes: c1, frameCount: 2)) { error in
+            guard case Metal4Error.invalidInput = error else {
+                return XCTFail("Expected invalidInput on overlapping Mimi beginStreamingStep, got \(error)")
+            }
+        }
+        let a0 = try dec.finishStreamingStep(p0)
+        XCTAssertNotNil(dec.snapshotStreamingState())
+        XCTAssertThrowsError(try dec.finishStreamingStep(p0)) { error in
+            guard case Metal4Error.invalidInput = error else {
+                return XCTFail("Expected invalidInput on double finishStreamingStep, got \(error)")
+            }
+        }
+        let p1 = try dec.beginStreamingStep(codes: c1, frameCount: 2)
+        // Snapshot must also fail closed when streamState already exists and a new step is pending.
+        XCTAssertNil(dec.snapshotStreamingState())
+        let a1 = try dec.finishStreamingStep(p1)
+        let p2 = try dec.beginStreamingStep(codes: c2, frameCount: 2)
+        let a2 = try dec.finishStreamingStep(p2)
+        XCTAssertEqual(a0 + a1 + a2, syncOut, "Async Mimi streaming must be 0-ULP bit-identical to synchronous streaming")
+
+        // Resetting streaming state while a PendingStreamingStep is live (both existing-state and
+        // isNewState == true) must invalidate the stale token AND detach pending KV residency without leaking.
+        let stalePending = try dec.beginStreamingStep(codes: c0, frameCount: 2)
+        dec.resetStreamingState()
+        XCTAssertNil(dec.snapshotStreamingState())
+        XCTAssertThrowsError(try dec.finishStreamingStep(stalePending)) { error in
+            guard case Metal4Error.invalidInput = error else {
+                return XCTFail("Expected invalidInput for invalidated PendingStreamingStep after reset, got \(error)")
+            }
+        }
+        XCTAssertNil(dec.snapshotStreamingState(), "Invalidated pending step must never resurrect streamState")
+        dec.discardPendingStreamingStep(stalePending) // idempotent no-op after reset
+
+        // Verify isNewState == true reset detaches newly allocated KV residency (no residency leak!).
+        let baselineResidencyCount = runtime.attachedResidencySetCount
+        let staleNewStatePending = try dec.beginStreamingStep(codes: c0, frameCount: 2)
+        XCTAssertGreaterThan(runtime.attachedResidencySetCount, baselineResidencyCount)
+        dec.resetStreamingState()
+        XCTAssertEqual(runtime.attachedResidencySetCount, baselineResidencyCount, "Resetting an isNewState pending step must detach its KV residency set")
+        XCTAssertThrowsError(try dec.finishStreamingStep(staleNewStatePending)) { error in
+            guard case Metal4Error.invalidInput = error else {
+                return XCTFail("Expected invalidInput for reset isNewState PendingStreamingStep, got \(error)")
+            }
+        }
+
+        // Discard mid-stream on new state and confirm subsequent decode remains clean and bit-identical.
+        let discardedNew = try dec.beginStreamingStep(codes: c0, frameCount: 2)
+        dec.discardPendingStreamingStep(discardedNew)
+        dec.discardPendingStreamingStep(discardedNew) // idempotent
+        let afterDiscard = try dec.streamingStep(codes: c0, frameCount: 2)
+        XCTAssertEqual(afterDiscard, a0, "Discarding a new pending streaming step must leave decoder clean")
+
+        // Drive past slidingWindow (12) + ring headroom so didSubmitRingWrite == true on discard,
+        // verifying discardPendingStreamingStep drops ring-overwritten streaming state cleanly.
+        dec.resetStreamingState()
+        for _ in 0 ..< 16 {
+            _ = try dec.streamingStep(codes: c0, frameCount: 2)
+        }
+        XCTAssertNotNil(dec.snapshotStreamingState())
+        let ringWrappedPending = try dec.beginStreamingStep(codes: c1, frameCount: 2)
+        dec.discardPendingStreamingStep(ringWrappedPending)
+        XCTAssertNil(dec.snapshotStreamingState(), "Discarding a ring-overwriting pending step must reset streamState")
+    }
+
+    func testApple10NAXMimiKernelsMatchCPUAndTiledReferenceAndResistTF32Drift() throws {
+        let runtime = try requireMetal4Runtime()
+        guard runtime.capabilities.supportsApple10 else {
+            throw XCTSkip("Apple10+ NAX hardware required for Mimi NAX direct kernel parity tests.")
+        }
+
+        var rng: UInt64 = 0x4E41_5834_2026_0001
+        func nextF(_ scale: Float) -> Float {
+            rng = rng &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let u = Float(UInt32(truncatingIfNeeded: rng >> 40)) / Float(1 << 24)
+            return (u * 2.0 - 1.0) * scale
+        }
+
+        // 1. vocello_mimi_linear_nax_f32: partial edge tiles (rows=35, inF=72, outF=70), 8-byte aligned weight offset,
+        // bias + postGelu, aliased residual (y == residual), and hostile anti-TF32 mantissa precision check.
+        struct LinearParams: BitwiseCopyable {
+            var rows, inFeatures, outFeatures, flags: UInt32
+        }
+        do {
+            let naxPipe = try runtime.pipeline(named: "vocello_mimi_linear_nax_f32")
+            let tiledPipe = try runtime.pipeline(named: "vocello_mimi_linear_tiled_f32")
+            let rows = 35, inF = 72, outF = 70
+            let x = (0 ..< rows * inF).map { _ in nextF(0.4) }
+            // Prefix weight buffer with 2 dummy floats (8-byte misaligned vs 16-byte) to verify unaligned device tensor offset!
+            let wRaw = (0 ..< outF * inF).map { _ in nextF(0.25) }
+            let wPadded = [Float(999.0), Float(-999.0)] + wRaw
+            let bias = (0 ..< outF).map { _ in nextF(0.1) }
+            let resInit = (0 ..< rows * outF).map { _ in nextF(0.3) }
+
+            let xBuf = try runtime.makeSharedBuffer(copying: x, label: "NAX.Lin.X")
+            let wBuf = try runtime.makeSharedBuffer(copying: wPadded, label: "NAX.Lin.W")
+            let bBuf = try runtime.makeSharedBuffer(copying: bias, label: "NAX.Lin.B")
+            let yNaxBuf = try runtime.makeSharedBuffer(copying: resInit, label: "NAX.Lin.YNax")
+            let yTiledBuf = try runtime.makeSharedBuffer(copying: resInit, label: "NAX.Lin.YTiled")
+            // flags = bias(1) | postGelu(2) | addRes(4) = 7 with aliased y == residual!
+            let pBuf = try runtime.makeConstantBuffer(
+                LinearParams(rows: UInt32(rows), inFeatures: UInt32(inF), outFeatures: UInt32(outF), flags: 7),
+                label: "NAX.Lin.P"
+            )
+            let wOffsetAddr = wBuf.gpuAddress + 8 // 8-byte offset
+
+            try runtime.submitAndWait(temporaryBuffers: [xBuf, wBuf, bBuf, yNaxBuf, yTiledBuf, pBuf]) { encoder, args in
+                args.setAddress(xBuf.gpuAddress, index: 0)
+                args.setAddress(wOffsetAddr, index: 1)
+                args.setAddress(bBuf.gpuAddress, index: 2)
+                args.setAddress(yNaxBuf.gpuAddress, index: 3)
+                args.setAddress(yNaxBuf.gpuAddress, index: 4) // aliased residual
+                args.setAddress(pBuf.gpuAddress, index: 5)
+                encoder.setComputePipelineState(naxPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (outF + 63) / 64, height: (rows + 63) / 64, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+
+                args.setAddress(yTiledBuf.gpuAddress, index: 3)
+                args.setAddress(yTiledBuf.gpuAddress, index: 4)
+                encoder.setComputePipelineState(tiledPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (outF + 31) / 32, height: (rows + 31) / 32, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            }
+
+            let yNax = unsafe Array(UnsafeBufferPointer(start: yNaxBuf.contents().bindMemory(to: Float.self, capacity: rows * outF), count: rows * outF))
+            let yTiled = unsafe Array(UnsafeBufferPointer(start: yTiledBuf.contents().bindMemory(to: Float.self, capacity: rows * outF), count: rows * outF))
+            var maxCpuErr: Double = 0
+            var maxTiledErr: Float = 0
+            for r in 0 ..< rows {
+                for o in 0 ..< outF {
+                    var acc: Double = Double(bias[o])
+                    for k in 0 ..< inF {
+                        acc += Double(x[r * inF + k]) * Double(wRaw[o * inF + k])
+                    }
+                    let gelu = 0.5 * acc * (1.0 + erf(acc * 0.7071067811865475))
+                    let ref = gelu + Double(resInit[r * outF + o])
+                    maxCpuErr = max(maxCpuErr, abs(Double(yNax[r * outF + o]) - ref))
+                    maxTiledErr = max(maxTiledErr, abs(yNax[r * outF + o] - yTiled[r * outF + o]))
+                }
+            }
+            XCTAssertLessThan(maxCpuErr, 1e-5, "vocello_mimi_linear_nax_f32 vs FP64 maxErr=\(maxCpuErr)")
+            XCTAssertLessThan(maxTiledErr, 1e-5, "vocello_mimi_linear_nax_f32 vs tiled maxErr=\(maxTiledErr)")
+
+            // Hostile anti-TF32 check: 1.0 * 1.0 + (2^-12) * 1.0 + (-1.0) * 1.0 = 2^-12 (TF32 truncates 2^-12 to 0!).
+            var hx = [Float](repeating: 0, count: 64 * 64)
+            var hw = [Float](repeating: 0, count: 64 * 64)
+            let eps: Float = 1.0 / 4096.0 // 2^-12, below TF32 10-bit mantissa!
+            for r in 0 ..< 64 {
+                hx[r * 64 + 0] = 1.0 + eps
+                hx[r * 64 + 1] = -1.0
+            }
+            for o in 0 ..< 64 {
+                hw[o * 64 + 0] = 1.0
+                hw[o * 64 + 1] = 1.0
+            }
+            let hxBuf = try runtime.makeSharedBuffer(copying: hx, label: "NAX.TF32.X")
+            let hwBuf = try runtime.makeSharedBuffer(copying: hw, label: "NAX.TF32.W")
+            let hyBuf = try runtime.makeSharedBuffer(byteCount: 64 * 64 * 4, label: "NAX.TF32.Y")
+            let hpBuf = try runtime.makeConstantBuffer(
+                LinearParams(rows: 64, inFeatures: 64, outFeatures: 64, flags: 0),
+                label: "NAX.TF32.P"
+            )
+            try runtime.submitAndWait(temporaryBuffers: [hxBuf, hwBuf, hyBuf, hpBuf]) { encoder, args in
+                args.setAddress(hxBuf.gpuAddress, index: 0)
+                args.setAddress(hwBuf.gpuAddress, index: 1)
+                args.setAddress(hyBuf.gpuAddress, index: 2)
+                args.setAddress(hyBuf.gpuAddress, index: 3)
+                args.setAddress(hyBuf.gpuAddress, index: 4)
+                args.setAddress(hpBuf.gpuAddress, index: 5)
+                encoder.setComputePipelineState(naxPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: 1, height: 1, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            }
+            let hy = unsafe Array(UnsafeBufferPointer(start: hyBuf.contents().bindMemory(to: Float.self, capacity: 64 * 64), count: 64 * 64))
+            for v in hy {
+                XCTAssertEqual(v, eps, accuracy: 1e-7, "Apple10 NAX linear must preserve strict FP32 mantissa (no TF32 rounding)")
+            }
+        }
+
+        // 2. vocello_mimi_conv1d_nax_f32: both K=1 fast path (addRes aliased + postSnake + clampUnit)
+        // AND K=7 dilation=3 with histLen > 0, preElu, and padMode=1 edge clamp!
+        struct Conv1dParams: BitwiseCopyable {
+            var inLen, outLen, inChannels, outChannels, kernelSize, stride, dilation, padLeft, padMode, flags, histLen: UInt32
+        }
+        do {
+            let naxPipe = try runtime.pipeline(named: "vocello_mimi_conv1d_nax_f32")
+            let outLen = 37, inC = 72, outC = 70
+
+            // 2a. K=1 fast path with bias(1) | addRes(4, aliased) | clampUnit(8) | postSnake(16) = 29
+            let x1 = (0 ..< outLen * inC).map { _ in nextF(0.35) }
+            let w1 = (0 ..< outC * inC).map { _ in nextF(0.15) }
+            let b1 = (0 ..< outC).map { _ in nextF(0.05) }
+            let res1 = (0 ..< outLen * outC).map { _ in nextF(0.2) }
+            let snakeLUT = (0 ..< outC).map { _ in SIMD2<Float>(0.5 + abs(nextF(0.5)), 0.5 + abs(nextF(0.5))) }
+
+            let x1Buf = try runtime.makeSharedBuffer(copying: x1, label: "NAX.C1.X")
+            let w1Buf = try runtime.makeSharedBuffer(copying: w1, label: "NAX.C1.W")
+            let b1Buf = try runtime.makeSharedBuffer(copying: b1, label: "NAX.C1.B")
+            let y1Buf = try runtime.makeSharedBuffer(copying: res1, label: "NAX.C1.Y")
+            let s1Buf = try runtime.makeSharedBuffer(copying: snakeLUT, label: "NAX.C1.S")
+            let p1Buf = try runtime.makeConstantBuffer(
+                Conv1dParams(
+                    inLen: UInt32(outLen), outLen: UInt32(outLen), inChannels: UInt32(inC), outChannels: UInt32(outC),
+                    kernelSize: 1, stride: 1, dilation: 1, padLeft: 0, padMode: 0, flags: 29, histLen: 0
+                ),
+                label: "NAX.C1.P"
+            )
+            try runtime.submitAndWait(temporaryBuffers: [x1Buf, w1Buf, b1Buf, y1Buf, s1Buf, p1Buf]) { encoder, args in
+                args.setAddress(x1Buf.gpuAddress, index: 0)
+                args.setAddress(w1Buf.gpuAddress, index: 1)
+                args.setAddress(b1Buf.gpuAddress, index: 2)
+                args.setAddress(y1Buf.gpuAddress, index: 3)
+                args.setAddress(y1Buf.gpuAddress, index: 4) // aliased residual
+                args.setAddress(p1Buf.gpuAddress, index: 5)
+                args.setAddress(s1Buf.gpuAddress, index: 6)
+                args.setAddress(x1Buf.gpuAddress, index: 7)
+                encoder.setComputePipelineState(naxPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (outC + 63) / 64, height: (outLen + 63) / 64, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            }
+            let y1 = unsafe Array(UnsafeBufferPointer(start: y1Buf.contents().bindMemory(to: Float.self, capacity: outLen * outC), count: outLen * outC))
+            var maxC1Err: Double = 0
+            for t in 0 ..< outLen {
+                for co in 0 ..< outC {
+                    var acc = Double(b1[co])
+                    for ci in 0 ..< inC {
+                        acc += Double(x1[t * inC + ci]) * Double(w1[co * inC + ci])
+                    }
+                    acc += Double(res1[t * outC + co])
+                    let sn = snakeLUT[co]
+                    let s = sin(acc * Double(sn.x))
+                    acc = acc + Double(sn.y) * s * s
+                    acc = min(1.0, max(-1.0, acc))
+                    maxC1Err = max(maxC1Err, abs(Double(y1[t * outC + co]) - acc))
+                }
+            }
+            XCTAssertLessThan(maxC1Err, 1e-5, "vocello_mimi_conv1d_nax_f32 K=1 fast path maxErr=\(maxC1Err)")
+
+            // 2b. K=7 dilation=3 with split history (histLen=5), padLeft=13, padMode=1 (edge clamp), preElu(2) + bias(1)
+            let kSize = 7, dilation = 3, histLen = 5, padLeft = 13
+            let totalInLen = histLen + outLen
+            let histData = (0 ..< histLen * inC).map { _ in nextF(0.35) }
+            let newData = (0 ..< outLen * inC).map { _ in nextF(0.35) }
+            let fullX = histData + newData
+            let w7 = (0 ..< outC * inC * kSize).map { _ in nextF(0.08) }
+            let b7 = (0 ..< outC).map { _ in nextF(0.05) }
+            let hBuf = try runtime.makeSharedBuffer(copying: histData, label: "NAX.C7.H")
+            let nxBuf = try runtime.makeSharedBuffer(copying: newData, label: "NAX.C7.X")
+            let w7Buf = try runtime.makeSharedBuffer(copying: w7, label: "NAX.C7.W")
+            let b7Buf = try runtime.makeSharedBuffer(copying: b7, label: "NAX.C7.B")
+            let y7Buf = try runtime.makeSharedBuffer(byteCount: outLen * outC * 4, label: "NAX.C7.Y")
+            let p7Buf = try runtime.makeConstantBuffer(
+                Conv1dParams(
+                    inLen: UInt32(totalInLen), outLen: UInt32(outLen), inChannels: UInt32(inC), outChannels: UInt32(outC),
+                    kernelSize: UInt32(kSize), stride: 1, dilation: UInt32(dilation),
+                    padLeft: UInt32(padLeft), padMode: 1, flags: 3, histLen: UInt32(histLen)
+                ),
+                label: "NAX.C7.P"
+            )
+            try runtime.submitAndWait(temporaryBuffers: [hBuf, nxBuf, w7Buf, b7Buf, y7Buf, p7Buf]) { encoder, args in
+                args.setAddress(nxBuf.gpuAddress, index: 0)
+                args.setAddress(w7Buf.gpuAddress, index: 1)
+                args.setAddress(b7Buf.gpuAddress, index: 2)
+                args.setAddress(y7Buf.gpuAddress, index: 3)
+                args.setAddress(y7Buf.gpuAddress, index: 4)
+                args.setAddress(p7Buf.gpuAddress, index: 5)
+                args.setAddress(y7Buf.gpuAddress, index: 6)
+                args.setAddress(hBuf.gpuAddress, index: 7)
+                encoder.setComputePipelineState(naxPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (outC + 63) / 64, height: (outLen + 63) / 64, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            }
+            let y7 = unsafe Array(UnsafeBufferPointer(start: y7Buf.contents().bindMemory(to: Float.self, capacity: outLen * outC), count: outLen * outC))
+            var maxC7Err: Double = 0
+            for t in 0 ..< outLen {
+                for co in 0 ..< outC {
+                    var acc = Double(b7[co])
+                    for k in 0 ..< kSize {
+                        let rawIdx = t + k * dilation - padLeft
+                        let idx = min(totalInLen - 1, max(0, rawIdx))
+                        for ci in 0 ..< inC {
+                            let xv = Double(fullX[idx * inC + ci])
+                            let act = xv > 0 ? xv : (exp(xv) - 1.0)
+                            acc += act * Double(w7[(co * inC + ci) * kSize + k])
+                        }
+                    }
+                    maxC7Err = max(maxC7Err, abs(Double(y7[t * outC + co]) - acc))
+                }
+            }
+            XCTAssertLessThan(maxC7Err, 1e-5, "vocello_mimi_conv1d_nax_f32 K=7 dilated+hist+padMode1+preElu maxErr=\(maxC7Err)")
+        }
+
+        // 3. vocello_mimi_conv_transpose1d_nax_f32: stride=4, K=8, partial tiles (qCount=35, inC=72, outC=70),
+        // split history (histLen=1) and dropLeft=4!
+        struct ConvTParams: BitwiseCopyable {
+            var inLen, outLen, inChannels, outChannels, kernelSize, stride, dropLeft, flags, histLen: UInt32
+        }
+        do {
+            let naxPipe = try runtime.pipeline(named: "vocello_mimi_conv_transpose1d_nax_f32")
+            let tiledPipe = try runtime.pipeline(named: "vocello_mimi_conv_transpose1d_tiled_f32")
+            let inNew = 34, histLen = 1, totalIn = histLen + inNew
+            let stride = 4, kSize = 8, dropLeft = stride, outLen = inNew * stride
+            let inC = 72, outC = 70
+            let hData = (0 ..< histLen * inC).map { _ in nextF(0.35) }
+            let xData = (0 ..< inNew * inC).map { _ in nextF(0.35) }
+            let fullX = hData + xData
+            let wT = (0 ..< inC * outC * kSize).map { _ in nextF(0.08) }
+            let bT = (0 ..< outC).map { _ in nextF(0.05) }
+
+            let hBuf = try runtime.makeSharedBuffer(copying: hData, label: "NAX.CT.H")
+            let xBuf = try runtime.makeSharedBuffer(copying: xData, label: "NAX.CT.X")
+            let wBuf = try runtime.makeSharedBuffer(copying: wT, label: "NAX.CT.W")
+            let bBuf = try runtime.makeSharedBuffer(copying: bT, label: "NAX.CT.B")
+            let yNaxBuf = try runtime.makeSharedBuffer(byteCount: outLen * outC * 4, label: "NAX.CT.YNax")
+            let yTiledBuf = try runtime.makeSharedBuffer(byteCount: outLen * outC * 4, label: "NAX.CT.YTiled")
+            let pBuf = try runtime.makeConstantBuffer(
+                ConvTParams(
+                    inLen: UInt32(totalIn), outLen: UInt32(outLen), inChannels: UInt32(inC), outChannels: UInt32(outC),
+                    kernelSize: UInt32(kSize), stride: UInt32(stride), dropLeft: UInt32(dropLeft),
+                    flags: 1, histLen: UInt32(histLen)
+                ),
+                label: "NAX.CT.P"
+            )
+            let qCount = (outLen + dropLeft + stride - 1) / stride
+            try runtime.submitAndWait(temporaryBuffers: [hBuf, xBuf, wBuf, bBuf, yNaxBuf, yTiledBuf, pBuf]) { encoder, args in
+                args.setAddress(xBuf.gpuAddress, index: 0)
+                args.setAddress(wBuf.gpuAddress, index: 1)
+                args.setAddress(bBuf.gpuAddress, index: 2)
+                args.setAddress(yNaxBuf.gpuAddress, index: 3)
+                args.setAddress(pBuf.gpuAddress, index: 4)
+                args.setAddress(hBuf.gpuAddress, index: 5)
+                encoder.setComputePipelineState(naxPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (outC + 63) / 64, height: (qCount + 63) / 64, depth: stride),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+
+                args.setAddress(yTiledBuf.gpuAddress, index: 3)
+                encoder.setComputePipelineState(tiledPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (outC + 31) / 32, height: (qCount + 31) / 32, depth: stride),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            }
+            let yNax = unsafe Array(UnsafeBufferPointer(start: yNaxBuf.contents().bindMemory(to: Float.self, capacity: outLen * outC), count: outLen * outC))
+            let yTiled = unsafe Array(UnsafeBufferPointer(start: yTiledBuf.contents().bindMemory(to: Float.self, capacity: outLen * outC), count: outLen * outC))
+            var maxCTErr: Double = 0
+            var maxCTTiledErr: Float = 0
+            for outIdx in 0 ..< outLen {
+                let rawOut = outIdx + dropLeft
+                for co in 0 ..< outC {
+                    var acc = Double(bT[co])
+                    for k in 0 ..< kSize {
+                        let num = rawOut - k
+                        if num >= 0 && (num % stride == 0) {
+                            let ti = num / stride
+                            if ti < totalIn {
+                                for ci in 0 ..< inC {
+                                    acc += Double(fullX[ti * inC + ci]) * Double(wT[(ci * outC + co) * kSize + k])
+                                }
+                            }
+                        }
+                    }
+                    maxCTErr = max(maxCTErr, abs(Double(yNax[outIdx * outC + co]) - acc))
+                    maxCTTiledErr = max(maxCTTiledErr, abs(yNax[outIdx * outC + co] - yTiled[outIdx * outC + co]))
+                }
+            }
+            XCTAssertLessThan(maxCTErr, 1e-5, "vocello_mimi_conv_transpose1d_nax_f32 vs FP64 maxErr=\(maxCTErr)")
+            XCTAssertLessThan(maxCTTiledErr, 1e-5, "vocello_mimi_conv_transpose1d_nax_f32 vs tiled maxErr=\(maxCTTiledErr)")
+        }
+    }
+
     private static func makeVowelsLowGoldenClip() -> [Float] {
         func env(_ pos: Double, _ len: Double) -> Double {
             if pos < 0 || pos > len { return 0.0 }

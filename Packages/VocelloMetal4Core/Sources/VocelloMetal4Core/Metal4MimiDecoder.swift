@@ -203,7 +203,7 @@ public final class Metal4MimiDecoder {
         let resUnits: [ResUnitWeights] // dilations 1, 3, 9
     }
 
-    private final class StreamingState {
+    fileprivate final class StreamingState {
         var transformerOffset: Int = 0
         var kvCapacity: Int = 0
         var kCaches: [any MTLBuffer] = []
@@ -361,6 +361,48 @@ public final class Metal4MimiDecoder {
         }
     }
 
+    fileprivate struct HistorySlot {
+        let inOffsetBytes: Int
+        let outOffsetBytes: Int
+        let inFrames: Int
+        let saveFrames: Int
+        let channels: Int
+    }
+
+    fileprivate struct SubmittedForward {
+        let ticket: Metal4Runtime.SubmissionTicket
+        let finalWavBuf: any MTLBuffer
+        let finalSamples: Int
+        let histOutBuf: any MTLBuffer
+        let savedHistFrames: [(slot: HistorySlot, actualSaved: Int)]
+        let totalKVFrames: Int
+        let state: StreamingState?
+    }
+
+    /// In-flight asynchronous Mimi streaming decode submitted on `Metal4Runtime`'s bounded
+    /// 3-slot command ring so the next Talker frame can encode and overlap on the GPU.
+    /// Callers MUST finalize via `finishStreamingStep(_:)` or release via
+    /// `discardPendingStreamingStep(_:)` before submitting another Mimi forward pass.
+    public final class PendingStreamingStep {
+        fileprivate let submitted: SubmittedForward?
+        fileprivate let state: StreamingState?
+        fileprivate let isNewState: Bool
+        fileprivate let didSubmitRingWrite: Bool
+        fileprivate var isConsumed: Bool = false
+
+        fileprivate init(
+            submitted: SubmittedForward?,
+            state: StreamingState?,
+            isNewState: Bool,
+            didSubmitRingWrite: Bool
+        ) {
+            self.submitted = submitted
+            self.state = state
+            self.isNewState = isNewState
+            self.didSubmitRingWrite = didSubmitRingWrite
+        }
+    }
+
     #if os(iOS)
     private static let maxPooledStreamingFrames = 14
     #else
@@ -397,10 +439,13 @@ public final class Metal4MimiDecoder {
 
     private let rvqDecodePipe: any MTLComputePipelineState
     private let linearPipe: any MTLComputePipelineState
+    private let linearNaxPipe: (any MTLComputePipelineState)?
     private let conv1dTiledPipe: any MTLComputePipelineState
+    private let conv1dNaxPipe: (any MTLComputePipelineState)?
     private let conv1d1DPipe: any MTLComputePipelineState
     private let conv1dOutput96Pipe: any MTLComputePipelineState
     private let convT1dPipe: any MTLComputePipelineState
+    private let convT1dNaxPipe: (any MTLComputePipelineState)?
     private let dwConvPipe: any MTLComputePipelineState
     private let snakePipe: any MTLComputePipelineState
     private let rmsNormPipe: any MTLComputePipelineState
@@ -411,6 +456,8 @@ public final class Metal4MimiDecoder {
     private let sdpaPipe: any MTLComputePipelineState
 
     private var streamState: StreamingState?
+    private var lastSubmittedEvent: UInt64 = 0
+    private var activePendingStep: PendingStreamingStep?
 
     public convenience init(
         weightsURL: URL,
@@ -453,10 +500,13 @@ public final class Metal4MimiDecoder {
 
         self.rvqDecodePipe = try runtime.pipeline(named: "vocello_mimi_rvq_decode_f32")
         self.linearPipe = try runtime.pipeline(named: "vocello_mimi_linear_tiled_f32")
+        self.linearNaxPipe = runtime.capabilities.supportsApple10 ? try runtime.pipeline(named: "vocello_mimi_linear_nax_f32") : nil
         self.conv1dTiledPipe = try runtime.pipeline(named: "vocello_mimi_conv1d_tiled_f32")
+        self.conv1dNaxPipe = runtime.capabilities.supportsApple10 ? try runtime.pipeline(named: "vocello_mimi_conv1d_nax_f32") : nil
         self.conv1d1DPipe = try runtime.pipeline(named: "vocello_mimi_conv1d_1d_f32")
         self.conv1dOutput96Pipe = try runtime.pipeline(named: "vocello_mimi_output_conv_96to1_f32")
         self.convT1dPipe = try runtime.pipeline(named: "vocello_mimi_conv_transpose1d_tiled_f32")
+        self.convT1dNaxPipe = runtime.capabilities.supportsApple10 ? try runtime.pipeline(named: "vocello_mimi_conv_transpose1d_nax_f32") : nil
         self.dwConvPipe = try runtime.pipeline(named: "vocello_mimi_dwconv1d_f32")
         self.snakePipe = try runtime.pipeline(named: "vocello_mimi_snake_beta_f32")
         self.rmsNormPipe = try runtime.pipeline(named: "vocello_mimi_rmsnorm_f32")
@@ -775,6 +825,17 @@ public final class Metal4MimiDecoder {
     }
 
     deinit {
+        if let pending = activePendingStep {
+            pending.isConsumed = true
+            activePendingStep = nil
+            if !runtime.drainAllInFlightSubmissions(timeoutMS: 2_500) {
+                runtime.markPoisoned()
+            }
+            if pending.isNewState, let kvRes = pending.state?.kvResidency {
+                runtime.detachResidencySet(kvRes)
+                pending.state?.kvResidency = nil
+            }
+        }
         runtime.drainCompletedSubmissions()
         releaseScratchPool()
         if let kvRes = streamState?.kvResidency {
@@ -879,23 +940,40 @@ public final class Metal4MimiDecoder {
     /// Incrementally decodes `frameCount` new codec frames using persistent KV cache and exact
     /// overlap-and-discard conv histories (bit-identical to full-sequence decode across chunk sizes).
     public func streamingStep(codes: [Int32], frameCount: Int) throws -> [Float] {
+        let pending = try beginStreamingStep(codes: codes, frameCount: frameCount)
+        return try finishStreamingStep(pending)
+    }
+
+    /// Submits a streaming Mimi decode chunk asynchronously onto `Metal4Runtime`'s bounded command
+    /// ring without blocking the caller, returning a `PendingStreamingStep` that MUST be completed
+    /// via `finishStreamingStep(_:)` or torn down via `discardPendingStreamingStep(_:)`.
+    public func beginStreamingStep(codes: [Int32], frameCount: Int) throws -> PendingStreamingStep {
         try validateCodes(codes, frameCount: frameCount)
-        if frameCount == 0 { return [] }
+        if frameCount == 0 {
+            return PendingStreamingStep(submitted: nil, state: nil, isNewState: false, didSubmitRingWrite: false)
+        }
+        guard activePendingStep == nil else {
+            throw Metal4Error.invalidInput("Mimi decoder already has an unfinalized PendingStreamingStep.")
+        }
         wake()
         let isNewState = (streamState == nil)
         let state = streamState ?? StreamingState(upsampleCount: upsampleStages.count, blockCount: decoderBlocks.count)
         var didSubmitRingWrite = false
         do {
-            let output = try runForward(
+            let submitted = try submitForward(
                 codes: codes,
                 frameCount: frameCount,
                 state: state,
                 didSubmitRingWrite: &didSubmitRingWrite
             )
-            if isNewState {
-                streamState = state
-            }
-            return output
+            let pending = PendingStreamingStep(
+                submitted: submitted,
+                state: state,
+                isNewState: isNewState,
+                didSubmitRingWrite: didSubmitRingWrite
+            )
+            activePendingStep = pending
+            return pending
         } catch {
             if isNewState {
                 if let kvRes = state.kvResidency {
@@ -911,8 +989,76 @@ public final class Metal4MimiDecoder {
         }
     }
 
+    /// Waits for an asynchronously submitted `PendingStreamingStep`, validates finite output, and
+    /// commits updated streaming conv histories and KV offset.
+    public func finishStreamingStep(_ pending: PendingStreamingStep) throws -> [Float] {
+        guard !pending.isConsumed else {
+            throw Metal4Error.invalidInput("Mimi PendingStreamingStep was already finalized or discarded.")
+        }
+        guard let submitted = pending.submitted, let state = pending.state else {
+            pending.isConsumed = true
+            return []
+        }
+        guard activePendingStep === pending else {
+            pending.isConsumed = true
+            throw Metal4Error.invalidInput("Mimi PendingStreamingStep was invalidated by a streaming state reset.")
+        }
+        pending.isConsumed = true
+        activePendingStep = nil
+        do {
+            let output = try completeForward(submitted)
+            if pending.isNewState {
+                streamState = state
+            }
+            return output
+        } catch {
+            if pending.isNewState {
+                if let kvRes = state.kvResidency {
+                    runtime.detachResidencySet(kvRes)
+                    state.kvResidency = nil
+                }
+            } else if pending.didSubmitRingWrite {
+                resetStreamingState()
+            }
+            throw error
+        }
+    }
+
+    /// Fail-closed unwind for an in-flight `PendingStreamingStep` when the caller cancels or hits
+    /// an error before `finishStreamingStep(_:)`. Waits boundedly for GPU completion before
+    /// detaching any newly created KV residency or resetting ring-overwritten streaming state.
+    public func discardPendingStreamingStep(_ pending: PendingStreamingStep) {
+        guard !pending.isConsumed else { return }
+        pending.isConsumed = true
+        guard let submitted = pending.submitted, let state = pending.state else {
+            return
+        }
+        guard activePendingStep === pending else { return }
+        activePendingStep = nil
+        try? runtime.waitForSubmission(submitted.ticket, timeoutMS: 2_500)
+        if pending.isNewState {
+            if let kvRes = state.kvResidency {
+                runtime.detachResidencySet(kvRes)
+                state.kvResidency = nil
+            }
+        } else if pending.didSubmitRingWrite {
+            resetStreamingState()
+        }
+    }
+
     /// Clears all streaming KV cache and convolutional histories, releasing GPU KV buffers immediately.
     public func resetStreamingState() {
+        if let pending = activePendingStep {
+            pending.isConsumed = true
+            activePendingStep = nil
+            if !runtime.drainAllInFlightSubmissions(timeoutMS: 2_500) {
+                runtime.markPoisoned()
+            }
+            if pending.isNewState, let kvRes = pending.state?.kvResidency {
+                runtime.detachResidencySet(kvRes)
+                pending.state?.kvResidency = nil
+            }
+        }
         if let kvRes = streamState?.kvResidency {
             runtime.detachResidencySet(kvRes)
         }
@@ -922,8 +1068,13 @@ public final class Metal4MimiDecoder {
     /// Captures a compact, immutable copy of the current streaming state (A-26).
     /// When `slidingWindow` is active (PA-16), only the last `min(transformerOffset, slidingWindow)`
     /// logical KV frames are retained, keeping snapshot size O(window).
+    /// Fails closed (`nil`) if an asynchronous `PendingStreamingStep` or prior Mimi GPU submission is still in flight.
     public func snapshotStreamingState() -> StreamingSnapshot? {
-        guard let state = streamState else { return nil }
+        guard activePendingStep == nil,
+              (try? runtime.requireEventCompleted(lastSubmittedEvent)) != nil,
+              let state = streamState else {
+            return nil
+        }
         let used = state.transformerOffset
         let kvDim = configuration.numAttentionHeads * configuration.headDim
         let keepFrames = configuration.slidingWindow.map { min(used, $0) } ?? used
@@ -980,6 +1131,10 @@ public final class Metal4MimiDecoder {
 
     /// Restores a previously captured streaming state snapshot (A-26).
     public func restoreStreamingState(_ snapshot: StreamingSnapshot) throws {
+        guard activePendingStep == nil else {
+            throw Metal4Error.invalidInput("Mimi decoder has an unfinalized PendingStreamingStep.")
+        }
+        try runtime.requireEventCompleted(lastSubmittedEvent)
         guard snapshot.transformerOffset >= 0,
               snapshot.transformerOffset <= configuration.maxPositionEmbeddings,
               snapshot.upsampleDWHists.count == upsampleStages.count,
@@ -1213,6 +1368,25 @@ public final class Metal4MimiDecoder {
         state: StreamingState?,
         didSubmitRingWrite: inout Bool
     ) throws -> [Float] {
+        let submitted = try submitForward(
+            codes: codes,
+            frameCount: T,
+            state: state,
+            didSubmitRingWrite: &didSubmitRingWrite
+        )
+        return try completeForward(submitted)
+    }
+
+    private func submitForward(
+        codes: [Int32],
+        frameCount T: Int,
+        state: StreamingState?,
+        didSubmitRingWrite: inout Bool
+    ) throws -> SubmittedForward {
+        guard activePendingStep == nil else {
+            throw Metal4Error.invalidInput("Mimi decoder has an unfinalized PendingStreamingStep.")
+        }
+        try runtime.requireEventCompleted(lastSubmittedEvent)
         let cfg = configuration
         let posOffset = state?.transformerOffset ?? 0
         let totalKVFrames = posOffset + T
@@ -1306,13 +1480,6 @@ public final class Metal4MimiDecoder {
 
         // If streaming, pack all incoming causal histories into ONE tiny input buffer and allocate
         // ONE tiny output buffer to capture trailing frames inside the same single command buffer!
-        struct HistorySlot {
-            let inOffsetBytes: Int
-            let outOffsetBytes: Int
-            let inFrames: Int
-            let saveFrames: Int
-            let channels: Int
-        }
         var histInData = Data()
         var histOutByteTotal = 0
         func allocHistSlot(existing: [Float], maxFrames: Int, channels: Int) -> HistorySlot {
@@ -1551,7 +1718,6 @@ public final class Metal4MimiDecoder {
         let countParamBuf: any MTLBuffer
 
         if state != nil && T <= Self.maxPooledStreamingFrames {
-            try runtime.requireIdle()
             let pool = try acquireStreamingScratchPool(
                 actBytes: actBytes,
                 codesBytes: codesBytes,
@@ -1661,12 +1827,21 @@ public final class Metal4MimiDecoder {
             args.setAddress(outBuf.gpuAddress, index: 3)
             args.setAddress((resBuf ?? outBuf).gpuAddress, index: 4)
             args.setAddress(linParamBuf.gpuAddress + UInt64(pIdx * slotStride), index: 5)
-            encoder.setComputePipelineState(linearPipe)
-            encoder.setArgumentTable(args)
-            encoder.dispatchThreadgroups(
-                threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 31) / 32, height: (rows + 31) / 32, depth: 1),
-                threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
-            )
+            if let naxPipe = linearNaxPipe, rows >= 32 && w.inFeatures >= 64 && w.outFeatures >= 64 {
+                encoder.setComputePipelineState(naxPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 63) / 64, height: (rows + 63) / 64, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            } else {
+                encoder.setComputePipelineState(linearPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 31) / 32, height: (rows + 31) / 32, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            }
         }
 
         func histAddr(for slot: HistorySlot?, fallback: any MTLBuffer) -> UInt64 {
@@ -1707,7 +1882,14 @@ public final class Metal4MimiDecoder {
             let snakeAddr = postSnake.map { snakeTableBuf.gpuAddress + UInt64($0.tableByteOffset) } ?? outBuf.gpuAddress
             args.setAddress(snakeAddr, index: 6)
             args.setAddress(hAddr, index: 7)
-            if w.inChannels >= 16 && w.outChannels >= 16 {
+            if let naxPipe = conv1dNaxPipe, outLen >= 32 && w.inChannels >= 64 && w.outChannels >= 64 {
+                encoder.setComputePipelineState(naxPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (w.outChannels + 63) / 64, height: (outLen + 63) / 64, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            } else if w.inChannels >= 16 && w.outChannels >= 16 {
                 encoder.setComputePipelineState(conv1dTiledPipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
@@ -1737,12 +1919,21 @@ public final class Metal4MimiDecoder {
             args.setAddress(convTParamBuf.gpuAddress + UInt64(pIdx * slotStride), index: 4)
             args.setAddress(histAddr(for: histSlot, fallback: inBuf), index: 5)
             let qCount = (outLen + dropLeft + w.stride - 1) / w.stride
-            encoder.setComputePipelineState(convT1dPipe)
-            encoder.setArgumentTable(args)
-            encoder.dispatchThreadgroups(
-                threadgroupsPerGrid: MTLSize(width: (w.outChannels + 31) / 32, height: (qCount + 31) / 32, depth: w.stride),
-                threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
-            )
+            if let naxPipe = convT1dNaxPipe, qCount >= 32 && w.inChannels >= 64 && w.outChannels >= 64 {
+                encoder.setComputePipelineState(naxPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (w.outChannels + 63) / 64, height: (qCount + 63) / 64, depth: w.stride),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            } else {
+                encoder.setComputePipelineState(convT1dPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (w.outChannels + 31) / 32, height: (qCount + 31) / 32, depth: w.stride),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            }
         }
 
         func encSnake(
@@ -1804,7 +1995,7 @@ public final class Metal4MimiDecoder {
             didSubmitRingWrite = true
         }
 
-        try runtime.submitAndWait(temporaryBuffers: tempBuffers, retainedBuffers: retainedExtra) { encoder, args in
+        let ticket = try runtime.submitAsync(temporaryBuffers: tempBuffers, retainedBuffers: retainedExtra) { encoder, args in
             // --- Stage 1: Split-RVQ decode -> bufA [T, 512] ---
             args.setAddress(codesBuf.gpuAddress, index: 0)
             args.setAddress(rvqRefsBuf.gpuAddress, index: 1)
@@ -2100,9 +2291,25 @@ public final class Metal4MimiDecoder {
             encConv(encoder, args, inBuf: liveBuf, histSlot: outConvSlot, w: outputConv, outBuf: scratchBuf, outLen: finalSamples, pIdx: pOutConv)
             finalWavBuf = scratchBuf
         }
+        lastSubmittedEvent = ticket.eventValue
+        return SubmittedForward(
+            ticket: ticket,
+            finalWavBuf: finalWavBuf,
+            finalSamples: finalSamples,
+            histOutBuf: histOutBuf,
+            savedHistFrames: savedHistFrames,
+            totalKVFrames: totalKVFrames,
+            state: state
+        )
+    }
 
+    private func completeForward(_ submitted: SubmittedForward) throws -> [Float] {
+        try runtime.waitForSubmission(submitted.ticket)
+        try runtime.requireNotPoisoned()
+
+        let finalSamples = submitted.finalSamples
         var result = [Float](repeating: 0, count: finalSamples)
-        let ptr = unsafe finalWavBuf.contents().bindMemory(to: Float.self, capacity: finalSamples)
+        let ptr = unsafe submitted.finalWavBuf.contents().bindMemory(to: Float.self, capacity: finalSamples)
         result.withUnsafeMutableBytes { dst in
             if let base = dst.baseAddress {
                 _ = unsafe memcpy(base, ptr, finalSamples * 4)
@@ -2114,9 +2321,10 @@ public final class Metal4MimiDecoder {
         }
 
         // Persist updated streaming histories & KV offset ONLY after GPU execution & finite check succeed.
-        if let state {
-            state.transformerOffset = totalKVFrames
-            let histBase = unsafe histOutBuf.contents()
+        if let state = submitted.state {
+            state.transformerOffset = submitted.totalKVFrames
+            let histBase = unsafe submitted.histOutBuf.contents()
+            let savedHistFrames = submitted.savedHistFrames
             func readSaved(_ idx: Int) -> [Float] {
                 let entry = savedHistFrames[idx]
                 let count = entry.actualSaved * entry.slot.channels

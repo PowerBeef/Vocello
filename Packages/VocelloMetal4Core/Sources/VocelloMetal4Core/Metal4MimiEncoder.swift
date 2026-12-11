@@ -159,7 +159,9 @@ public final class Metal4MimiEncoder {
     private let acousticCodebooks: [CodebookWeights]
 
     private let linearPipe: any MTLComputePipelineState
+    private let linearNaxPipe: (any MTLComputePipelineState)?
     private let conv1dTiledPipe: any MTLComputePipelineState
+    private let conv1dNaxPipe: (any MTLComputePipelineState)?
     private let conv1d1DPipe: any MTLComputePipelineState
     private let layerNormPipe: any MTLComputePipelineState
     private let scaleAddResPipe: any MTLComputePipelineState
@@ -223,7 +225,9 @@ public final class Metal4MimiEncoder {
         self.mapped = mapped
 
         self.linearPipe = try runtime.pipeline(named: "vocello_mimi_linear_tiled_f32")
+        self.linearNaxPipe = runtime.capabilities.supportsApple10 ? try runtime.pipeline(named: "vocello_mimi_linear_nax_f32") : nil
         self.conv1dTiledPipe = try runtime.pipeline(named: "vocello_mimi_conv1d_tiled_f32")
+        self.conv1dNaxPipe = runtime.capabilities.supportsApple10 ? try runtime.pipeline(named: "vocello_mimi_conv1d_nax_f32") : nil
         self.conv1d1DPipe = try runtime.pipeline(named: "vocello_mimi_conv1d_1d_f32")
         self.layerNormPipe = try runtime.pipeline(named: "vocello_mimi_layernorm_f32")
         self.scaleAddResPipe = try runtime.pipeline(named: "vocello_mimi_scale_add_residual_f32")
@@ -728,7 +732,14 @@ public final class Metal4MimiEncoder {
             args.setAddress(convParamBuf.gpuAddress + UInt64(pIdx * slotStride), index: 5)
             args.setAddress(outBuf.gpuAddress, index: 6)
             args.setAddress(inBuf.gpuAddress, index: 7)
-            if w.inChannels >= 16 && w.outChannels >= 16 {
+            if let naxPipe = conv1dNaxPipe, outLen >= 32 && w.inChannels >= 64 && w.outChannels >= 64 {
+                encoder.setComputePipelineState(naxPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (w.outChannels + 63) / 64, height: (outLen + 63) / 64, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            } else if w.inChannels >= 16 && w.outChannels >= 16 {
                 encoder.setComputePipelineState(conv1dTiledPipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
@@ -761,12 +772,21 @@ public final class Metal4MimiEncoder {
             args.setAddress(outBuf.gpuAddress, index: 3)
             args.setAddress(outBuf.gpuAddress, index: 4)
             args.setAddress(linParamBuf.gpuAddress + UInt64(pIdx * slotStride), index: 5)
-            encoder.setComputePipelineState(linearPipe)
-            encoder.setArgumentTable(args)
-            encoder.dispatchThreadgroups(
-                threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 31) / 32, height: (rows + 31) / 32, depth: 1),
-                threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
-            )
+            if let naxPipe = linearNaxPipe, rows >= 32 && w.inFeatures >= 64 && w.outFeatures >= 64 {
+                encoder.setComputePipelineState(naxPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 63) / 64, height: (rows + 63) / 64, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            } else {
+                encoder.setComputePipelineState(linearPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 31) / 32, height: (rows + 31) / 32, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+            }
         }
 
         func encRVQStep(

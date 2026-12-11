@@ -1,6 +1,9 @@
 #include <metal_stdlib>
 #include <metal_simdgroup_matrix>
+#include <metal_tensor>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
 using namespace metal;
+using namespace mpp::tensor_ops;
 
 // ---------------------------------------------------------------------------
 // Qwen3-TTS 12Hz Mimi Speech Tokenizer (Decoder & Encoder) Metal 4 Kernels
@@ -287,6 +290,61 @@ kernel void vocello_mimi_linear_tiled_f32(
 }
 
 // ---------------------------------------------------------------------------
+// 2B. Apple10+ NAX Strict-FP32 Linear GEMM: Y = X * W^T (+ bias, GELU, residual)
+//     Uses mpp::tensor_ops::matmul2d (64x64, transpose_right=true, relaxed_precision=false).
+//     Grid: (ceil(outFeatures / 64), ceil(rows / 64), 1), TG: (128, 1, 1)
+// ---------------------------------------------------------------------------
+kernel void vocello_mimi_linear_nax_f32(
+    device float* x [[buffer(0)]],
+    device float* weight [[buffer(1)]],
+    device const float* bias [[buffer(2)]],
+    device float* y [[buffer(3)]],
+    device const float* residual [[buffer(4)]],
+    constant MimiLinearParams& p [[buffer(5)]],
+    uint2 tgid [[threadgroup_position_in_grid]]
+) {
+    const uint colBase = tgid.x * 64u;
+    const uint rowBase = tgid.y * 64u;
+    const int32_t M = int32_t(p.rows);
+    const int32_t N = int32_t(p.outFeatures);
+    const int32_t K = int32_t(p.inFeatures);
+    const bool hasBias = (p.flags & 1u) != 0u;
+    const bool postGelu = (p.flags & 2u) != 0u;
+    const bool addRes = (p.flags & 4u) != 0u;
+
+    auto A = tensor<device float, dextents<int32_t, 2>, tensor_inline>(x, dextents<int32_t, 2>(K, M));
+    auto B = tensor<device float, dextents<int32_t, 2>, tensor_inline>(weight, dextents<int32_t, 2>(K, N));
+
+    constexpr auto desc = matmul2d_descriptor(
+        64, 64, static_cast<int>(dynamic_extent),
+        false, true, false,
+        matmul2d_descriptor::mode::multiply
+    );
+    matmul2d<desc, execution_simdgroups<4>> op;
+    auto mA = A.slice(0, int32_t(rowBase));
+    auto mB = B.slice(0, int32_t(colBase));
+    auto cT = op.get_destination_cooperative_tensor<decltype(mA), decltype(mB), float>();
+    op.run(mA, mB, cT);
+
+    #pragma unroll
+    for (uint16_t i = 0; i < cT.get_capacity(); ++i) {
+        if (cT.is_valid_element(i)) {
+            auto idx = cT.get_multidimensional_index(i);
+            uint c = colBase + uint(idx[0]);
+            uint r = rowBase + uint(idx[1]);
+            if (r < p.rows && c < p.outFeatures) {
+                float val = cT[i];
+                if (hasBias) val += bias[c];
+                if (postGelu) val = mimi_gelu(val);
+                uint64_t outIdx = uint64_t(r) * uint64_t(p.outFeatures) + uint64_t(c);
+                if (addRes) val += residual[outIdx];
+                y[outIdx] = val;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 3A. Tiled Strict-FP32 simdgroup_float8x8 Conv1d reading ZERO-COPY PyTorch [cOut, cIn, K]
 // ---------------------------------------------------------------------------
 kernel void vocello_mimi_conv1d_tiled_f32(
@@ -412,6 +470,160 @@ kernel void vocello_mimi_conv1d_tiled_f32(
                 val = (val < -1.0f) ? -1.0f : ((val > 1.0f) ? 1.0f : val);
             }
             y[outIdx] = val;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3A-NAX. Apple10+ NAX Strict-FP32 Conv1d (64x64x32 tile, zero output SRAM)
+//         Grid: (ceil(outChannels / 64), ceil(outLen / 64), 1), TG: (128, 1, 1)
+// ---------------------------------------------------------------------------
+kernel void vocello_mimi_conv1d_nax_f32(
+    device const float* x [[buffer(0)]],
+    device const float* weight [[buffer(1)]], // PyTorch layout [cOut, cIn, K]
+    device const float* bias [[buffer(2)]],
+    device float* y [[buffer(3)]],
+    device const float* residual [[buffer(4)]],
+    constant MimiConv1dParams& p [[buffer(5)]],
+    device const float2* postSnake [[buffer(6)]],
+    device const float* hist [[buffer(7)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]]
+) {
+    const uint coBase = tgid.x * 64u;
+    const uint tBase = tgid.y * 64u;
+    const uint cIn = p.inChannels;
+    const uint K = p.kernelSize;
+    const bool hasBias = (p.flags & 1u) != 0u;
+    const bool preElu = (p.flags & 2u) != 0u;
+    const bool addRes = (p.flags & 4u) != 0u;
+    const bool clampUnit = (p.flags & 8u) != 0u;
+    const bool hasPostSnake = (p.flags & 16u) != 0u;
+
+    threadgroup float xTile[64 * 32]; // [M=64, K=32] -> 8 KB
+    threadgroup float wTile[64 * 32]; // [N=64, K=32] -> 8 KB (transpose_right=true)
+
+    auto tA = tensor<threadgroup float, extents<int32_t, 32, 64>, tensor_inline>(xTile, extents<int32_t, 32, 64>());
+    auto tB = tensor<threadgroup float, extents<int32_t, 32, 64>, tensor_inline>(wTile, extents<int32_t, 32, 64>());
+
+    constexpr auto desc = matmul2d_descriptor(
+        64, 64, 32,
+        false, true, false,
+        matmul2d_descriptor::mode::multiply_accumulate
+    );
+    matmul2d<desc, execution_simdgroups<4>> op;
+    auto cT = op.get_destination_cooperative_tensor<decltype(tA), decltype(tB), float>();
+    #pragma unroll
+    for (uint16_t i = 0; i < cT.get_capacity(); ++i) {
+        if (cT.is_valid_element(i)) cT[i] = 0.0f;
+    }
+
+    // 128 threads: 16 rows x 8 col-groups (4 floats each) x 4 row-stripes = 64 x 32!
+    const uint rowSub = tid >> 3;         // 0..15
+    const uint col4 = (tid & 7u) << 2;    // 0, 4, 8, ..., 28
+
+    for (uint k = 0; k < K; ++k) {
+        device const float* xRows[4];
+        #pragma unroll
+        for (uint s = 0; s < 4u; ++s) {
+            uint tOutLoad = tBase + s * 16u + rowSub;
+            int64_t tIn = int64_t(tOutLoad) * int64_t(p.stride) + int64_t(k) * int64_t(p.dilation) - int64_t(p.padLeft);
+            bool xValid = (tOutLoad < p.outLen);
+            if (p.padMode == 1u) {
+                if (tIn < 0) tIn = 0;
+                else if (tIn >= int64_t(p.inLen)) tIn = int64_t(p.inLen) - 1;
+            } else {
+                xValid = xValid && (tIn >= 0) && (tIn < int64_t(p.inLen));
+            }
+            if (xValid) {
+                uint tU = uint(tIn);
+                xRows[s] = (tU < p.histLen)
+                    ? (hist + uint64_t(tU) * uint64_t(cIn))
+                    : (x + uint64_t(tU - p.histLen) * uint64_t(cIn));
+            } else {
+                xRows[s] = nullptr;
+            }
+        }
+
+        for (uint ciBase = 0; ciBase < cIn; ciBase += 32u) {
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+
+            uint ci = ciBase + col4;
+            bool full4 = (ci + 3u) < cIn;
+            #pragma unroll
+            for (uint s = 0; s < 4u; ++s) {
+                uint rLoc = s * 16u + rowSub;
+                uint xIdx = rLoc * 32u + col4;
+                device const float* xr = xRows[s];
+                if (xr != nullptr && full4) {
+                    float4 xv = float4(*(device const packed_float4*)(xr + ci));
+                    if (preElu) {
+                        xv = float4(mimi_elu(xv.x), mimi_elu(xv.y), mimi_elu(xv.z), mimi_elu(xv.w));
+                    }
+                    xTile[xIdx + 0u] = xv.x;
+                    xTile[xIdx + 1u] = xv.y;
+                    xTile[xIdx + 2u] = xv.z;
+                    xTile[xIdx + 3u] = xv.w;
+                } else {
+                    for (uint u = 0; u < 4u; ++u) {
+                        float xv = (xr != nullptr && (ci + u) < cIn) ? xr[ci + u] : 0.0f;
+                        if (preElu && xr != nullptr && (ci + u) < cIn) xv = mimi_elu(xv);
+                        xTile[xIdx + u] = xv;
+                    }
+                }
+
+                uint coLoad = coBase + rLoc;
+                uint wIdx = rLoc * 32u + col4;
+                if (coLoad < p.outChannels) {
+                    uint64_t wOutBase = uint64_t(coLoad) * uint64_t(cIn) * uint64_t(K);
+                    if (K == 1u && full4) {
+                        float4 wv = float4(*(device const packed_float4*)(weight + wOutBase + uint64_t(ci)));
+                        wTile[wIdx + 0u] = wv.x;
+                        wTile[wIdx + 1u] = wv.y;
+                        wTile[wIdx + 2u] = wv.z;
+                        wTile[wIdx + 3u] = wv.w;
+                    } else {
+                        for (uint u = 0; u < 4u; ++u) {
+                            uint cIdx = ci + u;
+                            wTile[wIdx + u] = (cIdx < cIn)
+                                ? weight[wOutBase + uint64_t(cIdx) * uint64_t(K) + uint64_t(k)]
+                                : 0.0f;
+                        }
+                    }
+                } else {
+                    wTile[wIdx + 0u] = 0.0f;
+                    wTile[wIdx + 1u] = 0.0f;
+                    wTile[wIdx + 2u] = 0.0f;
+                    wTile[wIdx + 3u] = 0.0f;
+                }
+            }
+
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            op.run(tA, tB, cT);
+        }
+    }
+
+    #pragma unroll
+    for (uint16_t i = 0; i < cT.get_capacity(); ++i) {
+        if (cT.is_valid_element(i)) {
+            auto idx = cT.get_multidimensional_index(i);
+            uint co = coBase + uint(idx[0]);
+            uint tOut = tBase + uint(idx[1]);
+            if (tOut < p.outLen && co < p.outChannels) {
+                float val = cT[i];
+                if (hasBias) val += bias[co];
+                uint64_t outIdx = uint64_t(tOut) * uint64_t(p.outChannels) + uint64_t(co);
+                if (addRes) val += residual[outIdx];
+                if (hasPostSnake) {
+                    float2 sp = postSnake[co];
+                    float s = sin(val * sp.x);
+                    val = fma(sp.y, s * s, val);
+                }
+                if (clampUnit) {
+                    val = (val < -1.0f) ? -1.0f : ((val > 1.0f) ? 1.0f : val);
+                }
+                y[outIdx] = val;
+            }
         }
     }
 }
@@ -659,6 +871,129 @@ kernel void vocello_mimi_conv_transpose1d_tiled_f32(
             float val = outTile[idx];
             if (hasBias) val += bias[co];
             y[uint64_t(tOut) * uint64_t(cOut) + uint64_t(co)] = val;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4B. Apple10+ NAX Phase-Grouped Strict-FP32 ConvTranspose1d (64x64x32 tile)
+//     Grid: (ceil(cOut / 64), ceil(qCount / 64), stride), TG: (128, 1, 1)
+// ---------------------------------------------------------------------------
+kernel void vocello_mimi_conv_transpose1d_nax_f32(
+    device const float* x [[buffer(0)]],
+    device const float* weight [[buffer(1)]], // PyTorch layout [cIn, cOut, K]
+    device const float* bias [[buffer(2)]],
+    device float* y [[buffer(3)]],
+    constant MimiConvTranspose1dParams& p [[buffer(4)]],
+    device const float* hist [[buffer(5)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]]
+) {
+    const uint coBase = tgid.x * 64u;
+    const uint qBase = tgid.y * 64u;
+    const uint phase = tgid.z;
+    const uint cIn = p.inChannels;
+    const uint cOut = p.outChannels;
+    const uint K = p.kernelSize;
+    const bool hasBias = (p.flags & 1u) != 0u;
+
+    threadgroup float xTile[64 * 32]; // [M=64, K=32] -> 8 KB
+    threadgroup float wTile[64 * 32]; // [N=64, K=32] -> 8 KB (transpose_right=true)
+
+    auto tA = tensor<threadgroup float, extents<int32_t, 32, 64>, tensor_inline>(xTile, extents<int32_t, 32, 64>());
+    auto tB = tensor<threadgroup float, extents<int32_t, 32, 64>, tensor_inline>(wTile, extents<int32_t, 32, 64>());
+
+    constexpr auto desc = matmul2d_descriptor(
+        64, 64, 32,
+        false, true, false,
+        matmul2d_descriptor::mode::multiply_accumulate
+    );
+    matmul2d<desc, execution_simdgroups<4>> op;
+    auto cT = op.get_destination_cooperative_tensor<decltype(tA), decltype(tB), float>();
+    #pragma unroll
+    for (uint16_t i = 0; i < cT.get_capacity(); ++i) {
+        if (cT.is_valid_element(i)) cT[i] = 0.0f;
+    }
+
+    const uint rowSub = tid >> 3;      // 0..15 (for xTile [64, 32])
+    const uint col4 = (tid & 7u) << 2; // 0, 4, ..., 28
+    const uint wCiSub = tid >> 4;      // 0..7  (for coalesced wTile [cIn, cOut, K])
+    const uint wCo4 = (tid & 15u) << 2; // 0, 4, ..., 60 (16 adjacent threads -> 64 adjacent co!)
+
+    for (uint k = phase; k < K; k += p.stride) {
+        device const float* xRows[4];
+        #pragma unroll
+        for (uint s = 0; s < 4u; ++s) {
+            uint qLoad = qBase + s * 16u + rowSub;
+            int64_t tIn = int64_t(qLoad) - int64_t(k / p.stride);
+            if (tIn >= 0 && tIn < int64_t(p.inLen)) {
+                uint tU = uint(tIn);
+                xRows[s] = (tU < p.histLen)
+                    ? (hist + uint64_t(tU) * uint64_t(cIn))
+                    : (x + uint64_t(tU - p.histLen) * uint64_t(cIn));
+            } else {
+                xRows[s] = nullptr;
+            }
+        }
+
+        for (uint ciBase = 0; ciBase < cIn; ciBase += 32u) {
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+
+            uint ci = ciBase + col4;
+            bool full4 = (ci + 3u) < cIn;
+            #pragma unroll
+            for (uint s = 0; s < 4u; ++s) {
+                uint rLoc = s * 16u + rowSub;
+                uint xIdx = rLoc * 32u + col4;
+                device const float* xr = xRows[s];
+                if (xr != nullptr && full4) {
+                    float4 xv = float4(*(device const packed_float4*)(xr + ci));
+                    xTile[xIdx + 0u] = xv.x;
+                    xTile[xIdx + 1u] = xv.y;
+                    xTile[xIdx + 2u] = xv.z;
+                    xTile[xIdx + 3u] = xv.w;
+                } else {
+                    for (uint u = 0; u < 4u; ++u) {
+                        xTile[xIdx + u] = (xr != nullptr && (ci + u) < cIn) ? xr[ci + u] : 0.0f;
+                    }
+                }
+
+                // Coalesced along cOut for PyTorch [cIn, cOut, K] layout!
+                uint ciLoc = s * 8u + wCiSub;
+                uint cIdx = ciBase + ciLoc;
+                if (cIdx < cIn) {
+                    uint64_t wCiBase = uint64_t(cIdx) * uint64_t(cOut);
+                    for (uint u = 0; u < 4u; ++u) {
+                        uint coLoc = wCo4 + u;
+                        uint coLoad = coBase + coLoc;
+                        wTile[coLoc * 32u + ciLoc] = (coLoad < cOut)
+                            ? weight[(wCiBase + uint64_t(coLoad)) * uint64_t(K) + uint64_t(k)]
+                            : 0.0f;
+                    }
+                } else {
+                    for (uint u = 0; u < 4u; ++u) {
+                        wTile[(wCo4 + u) * 32u + ciLoc] = 0.0f;
+                    }
+                }
+            }
+
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            op.run(tA, tB, cT);
+        }
+    }
+
+    #pragma unroll
+    for (uint16_t i = 0; i < cT.get_capacity(); ++i) {
+        if (cT.is_valid_element(i)) {
+            auto idx = cT.get_multidimensional_index(i);
+            uint co = coBase + uint(idx[0]);
+            uint q = qBase + uint(idx[1]);
+            int64_t tOut = int64_t(q) * int64_t(p.stride) + int64_t(phase) - int64_t(p.dropLeft);
+            if (tOut >= 0 && tOut < int64_t(p.outLen) && co < cOut) {
+                float val = cT[i];
+                if (hasBias) val += bias[co];
+                y[uint64_t(tOut) * uint64_t(cOut) + uint64_t(co)] = val;
+            }
         }
     }
 }

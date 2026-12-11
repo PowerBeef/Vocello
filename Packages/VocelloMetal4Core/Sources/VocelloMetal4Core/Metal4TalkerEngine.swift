@@ -552,6 +552,7 @@ public final class Metal4TalkerEngine {
 
     private var decodeState: DecodeState?
     private var prefillScratchPool: PrefillScratchPool?
+    private var lastSubmittedEvent: UInt64 = 0
 
     public convenience init(
         weightsURL: URL,
@@ -1535,7 +1536,7 @@ public final class Metal4TalkerEngine {
                     "Rotating KV cache cannot process multi-token batch (seqLen=\(seqLen)) past keep+window (\(keep + window)); step seqLen == 1 after wraparound."
                 )
             }
-            try runtime.requireIdle()
+            try runtime.requireEventCompleted(lastSubmittedEvent)
             try ensureTalkerKVCapacity(state: state, requiredTotalFrames: totalFrames)
 
             var tempBuffers: [any MTLBuffer] = []
@@ -1666,7 +1667,7 @@ public final class Metal4TalkerEngine {
                 didSubmitRotatingWraparound = true
             }
 
-            try runtime.submitAndWait(temporaryBuffers: tempBuffers, retainedBuffers: retained) { encoder, args in
+            let frameTicket = try runtime.submitAsync(temporaryBuffers: tempBuffers, retainedBuffers: retained) { encoder, args in
                 // Step 0: If continuation decode, assemble tActA = nextTextEmbedInBuf + readCodecBuf on GPU!
                 if !isPrefillMode {
                     args.setAddress(state.nextTextEmbedInBuf.gpuAddress, index: 0)
@@ -1737,6 +1738,8 @@ public final class Metal4TalkerEngine {
                     nextCodecTargetBuf: writeCodecBuf
                 )
             }
+            lastSubmittedEvent = frameTicket.eventValue
+            try runtime.waitForSubmission(frameTicket)
 
             // Read back 16 Int32 codes + 2 Float introspection scalars (72 bytes total!).
             var codes = [Int32](repeating: 0, count: cfg.numCodeGroups)
@@ -1787,7 +1790,7 @@ public final class Metal4TalkerEngine {
                         _ = unsafe memcpy(state.talkerSampleParamBuf.contents(), base, src.count)
                     }
                 }
-                try runtime.submitAndWait(temporaryBuffers: [], retainedBuffers: retained) { encoder, args in
+                let redrawTicket = try runtime.submitAsync(temporaryBuffers: [], retainedBuffers: retained) { encoder, args in
                     args.setAddress(state.logitsBuf.gpuAddress, index: 0)
                     args.setAddress(state.seenMaskBuf.gpuAddress, index: 1)
                     args.setAddress(state.codesOutBuf.gpuAddress, index: 2)
@@ -1807,6 +1810,8 @@ public final class Metal4TalkerEngine {
                         nextCodecTargetBuf: writeCodecBuf
                     )
                 }
+                lastSubmittedEvent = redrawTicket.eventValue
+                try runtime.waitForSubmission(redrawTicket)
                 codes.withUnsafeMutableBytes { dst in
                     if let base = dst.baseAddress {
                         _ = unsafe memcpy(base, state.codesOutBuf.contents(), cfg.numCodeGroups * 4)

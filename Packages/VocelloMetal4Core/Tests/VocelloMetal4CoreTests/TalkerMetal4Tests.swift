@@ -897,6 +897,78 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(stepOuts[1]).codes, b1.codes)
     }
 
+    func testSyntheticTalkerCPHeadDim128AndNoMTPSuppressFirstEOS() throws {
+        let runtime = try TestMetal4Runtime.make()
+
+        // 1. Exercise production cpHeadDim == 128 on both B=1 and B=2 across FP32 and FP16 KV caches.
+        let url128 = try Self.writeSyntheticTalker(
+            withMTP: false,
+            seed: Self.synthASeed ^ 0xC128,
+            numTalkerLayers: 1,
+            headDim: 128,
+            cpHeadDimOverride: 128
+        )
+        defer { try? FileManager.default.removeItem(at: url128) }
+
+        for precision in [Metal4TalkerEngine.KVCachePrecision.fp32, .fp16] {
+            let eng = try Metal4TalkerEngine(
+                weightsURL: url128, runtime: runtime,
+                mropeSection: [24, 20, 20], codecEosTokenId: 50, codecVocabSize: 48,
+                kvCachePrecision: precision
+            )
+            XCTAssertEqual(eng.configuration.cpHeadDim, 128)
+            XCTAssertFalse(eng.configuration.hasMTPProjection)
+            let prefill = try eng.embedTextProjected(tokenIDs: [1, 5, 12])
+            let trail = try eng.embedTextProjected(tokenIDs: [7])
+
+            let f0 = try eng.generateFrame(
+                inputEmbeddings: prefill, seqLen: 3,
+                talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: 0, allowsEOS: false
+            )
+            let f1 = try eng.generateFrame(
+                nextTextEmbed: trail,
+                talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: 1, allowsEOS: false
+            )
+            XCTAssertTrue(f0.entropy.isFinite && f1.entropy.isFinite)
+
+            let batch = try eng.makeBatchSession(batchSize: 2, cacheMode: .linear)
+            let bf0 = try batch.prefillSlot(0, inputEmbeddings: prefill, seqLen: 3, allowsEOS: false)
+            _ = try batch.prefillSlot(1, inputEmbeddings: prefill, seqLen: 3, allowsEOS: false)
+            let stepOuts = try batch.decodeBatchStep(inputs: [
+                .init(nextTextEmbed: trail, talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: 1, allowsEOS: false),
+                .init(nextTextEmbed: trail, talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: 1, allowsEOS: false),
+            ])
+            XCTAssertEqual(bf0.codes, f0.codes, "cpHeadDim=128 (\(precision)) prefill B=2 must match B=1")
+            XCTAssertEqual(try XCTUnwrap(stepOuts[0]).codes, f1.codes, "cpHeadDim=128 (\(precision)) decode B=2 slot 0 must match B=1")
+            XCTAssertEqual(try XCTUnwrap(stepOuts[1]).codes, f1.codes, "cpHeadDim=128 (\(precision)) decode B=2 slot 1 must match B=1")
+        }
+
+        // 2. Exercise suppressFirstEOS redraw path when withMTP == false (zero-blit direct CP hidden reuse).
+        let urlNoMTP = try Self.writeSyntheticTalker(
+            withMTP: false,
+            seed: Self.synthBSeed ^ 0xE051,
+            numTalkerLayers: 1,
+            boostEOSBias: 30.0
+        )
+        defer { try? FileManager.default.removeItem(at: urlNoMTP) }
+        let engNoMTP = try Metal4TalkerEngine(
+            weightsURL: urlNoMTP, runtime: runtime,
+            mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48,
+            kvCachePrecision: .fp32
+        )
+        XCTAssertFalse(engNoMTP.configuration.hasMTPProjection)
+        let prompt = try engNoMTP.embedTextProjected(tokenIDs: [1, 5, 12])
+        let suppressed = try engNoMTP.generateFrame(
+            inputEmbeddings: prompt, seqLen: 3,
+            talkerSampling: .greedy(), subtalkerSampling: .greedy(),
+            stepIndex: 0, allowsEOS: true, suppressFirstEOS: true
+        )
+        XCTAssertTrue(suppressed.didSuppressEOS)
+        XCTAssertFalse(suppressed.isEOS)
+        XCTAssertNotEqual(suppressed.codes[0], 50)
+        XCTAssertEqual(suppressed.codes.count, engNoMTP.configuration.numCodeGroups)
+    }
+
     // MARK: - Deterministic Synthetic Safetensors Builder
 
     static func writeSyntheticTalker(
@@ -910,6 +982,7 @@ final class TalkerMetal4Tests: XCTestCase {
         boostEOSBias: Float? = nil,
         corruptTensorRow: (name: String, row: Int)? = nil,
         headDim: Int = 16,
+        cpHeadDimOverride: Int? = nil,
         oddVocab: Bool = false,
         force8ByteDataStart: Bool = false
     ) throws -> URL {
@@ -991,8 +1064,10 @@ final class TalkerMetal4Tests: XCTestCase {
         let textVocab = 64, vocab = oddVocab ? 65 : 64
         let cpHidden = withMTP ? ((headDim == 128) ? 64 : 32) : hidden
         let cpInter = (headDim == 128) ? 128 : 64
-        let cpLayers = 2, cpQ = 4, cpKV = 2
-        let cpHeadDim = (headDim == 128) ? 16 : (withMTP ? 8 : 16)
+        let cpLayers = 2
+        let cpQ = (cpHeadDimOverride == 128) ? 2 : 4
+        let cpKV = (cpHeadDimOverride == 128) ? 1 : 2
+        let cpHeadDim = cpHeadDimOverride ?? ((headDim == 128) ? 16 : (withMTP ? 8 : 16))
         let cpVocab = oddVocab ? 33 : 32, cpHeads = 3, gs = 32
 
         addQuant("talker.model.text_embedding", outF: textVocab, inF: hidden, bits: 8, gs: gs, scale: 0.4, forceQuant: true)

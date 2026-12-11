@@ -501,7 +501,12 @@ public final class Metal4Qwen3Synthesizer {
                 mimiDuration += mimiStart.elapsed
             }
         }
+        var pendingMimi: Metal4MimiDecoder.PendingStreamingStep?
         defer {
+            if let pending = pendingMimi {
+                mimiDecoder.discardPendingStreamingStep(pending)
+                pendingMimi = nil
+            }
             if request.streaming {
                 mimiDecoder.resetStreamingState()
             }
@@ -519,6 +524,18 @@ public final class Metal4Qwen3Synthesizer {
         var decodeDuration = Duration.zero
         var finishReason: FinishReason = .maximumTokens
         var eosSuppression = request.eosSuppressionFrames.map(EOSSuppressionWindow.init(frames:))
+
+        func finalizePendingMimiIfNeeded() throws {
+            guard let pending = pendingMimi else { return }
+            pendingMimi = nil
+            let mStart = ContinuousClock.now
+            let chunk = try Metal4Qwen3Signposts.measure("Audio Decoder", log: stepLog) {
+                try mimiDecoder.finishStreamingStep(pending)
+            }
+            mimiDuration += mStart.elapsed
+            audio.append(contentsOf: chunk)
+            try onAudioChunk?(chunk)
+        }
 
         for step in 0 ..< request.maxNewTokens {
             if isCancelled?() == true { throw CancellationError() }
@@ -560,6 +577,11 @@ public final class Metal4Qwen3Synthesizer {
                 eosSuppression?.open(atGeneratedCodeCount: codes.count)
             }
 
+            // Collect any steady-state Mimi chunk that ran asynchronously ahead of this Talker step,
+            // checking cancellation first so a late cancel never emits an extra preview chunk.
+            if isCancelled?() == true { throw CancellationError() }
+            try finalizePendingMimiIfNeeded()
+
             entropies.append(frame.entropy)
             eosProbs.append(frame.eosProbability)
             if frame.isEOS {
@@ -575,20 +597,33 @@ public final class Metal4Qwen3Synthesizer {
                 if pendingStreamFrames >= required {
                     if isCancelled?() == true { throw CancellationError() }
                     let mStart = ContinuousClock.now
-                    let chunk = try Metal4Qwen3Signposts.measure("Audio Decoder", log: stepLog) {
-                        try mimiDecoder.streamingStep(codes: pendingStreamFlat, frameCount: pendingStreamFrames)
+                    if emittedFirstChunk && (step + 1) < request.maxNewTokens {
+                        // Steady-state chunk: submit asynchronously on the 3-slot command ring so
+                        // Talker step `step + 1` encodes and runs right behind Mimi with zero stall.
+                        pendingMimi = try Metal4Qwen3Signposts.measure("Audio Decoder", log: stepLog) {
+                            try mimiDecoder.beginStreamingStep(codes: pendingStreamFlat, frameCount: pendingStreamFrames)
+                        }
+                        mimiDuration += mStart.elapsed
+                        pendingStreamFlat.removeAll(keepingCapacity: true)
+                        pendingStreamFrames = 0
+                    } else {
+                        // First chunk (preserve minimum TTFA) or final possible step: synchronous decode.
+                        let chunk = try Metal4Qwen3Signposts.measure("Audio Decoder", log: stepLog) {
+                            try mimiDecoder.streamingStep(codes: pendingStreamFlat, frameCount: pendingStreamFrames)
+                        }
+                        mimiDuration += mStart.elapsed
+                        audio.append(contentsOf: chunk)
+                        pendingStreamFlat.removeAll(keepingCapacity: true)
+                        pendingStreamFrames = 0
+                        emittedFirstChunk = true
+                        try onAudioChunk?(chunk)
                     }
-                    mimiDuration += mStart.elapsed
-                    audio.append(contentsOf: chunk)
-                    pendingStreamFlat.removeAll(keepingCapacity: true)
-                    pendingStreamFrames = 0
-                    emittedFirstChunk = true
-                    try onAudioChunk?(chunk)
                 }
             }
         }
 
         if isCancelled?() == true { throw CancellationError() }
+        try finalizePendingMimiIfNeeded()
 
         if request.streaming {
             if pendingStreamFrames > 0 {

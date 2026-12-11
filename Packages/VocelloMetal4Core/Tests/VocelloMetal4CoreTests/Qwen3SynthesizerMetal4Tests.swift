@@ -1225,4 +1225,143 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         XCTAssertEqual(dirRes2.codes, dirRes.codes)
         XCTAssertEqual(dirRes2.audio, dirRes.audio)
     }
+
+    func testSyntheticStreamingOverlapParityCancellationAndEOSUnwind() throws {
+        let runtime = try TestMetal4Runtime.make()
+        let talkerURL = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: true, seed: 0x5441_4C4B_2026_5501)
+        let eosURL = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: true, seed: 0x5441_4C4B_2026_5502, boostEOSBias: 30.0)
+        let decURL = try MimiCodecMetal4Tests.makeSyntheticDecoderSafetensors()
+        defer {
+            try? FileManager.default.removeItem(at: talkerURL)
+            try? FileManager.default.removeItem(at: eosURL)
+            try? FileManager.default.removeItem(at: decURL)
+        }
+
+        let cfg = makeSyntheticConfig()
+        let tok = SyntheticChatTokenizer(vocabSize: 64)
+        let talker = try Metal4TalkerEngine(
+            weightsURL: talkerURL, runtime: runtime,
+            mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 32, kvCachePrecision: .fp32
+        )
+        let dec = try Metal4MimiDecoder(weightsURL: decURL, runtime: runtime, slidingWindow: 16)
+        let synth = Metal4Qwen3Synthesizer(
+            runtime: runtime, config: cfg, tokenizer: tok, talker: talker, mimiDecoder: dec
+        )
+
+        // 1. Steady-state overlapped streaming (firstChunkFrames=2, laterChunkFrames=2, maxNewTokens=7 ->
+        // emits chunk 0 sync at step 1, submits chunk 1 async at step 3 overlapped with Talker step 4,
+        // submits chunk 2 async at step 5 overlapped with Talker step 6, plus 1-frame tail) must match
+        // non-streaming bit-for-bit!
+        let nonStream = try synth.synthesize(.init(
+            text: "Overlap parity",
+            language: "english",
+            mode: .customVoice(speaker: "ryan", instruct: nil),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 7,
+            minimumFramesBeforeEOS: 7,
+            streaming: false,
+            applyWatermark: false
+        ))
+        var streamChunks: [[Float]] = []
+        let overlapped = try synth.synthesize(.init(
+            text: "Overlap parity",
+            language: "english",
+            mode: .customVoice(speaker: "ryan", instruct: nil),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 7,
+            minimumFramesBeforeEOS: 7,
+            streaming: true,
+            firstChunkFrames: 2,
+            laterChunkFrames: 2,
+            applyWatermark: false
+        ), onAudioChunk: { chunk in
+            streamChunks.append(chunk)
+        })
+        XCTAssertEqual(overlapped.codes, nonStream.codes)
+        XCTAssertEqual(overlapped.audio, nonStream.audio, "Overlapped streaming synthesis must be bit-exact vs non-streaming")
+        XCTAssertEqual(streamChunks.count, 4, "Expected 4 streaming chunks (2+2+2+1)")
+        XCTAssertEqual(streamChunks.flatMap { $0 }, nonStream.audio)
+
+        // 2. Cancellation firing right after step 4's Talker decode while step 3's pendingMimi is in flight
+        // MUST throw CancellationError, discard pendingMimi cleanly, and emit ZERO late chunk past chunk 0!
+        var cancelChecks = 0
+        var chunksBeforeCancel = 0
+        XCTAssertThrowsError(try synth.synthesize(.init(
+            text: "Overlap cancel",
+            language: "english",
+            mode: .customVoice(speaker: "ryan", instruct: nil),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 7,
+            minimumFramesBeforeEOS: 7,
+            streaming: true,
+            firstChunkFrames: 2,
+            laterChunkFrames: 2,
+            applyWatermark: false
+        ), onAudioChunk: { _ in
+            chunksBeforeCancel += 1
+        }, isCancelled: {
+            cancelChecks += 1
+            // Cancel right at the post-Talker / pre-finalizePendingMimi check on step 4!
+            // Checks: 1(entry), 2(after prompt), 3(step0), 4(step0 post-talker), 5(step1), 6(step1 post-talker),
+            // 7(step1 chunk0), 8(step2), 9(step2 post-talker), 10(step3), 11(step3 post-talker), 12(step3 chunk1 submit),
+            // 13(step4), 14(step4 post-talker BEFORE finalizePendingMimi!).
+            return cancelChecks >= 14
+        })) { err in
+            XCTAssertTrue(err is CancellationError, "Expected CancellationError, got \(err)")
+        }
+        XCTAssertEqual(chunksBeforeCancel, 1, "Cancellation before finalizePendingMimi must NOT emit chunk 1")
+        XCTAssertFalse(runtime.isPoisoned)
+        XCTAssertFalse(runtime.hasInFlightSubmissions)
+        XCTAssertNil(dec.snapshotStreamingState())
+
+        // Subsequent synthesis after overlapped cancellation must recover bit-identically.
+        let recovered = try synth.synthesize(.init(
+            text: "Overlap parity",
+            language: "english",
+            mode: .customVoice(speaker: "ryan", instruct: nil),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 7,
+            minimumFramesBeforeEOS: 7,
+            streaming: true,
+            firstChunkFrames: 2,
+            laterChunkFrames: 2,
+            applyWatermark: false
+        ))
+        XCTAssertEqual(recovered.audio, nonStream.audio)
+
+        // 3. EOS arriving on step 4 while step 3's pendingMimi is in flight must finalize pendingMimi
+        // and emit both chunk 0 and chunk 1 with finishReason == .endOfSequence.
+        let eosTalker = try Metal4TalkerEngine(
+            weightsURL: eosURL, runtime: runtime,
+            mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 32, kvCachePrecision: .fp32
+        )
+        let eosSynth = Metal4Qwen3Synthesizer(
+            runtime: runtime, config: cfg, tokenizer: tok, talker: eosTalker, mimiDecoder: dec
+        )
+        var eosChunks: [[Float]] = []
+        let eosResult = try eosSynth.synthesize(.init(
+            text: "Overlap EOS",
+            language: "english",
+            mode: .customVoice(speaker: "ryan", instruct: nil),
+            talkerSampling: .greedy(),
+            subtalkerSampling: .greedy(),
+            maxNewTokens: 7,
+            minimumFramesBeforeEOS: 4, // steps 0..3 generate codes; step 4 allows EOS right after step 3 submitted pendingMimi!
+            streaming: true,
+            firstChunkFrames: 2,
+            laterChunkFrames: 2,
+            applyWatermark: false
+        ), onAudioChunk: { chunk in
+            eosChunks.append(chunk)
+        })
+        XCTAssertEqual(eosResult.finishReason, .endOfSequence)
+        XCTAssertEqual(eosResult.codes.count, 4)
+        XCTAssertEqual(eosChunks.count, 2)
+        XCTAssertEqual(eosChunks.flatMap { $0 }, eosResult.audio)
+        XCTAssertEqual(eosResult.audio.count, 4 * dec.configuration.totalUpsample)
+    }
 }

@@ -2650,33 +2650,33 @@ inline void talker_sample_and_introspect_body(
         for (uint i = 0; i < 8u; ++i) totalW += sgFloat[i];
         if (!(totalW > 0.0f) || !isfinite(totalW)) {
             outCodes[p.outCodeOffset] = -1;
-            return;
-        }
-        uint4 rnd = talker_philox4x32_10(
-            uint4(p.stepCounter, p.codebookIndex, 0u, 0u),
-            uint2(p.seedLo, p.seedHi)
-        );
-        // Strictly open-interval uniform in (0, 1) with exact 23-bit mantissa spacing.
-        float u = (float(rnd.x >> 9) + 0.5f) * (1.0f / 8388608.0f);
-        float target = u * totalW;
-        float acc = 0.0f;
-        int32_t chosen = -1;
-        int32_t lastPositive = -1;
-        for (uint i = 0; i < V; ++i) {
-            float w = tgLogits[i];
-            if (w > 0.0f) {
-                lastPositive = int32_t(i);
-                acc += w;
-                if (acc >= target) {
-                    chosen = int32_t(i);
-                    break;
+        } else {
+            uint4 rnd = talker_philox4x32_10(
+                uint4(p.stepCounter, p.codebookIndex, 0u, 0u),
+                uint2(p.seedLo, p.seedHi)
+            );
+            // Strictly open-interval uniform in (0, 1) with exact 23-bit mantissa spacing.
+            float u = (float(rnd.x >> 9) + 0.5f) * (1.0f / 8388608.0f);
+            float target = u * totalW;
+            float acc = 0.0f;
+            int32_t chosen = -1;
+            int32_t lastPositive = -1;
+            for (uint i = 0; i < V; ++i) {
+                float w = tgLogits[i];
+                if (w > 0.0f) {
+                    lastPositive = int32_t(i);
+                    acc += w;
+                    if (acc >= target) {
+                        chosen = int32_t(i);
+                        break;
+                    }
                 }
             }
-        }
-        if (chosen < 0) chosen = lastPositive;
-        outCodes[p.outCodeOffset] = chosen;
-        if (updateSeenMask && chosen >= 0 && uint(chosen) < V) {
-            seenMask[uint(chosen)] = 1u;
+            if (chosen < 0) chosen = lastPositive;
+            outCodes[p.outCodeOffset] = chosen;
+            if (updateSeenMask && chosen >= 0 && uint(chosen) < V) {
+                seenMask[uint(chosen)] = 1u;
+            }
         }
     }
 }
@@ -3967,6 +3967,9 @@ inline void cp_fused_qk_rope_kv_sdpa_body(
             if (lane + 32u < D) sdpaOut[qBase + lane + 32u] = acc1 * invSum;
             if (lane + 64u < D) sdpaOut[qBase + lane + 64u] = acc2 * invSum;
             if (lane + 96u < D) sdpaOut[qBase + lane + 96u] = acc3 * invSum;
+        }
+        if (t + 1u < seqPerRow) {
+            simdgroup_barrier(mem_flags::mem_threadgroup);
         }
     }
 }

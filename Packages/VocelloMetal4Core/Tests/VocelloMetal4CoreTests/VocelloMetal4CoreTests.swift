@@ -299,6 +299,81 @@ final class VocelloMetal4CoreTests: XCTestCase {
         )
     }
 
+    func testMetal4RuntimeAsyncCommandRingOverlapAndOutOfOrderWait() throws {
+        // 1. Sequence-aware CommitFeedbackTracker tolerates out-of-order callbacks and isolates per-seq faults.
+        let tracker = Metal4Runtime.CommitFeedbackTracker()
+        tracker.recordFeedback(sequence: 2, error: "err-2")
+        XCTAssertEqual(tracker.completedSequence, 0)
+        tracker.recordFeedback(sequence: 1, error: nil)
+        XCTAssertEqual(tracker.completedSequence, 2)
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 2, deadline: .now() + .milliseconds(20)),
+            .completed(error: "err-2")
+        )
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 1, deadline: .now() + .milliseconds(20)),
+            .completed(error: nil)
+        )
+
+        // 2. Bounded 3-slot command ring overlaps 2 async GPU submissions on disjoint buffers and supports
+        // out-of-order waitForSubmission + clean retirement on a 3rd submission.
+        let runtime = try requireMetal4Runtime()
+        let pipe = try runtime.pipeline(named: "vocello_philox4x32_10")
+        func submitPhilox(seed: UInt64, count: UInt32) throws -> (Metal4Runtime.SubmissionTicket, any MTLBuffer) {
+            let outBuf = try runtime.makeSharedBuffer(byteCount: Int(count) * 16, label: "ring.out.\(seed)")
+            let seedBuf = try runtime.makeConstantBuffer(seed, label: "ring.seed.\(seed)")
+            let countBuf = try runtime.makeConstantBuffer(count, label: "ring.count.\(seed)")
+            let ticket = try runtime.submitAsync(temporaryBuffers: [outBuf, seedBuf, countBuf]) { encoder, args in
+                args.setAddress(outBuf.gpuAddress, index: 0)
+                args.setAddress(seedBuf.gpuAddress, index: 1)
+                args.setAddress(countBuf.gpuAddress, index: 2)
+                encoder.setComputePipelineState(pipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: max(1, (Int(count) + 31) / 32), height: 1, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
+                )
+            }
+            return (ticket, outBuf)
+        }
+        let (t1, buf1) = try submitPhilox(seed: 101, count: 64)
+        let (t2, buf2) = try submitPhilox(seed: 202, count: 64)
+        XCTAssertEqual(t2.eventValue, t1.eventValue + 1)
+        // Submitting t3 and t4 without waiting exercises `maxInFlightSubmissions` auto-retirement
+        // AND slot-0 wraparound across the 3-slot command allocator ring.
+        let (t3, buf3) = try submitPhilox(seed: 303, count: 64)
+        let (t4, buf4) = try submitPhilox(seed: 101, count: 64)
+        XCTAssertEqual(t3.eventValue, t2.eventValue + 1)
+        XCTAssertEqual(t4.eventValue, t3.eventValue + 1)
+
+        // Encode-closure throw while t3/t4 are in flight must clean up temporary residency
+        // without poisoning the runtime or disrupting active submissions.
+        struct OverlapEncodeError: Error {}
+        let errDummy = try runtime.makeSharedBuffer(byteCount: 64, label: "ring.errDummy")
+        XCTAssertThrowsError(
+            try runtime.submitAsync(temporaryBuffers: [errDummy]) { _, _ in
+                throw OverlapEncodeError()
+            }
+        ) { err in
+            XCTAssertTrue(err is OverlapEncodeError)
+        }
+        XCTAssertFalse(runtime.isPoisoned)
+
+        // Wait out-of-order (t4, then t2, then t3, then t1) and verify all disjoint outputs match.
+        try runtime.waitForSubmission(t4)
+        try runtime.waitForSubmission(t2)
+        try runtime.waitForSubmission(t3)
+        try runtime.waitForSubmission(t1)
+        XCTAssertFalse(runtime.hasInFlightSubmissions)
+        let w1 = unsafe Array(UnsafeBufferPointer(start: buf1.contents().bindMemory(to: UInt32.self, capacity: 256), count: 256))
+        let w2 = unsafe Array(UnsafeBufferPointer(start: buf2.contents().bindMemory(to: UInt32.self, capacity: 256), count: 256))
+        let w3 = unsafe Array(UnsafeBufferPointer(start: buf3.contents().bindMemory(to: UInt32.self, capacity: 256), count: 256))
+        let w4 = unsafe Array(UnsafeBufferPointer(start: buf4.contents().bindMemory(to: UInt32.self, capacity: 256), count: 256))
+        XCTAssertEqual(w1, w4, "Wrapped slot output must match earlier submission bit-for-bit")
+        XCTAssertNotEqual(w1, w2, "Distinct seeds must produce distinct Philox outputs")
+        XCTAssertNotEqual(w2, w3, "Distinct seeds must produce distinct Philox outputs")
+    }
+
     func testMappedSafetensorsMultiPageCoalescingExcludesInteriorColdPages() throws {
         let runtime = try requireMetal4Runtime()
         let tempDir = try makeTempDir()
@@ -1050,6 +1125,15 @@ final class VocelloMetal4CoreTests: XCTestCase {
                 XCTAssertLessThan(result.maxErr, 1e-4, "Mimi streaming schedule \(label) maxErr=\(result.maxErr)")
             }
             let mimiDigest = sha256Floats(whole74)
+            // Strict FP32 NAX on Apple10 and simdgroup_float8x8 on Apple7-9 both match Build 37 bit-for-bit
+            // on the 74-frame canary (0.0 streaming-vs-whole maxErr; <= 1e-4 FP32 reduction-order tolerance across GPU gens).
+            if runtime.capabilities.supportsApple10 {
+                XCTAssertEqual(
+                    mimiDigest,
+                    "10139fd5a342059a2f4a0aa92da29ba745a52bb3328efbf2a46809b390ce7002",
+                    "Mimi 74-frame Apple10 strict-FP32 NAX canary must stay bit-exact with Build 37"
+                )
+            }
             print(
                 "[PHASE0_MIMI_74F] whole=\(fmt2(wholeMs))ms " +
                 "(4,4)=\(fmt2(s4_4.ms))ms/\(s4_4.chunks)c (4,8)=\(fmt2(s4_8.ms))ms/\(s4_8.chunks)c " +

@@ -25,6 +25,9 @@ public final class Metal4Runtime {
 
         private struct State: Sendable {
             var completedSeq: UInt64 = 0
+            /// Sequences whose async feedback callback arrived ahead of an earlier in-flight
+            /// submission; drained contiguously into `completedSeq` (empty on in-order fast path).
+            var outOfOrderCompleted: Set<UInt64> = []
             /// Per-sequence unconsumed fault messages, bounded so cascading faults on later
             /// submissions never overwrite an unconsumed earlier submission's root cause.
             var faultsBySeq: [UInt64: String] = [:]
@@ -42,29 +45,48 @@ public final class Metal4Runtime {
 
         func recordFeedback(error: String?) {
             let semToSignal: DispatchSemaphore? = state.withLock { st in
-                st.completedSeq &+= 1
-                if let error {
-                    if st.faultsBySeq.count >= Self.maxRetainedFaultEntries,
-                       let oldestKey = st.faultsBySeq.keys.min() {
-                        st.faultsBySeq.removeValue(forKey: oldestKey)
-                    }
-                    st.faultsBySeq[st.completedSeq] = error
-                }
-                if let waiter = st.waiter, st.completedSeq >= st.waiterTargetSeq {
-                    st.waiter = nil
-                    return waiter
-                }
-                return nil
+                let nextSeq = max(st.completedSeq, st.outOfOrderCompleted.max() ?? 0) &+ 1
+                return Self.recordFeedbackLocked(sequence: nextSeq, error: error, in: &st)
             }
             semToSignal?.signal()
         }
 
-        private static func consumeFault(for target: UInt64, in st: inout State) -> String? {
-            let err = st.faultsBySeq.removeValue(forKey: target)
-            if !st.faultsBySeq.isEmpty {
-                st.faultsBySeq = st.faultsBySeq.filter { $0.key > target }
+        func recordFeedback(sequence: UInt64, error: String?) {
+            let semToSignal: DispatchSemaphore? = state.withLock { st in
+                Self.recordFeedbackLocked(sequence: sequence, error: error, in: &st)
             }
-            return err
+            semToSignal?.signal()
+        }
+
+        private static func recordFeedbackLocked(
+            sequence: UInt64,
+            error: String?,
+            in st: inout State
+        ) -> DispatchSemaphore? {
+            if let error {
+                if st.faultsBySeq.count >= Self.maxRetainedFaultEntries,
+                   let oldestKey = st.faultsBySeq.keys.min() {
+                    st.faultsBySeq.removeValue(forKey: oldestKey)
+                }
+                st.faultsBySeq[sequence] = error
+            }
+            if sequence == st.completedSeq &+ 1 {
+                st.completedSeq = sequence
+                while st.outOfOrderCompleted.remove(st.completedSeq &+ 1) != nil {
+                    st.completedSeq &+= 1
+                }
+            } else if sequence > st.completedSeq {
+                st.outOfOrderCompleted.insert(sequence)
+            }
+            if let waiter = st.waiter, st.completedSeq >= st.waiterTargetSeq {
+                st.waiter = nil
+                return waiter
+            }
+            return nil
+        }
+
+        private static func consumeFault(for target: UInt64, in st: inout State) -> String? {
+            st.faultsBySeq.removeValue(forKey: target)
         }
 
         func waitForCompletion(target: UInt64, deadline: DispatchTime) -> WaitOutcome {
@@ -112,10 +134,24 @@ public final class Metal4Runtime {
         let residencySet: (any MTLResidencySet)?
     }
 
+    private struct SubmissionSlot {
+        let allocator: any MTL4CommandAllocator
+        let commandBuffer: any MTL4CommandBuffer
+        let argumentTable: any MTL4ArgumentTable
+        var lastEventValue: UInt64 = 0
+    }
+
+    public struct SubmissionTicket: Sendable, Equatable {
+        public let eventValue: UInt64
+    }
+
     public enum ShaderLibrarySource: String, Sendable, Equatable {
         case precompiledMetallib
         case runtimeCompiledSources
     }
+
+    public static let commandSlotCount = 3
+    public static let maxInFlightSubmissions = 2
 
     public let device: any MTLDevice
     public let capabilities: Metal4Capabilities
@@ -123,12 +159,11 @@ public final class Metal4Runtime {
     public let shaderLibrarySource: ShaderLibrarySource
 
     private let queue: any MTL4CommandQueue
-    private let allocator: any MTL4CommandAllocator
-    private let commandBuffer: any MTL4CommandBuffer
+    private var slots: [SubmissionSlot]
+    private var nextSlotIndex: Int = 0
     private let compiler: any MTL4Compiler
     private let libraries: [any MTLLibrary]
     private let sharedEvent: any MTLSharedEvent
-    private let argumentTable: any MTL4ArgumentTable
     private let feedbackTracker = CommitFeedbackTracker()
     private var eventValue: UInt64 = 0
     private var lastCommittedEventValue: UInt64 = 0
@@ -167,16 +202,6 @@ public final class Metal4Runtime {
         }
         self.queue = queue
 
-        guard let allocator = resolvedDevice.makeCommandAllocator() else {
-            throw Metal4Error.resourceCreationFailed("makeCommandAllocator returned nil")
-        }
-        self.allocator = allocator
-
-        guard let cmdBuf = resolvedDevice.makeCommandBuffer() else {
-            throw Metal4Error.resourceCreationFailed("makeCommandBuffer returned nil")
-        }
-        self.commandBuffer = cmdBuf
-
         do {
             self.compiler = try resolvedDevice.makeCompiler(descriptor: MTL4CompilerDescriptor())
         } catch {
@@ -198,11 +223,24 @@ public final class Metal4Runtime {
 
         let argDesc = MTL4ArgumentTableDescriptor()
         argDesc.maxBufferBindCount = self.maxArgumentBuffers
-        do {
-            self.argumentTable = try resolvedDevice.makeArgumentTable(descriptor: argDesc)
-        } catch {
-            throw Metal4Error.resourceCreationFailed("makeArgumentTable failed (\(Self.sanitizedErrorTag(error)))")
+        var builtSlots: [SubmissionSlot] = []
+        builtSlots.reserveCapacity(Self.commandSlotCount)
+        for _ in 0 ..< Self.commandSlotCount {
+            guard let allocator = resolvedDevice.makeCommandAllocator() else {
+                throw Metal4Error.resourceCreationFailed("makeCommandAllocator returned nil")
+            }
+            guard let cmdBuf = resolvedDevice.makeCommandBuffer() else {
+                throw Metal4Error.resourceCreationFailed("makeCommandBuffer returned nil")
+            }
+            let argTable: any MTL4ArgumentTable
+            do {
+                argTable = try resolvedDevice.makeArgumentTable(descriptor: argDesc)
+            } catch {
+                throw Metal4Error.resourceCreationFailed("makeArgumentTable failed (\(Self.sanitizedErrorTag(error)))")
+            }
+            builtSlots.append(SubmissionSlot(allocator: allocator, commandBuffer: cmdBuf, argumentTable: argTable))
         }
+        self.slots = builtSlots
     }
 
     public func availableFunctionNames() -> [String] {
@@ -348,6 +386,10 @@ public final class Metal4Runtime {
         return !hasInFlightSubmissions
     }
 
+    internal func markPoisoned() {
+        isPoisoned = true
+    }
+
     internal func markPoisonedForTesting() {
         isPoisoned = true
     }
@@ -359,6 +401,27 @@ public final class Metal4Runtime {
         }
         guard !isPoisoned else {
             throw Metal4Error.gpuExecutionTimeout(eventValue: lastCommittedEventValue)
+        }
+    }
+
+    /// Verifies that the runtime has not been poisoned by a prior timeout or GPU fault,
+    /// draining any already-completed submissions without stalling on other engines' in-flight work.
+    public func requireNotPoisoned() throws {
+        drainCompletedInFlightResources()
+        guard !isPoisoned else {
+            throw Metal4Error.gpuExecutionTimeout(eventValue: lastCommittedEventValue)
+        }
+    }
+
+    /// Verifies that the runtime is unpoisoned and that `targetEvent` (typically the caller's own
+    /// prior submission touching its persistent scratch buffers) has completed on the GPU.
+    public func requireEventCompleted(_ targetEvent: UInt64) throws {
+        drainCompletedInFlightResources()
+        guard !isPoisoned else {
+            throw Metal4Error.gpuExecutionTimeout(eventValue: lastCommittedEventValue)
+        }
+        guard targetEvent == 0 || (sharedEvent.signaledValue >= targetEvent && feedbackTracker.completedSequence >= targetEvent) else {
+            throw Metal4Error.gpuStillBusy(eventValue: targetEvent)
         }
     }
 
@@ -421,6 +484,126 @@ public final class Metal4Runtime {
         }
     }
 
+    /// Encodes and commits a Metal 4 command buffer onto the next available slot of the bounded
+    /// 3-slot `MTL4CommandAllocator` ring (`maxInFlightSubmissions == 2`) without waiting for GPU
+    /// completion, returning a `SubmissionTicket` that the caller MUST eventually wait on via
+    /// `waitForSubmission(_:timeoutMS:)` (or drain via `drainAllInFlightSubmissions(timeoutMS:)`).
+    public func submitAsync(
+        temporaryBuffers: [any MTLBuffer] = [],
+        retainedBuffers: [any MTLBuffer] = [],
+        timeoutMS: UInt64 = 30_000,
+        encode: (any MTL4ComputeCommandEncoder, any MTL4ArgumentTable) throws -> Void
+    ) throws -> SubmissionTicket {
+        try requireNotPoisoned()
+
+        let slotIdx = nextSlotIndex
+        var waitTarget = slots[slotIdx].lastEventValue
+        if inFlightSubmissions.count >= Self.maxInFlightSubmissions {
+            let retireIndex = inFlightSubmissions.count - Self.maxInFlightSubmissions
+            waitTarget = max(waitTarget, inFlightSubmissions[retireIndex].targetEvent)
+        }
+        if waitTarget > 0 && (sharedEvent.signaledValue < waitTarget || feedbackTracker.completedSequence < waitTarget) {
+            try waitForSubmission(SubmissionTicket(eventValue: waitTarget), timeoutMS: timeoutMS)
+        }
+
+        var tempResidency: (any MTLResidencySet)?
+        if !temporaryBuffers.isEmpty {
+            let set = try makeResidencySet(buffers: temporaryBuffers, label: "Vocello.TempSubmission")
+            queue.addResidencySet(set)
+            tempResidency = set
+        }
+
+        var caughtError: (any Error)?
+        var committedTarget: UInt64 = 0
+
+        autoreleasepool {
+            let slot = slots[slotIdx]
+            slot.allocator.reset()
+            slot.commandBuffer.beginCommandBuffer(allocator: slot.allocator)
+            guard let encoder = slot.commandBuffer.makeComputeCommandEncoder() else {
+                slot.commandBuffer.endCommandBuffer()
+                caughtError = Metal4Error.resourceCreationFailed("makeComputeCommandEncoder returned nil")
+                return
+            }
+            do {
+                try encode(encoder, slot.argumentTable)
+            } catch {
+                encoder.endEncoding()
+                slot.commandBuffer.endCommandBuffer()
+                caughtError = error
+                return
+            }
+            encoder.endEncoding()
+            slot.commandBuffer.endCommandBuffer()
+
+            eventValue &+= 1
+            let target = eventValue
+            committedTarget = target
+            lastCommittedEventValue = target
+            slots[slotIdx].lastEventValue = target
+            nextSlotIndex = (slotIdx + 1) % Self.commandSlotCount
+
+            let tracker = self.feedbackTracker
+            let commitOptions = MTL4CommitOptions()
+            commitOptions.addFeedbackHandler { feedback in
+                let errTag = feedback.error.map { Self.sanitizedErrorTag($0) }
+                tracker.recordFeedback(sequence: target, error: errTag)
+            }
+
+            queue.commit([slot.commandBuffer], options: commitOptions)
+            queue.signalEvent(sharedEvent, value: target)
+            inFlightSubmissions.append(
+                RetainedInFlightSubmission(
+                    targetEvent: target,
+                    buffers: temporaryBuffers + retainedBuffers,
+                    residencySet: tempResidency
+                )
+            )
+        }
+
+        if let caughtError {
+            if let tempResidency {
+                queue.removeResidencySet(tempResidency)
+            }
+            throw caughtError
+        }
+        return SubmissionTicket(eventValue: committedTarget)
+    }
+
+    /// Waits for a previously committed `SubmissionTicket` to complete on both `MTLSharedEvent`
+    /// and `MTL4CommitFeedbackHandler`, draining completed resources and poisoning the runtime on
+    /// timeout or GPU driver fault.
+    public func waitForSubmission(
+        _ ticket: SubmissionTicket,
+        timeoutMS: UInt64 = 30_000
+    ) throws {
+        let target = ticket.eventValue
+        let clampedTimeoutMS = Int(min(timeoutMS, UInt64(Int.max / 2)))
+        let overallDeadline = DispatchTime.now() + .milliseconds(clampedTimeoutMS)
+
+        if sharedEvent.signaledValue < target {
+            let signaled = sharedEvent.wait(untilSignaledValue: target, timeoutMS: timeoutMS)
+            if !signaled && sharedEvent.signaledValue < target {
+                isPoisoned = true
+                throw Metal4Error.gpuExecutionTimeout(eventValue: target)
+            }
+        }
+
+        let graceDeadline = DispatchTime.now() + .milliseconds(50)
+        let feedbackDeadline = max(overallDeadline, graceDeadline)
+        switch feedbackTracker.waitForCompletion(target: target, deadline: feedbackDeadline) {
+        case .completed(let gpuFailure):
+            drainCompletedInFlightResources()
+            if let gpuFailure {
+                isPoisoned = true
+                throw Metal4Error.gpuExecutionFailed(gpuFailure)
+            }
+        case .timedOut:
+            isPoisoned = true
+            throw Metal4Error.gpuExecutionTimeout(eventValue: target)
+        }
+    }
+
     /// Encodes a single Metal 4 command buffer, commits it with `MTL4CommitFeedback` error
     /// tracking, and waits on `MTLSharedEvent`.
     ///
@@ -435,104 +618,13 @@ public final class Metal4Runtime {
         encode: (any MTL4ComputeCommandEncoder, any MTL4ArgumentTable) throws -> Void
     ) throws {
         try requireIdle()
-
-        var tempResidency: (any MTLResidencySet)?
-        if !temporaryBuffers.isEmpty {
-            let set = try makeResidencySet(buffers: temporaryBuffers, label: "Vocello.TempSubmission")
-            queue.addResidencySet(set)
-            tempResidency = set
-        }
-
-        var caughtError: (any Error)?
-        var retainedInFlight = false
-
-        autoreleasepool {
-            allocator.reset()
-            commandBuffer.beginCommandBuffer(allocator: allocator)
-            guard let encoder = commandBuffer.makeComputeCommandEncoder() else {
-                commandBuffer.endCommandBuffer()
-                caughtError = Metal4Error.resourceCreationFailed("makeComputeCommandEncoder returned nil")
-                return
-            }
-            do {
-                try encode(encoder, argumentTable)
-            } catch {
-                encoder.endEncoding()
-                commandBuffer.endCommandBuffer()
-                caughtError = error
-                return
-            }
-            encoder.endEncoding()
-            commandBuffer.endCommandBuffer()
-
-            eventValue &+= 1
-            let target = eventValue
-            lastCommittedEventValue = target
-
-            let clampedTimeoutMS = Int(min(timeoutMS, UInt64(Int.max / 2)))
-            let overallDeadline = DispatchTime.now() + .milliseconds(clampedTimeoutMS)
-
-            // MTL4CommitOptions feedback handlers are consumed per commit; bind a fresh
-            // options instance inside this autoreleasepool routed into the reusable tracker.
-            let tracker = self.feedbackTracker
-            let commitOptions = MTL4CommitOptions()
-            commitOptions.addFeedbackHandler { feedback in
-                let errTag = feedback.error.map { Self.sanitizedErrorTag($0) }
-                tracker.recordFeedback(error: errTag)
-            }
-
-            queue.commit([commandBuffer], options: commitOptions)
-            queue.signalEvent(sharedEvent, value: target)
-            if sharedEvent.signaledValue < target {
-                let signaled = sharedEvent.wait(untilSignaledValue: target, timeoutMS: timeoutMS)
-                if !signaled && sharedEvent.signaledValue < target {
-                    // Keep temporary residency and both temporary + persistent buffers alive until GPU finishes,
-                    // and poison the runtime so the host replaces it instead of reusing an un-reset allocator.
-                    retainedInFlight = true
-                    isPoisoned = true
-                    inFlightSubmissions.append(
-                        RetainedInFlightSubmission(
-                            targetEvent: target,
-                            buffers: temporaryBuffers + retainedBuffers,
-                            residencySet: tempResidency
-                        )
-                    )
-                    caughtError = Metal4Error.gpuExecutionTimeout(eventValue: target)
-                    return
-                }
-            }
-
-            // Wait for the matching async MTL4CommitFeedbackHandler (fast-path lock check when already delivered)
-            // so GPU faults on submission `target` are strictly observed before returning.
-            let graceDeadline = DispatchTime.now() + .milliseconds(50)
-            let feedbackDeadline = max(overallDeadline, graceDeadline)
-            switch feedbackTracker.waitForCompletion(target: target, deadline: feedbackDeadline) {
-            case .completed(let gpuFailure):
-                if let gpuFailure {
-                    isPoisoned = true
-                    caughtError = Metal4Error.gpuExecutionFailed(gpuFailure)
-                }
-            case .timedOut:
-                retainedInFlight = true
-                isPoisoned = true
-                inFlightSubmissions.append(
-                    RetainedInFlightSubmission(
-                        targetEvent: target,
-                        buffers: temporaryBuffers + retainedBuffers,
-                        residencySet: tempResidency
-                    )
-                )
-                caughtError = Metal4Error.gpuExecutionTimeout(eventValue: target)
-            }
-        }
-
-        if let tempResidency, !retainedInFlight {
-            queue.removeResidencySet(tempResidency)
-        }
-
-        if let caughtError {
-            throw caughtError
-        }
+        let ticket = try submitAsync(
+            temporaryBuffers: temporaryBuffers,
+            retainedBuffers: retainedBuffers,
+            timeoutMS: timeoutMS,
+            encode: encode
+        )
+        try waitForSubmission(ticket, timeoutMS: timeoutMS)
     }
 
     /// Computes a GPU 128-bit XOR checksum across every 16-byte chunk of `mapped`,

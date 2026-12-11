@@ -65,7 +65,7 @@ enum Metal4GenerationBridge {
 
         static let production = ReferenceParityOptions(
             mimiDecoderSlidingWindow: nil,
-            mimiDecoderDerivedFP16Cache: false,
+            mimiDecoderDerivedFP16Cache: true,
             mimiEncoderSplitHalfRotary: false,
             trimReferenceEdges: true,
             referenceTrailingSilenceSamples: 0,
@@ -86,7 +86,7 @@ enum Metal4GenerationBridge {
                     .lowercased()
             }
             let decoderWindow: Int? = (normalized("QWENVOICE_DECODER_WINDOW") == "on") ? 72 : nil
-            let mimiDerivedFP16 = (normalized("QWENVOICE_MIMI_DECODER_WEIGHTS") == "fp16-cache")
+            let mimiDerivedFP16 = (normalized("QWENVOICE_MIMI_DECODER_WEIGHTS") != "fp32")
             let splitHalfRotary = (normalized("QWENVOICE_ENCODER_ROTARY") == "split-half")
             let trimEdges = (normalized("QWENVOICE_REFERENCE_EDGES") != "as-given")
             let trailingSilence = (normalized("QWENVOICE_REFERENCE_PADDING") == "half-second") ? 12_000 : 0

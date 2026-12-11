@@ -3260,7 +3260,76 @@
             }
           },
           "expected": "Zero audible degradation (~50 dB waveform SNR vs FP32, identical Talker codec tokens) with ~2.6-3.0x faster Mimi decoding and ~200 MB lower clean physical RAM wired on wake.",
-          "decision": "ADOPT (promote derived FP16 Mimi decoder matrix cache to default on macOS and iOS) when every requirement holds, no guard interval reaches past its margin on B's harmful side, and B adds at most 2 gross failures. REJECT when a guard interval lies wholly past its margin or B adds more than 2 gross failures. Otherwise INCONCLUSIVE, and strict-FP32 Mimi remains default."
+          "decision": "ADOPT (promote derived FP16 Mimi decoder matrix cache to default on macOS and iOS) when every requirement holds, no guard interval reaches past its margin on B's harmful side, and B adds at most 2 gross failures. REJECT when a guard interval lies wholly past its margin or B adds more than 2 gross failures. Otherwise INCONCLUSIVE, and strict-FP32 Mimi remains default.",
+          "result": {
+            "decided": "2026-12-11",
+            "verdict": "ADOPT",
+            "commit": "2b4fb179 (executable ea4ad7abb2124d21)",
+            "arms": {
+              "a": "a (seedSet 20, strict FP32 Mimi)",
+              "b": "b (seedSet 20, QWENVOICE_MIMI_DECODER_WEIGHTS=fp16-cache)",
+              "noiseFloor": "a (seedSet 20) vs a21 (seedSet 21)"
+            },
+            "outcomes": {
+              "a": {
+                "generated": 144,
+                "refused": 0,
+                "failed": 0
+              },
+              "b": {
+                "generated": 144,
+                "refused": 0,
+                "failed": 0
+              },
+              "a21": {
+                "generated": 144,
+                "refused": 0,
+                "failed": 0
+              }
+            },
+            "grossFailures": {
+              "a": 0,
+              "b": 0,
+              "a21": 1
+            },
+            "noiseFloor": {
+              "errorRateBetterFamily": {
+                "meanDifference": 0.006495,
+                "interval95": [
+                  -0.001597,
+                  0.016174
+                ],
+                "shareOfMargin": 0.404
+              },
+              "speakerWindowSpread": {
+                "meanDifference": 0.001339,
+                "interval95": [
+                  -0.008265,
+                  0.010612
+                ],
+                "shareOfMargin": 0.212
+              }
+            },
+            "errorRateBetterFamily": {
+              "meanA": 0.028616,
+              "meanB": 0.028369,
+              "meanDifference": -0.000248,
+              "interval95": [
+                -0.001027,
+                0.000384
+              ]
+            },
+            "speakerWindowSpread": {
+              "meanA": 0.056657,
+              "meanB": 0.056721,
+              "meanDifference": 0.000063,
+              "interval95": [
+                -0.000019,
+                0.00015
+              ]
+            },
+            "note": "All 144/144 takes generated in every arm with 0 refusals, 0 failures, and 0 gross failures in both A and B; 144/144 takes had identical durations (identical Talker codes) and 0/144 had identical PCM (not inert). Harmful upper bounds sit at < 1% of the error-rate margin (+0.000384 vs 0.04) and 0.3% of the speaker-window-spread margin (+0.00015 vs 0.05), with fresh self-test noise floor at 0.404 and 0.212 of margin (<= 0.71). Promoted derived FP16 Mimi decoder matrix cache to default on macOS and iOS (2.6-3.0x faster Mimi decoding, ~200 MB lower clean physical RAM wired on wake, 0 B dirty RAM)."
+          }
         }
       }
     },

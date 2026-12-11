@@ -812,7 +812,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
         let prod = Metal4GenerationBridge.ReferenceParityOptions.resolved(environment: [:])
         XCTAssertEqual(prod, .production)
         XCTAssertNil(prod.mimiDecoderSlidingWindow)
-        XCTAssertFalse(prod.mimiDecoderDerivedFP16Cache)
+        XCTAssertTrue(prod.mimiDecoderDerivedFP16Cache)
         XCTAssertFalse(prod.mimiEncoderSplitHalfRotary)
         XCTAssertTrue(prod.trimReferenceEdges)
         XCTAssertEqual(prod.referenceTrailingSilenceSamples, 0)
@@ -822,7 +822,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
         // Without QWENVOICE_DEBUG=1, all A/B knobs stay inert at production defaults.
         let unGated = Metal4GenerationBridge.ReferenceParityOptions.resolved(environment: [
             "QWENVOICE_DECODER_WINDOW": "on",
-            "QWENVOICE_MIMI_DECODER_WEIGHTS": "fp16-cache",
+            "QWENVOICE_MIMI_DECODER_WEIGHTS": "fp32",
             "QWENVOICE_ENCODER_ROTARY": "split-half",
             "QWENVOICE_REFERENCE_EDGES": "as-given",
             "QWENVOICE_REFERENCE_PADDING": "half-second",
@@ -834,7 +834,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
         let ab = Metal4GenerationBridge.ReferenceParityOptions.resolved(environment: [
             "QWENVOICE_DEBUG": "1",
             "QWENVOICE_DECODER_WINDOW": "on",
-            "QWENVOICE_MIMI_DECODER_WEIGHTS": "fp16-cache",
+            "QWENVOICE_MIMI_DECODER_WEIGHTS": "fp32",
             "QWENVOICE_ENCODER_ROTARY": "split-half",
             "QWENVOICE_REFERENCE_EDGES": "as-given",
             "QWENVOICE_REFERENCE_PADDING": "half-second",
@@ -842,19 +842,19 @@ final class Metal4HostIntegrationTests: XCTestCase {
             "QWENVOICE_ICL_TARGET_SPACE": "every-target",
         ])
         XCTAssertEqual(ab.mimiDecoderSlidingWindow, 72)
-        XCTAssertTrue(ab.mimiDecoderDerivedFP16Cache)
+        XCTAssertFalse(ab.mimiDecoderDerivedFP16Cache)
         XCTAssertTrue(ab.mimiEncoderSplitHalfRotary)
         XCTAssertFalse(ab.trimReferenceEdges)
         XCTAssertEqual(ab.referenceTrailingSilenceSamples, 12_000)
         XCTAssertFalse(ab.primeCloneDecoder)
         XCTAssertFalse(ab.iclTargetSpaceOnlyBeforeSpacedScripts)
 
-        // Unrecognized values for QWENVOICE_MIMI_DECODER_WEIGHTS stay at strict FP32.
+        // Unrecognized values for QWENVOICE_MIMI_DECODER_WEIGHTS stay at the adopted derived FP16 cache default.
         let bogusMimi = Metal4GenerationBridge.ReferenceParityOptions.resolved(environment: [
             "QWENVOICE_DEBUG": "1",
             "QWENVOICE_MIMI_DECODER_WEIGHTS": "fp8",
         ])
-        XCTAssertFalse(bogusMimi.mimiDecoderDerivedFP16Cache)
+        XCTAssertTrue(bogusMimi.mimiDecoderDerivedFP16Cache)
 
         // Derived weights cache directory must live under Caches (Guideline 2.23) and LoadKey must
         // distinguish .fp32 vs .derivedFP16Cache so toggling precision reloads cleanly.

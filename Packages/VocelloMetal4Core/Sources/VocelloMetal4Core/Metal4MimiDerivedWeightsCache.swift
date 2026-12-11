@@ -211,16 +211,20 @@ internal final class Metal4MimiDerivedWeightsCache {
     private static func pruneOrphanedTempFiles(in directoryURL: URL, prefix: String) {
         guard let entries = try? FileManager.default.contentsOfDirectory(
             at: directoryURL,
-            includingPropertiesForKeys: nil,
+            includingPropertiesForKeys: [.contentModificationDateKey],
             options: [.skipsSubdirectoryDescendants]
         ) else {
             return
         }
+        let cutoff = Date().addingTimeInterval(-60)
         for url in entries {
             let name = url.lastPathComponent
-            if name.hasPrefix(prefix), name.hasSuffix(".tmp") {
-                try? FileManager.default.removeItem(at: url)
+            guard name.hasPrefix(prefix), name.hasSuffix(".tmp") else { continue }
+            if let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+               modified > cutoff {
+                continue
             }
+            try? FileManager.default.removeItem(at: url)
         }
     }
 

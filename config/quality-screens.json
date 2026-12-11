@@ -3241,6 +3241,26 @@
           },
           "expected": "Non-inferior or slightly lower single-take error rate than Experiment 2's winner.",
           "decision": "ADOPT (Bundle B clears single-take non-inferiority) when every requirement holds, no guard interval reaches past its margin on B's harmful side, and B adds at most 2 gross failures. REJECT when a guard interval lies wholly past its margin or B adds more than 2 gross failures. Otherwise INCONCLUSIVE."
+        },
+        "mimi-derived-fp16-cache-single": {
+          "recorded": "2026-12-11",
+          "question": "Do single Built-in Voice and Voice Design takes decoded with the purgable, iCloud-Backup-excluded derived on-disk MAP_SHARED FP16 Mimi decoder matrix cache (QWENVOICE_MIMI_DECODER_WEIGHTS=fp16-cache, keeping biases, norms, layer-scales, RVQ codebooks, SnakeBeta, depthwise conv, and outputConv strictly FP32) maintain non-inferior speech intelligibility and speaker consistency versus strict FP32 Mimi on Vocello 4.0 Metal 4 (R400-09)?",
+          "arms": "Fresh seed set 20 of the single screen (144 takes per arm) on the shipped PowerBeef02/*-hybrid-attn models, generated after this rule was recorded. A: default strict-FP32 Mimi. B: QWENVOICE_MIMI_DECODER_WEIGHTS=fp16-cache. Self-test noise floor: A on seed set 20 against A on fresh seed set 21 (compare --expect noise --b-run).",
+          "requires": "The fresh self-test noise floor sits inside 0.71 of each margin. B differs from A on its takes (not INERT).",
+          "maximumFloorShareOfMargin": 0.71,
+          "maximumExtraGrossFailures": 2,
+          "guards": {
+            "errorRateBetterFamily": {
+              "higherIsBetter": false,
+              "margin": 0.04
+            },
+            "speakerWindowSpread": {
+              "higherIsBetter": false,
+              "margin": 0.05
+            }
+          },
+          "expected": "Zero audible degradation (~50 dB waveform SNR vs FP32, identical Talker codec tokens) with ~2.6-3.0x faster Mimi decoding and ~200 MB lower clean physical RAM wired on wake.",
+          "decision": "ADOPT (promote derived FP16 Mimi decoder matrix cache to default on macOS and iOS) when every requirement holds, no guard interval reaches past its margin on B's harmful side, and B adds at most 2 gross failures. REJECT when a guard interval lies wholly past its margin or B adds more than 2 gross failures. Otherwise INCONCLUSIVE, and strict-FP32 Mimi remains default."
         }
       }
     },

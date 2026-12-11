@@ -183,6 +183,7 @@ public final class Metal4Qwen3Synthesizer {
 
         public let kvCachePrecision: Metal4TalkerEngine.KVCachePrecision
         public let mimiDecoderSlidingWindow: Int?
+        public let mimiDecoderWeightPrecision: Metal4MimiDecoder.WeightPrecision
         public let mimiEncoderSplitHalfRotary: Bool
         public let loadSpeakerEncoder: Bool
         public let loadSpeechTokenizerEncoder: Bool
@@ -194,6 +195,7 @@ public final class Metal4Qwen3Synthesizer {
         public init(
             kvCachePrecision: Metal4TalkerEngine.KVCachePrecision = .fp16,
             mimiDecoderSlidingWindow: Int? = nil,
+            mimiDecoderWeightPrecision: Metal4MimiDecoder.WeightPrecision = .fp32,
             mimiEncoderSplitHalfRotary: Bool = false,
             loadSpeakerEncoder: Bool = false,
             loadSpeechTokenizerEncoder: Bool = false,
@@ -204,6 +206,7 @@ public final class Metal4Qwen3Synthesizer {
         ) {
             self.kvCachePrecision = kvCachePrecision
             self.mimiDecoderSlidingWindow = mimiDecoderSlidingWindow
+            self.mimiDecoderWeightPrecision = mimiDecoderWeightPrecision
             self.mimiEncoderSplitHalfRotary = mimiEncoderSplitHalfRotary
             self.loadSpeakerEncoder = loadSpeakerEncoder
             self.loadSpeechTokenizerEncoder = loadSpeechTokenizerEncoder
@@ -271,7 +274,8 @@ public final class Metal4Qwen3Synthesizer {
         let mimiDecoder = try Metal4MimiDecoder(
             mapped: speechTokMapped,
             runtime: rt,
-            slidingWindow: options.mimiDecoderSlidingWindow
+            slidingWindow: options.mimiDecoderSlidingWindow,
+            weightPrecision: options.mimiDecoderWeightPrecision
         )
         let mimiEncoder: Metal4MimiEncoder?
         if options.loadSpeechTokenizerEncoder {

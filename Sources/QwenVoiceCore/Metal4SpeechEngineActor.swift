@@ -20,6 +20,13 @@ actor Metal4SpeechEngineActor {
         let loadsCloneEncoders: Bool
         let slidingWindow: Int?
         let splitHalfRotary: Bool
+        let mimiDecoderWeightPrecision: Metal4MimiDecoder.WeightPrecision
+    }
+
+    static func defaultDerivedWeightsCacheDirectory() -> URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("Vocello/DerivedWeights", isDirectory: true)
     }
 
     private let gpuQueue = DispatchSerialQueue(
@@ -124,7 +131,8 @@ actor Metal4SpeechEngineActor {
         loadsCloneEncoders: Bool,
         hubCacheDirectory: URL,
         slidingWindow: Int?,
-        splitHalfRotary: Bool
+        splitHalfRotary: Bool,
+        mimiDecoderWeightPrecision: Metal4MimiDecoder.WeightPrecision = .fp32
     ) async throws -> Bool {
         pruneRetiringRuntimes()
         let desired = LoadKey(
@@ -132,7 +140,8 @@ actor Metal4SpeechEngineActor {
             modelDirectory: modelDirectory.standardizedFileURL,
             loadsCloneEncoders: loadsCloneEncoders,
             slidingWindow: slidingWindow,
-            splitHalfRotary: splitHalfRotary
+            splitHalfRotary: splitHalfRotary,
+            mimiDecoderWeightPrecision: mimiDecoderWeightPrecision
         )
         if let current = loadedKey,
            let synth = synthesizer,
@@ -141,6 +150,7 @@ actor Metal4SpeechEngineActor {
            current.modelDirectory == desired.modelDirectory,
            current.slidingWindow == desired.slidingWindow,
            current.splitHalfRotary == desired.splitHalfRotary,
+           current.mimiDecoderWeightPrecision == desired.mimiDecoderWeightPrecision,
            (!desired.loadsCloneEncoders || current.loadsCloneEncoders) {
             if synth.isHibernated {
                 synth.wake()
@@ -183,6 +193,7 @@ actor Metal4SpeechEngineActor {
         let options = Metal4Qwen3Synthesizer.LoadOptions(
             kvCachePrecision: .fp16,
             mimiDecoderSlidingWindow: slidingWindow,
+            mimiDecoderWeightPrecision: mimiDecoderWeightPrecision,
             mimiEncoderSplitHalfRotary: splitHalfRotary,
             loadSpeakerEncoder: loadsCloneEncoders,
             loadSpeechTokenizerEncoder: loadsCloneEncoders,

@@ -1181,10 +1181,15 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             runtime: runtime,
             options: .init(
                 kvCachePrecision: .fp32,
+                mimiDecoderWeightPrecision: .derivedFP16Cache(directoryURL: modelDir.appendingPathComponent("derived-cache", isDirectory: true)),
                 loadSpeakerEncoder: true,
                 loadSpeechTokenizerEncoder: true,
                 audioSealWeightsURL: asURL
             )
+        )
+        XCTAssertEqual(
+            dirSynth.mimiDecoder.weightPrecision,
+            .derivedFP16Cache(directoryURL: modelDir.appendingPathComponent("derived-cache", isDirectory: true))
         )
         XCTAssertNotNil(dirSynth.speakerEncoder)
         XCTAssertNotNil(dirSynth.mimiEncoder)

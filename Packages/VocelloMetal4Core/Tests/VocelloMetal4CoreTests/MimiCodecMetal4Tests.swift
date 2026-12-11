@@ -1,6 +1,6 @@
 import Foundation
 import Metal
-import VocelloMetal4Core
+@testable import VocelloMetal4Core
 import XCTest
 
 final class MimiCodecMetal4Tests: XCTestCase {
@@ -1280,6 +1280,506 @@ final class MimiCodecMetal4Tests: XCTestCase {
             }
             XCTAssertLessThan(maxCTErr, 1e-5, "vocello_mimi_conv_transpose1d_nax_f32 vs FP64 maxErr=\(maxCTErr)")
             XCTAssertLessThan(maxCTTiledErr, 1e-5, "vocello_mimi_conv_transpose1d_nax_f32 vs tiled maxErr=\(maxCTTiledErr)")
+        }
+    }
+
+    func testDerivedFP16MimiCacheLifecycleBackupExclusionCorruptionAndValidation() throws {
+        let runtime = try requireMetal4Runtime()
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vocello-mimi-fp16-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        // 1. Synthetic cache miss -> atomic build -> backup-excluded -> cache hit -> tight SNR & streaming parity.
+        let decURL = try writeSyntheticDecoderSafetensors()
+        defer { try? FileManager.default.removeItem(at: decURL) }
+
+        let fp32Dec = try Metal4MimiDecoder(weightsURL: decURL, runtime: runtime, slidingWindow: 12)
+        let fp16Dec1 = try Metal4MimiDecoder(
+            weightsURL: decURL, runtime: runtime, slidingWindow: 12,
+            weightPrecision: .derivedFP16Cache(directoryURL: cacheDir)
+        )
+        XCTAssertFalse(fp16Dec1.derivedFP16CacheHit, "First open must build derived FP16 cache")
+        let cacheFile = try XCTUnwrap(fp16Dec1.derivedFP16CacheFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cacheFile.path))
+        let dirValues = try cacheDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        let fileValues = try cacheFile.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(dirValues.isExcludedFromBackup, true, "Derived cache directory must be excluded from iCloud Backup (2.23)")
+        XCTAssertEqual(fileValues.isExcludedFromBackup, true, "Derived cache file must be excluded from iCloud Backup (2.23)")
+        let fp32PrefetchBytes = fp32Dec.wakePrefetchByteRanges.reduce(0) { $0 + $1.count }
+        let fp16PrefetchBytes = fp16Dec1.wakePrefetchByteRanges.reduce(0) { $0 + $1.count }
+        XCTAssertLessThan(fp16PrefetchBytes, fp32PrefetchBytes, "Derived FP16 must strictly reduce FP32 wake prefetch bytes")
+
+        let fp16Dec2 = try Metal4MimiDecoder(
+            weightsURL: decURL, runtime: runtime, slidingWindow: 12,
+            weightPrecision: .derivedFP16Cache(directoryURL: cacheDir)
+        )
+        XCTAssertTrue(fp16Dec2.derivedFP16CacheHit, "Second open must hit existing read-only MAP_SHARED cache")
+
+        let nQ = fp32Dec.configuration.numQuantizers
+        let codes: [Int32] = (0 ..< (6 * nQ)).map { Int32(($0 * 11 + 5) % fp32Dec.configuration.codebookSize) }
+        let refWav = try fp32Dec.decodeWhole(codes: codes, frameCount: 6)
+        let fp16Whole = try fp16Dec2.decodeWhole(codes: codes, frameCount: 6)
+        XCTAssertEqual(fp16Whole.count, refWav.count)
+        XCTAssertTrue(fp16Whole.allSatisfy(\.isFinite))
+        var sigSq: Double = 0
+        var errSq: Double = 0
+        var maxSynthDiff: Float = 0
+        for i in 0 ..< refWav.count {
+            let r = Double(refWav[i])
+            let e = Double(fp16Whole[i]) - r
+            sigSq += r * r
+            errSq += e * e
+            maxSynthDiff = max(maxSynthDiff, abs(fp16Whole[i] - refWav[i]))
+        }
+        XCTAssertGreaterThan(sigSq, 1e-6, "Synthetic reference waveform must have non-zero energy")
+        let synthSnrDB = errSq > 0 ? 10.0 * log10(sigSq / errSq) : 120.0
+        XCTAssertGreaterThan(synthSnrDB, 45.0, "Synthetic derived FP16 SNR vs FP32 must exceed 45 dB (got \(synthSnrDB) dB)")
+        XCTAssertLessThan(maxSynthDiff, 1e-4, "Synthetic derived FP16 max diff vs FP32 = \(maxSynthDiff)")
+
+        // Streaming vs whole bit-exactness on derived FP16!
+        let s0 = try fp16Dec2.streamingStep(codes: Array(codes[0 ..< (2 * nQ)]), frameCount: 2)
+        let s1 = try fp16Dec2.streamingStep(codes: Array(codes[(2 * nQ) ..< (4 * nQ)]), frameCount: 2)
+        let s2 = try fp16Dec2.streamingStep(codes: Array(codes[(4 * nQ) ..< (6 * nQ)]), frameCount: 2)
+        let streamDiff = zip(fp16Whole, s0 + s1 + s2).map { abs($0 - $1) }.max() ?? 0
+        XCTAssertLessThan(streamDiff, 1e-5, "Derived FP16 streaming vs whole diff = \(streamDiff)")
+
+        // Hibernate / wake cycle keeps derived FP16 output bit-identical.
+        fp16Dec2.hibernate()
+        let afterWake = try fp16Dec2.decodeWhole(codes: codes, frameCount: 6)
+        XCTAssertEqual(afterWake, fp16Whole)
+
+        // 2. Corruption probes covering magic, hostile payloadBytes overflow, fingerprint drift, AND payload bit-flip!
+        let validCacheData = try Data(contentsOf: cacheFile)
+
+        // 2a. Hostile payloadBytes = UInt64(Int.max) must NOT crash with arithmetic overflow; must rebuild cleanly.
+        var overflowPayloadData = validCacheData
+        var hostilePayloadBytes = UInt64(Int.max).littleEndian
+        withUnsafeBytes(of: &hostilePayloadBytes) { src in
+            unsafe overflowPayloadData.replaceSubrange(16 ..< 24, with: src)
+        }
+        try overflowPayloadData.write(to: cacheFile, options: .atomic)
+        let afterOverflow = try Metal4MimiDecoder(
+            weightsURL: decURL, runtime: runtime, slidingWindow: 12,
+            weightPrecision: .derivedFP16Cache(directoryURL: cacheDir)
+        )
+        XCTAssertFalse(afterOverflow.derivedFP16CacheHit, "Hostile payloadBytes must fail closed and rebuild")
+        XCTAssertEqual(try afterOverflow.decodeWhole(codes: codes, frameCount: 6), fp16Whole)
+
+        // 2b. Source fingerprint byte flip must trigger rebuild.
+        var badFingerprintData = validCacheData
+        badFingerprintData[24] ^= 0xFF
+        try badFingerprintData.write(to: cacheFile, options: .atomic)
+        let afterBadFP = try Metal4MimiDecoder(
+            weightsURL: decURL, runtime: runtime, slidingWindow: 12,
+            weightPrecision: .derivedFP16Cache(directoryURL: cacheDir)
+        )
+        XCTAssertFalse(afterBadFP.derivedFP16CacheHit, "Mismatched source fingerprint must rebuild")
+
+        // 2c. Payload bit-flip at final byte (header & directory intact!) must trigger checksum failure and rebuild.
+        var tornPayloadData = validCacheData
+        tornPayloadData[tornPayloadData.count - 17] ^= 0x55
+        try tornPayloadData.write(to: cacheFile, options: .atomic)
+        let afterTornPayload = try Metal4MimiDecoder(
+            weightsURL: decURL, runtime: runtime, slidingWindow: 12,
+            weightPrecision: .derivedFP16Cache(directoryURL: cacheDir)
+        )
+        XCTAssertFalse(afterTornPayload.derivedFP16CacheHit, "Corrupted payload slice must fail checksum and rebuild")
+        XCTAssertEqual(try afterTornPayload.decodeWhole(codes: codes, frameCount: 6), fp16Whole)
+
+        // 3. Direct Metal4MimiDerivedWeightsCache fail-closed validation: empty specs, FP16 overflow (> 65504), and NaN.
+        let mappedSynth = try MappedSafetensors(url: decURL, device: runtime.device)
+        XCTAssertThrowsError(
+            try Metal4MimiDerivedWeightsCache.openOrBuild(
+                mapped: mappedSynth, specs: [], directoryURL: cacheDir, device: runtime.device
+            )
+        ) { error in
+            guard case Metal4Error.invalidInput = error else {
+                return XCTFail("Expected invalidInput for empty specs, got \(error)")
+            }
+        }
+        let overflowURL = try Self.writeF32Safetensors(
+            entries: [("w", [4, 4], [100_000.0] + Array(repeating: 0.1, count: 15))],
+            filename: "mimi-fp16-overflow"
+        )
+        defer { try? FileManager.default.removeItem(at: overflowURL) }
+        let mappedOverflow = try MappedSafetensors(url: overflowURL, device: runtime.device)
+        let overflowView = try mappedOverflow.tensor("w")
+        XCTAssertThrowsError(
+            try Metal4MimiDerivedWeightsCache.openOrBuild(
+                mapped: mappedOverflow,
+                specs: [.init(name: "w", kind: .linear, dim0: 4, dim1: 4, dim2: 1, sourceView: overflowView)],
+                directoryURL: cacheDir,
+                device: runtime.device
+            )
+        ) { error in
+            guard case Metal4Error.invalidInput = error else {
+                return XCTFail("Expected invalidInput for FP16 overflow weight, got \(error)")
+            }
+        }
+        let nanURL = try Self.writeF32Safetensors(
+            entries: [("w", [4, 4], [Float.nan] + Array(repeating: 0.1, count: 15))],
+            filename: "mimi-fp16-nan"
+        )
+        defer { try? FileManager.default.removeItem(at: nanURL) }
+        let mappedNaN = try MappedSafetensors(url: nanURL, device: runtime.device)
+        let nanView = try mappedNaN.tensor("w")
+        XCTAssertThrowsError(
+            try Metal4MimiDerivedWeightsCache.openOrBuild(
+                mapped: mappedNaN,
+                specs: [.init(name: "w", kind: .linear, dim0: 4, dim1: 4, dim2: 1, sourceView: nanView)],
+                directoryURL: cacheDir,
+                device: runtime.device
+            )
+        ) { error in
+            guard case Metal4Error.invalidInput = error else {
+                return XCTFail("Expected invalidInput for NaN weight, got \(error)")
+            }
+        }
+    }
+
+    func testRealInstalledDerivedFP16MimiCacheBenchmarkAndMemoryReduction() throws {
+        let runtime = try requireMetal4Runtime()
+        let mimiURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/QwenVoice/models/Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn/speech_tokenizer/model.safetensors")
+        guard FileManager.default.fileExists(atPath: mimiURL.path) else {
+            throw XCTSkip("Installed CustomVoice speech_tokenizer weights not present on this host.")
+        }
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vocello-mimi-fp16-real-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let clock = ContinuousClock()
+        func ms(_ d: Duration) -> Double {
+            Double(d.components.seconds) * 1_000.0 + Double(d.components.attoseconds) / 1e15
+        }
+        let buildStart = clock.now
+        let realFP16 = try Metal4MimiDecoder(
+            weightsURL: mimiURL, runtime: runtime,
+            weightPrecision: .derivedFP16Cache(directoryURL: cacheDir)
+        )
+        let buildMs = ms(buildStart.duration(to: clock.now))
+        XCTAssertFalse(realFP16.derivedFP16CacheHit)
+        let reopenStart = clock.now
+        let realFP16Reopen = try Metal4MimiDecoder(
+            weightsURL: mimiURL, runtime: runtime,
+            weightPrecision: .derivedFP16Cache(directoryURL: cacheDir)
+        )
+        let reopenMs = ms(reopenStart.duration(to: clock.now))
+        XCTAssertTrue(realFP16Reopen.derivedFP16CacheHit)
+        let realCacheFile = try XCTUnwrap(realFP16Reopen.derivedFP16CacheFileURL)
+        let cacheSizeMB = Double((try FileManager.default.attributesOfItem(atPath: realCacheFile.path)[.size] as? Int) ?? 0) / 1_048_576.0
+
+        let realFP32 = try Metal4MimiDecoder(weightsURL: mimiURL, runtime: runtime)
+        let fp32MappedMB = Double(realFP32.wakePrefetchByteRanges.reduce(0) { $0 + $1.count }) / 1_048_576.0
+        let fp16MappedMB = Double(realFP16Reopen.wakePrefetchByteRanges.reduce(0) { $0 + $1.count }) / 1_048_576.0
+        XCTAssertLessThan(fp16MappedMB + cacheSizeMB, fp32MappedMB - 150.0, "Derived FP16 cache must cut total wake physical working set by > 150 MB")
+
+        var st: UInt64 = 0x4D49_4D49_2026_4003
+        let totalFrames = 74
+        var codes74 = [Int32](repeating: 0, count: totalFrames * 16)
+        for t in 0 ..< totalFrames {
+            for q in 0 ..< 16 {
+                st = st &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                codes74[t * 16 + q] = Int32((st >> 40) % 2_048)
+            }
+        }
+        let ref74 = try realFP32.decodeWhole(codes: codes74, frameCount: totalFrames)
+        _ = try realFP16Reopen.streamingStep(codes: Array(codes74[0 ..< (7 * 16)]), frameCount: 7)
+        realFP16Reopen.resetStreamingState()
+
+        let w0 = clock.now
+        let fp16Whole74 = try realFP16Reopen.decodeWhole(codes: codes74, frameCount: totalFrames)
+        let wholeMs = ms(w0.duration(to: clock.now))
+        XCTAssertTrue(fp16Whole74.allSatisfy(\.isFinite))
+
+        var sigSq: Double = 0
+        var errSq: Double = 0
+        var maxAbsErr: Float = 0
+        for i in 0 ..< ref74.count {
+            let r = Double(ref74[i])
+            let e = Double(fp16Whole74[i]) - r
+            sigSq += r * r
+            errSq += e * e
+            maxAbsErr = max(maxAbsErr, abs(fp16Whole74[i] - ref74[i]))
+        }
+        let snrDB = errSq > 0 ? 10.0 * log10(sigSq / errSq) : 120.0
+        let rmsErr = sqrt(errSq / Double(ref74.count))
+
+        func bench(_ first: Int, _ later: Int) throws -> (ms: Double, maxStreamErr: Float) {
+            realFP16Reopen.resetStreamingState()
+            var out: [Float] = []
+            out.reserveCapacity(totalFrames * 1_920)
+            var pos = 0, chunks = 0
+            let t0 = clock.now
+            while pos < totalFrames {
+                let count = min(chunks == 0 ? first : later, totalFrames - pos)
+                let slice = Array(codes74[(pos * 16) ..< ((pos + count) * 16)])
+                out.append(contentsOf: try realFP16Reopen.streamingStep(codes: slice, frameCount: count))
+                pos += count
+                chunks += 1
+            }
+            let elapsed = ms(t0.duration(to: clock.now))
+            let sErr = zip(fp16Whole74, out).map { abs($0 - $1) }.max() ?? 0
+            return (elapsed, sErr)
+        }
+        let b4_8 = try bench(4, 8)
+        let b5_10 = try bench(5, 10)
+        let b7_14 = try bench(7, 14)
+        XCTAssertLessThan(b7_14.maxStreamErr, 1e-4, "Derived FP16 streaming parity maxErr=\(b7_14.maxStreamErr)")
+        XCTAssertGreaterThan(snrDB, 45.0, "Derived FP16 Mimi SNR must exceed 45 dB vs FP32 (got \(snrDB) dB)")
+        func fmt2(_ v: Double) -> String { "\(Double((v * 100.0).rounded()) / 100.0)" }
+        print(
+            "[PHASE5_MIMI_FP16] build=\(fmt2(buildMs))ms reopen=\(fmt2(reopenMs))ms cache=\(fmt2(cacheSizeMB))MB " +
+            "wakeFP32=\(fmt2(fp32MappedMB))MB->\(fmt2(fp16MappedMB))MB+\(fmt2(cacheSizeMB))MB " +
+            "whole=\(fmt2(wholeMs))ms (4,8)=\(fmt2(b4_8.ms))ms (5,10)=\(fmt2(b5_10.ms))ms (7,14)=\(fmt2(b7_14.ms))ms " +
+            "vsFP32_maxErr=\(maxAbsErr) rmsErr=\(rmsErr) SNR=\(fmt2(snrDB))dB streamMaxErr=\(b7_14.maxStreamErr)"
+        )
+        realFP32.hibernate()
+        realFP16.hibernate()
+        realFP16Reopen.hibernate()
+    }
+
+    func testDerivedFP16MimiW16KernelsMatchFP64ReferenceAcrossTiledAndApple10NAX() throws {
+        let runtime = try requireMetal4Runtime()
+        let hasApple10 = runtime.capabilities.supportsApple10
+
+        var rng: UInt64 = 0x5731_3630_2026_0001
+        func nextF(_ scale: Float) -> Float {
+            rng = rng &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let u = Float(UInt32(truncatingIfNeeded: rng >> 40)) / Float(1 << 24)
+            return (u * 2.0 - 1.0) * scale
+        }
+
+        // 1. Linear w16 (tiled + Apple10 NAX) on partial edge tile (35x72x70), bias + postGelu + aliased residual.
+        struct LinearParams: BitwiseCopyable { var rows, inFeatures, outFeatures, flags: UInt32 }
+        do {
+            let tiledPipe = try runtime.pipeline(named: "vocello_mimi_linear_tiled_f32_w16")
+            let naxPipe = hasApple10 ? try runtime.pipeline(named: "vocello_mimi_linear_nax_f32_w16") : nil
+            let rows = 35, inF = 72, outF = 70
+            let x = (0 ..< rows * inF).map { _ in nextF(0.35) }
+            let wH = (0 ..< outF * inF).map { _ in Float16(nextF(0.25)) }
+            let wBits = wH.map(\.bitPattern)
+            let bias = (0 ..< outF).map { _ in nextF(0.1) }
+            let resInit = (0 ..< rows * outF).map { _ in nextF(0.25) }
+
+            let xBuf = try runtime.makeSharedBuffer(copying: x, label: "W16.Lin.X")
+            let wBuf = try runtime.makeSharedBuffer(copying: wBits, label: "W16.Lin.W")
+            let bBuf = try runtime.makeSharedBuffer(copying: bias, label: "W16.Lin.B")
+            let yTiledBuf = try runtime.makeSharedBuffer(copying: resInit, label: "W16.Lin.YT")
+            let yNaxBuf = try runtime.makeSharedBuffer(copying: resInit, label: "W16.Lin.YN")
+            let pBuf = try runtime.makeConstantBuffer(
+                LinearParams(rows: UInt32(rows), inFeatures: UInt32(inF), outFeatures: UInt32(outF), flags: 7),
+                label: "W16.Lin.P"
+            )
+            try runtime.submitAndWait(temporaryBuffers: [xBuf, wBuf, bBuf, yTiledBuf, yNaxBuf, pBuf]) { encoder, args in
+                args.setAddress(xBuf.gpuAddress, index: 0)
+                args.setAddress(wBuf.gpuAddress, index: 1)
+                args.setAddress(bBuf.gpuAddress, index: 2)
+                args.setAddress(yTiledBuf.gpuAddress, index: 3)
+                args.setAddress(yTiledBuf.gpuAddress, index: 4)
+                args.setAddress(pBuf.gpuAddress, index: 5)
+                encoder.setComputePipelineState(tiledPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (outF + 31) / 32, height: (rows + 31) / 32, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+                if let naxPipe {
+                    args.setAddress(yNaxBuf.gpuAddress, index: 3)
+                    args.setAddress(yNaxBuf.gpuAddress, index: 4)
+                    encoder.setComputePipelineState(naxPipe)
+                    encoder.setArgumentTable(args)
+                    encoder.dispatchThreadgroups(
+                        threadgroupsPerGrid: MTLSize(width: (outF + 63) / 64, height: (rows + 63) / 64, depth: 1),
+                        threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                    )
+                }
+            }
+            let yT = unsafe Array(UnsafeBufferPointer(start: yTiledBuf.contents().bindMemory(to: Float.self, capacity: rows * outF), count: rows * outF))
+            let yN = unsafe Array(UnsafeBufferPointer(start: yNaxBuf.contents().bindMemory(to: Float.self, capacity: rows * outF), count: rows * outF))
+            var maxTErr: Double = 0, maxNErr: Double = 0
+            for r in 0 ..< rows {
+                for o in 0 ..< outF {
+                    var acc = Double(bias[o])
+                    for k in 0 ..< inF { acc += Double(x[r * inF + k]) * Double(Float(wH[o * inF + k])) }
+                    let ref = 0.5 * acc * (1.0 + erf(acc * 0.7071067811865475)) + Double(resInit[r * outF + o])
+                    maxTErr = max(maxTErr, abs(Double(yT[r * outF + o]) - ref))
+                    if hasApple10 { maxNErr = max(maxNErr, abs(Double(yN[r * outF + o]) - ref)) }
+                }
+            }
+            XCTAssertLessThan(maxTErr, 1e-5, "linear_tiled_f32_w16 maxErr=\(maxTErr)")
+            if hasApple10 { XCTAssertLessThan(maxNErr, 1e-5, "linear_nax_f32_w16 maxErr=\(maxNErr)") }
+        }
+
+        // 2. Conv1d w16 (tiled + Apple10 NAX): both K=1 zero-TG fast path AND K=3 dilated+hist+postSnake+clampUnit!
+        struct Conv1dParams: BitwiseCopyable {
+            var inLen, outLen, inChannels, outChannels, kernelSize, stride, dilation, padLeft, padMode, flags, histLen: UInt32
+        }
+        do {
+            let tiledPipe = try runtime.pipeline(named: "vocello_mimi_conv1d_tiled_f32_w16")
+            let naxPipe = hasApple10 ? try runtime.pipeline(named: "vocello_mimi_conv1d_nax_f32_w16") : nil
+            let outLen = 37, inC = 72, outC = 70
+            let snakeLUT = (0 ..< outC).map { _ in SIMD2<Float>(0.5 + abs(nextF(0.4)), 0.5 + abs(nextF(0.4))) }
+            let sBuf = try runtime.makeSharedBuffer(copying: snakeLUT, label: "W16.C.S")
+
+            for kSize in [1, 3] {
+                let histLen = (kSize == 1) ? 0 : 2
+                let dilation = (kSize == 1) ? 1 : 2
+                let padLeft = (kSize == 1) ? 0 : 2
+                let totalIn = histLen + outLen
+                let histData = (0 ..< histLen * inC).map { _ in nextF(0.3) }
+                let newData = (0 ..< outLen * inC).map { _ in nextF(0.3) }
+                let fullX = histData + newData
+                // Pre-transposed [K, outC, inC] FP16 layout
+                let wH = (0 ..< kSize * outC * inC).map { _ in Float16(nextF(0.12)) }
+                let bias = (0 ..< outC).map { _ in nextF(0.05) }
+                let resInit = (0 ..< outLen * outC).map { _ in nextF(0.2) }
+
+                let hBuf = try runtime.makeSharedBuffer(copying: histData.isEmpty ? [Float(0)] : histData, label: "W16.C.H")
+                let xBuf = try runtime.makeSharedBuffer(copying: newData, label: "W16.C.X")
+                let wBuf = try runtime.makeSharedBuffer(copying: wH.map(\.bitPattern), label: "W16.C.W")
+                let bBuf = try runtime.makeSharedBuffer(copying: bias, label: "W16.C.B")
+                let yTBuf = try runtime.makeSharedBuffer(copying: resInit, label: "W16.C.YT")
+                let yNBuf = try runtime.makeSharedBuffer(copying: resInit, label: "W16.C.YN")
+                let pBuf = try runtime.makeConstantBuffer(
+                    Conv1dParams(
+                        inLen: UInt32(totalIn), outLen: UInt32(outLen), inChannels: UInt32(inC), outChannels: UInt32(outC),
+                        kernelSize: UInt32(kSize), stride: 1, dilation: UInt32(dilation),
+                        padLeft: UInt32(padLeft), padMode: 0, flags: 29, histLen: UInt32(histLen)
+                    ),
+                    label: "W16.C.P"
+                )
+                try runtime.submitAndWait(temporaryBuffers: [hBuf, xBuf, wBuf, bBuf, yTBuf, yNBuf, pBuf, sBuf]) { encoder, args in
+                    args.setAddress(xBuf.gpuAddress, index: 0)
+                    args.setAddress(wBuf.gpuAddress, index: 1)
+                    args.setAddress(bBuf.gpuAddress, index: 2)
+                    args.setAddress(yTBuf.gpuAddress, index: 3)
+                    args.setAddress(yTBuf.gpuAddress, index: 4)
+                    args.setAddress(pBuf.gpuAddress, index: 5)
+                    args.setAddress(sBuf.gpuAddress, index: 6)
+                    args.setAddress(hBuf.gpuAddress, index: 7)
+                    encoder.setComputePipelineState(tiledPipe)
+                    encoder.setArgumentTable(args)
+                    encoder.dispatchThreadgroups(
+                        threadgroupsPerGrid: MTLSize(width: (outC + 31) / 32, height: (outLen + 31) / 32, depth: 1),
+                        threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                    )
+                    if let naxPipe {
+                        args.setAddress(yNBuf.gpuAddress, index: 3)
+                        args.setAddress(yNBuf.gpuAddress, index: 4)
+                        encoder.setComputePipelineState(naxPipe)
+                        encoder.setArgumentTable(args)
+                        encoder.dispatchThreadgroups(
+                            threadgroupsPerGrid: MTLSize(width: (outC + 63) / 64, height: (outLen + 63) / 64, depth: 1),
+                            threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                        )
+                    }
+                }
+                let yT = unsafe Array(UnsafeBufferPointer(start: yTBuf.contents().bindMemory(to: Float.self, capacity: outLen * outC), count: outLen * outC))
+                let yN = unsafe Array(UnsafeBufferPointer(start: yNBuf.contents().bindMemory(to: Float.self, capacity: outLen * outC), count: outLen * outC))
+                var maxTErr: Double = 0, maxNErr: Double = 0
+                for t in 0 ..< outLen {
+                    for co in 0 ..< outC {
+                        var acc = Double(bias[co])
+                        for k in 0 ..< kSize {
+                            let ti = t + k * dilation - padLeft
+                            if ti >= 0 && ti < totalIn {
+                                for ci in 0 ..< inC {
+                                    acc += Double(fullX[ti * inC + ci]) * Double(Float(wH[(k * outC + co) * inC + ci]))
+                                }
+                            }
+                        }
+                        acc += Double(resInit[t * outC + co])
+                        let sn = snakeLUT[co]
+                        let s = sin(acc * Double(sn.x))
+                        acc = min(1.0, max(-1.0, acc + Double(sn.y) * s * s))
+                        maxTErr = max(maxTErr, abs(Double(yT[t * outC + co]) - acc))
+                        if hasApple10 { maxNErr = max(maxNErr, abs(Double(yN[t * outC + co]) - acc)) }
+                    }
+                }
+                XCTAssertLessThan(maxTErr, 1e-5, "conv1d_tiled_f32_w16 K=\(kSize) maxErr=\(maxTErr)")
+                if hasApple10 { XCTAssertLessThan(maxNErr, 1e-5, "conv1d_nax_f32_w16 K=\(kSize) maxErr=\(maxNErr)") }
+            }
+        }
+
+        // 3. ConvTranspose1d w16 (tiled + Apple10 NAX): stride=4, K=8, histLen=1, dropLeft=4, partial tiles (qCount=35).
+        struct ConvTParams: BitwiseCopyable {
+            var inLen, outLen, inChannels, outChannels, kernelSize, stride, dropLeft, flags, histLen: UInt32
+        }
+        do {
+            let tiledPipe = try runtime.pipeline(named: "vocello_mimi_conv_transpose1d_tiled_f32_w16")
+            let naxPipe = hasApple10 ? try runtime.pipeline(named: "vocello_mimi_conv_transpose1d_nax_f32_w16") : nil
+            let inNew = 34, histLen = 1, totalIn = histLen + inNew
+            let stride = 4, kSize = 8, dropLeft = stride, outLen = inNew * stride
+            let inC = 72, outC = 70
+            let hData = (0 ..< histLen * inC).map { _ in nextF(0.3) }
+            let xData = (0 ..< inNew * inC).map { _ in nextF(0.3) }
+            let fullX = hData + xData
+            let wH = (0 ..< kSize * outC * inC).map { _ in Float16(nextF(0.1)) }
+            let bias = (0 ..< outC).map { _ in nextF(0.05) }
+
+            let hBuf = try runtime.makeSharedBuffer(copying: hData, label: "W16.CT.H")
+            let xBuf = try runtime.makeSharedBuffer(copying: xData, label: "W16.CT.X")
+            let wBuf = try runtime.makeSharedBuffer(copying: wH.map(\.bitPattern), label: "W16.CT.W")
+            let bBuf = try runtime.makeSharedBuffer(copying: bias, label: "W16.CT.B")
+            let yTBuf = try runtime.makeSharedBuffer(byteCount: outLen * outC * 4, label: "W16.CT.YT")
+            let yNBuf = try runtime.makeSharedBuffer(byteCount: outLen * outC * 4, label: "W16.CT.YN")
+            let pBuf = try runtime.makeConstantBuffer(
+                ConvTParams(
+                    inLen: UInt32(totalIn), outLen: UInt32(outLen), inChannels: UInt32(inC), outChannels: UInt32(outC),
+                    kernelSize: UInt32(kSize), stride: UInt32(stride), dropLeft: UInt32(dropLeft),
+                    flags: 1, histLen: UInt32(histLen)
+                ),
+                label: "W16.CT.P"
+            )
+            let qCount = (outLen + dropLeft + stride - 1) / stride
+            try runtime.submitAndWait(temporaryBuffers: [hBuf, xBuf, wBuf, bBuf, yTBuf, yNBuf, pBuf]) { encoder, args in
+                args.setAddress(xBuf.gpuAddress, index: 0)
+                args.setAddress(wBuf.gpuAddress, index: 1)
+                args.setAddress(bBuf.gpuAddress, index: 2)
+                args.setAddress(yTBuf.gpuAddress, index: 3)
+                args.setAddress(pBuf.gpuAddress, index: 4)
+                args.setAddress(hBuf.gpuAddress, index: 5)
+                encoder.setComputePipelineState(tiledPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (outC + 31) / 32, height: (qCount + 31) / 32, depth: stride),
+                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                )
+                if let naxPipe {
+                    args.setAddress(yNBuf.gpuAddress, index: 3)
+                    encoder.setComputePipelineState(naxPipe)
+                    encoder.setArgumentTable(args)
+                    encoder.dispatchThreadgroups(
+                        threadgroupsPerGrid: MTLSize(width: (outC + 63) / 64, height: (qCount + 63) / 64, depth: stride),
+                        threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                    )
+                }
+            }
+            let yT = unsafe Array(UnsafeBufferPointer(start: yTBuf.contents().bindMemory(to: Float.self, capacity: outLen * outC), count: outLen * outC))
+            let yN = unsafe Array(UnsafeBufferPointer(start: yNBuf.contents().bindMemory(to: Float.self, capacity: outLen * outC), count: outLen * outC))
+            var maxTErr: Double = 0, maxNErr: Double = 0
+            for outIdx in 0 ..< outLen {
+                let rawOut = outIdx + dropLeft
+                for co in 0 ..< outC {
+                    var acc = Double(bias[co])
+                    for k in 0 ..< kSize {
+                        let num = rawOut - k
+                        if num >= 0 && (num % stride == 0) {
+                            let ti = num / stride
+                            if ti < totalIn {
+                                for ci in 0 ..< inC {
+                                    acc += Double(fullX[ti * inC + ci]) * Double(Float(wH[(k * outC + co) * inC + ci]))
+                                }
+                            }
+                        }
+                    }
+                    maxTErr = max(maxTErr, abs(Double(yT[outIdx * outC + co]) - acc))
+                    if hasApple10 { maxNErr = max(maxNErr, abs(Double(yN[outIdx * outC + co]) - acc)) }
+                }
+            }
+            XCTAssertLessThan(maxTErr, 1e-5, "conv_transpose1d_tiled_f32_w16 maxErr=\(maxTErr)")
+            if hasApple10 { XCTAssertLessThan(maxNErr, 1e-5, "conv_transpose1d_nax_f32_w16 maxErr=\(maxNErr)") }
         }
     }
 

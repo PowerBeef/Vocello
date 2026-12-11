@@ -3383,13 +3383,17 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         )
         let loadsCloneEncoders = (resolvedProfile == .fullCapabilities)
         let parity = Metal4GenerationBridge.ReferenceParityOptions.resolved()
+        let mimiWeightPrecision: Metal4MimiDecoder.WeightPrecision = parity.mimiDecoderDerivedFP16Cache
+            ? .derivedFP16Cache(directoryURL: Metal4SpeechEngineActor.defaultDerivedWeightsCacheDirectory())
+            : .fp32
         let didColdLoad = try await metal4Engine.ensureLoaded(
             modelID: id,
             modelDirectory: modelDirectory,
             loadsCloneEncoders: loadsCloneEncoders,
             hubCacheDirectory: hubCacheDirectory,
             slidingWindow: parity.mimiDecoderSlidingWindow,
-            splitHalfRotary: parity.mimiEncoderSplitHalfRotary
+            splitHalfRotary: parity.mimiEncoderSplitHalfRotary,
+            mimiDecoderWeightPrecision: mimiWeightPrecision
         )
         guard !wasStopped(since: startedIn) else {
             throw CancellationError()

@@ -345,6 +345,146 @@ kernel void vocello_mimi_linear_nax_f32(
 }
 
 // ---------------------------------------------------------------------------
+// 2D-W16. Derived-FP16 Tiled Linear (`simdgroup_float8x8`, Apple7-9 fallback)
+//         `weight` is 16B-aligned [outF, inF] `half`; activations/acc stay FP32.
+// ---------------------------------------------------------------------------
+kernel void vocello_mimi_linear_tiled_f32_w16(
+    device const float* x [[buffer(0)]],
+    device const half* weight [[buffer(1)]],
+    device const float* bias [[buffer(2)]],
+    device float* y [[buffer(3)]],
+    device const float* residual [[buffer(4)]],
+    constant MimiLinearParams& p [[buffer(5)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]]
+) {
+    const uint colBase = tgid.x * 32u;
+    const uint rowBase = tgid.y * 32u;
+    const uint inF = p.inFeatures;
+    const uint outF = p.outFeatures;
+    const uint rows = p.rows;
+    const bool hasBias = (p.flags & 1u) != 0u;
+    const bool postGelu = (p.flags & 2u) != 0u;
+    const bool addRes = (p.flags & 4u) != 0u;
+
+    threadgroup float aTile[32 * 32];
+    threadgroup float bTile[32 * 32];
+    threadgroup float cTile[32 * 32];
+
+    const uint sgRow = (sgid >> 1) * 16u;
+    const uint sgCol = (sgid & 1u) * 16u;
+
+    simdgroup_float8x8 acc00(0.0f), acc01(0.0f), acc10(0.0f), acc11(0.0f);
+    const uint loadRow = tid >> 2;
+    const uint loadCol = (tid & 3u) << 3;
+
+    for (uint kBase = 0; kBase < inF; kBase += 32u) {
+        uint gr = rowBase + loadRow;
+        uint gc = colBase + loadRow;
+        bool validA = (gr < rows);
+        bool validB = (gc < outF);
+        uint64_t aRowBase = uint64_t(gr) * uint64_t(inF);
+        uint64_t bRowBase = uint64_t(gc) * uint64_t(inF);
+        for (uint u = 0; u < 8u; ++u) {
+            uint k = kBase + loadCol + u;
+            bool validK = (k < inF);
+            aTile[loadRow * 32u + loadCol + u] = (validA && validK) ? x[aRowBase + uint64_t(k)] : 0.0f;
+            bTile[(loadCol + u) * 32u + loadRow] = (validB && validK) ? float(weight[bRowBase + uint64_t(k)]) : 0.0f;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        for (uint ks = 0; ks < 32u; ks += 8u) {
+            simdgroup_float8x8 a0, a1, b0, b1;
+            simdgroup_load(a0, aTile + (sgRow + 0u) * 32u + ks, 32);
+            simdgroup_load(a1, aTile + (sgRow + 8u) * 32u + ks, 32);
+            simdgroup_load(b0, bTile + ks * 32u + (sgCol + 0u), 32);
+            simdgroup_load(b1, bTile + ks * 32u + (sgCol + 8u), 32);
+            simdgroup_multiply_accumulate(acc00, a0, b0, acc00);
+            simdgroup_multiply_accumulate(acc01, a0, b1, acc01);
+            simdgroup_multiply_accumulate(acc10, a1, b0, acc10);
+            simdgroup_multiply_accumulate(acc11, a1, b1, acc11);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    simdgroup_store(acc00, cTile + (sgRow + 0u) * 32u + (sgCol + 0u), 32);
+    simdgroup_store(acc01, cTile + (sgRow + 0u) * 32u + (sgCol + 8u), 32);
+    simdgroup_store(acc10, cTile + (sgRow + 8u) * 32u + (sgCol + 0u), 32);
+    simdgroup_store(acc11, cTile + (sgRow + 8u) * 32u + (sgCol + 8u), 32);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    for (uint u = 0; u < 8u; ++u) {
+        uint lr = loadRow;
+        uint lc = loadCol + u;
+        uint gr = rowBase + lr;
+        uint gc = colBase + lc;
+        if (gr < rows && gc < outF) {
+            float val = cTile[lr * 32u + lc];
+            if (hasBias) val += bias[gc];
+            if (postGelu) val = mimi_gelu(val);
+            uint64_t outIdx = uint64_t(gr) * uint64_t(outF) + uint64_t(gc);
+            if (addRes) val += residual[outIdx];
+            y[outIdx] = val;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2E-W16. Apple10+ NAX Derived-FP16 Linear (`float x half -> float`, 0 TG SRAM)
+//         Grid: (ceil(outF / 64), ceil(rows / 64), 1), TG: (128, 1, 1)
+// ---------------------------------------------------------------------------
+kernel void vocello_mimi_linear_nax_f32_w16(
+    device float* x [[buffer(0)]],
+    device half* weight [[buffer(1)]],
+    device const float* bias [[buffer(2)]],
+    device float* y [[buffer(3)]],
+    device const float* residual [[buffer(4)]],
+    constant MimiLinearParams& p [[buffer(5)]],
+    uint2 tgid [[threadgroup_position_in_grid]]
+) {
+    const uint colBase = tgid.x * 64u;
+    const uint rowBase = tgid.y * 64u;
+    const uint inF = p.inFeatures;
+    const uint outF = p.outFeatures;
+    const uint rows = p.rows;
+    const bool hasBias = (p.flags & 1u) != 0u;
+    const bool postGelu = (p.flags & 2u) != 0u;
+    const bool addRes = (p.flags & 4u) != 0u;
+
+    auto A = tensor<device float, dextents<int32_t, 2>, tensor_inline>(x, dextents<int32_t, 2>(int32_t(inF), int32_t(rows)));
+    auto B = tensor<device half, dextents<int32_t, 2>, tensor_inline>(weight, dextents<int32_t, 2>(int32_t(inF), int32_t(outF)));
+    auto tA = A.slice(0, int32_t(rowBase));
+    auto tB = B.slice(0, int32_t(colBase));
+
+    constexpr auto desc = matmul2d_descriptor(
+        64, 64, dynamic_length_v<int>,
+        false, true, false,
+        matmul2d_descriptor::mode::multiply
+    );
+    matmul2d<desc, execution_simdgroups<4>> op;
+    auto cT = op.get_destination_cooperative_tensor<decltype(tA), decltype(tB), float>();
+    op.run(tA, tB, cT);
+
+    #pragma unroll
+    for (uint16_t i = 0; i < cT.get_capacity(); ++i) {
+        if (cT.is_valid_element(i)) {
+            auto idx = cT.get_multidimensional_index(i);
+            uint gc = colBase + uint(idx[0]);
+            uint gr = rowBase + uint(idx[1]);
+            if (gr < rows && gc < outF) {
+                float val = cT[i];
+                if (hasBias) val += bias[gc];
+                if (postGelu) val = mimi_gelu(val);
+                uint64_t outIdx = uint64_t(gr) * uint64_t(outF) + uint64_t(gc);
+                if (addRes) val += residual[outIdx];
+                y[outIdx] = val;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 3A. Tiled Strict-FP32 simdgroup_float8x8 Conv1d reading ZERO-COPY PyTorch [cOut, cIn, K]
 // ---------------------------------------------------------------------------
 kernel void vocello_mimi_conv1d_tiled_f32(
@@ -613,6 +753,301 @@ kernel void vocello_mimi_conv1d_nax_f32(
                 float val = cT[i];
                 if (hasBias) val += bias[co];
                 uint64_t outIdx = uint64_t(tOut) * uint64_t(p.outChannels) + uint64_t(co);
+                if (addRes) val += residual[outIdx];
+                if (hasPostSnake) {
+                    float2 sp = postSnake[co];
+                    float s = sin(val * sp.x);
+                    val = fma(sp.y, s * s, val);
+                }
+                if (clampUnit) {
+                    val = (val < -1.0f) ? -1.0f : ((val > 1.0f) ? 1.0f : val);
+                }
+                y[outIdx] = val;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3A-W16. Derived-FP16 Tiled Conv1d (`simdgroup_float8x8`, Apple7-9 fallback)
+//         `weight` is pre-transposed contiguous [K, cOut, cIn] `half`.
+// ---------------------------------------------------------------------------
+kernel void vocello_mimi_conv1d_tiled_f32_w16(
+    device const float* x [[buffer(0)]],
+    device const half* weight [[buffer(1)]], // Pre-transposed [K, cOut, cIn]
+    device const float* bias [[buffer(2)]],
+    device float* y [[buffer(3)]],
+    device const float* residual [[buffer(4)]],
+    constant MimiConv1dParams& p [[buffer(5)]],
+    device const float2* postSnake [[buffer(6)]],
+    device const float* hist [[buffer(7)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]]
+) {
+    const uint coBase = tgid.x * 32u;
+    const uint tBase = tgid.y * 32u;
+    const uint cIn = p.inChannels;
+    const uint cOut = p.outChannels;
+    const uint K = p.kernelSize;
+    const bool hasBias = (p.flags & 1u) != 0u;
+    const bool preElu = (p.flags & 2u) != 0u;
+    const bool addRes = (p.flags & 4u) != 0u;
+    const bool clampUnit = (p.flags & 8u) != 0u;
+    const bool hasPostSnake = (p.flags & 16u) != 0u;
+
+    threadgroup float aTile[32 * 32];
+    threadgroup float bTile[32 * 32];
+    threadgroup float cTile[32 * 32];
+
+    const uint sgRow = (sgid >> 1) * 16u;
+    const uint sgCol = (sgid & 1u) * 16u;
+
+    simdgroup_float8x8 acc00(0.0f), acc01(0.0f), acc10(0.0f), acc11(0.0f);
+    const uint loadRow = tid >> 2;
+    const uint loadCol = (tid & 3u) << 3;
+    const uint64_t kPlaneStride = uint64_t(cOut) * uint64_t(cIn);
+
+    for (uint k = 0; k < K; ++k) {
+        uint tOutLoad = tBase + loadRow;
+        int64_t tIn = int64_t(tOutLoad) * int64_t(p.stride) + int64_t(k) * int64_t(p.dilation) - int64_t(p.padLeft);
+        bool xValid = (tOutLoad < p.outLen);
+        if (p.padMode == 1u) {
+            if (tIn < 0) tIn = 0;
+            else if (tIn >= int64_t(p.inLen)) tIn = int64_t(p.inLen) - 1;
+        } else {
+            xValid = xValid && (tIn >= 0) && (tIn < int64_t(p.inLen));
+        }
+        device const float* xRow = nullptr;
+        if (xValid) {
+            uint tU = uint(tIn);
+            xRow = (tU < p.histLen)
+                ? (hist + uint64_t(tU) * uint64_t(cIn))
+                : (x + uint64_t(tU - p.histLen) * uint64_t(cIn));
+        }
+        uint coLoad = coBase + loadRow;
+        bool wValid = (coLoad < cOut);
+        device const half* wRow = wValid ? (weight + uint64_t(k) * kPlaneStride + uint64_t(coLoad) * uint64_t(cIn)) : nullptr;
+
+        for (uint ciBase = 0; ciBase < cIn; ciBase += 32u) {
+            for (uint u = 0; u < 8u; ++u) {
+                uint ci = ciBase + loadCol + u;
+                bool cValid = (ci < cIn);
+                float xv = (xRow != nullptr && cValid) ? xRow[ci] : 0.0f;
+                if (preElu && xRow != nullptr && cValid) xv = mimi_elu(xv);
+                aTile[loadRow * 32u + loadCol + u] = xv;
+                bTile[(loadCol + u) * 32u + loadRow] = (wRow != nullptr && cValid) ? float(wRow[ci]) : 0.0f;
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+
+            for (uint ks = 0; ks < 32u; ks += 8u) {
+                simdgroup_float8x8 a0, a1, b0, b1;
+                simdgroup_load(a0, aTile + (sgRow + 0u) * 32u + ks, 32);
+                simdgroup_load(a1, aTile + (sgRow + 8u) * 32u + ks, 32);
+                simdgroup_load(b0, bTile + ks * 32u + (sgCol + 0u), 32);
+                simdgroup_load(b1, bTile + ks * 32u + (sgCol + 8u), 32);
+                simdgroup_multiply_accumulate(acc00, a0, b0, acc00);
+                simdgroup_multiply_accumulate(acc01, a0, b1, acc01);
+                simdgroup_multiply_accumulate(acc10, a1, b0, acc10);
+                simdgroup_multiply_accumulate(acc11, a1, b1, acc11);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+
+    simdgroup_store(acc00, cTile + (sgRow + 0u) * 32u + (sgCol + 0u), 32);
+    simdgroup_store(acc01, cTile + (sgRow + 0u) * 32u + (sgCol + 8u), 32);
+    simdgroup_store(acc10, cTile + (sgRow + 8u) * 32u + (sgCol + 0u), 32);
+    simdgroup_store(acc11, cTile + (sgRow + 8u) * 32u + (sgCol + 8u), 32);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    for (uint u = 0; u < 8u; ++u) {
+        uint lr = loadRow;
+        uint lc = loadCol + u;
+        uint tOut = tBase + lr;
+        uint co = coBase + lc;
+        if (tOut < p.outLen && co < cOut) {
+            float val = cTile[lr * 32u + lc];
+            if (hasBias) val += bias[co];
+            uint64_t outIdx = uint64_t(tOut) * uint64_t(cOut) + uint64_t(co);
+            if (addRes) val += residual[outIdx];
+            if (hasPostSnake) {
+                float2 sp = postSnake[co];
+                float s = sin(val * sp.x);
+                val = fma(sp.y, s * s, val);
+            }
+            if (clampUnit) {
+                val = (val < -1.0f) ? -1.0f : ((val > 1.0f) ? 1.0f : val);
+            }
+            y[outIdx] = val;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3A-NAX-W16. Apple10+ NAX Derived-FP16 Conv1d (`float x half -> float`)
+//             `weight` is pre-transposed contiguous [K, cOut, cIn] `half`,
+//             fed directly from device memory (ZERO `wTile` SRAM, ZERO K-stride!).
+//             Grid: (ceil(outChannels / 64), ceil(outLen / 64), 1), TG: (128, 1, 1)
+// ---------------------------------------------------------------------------
+kernel void vocello_mimi_conv1d_nax_f32_w16(
+    device float* x [[buffer(0)]],
+    device half* weight [[buffer(1)]], // Pre-transposed [K, cOut, cIn]
+    device const float* bias [[buffer(2)]],
+    device float* y [[buffer(3)]],
+    device const float* residual [[buffer(4)]],
+    constant MimiConv1dParams& p [[buffer(5)]],
+    device const float2* postSnake [[buffer(6)]],
+    device const float* hist [[buffer(7)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]]
+) {
+    const uint coBase = tgid.x * 64u;
+    const uint tBase = tgid.y * 64u;
+    const uint cIn = p.inChannels;
+    const uint cOut = p.outChannels;
+    const uint K = p.kernelSize;
+    const bool hasBias = (p.flags & 1u) != 0u;
+    const bool preElu = (p.flags & 2u) != 0u;
+    const bool addRes = (p.flags & 4u) != 0u;
+    const bool clampUnit = (p.flags & 8u) != 0u;
+    const bool hasPostSnake = (p.flags & 16u) != 0u;
+
+    // Fast path for K==1 pointwise convolutions (all 12 ResUnit conv2 layers):
+    // direct device `float x half -> float` with ZERO threadgroup SRAM and ZERO barriers!
+    if (K == 1u && !preElu && p.stride == 1u && p.padLeft == 0u && p.histLen == 0u && p.inLen >= p.outLen) {
+        auto A = tensor<device float, dextents<int32_t, 2>, tensor_inline>(x, dextents<int32_t, 2>(int32_t(cIn), int32_t(p.outLen)));
+        auto B = tensor<device half, dextents<int32_t, 2>, tensor_inline>(weight, dextents<int32_t, 2>(int32_t(cIn), int32_t(cOut)));
+        auto tA = A.slice(0, int32_t(tBase));
+        auto tB = B.slice(0, int32_t(coBase));
+
+        constexpr auto desc1 = matmul2d_descriptor(
+            64, 64, dynamic_length_v<int>,
+            false, true, false,
+            matmul2d_descriptor::mode::multiply
+        );
+        matmul2d<desc1, execution_simdgroups<4>> op1;
+        auto cT1 = op1.get_destination_cooperative_tensor<decltype(tA), decltype(tB), float>();
+        op1.run(tA, tB, cT1);
+
+        #pragma unroll
+        for (uint16_t i = 0; i < cT1.get_capacity(); ++i) {
+            if (cT1.is_valid_element(i)) {
+                auto idx = cT1.get_multidimensional_index(i);
+                uint co = coBase + uint(idx[0]);
+                uint tOut = tBase + uint(idx[1]);
+                if (tOut < p.outLen && co < cOut) {
+                    float val = cT1[i];
+                    if (hasBias) val += bias[co];
+                    uint64_t outIdx = uint64_t(tOut) * uint64_t(cOut) + uint64_t(co);
+                    if (addRes) val += residual[outIdx];
+                    if (hasPostSnake) {
+                        float2 sp = postSnake[co];
+                        float s = sin(val * sp.x);
+                        val = fma(sp.y, s * s, val);
+                    }
+                    if (clampUnit) {
+                        val = (val < -1.0f) ? -1.0f : ((val > 1.0f) ? 1.0f : val);
+                    }
+                    y[outIdx] = val;
+                }
+            }
+        }
+        return;
+    }
+
+    threadgroup float xTile[64 * 32]; // [M=64, K=32] -> 8 KB only (zero wTile!)
+    auto tA = tensor<threadgroup float, extents<int32_t, 32, 64>, tensor_inline>(xTile, extents<int32_t, 32, 64>());
+
+    constexpr auto desc = matmul2d_descriptor(
+        64, 64, 32,
+        false, true, false,
+        matmul2d_descriptor::mode::multiply_accumulate
+    );
+    matmul2d<desc, execution_simdgroups<4>> op;
+    auto dummyB = tensor<device half, dextents<int32_t, 2>, tensor_inline>(weight, dextents<int32_t, 2>(int32_t(cIn), int32_t(cOut))).slice(0, int32_t(coBase));
+    auto cT = op.get_destination_cooperative_tensor<decltype(tA), decltype(dummyB), float>();
+    #pragma unroll
+    for (uint16_t i = 0; i < cT.get_capacity(); ++i) {
+        if (cT.is_valid_element(i)) cT[i] = 0.0f;
+    }
+
+    const uint rowSub = tid >> 3;
+    const uint col4 = (tid & 7u) << 2;
+    const uint64_t kPlaneStride = uint64_t(cOut) * uint64_t(cIn);
+
+    for (uint k = 0; k < K; ++k) {
+        device const float* xRows[4];
+        #pragma unroll
+        for (uint s = 0; s < 4u; ++s) {
+            uint tOutLoad = tBase + s * 16u + rowSub;
+            int64_t tIn = int64_t(tOutLoad) * int64_t(p.stride) + int64_t(k) * int64_t(p.dilation) - int64_t(p.padLeft);
+            bool xValid = (tOutLoad < p.outLen);
+            if (p.padMode == 1u) {
+                if (tIn < 0) tIn = 0;
+                else if (tIn >= int64_t(p.inLen)) tIn = int64_t(p.inLen) - 1;
+            } else {
+                xValid = xValid && (tIn >= 0) && (tIn < int64_t(p.inLen));
+            }
+            if (xValid) {
+                uint tU = uint(tIn);
+                xRows[s] = (tU < p.histLen)
+                    ? (hist + uint64_t(tU) * uint64_t(cIn))
+                    : (x + uint64_t(tU - p.histLen) * uint64_t(cIn));
+            } else {
+                xRows[s] = nullptr;
+            }
+        }
+
+        auto Bk = tensor<device half, dextents<int32_t, 2>, tensor_inline>(
+            weight + uint64_t(k) * kPlaneStride,
+            dextents<int32_t, 2>(int32_t(cIn), int32_t(cOut))
+        );
+
+        for (uint ciBase = 0; ciBase < cIn; ciBase += 32u) {
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+
+            uint ci = ciBase + col4;
+            bool full4 = (ci + 3u) < cIn;
+            #pragma unroll
+            for (uint s = 0; s < 4u; ++s) {
+                uint rLoc = s * 16u + rowSub;
+                uint xIdx = rLoc * 32u + col4;
+                device const float* xr = xRows[s];
+                if (xr != nullptr && full4) {
+                    float4 xv = float4(*(device const packed_float4*)(xr + ci));
+                    if (preElu) {
+                        xv = float4(mimi_elu(xv.x), mimi_elu(xv.y), mimi_elu(xv.z), mimi_elu(xv.w));
+                    }
+                    xTile[xIdx + 0u] = xv.x;
+                    xTile[xIdx + 1u] = xv.y;
+                    xTile[xIdx + 2u] = xv.z;
+                    xTile[xIdx + 3u] = xv.w;
+                } else {
+                    for (uint u = 0; u < 4u; ++u) {
+                        float xv = (xr != nullptr && (ci + u) < cIn) ? xr[ci + u] : 0.0f;
+                        if (preElu && xr != nullptr && (ci + u) < cIn) xv = mimi_elu(xv);
+                        xTile[xIdx + u] = xv;
+                    }
+                }
+            }
+
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto tB = Bk.slice(int32_t(ciBase), int32_t(coBase));
+            op.run(tA, tB, cT);
+        }
+    }
+
+    #pragma unroll
+    for (uint16_t i = 0; i < cT.get_capacity(); ++i) {
+        if (cT.is_valid_element(i)) {
+            auto idx = cT.get_multidimensional_index(i);
+            uint co = coBase + uint(idx[0]);
+            uint tOut = tBase + uint(idx[1]);
+            if (tOut < p.outLen && co < cOut) {
+                float val = cT[i];
+                if (hasBias) val += bias[co];
+                uint64_t outIdx = uint64_t(tOut) * uint64_t(cOut) + uint64_t(co);
                 if (addRes) val += residual[outIdx];
                 if (hasPostSnake) {
                     float2 sp = postSnake[co];
@@ -978,6 +1413,210 @@ kernel void vocello_mimi_conv_transpose1d_nax_f32(
             }
 
             threadgroup_barrier(mem_flags::mem_threadgroup);
+            op.run(tA, tB, cT);
+        }
+    }
+
+    #pragma unroll
+    for (uint16_t i = 0; i < cT.get_capacity(); ++i) {
+        if (cT.is_valid_element(i)) {
+            auto idx = cT.get_multidimensional_index(i);
+            uint co = coBase + uint(idx[0]);
+            uint q = qBase + uint(idx[1]);
+            int64_t tOut = int64_t(q) * int64_t(p.stride) + int64_t(phase) - int64_t(p.dropLeft);
+            if (tOut >= 0 && tOut < int64_t(p.outLen) && co < cOut) {
+                float val = cT[i];
+                if (hasBias) val += bias[co];
+                y[uint64_t(tOut) * uint64_t(cOut) + uint64_t(co)] = val;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4C-W16. Derived-FP16 Tiled ConvTranspose1d (`simdgroup_float8x8`, Apple7-9)
+//         `weight` is pre-transposed contiguous [K, cOut, cIn] `half`.
+// ---------------------------------------------------------------------------
+kernel void vocello_mimi_conv_transpose1d_tiled_f32_w16(
+    device const float* x [[buffer(0)]],
+    device const half* weight [[buffer(1)]], // Pre-transposed [K, cOut, cIn]
+    device const float* bias [[buffer(2)]],
+    device float* y [[buffer(3)]],
+    constant MimiConvTranspose1dParams& p [[buffer(4)]],
+    device const float* hist [[buffer(5)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]]
+) {
+    const uint coBase = tgid.x * 32u;
+    const uint qBase = tgid.y * 32u;
+    const uint phase = tgid.z;
+    const uint cIn = p.inChannels;
+    const uint cOut = p.outChannels;
+    const uint K = p.kernelSize;
+    const bool hasBias = (p.flags & 1u) != 0u;
+
+    threadgroup float aTile[32 * 32];
+    threadgroup float bTile[32 * 32];
+    threadgroup float cTile[32 * 32];
+
+    const uint sgRow = (sgid >> 1) * 16u;
+    const uint sgCol = (sgid & 1u) * 16u;
+
+    simdgroup_float8x8 acc00(0.0f), acc01(0.0f), acc10(0.0f), acc11(0.0f);
+    const uint loadRow = tid >> 2;
+    const uint loadCol = (tid & 3u) << 3;
+    const uint64_t kPlaneStride = uint64_t(cOut) * uint64_t(cIn);
+
+    for (uint k = phase; k < K; k += p.stride) {
+        uint qLoad = qBase + loadRow;
+        int64_t tIn = int64_t(qLoad) - int64_t(k / p.stride);
+        device const float* xRow = nullptr;
+        if (tIn >= 0 && tIn < int64_t(p.inLen)) {
+            uint tU = uint(tIn);
+            xRow = (tU < p.histLen)
+                ? (hist + uint64_t(tU) * uint64_t(cIn))
+                : (x + uint64_t(tU - p.histLen) * uint64_t(cIn));
+        }
+        uint coLoad = coBase + loadRow;
+        device const half* wRow = (coLoad < cOut)
+            ? (weight + uint64_t(k) * kPlaneStride + uint64_t(coLoad) * uint64_t(cIn))
+            : nullptr;
+
+        for (uint ciBase = 0; ciBase < cIn; ciBase += 32u) {
+            for (uint u = 0; u < 8u; ++u) {
+                uint ci = ciBase + loadCol + u;
+                bool cValid = (ci < cIn);
+                aTile[loadRow * 32u + loadCol + u] = (xRow != nullptr && cValid) ? xRow[ci] : 0.0f;
+                bTile[(loadCol + u) * 32u + loadRow] = (wRow != nullptr && cValid) ? float(wRow[ci]) : 0.0f;
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+
+            for (uint ks = 0; ks < 32u; ks += 8u) {
+                simdgroup_float8x8 a0, a1, b0, b1;
+                simdgroup_load(a0, aTile + (sgRow + 0u) * 32u + ks, 32);
+                simdgroup_load(a1, aTile + (sgRow + 8u) * 32u + ks, 32);
+                simdgroup_load(b0, bTile + ks * 32u + (sgCol + 0u), 32);
+                simdgroup_load(b1, bTile + ks * 32u + (sgCol + 8u), 32);
+                simdgroup_multiply_accumulate(acc00, a0, b0, acc00);
+                simdgroup_multiply_accumulate(acc01, a0, b1, acc01);
+                simdgroup_multiply_accumulate(acc10, a1, b0, acc10);
+                simdgroup_multiply_accumulate(acc11, a1, b1, acc11);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+
+    simdgroup_store(acc00, cTile + (sgRow + 0u) * 32u + (sgCol + 0u), 32);
+    simdgroup_store(acc01, cTile + (sgRow + 0u) * 32u + (sgCol + 8u), 32);
+    simdgroup_store(acc10, cTile + (sgRow + 8u) * 32u + (sgCol + 0u), 32);
+    simdgroup_store(acc11, cTile + (sgRow + 8u) * 32u + (sgCol + 8u), 32);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    for (uint u = 0; u < 8u; ++u) {
+        uint lr = loadRow;
+        uint lc = loadCol + u;
+        uint q = qBase + lr;
+        uint co = coBase + lc;
+        int64_t tOut = int64_t(q) * int64_t(p.stride) + int64_t(phase) - int64_t(p.dropLeft);
+        if (tOut >= 0 && tOut < int64_t(p.outLen) && co < cOut) {
+            float val = cTile[lr * 32u + lc];
+            if (hasBias) val += bias[co];
+            y[uint64_t(tOut) * uint64_t(cOut) + uint64_t(co)] = val;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4D-NAX-W16. Apple10+ NAX Derived-FP16 ConvTranspose1d (`float x half -> float`)
+//             `weight` is pre-transposed contiguous [K, cOut, cIn] `half`,
+//             fed directly from device memory (ZERO `wTile` SRAM, ZERO scatter!).
+//             Grid: (ceil(cOut / 64), ceil(qCount / 64), stride), TG: (128, 1, 1)
+// ---------------------------------------------------------------------------
+kernel void vocello_mimi_conv_transpose1d_nax_f32_w16(
+    device const float* x [[buffer(0)]],
+    device half* weight [[buffer(1)]], // Pre-transposed [K, cOut, cIn]
+    device const float* bias [[buffer(2)]],
+    device float* y [[buffer(3)]],
+    constant MimiConvTranspose1dParams& p [[buffer(4)]],
+    device const float* hist [[buffer(5)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]]
+) {
+    const uint coBase = tgid.x * 64u;
+    const uint qBase = tgid.y * 64u;
+    const uint phase = tgid.z;
+    const uint cIn = p.inChannels;
+    const uint cOut = p.outChannels;
+    const uint K = p.kernelSize;
+    const bool hasBias = (p.flags & 1u) != 0u;
+
+    threadgroup float xTile[64 * 32]; // [M=64, K=32] -> 8 KB only (zero wTile!)
+    auto tA = tensor<threadgroup float, extents<int32_t, 32, 64>, tensor_inline>(xTile, extents<int32_t, 32, 64>());
+
+    constexpr auto desc = matmul2d_descriptor(
+        64, 64, 32,
+        false, true, false,
+        matmul2d_descriptor::mode::multiply_accumulate
+    );
+    matmul2d<desc, execution_simdgroups<4>> op;
+    auto dummyB = tensor<device half, dextents<int32_t, 2>, tensor_inline>(weight, dextents<int32_t, 2>(int32_t(cIn), int32_t(cOut))).slice(0, int32_t(coBase));
+    auto cT = op.get_destination_cooperative_tensor<decltype(tA), decltype(dummyB), float>();
+    #pragma unroll
+    for (uint16_t i = 0; i < cT.get_capacity(); ++i) {
+        if (cT.is_valid_element(i)) cT[i] = 0.0f;
+    }
+
+    const uint rowSub = tid >> 3;
+    const uint col4 = (tid & 7u) << 2;
+    const uint64_t kPlaneStride = uint64_t(cOut) * uint64_t(cIn);
+
+    for (uint k = phase; k < K; k += p.stride) {
+        device const float* xRows[4];
+        #pragma unroll
+        for (uint s = 0; s < 4u; ++s) {
+            uint qLoad = qBase + s * 16u + rowSub;
+            int64_t tIn = int64_t(qLoad) - int64_t(k / p.stride);
+            if (tIn >= 0 && tIn < int64_t(p.inLen)) {
+                uint tU = uint(tIn);
+                xRows[s] = (tU < p.histLen)
+                    ? (hist + uint64_t(tU) * uint64_t(cIn))
+                    : (x + uint64_t(tU - p.histLen) * uint64_t(cIn));
+            } else {
+                xRows[s] = nullptr;
+            }
+        }
+
+        auto Bk = tensor<device half, dextents<int32_t, 2>, tensor_inline>(
+            weight + uint64_t(k) * kPlaneStride,
+            dextents<int32_t, 2>(int32_t(cIn), int32_t(cOut))
+        );
+
+        for (uint ciBase = 0; ciBase < cIn; ciBase += 32u) {
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+
+            uint ci = ciBase + col4;
+            bool full4 = (ci + 3u) < cIn;
+            #pragma unroll
+            for (uint s = 0; s < 4u; ++s) {
+                uint rLoc = s * 16u + rowSub;
+                uint xIdx = rLoc * 32u + col4;
+                device const float* xr = xRows[s];
+                if (xr != nullptr && full4) {
+                    float4 xv = float4(*(device const packed_float4*)(xr + ci));
+                    xTile[xIdx + 0u] = xv.x;
+                    xTile[xIdx + 1u] = xv.y;
+                    xTile[xIdx + 2u] = xv.z;
+                    xTile[xIdx + 3u] = xv.w;
+                } else {
+                    for (uint u = 0; u < 4u; ++u) {
+                        xTile[xIdx + u] = (xr != nullptr && (ci + u) < cIn) ? xr[ci + u] : 0.0f;
+                    }
+                }
+            }
+
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto tB = Bk.slice(int32_t(ciBase), int32_t(coBase));
             op.run(tA, tB, cT);
         }
     }

@@ -65,6 +65,25 @@ final class AudioSealMetal4Tests: XCTestCase {
         }
     }
 
+    func testAudioSealRequiresEightBindingsBeforeMappingOrDispatch() throws {
+        let narrow = try TestMetal4Runtime.make(maxArgumentBuffers: 7)
+        let url = try writeSyntheticAudioSealSafetensors()
+        let count = narrow.attachedResidencySetCount
+        XCTAssertThrowsError(try Metal4AudioSealGenerator(weightsURL: url.appendingPathExtension("absent"), runtime: narrow)) {
+            guard case Metal4Error.invalidInput = $0 else { return XCTFail("Expected a capacity error before opening the file") }
+        }
+        XCTAssertEqual(narrow.attachedResidencySetCount, count)
+        try narrow.requireIdle()
+
+        let minimum = try TestMetal4Runtime.make(device: narrow.device, maxArgumentBuffers: 8)
+        let generator = try Metal4AudioSealGenerator(weightsURL: url, runtime: minimum)
+        let pcm = (0 ..< 3_200).map { 0.25 * sin(Float($0) * 0.04) }
+        let marked = try generator.watermark(pcm: pcm)
+        XCTAssertEqual(marked.count, pcm.count)
+        XCTAssertTrue(marked.allSatisfy(\.isFinite))
+        XCTAssertNotEqual(marked, pcm)
+    }
+
     func testSyntheticGeneratorMatchesMLXCPUGoldenAndWindowedParityAndEdgeCases() throws {
         let runtime = try requireMetal4Runtime()
         let url = try writeSyntheticAudioSealSafetensors()

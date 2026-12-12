@@ -138,6 +138,9 @@ public final class Metal4AudioSealGenerator {
     private let addBiasInplacePipe: any MTLComputePipelineState
 
     public init(weightsURL: URL, runtime: Metal4Runtime) throws {
+        guard runtime.maxArgumentBuffers >= 8 else {
+            throw Metal4Error.invalidInput("Metal4Runtime requires maxArgumentBuffers >= 8 for AudioSeal.")
+        }
         self.runtime = runtime
         self.conv1dPipe = try runtime.pipeline(named: "vocello_audioseal_conv1d_f32_w16")
         self.conv1dTiledPipe = try runtime.pipeline(named: "vocello_audioseal_conv1d_tiled_f32_w16")

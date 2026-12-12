@@ -417,11 +417,16 @@ public final class Metal4MimiDecoder {
         let state: StreamingState?
     }
 
+    // Identity belongs to exactly one decoder and one streaming lifetime.
+    // Handles keep this token alive without retaining the decoder.
+    fileprivate final class StreamGeneration {}
+
     /// In-flight asynchronous Mimi streaming decode submitted on `Metal4Runtime`'s bounded
     /// 3-slot command ring so the next Talker frame can encode and overlap on the GPU.
     /// Callers MUST finalize via `finishStreamingStep(_:)` or release via
     /// `discardPendingStreamingStep(_:)` before submitting another Mimi forward pass.
     public final class PendingStreamingStep {
+        fileprivate let generation: StreamGeneration
         fileprivate let submitted: SubmittedForward?
         fileprivate let state: StreamingState?
         fileprivate let isNewState: Bool
@@ -429,11 +434,13 @@ public final class Metal4MimiDecoder {
         fileprivate var isConsumed: Bool = false
 
         fileprivate init(
+            generation: StreamGeneration,
             submitted: SubmittedForward?,
             state: StreamingState?,
             isNewState: Bool,
             didSubmitRingWrite: Bool
         ) {
+            self.generation = generation
             self.submitted = submitted
             self.state = state
             self.isNewState = isNewState
@@ -505,6 +512,7 @@ public final class Metal4MimiDecoder {
     private var streamState: StreamingState?
     var allocatedStreamingKVCapacity: Int { streamState?.kvCapacity ?? 0 }
     private var lastSubmittedEvent: UInt64 = 0
+    private var streamGeneration = StreamGeneration()
     private var activePendingStep: PendingStreamingStep?
 
     public convenience init(
@@ -1260,7 +1268,9 @@ public final class Metal4MimiDecoder {
     public func beginStreamingStep(codes: [Int32], frameCount: Int) throws -> PendingStreamingStep {
         try validateCodes(codes, frameCount: frameCount)
         if frameCount == 0 {
-            return PendingStreamingStep(submitted: nil, state: nil, isNewState: false, didSubmitRingWrite: false)
+            return PendingStreamingStep(
+                generation: streamGeneration, submitted: nil, state: nil, isNewState: false, didSubmitRingWrite: false
+            )
         }
         guard activePendingStep == nil else {
             throw Metal4Error.invalidInput("Mimi decoder already has an unfinalized PendingStreamingStep.")
@@ -1277,7 +1287,7 @@ public final class Metal4MimiDecoder {
                 didSubmitRingWrite: &didSubmitRingWrite
             )
             let pending = PendingStreamingStep(
-                submitted: submitted,
+                generation: streamGeneration, submitted: submitted,
                 state: state,
                 isNewState: isNewState,
                 didSubmitRingWrite: didSubmitRingWrite
@@ -1302,6 +1312,9 @@ public final class Metal4MimiDecoder {
     /// Waits for an asynchronously submitted `PendingStreamingStep`, validates finite output, and
     /// commits updated streaming conv histories and KV offset.
     public func finishStreamingStep(_ pending: PendingStreamingStep) throws -> [Float] {
+        guard pending.generation === streamGeneration else {
+            throw Metal4Error.invalidInput("Mimi PendingStreamingStep belongs to a different decoder or a reset stream.")
+        }
         guard !pending.isConsumed else {
             throw Metal4Error.invalidInput("Mimi PendingStreamingStep was already finalized or discarded.")
         }
@@ -1310,8 +1323,7 @@ public final class Metal4MimiDecoder {
             return []
         }
         guard activePendingStep === pending else {
-            pending.isConsumed = true
-            throw Metal4Error.invalidInput("Mimi PendingStreamingStep was invalidated by a streaming state reset.")
+            throw Metal4Error.invalidInput("Mimi PendingStreamingStep is no longer active.")
         }
         pending.isConsumed = true
         activePendingStep = nil
@@ -1338,12 +1350,13 @@ public final class Metal4MimiDecoder {
     /// an error before `finishStreamingStep(_:)`. Waits boundedly for GPU completion before
     /// detaching any newly created KV residency or resetting ring-overwritten streaming state.
     public func discardPendingStreamingStep(_ pending: PendingStreamingStep) {
-        guard !pending.isConsumed else { return }
-        pending.isConsumed = true
+        guard pending.generation === streamGeneration, !pending.isConsumed else { return }
         guard let submitted = pending.submitted, let state = pending.state else {
+            pending.isConsumed = true
             return
         }
         guard activePendingStep === pending else { return }
+        pending.isConsumed = true
         activePendingStep = nil
         try? runtime.waitForSubmission(submitted.ticket, timeoutMS: 2_500)
         if pending.isNewState {
@@ -1358,6 +1371,7 @@ public final class Metal4MimiDecoder {
 
     /// Clears all streaming KV cache and convolutional histories, releasing GPU KV buffers immediately.
     public func resetStreamingState() {
+        streamGeneration = StreamGeneration()
         if let pending = activePendingStep {
             pending.isConsumed = true
             activePendingStep = nil
@@ -1571,7 +1585,10 @@ public final class Metal4MimiDecoder {
                 }
             }
         }
-        if !reusedExisting {
+        if reusedExisting {
+            // Restoring a snapshot invalidates handles even when storage was reused.
+            streamGeneration = StreamGeneration()
+        } else {
             resetStreamingState()
             self.streamState = state
         }

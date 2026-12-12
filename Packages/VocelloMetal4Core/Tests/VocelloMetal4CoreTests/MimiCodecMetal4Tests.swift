@@ -921,6 +921,47 @@ final class MimiCodecMetal4Tests: XCTestCase {
         XCTAssertLessThan(streamMaxErr, 1e-5, "vocello_mimi_output_conv_96to1_f32 streaming maxErr=\(streamMaxErr)")
     }
 
+    func testOnlyTheOriginatingMimiStreamCanConsumeAPendingStep() throws {
+        let runtime = try requireMetal4Runtime()
+        let url = try writeSyntheticDecoderSafetensors()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let owner = try Metal4MimiDecoder(weightsURL: url, runtime: runtime)
+        let other = try Metal4MimiDecoder(weightsURL: url, runtime: runtime)
+        let codes = [Int32](repeating: 1, count: owner.configuration.numQuantizers * 2)
+        let expected = try owner.streamingStep(codes: codes, frameCount: 2)
+        owner.resetStreamingState()
+
+        // Both streams own a live command. A foreign attempt must leave
+        // both handles usable, even when they share the same runtime.
+        let first = try owner.beginStreamingStep(codes: codes, frameCount: 2)
+        let second = try other.beginStreamingStep(codes: codes, frameCount: 2)
+        XCTAssertThrowsError(try other.finishStreamingStep(first)) { error in
+            guard case Metal4Error.invalidInput = error else { return XCTFail("Expected an ownership error") }
+        }
+        owner.discardPendingStreamingStep(second)
+        XCTAssertEqual(try other.finishStreamingStep(second), expected)
+        XCTAssertEqual(try owner.finishStreamingStep(first), expected)
+        XCTAssertThrowsError(try owner.finishStreamingStep(first))
+        let next = try owner.streamingStep(codes: codes, frameCount: 2)
+        XCTAssertEqual(try other.streamingStep(codes: codes, frameCount: 2), next)
+
+        let empty = try owner.beginStreamingStep(codes: [], frameCount: 0)
+        other.discardPendingStreamingStep(empty)
+        XCTAssertThrowsError(try other.finishStreamingStep(empty))
+        XCTAssertEqual(try owner.finishStreamingStep(empty), [])
+        XCTAssertThrowsError(try owner.finishStreamingStep(empty))
+        let snapshot = try XCTUnwrap(owner.snapshotStreamingState())
+        let beforeRestore = try owner.beginStreamingStep(codes: [], frameCount: 0)
+        try owner.restoreStreamingState(snapshot)
+        XCTAssertThrowsError(try owner.finishStreamingStep(beforeRestore))
+        let stale = try owner.beginStreamingStep(codes: [], frameCount: 0)
+        owner.resetStreamingState()
+        XCTAssertThrowsError(try owner.finishStreamingStep(stale))
+        let discarded = try owner.beginStreamingStep(codes: [], frameCount: 0)
+        owner.discardPendingStreamingStep(discarded)
+        XCTAssertThrowsError(try owner.finishStreamingStep(discarded))
+    }
+
     func testMimiDecoderAndEncoderRequireEightArgumentBuffersAndAsyncStreamingParity() throws {
         let runtime = try requireMetal4Runtime()
         let decURL = try writeSyntheticDecoderSafetensors()

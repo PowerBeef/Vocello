@@ -222,7 +222,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
         )
         XCTAssertEqual(tracker.completedSequence, 2)
 
-        // 3. Timeout on submission 3 followed by late fault on 3 must NOT poison healthy submission 4.
+        // 3. Diagnostics distinguish a late fault on 3 from a successful callback on 4.
         XCTAssertEqual(
             tracker.waitForCompletion(target: 3, deadline: .now() + .milliseconds(15)),
             .timedOut
@@ -230,7 +230,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
         tracker.recordFeedback(error: "MTLCommandBufferError.timeout")
         XCTAssertEqual(tracker.completedSequence, 3)
 
-        // Submission 4 arrives asynchronously and succeeds; fault from seq 3 must NOT leak to seq 4.
+        // Explicit per-ticket diagnostics remain separate from aggregate queue health.
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(15)) {
             tracker.recordFeedback(error: nil)
         }
@@ -238,7 +238,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
             tracker.waitForCompletion(target: 4, deadline: .now() + .seconds(2)),
             .completed(error: nil)
         )
-        // 4. Two consecutive unconsumed faults must NOT overwrite the earlier submission's root cause.
+        // 4. Both recent faults remain available for individual diagnosis.
         tracker.recordFeedback(error: "MTLCommandBufferError.pageFault")
         tracker.recordFeedback(error: "MTLCommandBufferError.timeout")
         XCTAssertEqual(tracker.completedSequence, 6)
@@ -277,17 +277,23 @@ final class VocelloMetal4CoreTests: XCTestCase {
         }
     }
 
-    func testCommitFeedbackTrackerEvictsOldestFaultPast64EntryCap() {
+    func testCommitFeedbackTrackerRetainsFirstFailureAfterDiagnosticEviction() {
         let tracker = Metal4Runtime.CommitFeedbackTracker()
         for seq in 1 ... 70 {
             tracker.recordFeedback(error: "err-\(seq)")
         }
         XCTAssertEqual(tracker.completedSequence, 70)
-        // Oldest 6 entries (1...6) were evicted to keep the fault map bounded at 64 entries.
+        // The bounded per-ticket window can rotate without losing the first fault.
+        XCTAssertEqual(tracker.status.firstFailure, "err-1")
         XCTAssertEqual(
             tracker.waitForCompletion(target: 1, deadline: .now() + .milliseconds(20)),
-            .completed(error: nil)
+            .completed(error: "err-1")
         )
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 70, deadline: .now(), includingEarlierFailures: true),
+            .completed(error: "err-1")
+        )
+        XCTAssertEqual(tracker.waitForCompletion(target: 6, deadline: .now()), .completed(error: nil))
         // Entries 7...70 remain intact and retrievable in order.
         XCTAssertEqual(
             tracker.waitForCompletion(target: 7, deadline: .now() + .milliseconds(20)),
@@ -297,6 +303,104 @@ final class VocelloMetal4CoreTests: XCTestCase {
             tracker.waitForCompletion(target: 70, deadline: .now() + .milliseconds(20)),
             .completed(error: "err-70")
         )
+    }
+
+    func testFeedbackDrainPreservesEarlierFaultsBeforeDuringAndAfterTimeout() {
+        for timing in ["before", "during", "late"] {
+            let tracker = Metal4Runtime.CommitFeedbackTracker()
+            tracker.recordFeedback(sequence: 1, error: nil)
+            tracker.recordFeedback(sequence: 3, error: "last")
+            // Callback 3 cannot retire resources still awaiting callback 2.
+            XCTAssertEqual(tracker.status.completed, 1)
+            XCTAssertEqual(tracker.status.firstFailure, "last")
+            switch timing {
+            case "before":
+                tracker.recordFeedback(sequence: 2, error: "first")
+            case "during":
+                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(10)) {
+                    tracker.recordFeedback(sequence: 2, error: "first")
+                }
+            default:
+                XCTAssertEqual(tracker.waitForCompletion(target: 3, deadline: .now()), .timedOut)
+                tracker.recordFeedback(sequence: 2, error: "first")
+            }
+            // The drain can inspect the last callback without consuming either
+            // fault. Repeated waits must be stable, even in reverse order.
+            XCTAssertEqual(tracker.waitForCompletion(target: 3, deadline: .now() + .seconds(2)), .completed(error: "last"))
+            XCTAssertEqual(tracker.status.completed, 3)
+            XCTAssertEqual(tracker.status.firstFailure, "first")
+            for target: UInt64 in [3, 2, 3, 1] {
+                XCTAssertEqual(
+                    tracker.waitForCompletion(target: target, deadline: .now(), includingEarlierFailures: true),
+                    .completed(error: target == 1 ? nil : "first"), "\(timing), ticket \(target)"
+                )
+            }
+        }
+    }
+
+    func testGPUDrainAndTicketWaitKeepFailureSeparateFromIdleness() throws {
+        let runtime = try TestMetal4Runtime.make()
+        let first = try runtime.submitAsync { _, _ in }
+        let last = try runtime.submitAsync { _, _ in }
+        XCTAssertTrue(runtime.drainAllInFlightSubmissions(timeoutMS: 5_000))
+        try runtime.requireIdle()
+        // Inject a driver error without faking completion of any real GPU command.
+        runtime.markPoisonedForTesting(failedTicket: first)
+        runtime.drainCompletedSubmissions()
+        XCTAssertTrue(runtime.drainAllInFlightSubmissions(timeoutMS: 0))
+        XCTAssertFalse(runtime.hasInFlightSubmissions)
+        XCTAssertTrue(runtime.isPoisoned)
+        func expectFailure(_ body: () throws -> Void, line: UInt = #line) {
+            XCTAssertThrowsError(try body(), line: line) { error in
+                guard case Metal4Error.gpuExecutionFailed("synthetic GPU fault") = error else {
+                    return XCTFail("Lost the original driver error", line: line)
+                }
+            }
+        }
+        expectFailure { try runtime.waitForSubmission(last) }
+        expectFailure { try runtime.waitForSubmission(first) }
+        expectFailure { try runtime.requireIdle() }
+        expectFailure { try runtime.requireNotPoisoned() }
+        expectFailure { try runtime.requireEventCompleted(last.eventValue) }
+        expectFailure { try runtime.submitAndWait { _, _ in XCTFail("Reused a retired allocator") } }
+    }
+
+    func testSubmissionTicketsCannotCrossRuntimeQueues() throws {
+        let first = try TestMetal4Runtime.make()
+        let second = try TestMetal4Runtime.make(device: first.device)
+        let own = try first.submitAsync { _, _ in }
+        try first.waitForSubmission(own)
+        func rejectForeignWait() {
+            XCTAssertThrowsError(try second.waitForSubmission(own, timeoutMS: 0)) { error in
+                guard case Metal4Error.invalidInput = error else { return XCTFail("Expected foreign ticket rejection") }
+            }
+            XCTAssertFalse(second.isPoisoned)
+        }
+        rejectForeignWait()
+        let other = try second.submitAsync { _, _ in }
+        try second.waitForSubmission(other)
+        XCTAssertEqual(own.eventValue, other.eventValue)
+        XCTAssertNotEqual(own, other)
+        rejectForeignWait()
+        try first.requireIdle()
+        try second.requireIdle()
+    }
+
+    func testFailureDuringEncodingDoesNotPublishANewTicket() throws {
+        let runtime = try TestMetal4Runtime.make()
+        let first = try runtime.submitAsync { _, _ in }
+        try runtime.waitForSubmission(first)
+        let temp = try runtime.makeSharedBuffer(byteCount: 32)
+        XCTAssertThrowsError(try runtime.submitAsync(temporaryBuffers: [temp]) { _, _ in
+            runtime.markPoisonedForTesting(failedTicket: first)
+        }) { error in
+            guard case Metal4Error.gpuExecutionFailed("synthetic GPU fault") = error else {
+                return XCTFail("Unexpected failure while abandoning the encoder")
+            }
+        }
+        XCTAssertTrue(runtime.isPoisoned)
+        XCTAssertTrue(runtime.drainAllInFlightSubmissions(timeoutMS: 0))
+        XCTAssertFalse(runtime.hasInFlightSubmissions)
     }
 
     func testMetal4RuntimeAsyncCommandRingOverlapAndOutOfOrderWait() throws {

@@ -104,6 +104,30 @@ final class SpeakerEncoderMetal4Tests: XCTestCase {
         }
     }
 
+    func testSpeakerEncoderRequiresSixBindingsBeforeMappingOrDispatch() throws {
+        let narrow = try TestMetal4Runtime.make(maxArgumentBuffers: 5)
+        let url = try writeSyntheticSpeakerEncoder(
+            encDim: 128, hiddenChannels: 64, seChannels: 32, attnChannels: 32, torchLayout: false
+        )
+        let mapped = try MappedSafetensors(url: url, device: narrow.device)
+        let count = narrow.attachedResidencySetCount
+        XCTAssertThrowsError(try Metal4SpeakerEncoder(weightsURL: url.appendingPathExtension("absent"), runtime: narrow)) {
+            guard case Metal4Error.invalidInput = $0 else { return XCTFail("Expected a capacity error before opening the file") }
+        }
+        XCTAssertThrowsError(try Metal4SpeakerEncoder(mapped: mapped, runtime: narrow)) {
+            guard case Metal4Error.invalidInput = $0 else { return XCTFail("Expected a mapped encoder capacity error") }
+        }
+        XCTAssertEqual(narrow.attachedResidencySetCount, count)
+        try narrow.requireIdle()
+
+        let minimum = try TestMetal4Runtime.make(device: narrow.device, maxArgumentBuffers: 6)
+        let encoder = try Metal4SpeakerEncoder(weightsURL: url, runtime: minimum)
+        let pcm = (0 ..< 8_192).map { 0.3 * sin(Float($0) * 0.04) }
+        let embedding = try encoder.extractEmbedding(monoPCM: pcm)
+        XCTAssertEqual(embedding.count, 128)
+        XCTAssertTrue(embedding.allSatisfy(\.isFinite))
+    }
+
     func testSyntheticSpeakerEncoderMLXCPUGoldenFallbacksAndFailClosedGuards() throws {
         let runtime = try requireMetal4Runtime()
 

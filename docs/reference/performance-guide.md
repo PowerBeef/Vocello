@@ -121,6 +121,11 @@ and residency alive until the last referencing command completes. Deferred remov
 residency set is event-bound. Encoding a command or returning from submission cannot prove
 the GPU has finished reading a buffer.
 
+A drain reports whether all events and callbacks completed, even if one failed. Use
+`requireIdle()` for a successful idle queue. A ticket belongs to one runtime. Waiting on it reports
+the earliest failed submission through that ticket. Diagnostics keep the exact recent ticket errors
+and retain the first failure through subsequent waits and drains.
+
 A poisoned runtime is retired. Preserve the failure, check the lifecycle and fault epochs
 and verify the next operation cannot reuse stale resources. Test teardown and wake alongside
 the arithmetic in a kernel change. A smaller wall time caused by missing synchronization

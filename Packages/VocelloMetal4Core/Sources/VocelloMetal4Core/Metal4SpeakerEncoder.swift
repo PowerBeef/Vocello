@@ -116,12 +116,20 @@ public final class Metal4SpeakerEncoder {
     private let aspBuildInputPipe: any MTLComputePipelineState
     private let aspPoolPipe: any MTLComputePipelineState
 
+    private static func validateArgumentCapacity(_ runtime: Metal4Runtime) throws {
+        guard runtime.maxArgumentBuffers >= 6 else {
+            throw Metal4Error.invalidInput("Metal4Runtime requires maxArgumentBuffers >= 6 for the speaker encoder.")
+        }
+    }
+
     public convenience init(weightsURL: URL, runtime: Metal4Runtime) throws {
+        try Self.validateArgumentCapacity(runtime)
         let mapped = try MappedSafetensors(url: weightsURL, device: runtime.device)
         try self.init(mapped: mapped, runtime: runtime)
     }
 
     public init(mapped: MappedSafetensors, runtime: Metal4Runtime) throws {
+        try Self.validateArgumentCapacity(runtime)
         self.runtime = runtime
         self.mapped = mapped
         self.melFrontend = try Metal4SpeakerMelFrontend()

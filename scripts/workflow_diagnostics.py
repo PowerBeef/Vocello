@@ -307,6 +307,107 @@ def screenshot_inventory(run_directory: Path) -> dict:
     return {"readOnly": True, "indexed": len(data["screenshots"]), "positions": groups}
 
 
+def _valid_test_summary(summary: dict) -> bool:
+    """Check the recorded rows, totals and optional runner trailers together."""
+    tests, counts = summary.get("tests"), summary.get("counts")
+    if (summary.get("complete") is not True or summary.get("consistent") is not True
+            or not isinstance(tests, list) or not tests or not isinstance(counts, dict)):
+        return False
+    if "schemaVersion" in summary and (type(summary["schemaVersion"]) is not int or summary["schemaVersion"] != 1):
+        return False
+    verdicts = {"passed": 0, "failed": 0, "skipped": 0}
+    identities: set[tuple[str, str]] = set()
+    swift_count = xctest_skipped = xctest_failed = 0
+    for test in tests:
+        if not isinstance(test, dict):
+            return False
+        suite, name, verdict = test.get("suite"), test.get("test"), test.get("verdict")
+        if (not isinstance(suite, str) or not suite.strip() or not isinstance(name, str) or not name.strip()
+                or not isinstance(verdict, str) or verdict not in verdicts or (suite, name) in identities):
+            return False
+        identities.add((suite, name))
+        verdicts[verdict] += 1
+        if suite == "swift-testing":
+            swift_count += 1
+        else:
+            xctest_skipped += verdict == "skipped"
+            xctest_failed += verdict == "failed"
+    for key, value in {**verdicts, "total": len(tests)}.items():
+        if type(counts.get(key)) is not int or counts[key] != value:
+            return False
+    if "executed" in summary:
+        trailer = summary["executed"]
+        # XCTest counts assertions, so their total can exceed failed cases.
+        if (not isinstance(trailer, dict)
+                or any(type(trailer.get(key)) is not int or trailer[key] < 0
+                       for key in ("total", "skipped", "failureAssertions"))
+                or trailer["total"] != len(tests) - swift_count or trailer["skipped"] != xctest_skipped
+                or bool(trailer["failureAssertions"]) != bool(xctest_failed)):
+            return False
+    if "swiftTesting" in summary or swift_count:
+        swift = summary.get("swiftTesting")
+        if (not isinstance(swift, dict) or type(swift.get("trailers")) is not int or swift["trailers"] < 1
+                or any(type(swift.get(k)) is not int or swift[k] != swift_count for k in ("tests", "total"))):
+            return False
+    if "expected" in summary:
+        expected = summary["expected"]
+        if (not isinstance(expected, dict) or expected.get("met") is not True
+                or expected.get("missing") != [] or expected.get("skipped") != []
+                or type(expected.get("count")) is not int or not 0 < expected["count"] <= len(tests)):
+            return False
+    # Failed rows take precedence over a nominally successful run. A genuine
+    # product failure can still have a structurally complete summary.
+    return verdicts["passed"] + verdicts["failed"] > 0
+
+
+def _native_codes(text: str, issues: list[str]) -> tuple[dict[str, int], bool]:
+    """A later line cannot overwrite a failed or interrupted step."""
+    entries: dict[str, list[int]] = {}
+    interrupted = False
+    for line in text.splitlines():
+        key, sep, raw = line.partition("=")
+        step = key.strip()
+        if step not in {"test_build", "build", "core", "runtime", "metal",
+                        "core_summary", "runtime_summary", "metal_summary"}:
+            continue
+        if not sep or not re.fullmatch(r"-?[0-9]{1,10}", raw.strip()):
+            issues.append(f"malformed native exit code: {step}")
+            continue
+        value = int(raw)
+        entries.setdefault(step, []).append(value)
+        if value in {130, 143, -2, -15}:
+            interrupted = True
+    codes = {}
+    for step, values in entries.items():
+        if len(values) > 1:
+            issues.append(f"duplicate native exit code: {step}")
+        if len(set(values)) == 1:
+            codes[step] = values[0]
+    return codes, interrupted
+
+
+def _native_completion(codes: dict[str, int], summaries: set[str], issues: list[str]) -> bool:
+    if not codes:
+        return False
+    keys = set(codes)
+    if "metal" in keys or "metal_summary" in keys:
+        if keys != {"metal", "metal_summary"} or "metal.test-results.json" not in summaries:
+            issues.append("incomplete Metal test evidence")
+            return False
+        return True
+    suites = {"core", "runtime"} if "test_build" in keys else {"core"}
+    runner = suites | ({"test_build"} if "test_build" in keys else {"build"})
+    claims = {f"{step}_summary" for step in suites}
+    # Older scripts only retained process codes. Once summaries are claimed,
+    # every suite needs both a collection result and matching retained rows.
+    if keys == runner and not summaries:
+        return True
+    if keys != runner | claims or any(f"{step}.test-results.json" not in summaries for step in suites):
+        issues.append("incomplete native test evidence")
+        return False
+    return True
+
+
 def triage(run_directory: Path) -> dict:
     """Summarize recorded outcomes; never execute classifiers, rerun, or edit evidence."""
     root = run_directory.resolve()
@@ -415,12 +516,15 @@ def triage(run_directory: Path) -> dict:
                             issues.append(f"step manifest digest mismatch: {step}")
                         interrupted |= step_manifest.get("outcome") == "terminated"
     test_files = sorted({*root.glob("*.test-results.json"), *root.glob("test-results.json")})
+    valid_summaries: set[str] = set()
     for path in test_files:
         summary = read_json(path.name)
+        if summary is None or not _valid_test_summary(summary):
+            issues.append(f"incomplete or inconsistent test summary: {path.name}")
+        else:
+            valid_summaries.add(path.name)
         if not summary:
             continue
-        if summary.get("consistent") is False:
-            issues.append(f"inconsistent test summary: {path.name}")
         tests = summary.get("tests", [])
         if not isinstance(tests, list):
             issues.append(f"malformed test list: {path.name}")
@@ -465,27 +569,17 @@ def triage(run_directory: Path) -> dict:
     if crash_delta.is_file() and crash_delta.resolve().is_relative_to(root) and crash_delta.stat().st_size:
         evidence.append("new-crashes.txt")
         issues.append("nonempty crash-delta marker requires inspection; it may contain a crash or a collection failure")
-    codes = {key: int(value) for key, value in re.findall(r"^(test_build|build|core|runtime|metal|metal_summary)=(-?\d+)\s*$", verdict_text, re.M)}
-    for step, value in re.findall(r"^(core_summary|runtime_summary)=(-?\d+)\s*$", verdict_text, re.M):
-        if int(value):
-            issues.append(f"test summary collection failed: {step} (exit {value})")
+    codes, native_interrupted = _native_codes(verdict_text, issues)
+    interrupted |= native_interrupted
     for step, code in codes.items():
-        if code:
+        if code and step in ("core_summary", "runtime_summary"):
+            issues.append(f"test summary collection failed: {step} (exit {code})")
+        elif code:
             failed_steps.append({"step": step, "exitCode": code, "evidence": "verdict.txt"})
-            interrupted |= code in {130, 143, -2, -15}
     status = run.get("status") if run else diagnostic_status
     interrupted |= bool(run and run.get("exitCode") in (130, 143, -2, -15))
     restoration = any("restor" in entry["step"] for entry in failed_steps) or any("restor" in step for step in missing_steps)
-    native_terminal = {"test_build", "core", "runtime"} <= codes.keys() or {"build", "core"} <= codes.keys()
-    if "metal" in codes or "metal_summary" in codes:
-        metal = read_json("metal.test-results.json")
-        counts = metal.get("counts") if metal else None
-        native_terminal = (set(codes) == {"metal", "metal_summary"} and bool(metal)
-                           and isinstance(counts, dict) and isinstance(counts.get("passed"), int)
-                           and counts["passed"] > 0 and counts.get("failed") == 0
-                           and metal.get("complete") is True and metal.get("consistent") is True)
-        if not native_terminal:
-            issues.append("incomplete Metal test evidence")
+    native_terminal = _native_completion(codes, valid_summaries, issues)
     recorded_pass = bool((run and status == "passed" and run.get("exitCode") == 0 and run.get("finishedAt"))
                          or (ledger_valid and ledger and ledger.get("status") == "passed" and ledger.get("completedAt"))
                          or (native_terminal and not any(codes.values()))

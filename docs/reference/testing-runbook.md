@@ -105,6 +105,13 @@ All/Selected tests trailer is required for these summaries; native success with 
 fails the lane. Inspect both streams before diagnosing a runtime failure. Historical failed or
 inconsistent summaries remain unchanged.
 
+`scripts/dev.sh triage RUN_DIRECTORY --json` checks completion and consistency flags, exact
+integer counts, unique suite and test pairs, per-test verdicts and any recorded trailer or lane
+expectations. A summary collection code requires the corresponding file. Conflicting or repeated
+codes, empty results and count drift prevent a pass. Interrupted runs and explicit test failures
+remain visible. Older host verdicts containing only the original native codes stay readable.
+The Metal lane always requires both codes and a complete summary.
+
 UI runs retain `ui-finalization.json` and its log separately from native test status. After an
 attempted test, failure or interruption still triggers available crash-delta, strict summary and
 attachment collection, followed by owned-process cleanup. Each collector has a bounded budget;

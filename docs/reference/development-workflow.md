@@ -668,7 +668,7 @@ and local commands. No Antigravity Python runner or remote model is required for
 | --- | --- | --- |
 | Ordinary edits | `scripts/dev.sh check --dry-run --json` then `scripts/dev.sh check` | Exact commands and consuming test modules. Use `--since` for committed changes. |
 | Metal kernel or codec | `scripts/dev.sh test --metal --only MimiCodecMetal4Tests` | Synthetic XCTest with the native lock and owned cache. Local check adds the full synthetic lane for Metal package source, shader or test changes. |
-| Finished native lane | `scripts/dev.sh triage RUN_DIRECTORY --json` | Recorded verdict, incomplete evidence and failing tests. Keep raw reports local. |
+| Finished native lane | `scripts/dev.sh triage RUN_DIRECTORY --json` | Checks recorded codes against complete test summaries and individual verdicts. Older code-only runs retain their recorded status. Keep raw reports local. |
 | Retained UI coverage | `scripts/dev.sh triage RUN_DIRECTORY --screenshots --json` | One-based index positions, failures first. Exit 1 for missing, empty or unusable inventory. File presence alone cannot establish visual quality. |
 | Website layouts | `npm --prefix website run build` then `npm --prefix website run review:layouts` | Local Chromium captures at four sizes in ignored `website/.review/layouts/`. Keep the separate Chromium and WebKit acceptance suite. |
 | Historical benchmark | `scripts/dev.sh compare RUN --json` | Compatible baseline, build identity, cell counts and median changes. No publication. |

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import fnmatch
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -591,32 +592,52 @@ def validate_take_coverage(identity: str, record: dict[str, Any], definition: di
     coverage = definition.get("requiredTakeCoverage") or {}
     if not coverage:
         return
-    takes = record.get("takes") or []
-    for field in ("modes", "variants"):
-        required = set(coverage.get(field) or [])
-        take_key = field[:-1]
-        observed = {str(take.get(take_key)) for take in takes}
-        missing = sorted(required - observed)
-        if missing:
-            raise PromotionError(f"{identity} lacks required {field}: {', '.join(missing)}")
-    cells = [str(take.get("cell", "")) for take in takes]
-    missing_patterns = [
-        pattern for pattern in coverage.get("cellPatterns", [])
-        if not any(fnmatch.fnmatchcase(cell, pattern) for cell in cells)
+    # Both manifest creation and replay validate the full record first. An
+    # exploratory refusal is retained as evidence, never a measured take.
+    takes = record.get("takes")
+    if not isinstance(takes, list) or not all(isinstance(take, dict) for take in takes):
+        raise PromotionError(f"{identity} has malformed take coverage")
+    eligible = [
+        take for take in takes
+        if take.get("status", "passed") in ("passed", "passedWithWarnings")
+        and take.get("finishReason", "completed") in ("completed", "success")
+        and take.get("layerCompleteness", "complete") == "complete"
     ]
-    if missing_patterns:
-        raise PromotionError(
-            f"{identity} lacks required cell coverage: {', '.join(missing_patterns)}"
-        )
-    metric_keys = set(coverage.get("metricKeys") or [])
-    observed_metrics = {
-        key for take in takes for key in (take.get("metrics") or {})
-    }
-    missing_metrics = sorted(metric_keys - observed_metrics)
-    if missing_metrics:
-        raise PromotionError(
-            f"{identity} lacks required analyzer metrics: {', '.join(missing_metrics)}"
-        )
+    variants = coverage.get("variants") or []
+    missing = [v for v in variants if not any(take.get("variant") == v for take in eligible)]
+    if missing:
+        raise PromotionError(f"{identity} lacks required variants: {', '.join(missing)}")
+
+    modes = coverage.get("modes") or []
+    patterns = coverage.get("cellPatterns") or []
+    metric_keys = coverage.get("metricKeys") or []
+    for variant in variants or [None]:
+        matching = [t for t in eligible if variant is None or t.get("variant") == variant]
+        missing_modes = [m for m in modes if not any(t.get("mode") == m for t in matching)]
+        if missing_modes:
+            raise PromotionError(f"{identity} lacks required modes: {', '.join(missing_modes)}")
+        if modes:
+            matching = [t for t in matching if t.get("mode") in modes]
+        for pattern in patterns or [None]:
+            cells = [t for t in matching if pattern is None or (
+                isinstance(t.get("cell"), str) and fnmatch.fnmatchcase(t["cell"], pattern)
+            )]
+            if not cells:
+                raise PromotionError(f"{identity} lacks required cell coverage: {pattern or '*'}")
+            # The delivery lane schedules one take per selected cell. If the
+            # matrix repeats a measured cell, every repetition must be bound.
+            for take in cells:
+                if "deliveryPairedProsodyEffect" in metric_keys:
+                    parts = str(take.get("cell", "")).split("/")
+                    if parts[:2] != [take.get("mode"), take.get("variant")]:
+                        raise PromotionError(f"{identity} delivery cell disagrees with the take mode or variant")
+                metrics = take.get("metrics")
+                for key in metric_keys:
+                    value = metrics.get(key) if isinstance(metrics, dict) else None
+                    if type(value) is not int and not (type(value) is float and math.isfinite(value)):
+                        raise PromotionError(
+                            f"{identity} lacks required analyzer metrics on {pattern or '*'}: {key}"
+                        )
 
 
 def allowed_warning_names(contract: dict[str, Any]) -> set[str]:

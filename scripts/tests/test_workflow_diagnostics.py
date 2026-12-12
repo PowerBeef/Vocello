@@ -94,13 +94,73 @@ class TriageTests(unittest.TestCase):
     def test_metal_requires_both_terminal_codes_and_a_complete_summary(self):
         self.write("verdict.txt", "metal=0\nmetal_summary=0\n")
         self.assertEqual(MODULE.triage(self.root)["verdict"], "incomplete")
-        self.write("metal.test-results.json", {"complete": True, "consistent": True,
-                   "tests": [{"verdict": "passed"}], "counts": {"passed": 1, "failed": 0}})
+        self.write("metal.test-results.json", self.summary_fixture())
         self.assertEqual(MODULE.triage(self.root)["verdict"], "PASS")
         self.write("verdict.txt", "metal=0\nmetal_summary=3\n")
         self.assertEqual(MODULE.triage(self.root)["verdict"], "failure-unclassified")
         self.write("verdict.txt", "metal=0\n")
         self.assertEqual(MODULE.triage(self.root)["verdict"], "incomplete")
+
+    @staticmethod
+    def summary_fixture():
+        return {"schemaVersion": 1, "complete": True, "consistent": True,
+                "tests": [{"suite": "Demo", "test": "works", "verdict": "passed"}],
+                "counts": {"passed": 1, "failed": 0, "skipped": 0, "total": 1},
+                "executed": {"total": 1, "skipped": 0, "failureAssertions": 0}}
+
+    def test_modern_host_needs_both_summaries_and_both_collection_codes(self):
+        codes = "test_build=0\ncore=0\nruntime=0\ncore_summary=0\nruntime_summary=0\n"
+        self.write("verdict.txt", codes)
+        self.assertEqual(MODULE.triage(self.root)["verdict"], "incomplete")
+        for name, expected in (("core", "incomplete"), ("runtime", "PASS")):
+            self.write(f"{name}.test-results.json", self.summary_fixture())
+            self.assertEqual(MODULE.triage(self.root)["verdict"], expected)
+        self.write("verdict.txt", codes.replace("core_summary=0\n", ""))
+        self.assertEqual(MODULE.triage(self.root)["verdict"], "incomplete")
+
+    def test_host_and_metal_totals_must_match_rows_before_passing(self):
+        sample = self.summary_fixture()
+        counts = sample["counts"]
+        for kind, codes in (("core", "build=0\ncore=0\ncore_summary=0\n"), ("metal", "metal=0\nmetal_summary=0\n")):
+            self.write("verdict.txt", codes)
+            filename = kind + ".test-results.json"
+            for change in (
+                {"complete": False}, {"consistent": 1}, {"schemaVersion": True}, {"counts": []},
+                {"counts": dict(counts, passed=True)}, {"counts": dict(counts, total=1.0)},
+                {"counts": dict(counts, failed=1)}, {"counts": dict(counts, skipped=-1)},
+                {"counts": dict(counts, passed=9, total=9), "tests": []},
+                {"tests": [None]}, {"tests": [{"verdict": []}]},
+                {"tests": [dict(sample["tests"][0], verdict="invalid")]},
+                {"tests": sample["tests"] * 2, "counts": dict(counts, passed=2, total=2),
+                 "executed": dict(sample["executed"], total=2)},
+                {"executed": dict(sample["executed"], failureAssertions=1)},
+                {"swiftTesting": {"tests": 1, "trailers": 1, "total": 1}},
+                {"expected": {"met": True, "count": 1, "skipped": ["case"], "missing": []}},
+            ):
+                with self.subTest(kind=kind, change=change):
+                    self.write(filename, {**sample, **change})
+                    self.assertEqual(MODULE.triage(self.root)["verdict"], "incomplete")
+            self.write(filename, {**sample, "tests": [dict(sample["tests"][0], verdict="failed")]})
+            self.assertEqual(MODULE.triage(self.root)["verdict"], "product-failure")
+            combined = {**sample, "counts": dict(counts, total=2, skipped=1),
+                        "tests": sample["tests"] + [{"suite": "swift-testing", "test": "case", "verdict": "skipped"}],
+                        "swiftTesting": {"tests": 1, "total": 1, "trailers": 1}}
+            self.write(filename, combined)
+            self.assertEqual(MODULE.triage(self.root)["verdict"], "PASS")
+            (self.root / filename).unlink()
+
+    def test_duplicate_exit_code_cannot_overwrite_failure_or_interruption(self):
+        for extra, verdict in (("core=1", "incomplete"), ("core=0", "incomplete"),
+                               ("core=143", "interrupted"), ("core=bad", "incomplete"),
+                               ("core=" + "9" * 5000, "incomplete")):
+            with self.subTest(extra=extra[:12]):
+                for text in (f"{extra}\nbuild=0\ncore=0\n", f"build=0\ncore=0\n{extra}\n"):
+                    self.write("verdict.txt", text)
+                    self.assertEqual(MODULE.triage(self.root)["verdict"], verdict)
+        self.write("verdict.txt", "build=1\ncore=1\ncore=0\n")
+        self.assertEqual(MODULE.triage(self.root)["verdict"], "failure-unclassified")
+        self.write("verdict.txt", "build=0\ncore=0\n")
+        self.assertEqual(MODULE.triage(self.root)["verdict"], "PASS")
 
     def test_complete_recorded_pass_is_readonly(self):
         self.run_metadata()

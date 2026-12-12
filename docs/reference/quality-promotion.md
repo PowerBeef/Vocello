@@ -106,9 +106,13 @@ platforms and replaced the two-tier lineup with one hybrid model per mode). Capa
 changes add the smallest platform-specific set declared by the contract: `quality-generation` has
 `platformApplicability` `false` on both macOS and iOS (the production model contract exposes no
 Quality package on either platform); multilingual changes require every
-declared language cell; delivery changes require delivery cells carrying the governed prosody
-metric on macOS (iPhone delivery is declared not applicable, below); and model-catalog changes
-require the managed lifecycle receipt. Memory paths add
+declared language cell with its required variant. On macOS, delivery evidence needs at least
+one selected delivery cell in the required variant. Every completed repetition of every matching
+delivery cell must carry its own finite numeric `deliveryPairedProsodyEffect`, including zero.
+The standard sweep schedules one take per selected cell. A neutral take cannot supply a missing
+measurement. Refusals remain recorded product outcomes and cannot supply coverage. The iPhone
+delivery lane is declared inapplicable below. Model-catalog changes require the managed
+lifecycle receipt. Memory paths add
 `memory-qualification`, and UI paths add `ui-perf`. `python3 scripts/quality_promotion.py
 classify --base <previous-tag>` shows the conditional evidence before capture; a path that matches
 no routing class adds nothing beyond the platform minimum.

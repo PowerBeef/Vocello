@@ -459,6 +459,70 @@ class QualityPromotionTests(unittest.TestCase):
         with self.assertRaisesRegex(PROMOTION.PromotionError, "delivery"):
             PROMOTION.validate_take_coverage("macos-delivery-benchmark", self.record, definition)
 
+    def test_delivery_coverage_is_measured_per_eligible_cell_and_repetition(self) -> None:
+        identity = "macos-delivery-benchmark"
+        definition = PROMOTION.load_contract(self.root)["evidence"][identity]
+        key = "deliveryPairedProsodyEffect"
+        cell = "custom/speed/medium/warm#delivery-calm.strong"
+        measured = {"variant": "speed", "mode": "custom", "cell": cell, "metrics": {key: 0.0}}
+        neutral = {**measured, "cell": "custom/speed/medium/warm#0"}
+
+        def check(*takes: dict) -> None:
+            PROMOTION.validate_take_coverage(identity, {"takes": list(takes)}, definition)
+
+        check(measured, neutral)
+        check(measured, {**measured, "metrics": {key: -0.2}})
+        for value in (None, True, False, "1.0", float("inf"), float("-inf"), float("nan")):
+            with self.subTest(value=value), self.assertRaises(PROMOTION.PromotionError):
+                check(neutral, {**measured, "metrics": {key: value}})
+        for changes in ({"status": "refused"}, {"variant": "quality"}, {"finishReason": "failed"},
+                        {"cell": cell.replace("speed", "quality")}, {"mode": "design"},
+                        {"layerCompleteness": "partial"}, {"metrics": {}}, {"metrics": None}):
+            with self.subTest(changes=changes), self.assertRaises(PROMOTION.PromotionError):
+                check({**measured, **changes}, neutral)
+        for another in (cell, cell.replace("calm", "happy")):
+            with self.subTest(another=another), self.assertRaises(PROMOTION.PromotionError):
+                check(measured, {**measured, "cell": another, "metrics": {}})
+
+    def test_delivery_metric_is_bound_when_creating_and_replaying_a_manifest(self) -> None:
+        # Use the actual delivery record shape and force the temporary fixture's
+        # minimum to require it alongside the existing UI benchmark.
+        identity = "macos-delivery-benchmark"
+        contract = PROMOTION.load_contract(self.root)
+        contract["platformMinimumEvidence"]["macos"].append(identity)
+        self.write_json(self.root / PROMOTION.CONTRACT_PATH, contract)
+        ui = self.record_path
+        self.record_path = self.root / "delivery.json"
+        self.record = PROMOTION.read_json(
+            REPO_ROOT / "benchmarks/runs/engine-generation/macos-engine-20261210-193155-fc2b6a5e.json"
+        )
+        self.rebind_record()
+        args = self.create_args(record=[f"macos-ui-benchmark={ui}", f"{identity}={self.record_path}"])
+        manifest = PROMOTION.create(args)
+        path = self.root / "quality-promotion.json"
+        self.write_json(path, manifest)
+        PROMOTION.validate_manifest(self.validation_args(path))
+
+        key = "deliveryPairedProsodyEffect"
+        take = next(t for t in self.record["takes"] if "#delivery-" in t["cell"])
+        neutral = next(t for t in self.record["takes"] if "#delivery-" not in t["cell"])
+        neutral["metrics"][key] = take["metrics"].pop(key)
+        history = PROMOTION.benchmark_history
+        self.record["cells"] = history.aggregate_cells(self.record["takes"], history.cell_aggregate_version(self.record))
+        self.record["evidence"]["selectedEvidenceDigest"] = history.selected_evidence_digest(self.record)
+        self.rebind_record()
+        history.validate_record(self.record)
+        with self.assertRaisesRegex(PROMOTION.PromotionError, key):
+            PROMOTION.create(args)
+        lane = manifest["lanes"][identity]
+        lane["record"] = self.record
+        lane["recordDigest"] = self.record["digest"]
+        del manifest["digest"]
+        manifest["digest"] = PROMOTION.digest_value(manifest)
+        self.write_json(path, manifest)
+        with self.assertRaisesRegex(PROMOTION.PromotionError, key):
+            PROMOTION.validate_manifest(self.validation_args(path))
+
     def test_missing_required_lane_is_rejected(self) -> None:
         with self.assertRaisesRegex(PROMOTION.PromotionError, "missing=.*macos-ui-benchmark"):
             PROMOTION.create(self.create_args(record=[]))

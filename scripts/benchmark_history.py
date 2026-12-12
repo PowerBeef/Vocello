@@ -4686,6 +4686,37 @@ def find_record(run_id: str) -> tuple[Path, dict[str, Any]]:
     return matches[0]
 
 
+# The stored comparison block is part of the historical record.
+# Apply display semantics after validation without changing record digests.
+COMPARISON_UNITS = {
+    "ratio": ("rtf", "playbackCaptureCoverage"),
+    "x": ("decodeSpeedupX",),
+    "ms": ("ttfcMS", "submitToFirstChunkMS", "playbackScheduledMS", "submitToCompletedMS",
+           "playbackCaptureFirstAudibleMS", "playbackCaptureAlignmentMS", "playbackCaptureMaxGapMS"),
+    "MiB": ("peakPhysicalFootprintMB", "physicalFootprintEndMB"),
+    "count": ("stepBurstPeakCount", "playbackCaptureDropoutCount", "playbackCaptureStepBurstPeakCount"),
+    "dBFS": ("playbackCaptureResidualDBFS",),
+}
+COMPARISON_METRIC_UNITS = {metric: unit for unit, metrics in COMPARISON_UNITS.items() for metric in metrics}
+
+
+def inspection_delta(metric: str, delta: dict[str, float]) -> dict[str, Any]:
+    unit = COMPARISON_METRIC_UNITS[metric]
+    # Residual level is logarithmic. Alignment is a signed offset. Neither is
+    # a ratio-scale measurement, even if both observed values are positive.
+    ratio = unit != "dBFS" and metric != "playbackCaptureAlignmentMS"
+    relative = delta["percent"] if ratio and delta["baseline"] > 0 and delta["current"] >= 0 else None
+    return {**delta, "percent": relative, "unit": unit, "deltaUnit": "dB" if unit == "dBFS" else unit}
+
+
+def format_inspection_delta(delta: dict[str, Any]) -> str:
+    unit = delta["unit"]
+    change = f"{delta['absolute']:+.5g} {delta['deltaUnit']}"
+    if delta["percent"] is not None:
+        change += f", {delta['percent']:+.2f}%"
+    return f"{delta['baseline']:.5g} {unit} -> {delta['current']:.5g} {unit} ({change})"
+
+
 def comparison_report(run_id: str, baseline_id: str | None = None) -> dict[str, Any]:
     """Inspect two retained records. Never publish or change their baseline bindings."""
     records = read_all_records()
@@ -4718,8 +4749,6 @@ def comparison_report(run_id: str, baseline_id: str | None = None) -> dict[str, 
         raise HistoryError("baseline must be an earlier comparable record with the same comparison key")
     if not comparison["deltas"]:
         raise HistoryError("compatible records have no shared metric medians")
-    # Keep the history writer's noise floor, minimum cell size and harness-change notice.
-    trend = trend_summary({**current, "comparison": comparison}, baseline)
     counts = {cell["key"]: cell["count"] for cell in baseline["cells"]}
     cells = []
     for cell in current["cells"]:
@@ -4727,9 +4756,13 @@ def comparison_report(run_id: str, baseline_id: str | None = None) -> dict[str, 
         changes = comparison["deltas"].get(key, {})
         if changes:
             cells.append({"key": key, "count": cell["count"], "baselineCount": counts[key],
-                          "metrics": {metric: {**delta, "percent": delta["percent"] if delta["baseline"] else None}
+                          "metrics": {metric: inspection_delta(metric, delta)
                                       for metric, delta in changes.items()
                                       if metric in COMPARISON_DELTA_METRICS[DEFAULT_COMPARISON_DELTA_METRICS]}})
+    # Historical writers use zero as a placeholder for undefined percentages.
+    # Keep the same trend rules but never count such a value as "within noise".
+    inspected = {**comparison, "deltas": {cell["key"]: cell["metrics"] for cell in cells}}
+    trend = trend_summary({**current, "comparison": inspected}, baseline)
     return {"schemaVersion": 1, "readOnly": True, "current": identity(current), "baseline": identity(baseline),
             "trend": trend, "cells": cells, "qualification": "historical medians only, no gate or promotion decision"}
 
@@ -4837,11 +4870,15 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(comparison, indent=2, sort_keys=True, allow_nan=False))
             else:
                 print(f"{args.run_id} {comparison['trend']}")
+                if any("rtf" in cell["metrics"] for cell in comparison["cells"]):
+                    if comparison["current"]["rtfDefinition"] == rtf_semantics.STANDARD_RTF_DEFINITION:
+                        print("  RTF measures wall time per audio second (lower is faster)")
+                    else:
+                        print("  Legacy RTF measures audio seconds per decode second (higher is faster)")
                 for cell in comparison["cells"]:
                     print(f"  {cell['key']} (n={cell['baselineCount']} -> {cell['count']})")
                     for name, delta in cell["metrics"].items():
-                        percent = f"{delta['percent']:+.2f}%" if delta["percent"] is not None else "baseline zero"
-                        print(f"    {name}: {delta['baseline']:.5g} -> {delta['current']:.5g} ({percent})")
+                        print(f"    {name}: {format_inspection_delta(delta)}")
                 print(comparison["qualification"])
         elif args.command == "peak-miss-report":
             report = sampled_peak_report(read_all_records())

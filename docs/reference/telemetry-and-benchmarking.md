@@ -79,8 +79,13 @@ Use `scripts/dev.sh compare RUN_ID --json` to inspect a validated tracked run ag
 baseline. Pass `--baseline EARLIER_ID` for a different earlier compatible record. The tool checks
 both records and recomputes the comparison key and deltas. An incompatible, exploratory or missing
 baseline returns a nonzero exit. Inspect both take counts, the RTF definition, memory qualification
-and the trend noise band. Percentage change from zero is undefined. These historical medians cannot
-replace a seeded gate or qualify a release. No record or index is written.
+and the trend noise band. JSON gives each median a `unit` and each difference a `deltaUnit`.
+A residual change from −41.5 dBFS to −46.6 dBFS is −5.1 dB. The display omits percentages
+for levels, signed playback offsets and zero baselines. JSON returns `null` for those percentages.
+Undefined percentages stay out of the displayed trend. Physical footprint values use MiB
+(1,048,576 bytes). The RTF label distinguishes legacy speedup from wall time per audio second.
+These historical medians cannot replace a seeded gate or qualify a release. The stored deltas,
+record digests and index stay unchanged.
 
 ### When to run a benchmark
 

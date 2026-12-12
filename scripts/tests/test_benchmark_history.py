@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import copy
 import importlib.util
+import io
 import json
 import sys
 import tempfile
@@ -2006,6 +2007,57 @@ class BenchmarkHistoryTests(unittest.TestCase):
         self.assertEqual(record["run"]["classification"], "exploratory")
         self.assertFalse(record["comparison"]["comparable"])
 
+    def test_comparison_units_distinguish_levels_offsets_ratios_and_zero(self) -> None:
+        self.assertEqual(set(history.COMPARISON_METRIC_UNITS),
+                         history.COMPARISON_DELTA_METRICS[history.DEFAULT_COMPARISON_DELTA_METRICS])
+        for name, old, new, unit, delta_unit, percent in (
+            ("playbackCaptureResidualDBFS", -41.5, -46.6, "dBFS", "dB", None),
+            ("playbackCaptureResidualDBFS", 0, -12, "dBFS", "dB", None),
+            ("playbackCaptureAlignmentMS", -3, 2, "ms", "ms", None),
+            ("playbackCaptureAlignmentMS", 2, 4, "ms", "ms", None),
+            ("playbackCaptureDropoutCount", 0, 3, "count", "count", None),
+            ("playbackCaptureDropoutCount", 3, 0, "count", "count", -100),
+            ("rtf", 1, 1.5, "ratio", "ratio", 50),
+            ("peakPhysicalFootprintMB", 512, 768, "MiB", "MiB", 50),
+            ("physicalFootprintEndMB", 768, 576, "MiB", "MiB", -25),
+        ):
+            with self.subTest(name=name, old=old):
+                raw = {"baseline": old, "current": new, "absolute": new - old,
+                       "percent": (new - old) / abs(old) * 100 if old else 0}
+                original = raw.copy()
+                result = history.inspection_delta(name, raw)
+                self.assertEqual(raw, original)
+                self.assertEqual((result["unit"], result["deltaUnit"], result["percent"]), (unit, delta_unit, percent))
+                text = history.format_inspection_delta(result)
+                self.assertEqual("%" in text, percent is not None)
+                if old == -41.5:
+                    self.assertEqual(text, "-41.5 dBFS -> -46.6 dBFS (-5.1 dB)")
+
+    def test_inspection_never_trends_a_zero_baseline_as_no_change(self) -> None:
+        first_takes = [generation_take(i) for i in range(1, 4)]
+        for take in first_takes:
+            take["metrics"]["ttfcMS"] = 0.0
+        first = record_fixture(run_id="macos-bench-20260712-120000", takes=first_takes)
+        self.publish(first, "zero-first-chunk")
+        second = record_fixture(run_id="macos-bench-20260712-121000", takes=[generation_take(i) for i in range(1, 4)])
+        second["run"]["startedAt"] = "2026-07-12T12:10:00Z"
+        second["run"]["finishedAt"] = "2026-07-12T12:11:00Z"
+        self.publish(second, "positive-first-chunk")
+        report = history.comparison_report(second["run"]["id"])
+        delta = report["cells"][0]["metrics"]["ttfcMS"]
+        self.assertEqual(delta["absolute"], 500.0)
+        self.assertIsNone(delta["percent"])
+        self.assertIn("RTF", report["trend"])
+        self.assertNotIn("TTFC", report["trend"])
+        command = ["compare", second["run"]["id"]]
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(history.main(command), 0)
+            self.assertIn("Legacy RTF measures audio seconds per decode second (higher is faster)", output.getvalue())
+            self.assertIn("ttfcMS: 0 ms -> 500 ms (+500 ms)", output.getvalue())
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(history.main([*command, "--json"]), 0)
+            self.assertEqual(json.loads(output.getvalue()), report)
+
     def test_nearest_compatible_clean_run_produces_metric_deltas(self) -> None:
         first = record_fixture(run_id="macos-bench-20260712-120000")
         self.publish(first, "first-compatible")
@@ -2029,6 +2081,7 @@ class BenchmarkHistoryTests(unittest.TestCase):
         self.assertEqual(report["baseline"]["id"], first["run"]["id"])
         self.assertIn("not trended", report["trend"])
         self.assertAlmostEqual(report["cells"][0]["metrics"]["rtf"]["percent"], 10.0)
+        self.assertEqual(report["cells"][0]["metrics"]["rtf"]["unit"], "ratio")
         self.assertEqual(path.read_bytes(), before)
         with self.assertRaises(history.HistoryError):
             history.comparison_report(first["run"]["id"], second["run"]["id"])

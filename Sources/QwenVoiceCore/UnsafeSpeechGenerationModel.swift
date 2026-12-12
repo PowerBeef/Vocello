@@ -163,10 +163,8 @@ enum Qwen3TalkerSamplingOverride {
     }
 }
 
-/// Product-side single-owner pairing of the runtime actor with its post-load
-/// facts. The loaded model itself never crosses the package boundary: every
-/// mutation routes through `VocelloQwen3Engine`, and only immutable metadata
-/// and request bindings live here.
+/// Compatibility wrapper used by injected session backends in host tests.
+/// The production loader belongs to Metal4SpeechEngineActor.
 final class UnsafeSpeechGenerationModel: Sendable {
     /// One actor is paired with one loaded model. Request-bound wrappers share
     /// this exact authority so a generation cutover can never load or mutate a
@@ -186,28 +184,6 @@ final class UnsafeSpeechGenerationModel: Sendable {
         self.facts = facts
         self.requestSampling = requestSampling
         self.requestMemory = requestMemory
-    }
-
-    /// Loads the prepared bundle into a fresh actor and captures its facts.
-    /// The verbose sink is the local-diagnostics load-stage channel; see
-    /// `VocelloQwen3VerboseLoadDiagnosticSink` for its confinement contract.
-    @concurrent static func load(
-        bundle: VocelloQwen3PreparedModelBundle,
-        loadBehavior: VocelloQwen3LoadBehavior,
-        verboseDiagnosticSink: VocelloQwen3VerboseLoadDiagnosticSink? = nil
-    ) async throws -> UnsafeSpeechGenerationModel {
-        let engine = VocelloQwen3Engine()
-        _ = try await engine.load(
-            bundle,
-            behavior: loadBehavior,
-            verboseDiagnosticSink: verboseDiagnosticSink
-        )
-        guard let facts = await engine.loadedModelFacts() else {
-            throw MLXTTSEngineError.modelUnavailable(
-                "The runtime actor reported no loaded model after a successful load."
-            )
-        }
-        return UnsafeSpeechGenerationModel(engine: engine, facts: facts)
     }
 
     func bound(

@@ -222,10 +222,10 @@ def package_debug_gate_capability_errors(sources: dict[str, str]) -> list[str]:
     """Prove the owned package's diagnostics gate requires the host capability.
 
     A SwiftPM target never sees the product's VOCELLO_INTERNAL_DIAGNOSTICS
-    compile condition, so the host attests it on every load. The package gate
-    must refuse without that attestation, take it with no default, every package
-    read must pass it through, the load behaviors must default it to false, and
-    the product must derive it only from its own compile-checked gate.
+    compile condition. Require the host's compile-checked attestation on the
+    CLI codec replay reference path and require every package read to pass
+    it through. The legacy load behavior must stay disabled by default and
+    out of the product.
     `sources` maps repository-relative Swift paths to their text.
     """
     errors: list[str] = []
@@ -284,11 +284,13 @@ def package_debug_gate_capability_errors(sources: dict[str, str]) -> list[str]:
     attestations = 0
     for relative, source in sorted(sources.items()):
         if relative.startswith("Sources/"):
-            for line, arguments in call_arguments(source, "VocelloQwen3LoadBehavior("):
+            for line, _ in call_arguments(source, "VocelloQwen3LoadBehavior("):
+                errors.append(f"product constructs unsupported compatibility loader behavior: {relative}:{line}")
+            for line, arguments in call_arguments(source, "VocelloQwen3CloneReference.conditionedSamples("):
                 attestations += 1
                 if PRODUCT_CAPABILITY_ATTESTATION not in re.sub(r"\s+", " ", arguments):
                     errors.append(
-                        "product load behavior does not attest the compile-checked "
+                        "product reference conditioning does not attest the compile-checked "
                         f"internal diagnostics capability: {relative}:{line}"
                     )
         if re.search(rf"\b{PACKAGE_CAPABILITY}\s*:\s*true\b", source):
@@ -296,7 +298,7 @@ def package_debug_gate_capability_errors(sources: dict[str, str]) -> list[str]:
                 f"internal diagnostics capability is hard-coded true: {relative}"
             )
     if attestations == 0:
-        errors.append("product never attests the internal diagnostics capability on load")
+        errors.append("product never attests the internal diagnostics capability on reference conditioning")
     return errors
 
 

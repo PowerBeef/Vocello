@@ -172,6 +172,36 @@ final class VocelloQwen3FacadeTests: XCTestCase {
         XCTAssertFalse(capabilities.supports(.voiceDesign))
     }
 
+    func testFacadeLoadIsUnsupportedAndLeavesBothEmptyAndAdoptedSessionsIntact() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let bundle = VocelloQwen3PreparedModelBundle(
+            identity: Self.fixtureIdentity, preparedDirectory: directory,
+            trustedPreparedCheckpoint: true, capabilities: Self.allCapabilities
+        )
+        let loaded = VocelloQwen3LoadedModel(
+            backend: FakeBackendModel(), identity: Self.fixtureIdentity, capabilities: Self.allCapabilities
+        )
+        let adopted = VocelloQwen3Engine(loadedModel: loaded)
+        let handle = try await adopted.makeCloneHandle(
+            referenceSamples: [Float](repeating: 0.1, count: 480),
+            referenceText: nil, xVectorOnlyMode: true, conditioningDigest: "fixture"
+        )
+        for engine in [VocelloQwen3Engine(), adopted] {
+            let before = await engine.snapshot()
+            do {
+                _ = try await engine.load(bundle, cachePolicy: .directory(directory))
+                XCTFail("The compatibility facade cannot load weights")
+            } catch {
+                XCTAssertEqual(error as? VocelloQwen3EngineError, .modelLoadingUnavailable)
+            }
+            let after = await engine.snapshot()
+            XCTAssertEqual(after, before)
+        }
+        let valid = await adopted.isCloneHandleValid(handle)
+        XCTAssertTrue(valid)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
     func testEngineCompletesGenerationAndFinalizationAndTracksCloneHandles() async throws {
         let loaded = VocelloQwen3LoadedModel(
             backend: FakeBackendModel(),

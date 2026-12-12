@@ -38,7 +38,7 @@
     },
     {
       "path": "Sources/VocelloQwen3Core/Engine.swift",
-      "sha256": "f1f7548d344abc44fad174a3d747e1ce10e3a3a059696fcd615cc7cc31ad9b10",
+      "sha256": "5fc3ab178a615e56d3b03327c6ee1029e64df07cea1d1c1dbf5de8268949aff4",
       "upstreamStatus": "added"
     },
     {
@@ -63,7 +63,7 @@
     },
     {
       "path": "Sources/VocelloQwen3Core/Runtime.swift",
-      "sha256": "107c0a4157f6685e7d4720c6e339019b07be815ae9ce5e54d210119677317f34",
+      "sha256": "328ca5d5d9ec49f8f8189521e5726169425e17bca3e57064e716c3e55b65a6b1",
       "upstreamStatus": "added"
     },
     {
@@ -88,7 +88,7 @@
     },
     {
       "path": "Tests/Qwen3RuntimeTests/VocelloQwen3FacadeTests.swift",
-      "sha256": "54424373bd024ff274cef015d70da466591c81b8b02fe03a09fafe3c4c1d1dbe",
+      "sha256": "f61baec5a65c729f6af9ecba988df0fe2f18f2df5eb59d2a019d5a6b39932581",
       "upstreamStatus": "added"
     }
   ],

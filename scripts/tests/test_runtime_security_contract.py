@@ -20,6 +20,24 @@ class RuntimeSecurityContractTests(unittest.TestCase):
     def test_runtime_debug_registry_covers_production_sources(self) -> None:
         self.assertEqual(MODULE.validate_debug_contract(), [])
 
+    def test_cli_codec_replay_attests_package_reference_conditioning_capability(self) -> None:
+        contract = MODULE.load_json(ROOT / "config/runtime-debug-knobs.json")
+        sources = {
+            path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
+            for path in MODULE.swift_files(contract["sourceRoots"])
+        }
+        relative = "Sources/QwenVoiceCore/NativeCloneSupport.swift"
+        original = sources[relative]
+        sources[relative] = original.replace(
+            MODULE.PRODUCT_CAPABILITY_ATTESTATION, "internalDiagnosticsAvailable: other"
+        )
+        errors = MODULE.package_debug_gate_capability_errors(sources)
+        self.assertTrue(any("reference conditioning does not attest" in item for item in errors), errors)
+        sources[relative] = f"VocelloQwen3LoadBehavior({MODULE.PRODUCT_CAPABILITY_ATTESTATION})"
+        errors = MODULE.package_debug_gate_capability_errors(sources)
+        self.assertTrue(any("unsupported compatibility" in item for item in errors), errors)
+        self.assertTrue(any("never attests" in item for item in errors), errors)
+
     def test_concurrency_registry_metadata_and_budget_are_current(self) -> None:
         contract = MODULE.load_json(ROOT / "config/concurrency-safety.json")
         # The newest review is the registry's own "today": a reviewed growth

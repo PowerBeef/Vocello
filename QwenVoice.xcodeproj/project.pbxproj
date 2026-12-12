@@ -966,7 +966,6 @@
 		FF108956BD1001645A4D7BD2 /* MacEngineHostCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0186BA8C4986BA855A7AF9B /* MacEngineHostCoordinator.swift */; };
 		FF11C48A36818C3E0473A093 /* RuntimeDebugGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 918E1607289BEDCCB10D1C22 /* RuntimeDebugGateTests.swift */; };
 		FF379FE751C8A5C21793F13F /* MacStudioGenerationRequestFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B992E1A6D01B95314004B09 /* MacStudioGenerationRequestFactory.swift */; };
-		FF5DC81CB0A89081EC920BB8 /* VocelloQwen3FacadeAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02BE8778F06781683AB83663 /* VocelloQwen3FacadeAdapter.swift */; };
 		FF6926124F2F969975DA536E /* HantHansFoldTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 921DFEA4B9EC8C78C42A09E5 /* HantHansFoldTable.swift */; };
 		FFEDE4D5C294588ED38098A2 /* GenerationQualityReportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18146D48129AB9418353F8C8 /* GenerationQualityReportTests.swift */; };
 /* End PBXBuildFile section */
@@ -1298,7 +1297,6 @@
 		020CB3D89EFF56606663C5B4 /* CLIJSONValue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIJSONValue.swift; sourceTree = "<group>"; };
 		0255426242C6F0512BE3AB3E /* DesktopHistoryReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopHistoryReaderTests.swift; sourceTree = "<group>"; };
 		02BAFB56C161430BB372F49D /* MacStudioCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacStudioCanvas.swift; sourceTree = "<group>"; };
-		02BE8778F06781683AB83663 /* VocelloQwen3FacadeAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocelloQwen3FacadeAdapter.swift; sourceTree = "<group>"; };
 		02E2E6FB91DFACBFE3899506 /* VocelloMacSmokeUITests+Acceptance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "VocelloMacSmokeUITests+Acceptance.swift"; sourceTree = "<group>"; };
 		02E4AD56CFDE12E80181215A /* CLICommandSpec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLICommandSpec.swift; sourceTree = "<group>"; };
 		0315341E992DB966644295CF /* CLIRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIRuntime.swift; sourceTree = "<group>"; };
@@ -2924,7 +2922,6 @@
 				996273222D15CCDB1EC32D67 /* ToolchainNeutralUnsafeAccess.swift */,
 				DFD9543CAE589FBE3EB3ED1E /* TTSEngine.swift */,
 				4D3653D8C3306D4D3948BBE6 /* UnsafeSpeechGenerationModel.swift */,
-				02BE8778F06781683AB83663 /* VocelloQwen3FacadeAdapter.swift */,
 				3478E3A8E9F184D8664B9967 /* VoiceBankCatalog.swift */,
 				7A9CFB7B6816AC2323E5B06F /* VoiceCloningConsentPolicy.swift */,
 				5A6873DD583CDBDA9A693B35 /* WAVProvenanceChunk.swift */,
@@ -3886,7 +3883,6 @@
 				C5E80E0333496357034641A3 /* TimingExtensions.swift in Sources */,
 				4E9554C9E566DA52977B2F3B /* ToolchainNeutralUnsafeAccess.swift in Sources */,
 				04E664ADCE231E92E9D14E6D /* UnsafeSpeechGenerationModel.swift in Sources */,
-				FF5DC81CB0A89081EC920BB8 /* VocelloQwen3FacadeAdapter.swift in Sources */,
 				F553CA7F607B8C8CF846C631 /* VoiceBankCatalog.swift in Sources */,
 				4B0DDFB6C50CC93083F4A326 /* VoiceCloningConsentPolicy.swift in Sources */,
 				3B46D8C6068D64621047F467 /* WAVProvenanceChunk.swift in Sources */,

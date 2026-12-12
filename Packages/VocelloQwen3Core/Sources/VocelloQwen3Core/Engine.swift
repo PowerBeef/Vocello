@@ -224,6 +224,9 @@ public struct VocelloQwen3CodecRoundTripResult: Sendable {
 public enum VocelloQwen3EngineError: Error, Equatable, Sendable {
     case operationInProgress(VocelloQwen3RuntimeOperationKind)
     case noLoadedModel
+    /// The compatibility facade has no checkpoint loader. Vocello hosts
+    /// create the in-process Metal engine through NativeRuntimeFactory.make.
+    case modelLoadingUnavailable
     case staleOperation
     case invalidReservation
     case reservationAlreadyOpen
@@ -301,23 +304,13 @@ public struct VocelloQwen3GenerationReservation: Sendable {
     }
 }
 
-/// The converged owner for all public MLX-mutating runtime operations.
+/// Compatibility actor for the Qwen3 operation, lease and session contracts.
 ///
-/// All shipping generation modes reserve and execute through this actor. The
-/// temporary compatibility adoption seam reuses the product's already-loaded
-/// model while load/prewarm/trim ownership finishes converging; it never runs
-/// a shadow generation or loads a second weight set. The inner Qwen generation
-/// gate remains active as defense-in-depth during that migration.
-///
-/// Not on the shipping path: memory pressure, memory relief and unload. The
-/// product never calls `observeMemoryPressure`, `relieveMemory`, `unload` or
-/// `acknowledgeProductFinalizationAndRelieveMemory`. Its host closes its own
-/// admission gate, waits for the running operation, releases its clone
-/// conditioning, calls `VocelloQwen3Runtime.clearRuntimeCaches()` and unloads
-/// by dropping its reference to this actor; a take always ends through
-/// `acknowledgeProductFinalization`. Those four entry points are internal and
-/// exercised by the package tests only, so in the product `pressure` never
-/// leaves its initial value and admission here never closes.
+/// Vocello hosts call `NativeRuntimeFactory.make` in QwenVoiceCore. The native
+/// Metal 4 actor owns weights and executes speech generation. This package
+/// can validate a prepared directory and exercise sessions with injected
+/// backends in its own tests. Public construction leaves the actor unloaded,
+/// and `load` always throws `VocelloQwen3EngineError.modelLoadingUnavailable`.
 public actor VocelloQwen3Engine {
     private enum GenerationLifecycle: Sendable, Equatable {
         case reserved
@@ -405,10 +398,7 @@ public actor VocelloQwen3Engine {
         finalizationReliefRollbackHook = {}
     }
 
-    /// Transitional shipping seam for the Phase 4 mode cutover. The actor
-    /// adopts the exact already-loaded model instance so product integration
-    /// cannot double-load weights. The SPI disappears when loading itself is
-    /// fully actor-owned.
+    /// Adopt an already constructed compatibility model inside this package.
     init(adoptingCompatibilityModel loadedModel: VocelloQwen3LoadedModel) {
         self.loadedModel = loadedModel
         modelEpoch = 1
@@ -520,7 +510,10 @@ public actor VocelloQwen3Engine {
         }
     }
 
-    /// Loads a prepared bundle into this actor.
+    /// Retained for source compatibility. Always throws `modelLoadingUnavailable`
+    /// without reading weights, acquiring a lease or changing the current session.
+    /// Use `VocelloQwen3Runtime.prepareModelBundle` for directory preparation
+    /// or the host's `NativeRuntimeFactory.make` for speech generation.
     @discardableResult
     public func load(
         _ bundle: VocelloQwen3PreparedModelBundle,
@@ -529,28 +522,7 @@ public actor VocelloQwen3Engine {
         diagnosticSink: VocelloQwen3DiagnosticSink? = nil,
         verboseDiagnosticSink: VocelloQwen3VerboseLoadDiagnosticSink? = nil
     ) async throws -> VocelloQwen3ModelIdentity {
-        let lease = try beginOperation(kind: .load, generationID: nil, phase: .loading)
-        do {
-            let model = try await VocelloQwen3Runtime.loadPreparedModel(
-                bundle,
-                loadBehavior: behavior,
-                cachePolicy: cachePolicy,
-                diagnosticSink: diagnosticSink,
-                verboseDiagnosticSink: verboseDiagnosticSink,
-                isolation: self
-            )
-            try revalidate(lease)
-            loadedModel = model
-            modelEpoch &+= 1
-            runtimeFailureModelEpoch = nil
-            invalidateCloneHandles()
-            activeOperation = nil
-            phase = .ready
-            return model.identity
-        } catch {
-            failOperationIfCurrent(lease)
-            throw error
-        }
+        throw VocelloQwen3EngineError.modelLoadingUnavailable
     }
 
     /// Builds clone conditioning inside the actor and returns only an

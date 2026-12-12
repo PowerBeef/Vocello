@@ -827,60 +827,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         let loadCoordinator = MLXModelLoadCoordinator(
             modelAssetStore: modelAssetStore,
             hubCacheDirectory: hubCacheDirectory,
-            modelLoader: { @concurrent descriptor, preparedMetadata, capabilityProfile in
-                let resolvedProfile = Self.resolvedPreparedLoadProfile(
-                    requestedCapabilityProfile: capabilityProfile,
-                    explicitProfile: qwenPreparedLoadProfile
-                )
-                await Self.recordDiagnosticEvent(
-                    "engine-loader-before-tts-load-model",
-                    details: [
-                        "descriptorID": descriptor.id,
-                        "modelType": preparedMetadata.modelType ?? "",
-                        "preparedDirectory": preparedMetadata.preparedDirectory.path,
-                        "sourceDirectory": preparedMetadata.sourceDirectory?.path ?? "",
-                        "modelRepo": descriptor.model.huggingFaceRepo,
-                        "nativeLoadCapabilityProfile": capabilityProfile.rawValue,
-                        "qwenPreparedLoadProfile": Self.diagnosticLabel(for: resolvedProfile),
-                        "trustedPreparedCheckpoint": preparedMetadata.trustedPreparedCheckpoint ? "true" : "false",
-                    ].merging(preparedMetadata.qwenRuntimeProfile.diagnosticStringFlags()) { _, rhs in rhs },
-                    appSupportDirectoryURL: diagnosticAppSupportBox.url
-                )
-                let base = try await MLXModelLoadCoordinator.loadPreparedActorModel(
-                        descriptor.vocelloQwen3PreparedBundle(
-                            directory: preparedMetadata.preparedDirectory,
-                            modelType: preparedMetadata.modelType,
-                            trustedPreparedCheckpoint: preparedMetadata.trustedPreparedCheckpoint
-                        ),
-                        loadBehavior: Self.qwenPreparedLoadBehavior(
-                            for: resolvedProfile,
-                            trustPreparedCheckpoint: preparedMetadata.trustedPreparedCheckpoint,
-                            preparedDirectoryAlreadyValidated: true,
-                            speechTokenizerContentIdentity: preparedMetadata.speechTokenizerContentIdentity
-                        ),
-                        verboseDiagnosticSink: { @concurrent action, details in
-                            await Self.recordDiagnosticEvent(
-                                action,
-                                details: details,
-                                appSupportDirectoryURL: diagnosticAppSupportBox.url
-                            )
-                        }
-                    )
-                await Self.recordDiagnosticEvent(
-                    "engine-loader-after-tts-load-model",
-                    details: [
-                        "descriptorID": descriptor.id,
-                        "modelType": preparedMetadata.modelType ?? "",
-                        "preparedDirectory": preparedMetadata.preparedDirectory.path,
-                        "modelRepo": descriptor.model.huggingFaceRepo,
-                        "nativeLoadCapabilityProfile": capabilityProfile.rawValue,
-                        "qwenPreparedLoadProfile": Self.diagnosticLabel(for: resolvedProfile),
-                        "trustedPreparedCheckpoint": preparedMetadata.trustedPreparedCheckpoint ? "true" : "false",
-                    ].merging(preparedMetadata.qwenRuntimeProfile.diagnosticStringFlags()) { _, rhs in rhs },
-                    appSupportDirectoryURL: diagnosticAppSupportBox.url
-                )
-                return base
-            },
+            // This coordinator supplies compatibility bookkeeping only.
+            // ensureMetal4ModelLoaded owns every production load.
             telemetryRecorder: nil,
             diagnosticEventSink: { @concurrent action, details in
                 await Self.recordDiagnosticEvent(
@@ -4025,19 +3973,6 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             .joined(separator: "\n")
     }
 
-    nonisolated private static func diagnosticLabel(
-        for profile: NativeQwenPreparedLoadProfile
-    ) -> String {
-        switch profile {
-        case .fullCapabilities:
-            return "full_capabilities"
-        case .withoutCloneEncoders:
-            return "without_clone_encoders"
-        case .streamingOnly:
-            return "without_clone_encoders"
-        }
-    }
-
     nonisolated static func resolvedPreparedLoadProfile(
         requestedCapabilityProfile: NativeLoadCapabilityProfile,
         explicitProfile: NativeQwenPreparedLoadProfile
@@ -4047,37 +3982,6 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             return .withoutCloneEncoders
         case .fullCapabilities:
             return NativeQwenPreparedLoadProfile(capabilityProfile: requestedCapabilityProfile)
-        }
-    }
-
-    /// The owned package cannot see this binary's compile conditions, so every
-    /// load attests the internal diagnostics capability from the product gate;
-    /// distribution builds attest false and the package's load-time overrides
-    /// stay inert even with `QWENVOICE_DEBUG` set.
-    nonisolated static func qwenPreparedLoadBehavior(
-        for profile: NativeQwenPreparedLoadProfile,
-        trustPreparedCheckpoint: Bool,
-        preparedDirectoryAlreadyValidated: Bool = false,
-        speechTokenizerContentIdentity: String? = nil
-    ) -> VocelloQwen3LoadBehavior {
-        switch profile {
-        case .fullCapabilities:
-            return VocelloQwen3LoadBehavior(
-                trustPreparedCheckpoint: trustPreparedCheckpoint,
-                preparedDirectoryAlreadyValidated: preparedDirectoryAlreadyValidated,
-                speechTokenizerContentIdentity: speechTokenizerContentIdentity,
-                internalDiagnosticsAvailable: RuntimeDebugGate.internalDiagnosticsAvailable
-            )
-        case .withoutCloneEncoders, .streamingOnly:
-            return VocelloQwen3LoadBehavior(
-                trustPreparedCheckpoint: trustPreparedCheckpoint,
-                preparedDirectoryAlreadyValidated: preparedDirectoryAlreadyValidated,
-                loadSpeakerEncoder: false,
-                loadSpeechTokenizerEncoder: false,
-                skipSpeechTokenizerEval: true,
-                speechTokenizerContentIdentity: speechTokenizerContentIdentity,
-                internalDiagnosticsAvailable: RuntimeDebugGate.internalDiagnosticsAvailable
-            )
         }
     }
 

@@ -217,7 +217,9 @@ actor MLXModelLoadCoordinator: MLXModelCoordinating {
     private let modelAssetStore: any ModelAssetStore
     private let hubCacheDirectory: URL
     private let fileManager: FileManager
-    private let modelLoader: NativeModelLoader
+    // Compatibility tests can supply a fixture backend. Live hosts load
+    // through Metal4SpeechEngineActor and never construct a second model.
+    private let modelLoader: NativeModelLoader?
     private let beforeModelLoad: (@Sendable (String?) -> Void)?
     /// MLX's allocator, injected so deterministic tests stay off Metal (`.inert`).
     private let allocatorControl: NativeMLXAllocatorControl
@@ -239,7 +241,7 @@ actor MLXModelLoadCoordinator: MLXModelCoordinating {
         modelAssetStore: any ModelAssetStore,
         hubCacheDirectory: URL,
         fileManager: FileManager = .default,
-        modelLoader: @escaping NativeModelLoader = MLXModelLoadCoordinator.defaultModelLoader,
+        modelLoader: NativeModelLoader? = nil,
         beforeModelLoad: (@Sendable (String?) -> Void)? = nil,
         telemetryRecorder: NativeTelemetryRecorder? = nil,
         diagnosticEventSink: (@Sendable @concurrent (String, [String: String]) async -> Void)? = nil,
@@ -259,6 +261,7 @@ actor MLXModelLoadCoordinator: MLXModelCoordinating {
         id: String,
         capabilityProfile: NativeLoadCapabilityProfile = .fullCapabilities
     ) async throws -> NativeModelLoadResult {
+        guard let modelLoader else { throw VocelloQwen3EngineError.modelLoadingUnavailable }
         if let loadedDescriptor,
            loadedDescriptor.id == id,
            let loadedCapabilityProfile,
@@ -779,41 +782,6 @@ actor MLXModelLoadCoordinator: MLXModelCoordinating {
             rebuiltPreparedCache: true,
             performedTokenizerPreparation: true,
             usedPreparedOverlay: usePreparedOverlay
-        )
-    }
-
-    @concurrent private static func defaultModelLoader(
-        descriptor: ModelAssetDescriptor,
-        preparedMetadata: PreparedModelMetadata,
-        capabilityProfile: NativeLoadCapabilityProfile
-    ) async throws -> UnsafeSpeechGenerationModel {
-        try await UnsafeSpeechGenerationModel.load(
-            bundle: descriptor.vocelloQwen3PreparedBundle(
-                directory: preparedMetadata.preparedDirectory,
-                modelType: preparedMetadata.modelType,
-                trustedPreparedCheckpoint: preparedMetadata.trustedPreparedCheckpoint
-            ),
-            loadBehavior: MLXTTSEngine.qwenPreparedLoadBehavior(
-                for: NativeQwenPreparedLoadProfile(capabilityProfile: capabilityProfile),
-                trustPreparedCheckpoint: preparedMetadata.trustedPreparedCheckpoint,
-                preparedDirectoryAlreadyValidated: true,
-                speechTokenizerContentIdentity: preparedMetadata.speechTokenizerContentIdentity
-            )
-        )
-    }
-
-    /// Actor-owned load with the local-diagnostics load-stage channel. Product
-    /// coordinators construct the immutable bundle and load policy; the loaded
-    /// model itself never leaves the runtime actor.
-    @concurrent static func loadPreparedActorModel(
-        _ bundle: VocelloQwen3PreparedModelBundle,
-        loadBehavior: VocelloQwen3LoadBehavior,
-        verboseDiagnosticSink: VocelloQwen3VerboseLoadDiagnosticSink?
-    ) async throws -> UnsafeSpeechGenerationModel {
-        try await UnsafeSpeechGenerationModel.load(
-            bundle: bundle,
-            loadBehavior: loadBehavior,
-            verboseDiagnosticSink: verboseDiagnosticSink
         )
     }
 

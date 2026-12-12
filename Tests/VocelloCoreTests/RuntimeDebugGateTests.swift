@@ -273,13 +273,13 @@ final class RuntimeDebugGateTests: XCTestCase {
             .withoutCloneEncoders
         )
 
-        let loadBehavior = MLXTTSEngine.qwenPreparedLoadBehavior(
-            for: .withoutCloneEncoders,
-            trustPreparedCheckpoint: true,
-            preparedDirectoryAlreadyValidated: true
+        XCTAssertEqual(
+            MLXTTSEngine.resolvedPreparedLoadProfile(
+                requestedCapabilityProfile: .fullCapabilities,
+                explicitProfile: .fullCapabilities
+            ),
+            .fullCapabilities
         )
-        XCTAssertEqual(loadBehavior.loadSpeakerEncoder, false)
-        XCTAssertEqual(loadBehavior.loadSpeechTokenizerEncoder, false)
 
         // End-to-end runtime check: a `.withoutCloneEncoders` engine refuses `.clone`
         // generation while still admitting `.custom` and `.design`.

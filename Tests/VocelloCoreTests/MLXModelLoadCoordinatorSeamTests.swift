@@ -42,6 +42,21 @@ final class MLXModelLoadCoordinatorSeamTests: XCTestCase {
         try? FileManager.default.removeItem(at: sandbox)
     }
 
+    @concurrent func testCompatibilityCoordinatorWithoutAnInjectedLoaderDoesNoPreparation() async throws {
+        let descriptor = descriptor(id: Self.idA, folder: Self.folderA, version: "fixture-v1")
+        let coordinator = MLXModelLoadCoordinator(
+            modelAssetStore: LocalModelAssetStore(rootDirectory: modelsRoot, descriptors: [descriptor]),
+            hubCacheDirectory: hubCache
+        )
+        do {
+            _ = try await coordinator.loadModel(id: Self.idA, capabilityProfile: .customOnly)
+            XCTFail("A compatibility coordinator cannot load product weights")
+        } catch {
+            XCTAssertEqual(error as? VocelloQwen3EngineError, .modelLoadingUnavailable)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: hubCache.path))
+    }
+
     // MARK: - Prepared cache
 
     /// A first load mirrors the installed folder into the runtime cache,

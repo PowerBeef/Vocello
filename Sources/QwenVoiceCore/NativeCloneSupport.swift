@@ -79,9 +79,8 @@ struct ResolvedCloneConditioning: Sendable {
 }
 
 /// A-02 (RF-52): which rotary convention this process's speech tokenizer
-/// encoder uses. The package reads the same diagnostic key at load
-/// (`Qwen3LoadTimeDiagnosticOverrides.encoderSplitHalfRotary`); the host folds
-/// it into the clone prompt's speaker-feature version, which reaches the
+/// encoder uses. `Metal4GenerationBridge.ReferenceParityOptions.resolved()`
+/// reads the same key. The host adds it to the speaker-feature version in the
 /// persisted prompt's metadata, so a prompt encoded under one convention is
 /// rebuilt, never adopted, under the other.
 enum CloneEncoderRotary {
@@ -95,7 +94,7 @@ enum CloneEncoderRotary {
         internalDiagnosticsAvailable: RuntimeDebugGate.internalDiagnosticsAvailable
     )
 
-    /// Read as the package reads it: trimmed and lowercased.
+    /// Match the trimming and case folding in `ReferenceParityOptions.resolved()`.
     static func speakerFeatureSuffix(environment: [String: String], internalDiagnosticsAvailable: Bool) -> String {
         #if os(iOS)
         _ = (environment, internalDiagnosticsAvailable)
@@ -115,9 +114,8 @@ enum CloneEncoderRotary {
 /// suffix the clone prompt's speaker-feature version carries.
 enum CloneConditioningDiagnostics {
     #if os(iOS) && VOCELLO_INTERNAL_DIAGNOSTICS
-    /// Package-side `VocelloQwen3Core` load-time overrides are compiled out on iOS
-    /// (Guideline 2.5.19), so internal-diagnostics iPhone runs never claim them active
-    /// in telemetry provenance.
+    /// `ReferenceParityOptions.resolved()` returns production settings on iOS.
+    /// Internal iPhone diagnostics must exclude the inactive keys from telemetry.
     static let inactiveOnIOSPackageOverrideKeys: Set<String> = [
         "QWENVOICE_ENCODER_ROTARY",
         "QWENVOICE_REFERENCE_PADDING",
@@ -147,16 +145,15 @@ enum CloneConditioningDiagnostics {
 /// G-07 (RF-52): whether this process's package takes a transcript-backed clone
 /// reference as given instead of trimming its silent edges and fading it, as
 /// production has since 2026-11-12 (conditioning version
-/// `icl-ref-edges-trimmed-v4`). The package reads the same key at load
-/// (`Qwen3LoadTimeDiagnosticOverrides.referenceEdgesTrimmed`); the host folds it
-/// into the speaker-feature version, as for the rotary and the padding.
+/// `icl-ref-edges-trimmed-v4`). The package reads the same key when it
+/// conditions a reference. The host folds it into the speaker-feature version.
 public enum CloneReferenceEdges {
     #if !os(iOS)
     static let environmentKey = "QWENVOICE_REFERENCE_EDGES"
     #endif
     static let asGivenSuffix = "+icl-ref-edges-as-given"
 
-    /// Read as the package reads it: trimmed and lowercased.
+    /// Match the trimming and case folding in `ReferenceParityOptions.resolved()`.
     static func speakerFeatureSuffix(environment: [String: String], internalDiagnosticsAvailable: Bool) -> String {
         #if os(iOS)
         _ = (environment, internalDiagnosticsAvailable)
@@ -191,11 +188,10 @@ public enum CloneReferenceEdges {
     }
 }
 
-/// A-12 (RF-52): whether this process's package encodes a clone reference
-/// with the half second of trailing zeros it appended before 2026-11-11
-/// (production now encodes it as it is, as upstream). The package reads the
-/// same key at load (`Qwen3LoadTimeDiagnosticOverrides.referenceTrailingSilenceSamples`);
-/// the host folds it into the speaker-feature version, as for the rotary.
+/// A-12 (RF-52) controls the optional half-second of trailing silence before
+/// encoding a clone reference. Production uses the original duration.
+/// `ReferenceParityOptions.resolved()` reads the key for the Metal encoder.
+/// The host adds it to the speaker-feature version.
 public enum CloneReferencePadding {
     #if !os(iOS)
     static let environmentKey = "QWENVOICE_REFERENCE_PADDING"
@@ -216,7 +212,7 @@ public enum CloneReferencePadding {
         internalDiagnosticsAvailable: RuntimeDebugGate.internalDiagnosticsAvailable
     )
 
-    /// Read as the package reads it: trimmed and lowercased.
+    /// Match the trimming and case folding in `ReferenceParityOptions.resolved()`.
     static func speakerFeatureSuffix(environment: [String: String], internalDiagnosticsAvailable: Bool) -> String {
         #if os(iOS)
         _ = (environment, internalDiagnosticsAvailable)

@@ -26,18 +26,6 @@ public enum VocelloQwen3Runtime {
         try VocelloQwen3PreparedDirectoryPreparation.prepareDirectory(directory)
     }
 
-    static func loadPreparedModel(
-        _ bundle: VocelloQwen3PreparedModelBundle,
-        loadBehavior _: VocelloQwen3LoadBehavior? = nil,
-        cachePolicy _: VocelloQwen3CachePolicy = .systemDefault,
-        diagnosticSink _: VocelloQwen3DiagnosticSink? = nil,
-        verboseDiagnosticSink _: VocelloQwen3VerboseLoadDiagnosticSink? = nil,
-        isolation _: isolated (any Actor)? = #isolation
-    ) async throws -> VocelloQwen3LoadedModel {
-        _ = bundle
-        throw VocelloQwen3ContractError.incompatibleLoadedModel
-    }
-
     /// Clears package-owned runtime caches after the host has proven that
     /// active generation terminated. Under Metal 4, weight residency and
     /// transient caches are owned directly by `Metal4SpeechEngineActor`.

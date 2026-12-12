@@ -335,7 +335,7 @@ actors and coordinators that own the isolated work:
 | `Metal4GenerationBridge` | `Metal4GenerationBridge.swift` | Prepares requests and clone inputs, drives single and batch synthesis, stages PCM, marks and checks the WAV, publishes atomically and records telemetry. |
 | `Metal4TokenizerLoader` | `Metal4TokenizerSupport.swift` | Loads the local tokenizer for the selected model. |
 | `NativePreparedCloneConditioningCache` | `NativeCloneSupport.swift` | Supplies reference fingerprint, transcript resolution and normalization helpers. The Metal actor owns the live prompt cache. |
-| `VocelloQwen3Engine` | `Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift` | Preserves the typed lease and classified-session contract exercised by `Qwen3RuntimeTests`. |
+| `VocelloQwen3Engine` | `Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift` | Compatibility actor for `Qwen3RuntimeTests`. Public `load` throws `modelLoadingUnavailable` without mutating a session. Hosts use `NativeRuntimeFactory.make`. |
 | `NativeMemoryPolicyResolver` | `NativeMemoryPolicyResolver.swift` | Per-device-tier memory, clone-slot, idle-unload, and KV policy (see [§4.5](#45-memory-policy)). |
 | `ActiveGenerationCoordinator` | `ActiveGenerationCoordinator.swift` | One active task, typed cancellation reason, and awaited terminal barrier. |
 | `GenerationScopedEventRouter` | `GenerationEventDeliveryProbe.swift` | Per-generation bounded suspending frontend-event routing plus accepted/terminated/unobserved accounting; audio-bearing preview events are never evicted. |
@@ -1224,10 +1224,13 @@ shipping iOS builds additionally compile out dormant device/perf runners and res
 diagnostics/bench harness symbols (`#if !os(iOS) || QVOICE_DEVICE_DIAGNOSTICS`) and all `QVOICE_*`
 and `QWENVOICE_*` environment-variable reads/literals across `RuntimeDebugGate`, `TelemetryGate`,
 `Sources/iOS*`, `Sources/QwenVoiceCore`, and `Packages/VocelloQwen3Core` (enforced by
-`PROHIBITED_RELEASE_STRING_PATTERNS` in `scripts/verify_ios_release_artifacts.py`). The owned package cannot see that
-compile condition, so the product attests it on every load
-(`VocelloQwen3LoadBehavior.internalDiagnosticsAvailable`, default false) and the package's
-`VocelloQwen3ImplementationDebugGate` refuses its load-time overrides without it. Bounded observability remains
+`PROHIBITED_RELEASE_STRING_PATTERNS` in `scripts/verify_ios_release_artifacts.py`). The owned package cannot see the
+host compile condition. For reference-primed CLI codec replay, the host passes
+`RuntimeDebugGate.internalDiagnosticsAvailable` to `VocelloQwen3CloneReference.conditionedSamples`.
+The package gate checks it before reading the reference-edge override. During live synthesis
+`Metal4GenerationBridge.ReferenceParityOptions` resolves the same setting through the host
+gate and passes the trim policy to the Metal actor. The compatibility load behavior defaults to
+false and has no product caller. Bounded observability remains
 separately classified, and telemetry records active override key names plus a digest of their
 values without retaining those values. Likewise,
 `config/concurrency-safety.json` is the authoritative inventory and justification for owned
@@ -1423,7 +1426,7 @@ Most-frequent imports across `Sources/**/*.swift`:
 | `TTSEngineStore` | Observable engine facade over the in-process engine (`Sources/iOS`, compiled into both apps). |
 | `NativeRuntimeFactory` | Builds the whole core (registry, asset store, audio prep, engine) from a contract + paths root. |
 | `NativeEngineRuntime` | Compatibility and injected load, prewarm and conditioning path. |
-| `VocelloQwen3Engine` | Contract actor for the classified session and operation lease. |
+| `VocelloQwen3Engine` | Compatibility contract actor for classified sessions and operation leases. Model loading belongs to the Metal actor. |
 | `GenerationOutputAdapter` | Compatibility choreography. Its source file also contains the incremental WAV writer used by Metal 4. |
 | `NativeMemoryPolicyResolver` | Device tier, clone capacity, idle delay, streaming cadence and allocator snapshots. |
 | `ActiveGenerationCoordinator` | Owns one in-process generation and waits for a typed cancellation terminal barrier before releasing it. |

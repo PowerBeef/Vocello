@@ -11,6 +11,15 @@ In **Vocello 4.0** (`R400-07`), all MLX dependencies (`mlx-swift`, `mlx-swift-lm
 
 There are no checked-in STT, speech-to-speech, VAD/diarization, UI, MLX, or non-Qwen TTS targets.
 
+## Loading and inference
+
+The public `VocelloQwen3Engine` actor preserves session and lease types for
+compatibility. Its `load` method always throws `VocelloQwen3EngineError.modelLoadingUnavailable`
+without changing actor state. Only package tests inject a backend.
+`VocelloQwen3Runtime.prepareModelBundle` handles prepared-directory metadata.
+Vocello's app and CLI hosts use [`NativeRuntimeFactory.make`](../../Sources/QwenVoiceCore/NativeRuntimeFactory.swift)
+to create the in-process Metal 4 engine that owns loading, inference and teardown.
+
 ## Supported model contract
 
 The owned model family is **Qwen3-TTS 12 Hz**. Vocello ships the 1.7B Base (Voice Cloning), CustomVoice (Built-in Voice), and VoiceDesign families as one mixed-precision hybrid checkpoint per mode: 4-bit weights with `text_embedding` and the talker's `self_attn` projections at 8 bits (`PowerBeef02/*-hybrid-attn`, unchanged across Vocello 3.1, 3.2.x, and 4.0).

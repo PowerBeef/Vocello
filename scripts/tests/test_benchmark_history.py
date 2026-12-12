@@ -2020,6 +2020,16 @@ class BenchmarkHistoryTests(unittest.TestCase):
         rtf_delta = comparison["deltas"][second_take["cell"]]["rtf"]
         self.assertAlmostEqual(rtf_delta["absolute"], 0.2)
         self.assertAlmostEqual(rtf_delta["percent"], 10.0)
+        before = path.read_bytes()
+        report = history.comparison_report(second["run"]["id"])
+        self.assertEqual(report["baseline"]["id"], first["run"]["id"])
+        self.assertIn("not trended", report["trend"])
+        self.assertAlmostEqual(report["cells"][0]["metrics"]["rtf"]["percent"], 10.0)
+        self.assertEqual(path.read_bytes(), before)
+        with self.assertRaises(history.HistoryError):
+            history.comparison_report(first["run"]["id"], second["run"]["id"])
+        with self.assertRaises(history.HistoryError):
+            history.comparison_report(first["run"]["id"])
         # A one-take cell stores its delta but stays out of the trend (audit #71).
         # A one-take cell carries the delta but is too small to trend.
         self.assertIn(
@@ -2061,6 +2071,8 @@ class BenchmarkHistoryTests(unittest.TestCase):
         optimized["run"]["startedAt"] = "2026-07-12T12:10:00Z"
         optimized["run"]["finishedAt"] = "2026-07-12T12:11:00Z"
         path = self.publish(optimized, "optimization-o")
+        with self.assertRaisesRegex(history.HistoryError, "comparison key"):
+            history.comparison_report("optimization-o", "optimization-onone")
         comparison = json.loads(path.read_text())["comparison"]
         self.assertIsNone(comparison["baselineRunID"])
         self.assertEqual(comparison["deltas"], {})

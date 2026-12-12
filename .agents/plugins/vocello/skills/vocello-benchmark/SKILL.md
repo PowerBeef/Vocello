@@ -7,6 +7,12 @@ description: Run or assess a targeted Vocello performance, memory or audio-quali
 
 Apply this procedure to the lane or benchmark ID the user asked for.
 
+For retained records start with `scripts/dev.sh compare RUN [--baseline EARLIER_RUN] --json`.
+Report commit, optimization, classification, memory status, take counts, metric definition and trend.
+A missing or incompatible baseline gives no delta. For local UI probes use `--no-publish` on
+benchmark and perf, plus `--retain-result` for multi-run work. For kernel correctness use
+`scripts/dev.sh test --metal`. Those tests cannot establish performance.
+
 Read `docs/reference/telemetry-and-benchmarking.md`, `docs/reference/testing-runbook.md`,
 `docs/reference/qc.md` and `docs/reference/tooling-and-evidence.md` as relevant. Inspect the benchmark
 registry and script help before choosing the smallest applicable `scripts/macos_test.sh` or
@@ -14,7 +20,7 @@ registry and script help before choosing the smallest applicable `scripts/macos_
 source identity, fixed seeds, optimized-build receipts, compatible baselines and required memory
 qualification.
 
-Join or stop every subagent first (`manage_subagents list`, `swarm status`) and confirm no other host
+Join or stop every subagent first (see the client-specific checks in `AGENTS.md`) and confirm no other host
 sessions are active in this repository, keeping host-wide native serialization. Performance, memory
 and model inference/generation lanes retain load/memory preflight. Cache-only rescoring of existing
 audio/results uses `check_cache_only_host`: record load/pressure without blocking, retain

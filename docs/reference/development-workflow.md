@@ -21,7 +21,7 @@ Local verification is fast and advisory; CI on `main` is the gate. Nothing block
 ## New Mac setup
 
 A fresh clone contains the whole project: source, the tracked Xcode project and schemes, contracts,
-scripts, CI, `AGENTS.md` and the Antigravity configuration. What it cannot contain is the machine:
+scripts, CI, `AGENTS.md` and the Codex and Antigravity configurations. What it cannot contain is the machine:
 Xcode and its downloadable components, command-line tools, Python and Node toolchains, credentials,
 signing identities, privacy grants, downloaded models and caches. This guide sets those up in order.
 Versions are never repeated here; `config/toolchain.json` is the pin authority and the commands below
@@ -166,7 +166,10 @@ Never copy `build/` from another machine; rebuild it.
   (`scripts/ios_device.sh device-state`). With the Apple ID signed in under Xcode → Settings →
   Accounts, the first `scripts/ios_device.sh build` creates the team development provisioning profile.
 
-### 8. Antigravity
+### 8. Codex or Antigravity
+
+Open the repository root in Codex. Run `scripts/dev.sh doctor --json` and follow
+[Codex setup and tool routing](#codex-setup-and-tool-routing). The Antigravity route remains available.
 
 Open the clone in Antigravity at the repository root; Antigravity automatically discovers `AGENTS.md`,
 `website/AGENTS.md` (when touching website files), `.agents/hooks.json` and the workspace plugin
@@ -550,7 +553,7 @@ branch with `git branch -d <branch>` (preserving needed ignored evidence first; 
 `git cherry main <branch>` prints only `-` lines, every commit is on `main` and `-D` loses nothing.
 
 **Worker tracking.** `scripts/active_workers.py` recognizes live `Antigravity` and `agy` host process
-ancestry (`OWNER_NAMES = ("antigravity", "agy", "claude")`), and `agy_hook_adapter.py` registers
+ancestry (`OWNER_NAMES` also includes Codex and the legacy Claude client), and `agy_hook_adapter.py` registers
 best-effort linked-worktree worker leases on `SessionStart`/`PreToolUse` and clears them on `Stop`
 when `fullyIdle` is true (skipped silently when the default terminal sandbox blocks `ps`). Because
 Antigravity does not expose `SubagentStart`/`SubagentStop`/`SessionEnd` hooks and the sandbox blocks
@@ -560,6 +563,62 @@ are active in this repository, and explicitly passes `QVOICE_LEAD_ONLY=1` to mea
 `QVOICE_LEAD_ONLY=1` to bypass a known active worker or unknown lease. The host checks a measured lane
 runs before any model loads (`require_quiet_host`, `check_cache_only_host`, `QVOICE_ALLOW_BUSY_HOST`)
 are in [`tooling-and-evidence.md`](tooling-and-evidence.md), Host preflight.
+
+## Codex setup and tool routing
+
+Use `AGENTS.md` and the applicable domain rules before editing. Read the native rule for packages,
+Swift, Metal or project settings, and the tooling rule for harnesses, contracts and evidence.
+Codex discovers seven [project skills](https://developers.openai.com/codex/skills/) through
+`.agents/skills/`. Each link points to one original procedure in `.agents/plugins/vocello/skills/`.
+When discovery is unavailable, read the corresponding `SKILL.md` directly. Keep global settings,
+accounts, session files, models and toolchain pins outside this setup.
+
+### Start a session
+
+1. Check `scripts/dev.sh doctor --json` for the Codex inventory and host prerequisites. It reports
+   files and commands present. Only a live session can confirm hook trust and plugin connections.
+   In a trusted local session check for the Vocello startup banner and inspect the available hooks.
+   Use the fallback in `AGENTS.md` if the banner is absent. For a safe smoke test, run
+   `scripts/dev.sh py scripts/tests/test_agent_hooks.py::CodexHooksTests`. These tests send fixtures
+   to the configured handlers without executing the actions in the fixtures.
+2. Local [Codex hooks](https://learn.chatgpt.com/docs/hooks) in `.codex/hooks.json` call
+   `scripts/hooks/codex_hook.py` from the Git root. They share the Git, generated-file, MCP and
+   commit checks below. The patch adapter checks every file and both sides of moves. Stop checks
+   staged whitespace once. Codex PreToolUse supports denial but cannot enforce Antigravity
+   `force_ask`. Approval-sensitive actions emit notices only. Check explicit authorization
+   **before** calling a tool. Never rely on a notice to pause an action. Keep all existing
+   maintainer approval and protected-action requirements. When hooks are unavailable run
+   `scripts/hooks/commit_lint.sh --staged` before committing.
+3. Use the live agent list and `python3 scripts/active_workers.py status`. Session and subagent
+   hooks pair hashed identifiers with a native host PID and start time. When present,
+   `CODEX_THREAD_ID` identifies the current session unless `QVOICE_WORKER_SESSION` is supplied.
+   Session teardown cannot clear live worker leases. A sandbox may prevent process inspection.
+   Confirm workers are joined and other sessions absent before declaring lead-only. Unknown
+   ownership blocks measurements. Use a short initial command yield and poll the same session
+   through completion. Preserve the real exit status and never edit a running lane.
+
+### Select the smallest useful check
+
+| Change or question | Start here | What it establishes |
+| --- | --- | --- |
+| Ordinary edits | `scripts/dev.sh check --dry-run --json` then `scripts/dev.sh check` | Exact commands and consuming test modules. Use `--since` for committed changes. |
+| Metal kernel or codec | `scripts/dev.sh test --metal --only MimiCodecMetal4Tests` | Synthetic XCTest with the native lock and owned cache. Local check adds the full synthetic lane for Metal package source, shader or test changes. |
+| Finished native lane | `scripts/dev.sh triage RUN_DIRECTORY --json` | Recorded verdict, incomplete evidence and failing tests. Keep raw reports local. |
+| Historical benchmark | `scripts/dev.sh compare RUN --json` | Compatible baseline, build identity, cell counts and median changes. No publication. |
+| Audio investigation | `scripts/dev.sh qc report --run RUN --summary` | Effective aggregate coverage. Use the strict gate separately and preserve its exit code. |
+
+Use the read-only profiles under `.codex/agents/` for Swift review and native triage. They share
+the procedures under `.agents/plugins/vocello/agents/`. If named profiles are unavailable, pass
+the procedure and exact scope to a read-only reviewer. Codex agents sharing this checkout never
+edit or run lanes. Only Antigravity uses its worktree and `run_workflow` instructions below.
+
+Use Axiom for Swift, performance and testing guidance, Sosumi for Apple references, and the
+Metal 4 pipeline, resource and synchronization skills for their respective engine changes.
+Inspect retained traces with MemoryDetective or Axiom and keep capture inside repository lanes.
+MobileBuildMCP is limited to discovery and coverage. Use Context7 for library references and
+GitHub for authorized CI inspection. The website uses Playwright. No optional connector owns a
+verdict, receives private audio or grants publication authority. Gemini RF-72 calibration stays
+specific to that protocol. Never substitute a Codex judgment for a missing listening receipt.
 
 ## Antigravity setup and tool routing
 
@@ -571,7 +630,7 @@ orchestration scripts live in `.agents/workflows/` (excluded from Ruff/Pyright b
 top-level `await` and runtime-injected workflow primitives; see `.agents/workflows/README.md`). No
 skill or workflow grants external-write authority.
 
-`.agents/hooks.json` is the sole lifecycle hook definition, dispatching to
+`.agents/hooks.json` is the Antigravity lifecycle hook definition, dispatching to
 `scripts/hooks/agy_hook_adapter.py` (working directory `.agents/`, so relative paths never depend on
 the agent's `cwd`). Opening a session installs nothing and never builds or touches a phone.
 
@@ -662,8 +721,8 @@ scripts/dev.sh py scripts/tests/test_agent_hooks.py scripts/tests/test_active_wo
 ```
 
 CI classification, Python consumer selection and reference scanners include `.agents/`, `AGENTS.md`,
-`website/AGENTS.md` and the two rule sources, and keep the retired `.claude/` and `.codex/` prefixes
-routed so a deletion or reintroduction still runs the hook tests; harness-only edits exercise
+`website/AGENTS.md` and the two rule sources, and route `.codex/`, skill links and legacy
+`.claude/` configuration to the hook tests; harness-only edits exercise
 behavioral checks without triggering native builds.
 
 For a fresh-session smoke check, start a new Antigravity conversation at the repository root. Confirm:
@@ -679,7 +738,7 @@ the Antigravity harness configured.
 | Builds/tests/native UI | Repository scripts, owned caches and XCUITest (`scripts/ui_test.sh`) | `mobilebuildmcp` discovery and coverage reads only; `impeccable` skill for UI design/audit polish (within Vocello's design tokens and XCUITest verification); agent review of lane screenshots (`<run>/screenshots/index.json`) |
 | Apple architecture/APIs | Source, Apple primary docs and retained artifacts | `axiom` MCP skills and read-only auditor agents; `sosumi`; `memorydetective` read-only Swift symbol lookups (`swift*`); Xcode's bundled documentation |
 | Libraries | Pinned versions in `config/toolchain.json` and package manifests | `context7_context7` (`context7-mcp` skill) |
-| MLX runtime | Owned facade, exact pins and `docs/reference/mlx-guide.md` | Installed `swift-mlx` and `swift-mlx-lm` skills (advisory only; pinned versions and `mlx-guide.md` win) |
+| Metal 4 runtime | Owned engine, AOT shaders and `docs/ARCHITECTURE.md` | Metal 4 pipeline, resource and synchronization skills. MLX material applies only to historical 3.x work. |
 | Code review | The actual diff and the reference rules | Read-only `vocello-swift-review` subagent (`Reviewed-by: vocello-swift-review`) |
 | Finished native run | `scripts/dev.sh triage <run-directory> --json` and `testing-runbook.md` | Read-only `vocello-xcresult-triage` subagent, `xcresulttool`, LLDB via repo scripts when indicated |
 | Build/crash/trace diagnosis | Raw logs, crash reports, existing traces | `axiom` MCP `xcsym`, `xcprof` and `xclog` tools; `memorydetective` read-only offline `.trace`/memgraph/hang/allocation/hitch/MetricKit analysis (`analyze*`, `find*`, `diffMemgraphs`, `inspectTrace`, `summarizeTrace`, `logShow` — never its recording/XCTest/Simulator/cleanup tools), with script-only fallback (`perfetto-mcp` is Android-only and out of scope) |

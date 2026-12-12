@@ -18,7 +18,7 @@ All five neural runtime stages execute directly on Metal 4 with IEEE-safe floati
 
 - **Zero-copy `MAP_SHARED` weight arena (`MappedSafetensors`).** Safetensors files are mapped read-only with POSIX `mmap(..., PROT_READ, MAP_SHARED, ...)` (`madvise(MADV_RANDOM)`) and wrapped via `MTLDevice.makeBuffer(bytesNoCopy:)` into explicit `MTLResidencySet` allocations. Keeping the ~2.16 GB model weights in clean file-backed pages prevents XNU from charging them to dirty `phys_footprint`, keeping active process memory around `220-445 MB` across Mac and physical iPhone 17 Pro with `0.0 MB` steady-state drift.
 - **Fast hibernation and wake (`Metal4Runtime`, `Metal4Qwen3Synthesizer`).** Idle and pressure trims detach residency sets and release transient KV/scratch arenas while preserving clean `mmap` mappings, waking back to full GPU residency in ~20-25 ms without re-parsing safetensors headers.
-- **Ahead-of-time Metal 4 shaders (`VocelloMetal4Shaders.bundle/default.metallib`).** All `.metal` kernels under `Sources/VocelloMetal4Core/Shaders/` compile ahead of time into the `VocelloMetal4Shaders` bundle target in `project.yml`. Shipping macOS, CLI, and iOS binaries load `default.metallib` directly with zero runtime shader source compilation and zero bundled `.metal` sources on iOS (App Store Guideline 2.5.19). Direct `swift test` runs compile the shader directory on demand for standalone package development only.
+- **Ahead-of-time Metal 4 shaders (`VocelloMetal4Shaders.bundle/default.metallib`).** All `.metal` kernels under `Sources/VocelloMetal4Core/Shaders/` compile ahead of time into the `VocelloMetal4Shaders` bundle target in `project.yml`. Shipping macOS, CLI, and iOS binaries load `default.metallib` directly with zero runtime shader source compilation and zero bundled `.metal` sources on iOS (App Store Guideline 2.5.19). Standalone package tests compile the shader directory on demand for standalone package development only.
 
 ## Build hygiene and concurrency
 
@@ -29,6 +29,7 @@ All five neural runtime stages execute directly on Metal 4 with IEEE-safe floati
 Run the standalone Metal 4 kernel and subsystem XCTest suite or the workspace deterministic test lane from the repository root:
 
 ```sh
-swift test --package-path Packages/VocelloMetal4Core --scratch-path build/cache/swiftpm/vocello-metal4-core
+scripts/dev.sh test --metal
+scripts/dev.sh test --metal --only MimiCodecMetal4Tests
 scripts/dev.sh test
 ```

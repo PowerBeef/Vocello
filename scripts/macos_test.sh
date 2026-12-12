@@ -7,6 +7,8 @@
 #
 # usage:
 #   scripts/macos_test.sh preflight [--strict-models]  # Xcode + app + dSYMs + model status
+#   scripts/macos_test.sh metal-test [--only Class[/test]] [--installed]
+#                                                    # Metal 4 XCTest, synthetic by default, no downloads
 #   scripts/macos_test.sh core-test [--only A,B] [--repeat N]
 #                                                    # VocelloCoreTests (core + host-runnable iOS policy, no models)
 #                                                    # --repeat N: build once, run up to N times, stop at the first
@@ -935,6 +937,68 @@ EOF
       die "unknown models subcommand '$sub' (try: check|ensure|install|help)"
       ;;
   esac
+}
+
+# Metal 4 is a separate SwiftPM package. Its installed-weight tests include
+# timing canaries, so keep them out of ordinary checks and behind host preflight.
+cmd_metal_test() {
+  local package="$ROOT_DIR/Packages/VocelloMetal4Core" cache="$QVOICE_SWIFTPM_METAL4_CACHE"
+  local only="" installed=0 status=0 summary=0 out
+  local -a flags=(--build-system native --configuration release -Xswiftc -enable-testing)
+  while (( $# )); do
+    case "$1" in
+      --only)
+        [[ "${2:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)?$ ]] \
+          || die "metal-test --only expects Class or Class/testMethod"
+        only="$2"; shift 2 ;;
+      --installed) installed=1; shift ;;
+      *) die "unknown metal-test argument '$1'" ;;
+    esac
+  done
+  if (( installed )); then
+    require_quiet_host macos-metal-tests || die "installed Metal tests need a quiet host"
+  else
+    flags+=(--skip 'testRealInstalled|testPhase0Microbench')
+  fi
+  if [[ -n "$only" ]]; then
+    if [[ "$only" == */* ]]; then
+      flags+=(--filter "[.]$only$")
+    else
+      flags+=(--filter "[.]$only/")
+    fi
+  fi
+  mkdir -p "$QVOICE_ARTIFACTS_MACOS/tests"
+  out="$(mktemp -d "$QVOICE_ARTIFACTS_MACOS/tests/mac-metal-$(date +%Y%m%d-%H%M%S)-XXXXXXXX")"
+  note "metal-test: ${only:-all} (installed=$installed) · ${out##*/}"
+  acquire_native_lock "macos-test:swiftpm-metal4" || return 1
+  if ensure_swiftpm_scratch_location "$package" "$cache"; then
+    run_with_deadline "$(mac_test_deadline_seconds)" "$out/metal.log" \
+      run_runtime_test_command "$out/metal.log" swift test --package-path "$package" \
+      --scratch-path "$cache" "${flags[@]}" || status=$?
+  else
+    status=1
+  fi
+  release_native_lock
+  write_mac_test_summary "$out/metal.log" || summary=$?
+  if (( summary == 0 )); then
+    python3 - "$out/metal.test-results.json" <<'PYTHON' || summary=$?
+import json
+import sys
+from pathlib import Path
+
+counts = json.loads(Path(sys.argv[1]).read_text())["counts"]
+print("metal-test:", counts["passed"], "passed,", counts["failed"], "failed,", counts["skipped"], "skipped")
+sys.exit(3 if not counts["passed"] or counts["failed"] else 0)
+PYTHON
+  fi
+  printf 'metal=%s\nmetal_summary=%s\ninstalled=%s\nselection=%s\n' \
+    "$status" "$summary" "$installed" "${only:-all}" > "$out/verdict.txt"
+  python3 "$SCRIPT_DIR/lane_ledger.py" record "$out" >&2 2>/dev/null || true
+  if (( status || summary )); then
+    warn "metal-test failed or incomplete · ${out##*/}"
+    if (( status )); then return "$status"; fi
+    return "$summary"
+  fi
 }
 
 # core-test: VocelloCoreTests (core semantics + host-runnable iOS policy, no models).
@@ -2055,6 +2119,10 @@ main() {
       cmd_memory "$@"
       ;;
     preflight) cmd_preflight "$@" ;;
+    metal-test)
+      require_build_free_space runtime-tests || die "Metal test storage preflight failed"
+      cmd_metal_test "$@"
+      ;;
     core-test)
       require_build_free_space runtime-tests || die "macOS test storage preflight failed"
       cmd_core_test "$@"
@@ -2096,7 +2164,7 @@ main() {
     help|-h|--help)
       sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' >&2
       ;;
-    *) die "unknown subcommand '$sub' (try: preflight|core-test|tsan|lang-bench|qc-takes|test|telemetry-overhead|crashes|debug|logs|profile|memory|gate|release-readiness|models|help)" ;;
+    *) die "unknown subcommand '$sub' (try: preflight|core-test|metal-test|tsan|lang-bench|qc-takes|test|telemetry-overhead|crashes|debug|logs|profile|memory|gate|release-readiness|models|help)" ;;
   esac
 }
 

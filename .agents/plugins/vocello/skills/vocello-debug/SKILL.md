@@ -14,7 +14,7 @@ first raw-log failure, crash delta and attachments. Classify the run with the ru
 classes (`PASS`, product failure, infrastructure failure, external interruption, restoration gap or
 incomplete evidence) before taking action.
 
-Load applicable Axiom guidance via the `axiom` MCP server, `docs/reference/mlx-guide.md` for runtime
+Load applicable Axiom guidance via the `axiom` MCP server, `docs/ARCHITECTURE.md` and Metal 4 guidance for runtime
 issues, and Sosumi or Context7 for authoritative API research. Hand a finished native run to the
 read-only `vocello-xcresult-triage` subagent when a second reading helps. Detect optional
 `mobilebuildmcp` discovery/coverage tools in the live session (its debugging/LLDB MCP tools are
@@ -22,7 +22,8 @@ denied and disabled); use LLDB strictly through `scripts/macos_test.sh debug` or
 `scripts/ios_device.sh debug`. Keep native serialization; a UI reproduction is an XCUITest lane or a new
 scenario, never a `cua-driver` or computer-use session.
 
-Use `axiom` MCP's `axiom_xcsym_*` tools for retained crash symbolication, `axiom_xcprof_*` for
+Use `axiom` MCP's `axiom_axsym_*` (older `axiom_xcsym_*`) for retained crash symbolication,
+`axiom_xcprof_analyze` and `axiom_xcprof_compare` for
 existing trace inspection, and `memorydetective` MCP's read-only offline analyzers (`analyzeMemgraph`,
 `findCycles`, `analyzeTimeProfile`, `analyzeHangs`, `analyzeAnimationHitches`, `inspectTrace`,
 `summarizeTrace`, `swift*`) when appropriate (never `memorydetective`'s recording, XCUITest/XCTest,

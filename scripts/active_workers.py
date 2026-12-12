@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Host-wide agent worker leases. Never use Git worktree locks as activity evidence.
 
-Leases bind a session/agent id to a live host agent process (Antigravity or legacy CLI)
+Leases bind a session/agent id to a live host agent process (Codex, Antigravity or legacy CLI)
 and its start time. Another live session counts like a worker. Unknown ownership is
 inconclusive, not idle. Hooks are supplementary: the lead must also join its known
 workers before measurements. No transcript or prompt is retained.
@@ -19,7 +19,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 # Recognized native agent host process names. Generic interpreters such as `node`
 # or `python3` cannot prove ownership; lanes then require lead-only.
-OWNER_NAMES = ("antigravity", "agy", "claude")
+OWNER_NAMES = ("codex", "antigravity", "agy", "claude")
 
 
 def directory() -> Path:
@@ -122,7 +122,9 @@ def invalidate(payload: dict, *, base: Path | None = None) -> None:
 
 def snapshot(*, base: Path | None = None, inspect=process, session: str | None = None) -> dict:
     base = base or directory()
-    session = session if session is not None else os.environ.get("QVOICE_WORKER_SESSION", "")
+    if session is None:
+        thread = os.environ.get("CODEX_THREAD_ID")
+        session = os.environ.get("QVOICE_WORKER_SESSION") or (key(thread) if thread else "")
     current_tracked = False
     workers = 0
     sessions = 0
@@ -131,7 +133,7 @@ def snapshot(*, base: Path | None = None, inspect=process, session: str | None =
     for path in base.glob("*.json"):
         try:
             record = json.loads(path.read_text())
-            if record.get("schemaVersion") != 1 or record.get("kind") not in ("session", "worker", "tracking-error"):
+            if not isinstance(record, dict) or record.get("schemaVersion") != 1 or record.get("kind") not in ("session", "worker", "tracking-error"):
                 raise ValueError("unknown lease kind")
             actual = inspect(int(record["pid"]))
             if actual is None or actual["started"] != record["started"]:

@@ -196,9 +196,7 @@ def python_test_selection(paths: list[str], *, root: Path | None = None) -> dict
     """
     root = root or ROOT
     classify_changes = _load("scripts/ci/classify_changes.py")
-    agent_inputs = [p for p in paths if (p.startswith(classify_changes.AGENT_CONFIG_PREFIXES)
-                                         and p.endswith(classify_changes.AGENT_CONFIG_SUFFIXES))
-                    or p in classify_changes.RULE_SOURCES]
+    agent_inputs = [p for p in paths if classify_changes.is_agent_input(p)]
     # Top-level benchmark contracts (record schemas, hardware profiles) are read
     # by the registry tests through benchmark_history.py, and those tests do not
     # name them; published records under benchmarks/runs/ are not tooling inputs.
@@ -511,6 +509,9 @@ def check_plan(paths: list[str], *, scoped: bool = False) -> dict:
     if lanes["swift"]:
         # A swift lane that schedules nothing verifies nothing: fall back to the whole lane.
         commands.extend(swift_test_commands(paths) or [[*MACOS_TESTS]])
+    if any(p.startswith("Packages/VocelloMetal4Core/") and p.endswith((".swift", ".metal", ".h"))
+           for p in paths):
+        commands.append(["scripts/macos_test.sh", "metal-test"])
     if builds_cli(paths):
         commands.append(list(CLI_BUILD))
     if lanes["ios"]:
@@ -678,6 +679,7 @@ def main(argv: list[str] | None = None) -> int:
     py.add_argument("tests", nargs="*")
     test = sub.add_parser("test", help="macOS XCTest bundles: changed classes, --only, --ios, or --all")
     test.add_argument("--only", help="comma-separated XCTestCase classes")
+    test.add_argument("--metal", action="store_true", help="synthetic Metal 4 package XCTest (one optional --only)")
     test.add_argument("--ios", action="store_true", help="run all VocelloiOSLogicTests classes on the macOS host")
     test.add_argument("--all", action="store_true")
     test.add_argument("--repeat", type=int, metavar="N",
@@ -764,6 +766,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"==> Python tests: {selection['mode']} ({selection['reason']})", flush=True)
                 run_commands(python_test_commands(selection))
         elif command == "test":
+            if args.metal:
+                if args.ios or args.all or args.repeat is not None:
+                    parser.error("test --metal only accepts an optional --only Class[/test]")
+                run_commands([["scripts/macos_test.sh", "metal-test", *(["--only", args.only] if args.only else [])]])
+                return 0
             if args.ios and (args.only or args.all):
                 parser.error("test --ios cannot be combined with --only or --all")
             if args.repeat is not None and not (args.only or args.ios):

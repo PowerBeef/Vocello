@@ -1,11 +1,16 @@
 # AGENTS.md
 
-Antigravity is the lead engineer on local `main`: it owns implementation, verification and
+Codex leads development on local `main` and owns implementation, verification and
 integration. Carry authorized work to a reviewable result, run the smallest meaningful checks, fix
 failures and commit scoped changes. Pushes need an explicit request (including queued commits).
 Preserve unrelated edits and prior commits; stage explicit paths, never stash or broadly stage.
 
 ## Start here
+
+For Codex, read [Codex setup and tool routing](docs/reference/development-workflow.md#codex-setup-and-tool-routing).
+Use the live agent list plus `python3 scripts/active_workers.py status` for worker checks.
+Shared-checkout Codex reviewers are read-only. All authorization and isolation rules below
+remain in force, including when local hooks or Antigravity tools are unavailable.
 
 1. `SessionStart` injects git status, open worktrees, `scripts/dev.sh status`, cache health and
    **Resume now** (`docs/development-progress.md`). Without it, run `git status --short --branch`,
@@ -90,6 +95,9 @@ scripts/dev.sh check [--dry-run --json]  # lint, contracts, selected tests, touc
 scripts/dev.sh check --since <ref>       # include commits since <ref>
 scripts/dev.sh check --paths <p...>      # gate only these paths while unrelated dirty work waits
 scripts/dev.sh test --only Class[/test]  # targeted XCTest (A,B, --ios, --repeat N)
+scripts/dev.sh test --metal [--only Class[/test]]  # synthetic Metal 4 package tests
+scripts/dev.sh compare RUN [--baseline RUN] --json # compatible benchmark medians
+scripts/dev.sh qc report --run RUN --summary       # aggregate diagnostic coverage
 scripts/dev.sh py scripts/tests/test_x.py::Class::test_y
 scripts/dev.sh qc <args...>              # QC v2 on pinned Python
 "$(python3 scripts/select_python.py)" -m pytest scripts/tests/test_x.py -k expr

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = {"python3": ["--version"], "git": ["--version"], "xcodegen": ["--version"],
          "rg": ["--version"], "shellcheck": ["--version"], "xcbeautify": ["--version"],
          "swiftlint": ["version"], "node": ["--version"], "npm": ["--version"],
-         "gh": ["--version"], "agy": ["--version"]}
+         "gh": ["--version"], "agy": ["--version"], "codex": ["--version"]}
 
 
 def _probe(command: list[str]) -> dict:
@@ -146,6 +146,30 @@ def ios_tooling_status(root: Path = ROOT) -> dict:
     return {"platformSupport": platform, "signing": signing}
 
 
+def codex_inventory(root: Path) -> dict:
+    directory = root / ".codex"
+    path = directory / "hooks.json"
+    events = []
+    error = None
+    if path.is_file():
+        try:
+            hooks = json.loads(path.read_text(encoding="utf-8"))["hooks"]
+            for event, groups in hooks.items():
+                if any(item.get("type") == "command" and "scripts/hooks/codex_hook.py" in item["command"]
+                       for group in groups for item in group["hooks"]):
+                    events.append(event)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            error = type(exc).__name__
+    required = {"PreToolUse", "SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "Stop"}
+    return {"instructionsPresent": (root / "AGENTS.md").is_file(),
+            "skills": sorted(p.parent.name for p in (root / ".agents/skills").glob("*/SKILL.md") if p.is_file()),
+            "agentDefinitions": sorted(p.name for p in (directory / "agents").glob("*.toml")),
+            "hooksFilePresent": path.is_file(), "hooksError": error, "hookEvents": sorted(events),
+            "hooksConfigured": error is None and required.issubset(events)
+                               and (root / "scripts/hooks/codex_hook.py").is_file(),
+            "hookActivation": "unconfirmed", "mcpAvailability": "session-only"}
+
+
 def doctor(root: Path = ROOT) -> dict:
     """Inventory only: do not resolve packages, start a device, install, or write."""
     tools = {}
@@ -200,6 +224,7 @@ def doctor(root: Path = ROOT) -> dict:
             "pythonModuleDetails": python_module_inventory(manifest),
             "pythonSelection": {"executable": sys.executable, "override": os.environ.get("VOCELLO_PYTHON"),
                                 "minimumVersion": "3.10", "meetsMinimum": sys.version_info >= (3, 10)},
+            "codex": codex_inventory(root),
             "antigravity": {"instructionsPresent": (root / "AGENTS.md").is_file(),
                             "websiteInstructionsPresent": (root / "website/AGENTS.md").is_file(),
                             "pluginPresent": (plugin_root / "plugin.json").is_file(),
@@ -381,7 +406,7 @@ def triage(run_directory: Path) -> dict:
     if crash_delta.is_file() and crash_delta.resolve().is_relative_to(root) and crash_delta.stat().st_size:
         evidence.append("new-crashes.txt")
         issues.append("nonempty crash-delta marker requires inspection; it may contain a crash or a collection failure")
-    codes = {key: int(value) for key, value in re.findall(r"^(test_build|build|core|runtime)=(-?\d+)\s*$", verdict_text, re.M)}
+    codes = {key: int(value) for key, value in re.findall(r"^(test_build|build|core|runtime|metal|metal_summary)=(-?\d+)\s*$", verdict_text, re.M)}
     for step, value in re.findall(r"^(core_summary|runtime_summary)=(-?\d+)\s*$", verdict_text, re.M):
         if int(value):
             issues.append(f"test summary collection failed: {step} (exit {value})")
@@ -393,6 +418,15 @@ def triage(run_directory: Path) -> dict:
     interrupted |= bool(run and run.get("exitCode") in (130, 143, -2, -15))
     restoration = any("restor" in entry["step"] for entry in failed_steps) or any("restor" in step for step in missing_steps)
     native_terminal = {"test_build", "core", "runtime"} <= codes.keys() or {"build", "core"} <= codes.keys()
+    if "metal" in codes or "metal_summary" in codes:
+        metal = read_json("metal.test-results.json")
+        counts = metal.get("counts") if metal else None
+        native_terminal = (set(codes) == {"metal", "metal_summary"} and bool(metal)
+                           and isinstance(counts, dict) and isinstance(counts.get("passed"), int)
+                           and counts["passed"] > 0 and counts.get("failed") == 0
+                           and metal.get("complete") is True and metal.get("consistent") is True)
+        if not native_terminal:
+            issues.append("incomplete Metal test evidence")
     recorded_pass = bool((run and status == "passed" and run.get("exitCode") == 0 and run.get("finishedAt"))
                          or (ledger_valid and ledger and ledger.get("status") == "passed" and ledger.get("completedAt"))
                          or (native_terminal and not any(codes.values()))
@@ -481,6 +515,9 @@ def print_report(report: dict) -> None:
             print(f"Playwright browsers: missing {', '.join(browsers['missing'])} in {browsers['cache']}; "
                   f"npm --prefix website run check cannot run its browser tests. Install: "
                   f"{browsers['installCommand']} ({browsers['installNote']})")
+        codex = report["codex"]
+        print(f"Codex hooks: {'configured' if codex['hooksConfigured'] else 'incomplete'}; activation unconfirmed")
+        print(f"Codex project skills: {len(codex['skills'])}; agent profiles: {len(codex['agentDefinitions'])}")
         print(f"Antigravity hooks: {'configured' if report['antigravity']['hooksConfigured'] else 'missing'}; activation unconfirmed")
         print(report["antigravity"]["hookActivationNote"])
         print(f"MCP availability: {report['antigravity']['mcpAvailability']}")

@@ -62,6 +62,13 @@ The ordinary quiet-host guard still applies to inference/generation and performa
 The additional source files participate in scoring identity, invalidating old calibration
 for the new implementation without rewriting historical thresholds.
 
+For a compact diagnostic view run `scripts/dev.sh qc report --run RUN_ID --summary`.
+It emits JSON counts by required detector and coverage reason, with effective execution,
+coverage, decision and current scoring identity. It omits take identifiers, transcripts,
+paths and per-take diagnostics. A successful report means the evidence was readable.
+Use `scripts/dev.sh qc gate --lane LANE --run RUN_ID --json` for the strict exit code.
+The summary never runs inference, changes calibration or grants acceptance.
+
 Use the repository-selected installed Python for direct QC commands when the ambient
 `python3` lacks NumPy. This selects an existing interpreter; it does not install anything:
 

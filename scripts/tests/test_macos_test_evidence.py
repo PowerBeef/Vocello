@@ -19,6 +19,54 @@ Test Suite 'Selected tests' passed at now.
 """
 
 
+class MetalTestEvidenceTests(unittest.TestCase):
+    def lane(self, args="", log=COMPLETE, status=0, quiet=0):
+        shell = LaneShell(self, "macos_test.sh")
+        shell.helper("scripts/lane_ledger.py", "exit 0")
+        shell.file("fixture.log", log)
+        shell.tool("swift", f'cat "$QV_SANDBOX/fixture.log"\nexit {status}')
+        result = shell.run(f"""qv_stub acquire_native_lock
+qv_stub release_native_lock
+qv_stub ensure_swiftpm_scratch_location
+qv_stub require_quiet_host {quiet}
+QVOICE_MAC_TEST_DEADLINE_SECONDS=0
+cmd_metal_test {args}
+""")
+        return shell, result
+
+    def test_default_and_focused_runs_hold_lock_and_exclude_installed_models(self):
+        shell, result = self.lane("--only ExampleTests/testExample")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [args] = shell.calls_to("swift", "test")
+        self.assertIn("[.]ExampleTests/testExample$", args)
+        self.assertIn("testRealInstalled|testPhase0Microbench", args)
+        self.assertIn("release", args)
+        self.assertTrue(args[args.index("--scratch-path") + 1].endswith("/swiftpm/vocello-metal4-core"))
+        self.assertLess(shell.index("acquire_native_lock"), shell.index("swift"))
+        self.assertLess(shell.index("swift"), shell.index("release_native_lock"))
+        self.assertNotIn("require_quiet_host", shell.names())
+        [verdict] = shell.build.rglob("verdict.txt")
+        self.assertIn("metal_summary=0", verdict.read_text())
+
+    def test_installed_requires_host_and_selection_is_literal(self):
+        for args in ("--installed", "--only '.*'"):
+            shell, result = self.lane(args, quiet=1)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("swift", shell.names())
+        shell, result = self.lane("--installed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(shell.index("require_quiet_host"), shell.index("swift"))
+        self.assertNotIn("--skip", shell.calls_to("swift")[0])
+
+    def test_empty_skipped_failed_and_nonzero_runs_cannot_pass(self):
+        for log, status in (("", 0), (runtime_log(("ExampleTests testExample", "skipped")), 0),
+                            (runtime_log(("ExampleTests testExample", "failed")), 0), (COMPLETE, 42)):
+            shell, result = self.lane(log=log, status=status)
+            self.assertEqual(result.returncode, status or 3, result.stderr)
+            self.assertIn("release_native_lock", shell.names())
+            self.assertTrue(list(shell.build.rglob("verdict.txt")))
+
+
 class MacTestEvidenceTests(unittest.TestCase):
     def test_runtime_capture_separates_diagnostics_and_preserves_exit(self):
         shell = LaneShell(self, "macos_test.sh")

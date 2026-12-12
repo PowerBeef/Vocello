@@ -11,16 +11,17 @@ Read `docs/reference/native-engineering.md`, `docs/reference/testing-runbook.md`
 macOS/testing guidance via the `axiom` MCP server. Choose the smallest lane from
 `scripts/ui_test.sh help`; compile-only work uses `scripts/build_ui_test_bundles.sh macos`.
 
-Join/stop all subagents (`manage_subagents list`, `swarm status`) and commit source before
+Join/stop all subagents (see client-specific checks in `AGENTS.md`) and commit source before
 source-bound UI/performance evidence. Use the host lock, load/memory checks and installed assets; if
 tracking is unavailable explicitly declare `QVOICE_LEAD_ONLY=1` after joining all workers. Run
 `scripts/ui_test.sh macos <lane> <options>` from the repository root in an announced window,
-backgrounded via `WaitMsBeforeAsync: 500` (never shell `&`).
+backgrounded with a short command yield in Codex or `WaitMsBeforeAsync: 500` in Antigravity.
+Poll the same command to completion. Never use shell `&`.
 
 Every UI check is a repository XCUITest lane (maintainer decision 2026-11-17); never use `cua-driver`
 or computer use. Use genuine controls and stable identifiers, and give a check no lane covers its own
 scenario. What XCUITest cannot drive (the macOS privacy grants, a Sparkle install) is the
-maintainer's, by hand. After the lane, review `<run>/screenshots/index.json` (or run
+maintainer's, by hand. After the lane, review `<run>/screenshots/index.json` (or in Antigravity run
 `.agents/workflows/xcuitest_visual_qa.py` for automated parallel screenshot QA alongside
 `vocello-xcresult-triage`): each failure frame and
 each named state the row asserts, for clipping, overlap, a wrong state, untranslated text or an

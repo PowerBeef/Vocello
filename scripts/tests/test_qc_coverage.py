@@ -1,6 +1,8 @@
 """QC coverage policy: absence of a qualified decision cannot silently pass."""
 import contextlib
 import io
+import importlib.util
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +40,34 @@ class CoverageTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             code = lanes.gate(self.layout, "clone-lane", "clone-test", **options)
         return code, output.getvalue()
+
+    def test_summary_uses_effective_coverage_and_drops_private_take_data(self):
+        spec = importlib.util.spec_from_file_location("qc_cli", Path(__file__).parents[1] / "qc.py")
+        assert spec and spec.loader
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        flags = self.score(self.baseline())
+        self.gate(flags)
+        directory = self.layout.runs / "clone-test"
+        features_doc = {"scoringSHA256": flags["scoringSHA256"],
+                        "takes": [{"token": take["token"], "phoneticEvidence": "private-fixture"}
+                                  for take in flags["takes"]]}
+        for stale in (False, True):
+            if stale:
+                features_doc["scoringSHA256"] = "different"
+            store.write_json_atomic(directory / "features.json", features_doc)
+            before = {f.name: f.read_bytes() for f in directory.iterdir()}
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(["report", "--run", "clone-test", "--summary"], layout=self.layout), 0)
+            report = json.loads(out.getvalue())
+            self.assertEqual(report["takes"], 2)
+            self.assertEqual(report["currentScoringIdentity"], not stale)
+            self.assertEqual(report["requiredDecisions"]["prosody.pitch"]["not-assessed"], 2)
+            self.assertEqual(report["coverage"], "not-assessed" if stale else "incomplete")
+            self.assertNotIn("private-fixture", out.getvalue())
+            self.assertNotIn("clone-test", out.getvalue())
+            self.assertNotIn("token", out.getvalue())
+            self.assertEqual(before, {f.name: f.read_bytes() for f in directory.iterdir()})
 
     def test_missing_clone_inputs_are_not_assessed_not_pass(self):
         flags = self.score(self.baseline())

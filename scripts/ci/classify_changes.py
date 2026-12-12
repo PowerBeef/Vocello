@@ -65,8 +65,7 @@ LANE_COMPANION_JOBS = {
     "swift": ("macOS ThreadSanitizer subset",),
 }
 
-# Tracked Antigravity hooks, plugin skills, read-only agents and rules. The retired
-# Claude Code and Codex prefixes stay so a deletion or reintroduction still runs the hook tests.
+# Codex and Antigravity share the skills. Include extensionless skill links and legacy deletions.
 AGENT_CONFIG_PREFIXES = (".agents/", ".claude/", ".codex/")
 AGENT_CONFIG_SUFFIXES = (".json", ".md", ".py", ".sh", ".toml", ".yaml", ".yml")
 # Reference rules loaded through .agents/plugins/vocello/rules/.
@@ -257,13 +256,14 @@ def _is_ios_ui(path: str) -> bool:
     return path.startswith(IOS_UI_TEST_SOURCES + SHARED_UI_TEST_SOURCES)
 
 
+def is_agent_input(path: str) -> bool:
+    return (path in RULE_SOURCES or path in ("AGENTS.md", "website/AGENTS.md")
+            or path.startswith(".agents/skills/")
+            or (path.startswith(AGENT_CONFIG_PREFIXES) and path.endswith(AGENT_CONFIG_SUFFIXES)))
+
+
 def _is_python(path: str) -> bool:
-    # Claude Code hooks, skills, agents and rules execute or route repository
-    # code; config-only changes must exercise the hook adapter and wiring tests
-    # even when no script changed.
-    if path.startswith(AGENT_CONFIG_PREFIXES):
-        return path.endswith(AGENT_CONFIG_SUFFIXES)
-    if path in RULE_SOURCES:
+    if is_agent_input(path):
         return True
     if path.startswith(QC_PATHS):
         return True

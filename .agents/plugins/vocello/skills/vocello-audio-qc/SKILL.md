@@ -1,9 +1,24 @@
 ---
 name: vocello-audio-qc
-description: Prepare, run and aggregate the offline, report-only multimodal audio QC complement (Gemini 4 Neon via Antigravity read_file and run_workflow) alongside QC v2 and quality_screen.py.
+description: Inspect Vocello QC v2 diagnostic coverage, strict gate results and RF-57 paired screens. Use for audio regression investigation and report-only RF-72 evidence.
 ---
 
-# Multimodal audio QC complement
+# Audio QC
+
+Read `docs/reference/qc.md`. For a retained run start with
+`scripts/dev.sh qc report --run RUN --summary` and `scripts/dev.sh qc gate --lane LANE --run RUN --json`.
+Report execution, coverage, scoring identity and detected defects separately. Preserve exit 4
+(NOT_ASSESSED), 3 (warn), 2 (error), 1 (fail) and 0 (assessed pass). Fast QC gates takes.
+Keep raw per-take reports, audio, prompts and transcripts local and out of chat.
+
+For changes to samples inspect `python3 scripts/quality_screen.py --help` and the registered RF-57
+plan. Require its fixed seeds and independent self-test noise floor. Use committed checkpoints
+and a quiet host before generation. Never change thresholds or relabel a failed screen.
+
+## Optional RF-72 workflow in Antigravity
+
+Codex can inspect existing aggregate receipts. Gemini calibration applies only to its original
+judge and protocol. Leave unavailable listening evidence unassessed.
 
 Use this procedure to run the offline, report-only multimodal audio QC layer (`RF-72`) on a QC v2
 run, a paired `scripts/quality_screen.py` comparison, or the Q1/Q2 calibration benchmarks.

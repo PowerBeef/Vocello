@@ -47,6 +47,15 @@ If anything here disagrees with the code, the code wins — fix this file.
 
 ## 1. Which lane to run
 
+### Inspect existing measurements first
+
+Use `scripts/dev.sh compare RUN_ID --json` to inspect a validated tracked run against its recorded
+baseline. Pass `--baseline EARLIER_ID` for a different earlier compatible record. The tool checks
+both records and recomputes the comparison key and deltas. An incompatible, exploratory or missing
+baseline returns a nonzero exit. Inspect both take counts, the RTF definition, memory qualification
+and the trend noise band. Percentage change from zero is undefined. These historical medians cannot
+replace a seeded gate or qualify a release. No record or index is written.
+
 ### When to run a benchmark
 
 Run a benchmark when you change anything that can affect **decode throughput**, **memory

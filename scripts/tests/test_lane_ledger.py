@@ -67,6 +67,9 @@ class LaneLedgerTests(unittest.TestCase):
         self.assertEqual(entry["lane"], "macos-deterministic")
         self.assertEqual(entry["verdict"], "PASS")
 
+    def test_metal_runs_are_separate_from_deterministic_and_shipped_runs(self) -> None:
+        self.assertEqual(LEDGER.lane_name(Path("mac-metal-20261211-190000-abcdefgh"), None), "macos-metal")
+
     def test_a_shipped_configuration_run_is_its_own_lane(self) -> None:
         run = self.root / "build/artifacts/macos/tests/mac-shipped-20261019-020000"
         run.mkdir(parents=True)

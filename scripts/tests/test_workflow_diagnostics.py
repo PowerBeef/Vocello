@@ -49,6 +49,17 @@ class TriageTests(unittest.TestCase):
     def snapshot(self):
         return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
 
+    def test_metal_requires_both_terminal_codes_and_a_complete_summary(self):
+        self.write("verdict.txt", "metal=0\nmetal_summary=0\n")
+        self.assertEqual(MODULE.triage(self.root)["verdict"], "incomplete")
+        self.write("metal.test-results.json", {"complete": True, "consistent": True,
+                   "tests": [{"verdict": "passed"}], "counts": {"passed": 1, "failed": 0}})
+        self.assertEqual(MODULE.triage(self.root)["verdict"], "PASS")
+        self.write("verdict.txt", "metal=0\nmetal_summary=3\n")
+        self.assertEqual(MODULE.triage(self.root)["verdict"], "failure-unclassified")
+        self.write("verdict.txt", "metal=0\n")
+        self.assertEqual(MODULE.triage(self.root)["verdict"], "incomplete")
+
     def test_complete_recorded_pass_is_readonly(self):
         self.run_metadata()
         self.ledger()
@@ -255,6 +266,19 @@ class TriageTests(unittest.TestCase):
 
 
 class DoctorTests(unittest.TestCase):
+    def test_codex_inventory_distinguishes_configuration_from_activation(self):
+        configured = MODULE.codex_inventory(ROOT)
+        self.assertTrue(configured["hooksConfigured"])
+        self.assertEqual(configured["hookActivation"], "unconfirmed")
+        self.assertIn("vocello-audio-qc", configured["skills"])
+        self.assertIn("vocello-swift-review.toml", configured["agentDefinitions"])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".codex").mkdir()
+            for content in ("[]", "not json", '{"hooks": {"PreToolUse": []}}'):
+                (root / ".codex/hooks.json").write_text(content)
+                self.assertFalse(MODULE.codex_inventory(root)["hooksConfigured"])
+
     def test_inventory_uses_only_readonly_probes_and_does_not_claim_active_hooks(self):
         with tempfile.TemporaryDirectory(prefix="vocello doctor ") as directory:
             root = Path(directory)

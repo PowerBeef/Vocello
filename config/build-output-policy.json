@@ -853,6 +853,7 @@
     "scanRoots": [
       "AGENTS.md",
       ".agents",
+      ".codex",
       ".github",
       ".mobilebuildmcp",
       "README.md",

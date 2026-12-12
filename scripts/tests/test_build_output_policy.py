@@ -595,7 +595,7 @@ class BuildOutputPolicyTests(unittest.TestCase):
 
     def test_reference_validation_covers_agent_configuration_skills_and_rules(self) -> None:
         self.initialize_git()
-        paths = (".agents/hooks.json", ".agents/plugins/vocello/skills/vocello-ios-validation/SKILL.md",
+        paths = (".codex/hooks.json", ".codex/agents/review.toml", ".agents/hooks.json", ".agents/plugins/vocello/skills/vocello-ios-validation/SKILL.md",
                  ".agents/plugins/vocello/agents/vocello-xcresult-triage.md", "AGENTS.md")
         for name in paths:
             path = self.root / name

@@ -1,4 +1,4 @@
-"""Exercise repository safeguards through Antigravity and hook payloads and checked-in configuration."""
+"""Exercise repository safeguards through Codex and Antigravity payloads and checked-in configuration."""
 
 from __future__ import annotations
 
@@ -316,7 +316,7 @@ class EditGuardTests(unittest.TestCase):
             with self.subTest(tool=tool_name, value=tool_input):
                 result = invoke("generated_file_guard.sh", tool_input, tool_name=tool_name)
                 self.assertEqual(result.returncode, 2, result.stderr)
-        # Unknown tools, including the retired Codex patch tool, are not inspectable.
+        # Codex splits patches into individual edits before the single-file guard.
         patch = {"command": "*** Begin Patch\n*** Update File: docs/ordinary.md\n@@\n-a\n+b\n*** End Patch\n"}
         for tool_name, tool_input in (("UnknownTool", edit("docs/ordinary.md")), ("apply_patch", patch)):
             with self.subTest(tool=tool_name):
@@ -1953,6 +1953,15 @@ class SessionStartTests(unittest.TestCase):
         self.assertEqual(checkpoint, "### Newest\n\nIntro.\n\n- **One:** first\n  continued\n"
                                      "- **Two:** `scripts/ui_test.sh ios smoke`\n")
 
+    def test_long_checkpoint_preserves_the_next_steps_within_the_same_budget(self):
+        progress = "## Resume now\n### Newest\n" + ("- Completed task\n" * 500)
+        progress += "- **Next (release):**\n  1. Check evidence\n### Older\n- **Next:** obsolete\n"
+        with tempfile.TemporaryDirectory() as temp:
+            output = self.session(Path(temp), progress)
+        checkpoint = output.split("-- docs/development-progress.md: Resume now --\n", 1)[1]
+        self.assertLessEqual(len(checkpoint.encode()), 4096)
+        self.assertTrue(checkpoint.endswith("- **Next (release):**\n  1. Check evidence\n"))
+
     def test_a_long_checkpoint_is_cut_at_a_bullet_near_four_kilobytes_with_a_pointer(self):
         bullets = "".join(f"- **Item {n}:** {'word ' * 14}\n  {'more ' * 16}\n  last line of item {n}\n"
                           for n in range(60))
@@ -2047,10 +2056,82 @@ class SessionStartTests(unittest.TestCase):
                          ["build/vocello-enhanced-security"])
 
 
+class CodexHooksTests(unittest.TestCase):
+    def run_hook(self, tool, args, event="PreToolUse"):
+        config = json.loads((ROOT / ".codex/hooks.json").read_text())["hooks"]
+        [handler] = [hook for group in config[event] if re.search(group.get("matcher", ""), tool)
+                     for hook in group["hooks"]]
+        with tempfile.TemporaryDirectory() as temp:
+            payload = {"hook_event_name": event, "session_id": "fixture", "agent_id": "worker",
+                       "cwd": str(ROOT / "docs"), "tool_name": tool, "tool_input": args}
+            result = subprocess.run(["sh", "-c", handler["command"]], cwd=ROOT / "docs",
+                                    input=json.dumps(payload), text=True, capture_output=True,
+                                    timeout=handler["timeout"], env=dict(os.environ, QVOICE_WORKER_DIRECTORY=temp))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+    def test_codex_hook_routes_commands_and_connectors_without_approving(self):
+        self.assertEqual(self.run_hook("Bash", {"command": "git status --short"}), {})
+        for tool, args in (("Bash", {"command": "git switch -c fixture"}),
+                           ("mcp__mobilebuildmcp__list_sims", {}),
+                           ("mcp__mobilebuildmcp__session_set_defaults", {"persist": True}),
+                           ("mcp__axiom__axiom_xcprof_record", {}),
+                           ("mcp__memorydetective__recordTimeProfile", {})):
+            result = self.run_hook(tool, args)
+            self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(self.run_hook("mcp__axiom__axiom_xcprof_analyze", {}), {})
+        self.assertEqual(self.run_hook("mcp__mobilebuildmcp__get_coverage_report", {}), {})
+        message = self.run_hook("mcp__codex_apps__github__create_issue", {})
+        self.assertIn("authorization", message["systemMessage"])
+        self.assertNotIn("permissionDecision", message["hookSpecificOutput"])
+
+    def test_codex_patch_checks_every_destination_relative_to_cwd(self):
+        patch = "*** Begin Patch\n*** Add File: ordinary file.md\n+text\n"
+        self.assertEqual(self.run_hook("apply_patch", {"command": patch + "*** End Patch"}), {})
+        for header in ("*** Update File: ROADMAP.md", "*** Delete File: INDEX.md",
+                       "*** Update File: notes.md\n*** Move to: ../benchmarks/HISTORY.md"):
+            result = self.run_hook("apply_patch", {"command": patch + header + "\n*** End Patch"})
+            self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(invoke("codex_hook.py", {"command": "bad patch"}, tool_name="apply_patch").returncode, 2)
+
+    def test_codex_stop_only_blocks_staged_whitespace_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            initialize_repo(root)
+            script = fixture_hooks(root) / "codex_hook.py"
+            payload: dict[str, object] = {"hook_event_name": "Stop", "cwd": str(root)}
+
+            def stop():
+                result = subprocess.run(["python3", str(script)], input=json.dumps(payload), text=True,
+                                        capture_output=True, cwd=root, check=True)
+                return json.loads(result.stdout)
+
+            (root / "ordinary.md").write_text("trailing whitespace  \n")
+            self.assertEqual(stop(), {})
+            subprocess.run(["git", "add", "ordinary.md"], cwd=root, check=True)
+            self.assertEqual(stop()["decision"], "block")
+            payload["stop_hook_active"] = True
+            self.assertEqual(stop(), {})
+
+    def test_codex_session_and_worker_context(self):
+        for event, phrase in (("SessionStart", "AGENTS.md"), ("SubagentStart", "Read only")):
+            context = self.run_hook("", {}, event)["hookSpecificOutput"]
+            self.assertEqual(context["hookEventName"], event)
+            self.assertIn(phrase, context["additionalContext"])
+        for event in ("SubagentStop", "SessionEnd"):
+            self.assertEqual(self.run_hook("", {}, event), {})
+
+
 class ProjectSkillTests(unittest.TestCase):
     SKILLS = {"vocello-ios-validation", "vocello-macos-ui", "vocello-device-diagnostics",
               "vocello-benchmark", "vocello-debug", "vocello-release-readiness",
               "vocello-audio-qc"}
+
+    def test_codex_discovers_the_same_skills(self):
+        skills = ROOT / ".agents/skills"
+        self.assertEqual({path.name for path in skills.iterdir() if path.is_dir()}, self.SKILLS)
+        for name in self.SKILLS:
+            self.assertTrue((skills / name / "SKILL.md").samefile(PLUGIN / "skills" / name / "SKILL.md"))
 
     def test_skills_use_antigravity_plugin_discovery_and_supported_metadata(self):
         skills = sorted((PLUGIN / "skills").glob("*/SKILL.md"))
@@ -2119,12 +2200,16 @@ class RuleTests(unittest.TestCase):
         self.assertIn("../AGENTS.md", website)
         self.assertLess(len(website.encode("utf-8")), 24000)
 
-    def test_retired_legacy_harnesses_are_not_tracked(self):
+    def test_only_shared_harness_files_are_tracked(self):
         tracked = subprocess.run(
             ["git", "ls-files", "--", ".claude", ".codex", "CLAUDE.md", "website/CLAUDE.md"],
             cwd=ROOT, capture_output=True, text=True, check=True,
         ).stdout.splitlines()
-        self.assertEqual([name for name in tracked if (ROOT / name).exists()], [])
+        shared = {".codex/hooks.json", ".codex/agents/vocello-swift-review.toml",
+                  ".codex/agents/vocello-xcresult-triage.toml"}
+        self.assertFalse({name for name in tracked if (ROOT / name).exists()} - shared)
+        for name in shared:
+            self.assertTrue((ROOT / name).is_file())
 
 
 if __name__ == "__main__":

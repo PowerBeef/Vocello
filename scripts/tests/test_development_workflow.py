@@ -30,6 +30,16 @@ def commands(plan: dict) -> list[str]:
 
 
 class CheckPlanTests(unittest.TestCase):
+    def test_metal_changes_add_one_synthetic_lane_alongside_host_tests(self):
+        prefix = "Packages/VocelloMetal4Core/"
+        joined = commands(MODULE.check_plan([prefix + "Sources/X.swift", prefix + "Sources/K.metal"]))
+        self.assertEqual(joined.count("scripts/macos_test.sh metal-test"), 1)
+        self.assertIn("scripts/macos_test.sh test", joined)
+        self.assertNotIn("scripts/macos_test.sh metal-test", commands(MODULE.check_plan([prefix + "README.md"])))
+        with mock.patch.object(MODULE, "run_commands") as run:
+            self.assertEqual(MODULE.main(["test", "--metal", "--only", "MimiCodecMetal4Tests"]), 0)
+            run.assert_called_once_with([["scripts/macos_test.sh", "metal-test", "--only", "MimiCodecMetal4Tests"]])
+
     def test_prose_only_change_runs_no_native_lane(self) -> None:
         plan = MODULE.check_plan(["docs/reference/cli.md", "README.md", "CLAUDE.md",
                                   "docs/reference/native-engineering.md", ".claude/skills/vocello-ios-validation/SKILL.md"])
@@ -276,7 +286,8 @@ class PythonSelectionTests(unittest.TestCase):
                      ".agents/plugins/vocello/agents/vocello-xcresult-triage.md",
                      ".agents/plugins/vocello/rules/native.md",
                      "docs/reference/tooling-and-evidence.md", ".agents/removed.yaml",
-                     ".claude/settings.json", ".codex/hooks.json"):
+                     ".claude/settings.json", ".codex/hooks.json", "AGENTS.md",
+                     ".agents/skills/vocello-debug", ".codex/agents/vocello-swift-review.toml"):
             with self.subTest(path=path):
                 selection = MODULE.python_test_selection([path])
                 self.assertEqual(selection["mode"], "selected")
@@ -371,10 +382,10 @@ class PythonSelectionTests(unittest.TestCase):
             self.assertEqual(tests("config/indirect.json"), ["scripts/tests/test_reader.py"])
             self.assertEqual(MODULE.python_test_selection(["config/orphan.json"], root=root)["mode"], "full")
 
-    def test_instruction_changes_do_not_select_python(self) -> None:
-        for path in ("AGENTS.md", "website/AGENTS.md", "docs/reference/development-workflow.md"):
-            with self.subTest(path=path):
-                self.assertEqual(MODULE.python_test_selection([path])["mode"], "none")
+    def test_instruction_sources_and_ordinary_docs_are_distinct(self) -> None:
+        self.assertEqual(MODULE.python_test_selection(["website/AGENTS.md"])["tests"],
+                         ["scripts/tests/test_agent_hooks.py"])
+        self.assertEqual(MODULE.python_test_selection(["docs/reference/development-workflow.md"])["mode"], "none")
 
     def test_no_tooling_input_selects_nothing(self) -> None:
         for path in ("Sources/Views/SidebarView.swift", "Sources/SharedSupport/Services/A.swift",

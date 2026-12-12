@@ -4681,6 +4681,54 @@ def find_record(run_id: str) -> tuple[Path, dict[str, Any]]:
     return matches[0]
 
 
+def comparison_report(run_id: str, baseline_id: str | None = None) -> dict[str, Any]:
+    """Inspect two retained records. Never publish or change their baseline bindings."""
+    records = read_all_records()
+
+    def selected(identifier: str) -> dict[str, Any]:
+        matches = [(path, row) for path, row in records if row.get("run", {}).get("id") == identifier]
+        if len(matches) != 1:
+            raise HistoryError(f"expected one record for {identifier!r}, found {len(matches)}")
+        path, row = matches[0]
+        validate_record(row, expected_path=path)
+        return row
+
+    def identity(row: dict[str, Any]) -> dict[str, Any]:
+        run = row["run"]
+        return {"id": run["id"], "commit": row["source"]["commit"], "kind": run["kind"],
+                "platform": run["platform"], "profile": row["hardware"]["profileID"],
+                "classification": history_classification(run), "optimization": row["toolchain"]["optimization"],
+                "memory": memory_contract_status(row), "rtfDefinition": run.get("rtfDefinition", "legacy"),
+                "refused": len(refused_cells_of(row)), "comparisonKey": comparison_key(row)}
+
+    current = selected(run_id)
+    if not record_is_comparable(current):
+        raise HistoryError("current run is not comparable")
+    baseline_id = baseline_id or current["comparison"].get("baselineRunID")
+    if not baseline_id:
+        raise HistoryError("no recorded compatible baseline for this run")
+    baseline = selected(baseline_id)
+    comparison = expected_comparison_metadata(current, [(record_path(baseline), baseline)])
+    if comparison["baselineRunID"] != baseline_id:
+        raise HistoryError("baseline must be an earlier comparable record with the same comparison key")
+    if not comparison["deltas"]:
+        raise HistoryError("compatible records have no shared metric medians")
+    # Keep the history writer's noise floor, minimum cell size and harness-change notice.
+    trend = trend_summary({**current, "comparison": comparison}, baseline)
+    counts = {cell["key"]: cell["count"] for cell in baseline["cells"]}
+    cells = []
+    for cell in current["cells"]:
+        key = cell["key"]
+        changes = comparison["deltas"].get(key, {})
+        if changes:
+            cells.append({"key": key, "count": cell["count"], "baselineCount": counts[key],
+                          "metrics": {metric: {**delta, "percent": delta["percent"] if delta["baseline"] else None}
+                                      for metric, delta in changes.items()
+                                      if metric in COMPARISON_DELTA_METRICS[DEFAULT_COMPARISON_DELTA_METRICS]}})
+    return {"schemaVersion": 1, "readOnly": True, "current": identity(current), "baseline": identity(baseline),
+            "trend": trend, "cells": cells, "qualification": "historical medians only, no gate or promotion decision"}
+
+
 def annotate(run_id: str, status: str, note: str) -> Path:
     path, record = find_record(run_id)
     validate_safe_scalar(note, "listening.note")
@@ -4734,6 +4782,11 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     )
     replay_parser.add_argument("--json", action="store_true", help="print the report as JSON")
 
+    compare_parser = subparsers.add_parser("compare", help="inspect compatible recorded medians without publishing")
+    compare_parser.add_argument("run_id")
+    compare_parser.add_argument("--baseline", help="earlier run ID (default: recorded baseline)")
+    compare_parser.add_argument("--json", action="store_true")
+
     annotate_parser = subparsers.add_parser("annotate", help="attach a listening verdict")
     annotate_parser.add_argument("--run-id", required=True)
     annotate_parser.add_argument("--listening", choices=sorted(LISTENING_STATUSES), required=True)
@@ -4773,6 +4826,18 @@ def main(argv: list[str] | None = None) -> int:
                 if warning := sampled_peak_warning(sampled_peak_misses(record)):
                     print(warning, file=sys.stderr)
                 print(f"benchmark history: PASS ({path})")
+        elif args.command == "compare":
+            comparison = comparison_report(args.run_id, args.baseline)
+            if args.json:
+                print(json.dumps(comparison, indent=2, sort_keys=True, allow_nan=False))
+            else:
+                print(f"{args.run_id} {comparison['trend']}")
+                for cell in comparison["cells"]:
+                    print(f"  {cell['key']} (n={cell['baselineCount']} -> {cell['count']})")
+                    for name, delta in cell["metrics"].items():
+                        percent = f"{delta['percent']:+.2f}%" if delta["percent"] is not None else "baseline zero"
+                        print(f"    {name}: {delta['baseline']:.5g} -> {delta['current']:.5g} ({percent})")
+                print(comparison["qualification"])
         elif args.command == "peak-miss-report":
             report = sampled_peak_report(read_all_records())
             if args.json:

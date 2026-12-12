@@ -24,6 +24,10 @@ case "${1:-}" in
     # Read-only and run by the SessionStart hook: no build-path policy subprocess.
     exec python3 "$ROOT_DIR/scripts/development_workflow.py" "$@"
     ;;
+  compare)
+    shift
+    exec python3 "$ROOT_DIR/scripts/benchmark_history.py" compare "$@"
+    ;;
   qc)
     shift
     exec python3 "$ROOT_DIR/scripts/qc.py" "$@"
@@ -39,9 +43,13 @@ usage: scripts/dev.sh <command>
   contracts                product and repository contracts
   py [--all | --lane product|research | tests...]
                            Python tests via pytest (changed consumers by default)
+  compare RUN [--baseline RUN] [--json]
+                           read compatible benchmark medians without publishing
   qc <args...>             QC v2 audio quality harness (scripts/qc.py) on the selected Python
   test [--only A,B [--repeat N] | --ios [--repeat N] | --all]
                            macOS XCTest bundles (--ios: all iOS logic tests on macOS host)
+  test --metal [--only C[/t]]
+                           Metal 4 SwiftPM XCTest without installed-weight tests
   ios [--fast | --ui]      generic device-SDK compile (--fast: owned -Onone; --ui: iOS XCUITest bundles)
   build | run              dev-signed macOS app build / launch
   regen                    regenerate derived artifacts

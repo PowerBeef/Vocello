@@ -121,6 +121,17 @@ print_first_checkpoint() {
       }
       pointer = "[cut at about " cap " bytes; the rest of this checkpoint is in docs/development-progress.md]"
       budget = cap - length(pointer) - 1
+      # Preserve the closing Next block when a long qualification log crowds it out.
+      tail = 0
+      for (i = n; i > 1; i--) {
+        tail += length(line[i]) + 1
+        if (tail > cap / 2) break
+        if (line[i] ~ /^- \*\*Next([ :*]|$)/) {
+          next_block = i
+          budget -= tail
+          break
+        }
+      }
       used = 0
       fit = 0
       for (i = 1; i <= n; i++) {
@@ -134,6 +145,7 @@ print_first_checkpoint() {
       if (cut < 1) print substr(line[1], 1, budget)
       for (i = 1; i <= cut; i++) print line[i]
       print pointer
+      if (next_block) for (i = next_block; i <= n; i++) print line[i]
     }
   ' docs/development-progress.md 2>/dev/null
 }

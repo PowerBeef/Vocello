@@ -209,14 +209,48 @@ def cmd_gate(args: argparse.Namespace, layout: Layout) -> int:
         return EXIT_ERROR
 
 
+def coverage_summary(layout: Layout, report: dict) -> dict:
+    """Bounded aggregate view of the effective report. No arbitrary retained strings."""
+    from collections import Counter
+
+    from qc import detectors
+
+    known = {item["id"] for item in detectors.load_config(layout)["detectors"]}
+    decisions = {"pass", "fail", "warn", "uncertain", "not-assessed"}
+    reasons = {"missing-inputs", "missing-pitch-coverage", "insufficient-agreeing-voiced-duration",
+               "no-qualified-decision-boundary", "stale-or-inconsistent-scoring-identity",
+               "stale-or-missing-runner-identity", "stale-scoring-identity", "legacy-report"}
+    dimensions = {}
+    gaps = Counter()
+    for take in report["takes"]:
+        for name, item in (take.get("assessment") or {}).items():
+            if item.get("required") is not True:
+                continue
+            name = name if name in known else "other"
+            choice = item.get("decision")
+            dimensions.setdefault(name, Counter())[choice if choice in decisions else "unknown"] += 1
+            for reason in item.get("reasons", []):
+                gaps[reason if reason in reasons else "other"] += 1
+    summary = report["assessment"]
+    return {"schema": "vocello.qc.coverage-summary/1", "reportOnly": True,
+            "takes": len(report["takes"]), "currentScoringIdentity": report["currentScoringIdentity"],
+            "execution": summary["execution"], "coverage": summary["coverage"],
+            "decision": summary["decision"], "reason": summary.get("reason"),
+            "runnerFailures": len(summary.get("runnerFailures", [])),
+            "requiredDecisions": dimensions, "reasonCounts": gaps}
+
+
 def cmd_report(args: argparse.Namespace, layout: Layout) -> int:
     from qc import lanes
     try:
         value = lanes.report(layout, args.run)
-    except (ValueError, OSError, KeyError) as error:
-        print(f"qc report: {error}", file=sys.stderr)
+        if args.summary:
+            value = coverage_summary(layout, value)
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as error:
+        message = "unreadable or incomplete retained evidence" if args.summary else str(error)
+        print(f"qc report: {message}", file=sys.stderr)
         return EXIT_ERROR
-    if args.json:
+    if args.summary or args.json:
         _print_json(value)
     else:
         summary = value["assessment"]
@@ -533,6 +567,8 @@ def build_parser() -> argparse.ArgumentParser:
     report = commands.add_parser("report", help="inspect retained coverage and local phonetic/fidelity evidence")
     report.add_argument("--run", required=True)
     report.add_argument("--json", action="store_true")
+    report.add_argument("--summary", action="store_true",
+                        help="aggregate JSON only, omitting take IDs, paths and private diagnostics")
     report.set_defaults(handler=cmd_report)
 
     qualify = commands.add_parser("qualify", help="evaluate retained candidate events against a private held-out panel; never promotes gates")

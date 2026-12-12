@@ -40,7 +40,22 @@ weaknesses within their existing owner, then retire the obsolete execution path.
 | Release / submission programme | [Release-first plan](release-first-execution-2026-09.md) | Implementation, candidate verification, publication approval are separate |
 | Gate or contract changes | [Development workflow](development-workflow.md), `docs/reference/tooling-and-evidence.md` | Add a check only for a product invariant; prove rejection as well as success; never assert another file's wording |
 
-## Antigravity QA shortcuts
+## Metal 4 package tests
+
+Run `scripts/dev.sh test --metal` for synthetic kernel, sampling, codec and audio tests. Use
+`--only Class` or `--only Class/testMethod` for focus. The host test bundle and Qwen3 compatibility
+suite in `scripts/macos_test.sh test` are separate. The package lane uses Release with testability,
+its own SwiftPM cache, a host lock and the XCTest deadline. A new test that reads installed weights
+must use the `testRealInstalled` prefix. The default excludes this prefix and the Phase 0 microbench.
+Run `scripts/macos_test.sh metal-test --installed` only on a committed checkpoint after worker
+and host checks. It includes synthetic tests too. No models are downloaded.
+
+Inspect the unique `mac-metal-*` run in `build/artifacts/macos/tests/` with `scripts/dev.sh triage`.
+The lane keeps stdout, diagnostic stderr, a parsed XCTest summary and terminal codes. Empty,
+all-skipped and incomplete selections fail. Check the skip count for hardware or fixture gaps
+before claiming specific coverage. These tests cannot qualify performance or memory.
+
+## Agent QA shortcuts
 
 Routine edits use `scripts/dev.sh`; no skill is required. The seven `vocello-*` workspace skills in
 `.agents/plugins/vocello/skills/` select the existing iOS, macOS UI, device diagnostics, benchmark,
@@ -49,7 +64,7 @@ or authority ([tool routing](development-workflow.md#antigravity-setup-and-tool-
 
 ### Read a finished run
 
-Antigravity reads the artifacts directly, or hands the run directory to the read-only `vocello-xcresult-triage`
+The lead reads the artifacts directly, or hands the run directory to the read-only `vocello-xcresult-triage`
 subagent, and stops when the deciding evidence is clear:
 
 1. Read `run.json`, the required-step ledger and aggregate result. A missing required step is not PASS.

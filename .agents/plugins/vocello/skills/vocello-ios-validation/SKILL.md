@@ -16,7 +16,7 @@ root. Use `scripts/dev.sh ios` for an incremental generic device-SDK compile (`-
 `ios perf`, `ios benchmark`, and `ios model-download --scenario queue|upgrade|acceptance`); do not
 substitute another driver.
 
-Before a measured lane join/stop all subagents (`manage_subagents list`, `swarm status`), commit the
+Before a measured lane join/stop all subagents (see client-specific checks in `AGENTS.md`), commit the
 checkpoint, check `scripts/dev.sh doctor` (which reports read-only iOS platform support and signing
 status), and probe reachability with `python3 scripts/lib/ios_coredevice_probe.py probe`; never print
 device IDs. Before any phone lane quit iPhone Mirroring (`scripts/ios_device.sh mirroring stop`):
@@ -33,7 +33,7 @@ justified rerun gets a new ID and explanation. No Simulator, third-party UI-auto
 `cua-driver`, computer use or iPhone Mirroring session: every UI check is an XCUITest lane
 (maintainer decision 2026-11-17), a check no lane covers gets its own scenario, and what XCUITest
 cannot drive (system settings, permission prompts, the passcode, TestFlight installs) is the
-maintainer's, by hand. After the lane, review `<run>/screenshots/index.json` (or run
+maintainer's, by hand. After the lane, review `<run>/screenshots/index.json` (or in Antigravity run
 `.agents/workflows/xcuitest_visual_qa.py`): each failure frame and each named state the row asserts,
 checking clipping, Dynamic Island / safe-area / tab-dock overlap, keyboard occlusion, AX-XXXL
 reflow, wrong state, untranslated text or unexpected dialogs; report-only, each finding classified

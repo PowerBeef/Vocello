@@ -38,9 +38,13 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   - Speech asset bootstrap (`ios-speech-assets-20261211-213234-00d131b8`): PASS (`de-DE`, `es-ES`, `ja-JP`, `zh-CN` all installed with `legacy_on_device = true`). Full 10-language bench (`ios-lang-bench-20261211-213452-f8c60ffc`): **`23/23` `spoken_content = PASS`** (`20/23` at `0.000` WER/CER on both `qwen3-asr` and `whisper`, `0` crashes, `ES`/`JA` now pass `output_gate`; only `RU`/`PT`/`IT`/`KO` lack Apple's optional on-device `SFSpeechRecognizer` assets while all 4 scored `0.000` WER/CER in QC v2).
   - iPhone UI benchmark (`ios-xcui-benchmark-20261211-214709-3bb2a78a`): **29/29 PASS** (`0` refused, `4/4` screenshots clean; warm medium/long RTF `0.488/0.479` Custom, `0.484/0.478` Design, `0.560/0.524` Clone, peak kernel RAM `281/288/376 MB`).
   - iPhone UI perf (`ios-xcui-perf-20261211-220340-e5ba1eb8`): **12/12 PASS** (`ios-idle-baseline = 0.038 ms/s`, `100%` coverage, screenshot clean).
+  - iPhone UI localization (`ios-xcui-localization-20261212-025523-d0730370`): **PASS** (`524.6s`, `35` screenshots across all locales + `Pseudo AX-XXXL` Dynamic Type, spot-checked clean).
+  - iPhone UI smoke (`ios-xcui-smoke-20261212-030459-af929a7e`): **4/4 PASS** (`testPhysicalDeviceSmokeJourney` incl. forced critical-memory cancel + full unload + post-pressure recovery, `testRecordThenPlayReviewsTheClip`, `testStudioModesKeepTheirDockLayout`, `testZLongFormProjectJourney` `2:17` 3-segment project, `28` screenshots spot-checked clean).
+  - On-device crash/MetricKit check (`scripts/ios_device.sh crashes`): **PASS** (`0` crash payloads).
+  - Note: `ios purchase` (`ios-xcui-purchase-20261212-025423-6dae2a8d`) stopped on its intentional safety guard (`preexistingLocalTransactions`) because the phone already has a leftover local `StoreKitTest` transaction; clear local StoreKit test transactions in Xcode before rerunning `ios purchase`.
 - **Next (`R400-09`):**
-  1. Optional: run 3-run `QWENVOICE_GATE_BENCH_SEED=1 scripts/macos_test.sh --lead-only gate` to re-seed `benchmarks/baselines/mac-gate-bench.json` to `0.23` warm RTF / `1,848 MB` peak GPU.
-  2. Next iPhone sitting: run `ios purchase` and `ios localization` XCUITest lanes ahead of exact-tag qualification.
+  1. Clear local StoreKitTest transactions on device in Xcode and rerun `scripts/ui_test.sh --lead-only ios purchase` (optional before exact-tag qualification).
+  2. Optional: run 3-run `QWENVOICE_GATE_BENCH_SEED=1 scripts/macos_test.sh --lead-only gate` when the Mac is quiet to re-seed `benchmarks/baselines/mac-gate-bench.json`.
   3. Push `main` and cut `v4.0.0` / `v4.0.0-ios.1` only on explicit maintainer request.
 
 ### December 10 (`v3.2.1` live across macOS, CLI, and iOS App Store; `v4.0` Metal 4 merged to local `main` and bumped to `4.0.0` build `37`)

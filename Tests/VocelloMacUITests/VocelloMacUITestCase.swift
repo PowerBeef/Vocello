@@ -206,13 +206,16 @@ class VocelloMacUITestCase: XCTestCase {
     /// menu did not open or has no such command.
     func menuCommandIsEnabled(_ title: String, inMenu menuTitle: String) -> Bool? {
         let menuBarItem = app.menuBars.menuBarItems[menuTitle]
-        guard menuBarItem.waitForExistence(timeout: 10) else { return nil }
+        // Smoke journeys can finish both takes before XCTest's first one-second polls
+        // of the bar and command. Use the lane's cadence and keep the open-menu proof.
+        guard VocelloUIWait.settles("menu bar item to appear", timeout: 10, evaluate: {
+            menuBarItem.exists
+        }) else { return nil }
         menuBarItem.click()
         let item = menuBarItem.menus.firstMatch.menuItems[title]
-        let opened = XCTWaiter.wait(
-            for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: item)],
-            timeout: 5
-        ) == .completed
+        let opened = VocelloUIWait.settles("open menu to expose its command", timeout: 5) {
+            item.exists && item.isHittable
+        }
         guard opened else {
             if menuBarItem.isSelected { app.typeKey(.escape, modifierFlags: []) }
             return nil

@@ -233,8 +233,11 @@ voice and records nothing, so no Speech Recognition prompt interrupts it (BKL-19
 `clone-reference` runs saved-reference hydration, editing and completed Clone playback; `long-form`
 runs the long-form project journey alone, including a regenerated segment accepted as a new revision
 with the replaced take and joined output kept in History (F-16); `line-batch` runs the two-line
-batch alone and reads, from the open menus, that Navigate ▸ History is disabled while the batch runs
-and enabled once it settles, while File ▸ Open Output Folder stays enabled; `long-form-recovery` plants an
+batch alone. It verifies the entered text, reads Navigate ▸ History (disabled) and File ▸ Open
+Output Folder (enabled) from the open menus, and checks that generation is still running after
+both reads. Smoke checks poll immediately for a hittable menu item. Measured runs retain their
+usual cadence. History must be enabled again on the completed sheet. After dismissal, search
+for each line and the pair to confirm exactly one saved row per line. `long-form-recovery` plants an
 unreadable long-form journal in an isolated empty profile and drives History's notice: Export is
 offered, Retry is offered and the notice stays, and a confirmed Discard ends the notice and sets the
 journal aside on disk, unchanged (F-16); `saved-voices-states` opens Saved Voices on an isolated

@@ -110,7 +110,7 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
     }
 
     /// Ordinary line-separated batch on the unified sequential streaming
-    /// path: two short lines generate as streamed takes with mandatory engine
+    /// path. Two lines generate as streamed takes with mandatory engine
     /// QC and land in History individually.
     func test07_LineBatchJourney() {
         beginSession()
@@ -127,11 +127,17 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: button("textInput_generateButton"), timeout: 30))
         let editor = element("batch_textEditor")
         XCTAssertTrue(VocelloUIWait.exists(editor, timeout: 30))
-        // Long enough that the batch outlasts the menu reads below (two short lines settled
-        // about 4.5 s after Generate All).
-        let lines = "First batch line about the morning tide rolling slowly over the old harbor stones \(nonce).\n"
-            + "Second batch line about the evening harbor lights coming on one by one along the pier \(nonce)."
+        // Give both open menus time to validate on a fast Mac. Keep two distinct
+        // single-line takes and verify exactly which text made it into the sheet.
+        let lines = "First batch line about the morning tide rolling slowly over the old harbor stones \(nonce). "
+            + "A small fishing boat crossed the bay and turned toward the market, where the first traders "
+            + "were setting up their stalls along the quay.\n"
+            + "Second batch line about the evening harbor lights coming on one by one along the pier \(nonce). "
+            + "From the top of the hill we could see the last ferry arriving, its windows bright against the dark water."
         XCTAssertTrue(VocelloUITextEntry.replace(in: editor, with: lines, timeout: 20))
+        XCTAssertTrue(VocelloUIWait.condition("both batch lines to match", timeout: 10) {
+            editor.value as? String == lines
+        })
 
         let generateAll = button("batch_generateAllButton")
         XCTAssertTrue(VocelloUIWait.exists(generateAll, timeout: 20))
@@ -140,19 +146,21 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
         let done = button("batch_doneButton")
         // A running batch keeps its Studio screen, which presents this sheet (A14-05):
         // the Navigate commands wait for it, and return once it settles. The lock is read
-        // first, as soon as the run starts, and Done must still be absent after the read,
-        // or the read could have come after the batch settled. File ▸ Open Output Folder,
+        // as soon as the run starts. Check that the processing button is still disabled
+        // after both reads, before Done replaces it. File ▸ Open Output Folder,
         // which the lock does not govern, stays enabled under the same sheet, so a
         // disabled History is the lock and not the sheet's modality.
         XCTAssertTrue(VocelloUIWait.condition("line batch to start", timeout: 60) {
-            !generateAll.exists || !generateAll.isEnabled || done.exists
+            (generateAll.exists && !generateAll.isEnabled) || done.exists
         })
         XCTAssertFalse(done.exists, "the two-line batch must still be running to check the Navigate lock")
         let historyIsEnabled = menuCommandIsEnabled("History", inMenu: "Navigate")
-        XCTAssertFalse(done.exists, "the batch settled before the Navigate menu was read; lengthen its lines")
+        XCTAssertFalse(done.exists, "the batch settled before the Navigate menu was read")
         XCTAssertEqual(historyIsEnabled, false, "Navigate must wait for a running line batch")
         XCTAssertEqual(menuCommandIsEnabled("Open Output Folder", inMenu: "File"), true,
                        "Commands outside Navigate stay available under the batch sheet")
+        XCTAssertTrue(generateAll.exists && !generateAll.isEnabled && !done.exists,
+                      "both menu reads must finish while the batch is still running")
         let statusList = element("batch_itemStatusList")
         XCTAssertTrue(
             VocelloUIWait.progressing(
@@ -169,8 +177,11 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
                        "Navigate must return once the line batch settles")
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: done, timeout: 20))
 
-        // Both takes must be visible in History exactly once each.
+        // Count each take, not just their total. Alternate the expected counts so a
+        // previous filter's rows cannot pass the next check during search debounce.
+        assertHistoryRows(matching: "stones \(nonce)", expected: 1)
         assertHistoryRows(matching: nonce, expected: 2)
+        assertHistoryRows(matching: "pier \(nonce)", expected: 1)
     }
 
     /// Emits the project wall time (Generate All → settled outcome) for the

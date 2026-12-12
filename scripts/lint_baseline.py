@@ -296,11 +296,15 @@ def _under(relative: str, entry: str) -> bool:
     return relative == entry or relative.startswith(f"{entry}/")
 
 
+def swiftlint_matches(relative: str, scope: tuple[tuple[str, ...], tuple[str, ...]]) -> bool:
+    """Shared coverage for CI and changed files, including untracked additions."""
+    included, excluded = scope
+    return (relative.endswith(".swift") and not any(_under(relative, entry) for entry in excluded)
+            and (not included or any(_under(relative, entry) for entry in included)))
+
+
 def tracked_files(root: Path, tool: str) -> list[str]:
-    included: tuple[str, ...] = ()
-    excluded: tuple[str, ...] = ()
-    if tool == "swiftlint":
-        included, excluded = swiftlint_scope(root)
+    scope = swiftlint_scope(root) if tool == "swiftlint" else ((), ())
     try:
         listing = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True,
@@ -320,8 +324,7 @@ def tracked_files(root: Path, tool: str) -> list[str]:
             if relative.endswith(".py") and relative.startswith("scripts/"):
                 selected.append(relative)
         elif tool == "swiftlint":
-            if (relative.endswith(".swift") and not any(_under(relative, entry) for entry in excluded)
-                    and (not included or any(_under(relative, entry) for entry in included))):
+            if swiftlint_matches(relative, scope):
                 selected.append(relative)
         elif relative.endswith(".sh"):
             selected.append(relative)

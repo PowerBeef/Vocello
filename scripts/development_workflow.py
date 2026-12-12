@@ -286,13 +286,28 @@ def changed_swift_test_classes(paths: list[str]) -> list[str]:
 
 # ---------------------------------------------------------------- command builders
 
+NEW_FILE_DIFF = ["git", "diff", "--no-index", "--check", "--", "/dev/null"]
+
+
+def whitespace_commands(paths: list[str], *, scoped: bool) -> list[list[str]]:
+    """Check worktree, index, selected commit range and new files separately.
+
+    A later repair in the worktree must not conceal a staged defect. Keep
+    deleted paths in scoped checks so an empty pathspec never widens them.
+    """
+    scope = ["--", *paths] if scoped and paths else []
+    commands = [["git", "diff", "--check", *scope], ["git", "diff", "--cached", "--check", *scope]]
+    if since := os.environ.get(SINCE_ENV):
+        commands.append(["git", "diff", "--check", f"{since}...HEAD", *scope])
+    if paths:
+        new = _git("ls-files", "--others", "--exclude-standard", "-z", *scope)
+        commands.extend([*NEW_FILE_DIFF, os.fsdecode(path)] for path in new.split(b"\0") if path)
+    return commands
+
+
 def lint_commands(paths: list[str], *, scoped: bool = False) -> list[list[str]]:
-    """`scoped` (check --paths) limits `git diff --check` to the given paths too."""
     present = [p for p in paths if (ROOT / p).exists()]  # a committed range can include deletions
-    # Scoped, every given path stays in the pathspec (a deleted one matches nothing); an empty pathspec
-    # after `--` would check the whole tree.
-    commands: list[list[str]] = [["git", "diff", "--check", "--", *paths] if scoped and paths
-                                 else ["git", "diff", "--check"]]
+    commands = whitespace_commands(paths, scoped=scoped)
     if present:
         commands.append(["python3", "scripts/privacy_scan.py", "--paths", *present])
     shell = [p for p in paths if p.endswith(".sh") and (ROOT / p).is_file()]
@@ -310,8 +325,14 @@ def lint_commands(paths: list[str], *, scoped: bool = False) -> list[list[str]]:
         for tool in ("ruff", "pyright"):
             if _which(tool):
                 commands.append(["python3", "scripts/lint_baseline.py", tool])
-    swift = [p for p in paths if p.endswith(".swift") and (ROOT / p).is_file()
-             and p.startswith(("Sources/", "Tests/", "Packages/VocelloQwen3Core/"))]
+    swift = [p for p in present if p.endswith(".swift") and (ROOT / p).is_file()]
+    if swift:
+        import lint_baseline
+        try:
+            scope = lint_baseline.swiftlint_scope(ROOT)
+        except lint_baseline.LintBaselineError as error:
+            raise WorkflowError(str(error)) from error
+        swift = [path for path in swift if lint_baseline.swiftlint_matches(path, scope)]
     if swift and _which("swiftlint"):
         commands.append(["swiftlint", "lint", "--quiet", "--strict", "--config", ".swiftlint.yml", *swift])
         pinned, installed = _pinned_version("swiftlint"), _installed_version(["swiftlint", "version"])
@@ -428,24 +449,18 @@ def swift_test_commands(paths: list[str], *, everything: bool = False) -> list[l
 # them in their lanes' arenas; push CI compiles them with `--gate` after the
 # deterministic builds (PA-24). Nothing here or in CI executes them
 # (repo_invariants.sh check #2).
-UI_BUNDLE_SOURCES = (
-    "Tests/UIAutomationSupport/",
-    "Tests/VocelloMacUITests/",
-    "Tests/VocelloiOSUITests/",
-)
-
-
-def ui_bundle_mode(paths: list[str]) -> str | None:
-    """Which UI-test bundles the dirty tree can break, or None."""
-    touched = [p for p in paths if p.startswith(UI_BUNDLE_SOURCES) or p == "project.yml"]
-    if not touched:
-        return None
-    # The shared helper module and the project file reach both targets.
-    if any(p.startswith(("Tests/UIAutomationSupport/",)) or p == "project.yml" for p in touched):
+def ui_bundle_mode(paths: list[str], lanes: dict[str, bool] | None = None) -> str | None:
+    """Use both CI UI decisions, even if their inputs are in separate directories."""
+    if "project.yml" in paths:
         return "all"
-    if any(p.startswith("Tests/VocelloMacUITests/") for p in touched):
+    flags = lanes if lanes is not None else lanes_for(paths)
+    mac = flags["macos_ui"]
+    ios = flags["ios_ui"] or "Tests/Fixtures/VocelloExports.storekit" in paths
+    if mac and ios:
+        return "all"
+    if mac:
         return "macos"
-    return "ios"
+    return "ios" if ios else None
 
 
 # 2026-11-13 (RF-59): a main-actor error in a file only the `vocello` executable
@@ -453,21 +468,38 @@ def ui_bundle_mode(paths: list[str]) -> str | None:
 # host compiles VocelloCLICore and the cores, never the executable's own
 # sources. Push CI builds it (CI_COMMANDS); the local check builds it too when a
 # source it links changes, in the same incremental arena as the macOS tests.
-CLI_LINKED_SOURCES = (
-    "Sources/VocelloCLI/",
-    "Sources/VocelloDesktopCore/",
-    # Compiled into VocelloDesktopCore by path, and into the app by its glob.
-    "Sources/DesktopShared/",
-    "Sources/QwenVoiceCore/",
-    "Sources/QwenVoiceBackendCore/",
-    "Packages/",
-)
 CLI_BUILD = ["./scripts/build.sh", "cli", "--version"]
 
 
+@functools.lru_cache(maxsize=1)
+def cli_inputs(spec: str) -> tuple[str, ...]:
+    """Follow XcodeGen target dependencies, including shared files compiled by path.
+
+    Use the same readers as lineage and project regeneration. Count exclusions
+    conservatively. Owned package sources are checked separately below.
+    """
+    lineage = _load(LINEAGE_IDENTITY)
+    rows = lineage.yaml_lines(spec)
+    targets = set(lineage.project_targets(rows, None, ["VocelloCLI"]))
+    blocks = "\n".join(line for path, line in rows
+                       if len(path) >= 2 and path[0] == "targets" and path[1] in targets)
+    try:
+        inputs = _load("scripts/project_generation.py")._entries(blocks, ("sources", "resources"))
+    except ValueError as error:
+        raise WorkflowError(f"Cannot determine CLI inputs from project.yml: {error}") from error
+    if not inputs:
+        raise WorkflowError("No VocelloCLI inputs in project.yml")
+    return tuple(sorted({path.removeprefix("./").rstrip("/") for path in inputs}))
+
+
 def builds_cli(paths: list[str]) -> bool:
-    """Whether the dirty tree can break the `vocello` executable."""
-    return any(p.startswith(CLI_LINKED_SOURCES) or p == "project.yml" for p in paths)
+    """Whether the dirty tree can break the vocello executable."""
+    if not paths:
+        return False
+    if any(p == "project.yml" or p.startswith("Packages/") for p in paths):
+        return True
+    inputs = cli_inputs((ROOT / "project.yml").read_text(encoding="utf-8"))
+    return any(p == item or p.startswith(item + "/") for p in paths for item in inputs)
 
 
 # The website's lint, tests, build and browser tests. The last part drives Playwright's
@@ -519,7 +551,7 @@ def check_plan(paths: list[str], *, scoped: bool = False) -> dict:
         commands.append(["./scripts/build_foundation_targets.sh", "ios", "--incremental"])
     if lanes["website"]:
         commands.append(list(WEBSITE_CHECK))
-    bundles = ui_bundle_mode(paths)
+    bundles = ui_bundle_mode(paths, lanes)
     if bundles:
         commands.append(["./scripts/build_ui_test_bundles.sh", bundles])
     # The gate's `--local` run selects these Python tests for the same paths
@@ -591,7 +623,18 @@ def run_commands(commands: list[list[str]], *, extra_env: dict[str, str] | None 
                     f"builds; missing from {browsers['cache']}: {', '.join(browsers['missing'])}. Required {required}. Install them "
                     f"with `{browsers['installCommand']}` ({browsers['installNote']}); the step was not run "
                     "and nothing was installed")
-        completed = subprocess.run(command, cwd=ROOT, env=env, check=False)
+        if command[:len(NEW_FILE_DIFF)] == NEW_FILE_DIFF:
+            # Git --no-index implies --exit-code. A new, clean file differs
+            # from /dev/null (1) but --check emits nothing. Preserve errors.
+            completed = subprocess.run(command, cwd=ROOT, env=env, check=False, capture_output=True)
+            if completed.stdout:
+                print(os.fsdecode(completed.stdout), end="")
+            if completed.stderr:
+                print(os.fsdecode(completed.stderr), end="", file=sys.stderr)
+            if completed.returncode == 1 and not completed.stdout and not completed.stderr:
+                completed.returncode = 0
+        else:
+            completed = subprocess.run(command, cwd=ROOT, env=env, check=False)
         elapsed = time.monotonic() - command_started
         print(f"==> [dev] completed in {elapsed:.1f}s (exit {completed.returncode})", flush=True)
         if completed.returncode != 0:

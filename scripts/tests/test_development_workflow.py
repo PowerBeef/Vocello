@@ -89,6 +89,15 @@ class CheckPlanTests(unittest.TestCase):
                 joined = commands(MODULE.check_plan([changed]))
                 self.assertIn(f"./scripts/build_ui_test_bundles.sh {expected}", joined)
 
+        mac = "Tests/VocelloMacUITests/VocelloMacSmokeUITests.swift"
+        ios = "Tests/VocelloiOSUITests/VocelloiOSCandidateJourneyUITests.swift"
+        fixture = "Tests/Fixtures/VocelloExports.storekit"
+        self.assertEqual(MODULE.ui_bundle_mode([fixture]), "ios")
+        for mixed in ([mac, ios], [ios, mac], [mac, fixture], ["project.yml", ios]):
+            with self.subTest(paths=mixed):
+                bundles = [c for c in MODULE.check_plan(mixed)["commands"] if "build_ui_test_bundles" in c[0]]
+                self.assertEqual(bundles, [["./scripts/build_ui_test_bundles.sh", "all"]])
+
     def test_a_python_change_runs_cis_lint_baselines(self) -> None:
         """RF-59: pyright findings reached push CI through a passing local check."""
         with mock.patch.object(MODULE, "_which", return_value=True):
@@ -107,13 +116,44 @@ class CheckPlanTests(unittest.TestCase):
         with mock.patch.object(MODULE, "project_generation_status", return_value=None):
             for changed in ("Sources/VocelloCLI/ModelsCommand.swift", "Sources/QwenVoiceCore/ModelAssets.swift",
                             "Sources/VocelloDesktopCore/DesktopAppPresence.swift",
-                            "Sources/DesktopShared/EngineHostLease.swift", "project.yml"):
+                            "Sources/DesktopShared/EngineHostLease.swift", "Sources/iOS/TTSEngineStore.swift",
+                            "Sources/iOSSupport/Models/Generation.swift", "Sources/Services/MacFileSaveCopy.swift",
+                            "Sources/SharedSupport/Services/GenerationOutputFileName.swift",
+                            "Sources/Resources/qwenvoice_contract.json", "Sources/Resources/qwenvoice_production_model_catalog.json",
+                            "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal",
+                            "project.yml"):
                 with self.subTest(changed=changed):
                     self.assertIn(cli, commands(MODULE.check_plan([changed])))
-            for changed in ("Sources/ContentView.swift", "Tests/VocelloMacUITests/VocelloMacUITestCase.swift",
+            for changed in ("Sources/ContentView.swift", "Sources/iOS/IOSStudioCanvas.swift",
+                            "Sources/Services/MacFileSaveCopy.swift.other", "Tests/VocelloMacUITests/VocelloMacUITestCase.swift",
                             "docs/ROADMAP.md"):
                 with self.subTest(changed=changed):
                     self.assertNotIn(cli, commands(MODULE.check_plan([changed])))
+
+    def test_cli_inputs_follow_new_transitive_targets_and_resources(self) -> None:
+        project = textwrap.dedent("""
+            targets:
+              VocelloCLI:
+                sources:
+                  - path: App
+                dependencies:
+                  - target: Middle
+              Middle:
+                dependencies:
+                  - target: Leaf
+              Leaf:
+                sources:
+                  - path: Shared/One.swift
+                resources:
+                  - path: Assets
+              NotLinked:
+                sources:
+                  - path: Shared/Other.swift
+        """)
+        self.assertEqual(set(MODULE.cli_inputs(project)), {"App", "Shared/One.swift", "Assets"})
+        self.assertIn("Shared/Renamed.swift", MODULE.cli_inputs(project.replace("One.swift", "Renamed.swift")))
+        with self.assertRaises(MODULE.WorkflowError):
+            MODULE.cli_inputs("targets: {}")
 
     def test_xcuitest_only_changes_skip_the_deterministic_suites(self) -> None:
         """PA-06: no macOS test bundle compiles the XCUITest sources, so only their bundle compiles."""
@@ -422,6 +462,24 @@ class PythonSelectionTests(unittest.TestCase):
         self.assertIn(["./scripts/check_project_inputs.sh", "--local"], plan["commands"])
         self.assertTrue((ROOT / audit).is_file())
 
+    def test_changed_swift_includes_the_metal_package_and_respects_ci_exclusions(self) -> None:
+        metal = "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift"
+        with mock.patch.object(MODULE, "_which", return_value=True), \
+                mock.patch.object(MODULE, "_pinned_version", return_value=None), \
+                mock.patch.object(MODULE, "_installed_version", return_value=None):
+            commands = MODULE.lint_commands([metal], scoped=True)
+            self.assertIn(metal, next(command for command in commands if command[0] == "swiftlint"))
+            with tempfile.TemporaryDirectory() as directory, mock.patch.object(MODULE, "_git", return_value=b""):
+                root = Path(directory)
+                (root / ".swiftlint.yml").write_text("included:\n  - Owned\nexcluded:\n  - Owned/Legacy\n")
+                paths = ["Owned/Added.swift", "Owned/Legacy/Old.swift", "Excluded.swift"]
+                for path in paths:
+                    (root / path).parent.mkdir(exist_ok=True, parents=True)
+                    (root / path).write_text("import Foundation\n")
+                with mock.patch.object(MODULE, "ROOT", root):
+                    selected = next(c for c in MODULE.lint_commands(paths) if c[0] == "swiftlint")
+                self.assertEqual([p for p in selected if p.endswith(".swift")], paths[:1])
+
     def test_dev_ios_variants_and_test_ios_and_package_swiftlint(self) -> None:
         # dev.sh lint includes Packages/VocelloQwen3Core/ Swift files.
         pkg_swift = "Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift"
@@ -515,6 +573,56 @@ class PrimaryPlanStatusTests(unittest.TestCase):
                     mock.patch.object(MODULE, "lanes_for", return_value={}), redirect_stdout(output):
                 MODULE.print_status()
         self.assertIn("branch: detached HEAD\n", output.getvalue())
+
+
+class WhitespaceTests(unittest.TestCase):
+    def test_index_worktree_untracked_and_committed_changes_respect_scope(self):
+        # An enclosing Git hook can export its own index and work tree. Keep
+        # every commit and whitespace policy in the temporary repository.
+        isolated = {k: v for k, v in os.environ.items()
+                    if not k.startswith("GIT_") and k not in {MODULE.SINCE_ENV, MODULE.PATHS_ENV}}
+        isolated.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, isolated, clear=True):
+            root = Path(directory)
+            git = ["git", "-C", directory, "-c", "user.name=Tests", "-c", "user.email=tests@example.invalid"]
+
+            def run(*args):
+                subprocess.run([*git, *args], check=True, capture_output=True)
+
+            def check(*paths, fails=False):
+                with mock.patch.object(MODULE, "ROOT", root), redirect_stdout(io.StringIO()):
+                    checks = MODULE.whitespace_commands(list(paths) or MODULE.changed_paths(), scoped=bool(paths))
+                    if fails:
+                        with self.assertRaises(MODULE.WorkflowError):
+                            MODULE.run_commands(checks)
+                    else:
+                        MODULE.run_commands(checks)
+
+            run("init", "--quiet")
+            main = root / "source.txt"
+            main.write_text("clean\n")
+            run("add", "--", main.name)
+            run("commit", "--quiet", "--no-gpg-sign", "-m", "initial")
+            main.write_text("worktree  \n")
+            check(fails=True)
+            run("add", "--", main.name)
+            main.write_text("clean\n")
+            check(main.name, fails=True)
+            run("commit", "--quiet", "--no-gpg-sign", "-m", "bad whitespace")
+            check(main.name)
+            os.environ[MODULE.SINCE_ENV] = "HEAD~1"
+            check(fails=True)
+            check(main.name, fails=True)
+            clean = root / "new clean.txt"
+            clean.write_text("clean\n")
+            bad = root / "other.txt"
+            bad.write_text("other \n")
+            check(clean.name)
+            check(bad.name, fails=True)
+            os.environ.pop(MODULE.SINCE_ENV)
+            check(fails=True)
+            bad.write_text("repaired\n")
+            check()
 
 
 class CommandRunnerTests(unittest.TestCase):

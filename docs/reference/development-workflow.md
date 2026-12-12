@@ -261,11 +261,17 @@ Stage explicit assigned paths, check the staged diff, run the commit lint and co
 The static `scripts/dev.sh ci` sequence and the required Mac push job also run it. After
 package changes run `scripts/macos_test.sh metal-test --record-receipt` on an Apple10+ Mac
 using the pinned Xcode. Include the [source-bound receipt](testing-runbook.md#metal-4-package-tests)
-with the change so CI can account for an unavailable GPU. `scripts/dev.sh check` compiles the affected XCUITest bundles through
-`scripts/build_ui_test_bundles.sh` when UI-test sources or `project.yml` change; it never runs them.
-It also builds the `vocello` executable (`./scripts/build.sh cli --version`, CI's command) when a
-source the CLI links changes (`Sources/VocelloCLI`, the cores, `Packages/`) or `project.yml` does:
-the macOS test host never compiles the executable's own sources (BKL-75).
+with the change so CI can account for an unavailable GPU.
+
+`scripts/dev.sh check` compiles the affected XCUITest bundles through
+`scripts/build_ui_test_bundles.sh`. Mixed Mac and iOS edits, shared UI helpers and
+`project.yml` select `all`. Single-platform edits select that platform, including the StoreKit
+fixture used by the iOS purchase bundle. This step only compiles the tests.
+
+The check builds `vocello` with `./scripts/build.sh cli --version` for changes to `project.yml`,
+owned packages and the source or resource paths in the CLI target's dependency graph.
+The graph includes shared files that other targets compile by path. A change inside a
+source directory can trigger a build even if an exclusion later removes that file.
 Push CI compiles all four UI test bundles too (`VocelloMacUI`, `VocelloiOSUI`, `VocelloiOSPurchaseUI`, and `VocelloiOSCandidateUI`; `--gate`, after the deterministic builds in their arenas) and never
 runs them. XCUITest-only sources never reach the `swift` lane, since no deterministic bundle or TSan
 subset compiles them: `Tests/VocelloMacUITests` routes to `macos_ui`, which runs `macos-tests` for
@@ -376,13 +382,17 @@ CI while nothing under `scripts/` or `config/` is dirty.
 
 ## Lint and warnings
 
-`scripts/dev.sh lint` runs `git diff --check`, the privacy scan, shellcheck on changed shell,
-`lint_baseline.py ruff` and `pyright` on changed `.py` files, and SwiftLint's low-noise rules in
-`.swiftlint.yml` on changed Swift files under `Sources/`, `Tests/`, and `Packages/VocelloQwen3Core/`
-(advisory locally, where it reports every finding on a changed file; formatting stays Xcode's). Both
-linters are pinned in `config/toolchain.json`; a missing one is reported, not silently skipped, and a
-SwiftLint other than the pin is named (`./scripts/install_pinned_tools.sh swiftlint` installs the pin;
-CI gates it, below). Owned Xcode targets compile with `SWIFT_TREAT_WARNINGS_AS_ERRORS`, so a new
+`scripts/dev.sh lint` and `check` examine whitespace in the working tree
+and index separately. Both check untracked files against `/dev/null`.
+`check --since REF` adds `git diff --check REF...HEAD`. An explicit `--paths` selection
+scopes the whitespace checks to those paths, including deletions.
+
+Lint also runs the privacy scan, shellcheck for changed shell scripts and the Ruff
+and Pyright baseline gates when Python files change. SwiftLint uses the same
+`.swiftlint.yml` inclusion and exclusion lists as CI for changed Swift files,
+including both owned packages and new files. Formatting stays with Xcode.
+See `config/toolchain.json` for pins. The runner reports missing shellcheck and SwiftLint
+and prints the installed SwiftLint version if it differs from the pin. Owned Xcode targets compile with `SWIFT_TREAT_WARNINGS_AS_ERRORS`, so a new
 warning fails the local build before it reaches CI. Flaky tests go into `config/test-quarantine.json`
 (`Tests/VocelloCoreTests/TestQuarantine.swift` for XCTest, the pytest node id for Python); push CI
 sets `VOCELLO_QUARANTINE=1` and skips them, nightly runs them, and `scripts/repo_invariants.sh`

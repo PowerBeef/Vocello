@@ -1856,7 +1856,14 @@ state, batch width and backend when comparing results.
   operation number. `memoryMetrics.events` derives from those marks. Boundary samples can
   supplement them when a sampler is running.
 - **Batch and retry attribution** uses separate recorders and clocks. Admitted batch slots
-  observe the same model load and cold or warm state. Each slot seals its own record on
+  observe the same load on their own clocks for memory qualification. The load start and
+  completion marks carry `batchModelLoadOwner` (the first generation ID) and
+  `batchModelLoadRole` (`owner` or `shared`). Count only the owner for load costs and
+  shared load failures. All slots that waited on that load retain its true cold or warm
+  state. A single attempt takes its initial state from residency before entering the
+  running state, then uses the actual load result in both the engine row and the failure
+  log. The allocation retry starts cold after unloading, keeps the operation number and
+  increments the attempt index. Each slot seals its own record on
   completion, refusal, failure or cancellation. A shared preparation failure seals all slots.
   An injected recorder exposes the most recently completed operation's marks.
 - **Pressure and relief** are separate observations. A critical signal precedes cancellation.

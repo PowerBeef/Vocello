@@ -419,6 +419,8 @@ for index, row in enumerate(rows):
         }
         XCTAssertEqual(rows.map(\.finishReason), ["failed", "cancelled"])
         XCTAssertEqual(rows.map { $0.requestReceipt?.retryAttempt }, [0, 1])
+        XCTAssertEqual(rows.map { $0.requestReceipt?.warmState }, [.warm, .warm])
+        XCTAssertEqual(rows.map(\.warmState), [.warm, .warm])
         XCTAssertEqual(rows.map { $0.requestReceipt?.operationGeneration }, [77, 78])
         XCTAssertEqual(rows.map(\.generationID), sessions.map { $0.generationID.uuidString })
         for row in rows {
@@ -430,6 +432,56 @@ for index, row in enumerate(rows):
         try checkMemoryReport(sink)
     }
 
+    func testBatchObservesOneLoadIncludingTransientMemoryOnEverySlotClock() async throws {
+        let sessions = (0 ..< 3).map { index in
+            let recorder = NativeTelemetryRecorder(clock: .init())
+            return MLXTTSEngine.Metal4TelemetrySession(
+                generationID: UUID(), operationGeneration: UInt64(42 + index), recorder: recorder,
+                sampler: NativeTelemetrySampler(clock: recorder.clock, sampleIntervalMS: 5, processRole: .engine),
+                diagnosticAppSupportBox: DiagnosticAppSupportBox()
+            )
+        }
+        for session in sessions { await session.sampler?.start() }
+        var calls = 0
+        let loaded = await MLXTTSEngine.observeBatchModelLoad(sessions: sessions) {
+            calls += 1
+            let transient = Data(repeating: 0x5A, count: 8 * 1_024 * 1_024)
+            defer { withExtendedLifetime(transient) {} }
+            await Task.yield()
+            for session in sessions { await session.sampler?.captureBoundary("transient_load_fixture") }
+            return 7
+        }
+        XCTAssertEqual(loaded, 7)
+        XCTAssertEqual(calls, 1)
+        // Stop all three detached sampling loops before any throwing assertion.
+        var results: [([NativeTelemetryStageMark], TelemetrySummary, [TelemetrySample])] = []
+        for session in sessions {
+            let marks = await session.recorder?.snapshot() ?? []
+            if let result = await session.sampler?.stop(stageMarks: marks) {
+                results.append((marks, result.summary, result.samples))
+            }
+        }
+        XCTAssertEqual(results.count, sessions.count)
+        for (index, (marks, summary, samples)) in results.enumerated() {
+            XCTAssertEqual(marks.map(\.stage), ["startup.model_load_started", "startup.model_loaded"])
+            for mark in marks {
+                XCTAssertEqual(mark.metadata["batchModelLoadOwner"], sessions[0].generationID.uuidString)
+                XCTAssertEqual(mark.metadata["batchModelLoadRole"], index == 0 ? "owner" : "shared")
+            }
+            XCTAssertEqual(samples.compactMap(\.boundary), [
+                "before_model_load", "transient_load_fixture", "after_model_load"
+            ])
+            let transient = try XCTUnwrap(samples.first { $0.boundary == "transient_load_fixture" })
+            let instant = try XCTUnwrap(transient.tNS)
+            XCTAssertLessThanOrEqual(try XCTUnwrap(marks.first?.tNS), instant)
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(marks.last?.tNS), instant)
+            let footprint = try XCTUnwrap(transient.physFootprintMB)
+            XCTAssertGreaterThan(footprint, 0)
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(summary.physFootprintPeakMB), footprint)
+            XCTAssertEqual(transient.stage, "startup.model_load_started")
+        }
+    }
+
     func testMissingMetalModelRetainsColdReceiptsForAllAdmittedSlots() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -438,19 +490,21 @@ for index, row in enumerate(rows):
         let engine = try memoryEventEngine(root: root, observer: observer)
         defer { engine.stop() }
         try await engine.initialize(appSupportDirectory: root)
-        let requests = (0 ..< 3).map { index in
+        let requests = (0 ..< 4).map { index in
             GenerationRequest(
                 mode: .custom, modelID: "pro_custom_speed", text: "Test",
                 outputPath: root.appendingPathComponent("\(index).wav").path, shouldStream: false,
                 payload: .custom(speakerID: "serena", deliveryStyle: nil), generationID: UUID(), seed: 19790615
             )
         }
+        for request in requests.prefix(2) {
+            do {
+                _ = try await engine.generate(request)
+                XCTFail("An empty model store cannot generate")
+            } catch { XCTAssertFalse(error is CancellationError) }
+        }
         do {
-            _ = try await engine.generate(requests[0])
-            XCTFail("An empty model store cannot generate")
-        } catch { XCTAssertFalse(error is CancellationError) }
-        do {
-            _ = try await engine.generateBatch(Array(requests.dropFirst()))
+            _ = try await engine.generateBatch(Array(requests.dropFirst(2)))
             XCTFail("An empty model store cannot generate a batch")
         } catch { XCTAssertFalse(error is CancellationError) }
         let marks = await observer.snapshot()
@@ -464,22 +518,23 @@ for index, row in enumerate(rows):
         let rows = try Data(contentsOf: sink).split(separator: 10).map {
             try JSONDecoder().decode(GenerationTelemetryRecord.self, from: Data($0))
         }
-        let count = engine.preferredParallelBatchSize > 1 ? 3 : 2
+        let count = engine.preferredParallelBatchSize > 1 ? 4 : 3
         XCTAssertEqual(rows.map(\.generationID), requests.prefix(count).compactMap { $0.generationID?.uuidString })
         XCTAssertEqual(rows.compactMap { $0.requestReceipt?.operationGeneration }, (1 ... count).map { UInt64($0) })
-        for row in rows {
+        for (index, row) in rows.enumerated() {
             XCTAssertEqual(row.warmState, .cold)
+            XCTAssertEqual(row.requestReceipt?.warmState, .cold)
+            XCTAssertEqual(row.requestReceipt?.retryAttempt, 0)
             XCTAssertEqual(row.finishReason, "failed")
-            XCTAssertTrue(row.stageMarks.contains { $0.stage == "startup.model_load_started" })
+            let load = try XCTUnwrap(row.stageMarks.first { $0.stage == "startup.model_load_started" })
+            if index >= 2, count == 4 {
+                XCTAssertEqual(load.metadata["batchModelLoadOwner"], requests[2].generationID?.uuidString)
+                XCTAssertEqual(load.metadata["batchModelLoadRole"], index == 2 ? "owner" : "shared")
+            } else {
+                XCTAssertNil(load.metadata["batchModelLoadOwner"])
+            }
             XCTAssertFalse(row.stageMarks.contains { $0.stage == "startup.model_loaded" })
         }
-    }
-
-    func testRetryAfterUnloadCannotInheritRunningWarmState() {
-        let running = EngineLoadState.running(modelID: "custom", label: "test", fraction: nil)
-        XCTAssertEqual(MLXTTSEngine.attemptWarmState(loadState: running, modelID: "custom", retryAttempt: 1), .cold)
-        XCTAssertEqual(MLXTTSEngine.attemptWarmState(loadState: .loaded(modelID: "custom"),
-                                                    modelID: "custom", retryAttempt: 0), .warm)
     }
 
     func testSilentReferenceStopsBatchBeforeLoadingAndOnlyFailsItsOwnSlot() async throws {

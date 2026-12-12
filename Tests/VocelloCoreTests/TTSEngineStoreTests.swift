@@ -1981,6 +1981,73 @@ final class TTSEngineStoreTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testFailureJournalUsesResidencyAfterDismissalAndRealLoadOnAllocationRetry() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let engine = MLXTTSEngine(
+            modelRegistry: try ContractBackedModelRegistry(manifestURL: contractURL),
+            modelAssetStore: LocalModelAssetStore(rootDirectory: root.appendingPathComponent("models"), descriptors: []),
+            audioPreparationService: NativeAudioPreparationService(),
+            documentIO: LocalDocumentIO(importedReferenceDirectory: root.appendingPathComponent("imported")),
+            streamSessionsDirectory: root.appendingPathComponent("streams"),
+            loadCoordinator: PrewarmedSessionStubCoordinator(),
+            streamingSessionFactory: { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
+                ClosureGenerationOutputAdapter { _ in
+                    attempts.withLock { $0 += 1 }
+                    throw VocelloQwen3RuntimeFailure.allocation
+                }
+            },
+            idleUnloadDelayOverride: Self.residentIdleWindow
+        )
+        defer { engine.stop() }
+        try await engine.initialize(appSupportDirectory: root)
+
+        // Dismissing the error leaves the model resident. This custom-only
+        // coordinator rejects Clone before reading a file or reloading.
+        try await engine.loadModel(id: "pro_base_speed")
+        engine.setVisibleError("fixture")
+        engine.clearVisibleError()
+        XCTAssertEqual(engine.loadState, .idle)
+        let unused = root.appendingPathComponent("unused.wav")
+        let cloneID = UUID()
+        do {
+            _ = try await engine.generate(GenerationRequest(
+                mode: .clone, modelID: "pro_base_speed", text: "Test",
+                outputPath: root.appendingPathComponent("clone.wav").path, shouldStream: false,
+                payload: .clone(reference: CloneReference(audioPath: unused.path)), generationID: cloneID
+            ))
+            XCTFail("Unsupported Clone must fail before loading")
+        } catch { XCTAssertTrue(error is NativeRuntimeError) }
+        XCTAssertEqual(attempts.withLock { $0 }, 0)
+
+        // Although the model is already loaded, this stub reports a fresh
+        // load each time. Both failures must reflect those actual cold loads.
+        try await engine.loadModel(id: "pro_custom")
+        let customID = UUID()
+        do {
+            _ = try await engine.generate(GenerationRequest(
+                mode: .custom, modelID: "pro_custom", text: "Test",
+                outputPath: root.appendingPathComponent("retry.wav").path, shouldStream: false,
+                payload: .custom(speakerID: "aiden", deliveryStyle: nil), generationID: customID
+            ))
+            XCTFail("Expected both allocation attempts to fail")
+        } catch { XCTAssertFalse(error is CancellationError) }
+        XCTAssertEqual(attempts.withLock { $0 }, 2)
+        let rows = GenerationFailureDiagnosticLogger.shared.read(appSupportDirectory: root)
+        guard TelemetryGate.resolvedEnabled else {
+            XCTAssertTrue(rows.isEmpty)
+            return
+        }
+        let receipts = rows.compactMap(\.requestReceipt)
+        XCTAssertEqual(receipts.map(\.generationID), [cloneID, customID, customID].map(\.uuidString))
+        XCTAssertEqual(receipts.map(\.warmState), [.warm, .cold, .cold])
+        XCTAssertEqual(receipts.map(\.operationGeneration), [1, 2, 2])
+        XCTAssertEqual(receipts.map(\.retryAttempt), [0, 0, 1])
+    }
+
     /// RF-69 (B-05): an allocation retry inside `MLXTTSEngine.generate` clears
     /// Mac Qwen3 runtime caches (`forMemoryRelief: true`) before retrying.
     @MainActor

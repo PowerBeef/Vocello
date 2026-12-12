@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import html
 import importlib.util
 import io
@@ -124,6 +125,66 @@ class GenerateReadmeChartsTests(unittest.TestCase):
             self.assertIn(preview.mac.preview_record, svg, name)
             self.assertIn(preview.ios.baseline_record, svg, name)
             self.assertIn(preview.ios.preview_record, svg, name)
+
+    def test_preview_table_and_both_svg_sizes_derive_timings_from_the_same_takes(self) -> None:
+        preview = MODULE.v4_preview_comparison()
+        assert preview is not None
+        # Distinct synthetic values exercise rounding, mode order and inversion before rounding.
+        ios = dataclasses.replace(
+            preview.ios,
+            preview_warm_rtf={"clone": 0.659, "design": 0.353, "custom": 0.254},
+            preview_cold_load_ms={"clone": 789, "design": 543, "custom": 321},
+            preview_warm_cpu_s={"clone": 0.118, "design": 0.092, "custom": 0.075},
+        )
+        mac = dataclasses.replace(preview.mac, preview_cold_ttfc_ms=None, preview_clone_warm_ttfc_ms=None)
+        changed = dataclasses.replace(preview, mac=mac, ios=ios)
+        block = MODULE.v4_readme_block(changed)
+        self.assertIn("0.254 / 0.353 / 0.659", block)
+        self.assertIn("321 / 543 / 789", block)
+        self.assertIn("75 / 92 / 118", block)
+        for platform in (mac, ios):
+            for run_id in (platform.baseline_run_id, platform.preview_run_id):
+                self.assertIn(f"benchmarks/runs/memory-qualification/{run_id}.json", block)
+        for narrow in (False, True):
+            chart = MODULE.art.v4_speed_comparison(changed, narrow=narrow)
+            description = MODULE.art.v4_speed_alt_text(changed)
+            self.assertIn(html.escape(description, quote=False), chart)
+            self.assertIn(description, block)
+            for number in ("321–789 ms", "75–118 ms", "1.5–3.9"):
+                self.assertIn(number, description)
+                self.assertIn(number, chart.split("</desc>", 1)[1])
+            self.assertIn("Unavailable", chart.split("</desc>", 1)[1])
+
+    def test_preview_excludes_the_first_load_and_rejects_incomplete_warm_takes(self) -> None:
+        preview = MODULE.v4_preview_comparison()
+        assert preview is not None
+        run = json.loads((MODULE.MEMORY_RECORDS_DIR / f"{preview.ios.preview_run_id}.json").read_text())
+        custom = [take for take in run["takes"] if take["mode"] == "custom"]
+        custom[0]["metrics"]["rtf"] = 9.0
+        for take in custom[1:]:
+            take["metrics"]["rtf"] = 0.25
+        self.assertEqual(MODULE._extract_platform_metrics(run, run).preview_warm_rtf["custom"], 0.25)
+        custom[1]["metrics"]["rtf"] = 0.0
+        with self.assertRaisesRegex(ValueError, "invalid warm RTF"):
+            MODULE._extract_platform_metrics(run, run)
+        run["takes"] = [take for take in run["takes"] if take not in custom[1:]]
+        with self.assertRaisesRegex(ValueError, "warm take"):
+            MODULE._extract_platform_metrics(run, run)
+
+    def test_preview_with_missing_records_never_overwrites_tracked_art(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(MODULE, "OUTPUT_DIR", Path(directory)),
+            mock.patch.object(MODULE, "README_PATH", Path(directory) / "README.md"),
+            mock.patch.object(MODULE, "v4_preview_comparison", return_value=None),
+            mock.patch("sys.argv", ["generate_readme_charts.py"]),
+        ):
+            MODULE.README_PATH.write_text((ROOT / "README.md").read_text(encoding="utf-8"), encoding="utf-8")
+            chart = Path(directory) / "v4-speed-comparison.svg"
+            chart.write_text("original", encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "preview evidence"):
+                MODULE.main()
+            self.assertEqual(chart.read_text(encoding="utf-8"), "original")
 
     def test_rtf_chart_uses_the_standard_definition(self) -> None:
         for name in ("rtf-by-mode.svg", "rtf-by-mode-narrow.svg"):

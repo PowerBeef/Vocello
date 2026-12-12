@@ -37,6 +37,9 @@ Data provenance:
     the anchor's release (MiB shown as GB, as Activity Monitor does).
   - The calls to action take their version and minimum OS from
     config/public-product-facts.json.
+  - The 4.0 preview shows separate, memory-qualified records. The table,
+    SVG figures and accessible descriptions use the same per-mode values.
+    Their comparison keys can differ, so never pool runs or estimate gains.
 
 Usage:
   python3 scripts/generate_readme_charts.py            # rebuild
@@ -47,6 +50,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import statistics
 import sys
@@ -353,6 +357,50 @@ def readme_block(medians: dict[str, float], models: str | None = None) -> str:
     ])
 
 
+def _preview_table(data: art.V4PreviewComparison) -> list[str]:
+    """Keep the accessible table, run links and chart values together on refresh."""
+    def modes(values: dict[str, float], spec: str, scale: int = 1) -> str:
+        return " / ".join(format(values[mode] * scale, spec) for mode in MODES)
+
+    def ms(value: float | None) -> str:
+        return f"{value:,.0f}" if value is not None else "Unavailable"
+
+    def record(run_id: str) -> str:
+        return f"[{run_id[-8:]}](benchmarks/runs/memory-qualification/{run_id}.json)"
+
+    lines = [
+        "Values appear in **Built-in Voice / Voice Design / Voice Cloning** order unless a row names one mode.",
+        "",
+        f"| Metric | {data.baseline_version} (MLX) | {data.preview_version} preview (Metal 4, build {data.preview_build}) |",
+        "| --- | --- | --- |",
+    ]
+    for label, metrics in (("Mac", data.mac), ("iPhone", data.ios)):
+        lines.extend([
+            f"| {label} peak footprint (MiB) | {modes(metrics.baseline_peak_mb, ',.0f')} "
+            f"| {modes(metrics.preview_peak_mb, ',.0f')} |",
+            f"| {label} warm RTF | {modes(metrics.baseline_warm_rtf, '.3f')} "
+            f"| {modes(metrics.preview_warm_rtf, '.3f')} |",
+            f"| {label} warm CPU time (ms) | {modes(metrics.baseline_warm_cpu_s, ',.0f', 1000)} "
+            f"| {modes(metrics.preview_warm_cpu_s, ',.0f', 1000)} |",
+        ])
+    lines.extend([
+        f"| iPhone first model load (ms) | {modes(data.ios.baseline_cold_load_ms, ',.0f')} "
+        f"| {modes(data.ios.preview_cold_load_ms, ',.0f')} |",
+        f"| Mac first chunk, cold Built-in Voice (ms) | {ms(data.mac.baseline_cold_ttfc_ms)} "
+        f"| {ms(data.mac.preview_cold_ttfc_ms)} |",
+        f"| Mac first chunk, warm Voice Cloning (ms) | {ms(data.mac.baseline_clone_warm_ttfc_ms)} "
+        f"| {ms(data.mac.preview_clone_warm_ttfc_ms)} |",
+        "",
+        "Warm values are medians after the first take in each mode. Real-time factor (RTF) is wall time "
+        "divided by audio duration. Lower is faster. Peak footprint includes all takes.",
+        "",
+        f"Memory qualification records for **{data.mac.hardware}** "
+        f"({record(data.mac.baseline_run_id)}, {record(data.mac.preview_run_id)}) and **{data.ios.hardware}** "
+        f"({record(data.ios.baseline_run_id)}, {record(data.ios.preview_run_id)}), stable version first.",
+    ])
+    return lines
+
+
 def v4_readme_block(preview: art.V4PreviewComparison) -> str:
     mem_alt = art.v4_memory_alt_text(preview)
     spd_alt = art.v4_speed_alt_text(preview)
@@ -367,6 +415,9 @@ def v4_readme_block(preview: art.V4PreviewComparison) -> str:
         '  <source media="(max-width: 700px)" srcset="docs/readme/v4-speed-comparison-narrow.svg">',
         f'  <img src="docs/readme/v4-speed-comparison.svg" width="100%" alt="{spd_alt}">',
         "</picture>",
+        "",
+        *_preview_table(preview),
+        "",
         V4_README_MARKERS[1],
     ])
 
@@ -382,10 +433,12 @@ def render_readme(medians: dict[str, float], models: str | None = None,
     rendered = head + readme_block(medians, models) + tail
     if v4_preview is not None:
         v4_start, v4_end = V4_README_MARKERS
-        if rendered.count(v4_start) == 1 and rendered.count(v4_end) == 1:
-            v4_head, v4_rest = rendered.split(v4_start, 1)
-            _, v4_tail = v4_rest.split(v4_end, 1)
-            rendered = v4_head + v4_readme_block(v4_preview) + v4_tail
+        if (rendered.count(v4_start) != 1 or rendered.count(v4_end) != 1
+                or rendered.index(v4_start) > rendered.index(v4_end)):
+            raise SystemExit("error: README.md must contain exactly one ordered v4-preview marker pair")
+        v4_head, v4_rest = rendered.split(v4_start, 1)
+        _, v4_tail = v4_rest.split(v4_end, 1)
+        rendered = v4_head + v4_readme_block(v4_preview) + v4_tail
     return rendered
 
 
@@ -525,6 +578,8 @@ def _latest_memory_record(platform: str, profile: str, version: str,
                 continue
         if (run.get("status") == "passed"
                 and run.get("platform") == platform
+                and run.get("rtfDefinition") == "wall/audio"
+                and (payload.get("toolchain") or {}).get("optimization") == "-O"
                 and (payload.get("hardware") or {}).get("profileID") == profile
                 and (payload.get("evidence") or {}).get("memoryQualified") is True
                 and app_version == version):
@@ -541,6 +596,13 @@ def _extract_platform_metrics(baseline: dict, preview: dict) -> art.V4PlatformMe
             mode = take.get("mode")
             if mode in MODES:
                 grouped.setdefault(mode, []).append(take)
+        for mode in MODES:
+            if len(grouped.get(mode, [])) < 2:
+                raise ValueError(f"{payload['run']['id']} needs a first and a warm take for {mode}")
+            for take in grouped[mode][1:]:
+                value = take["metrics"]["rtf"]
+                if not math.isfinite(value) or value <= 0:
+                    raise ValueError(f"{payload['run']['id']} has invalid warm RTF for {mode}")
         return grouped
 
     base_modes = per_mode(baseline)
@@ -554,7 +616,7 @@ def _extract_platform_metrics(baseline: dict, preview: dict) -> art.V4PlatformMe
 
     def warm_rtf(grouped: dict[str, list[dict]]) -> dict[str, float]:
         return {
-            m: statistics.median(float(t["metrics"]["rtf"]) for t in (grouped[m][1:] or grouped[m]))
+            m: statistics.median(float(t["metrics"]["rtf"]) for t in grouped[m][1:])
             for m in MODES
         }
 
@@ -568,7 +630,7 @@ def _extract_platform_metrics(baseline: dict, preview: dict) -> art.V4PlatformMe
         return {
             m: statistics.median(
                 float(t["metrics"]["cpuUserSeconds"]) + float(t["metrics"]["cpuSystemSeconds"])
-                for t in (grouped[m][1:] or grouped[m])
+                for t in grouped[m][1:]
             )
             for m in MODES
         }
@@ -593,16 +655,10 @@ def _extract_platform_metrics(baseline: dict, preview: dict) -> art.V4PlatformMe
         for t in preview.get("takes") or []
         if isinstance((t.get("metrics") or {}).get("peakProcessBudgetUtilization"), (int, float))
     ]
-    prev_headrooms = [
-        float(t["metrics"]["minimumHeadroomMB"]) / 1024.0
-        for t in preview.get("takes") or []
-        if isinstance((t.get("metrics") or {}).get("minimumHeadroomMB"), (int, float))
-    ]
-
     return art.V4PlatformMetrics(
         hardware=_preview_hardware_label(preview),
-        baseline_record=str(baseline["run"]["id"])[-8:],
-        preview_record=str(preview["run"]["id"])[-8:],
+        baseline_run_id=str(baseline["run"]["id"]),
+        preview_run_id=str(preview["run"]["id"]),
         baseline_peak_mb=peak_mb(base_modes),
         preview_peak_mb=peak_mb(prev_modes),
         baseline_warm_rtf=warm_rtf(base_modes),
@@ -617,16 +673,15 @@ def _extract_platform_metrics(baseline: dict, preview: dict) -> art.V4PlatformMe
         preview_clone_warm_ttfc_ms=statistics.median(prev_clone_warm_ttfc) if prev_clone_warm_ttfc else None,
         baseline_budget_pct=max(base_budgets) if base_budgets else None,
         preview_budget_pct=max(prev_budgets) if prev_budgets else None,
-        preview_min_headroom_gb=min(prev_headrooms) if prev_headrooms else None,
     )
 
 
 def v4_preview_comparison(records_dir: Path | None = None,
                           facts_path: Path | None = None) -> art.V4PreviewComparison | None:
-    """Compare stable release vs unpublished candidate on Mac and iPhone when all 4 records exist."""
+    """Show independent Mac and iPhone snapshots when all four runs fit the shared labels."""
     facts = json.loads((facts_path or FACTS_PATH).read_text(encoding="utf-8"))
     candidate = facts.get("candidateRelease")
-    if not isinstance(candidate, dict):
+    if not isinstance(candidate, dict) or candidate.get("distributionStatus") != "unpublished":
         return None
     stable_mac_ver = str(facts["stableMacRelease"]["version"])
     stable_ios_ver = str(facts["ios"]["version"])
@@ -650,6 +705,9 @@ def v4_preview_comparison(records_dir: Path | None = None,
 
     preview_major_minor = release_minor(mac_prev)
     preview_build = str((mac_prev.get("toolchain") or {}).get("appBuild") or "")
+    if (stable_mac_ver != stable_ios_ver or not preview_build
+            or str(ios_prev["toolchain"].get("appBuild")) != preview_build):
+        raise ValueError("README preview needs matching stable versions and matching preview builds")
     return art.V4PreviewComparison(
         baseline_version=stable_mac_ver,
         preview_version=preview_major_minor,
@@ -678,6 +736,7 @@ def main() -> int:
     medians, _ = load_rtf_medians(pool)
     readme = render_readme(medians, pool_model_label(pool), preview)
     on_disk = {path.relative_to(OUTPUT_DIR).as_posix() for path in OUTPUT_DIR.rglob("*.svg")}
+    missing_preview = preview is None and any(marker in readme for marker in V4_README_MARKERS)
     if args.check:
         stale = [
             name for name, content in rendered.items()
@@ -686,7 +745,9 @@ def main() -> int:
         ]
         stale += [f"{name} (not generated; delete it)" for name in sorted(on_disk - set(rendered))]
         if README_PATH.read_text(encoding="utf-8") != readme:
-            stale.append("README.md (rtf-chart block)")
+            stale.append("README.md (benchmark blocks)")
+        if missing_preview:
+            stale.append("README.md (v4-preview markers without complete evidence)")
         if stale:
             print(f"error: README charts are stale: {', '.join(sorted(stale))}", file=sys.stderr)
             print(
@@ -698,6 +759,8 @@ def main() -> int:
         print(f"README charts: fresh ({len(rendered)} files + README block)")
         return 0
 
+    if missing_preview:
+        raise SystemExit("error: restore the preview evidence or retire its README section before regeneration")
     for name in sorted(on_disk - set(rendered)):
         (OUTPUT_DIR / name).unlink()
     for name, content in rendered.items():

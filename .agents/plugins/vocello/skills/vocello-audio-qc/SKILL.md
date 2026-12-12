@@ -11,9 +11,10 @@ Report execution, coverage, scoring identity and detected defects separately. Pr
 (NOT_ASSESSED), 3 (warn), 2 (error), 1 (fail) and 0 (assessed pass). Fast QC gates takes.
 Keep raw per-take reports, audio, prompts and transcripts local and out of chat.
 
-For changes to samples inspect `python3 scripts/quality_screen.py --help` and the registered RF-57
-plan. Require its fixed seeds and independent self-test noise floor. Use committed checkpoints
-and a quiet host before generation. Never change thresholds or relabel a failed screen.
+For sample changes inspect `"$(python3 scripts/select_python.py)" scripts/quality_screen.py --help`
+and the registered RF-57 plan. Require fixed seeds, a per-take repeat and an independent noise
+floor on the same baseline. Verify the optimized build receipt, committed checkpoint, agent list
+and worker leases before using `QVOICE_LEAD_ONLY=1` for generation and scoring. Never change thresholds or relabel a failed screen.
 
 ## Optional RF-72 workflow in Antigravity
 

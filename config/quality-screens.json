@@ -3467,6 +3467,79 @@
         }
       }
     },
+    "hash-merges": {
+      "version": 1,
+      "kind": "custom",
+      "mode": "custom",
+      "variant": "speed",
+      "description": "RF-57 punctuation parity screen for N08. The seven languages use pinned CC0 calibration scripts of 9 to 16 words. Each language has four cycles, with repeated number signs in 32 headings, four single-sign controls and four plain controls. The speaker rotates with the script and language. No clone references are used.",
+      "languages": [
+        "english",
+        "french",
+        "german",
+        "spanish",
+        "italian",
+        "portuguese",
+        "russian"
+      ],
+      "speakers": [
+        "aiden",
+        "ryan",
+        "serena",
+        "vivian",
+        "dylan"
+      ],
+      "scriptsPerLanguage": 40,
+      "minimumWords": 9,
+      "maximumWords": 16,
+      "scriptSplit": "calibration",
+      "requestLanguage": "script",
+      "hashRunLengths": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        8,
+        16,
+        2,
+        1,
+        0
+      ],
+      "noisePopulation": "hash-affected",
+      "rules": {
+        "hash-bpe-parity": {
+          "recorded": "2026-12-12",
+          "question": "Does preserving the Qwen BPE merges that start with a number sign protect spoken content and leave unaffected scripts unchanged?",
+          "arms": "Use the installed CustomVoice hybrid, optimized CLI and the full 280-take plan. A runs seed set 1 on the committed baseline. Repeat A once and measure its independent noise floor against seed set 2 before changing the loader. B uses the candidate on seed set 1. Use fresh directories, clean commits and no runtime overrides.",
+          "population": "hash-affected",
+          "requires": "Prove the real Swift encoder matches upstream IDs. Require a repeatable baseline, identical outcomes and PCM on the 56 controls, a change among 224 affected headings, complete paired ASR results from both families, and zero failed CLI invocations. Fast QC refusals count against the arm. The floor is measured on the same affected headings.",
+          "seedSet": 1,
+          "noiseSeedSet": 2,
+          "requiresSelfTest": true,
+          "requiresIdenticalControls": true,
+          "maximumFloorShareOfMargin": 0.75,
+          "maximumExtraGrossFailures": 4,
+          "maximumExtraRefusals": 0,
+          "guards": {
+            "errorRateBetterFamily": {
+              "higherIsBetter": false,
+              "margin": 0.04
+            },
+            "errorRate:asr.qwen3-asr-1.7b": {
+              "higherIsBetter": false,
+              "margin": 0.05
+            },
+            "errorRate:asr.whisper-large-v3": {
+              "higherIsBetter": false,
+              "margin": 0.05
+            }
+          },
+          "expected": "Ordinary speech should be unchanged. For affected headings, punctuation is excluded from the lexical reference. The two recognizers measure omissions, insertions and substitutions separately. Allow up to 4 extra gross failures in 224 affected scripts, below two percentage points, and no increase in Fast QC refusals.",
+          "decision": "ADOPT only if all requirements hold and no harmful 95% interval extends past its margin. REJECT if a whole interval exceeds a margin, controls change, or gross failures or refusals exceed their allowances. Missing or noisy evidence is INCONCLUSIVE. Identical affected takes are INERT. Only ADOPT plus exact token parity permits changing the production recipe. The screen cannot establish listener preference."
+        }
+      }
+    },
     "custom-short": {
       "version": 1,
       "kind": "custom",

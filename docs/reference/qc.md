@@ -581,6 +581,29 @@ PY="$(python3 scripts/select_python.py)"
 - **A rule is recorded before its takes exist.** `config/quality-screens.json` holds each screen's
   population and rules; `compare --rule` refuses a rule without its recorded date. The verdicts are
   ADOPT, REJECT, INCONCLUSIVE and INERT (two arms meant to differ made the same samples).
+- **Recorded evidence.** Use the repository Python and run `scripts/build.sh cli-optimized`
+  from the clean checkpoint before generating. Check the worker list, host leases and other
+  sessions before declaring `QVOICE_LEAD_ONLY=1` for `run` and `score`. Both commands check
+  host conditions and hold the native lock. Cache-only scoring uses the existing record-only
+  host load policy. Only explicit `--env` overrides
+  reach the CLI. A repeat must reproduce each PCM digest or the same refusal on the same take.
+  An operational failure invalidates repeatability. Noise requires two distinct seed sets on
+  the same build and settings. Scores bind to the plan, outcomes and current QC runner IDs.
+  For older arms, rerun `score --cache-only` against the original audio to refresh the record
+  when the runner identities still match. Otherwise score the arm again.
+- **Hash merges (N08, RF-57).** `hash-merges` uses 280 built-in voice headings across seven
+  languages. Each has 32 scripts beginning with two to sixteen number signs and eight controls
+  with one or none. Two ASR families measure word errors after punctuation normalization.
+  Direct encoder tests establish token parity. The registered rule in
+  `config/quality-screens.json` fixes both seed sets, the allowed changes and the 224-script
+  population used for the decision and its noise floor. All 56 controls must reproduce.
+  Before changing samples, run `base` and `repeat` on seed set 1 and `noise` on set 2.
+  Score `base` and `noise`, compare `base` against `repeat` with `--expect identical`, then
+  against `noise` with `--expect noise --b-run <seed-2-dir>`. After a successful self-test
+  and an adequate floor, generate and score the candidate at its clean checkpoint on set 1.
+  Use `compare --run <seed-1-dir> --a base --b candidate --rule hash-bpe-parity --repeat repeat
+  --floor <seed-1-dir>/compare-base-vs-noise.json`. Leave the current recipe in place unless
+  both the screen and token parity checks support adoption.
 - **The clone screen (version 1)** is 48 saved voices enrolled from licensed human clips (six
   languages, eight speakers each), each asked for three scripts in its language and one in
   another: 192 takes, about six minutes to generate and fifteen to score on the M6.

@@ -15,8 +15,9 @@ around those defects:
 - every planned take has an outcome, and a take that was refused or failed
   counts against its arm instead of leaving the average;
 - identity is the PCM digest (a WAV's bytes carry its creation time);
-- scoring is the QC v2 runners for the two ASR families and the speaker model,
-  and a take without all three results fails the scoring step;
+- both ASR families score every generated take. Reference and long-form
+  screens also require the speaker model. Cached results must match the
+  audio, variant and runner identity.
 - the edit rate is a true one (substitutions, deletions and insertions over the
   reference length), per family;
 - an arm records what it was: its environment overrides, the executable's
@@ -37,6 +38,7 @@ benchmark-history evidence.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -58,7 +60,6 @@ SCHEMA_VERSION = 1
 CONFIG = ROOT / "config/quality-screens.json"
 SCRIPT_POOL = ROOT / "config/audio-qc-script-pool.json"
 CORPORA = ROOT / "build/cache/audio-qc-corpora"
-QC_RESULTS = ROOT / "build/cache/qc/results"
 ASR_MODELS = ("asr.qwen3-asr-1.7b", "asr.whisper-large-v3")
 SPEAKER_MODEL = "speaker.redimnet2-plus"
 # Compared by character: no spaces between words, or spacing that varies.
@@ -426,28 +427,44 @@ def short_sentences(language: str, maximum_words: int) -> list[tuple[str, str]]:
 
 
 def build_custom_plan(screen: dict, seed_set: int, languages: list[str] | None = None) -> dict:
-    """Single Built-in Voice takes of short scripts (D6): per language,
-    `scriptsPerLanguage` short sentences (`short_sentences`, at most
-    `maximumWords` words), each spoken once by the next of `speakers` and sent
-    with the request language `requestLanguage`. A script is its own cluster
-    (`voice`)."""
+    """Single Built-in Voice takes. D6 uses short sentences. The punctuation
+    screen uses a pinned subset of the existing calibration pool, with the
+    hash count recorded on each take. Each script is one cluster."""
     order = list(screen["languages"])
     selected = languages or order
     unknown = [language for language in selected if language not in order]
     if unknown:
         raise ScreenError(f"not in the screen: {', '.join(unknown)}")
+    if len(selected) != len(set(selected)):
+        raise ScreenError("duplicate custom-screen language")
     count, speakers = screen["scriptsPerLanguage"], screen["speakers"]
+    lengths = screen.get("hashRunLengths")
+    if lengths is not None:
+        if (not lengths or count % len(lengths) or any(type(n) is not int or n < 0 for n in lengths)
+                or 0 not in lengths or not any(n >= 2 for n in lengths)):
+            raise ScreenError("hash runs require complete cycles with repeated signs and plain controls")
+        pool = [entry for entry in read_json(SCRIPT_POOL)["entries"]
+                if entry["split"] == screen["scriptSplit"] and "#" not in entry["text"]
+                and screen["minimumWords"] <= len(entry["text"].split()) <= screen["maximumWords"]]
     takes = []
     for language in selected:
-        candidates = short_sentences(language, screen["maximumWords"])
+        if lengths is None:
+            candidates = short_sentences(language, screen["maximumWords"])
+        else:
+            candidates = [(entry["id"], entry["text"]) for entry in pool if entry["language"] == language]
         candidates.sort(key=lambda candidate: rank(f"{screen['name']}|{language}|script|{candidate[0]}"))
         if len(candidates) < count:
             raise ScreenError(f"{language}: fewer than {count} short sentences")
         offset = order.index(language)
         for index, (script_id, text) in enumerate(candidates[:count]):
             take_id = f"{language}-{index + 1:02d}"
+            run_length = lengths[index % len(lengths)] if lengths is not None else None
+            if run_length:
+                text = "#" * run_length + " " + text
+            request_language = screen["requestLanguage"]
             takes.append({"takeID": take_id, "voice": take_id, "mode": "custom", "language": language,
-                          "requestLanguage": screen["requestLanguage"],
+                          "requestLanguage": language if request_language == "script" else request_language,
+                          **({"hashRunLength": run_length} if run_length is not None else {}),
                           "speaker": speakers[(index + offset) % len(speakers)], "scriptID": script_id,
                           "text": text, "seed": take_seed(screen, seed_set, take_id)})
     plan = {"schemaVersion": SCHEMA_VERSION, "screen": screen["name"], "screenVersion": screen["version"],
@@ -517,7 +534,9 @@ def require_variant_offered(contract_path: Path, variant: str) -> None:
 
 def git_value(*arguments: str) -> str:
     completed = subprocess.run(["git", *arguments], cwd=ROOT, text=True, capture_output=True, check=False)
-    return completed.stdout.strip() if completed.returncode == 0 else ""
+    if completed.returncode:
+        raise ScreenError("cannot verify the source checkpoint")
+    return completed.stdout.strip()
 
 
 def invoke(command: list[str], environment: dict[str, str]) -> tuple[int, dict]:
@@ -544,9 +563,25 @@ def outcome_of(code: int, document: dict) -> tuple[str, str | None]:
     return ("refused" if error.get("code") == "qc_rejected" else "failed"), reason
 
 
+def require_screen_build(vocello: Path, arm: dict) -> None:
+    from lib.build_provenance import ProvenanceError, load_build_provenance
+
+    binary = vocello.resolve()
+    try:
+        receipt = load_build_provenance(binary.with_name(binary.name + ".provenance.json"), platform="macos",
+                                        executed_sha256=arm["executableSHA256"])
+    except ProvenanceError as error:
+        raise ScreenError("screen requires the current scripts/build.sh cli-optimized receipt") from error
+    if (receipt.get("producer") != "scripts/build.sh cli-optimized" or receipt.get("optimization") != "-O"
+            or receipt.get("gitRevision") != arm["commit"] or not arm["commit"] or arm["dirtyPaths"]
+            or receipt.get("executable") != binary):
+        raise ScreenError("build the optimized CLI at the clean screen checkpoint")
+    arm["optimization"] = receipt["optimization"]
+
+
 def run_arm(args: argparse.Namespace) -> Path:
     plan_path = Path(args.plan)
-    plan = read_json(plan_path)
+    plan = checked_plan(plan_path)
     arm_dir = plan_path.parent / "arms" / args.arm
     if arm_dir.exists():
         raise ScreenError(f"arm '{args.arm}' already exists; an arm is never regenerated in place")
@@ -559,9 +594,6 @@ def run_arm(args: argparse.Namespace) -> Path:
     enrolled_transcript("", transcript_form)
     if transcript_form != "as-given" and plan.get("kind") in ("long-form", "custom"):
         raise ScreenError("--transcript-form applies to a screen with references")
-    data_dir = arm_dir / "data"
-    data_dir.mkdir(parents=True)
-    (arm_dir / "wav").mkdir()
     stock = bool(getattr(args, "stock", False))
     if stock and (getattr(args, "models_root", None) or getattr(args, "manifest", None)):
         raise ScreenError("--stock names its own model root and contract")
@@ -572,8 +604,10 @@ def run_arm(args: argparse.Namespace) -> Path:
     if not models.exists():
         hint = "move the 3.0 packages there (docs/reference/qc.md)" if stock else "run scripts/macos_test.sh models ensure"
         raise ScreenError(f"the model root {models} is missing; {hint}")
-    (data_dir / "models").symlink_to(models.resolve(), target_is_directory=True)
-    environment = dict(os.environ, **overrides)
+    # Worker management belongs to this driver. Never send inherited host
+    # diagnostic switches to the child or attribute them to the planned arm.
+    environment = {key: value for key, value in os.environ.items() if not key.startswith(PASS_THROUGH_PREFIXES)}
+    environment.update(overrides)
     environment["QWENVOICE_DEBUG"] = "1"
     arm = {"schemaVersion": SCHEMA_VERSION, "arm": args.arm, "planSHA256": plan["planSHA256"],
            "environment": overrides, "executableSHA256": sha256_file(vocello.resolve()),
@@ -593,6 +627,14 @@ def run_arm(args: argparse.Namespace) -> Path:
         # A development or stock contract (a built hybrid, RF-55; the 3.0 packages, RF-59): its
         # digest names the models the arm ran.
         arm.update(manifest=manifest.name, manifestSHA256=sha256_file(manifest), modelsRoot=str(models))
+    if load_screen(plan["screen"]).get("noisePopulation"):
+        if overrides or variant or manifest:
+            raise ScreenError("this screen uses the shipped contract and no overrides")
+        require_screen_build(vocello, arm)
+    data_dir = arm_dir / "data"
+    data_dir.mkdir(parents=True)
+    (arm_dir / "wav").mkdir()
+    (data_dir / "models").symlink_to(models.resolve(), target_is_directory=True)
     write_json(arm_dir / "arm.json", arm)
     common = ["--data-dir", str(data_dir), "--json", "--quiet", "--no-input",
               *(["--manifest", str(manifest)] if manifest else [])]
@@ -732,6 +774,10 @@ def run_custom_arm(args: argparse.Namespace, plan: dict, arm: dict, arm_dir: Pat
     write_json(arm_dir / "takes.json", {"schemaVersion": SCHEMA_VERSION, "arm": args.arm, "takes": rows})
     counts = {kind: sum(row["outcome"] == kind for row in rows) for kind in ("generated", "refused", "failed")}
     unread = unread_overrides(arm["environment"], evidence["activeOverrideKeys"])
+    if arm.get("optimization") and (arm["commit"] != git_value("rev-parse", "HEAD")
+                                    or git_value("status", "--porcelain")
+                                    or arm["executableSHA256"] != sha256_file(vocello.resolve())):
+        raise ScreenError("build or checkout changed while generating")
     write_json(arm_dir / "arm.json", dict(arm, complete=not unread, outcomes=counts,
                                           activeOverrideKeys=evidence["activeOverrideKeys"], overridesNotRead=unread))
     print(json.dumps({"arm": args.arm, "outcomes": counts, "activeOverrideKeys": evidence["activeOverrideKeys"]}))
@@ -854,16 +900,12 @@ def qc_store():
 
 def score_arm(args: argparse.Namespace) -> Path:
     run_dir = Path(args.run)
-    plan = read_json(run_dir / "plan.json")
+    plan = checked_plan(run_dir / "plan.json")
     arm_dir = run_dir / "arms" / args.arm
-    arm = read_json(arm_dir / "arm.json")
-    if not arm.get("complete"):
-        raise ScreenError(f"arm '{args.arm}' did not finish generating")
-    takes = {row["takeID"]: row for row in read_json(arm_dir / "takes.json")["takes"]}
+    takes = arm_view(run_dir, args.arm, plan, read_scores=False)["rows"]
     planned = {take["takeID"]: take for take in plan["takes"]}
     voices = {voice["voice"]: voice for voice in plan["voices"]}
-    # A Built-in Voice take of a few words is too short for a speaker
-    # embedding and has no reference: only its words are scored.
+    # The custom screens compare words without a reference voice.
     speaker_scored = plan.get("kind") != "custom"
     store = qc_store()
     manifest_takes = []
@@ -871,6 +913,8 @@ def score_arm(args: argparse.Namespace) -> Path:
         if row["outcome"] != "generated":
             continue
         take, audio = planned[take_id], arm_dir / row["wav"]
+        if pcm_digest(audio) != row.get("pcmSHA256"):
+            raise ScreenError(f"{take_id}: generated audio no longer matches the arm")
         voice = voices.get(take["voice"])
         entry = {
             "takeID": take_id, "token": store.take_token(f"{plan['planSHA256'][:12]}-{args.arm}", take_id),
@@ -894,19 +938,27 @@ def score_arm(args: argparse.Namespace) -> Path:
         if completed.returncode != 0:
             raise ScreenError(f"QC scoring failed (exit {completed.returncode}); nothing was scored for this arm")
 
-    def result(model: str, take: dict, variant: bool) -> dict:
-        # The store keys a variant model's result by script, language and
-        # reference, the reference absent for Custom and Design.
-        key = store.variant_key(take["text"], take["language"], take.get("referenceSHA256")) if variant else None
-        path = QC_RESULTS / model / f"{store.result_stem(take['audioSHA256'], key)}.json"
-        if not path.is_file():
-            raise ScreenError(f"{take['takeID']}: no {model} result; a take is never scored in part")
-        return read_json(path)
+    from qc import models, runtime
+
+    layout = store.Layout()
+    registry = {entry["id"]: entry for entry in models.load_registry(layout)}
+    required = (*ASR_MODELS, SPEAKER_MODEL) if speaker_scored else ASR_MODELS
+    try:
+        identities = {key: runtime.runner_identity(layout, registry[key]) for key in required}
+    except (KeyError, runtime.RunnerError) as error:
+        raise ScreenError("cannot verify the required QC runner identities") from error
+
+    def result(model: str, take: dict) -> dict:
+        key = store.take_variant(registry[model], take)
+        value = store.read_result(layout, model, take["audioSHA256"], key, identities[model])
+        if value is None:
+            raise ScreenError(f"{take['takeID']}: no current {model} result for this audio and runner")
+        return value
 
     scores = {}
     for take in manifest_takes:
-        speaker = result(SPEAKER_MODEL, take, True) if speaker_scored else {"outputs": {}}
-        asr = {model: result(model, take, False) for model in ASR_MODELS}
+        speaker = result(SPEAKER_MODEL, take) if speaker_scored else {"outputs": {}}
+        asr = {model: result(model, take) for model in ASR_MODELS}
         failed = [model for model, value in [(SPEAKER_MODEL, speaker), *asr.items()]
                   if "outputs" not in value and not is_measured_outcome(value)]
         if failed:
@@ -926,7 +978,9 @@ def score_arm(args: argparse.Namespace) -> Path:
             # script, counted as a gross failure rather than dropped.
             score["tooShortToScore"] = True
         scores[take["takeID"]] = score
-    write_json(arm_dir / "scores.json", {"schemaVersion": SCHEMA_VERSION, "arm": args.arm, "scores": scores})
+    write_json(arm_dir / "scores.json", {"schemaVersion": SCHEMA_VERSION, "arm": args.arm, "scores": scores,
+                                         "planSHA256": plan["planSHA256"], "runners": identities,
+                                         "takesSHA256": sha256_file(arm_dir / "takes.json")})
     print(json.dumps({"arm": args.arm, "scored": len(scores)}))
     return arm_dir / "scores.json"
 
@@ -1000,23 +1054,65 @@ def take_metrics(row: dict, score: dict | None) -> dict[str, float]:
     return values
 
 
+def checked_plan(path: Path) -> dict:
+    plan = read_json(path)
+    body = {key: value for key, value in plan.items() if key != "planSHA256"}
+    if sha256_text(json.dumps(body, sort_keys=True, ensure_ascii=False)) != plan.get("planSHA256"):
+        raise ScreenError("plan content no longer matches its digest")
+    takes = plan.get("takes") or []
+    if not takes or len({take["takeID"] for take in takes}) != len(takes):
+        raise ScreenError("a plan needs distinct, nonempty takes")
+    return plan
+
+
 def same_takes_other_seeds(plan: dict, other: dict) -> bool:
-    """Two plans of one screen that differ only in their seed set."""
-    def shape(value: dict) -> list:
-        return [{key: take[key] for key in take if key != "seed"} for take in value["takes"]]
-    return (plan["screen"], plan["screenVersion"], plan["voices"], shape(plan)) == (
-        other["screen"], other["screenVersion"], other["voices"], shape(other))
+    """Only seeds may change, and every take needs an independent seed."""
+    def shape(value: dict) -> dict:
+        body = {key: field for key, field in value.items() if key not in ("planSHA256", "seedSet", "takes")}
+        body["takes"] = [{key: take[key] for key in take if key != "seed"} for take in value["takes"]]
+        return body
+    return (bool(plan["takes"]) and shape(plan) == shape(other)
+            and ("seedSet" not in plan or plan["seedSet"] != other.get("seedSet"))
+            and all(left["seed"] != right["seed"] for left, right in zip(plan["takes"], other["takes"])))
 
 
-def arm_view(run_dir: Path, name: str, plan: dict) -> dict:
+def arm_view(run_dir: Path, name: str, plan: dict, *, read_scores: bool = True) -> dict:
     arm_dir = run_dir / "arms" / name
     arm = read_json(arm_dir / "arm.json")
-    if arm.get("planSHA256") != plan["planSHA256"] or not arm.get("complete"):
+    if arm.get("arm") != name or arm.get("planSHA256") != plan["planSHA256"] or not arm.get("complete"):
         raise ScreenError(f"arm '{name}' is incomplete or belongs to another plan")
-    rows = {row["takeID"]: row for row in read_json(arm_dir / "takes.json")["takes"]}
+    takes_path = arm_dir / "takes.json"
+    recorded = read_json(takes_path)
+    rows = {row["takeID"]: row for row in recorded["takes"]}
+    expected = {take["takeID"]: take["seed"] for take in plan["takes"]}
+    if (recorded.get("arm") != name or len(rows) != len(recorded["takes"]) or rows.keys() != expected.keys()
+            or any(row.get("seed") != expected[key] or row.get("outcome") not in ("generated", "refused", "failed")
+                   or (row["outcome"] == "generated" and not row.get("pcmSHA256")) for key, row in rows.items())):
+        raise ScreenError(f"arm '{name}' must report one valid outcome per planned take and seed")
     scores_path = arm_dir / "scores.json"
-    scores = read_json(scores_path)["scores"] if scores_path.is_file() else {}
-    return {"arm": arm, "rows": rows, "scores": scores}
+    scored = read_json(scores_path) if read_scores and scores_path.is_file() else None
+    if scored is not None:
+        generated = {key for key, row in rows.items() if row["outcome"] == "generated"}
+        if (scored.get("arm") != name or scored.get("planSHA256") != plan["planSHA256"]
+                or scored.get("takesSHA256") != sha256_file(takes_path) or not scored.get("runners")
+                or set(scored["scores"]) != generated):
+            raise ScreenError(f"arm '{name}' needs current scores for all generated takes")
+    return {"arm": arm, "rows": rows, "scores": scored["scores"] if scored else {},
+            "runners": scored["runners"] if scored else {}}
+
+
+def matching_outcomes(takes: list[dict], a: dict, b: dict) -> bool:
+    """A refusal must recur on its own script. Operational failures cannot prove identity."""
+    for take in takes:
+        left, right = a["rows"][take["takeID"]], b["rows"][take["takeID"]]
+        if left["outcome"] == "failed" or left["outcome"] != right["outcome"]:
+            return False
+        if left["outcome"] == "generated":
+            if not left.get("pcmSHA256") or left["pcmSHA256"] != right.get("pcmSHA256"):
+                return False
+        elif left.get("reason") != right.get("reason"):
+            return False
+    return bool(takes)
 
 
 def bootstrap_interval(clusters: dict[str, list[float]], generator: random.Random) -> tuple[float, float]:
@@ -1095,7 +1191,7 @@ def summarize(plan: dict, a: dict, b: dict, takes: list[dict] | None = None) -> 
             "scored": bool(a["scores"]) and bool(b["scores"]), "metrics": metrics}
 
 
-POPULATIONS = ("undetected-language",)
+POPULATIONS = ("undetected-language", "hash-affected")
 
 
 def undetected_language(row: dict) -> bool:
@@ -1108,6 +1204,8 @@ def population_takes(plan: dict, a: dict, b: dict, name: str) -> list[dict]:
     """The takes a rule decides on. `undetected-language`: those whose script
     either arm's receipt found no language in (D6); every other take is
     outside the change and should be identical in both arms."""
+    if name == "hash-affected":
+        return [take for take in plan["takes"] if take["hashRunLength"] >= 2]
     if name not in POPULATIONS:
         raise ScreenError(f"population '{name}' is not one of {', '.join(POPULATIONS)}")
     return [take for take in plan["takes"]
@@ -1130,6 +1228,8 @@ def floor_violations(rule: dict, floor: dict | None) -> list[str]:
         if not measured:
             reasons.append(f"the noise floor did not measure {metric}")
             continue
+        if rule.get("requiresSelfTest") and measured.get("pairs") != floor.get("paired"):
+            reasons.append(f"the noise floor did not cover all pairs for {metric}")
         bound = max(abs(value) for value in measured["interval95"])
         if bound > share * guard["margin"]:
             reasons.append(f"the noise floor of {metric} ({bound:.4g}) exceeds {share} of its margin")
@@ -1142,6 +1242,12 @@ def decide(summary: dict, rule: dict, floor: dict | None = None) -> dict:
     worse beyond a margin with the interval excluding zero harm; otherwise
     INCONCLUSIVE."""
     reasons, harms = [], []
+    if "maximumExtraRefusals" in rule:
+        refusals = summary["outcomes"]["b"]["refused"] - summary["outcomes"]["a"]["refused"]
+        if refusals > rule["maximumExtraRefusals"]:
+            harms.append(f"{refusals} more refusals than arm A")
+    if rule.get("requiresIdenticalControls") and not summary.get("controlsIdentical"):
+        harms.append("controls changed outcome or PCM")
     extra = summary["grossFailures"]["b"] - summary["grossFailures"]["a"]
     if extra > rule["maximumExtraGrossFailures"]:
         harms.append(f"{extra} more gross failures than arm A")
@@ -1150,6 +1256,8 @@ def decide(summary: dict, rule: dict, floor: dict | None = None) -> dict:
         if not measured:
             reasons.append(f"{metric} was not measured")
             continue
+        if rule.get("requiresSelfTest") and measured.get("pairs") != summary.get("paired"):
+            reasons.append(f"not all generated pairs were measured for {metric}")
         low, high = measured["interval95"]
         # Signed so that positive is harm.
         worst = -low if guard["higherIsBetter"] else high
@@ -1169,20 +1277,54 @@ def decide(summary: dict, rule: dict, floor: dict | None = None) -> dict:
     return {"verdict": verdict, "harms": harms, "open": reasons}
 
 
+def arm_identity(view: dict, plan: dict) -> dict:
+    arm = view["arm"]
+    return {key: arm[key] for key in ("arm", "environment", "executableSHA256", "commit")} | {
+        "variant": arm.get("variant") or plan["variant"], "transcriptForm": arm.get("transcriptForm", "as-given"),
+        "manifestSHA256": arm.get("manifestSHA256"), "activeOverrideKeys": arm.get("activeOverrideKeys", []),
+        "optimization": arm.get("optimization"), "dirtyPaths": arm.get("dirtyPaths")}
+
+
+def same_setting(a: dict, b: dict) -> bool:
+    fields = ("environment", "executableSHA256", "variant", "transcriptForm", "manifestSHA256", "activeOverrideKeys")
+    return all(a[key] == b[key] for key in fields)
+
+
+def require_clean_screen(identity: dict, summary: dict) -> None:
+    if (not identity["commit"] or identity["dirtyPaths"] != 0 or identity["optimization"] != "-O"
+            or identity["activeOverrideKeys"] or identity["environment"] or identity["manifestSHA256"]):
+        raise ScreenError("expected a clean optimized screen without overrides")
+    if any(result["failed"] for result in summary["outcomes"].values()):
+        raise ScreenError("operational failures invalidate the screen")
+
+
 def compare_arms(args: argparse.Namespace) -> int:
     run_dir = Path(args.run)
-    plan = read_json(run_dir / "plan.json")
-    a = arm_view(run_dir, args.a, plan)
+    plan = checked_plan(run_dir / "plan.json")
+    screen = load_screen(plan["screen"])
+    rule = (screen.get("rules") or {}).get(args.rule) or {}
+    if not args.expect and not rule.get("recorded"):
+        raise ScreenError(f"rule '{args.rule}' is not recorded in {CONFIG.name}")
+    strict = bool(screen.get("noisePopulation"))
+    if strict and plan != build_plan(screen, plan["seedSet"]):
+        raise ScreenError("this screen requires the complete registered plan")
+    read_scores = args.expect != "identical"
+    a = arm_view(run_dir, args.a, plan, read_scores=read_scores)
+    if args.expect == "noise" and not args.b_run:
+        raise ScreenError("noise requires an independent seed set with --b-run")
     if args.b_run:
         # The noise floor: the same takes under other seeds, so the difference
         # is what sampling alone does to each metric.
         other_dir = Path(args.b_run)
-        other_plan = read_json(other_dir / "plan.json")
+        other_plan = checked_plan(other_dir / "plan.json")
         if args.expect != "noise" or not same_takes_other_seeds(plan, other_plan):
             raise ScreenError("--b-run compares the same takes under another seed set, with --expect noise only")
+        if strict and other_plan != build_plan(screen, other_plan["seedSet"]):
+            raise ScreenError("noise requires a second complete registered plan")
         b = arm_view(other_dir, args.b, other_plan)
     else:
-        b = arm_view(run_dir, args.b, plan)
+        other_plan = plan
+        b = arm_view(run_dir, args.b, plan, read_scores=read_scores)
     summary = summarize(plan, a, b)
     # Report-only strata: a decision reads the whole population.
     layouts = {voice["voice"]: voice.get("channelLayout") for voice in plan["voices"]}
@@ -1195,58 +1337,65 @@ def compare_arms(args: argparse.Namespace) -> int:
         summary["strata"] = {group: summarize(plan, a, b, [take for take in plan["takes"]
                                                            if group in (take["stratum"], take["variation"])])
                              for group in groups}
-    same_arm = (a["arm"]["environment"] == b["arm"]["environment"]
-                and a["arm"]["executableSHA256"] == b["arm"]["executableSHA256"]
-                and a["arm"].get("variant") == b["arm"].get("variant")
-                and a["arm"].get("manifestSHA256") == b["arm"].get("manifestSHA256")
-                and a["arm"].get("transcriptForm", "as-given") == b["arm"].get("transcriptForm", "as-given"))
+    left, right = arm_identity(a, plan), arm_identity(b, other_plan)
+    same_arm = same_setting(left, right)
+    if read_scores and (not summary["scored"] or a["runners"] != b["runners"]):
+        raise ScreenError("both arms need scores from the same runners")
+    if strict:
+        require_clean_screen(left, summary)
+        require_clean_screen(right, summary)
+        summary["strata"] = {language: summarize(plan, a, b, [take for take in plan["takes"]
+                                                              if take["language"] == language])
+                             for language in screen["languages"]}
     report = {"schemaVersion": SCHEMA_VERSION, "screen": plan["screen"], "planSHA256": plan["planSHA256"],
-              "a": {"arm": args.a, **{key: a["arm"][key] for key in ("environment", "executableSHA256", "commit")},
-                    "variant": a["arm"].get("variant") or plan["variant"],
-                    "transcriptForm": a["arm"].get("transcriptForm", "as-given")},
-              "b": {"arm": args.b, **{key: b["arm"][key] for key in ("environment", "executableSHA256", "commit")},
-                    "variant": b["arm"].get("variant") or plan["variant"],
-                    "transcriptForm": b["arm"].get("transcriptForm", "as-given")},
-              "summary": summary}
+              "screenVersion": plan["screenVersion"], "a": left, "b": right, "summary": summary,
+              "runners": a["runners"], "seedSet": plan["seedSet"], "otherSeedSet": other_plan["seedSet"]}
+    population_name = rule.get("population") if rule else (screen.get("noisePopulation") if args.expect == "noise" else None)
+    if population_name:
+        members = population_takes(plan, a, b, population_name)
+        inside = {take["takeID"] for take in members}
+        controls = [take for take in plan["takes"] if take["takeID"] not in inside]
+        outside = summarize(plan, a, b, controls)
+        report["wholePlan"] = summary
+        summary = summarize(plan, a, b, members)
+        summary["controlsIdentical"] = matching_outcomes(controls, a, b)
+        report["summary"] = summary
+        report["population"] = {"name": population_name, "takes": len(members), "outside": len(controls),
+                                "outsidePaired": outside["paired"], "outsideIdenticalPCM": outside["identicalPCM"]}
     code = 0
+    identical = matching_outcomes(plan["takes"], a, b)
     if args.expect == "identical":
-        passed = (summary["identicalPCM"] == summary["paired"] == summary["planned"]
-                  or (summary["identicalPCM"] == summary["paired"]
-                      and summary["outcomes"]["a"] == summary["outcomes"]["b"]))
-        report["verdict"] = "IDENTICAL" if passed else "DIFFERENT"
-        code = 0 if passed else 1
+        report["verdict"] = "IDENTICAL" if identical else "DIFFERENT"
+        code = 0 if identical else 1
     elif args.expect == "noise":
+        if not same_arm or left["commit"] != right["commit"] or left["dirtyPaths"] or right["dirtyPaths"]:
+            raise ScreenError("noise requires the same clean build, contract and settings")
         report["verdict"] = "NOISE-FLOOR"
     else:
-        screen = load_screen(plan["screen"])
-        rule = (screen.get("rules") or {}).get(args.rule)
-        if not rule or not rule.get("recorded"):
-            raise ScreenError(f"rule '{args.rule}' is not recorded in {CONFIG.name}; a rule is written before its takes")
-        if not summary["scored"]:
-            raise ScreenError("both arms must be scored before a rule decides")
-        if rule.get("population"):
-            # The rule decides on its population; the whole plan is reported,
-            # and the takes outside the population show whether the change
-            # reached only it.
-            members = population_takes(plan, a, b, rule["population"])
-            inside = {take["takeID"] for take in members}
-            outside = summarize(plan, a, b, [take for take in plan["takes"] if take["takeID"] not in inside])
-            report["wholePlan"] = summary
-            summary = summarize(plan, a, b, members)
-            report["summary"] = summary
-            report["population"] = {"name": rule["population"], "takes": len(members),
-                                    "outsidePaired": outside["paired"], "outsideIdenticalPCM": outside["identicalPCM"]}
-        if not same_arm and summary["paired"] and summary["identicalPCM"] == summary["paired"]:
-            # Two arms that were meant to differ made the same samples: the
-            # knob was not read, or it changes nothing on this population.
+        if rule.get("requiresSelfTest"):
+            if plan["seedSet"] != rule["seedSet"] or not args.repeat or args.repeat in (args.a, args.b):
+                raise ScreenError("use the registered seed set and an independent baseline --repeat arm")
+            repeat = arm_view(run_dir, args.repeat, plan, read_scores=False)
+            control = arm_identity(repeat, plan)
+            if (control != dict(left, arm=args.repeat) or not matching_outcomes(plan["takes"], a, repeat)):
+                raise ScreenError("repeat must reproduce every baseline outcome and PCM on the same build")
+            report["repeat"] = control
+            if same_arm or left["commit"] == right["commit"]:
+                raise ScreenError("this rule requires a distinct candidate build and checkpoint")
+        if not same_arm and identical:
             report.update(verdict="INERT", decision={"verdict": "INERT", "harms": [], "open": []})
             code = 1
         else:
             floor = None
             if args.floor:
                 floor_report = read_json(Path(args.floor))
-                if floor_report.get("verdict") != "NOISE-FLOOR" or floor_report.get("screen") != plan["screen"]:
-                    raise ScreenError("--floor takes this screen's noise-floor report (compare --expect noise)")
+                if (floor_report.get("verdict") != "NOISE-FLOOR"
+                        or floor_report.get("screen") != plan["screen"]
+                        or floor_report.get("planSHA256") != plan["planSHA256"]
+                        or floor_report.get("a") != left or floor_report.get("runners") != a["runners"]
+                        or floor_report.get("population", {}).get("name") != population_name
+                        or (rule.get("noiseSeedSet") and floor_report.get("otherSeedSet") != rule["noiseSeedSet"])):
+                    raise ScreenError("--floor requires this baseline, population, seed pair and runners")
                 floor = floor_report["summary"]
                 report["floor"] = {"report": Path(args.floor).name, "a": floor_report["a"]["arm"], "b": floor_report["b"]["arm"]}
             decision = decide(summary, rule, floor)
@@ -1279,6 +1428,38 @@ def command_plan(args: argparse.Namespace) -> int:
     print(json.dumps({"run": str(run_dir), "planSHA256": plan["planSHA256"], "voices": len(plan["voices"]),
                       "takes": len(plan["takes"]), "seedSet": plan["seedSet"]}, indent=1))
     return 0
+
+
+# The repository shell functions own both stale-lock handling and release.
+# The helper holds the lease until Python closes its pipe, even on an error.
+_SCREEN_HOST = r"""
+set -eu
+ROOT_DIR="$PWD"
+SCRIPT_DIR="$ROOT_DIR/scripts"
+. "$SCRIPT_DIR/lib/build_paths.sh"
+. "$SCRIPT_DIR/lib/build_cache.sh"
+. "$SCRIPT_DIR/lib/host_preflight.sh"
+if [ "$1" = cache-only ]; then
+    check_cache_only_host >&2
+else
+    require_quiet_host "quality-screen-$1" >&2
+fi
+acquire_native_lock "quality-screen-$1" >&2
+trap release_native_lock EXIT
+echo ready
+read -r _ || true
+"""
+
+
+@contextmanager
+def screen_host(operation: str):
+    with subprocess.Popen(["/bin/bash", "-c", _SCREEN_HOST, "quality-screen", operation],
+                          cwd=ROOT, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as lease:
+        if lease.stdout is None or lease.stdout.readline().strip() != "ready":
+            raise ScreenError("host preflight or native lock failed")
+        yield
+        if lease.poll() is not None:
+            raise ScreenError("lost native lock during screen")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1320,12 +1501,16 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("--b", required=True)
     compare.add_argument("--b-run", help="arm B's run directory when it is the same plan under another seed set")
     compare.add_argument("--floor", help="with --rule: this screen's noise-floor report, when the rule requires one")
+    compare.add_argument("--repeat", help="the independent baseline repeat arm required by a self-tested rule")
     mode = compare.add_mutually_exclusive_group(required=True)
     mode.add_argument("--expect", choices=("identical", "noise"))
     mode.add_argument("--rule")
     compare.set_defaults(run_command=compare_arms)
     args = parser.parse_args(argv)
     try:
+        if args.command in ("run", "score"):
+            with screen_host("cache-only" if getattr(args, "cache_only", False) else args.command):
+                return args.run_command(args)
         return args.run_command(args)
     except ScreenError as error:
         print(f"error: {error}", file=sys.stderr)

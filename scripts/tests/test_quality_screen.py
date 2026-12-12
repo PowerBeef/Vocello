@@ -124,7 +124,9 @@ class PlanTests(unittest.TestCase):
                 "takes": [{"takeID": "t", "voice": "v", "text": "words", "seed": 1}]}
         reseeded = json.loads(json.dumps(base))
         reseeded["takes"][0]["seed"] = 2
+        self.assertFalse(screen.same_takes_other_seeds(base, base))
         self.assertTrue(screen.same_takes_other_seeds(base, reseeded))
+        self.assertFalse(screen.same_takes_other_seeds(base, dict(reseeded, variant="quality")))
         reseeded["takes"][0]["text"] = "other words"
         self.assertFalse(screen.same_takes_other_seeds(base, reseeded))
 
@@ -217,6 +219,31 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(take["requestLanguage"], "auto")
             self.assertEqual(take["voice"], take["takeID"])
             self.assertIn((take["scriptID"], take["text"]), fake[take["language"]])
+
+    def test_hash_runs_are_balanced_and_controls_preserve_the_words(self):
+        definition = screen.load_screen("hash-merges")
+        plan = screen.build_plan(definition, 1)
+        controls = screen.build_plan(definition, 2)
+        self.assertTrue(screen.same_takes_other_seeds(plan, controls))
+        self.assertEqual(len({take["scriptID"] for take in plan["takes"]}), 280)
+        self.assertEqual(len({take["seed"] for take in plan["takes"]}), 280)
+        entries = {entry["id"]: entry for entry in screen.read_json(screen.SCRIPT_POOL)["entries"]}
+        affected = screen.population_takes(plan, {}, {}, "hash-affected")
+        for language in definition["languages"]:
+            language_takes = [take for take in plan["takes"] if take["language"] == language]
+            self.assertEqual([take["hashRunLength"] for take in language_takes], 4 * definition["hashRunLengths"])
+            self.assertEqual(sum(take["language"] == language for take in affected), 32)
+        for take in plan["takes"]:
+            self.assertEqual(take["requestLanguage"], take["language"])
+            entry = entries[take["scriptID"]]
+            self.assertEqual(entry["split"], "calibration")
+            self.assertEqual(take["text"], ("#" * take["hashRunLength"] + " " + entry["text"]).lstrip())
+            self.assertEqual(screen.normalized_units(take["text"], take["language"]),
+                             screen.normalized_units(entry["text"], take["language"]))
+        with self.assertRaises(screen.ScreenError):
+            screen.build_plan(definition, 1, ["english", "english"])
+        with self.assertRaises(screen.ScreenError):
+            screen.build_plan(dict(definition, hashRunLengths=[2, 3]), 1)
 
     def test_the_undetected_language_population_reads_either_arms_receipt(self):
         plan = {"takes": [{"takeID": name} for name in ("detected", "undetected-a", "undetected-b", "no-evidence")]}
@@ -608,14 +635,135 @@ class FloorTests(unittest.TestCase):
 
 
 class ArmTests(unittest.TestCase):
+    def test_identity_rejects_swapped_and_changed_refusals_and_operational_failures(self):
+        plan = plan_of(3, 1)
+        a = view(plan, {"v0--s0": row("v0--s0", outcome="refused")}, {})
+        b = view(plan, {"v1--s0": row("v1--s0", outcome="refused")}, {})
+        self.assertFalse(screen.matching_outcomes(plan["takes"], a, b))
+        self.assertTrue(screen.matching_outcomes(plan["takes"], a, a))
+        b = json.loads(json.dumps(a))
+        b["rows"]["v0--s0"]["reason"] = "different"
+        self.assertFalse(screen.matching_outcomes(plan["takes"], a, b))
+        a["rows"]["v0--s0"]["outcome"] = "failed"
+        self.assertFalse(screen.matching_outcomes(plan["takes"], a, a))
+
+    def test_screen_host_requires_a_live_lease_and_releases_on_exception(self):
+        with mock.patch.object(screen.subprocess, "Popen") as popen:
+            lease = popen.return_value.__enter__.return_value
+            lease.stdout.readline.return_value = ""
+            with self.assertRaisesRegex(screen.ScreenError, "preflight"):
+                with screen.screen_host("run"):
+                    self.fail("no lease")
+            lease.stdout.readline.return_value = "ready"
+            lease.poll.return_value = 1
+            with self.assertRaisesRegex(screen.ScreenError, "lost native lock"):
+                with screen.screen_host("score"):
+                    pass
+            lease.poll.return_value = None
+            with self.assertRaisesRegex(ValueError, "test failure"):
+                with screen.screen_host("cache-only"):
+                    raise ValueError("test failure")
+            self.assertEqual(popen.return_value.__exit__.call_count, 3)
+
+    def test_optimized_receipt_belongs_to_this_clean_build(self):
+        binary = Path("build/vocello").resolve()
+        arm = {"commit": "abc", "dirtyPaths": 0, "executableSHA256": "digest"}
+        receipt = {"producer": "scripts/build.sh cli-optimized", "optimization": "-O", "gitRevision": "abc",
+                   "executable": binary}
+        with mock.patch("lib.build_provenance.load_build_provenance", return_value=receipt) as read:
+            screen.require_screen_build(binary, arm)
+            self.assertEqual(arm["optimization"], "-O")
+            self.assertEqual(read.call_args.kwargs["executed_sha256"], "digest")
+            for change in ({"gitRevision": "other"}, {"optimization": "-Onone"}, {"executable": Path("other")}):
+                read.return_value = dict(receipt, **change)
+                with self.assertRaises(screen.ScreenError):
+                    screen.require_screen_build(binary, arm)
+            read.return_value = receipt
+            with self.assertRaises(screen.ScreenError):
+                screen.require_screen_build(binary, dict(arm, dirtyPaths=1))
+
+    def test_check_arm_membership_seed_and_scores(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run = Path(temp)
+            plan = {"planSHA256": "x", "takes": [{"takeID": "a", "seed": 8}]}
+            arm = run / "arms/base"
+            screen.write_json(arm / "arm.json", {"arm": "base", "planSHA256": "x", "complete": True})
+            good = dict(row("a"), seed=8)
+            for bad in ([], [good, good], [dict(good, seed=9)], [dict(good, takeID="other")],
+                        [dict(good, pcmSHA256="")], [dict(good, outcome="other")]):
+                screen.write_json(arm / "takes.json", {"arm": "base", "takes": bad})
+                with self.assertRaises(screen.ScreenError):
+                    screen.arm_view(run, "base", plan)
+            screen.write_json(arm / "takes.json", {"arm": "base", "takes": [good]})
+            proof = {"arm": "base", "planSHA256": "x", "runners": {"asr": "identity"},
+                     "takesSHA256": screen.sha256_file(arm / "takes.json"), "scores": {"a": score(1, 0, 0)}}
+            for bad_proof in (dict(proof, scores={}), dict(proof, takesSHA256="stale"), dict(proof, runners={})):
+                screen.write_json(arm / "scores.json", bad_proof)
+                with self.assertRaises(screen.ScreenError):
+                    screen.arm_view(run, "base", plan)
+            screen.write_json(arm / "scores.json", proof)
+            self.assertEqual(screen.arm_view(run, "base", plan)["scores"], proof["scores"])
+
+    def test_hash_screen_requires_a_real_floor_repeat_and_unchanged_controls(self):
+        definition = screen.load_screen("hash-merges")
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(screen, "BOOTSTRAP_RESAMPLES", 20), \
+                mock.patch("builtins.print"):
+            root = Path(temp)
+            primary, alternate = root / "seed1", root / "seed2"
+
+            def put(run, name, *, seed=1, build="original", altered=False, touch_controls=False):
+                plan = screen.build_plan(definition, seed)
+                arm = run / "arms" / name
+                screen.write_json(run / "plan.json", plan)
+                screen.write_json(arm / "arm.json", {"arm": name, "planSHA256": plan["planSHA256"], "complete": True,
+                                                      "dirtyPaths": 0, "optimization": "-O", "environment": {},
+                                                      "executableSHA256": build, "commit": build})
+                takes = [dict(row(take["takeID"], digest="q" if touch_controls or (altered and take["hashRunLength"] > 1)
+                                  else "p"), seed=take["seed"]) for take in plan["takes"]]
+                screen.write_json(arm / "takes.json", {"arm": name, "takes": takes})
+                screen.write_json(arm / "scores.json", {
+                    "arm": name, "planSHA256": plan["planSHA256"], "runners": {"asr": "identity"},
+                    "takesSHA256": screen.sha256_file(arm / "takes.json"),
+                    "scores": {take["takeID"]: score(1, 0, 0) for take in takes}})
+
+            put(primary, "base")
+            put(primary, "repeat")
+            put(alternate, "noise", seed=2, build="different")
+            put(primary, "changed", build="candidate", altered=True)
+            first = ["compare", "--run", str(primary), "--a", "base", "--b"]
+            noise = [*first, "noise", "--expect", "noise"]
+            self.assertEqual(screen.main(noise), 2)
+            noise += ["--b-run", str(alternate)]
+            self.assertEqual(screen.main(noise), 2)
+            put(alternate, "noise", seed=2)
+            self.assertEqual(screen.main(noise), 0)
+            floor = primary / "compare-base-vs-noise.json"
+            proof = screen.read_json(floor)
+            self.assertEqual(proof["summary"]["planned"], 224)
+            compare = [*first, "changed", "--rule", "hash-bpe-parity", "--floor", str(floor)]
+            self.assertEqual(screen.main(compare), 2)
+            compare += ["--repeat", "repeat"]
+            self.assertEqual(screen.main(compare), 0)
+            screen.write_json(floor, dict(proof, planSHA256="other"))
+            self.assertEqual(screen.main(compare), 2)
+            screen.write_json(floor, proof)
+            put(primary, "changed", build="candidate", touch_controls=True)
+            self.assertEqual(screen.main(compare), 1)
+            self.assertEqual(screen.read_json(primary / "compare-base-vs-changed.json")["verdict"], "REJECT")
+            put(primary, "repeat", altered=True)
+            self.assertEqual(screen.main(compare), 2)
+            screen.write_json(primary / "plan.json", dict(screen.read_json(primary / "plan.json"), seedSet=5))
+            with self.assertRaises(screen.ScreenError):
+                screen.checked_plan(primary / "plan.json")
+
     def test_an_arm_of_another_plan_or_an_unfinished_one_is_refused(self):
         with tempfile.TemporaryDirectory() as temp:
             run = Path(temp)
             for name, arm in (("done", {"planSHA256": "x", "complete": True}),
                               ("partial", {"planSHA256": "x"}), ("other", {"planSHA256": "y", "complete": True})):
-                screen.write_json(run / "arms" / name / "arm.json", arm)
-                screen.write_json(run / "arms" / name / "takes.json", {"takes": []})
-            self.assertEqual(screen.arm_view(run, "done", {"planSHA256": "x"})["rows"], {})
+                screen.write_json(run / "arms" / name / "arm.json", dict(arm, arm=name))
+                screen.write_json(run / "arms" / name / "takes.json", {"arm": name, "takes": []})
+            self.assertEqual(screen.arm_view(run, "done", {"planSHA256": "x", "takes": []})["rows"], {})
             for name in ("partial", "other"):
                 with self.assertRaises(screen.ScreenError):
                     screen.arm_view(run, name, {"planSHA256": "x"})

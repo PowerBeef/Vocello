@@ -74,7 +74,8 @@ aligned with the public facts. Download links use the stable tag. Keep website a
   Preserve the skip link, section IDs, cross-page hashes and immediate reveals for anchor jumps.
 - Use `src/site.css` and `src/tokens.css` with shared color and layout variables. A new styling
   system requires an explicit redesign request. Keep fluid sizes and spacing, four layout tiers,
-  an opaque bar and a modal menu that locks scrolling and restores focus. Resolve overflow at
+  an opaque bar and a modal menu that locks scrolling. Return focus to the menu button on
+  dismissal and to the destination for in-page jumps. Resolve overflow at
   the source. Use `minmax(0, 1fr)` for narrow single-column grids.
 - Maintain 44 px tap targets, fine-pointer hover, keyboard operation, heading order, visible focus
   and meaningful alt text or decorative handling. Keep `rel="noreferrer"` on links opening new tabs.

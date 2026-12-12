@@ -41,6 +41,8 @@ export const Nav = ({ page = "home" }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(/** @type {HTMLDialogElement | null} */ (null));
   const menuButtonRef = useRef(/** @type {HTMLButtonElement | null} */ (null));
+  const downloadRef = useRef(/** @type {HTMLAnchorElement | null} */ (null));
+  const pendingSection = useRef(/** @type {HTMLElement | null} */ (null));
 
   useEffect(() => {
     const onScroll = () => {
@@ -80,6 +82,7 @@ export const Nav = ({ page = "home" }) => {
   };
 
   const openMenu = () => {
+    pendingSection.current = null;
     menuRef.current?.showModal();
     setMenuOpen(true);
   };
@@ -90,14 +93,36 @@ export const Nav = ({ page = "home" }) => {
   // could land nowhere. Links to another page navigate as usual.
   /** @param {React.MouseEvent<HTMLAnchorElement>} event */
   const followMenuLink = (event) => {
-    const href = event.currentTarget.getAttribute("href") ?? "";
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const hash = event.currentTarget.getAttribute("href") ?? "";
+    const target = hash.startsWith("#") && document.getElementById(hash.slice(1));
+    if (target) {
+      event.preventDefault();
+      pendingSection.current = target;
+    }
     closeMenu();
-    if (!href.startsWith("#")) return;
-    event.preventDefault();
-    window.requestAnimationFrame(() => {
-      if (window.location.hash === href) document.querySelector(href)?.scrollIntoView();
-      else window.location.hash = href;
-    });
+  };
+
+  const finishMenuClose = () => {
+    if (menuRef.current?.open) return;
+    setMenuOpen(false);
+    const target = pendingSection.current;
+    pendingSection.current = null;
+    if (!target?.isConnected) {
+      // Safari does not always focus a tapped button before opening a dialog.
+      // After a resize the menu button may be hidden on the desktop bar.
+      const trigger = menuButtonRef.current;
+      const destination = trigger?.getClientRects().length ? trigger : downloadRef.current;
+      destination?.focus({ preventScroll: true });
+      return;
+    }
+    // The dialog is closed and the page can scroll. Keep the section out of
+    // the normal tab order, but resume keyboard navigation at its contents.
+    target.tabIndex = -1;
+    const hash = `#${target.id}`;
+    if (window.location.hash === hash) target.scrollIntoView();
+    else window.location.hash = hash;
+    target.focus({ preventScroll: true });
   };
 
   return (
@@ -120,7 +145,7 @@ export const Nav = ({ page = "home" }) => {
           </a>
         </div>
         <div className="nav-actions">
-          <a className="nav-cta" href="#download">
+          <a ref={downloadRef} className="nav-cta" href="#download">
             <span className="nav-cta-pill">
               <Icon name="apple" size={14} />
               Download
@@ -147,12 +172,7 @@ export const Nav = ({ page = "home" }) => {
         className="menu-sheet"
         ref={menuRef}
         aria-label="Site menu"
-        onClose={() => {
-          setMenuOpen(false);
-          // Safari never focuses a tapped button, so the dialog has nothing to
-          // restore focus to: hand it back to the menu button explicitly.
-          menuButtonRef.current?.focus({ preventScroll: true });
-        }}
+        onClose={finishMenuClose}
         onClick={(event) => {
           // A click that lands on the dialog itself is on its backdrop.
           if (event.target === event.currentTarget) closeMenu();

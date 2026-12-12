@@ -83,16 +83,35 @@ export function measureBar() {
   return { items, menuVisible, barBottom: Math.round(bar.bottom) };
 }
 
-// Runs in the page: tap-target boxes of the open menu sheet's controls.
-export function measureMenuTargets() {
-  return [...document.querySelectorAll("#site-menu a, #site-menu button")].map((element) => {
-    const rect = element.getBoundingClientRect();
-    return {
-      name: element.getAttribute("aria-label") || element.textContent.trim(),
-      width: Math.round(rect.width),
-      height: Math.round(rect.height),
-    };
-  });
+// Measure each actual hit area. Links inside running prose are not standalone targets.
+export function measureControls(selector) {
+  return [...document.querySelectorAll(selector)].map((element) => ({
+    name: element.getAttribute("aria-label") || element.textContent.trim(),
+    ...element.getBoundingClientRect().toJSON(),
+  }));
+}
+
+// A heading can fit while a long word extends past a clipped ancestor. Check
+// each rendered line, including inline descendants, against the real bounds.
+export function measureHeadingClipping() {
+  const offenders = [];
+  for (const heading of document.querySelectorAll("main h1, main h2, main h3")) {
+    let left = 0;
+    let right = document.documentElement.clientWidth;
+    for (let parent = heading.parentElement; parent; parent = parent.parentElement) {
+      if (getComputedStyle(parent).overflowX === "visible") continue;
+      const box = parent.getBoundingClientRect();
+      left = Math.max(left, box.left);
+      right = Math.min(right, box.right);
+    }
+    const range = document.createRange();
+    range.selectNodeContents(heading);
+    for (const box of range.getClientRects()) {
+      if (!box.width || !box.height || (box.left >= left - 1 && box.right <= right + 1)) continue;
+      offenders.push({ name: heading.id || heading.className || heading.tagName, left: box.left, right: box.right });
+    }
+  }
+  return offenders;
 }
 
 // Runs in the page: images that have no height before they load. A lazy image

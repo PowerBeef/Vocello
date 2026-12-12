@@ -43,7 +43,7 @@ export const IphoneBeta = () => {
             unlocks exporting Voice Design and Voice Cloning audio.
           </p>
           <div className="hero-ctas iphone-ctas">
-            <a className="btn btn-primary" href={APP_STORE} target="_blank" rel="noreferrer">
+            <a tabIndex={0} className="btn btn-primary" href={APP_STORE} target="_blank" rel="noreferrer">
               <Icon name="apple" size={16} />
               Download on the App Store
             </a>
@@ -64,7 +64,8 @@ export const IphoneBeta = () => {
               playsInline
               controls={started}
               aria-label="Real-time Vocello 3.2 iPhone demo showing Built-in Voice, Voice Design, local transcription, Voice Cloning and History"
-              onPlay={() => {
+              onPlay={({ currentTarget }) => {
+                if (currentTarget.paused) return;
                 setStarted(true);
                 window.dispatchEvent(new CustomEvent(MEDIA_EVENT, { detail: { source: "iphone-video" } }));
               }}
@@ -79,6 +80,7 @@ export const IphoneBeta = () => {
             {!started ? (
               <button
                 type="button"
+                tabIndex={0}
                 className="iphone-video-trigger"
                 aria-label={`Play real-time iPhone demo (${IOS_SHOWCASE.duration}, with audio)`}
                 onClick={startDemo}

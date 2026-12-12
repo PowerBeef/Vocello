@@ -6,34 +6,59 @@ import { SAMPLES, DELIVERIES, DELIVERY_GROUPS } from "../data/samples.js";
 const MEDIA_EVENT = "vocello:media-play";
 
 export const Listen = () => {
-  const [playing, setPlaying] = useState(null);
-  const audioRef = useRef(null);
+  const [playing, setPlaying] = useState(/** @type {string | null} */ (null));
+  const [unavailable, setUnavailable] = useState(false);
+  const audioRef = useRef(/** @type {HTMLAudioElement | null} */ (null));
+  const attempt = useRef(0);
 
   useEffect(() => {
     const onExternalPlay = (/** @type {Event} */ event) => {
       const detail = /** @type {CustomEvent<{ source?: string }>} */ (event).detail;
       if (detail?.source !== "listen") {
+        attempt.current += 1;
         audioRef.current?.pause();
         setPlaying(null);
       }
     };
     window.addEventListener(MEDIA_EVENT, onExternalPlay);
-    return () => window.removeEventListener(MEDIA_EVENT, onExternalPlay);
+    return () => {
+      attempt.current += 1;
+      window.removeEventListener(MEDIA_EVENT, onExternalPlay);
+    };
   }, []);
+
+  const announcePlay = () => {
+    window.dispatchEvent(new CustomEvent(MEDIA_EVENT, { detail: { source: "listen" } }));
+  };
+
+  const stop = () => {
+    attempt.current += 1;
+    setPlaying(null);
+  };
+
+  const failed = () => {
+    stop();
+    setUnavailable(true);
+  };
 
   const togglePlay = (sample) => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (playing === sample.id) {
+    const sameSource = audio.getAttribute("src") === sample.src;
+    if (sameSource && !audio.paused && !audio.ended && !audio.error) {
+      stop();
       audio.pause();
-      setPlaying(null);
       return;
     }
-    window.dispatchEvent(new CustomEvent(MEDIA_EVENT, { detail: { source: "listen" } }));
-    audio.src = sample.src;
-    audio.currentTime = 0;
-    audio.play().catch(() => setPlaying(null));
+    const request = ++attempt.current;
+    setUnavailable(false);
+    announcePlay();
+    if (!sameSource || audio.error) audio.src = sample.src;
     setPlaying(sample.id);
+    // Replacing the source rejects the previous play promise asynchronously.
+    audio.play().catch(() => {
+      if (request === attempt.current) failed();
+    });
   };
 
   return (
@@ -41,8 +66,23 @@ export const Listen = () => {
       <audio
         ref={audioRef}
         preload="none"
-        onEnded={() => setPlaying(null)}
-        onError={() => setPlaying(null)}
+        onPlay={({ currentTarget }) => {
+          if (currentTarget.paused || currentTarget.ended || currentTarget.error) return;
+          const sample = SAMPLES.find((s) => s.src === currentTarget.getAttribute("src"));
+          if (!sample) return;
+          announcePlay();
+          setPlaying(sample.id);
+          setUnavailable(false);
+        }}
+        onPause={({ currentTarget }) => {
+          if (currentTarget.paused) stop();
+        }}
+        onEnded={({ currentTarget }) => {
+          if (currentTarget.ended) stop();
+        }}
+        onError={({ currentTarget }) => {
+          if (currentTarget.error) failed();
+        }}
       />
       <div className="container">
         <div className="section-head listen-head">
@@ -55,6 +95,9 @@ export const Listen = () => {
           </p>
         </div>
 
+        <div role="status">
+          {unavailable ? <p className="section-sub">This sample couldn’t play. Try again or choose another sample.</p> : null}
+        </div>
         <ul className="listen-rows" role="list">
           {SAMPLES.map((s) => {
             const isPlaying = playing === s.id;
@@ -75,10 +118,12 @@ export const Listen = () => {
                   &ldquo;{s.quote}&rdquo;
                 </blockquote>
                 <div className="listen-row-controls">
+                  {/* Explicit tab order keeps WebKit in Listen after a section jump. */}
                   <button
+                    tabIndex={0}
                     type="button"
                     className="play-btn"
-                    aria-label={`Play ${s.mode} sample: ${s.name}`}
+                    aria-label={`${isPlaying ? "Pause" : "Play"} ${s.mode} sample: ${s.name}`}
                     aria-pressed={isPlaying}
                     onClick={() => togglePlay(s)}
                   >

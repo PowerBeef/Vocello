@@ -18,7 +18,7 @@ export const Hero = () => (
         <Icon name="arrow-right" size={14} />
       </a>
       <h1 id="hero-title" className="hero-title">
-        Premium voice studio. <span className="accent-gold">Proven performance.</span>{" "}
+        Pre&shy;mium voice studio. <span className="accent-gold">Proven perfor&shy;mance.</span>{" "}
         Private by design.
       </h1>
       <p className="hero-sub">

@@ -80,13 +80,19 @@ shorter bar, tighter display type and screenshot widths based on 80% of the view
 
 - `src/sections/Nav.jsx` shows the brand, Download and menu below 900 px. From 900 px it adds
   Voices, Listen, Privacy and iPhone. From 1200 px it shows all six links and the former name,
-  and hides the menu button. The modal `#site-menu` dialog returns focus on close.
+  and hides the menu button. Dismissing `#site-menu` returns focus to the trigger, or Download
+  if a resize has hidden the trigger. Choosing a section focuses it after the dialog closes,
+  including a second jump to the same hash. Keep the first control of each destination in
+  the normal tab order with explicit `tabIndex={0}`. WebKit can otherwise skip native
+  links and buttons and take the next Tab back to the voice selector.
 - Use the global `--fs-*`, `--section-y`, `--gutter`, `--nav-h` and `--tap` variables for type,
   spacing and targets. For colors use [src/tokens.css](src/tokens.css), `--mode-custom`,
   `--mode-design`, `--mode-clone`, `--charcoal-900`, `--row-mode` and `--mode-current`.
   Avoid duplicating hex values or setting per-tier heading sizes and section padding.
 - Keep `scroll-padding-top` on the document, fine-pointer hover queries and visible keyboard
-  focus. The layout matrix measures actual element overflow even with `overflow-x: clip`.
+  focus. Give standalone footer and return links a 44 px target. The layout matrix measures
+  actual element overflow even with `overflow-x: clip`. It also checks heading text against
+  the viewport and clipping ancestors with the root font at 200%.
 - [tests/layout-matrix.spec.mjs](tests/layout-matrix.spec.mjs) uses the widths, landscape sizes
   and device descriptors in [scripts/browser-smoke-contract.mjs](scripts/browser-smoke-contract.mjs).
   Chromium walks the full matrix. WebKit emulates iPhone and iPad browsers. Physical device
@@ -106,7 +112,10 @@ Keep related files together under `public/assets/` and reference new assets thro
   `Icon.jsx` provides SVG icons and fallback bars for decorative uses only.
 - **iPhone demo.** `IOS_SHOWCASE` points to `video/ios-showcase.mp4`, English captions in
   `video/ios-showcase-en.vtt` and the Studio poster. `Listen` and `IphoneBeta` share the
-  `vocello:media-play` event so starting one pauses the other.
+  `vocello:media-play` event so starting one pauses the other. Keep one audio element with
+  `preload="none"`. Its selected button reflects play, pause and completion. A stale load
+  cannot clear a newer selection. A failed request announces a retry. The browser tests
+  mute the page's media elements and exercise the real controls in both engines.
 - **Brand art.** The assets root contains `favicon-32.png`, `apple-touch-icon.png` (180 px),
   `vocello-header-mark.png` and `social_preview.png`.
 

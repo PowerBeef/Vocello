@@ -310,7 +310,7 @@ a { color: inherit; text-decoration: none; }
 /* ============== MENU SHEET ============== */
 
 /* Full height on phones; a side panel from 600 px. A native modal <dialog>
-   traps focus, closes on Esc and returns focus to the menu button. */
+   traps focus and closes on Esc. Nav restores focus on dismissal. */
 .menu-sheet {
   position: fixed;
   inset: 0;
@@ -418,6 +418,7 @@ a { color: inherit; text-decoration: none; }
 }
 
 .hero-copy {
+  container-type: inline-size;
   position: relative;
   z-index: 2;
   display: flex;
@@ -453,6 +454,13 @@ a { color: inherit; text-decoration: none; }
   font-weight: 700;
 }
 
+/* Text zoom can make one display word wider than the phone's content
+   column. Allow a break only when the word cannot fit on its own. */
+.hero-title, .section-title, .mode-title, .cta-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .hero-title {
   font-family: var(--font-serif);
   font-weight: 500;
@@ -460,9 +468,20 @@ a { color: inherit; text-decoration: none; }
   line-height: 1.02;
   letter-spacing: -0.01em;
   color: var(--fg-primary);
-  max-width: 13.5em;
+  max-width: min(100%, 13.5em);
   margin: 0;
   text-wrap: balance;
+  -webkit-hyphens: none;
+  hyphens: none;
+}
+
+/* Below 16 root ems the longest display word may not fit. Use the
+   authored soft hyphens only here to keep normal line breaks intact. */
+@container (width < 16rem) {
+  .hero-title {
+    -webkit-hyphens: manual;
+    hyphens: manual;
+  }
 }
 
 .hero-title .accent-gold {
@@ -1873,7 +1892,7 @@ picture {
   font-weight: 600;
   letter-spacing: 0;
   color: var(--fg-tertiary);
-  margin: 0 0 14px;
+  margin: 0;
 }
 
 .footer-col ul {
@@ -1882,10 +1901,13 @@ picture {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
 .footer-col a {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
   font-size: 13px;
   color: var(--fg-secondary);
   transition: color var(--motion-quick) var(--ease-standard);

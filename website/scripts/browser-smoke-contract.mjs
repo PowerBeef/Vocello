@@ -96,6 +96,11 @@ export function validateBarLayout(boxes, viewportWidth, label) {
       throw new Error(`${label}: ${box.name} leaves the viewport (${box.left} to ${box.right})`);
     }
   }
+  validateTargetSeparation(boxes, label);
+}
+
+/** @param {Array<{ name: string, left: number, right: number, top: number, bottom: number }>} boxes */
+export function validateTargetSeparation(boxes, label) {
   for (let i = 0; i < boxes.length; i += 1) {
     for (let j = i + 1; j < boxes.length; j += 1) {
       const a = boxes[i];

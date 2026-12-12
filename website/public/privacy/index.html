@@ -16,6 +16,7 @@
         --ink: #f4f5f7;
         --muted: #c5c2bb;
         --faint: #9598a4;
+        --tap: 44px;
         --accent: #e5c47f;
         --rule: rgba(255, 255, 255, 0.1);
       }
@@ -36,7 +37,15 @@
       a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
       a:hover { text-decoration-thickness: 2px; }
       a:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
-      .back { font-size: 14px; color: var(--faint); display: inline-block; margin-bottom: 28px; }
+      .back {
+        display: inline-flex;
+        align-items: center;
+        min-width: var(--tap);
+        min-height: var(--tap);
+        margin-bottom: 16px;
+        font-size: 14px;
+        color: var(--faint);
+      }
       h1 { font-size: clamp(30px, 6vw, 42px); line-height: 1.1; letter-spacing: -0.01em; margin: 0 0 6px; }
       .updated { color: var(--faint); font-size: 14px; margin: 0 0 8px; }
       .lede { color: var(--muted); font-size: 18px; margin: 18px 0 8px; text-wrap: pretty; }

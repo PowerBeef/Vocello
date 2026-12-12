@@ -36,7 +36,7 @@ export const WhatsNew = () => (
       </ul>
       <p className="whatsnew-upgrade">{UPGRADE_NOTE}</p>
       <p className="section-more">
-        <a className="more-link" href={RELEASE_NOTES} target="_blank" rel="noreferrer">
+        <a tabIndex={0} className="more-link" href={RELEASE_NOTES} target="_blank" rel="noreferrer">
           Read every change in the release notes
           <Icon name="arrow-right" size={16} />
         </a>

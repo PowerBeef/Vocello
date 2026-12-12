@@ -9,6 +9,7 @@ import {
   validateMenuButton,
   validateNoOverflow,
   validateTapTargets,
+  validateTargetSeparation,
 } from "../scripts/browser-smoke-contract.mjs";
 
 test("hydration probe accepts a client-owned progress update", () => {
@@ -67,6 +68,13 @@ test("bar contract rejects overlapping or escaping items", () => {
   assert.throws(() => validateBarLayout([brand, { ...cta, left: 100 }], 390, "390"), /brand overlaps Download/);
   assert.throws(() => validateBarLayout([brand, { ...cta, right: 400 }], 390, "390"), /Download leaves the viewport/);
   assert.throws(() => validateBarLayout([brand], 390, "390"), /fewer than two/);
+});
+
+test("standalone controls can meet at an edge but cannot occupy the same space", () => {
+  const a = { name: "CLI", left: 20, right: 80, top: 11, bottom: 55 };
+  const b = { name: "Privacy", left: 20, right: 113, top: 55, bottom: 99 };
+  assert.doesNotThrow(() => validateTargetSeparation([a, b], "footer"));
+  assert.throws(() => validateTargetSeparation([a, { ...b, top: 48 }], "footer"), /CLI overlaps Privacy/);
 });
 
 test("menu button shows only below the desktop tier", () => {

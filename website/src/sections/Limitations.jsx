@@ -76,7 +76,7 @@ export const Limitations = ({ variant = "full" }) => {
           </p>
           {summary ? (
             <p className="section-more">
-              <a className="more-link" href="/engineering/#limitations">
+              <a tabIndex={0} className="more-link" href="/engineering/#limitations">
                 All {LIMITATIONS.length} current limitations
                 <Icon name="arrow-right" size={16} />
               </a>

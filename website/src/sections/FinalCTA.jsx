@@ -22,7 +22,7 @@ export const FinalCTA = () => (
         and it updates itself.
       </p>
       <div className="hero-ctas cta-actions">
-        <a className="btn btn-primary btn-large" href={MAC_DMG}>
+        <a tabIndex={0} className="btn btn-primary btn-large" href={MAC_DMG}>
           <Icon name="apple" size={17} />
           Download for Mac
         </a>

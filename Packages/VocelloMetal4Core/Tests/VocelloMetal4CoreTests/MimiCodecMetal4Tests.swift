@@ -3,7 +3,46 @@ import Metal
 @testable import VocelloMetal4Core
 import XCTest
 
+enum MimiParity {
+    static func signalToNoiseDB(signal: Double, error: Double) throws -> Double {
+        guard signal.isFinite, signal > 1e-6, error.isFinite, error >= 0 else {
+            throw Metal4Error.invalidInput("Mimi parity requires a non-silent reference and finite energies")
+        }
+        return error > 0 ? 10 * log10(signal / error) : 120
+    }
+
+    static func maximumError(_ reference: [Float], _ candidate: [Float], expected: Int) throws -> Float {
+        guard expected > 0, reference.count == expected, candidate.count == expected else {
+            throw Metal4Error.invalidInput("Incomplete Mimi comparison. Expected \(expected) samples, got \(reference.count) and \(candidate.count)")
+        }
+        var maximum: Float = 0
+        for (a, b) in zip(reference, candidate) {
+            let error = abs(a - b)
+            guard error.isFinite else {
+                throw Metal4Error.invalidInput("Non-finite Mimi comparison")
+            }
+            maximum = max(maximum, error)
+        }
+        return maximum
+    }
+}
+
 final class MimiCodecMetal4Tests: XCTestCase {
+    func testMimiParityRequiresCompleteFiniteBuffers() throws {
+        let reference: [Float] = [0, 0.5, 0.75]
+        XCTAssertEqual(try MimiParity.maximumError(reference, reference, expected: 3), 0)
+        XCTAssertEqual(try MimiParity.maximumError(reference, [0, 0.5, 0.5], expected: 3), 0.25)
+        XCTAssertThrowsError(try MimiParity.maximumError([], [], expected: 0))
+        XCTAssertThrowsError(try MimiParity.signalToNoiseDB(signal: 0, error: 0))
+        XCTAssertThrowsError(try MimiParity.signalToNoiseDB(signal: 1, error: .nan))
+        XCTAssertEqual(try MimiParity.signalToNoiseDB(signal: 1, error: 0), 120)
+        XCTAssertEqual(try MimiParity.signalToNoiseDB(signal: 1, error: 0.0001), 40, accuracy: 1e-8)
+        for bad: [Float] in [[], [0, 0.5], reference + [0], [0, .nan, 0.75], [0, 0.5, .infinity]] {
+            XCTAssertThrowsError(try MimiParity.maximumError(reference, bad, expected: 3))
+            XCTAssertThrowsError(try MimiParity.maximumError(bad, reference, expected: 3))
+        }
+    }
+
     private func requireMetal4Runtime() throws -> Metal4Runtime {
         guard let device = MTLCreateSystemDefaultDevice(),
               device.supportsFamily(.metal4) else {
@@ -366,25 +405,51 @@ final class MimiCodecMetal4Tests: XCTestCase {
         XCTAssertEqual(winTailA, winTailB, "PA-16 bounded ring wrap-straddling A-26 snapshot replay must be bit-exact")
         winDec.resetStreamingState()
 
-        // Linear KV cache growth beyond initial 256-frame capacity (2 x 135 = 270 frames).
-        let longCodes: [Int32] = (0 ..< 270 * 4).map { Int32(($0 * 11 + 5) % 32) }
-        let longWhole = try dec.decodeWhole(codes: longCodes, frameCount: 270)
-        dec.resetStreamingState()
-        let longPart1 = try dec.streamingStep(codes: Array(longCodes[0 ..< 135 * 4]), frameCount: 135)
-        let longPart2 = try dec.streamingStep(codes: Array(longCodes[135 * 4 ..< 270 * 4]), frameCount: 135)
-        let longStreamed = longPart1 + longPart2
-        XCTAssertEqual(longStreamed.count, longWhole.count)
-        var longMaxDiff: Float = 0
-        for i in 0 ..< longWhole.count {
-            longMaxDiff = max(longMaxDiff, abs(longWhole[i] - longStreamed[i]))
-        }
-        XCTAssertLessThan(longMaxDiff, 1e-5, "Streaming KV cache growth (>256 frames) drifted by \(longMaxDiff)")
-        dec.resetStreamingState()
+        try checkLinearGrowth(dec)
 
         // Empty decode returns empty cleanly.
         XCTAssertEqual(try dec.decode(codes: [], frameCount: 0), [])
         XCTAssertEqual(try dec.decodeWhole(codes: [], frameCount: 0), [])
         XCTAssertEqual(try dec.streamingStep(codes: [], frameCount: 0), [])
+    }
+
+    private func checkLinearGrowth(_ decoder: Metal4MimiDecoder) throws {
+        let length = 525
+        let groups = decoder.configuration.numQuantizers
+        let codes = (0 ..< (length * groups)).map { Int32(($0 * 11 + 5) % 32) }
+        let whole = try decoder.decodeWhole(codes: codes, frameCount: length)
+        decoder.resetStreamingState()
+        defer { decoder.resetStreamingState() }
+        func append(_ interval: Range<Int>) throws -> [Float] {
+            try decoder.streamingStep(
+                codes: Array(codes[(interval.lowerBound * groups) ..< (interval.upperBound * groups)]),
+                frameCount: interval.count
+            )
+        }
+        var streamed = try append(0 ..< 8)
+        let initial = decoder.allocatedStreamingKVCapacity
+        XCTAssertEqual(initial, 512)
+        guard initial > 8, initial < length else { return XCTFail("Mimi fixture cannot exercise cache growth") }
+        streamed += try append(8 ..< initial)
+        XCTAssertEqual(decoder.allocatedStreamingKVCapacity, initial)
+        let before = try XCTUnwrap(decoder.snapshotStreamingState())
+        streamed += try append(initial ..< length)
+        XCTAssertGreaterThan(decoder.allocatedStreamingKVCapacity, initial)
+        let after = try XCTUnwrap(decoder.snapshotStreamingState())
+        XCTAssertEqual(before.transformerOffset, initial)
+        XCTAssertEqual(after.transformerOffset, length)
+        let previous = before.kCacheData + before.vCacheData
+        let current = after.kCacheData + after.vCacheData
+        XCTAssertEqual(previous.count, 2 * decoder.configuration.numTransformerLayers)
+        XCTAssertEqual(previous.count, current.count)
+        for (old, grown) in zip(previous, current) {
+            XCTAssertFalse(old.isEmpty)
+            XCTAssertTrue(grown.starts(with: old), "Mimi growth changed a cached KV row")
+        }
+        let maximum = try MimiParity.maximumError(
+            whole, streamed, expected: length * decoder.configuration.totalUpsample
+        )
+        XCTAssertLessThan(maximum, 1e-5)
     }
 
     func testSyntheticMimiDecoderFailClosedValidationAndNaNGuard() throws {
@@ -1371,20 +1436,17 @@ final class MimiCodecMetal4Tests: XCTestCase {
         let codes: [Int32] = (0 ..< (6 * nQ)).map { Int32(($0 * 11 + 5) % fp32Dec.configuration.codebookSize) }
         let refWav = try fp32Dec.decodeWhole(codes: codes, frameCount: 6)
         let fp16Whole = try fp16Dec2.decodeWhole(codes: codes, frameCount: 6)
-        XCTAssertEqual(fp16Whole.count, refWav.count)
-        XCTAssertTrue(fp16Whole.allSatisfy(\.isFinite))
+        let expected = 6 * fp32Dec.configuration.totalUpsample
+        let maxSynthDiff = try MimiParity.maximumError(refWav, fp16Whole, expected: expected)
         var sigSq: Double = 0
         var errSq: Double = 0
-        var maxSynthDiff: Float = 0
         for i in 0 ..< refWav.count {
             let r = Double(refWav[i])
             let e = Double(fp16Whole[i]) - r
             sigSq += r * r
             errSq += e * e
-            maxSynthDiff = max(maxSynthDiff, abs(fp16Whole[i] - refWav[i]))
         }
-        XCTAssertGreaterThan(sigSq, 1e-6, "Synthetic reference waveform must have non-zero energy")
-        let synthSnrDB = errSq > 0 ? 10.0 * log10(sigSq / errSq) : 120.0
+        let synthSnrDB = try MimiParity.signalToNoiseDB(signal: sigSq, error: errSq)
         XCTAssertGreaterThan(synthSnrDB, 45.0, "Synthetic derived FP16 SNR vs FP32 must exceed 45 dB (got \(synthSnrDB) dB)")
         XCTAssertLessThan(maxSynthDiff, 1e-4, "Synthetic derived FP16 max diff vs FP32 = \(maxSynthDiff)")
 
@@ -1392,8 +1454,14 @@ final class MimiCodecMetal4Tests: XCTestCase {
         let s0 = try fp16Dec2.streamingStep(codes: Array(codes[0 ..< (2 * nQ)]), frameCount: 2)
         let s1 = try fp16Dec2.streamingStep(codes: Array(codes[(2 * nQ) ..< (4 * nQ)]), frameCount: 2)
         let s2 = try fp16Dec2.streamingStep(codes: Array(codes[(4 * nQ) ..< (6 * nQ)]), frameCount: 2)
-        let streamDiff = zip(fp16Whole, s0 + s1 + s2).map { abs($0 - $1) }.max() ?? 0
+        let streamDiff = try MimiParity.maximumError(fp16Whole, s0 + s1 + s2, expected: expected)
         XCTAssertLessThan(streamDiff, 1e-5, "Derived FP16 streaming vs whole diff = \(streamDiff)")
+
+        // Keep the sliding-window fixture above separate from linear KV growth.
+        try checkLinearGrowth(Metal4MimiDecoder(
+            weightsURL: decURL, runtime: runtime,
+            weightPrecision: .derivedFP16Cache(directoryURL: cacheDir)
+        ))
 
         // Hibernate / wake cycle keeps derived FP16 output bit-identical.
         fp16Dec2.hibernate()
@@ -1590,19 +1658,18 @@ final class MimiCodecMetal4Tests: XCTestCase {
         let w0 = clock.now
         let fp16Whole74 = try realFP16Reopen.decodeWhole(codes: codes74, frameCount: totalFrames)
         let wholeMs = ms(w0.duration(to: clock.now))
-        XCTAssertTrue(fp16Whole74.allSatisfy(\.isFinite))
+        let expected = totalFrames * realFP32.configuration.totalUpsample
+        let maxAbsErr = try MimiParity.maximumError(ref74, fp16Whole74, expected: expected)
 
         var sigSq: Double = 0
         var errSq: Double = 0
-        var maxAbsErr: Float = 0
         for i in 0 ..< ref74.count {
             let r = Double(ref74[i])
             let e = Double(fp16Whole74[i]) - r
             sigSq += r * r
             errSq += e * e
-            maxAbsErr = max(maxAbsErr, abs(fp16Whole74[i] - ref74[i]))
         }
-        let snrDB = errSq > 0 ? 10.0 * log10(sigSq / errSq) : 120.0
+        let snrDB = try MimiParity.signalToNoiseDB(signal: sigSq, error: errSq)
         let rmsErr = sqrt(errSq / Double(ref74.count))
 
         func bench(_ first: Int, _ later: Int) throws -> (ms: Double, maxStreamErr: Float) {
@@ -1619,20 +1686,23 @@ final class MimiCodecMetal4Tests: XCTestCase {
                 chunks += 1
             }
             let elapsed = ms(t0.duration(to: clock.now))
-            let sErr = zip(fp16Whole74, out).map { abs($0 - $1) }.max() ?? 0
+            let sErr = try MimiParity.maximumError(fp16Whole74, out, expected: expected)
             return (elapsed, sErr)
         }
         let b4_8 = try bench(4, 8)
         let b5_10 = try bench(5, 10)
         let b7_14 = try bench(7, 14)
-        XCTAssertLessThan(b7_14.maxStreamErr, 1e-4, "Derived FP16 streaming parity maxErr=\(b7_14.maxStreamErr)")
+        let schedules = [("4/8", b4_8), ("5/10", b5_10), ("7/14", b7_14)]
+        for (label, result) in schedules {
+            XCTAssertLessThan(result.maxStreamErr, 1e-4, "Derived FP16 schedule \(label) maxErr=\(result.maxStreamErr)")
+        }
         XCTAssertGreaterThan(snrDB, 45.0, "Derived FP16 Mimi SNR must exceed 45 dB vs FP32 (got \(snrDB) dB)")
         func fmt2(_ v: Double) -> String { "\(Double((v * 100.0).rounded()) / 100.0)" }
         print(
             "[PHASE5_MIMI_FP16] build=\(fmt2(buildMs))ms reopen=\(fmt2(reopenMs))ms cache=\(fmt2(cacheSizeMB))MB " +
             "wakeFP32=\(fmt2(fp32MappedMB))MB->\(fmt2(fp16MappedMB))MB+\(fmt2(cacheSizeMB))MB " +
             "whole=\(fmt2(wholeMs))ms (4,8)=\(fmt2(b4_8.ms))ms (5,10)=\(fmt2(b5_10.ms))ms (7,14)=\(fmt2(b7_14.ms))ms " +
-            "vsFP32_maxErr=\(maxAbsErr) rmsErr=\(rmsErr) SNR=\(fmt2(snrDB))dB streamMaxErr=\(b7_14.maxStreamErr)"
+            "vsFP32_maxErr=\(maxAbsErr) rmsErr=\(rmsErr) SNR=\(fmt2(snrDB))dB streamMaxErr=\(max(b4_8.maxStreamErr, b5_10.maxStreamErr, b7_14.maxStreamErr))"
         )
         realFP32.hibernate()
         realFP16.hibernate()

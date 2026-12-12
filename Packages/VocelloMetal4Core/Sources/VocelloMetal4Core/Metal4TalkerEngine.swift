@@ -50,6 +50,7 @@ public final class Metal4TalkerEngine {
     public struct SamplingConfig: Sendable, Equatable {
         public let temperature: Float
         public let topP: Float
+        /// Retain logits at or above the kth value, including all ties. Zero disables this filter.
         public let topK: Int
         public let minP: Float
         public let repetitionPenalty: Float
@@ -1144,6 +1145,12 @@ public final class Metal4TalkerEngine {
         liveBatchSessions = liveBatchSessions.filter { $0.session != nil }
         liveBatchSessions.append(WeakBatchSession(session: session))
         return session
+    }
+
+    var allocatedKVCapacity: Int { decodeState?.kvCapacity ?? 0 }
+    var kvBuffersForTesting: [any MTLBuffer] {
+        guard let decodeState else { return [] }
+        return decodeState.talkerKCaches + decodeState.talkerVCaches
     }
 
     public var currentPositionOffset: Int {

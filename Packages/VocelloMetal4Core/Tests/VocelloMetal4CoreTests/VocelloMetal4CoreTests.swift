@@ -624,6 +624,64 @@ final class VocelloMetal4CoreTests: XCTestCase {
         }
     }
 
+    func testProductionTalkerSamplerUsesPhiloxStepCodebookAndTopKThreshold() throws {
+        let runtime = try requireMetal4Runtime()
+        let url = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: false, seed: 0x5A71)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = try Metal4TalkerEngine(
+            weightsURL: url, runtime: runtime,
+            mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48
+        )
+
+        func draw(_ logits: [Float], seed: UInt64, step: UInt32, book: UInt32, k: Int, temperature: Float = 1) throws -> Int32 {
+            let params = engine.makeSampleParams(
+                vocabSize: logits.count, codecVocabSize: logits.count, eosTokenId: .max,
+                allowsEOS: false, suppressAboveCodec: false,
+                sampling: .init(temperature: temperature, topP: 1, topK: k, minP: 0, seed: seed),
+                outCodeOffset: 0, updateSeenMask: false, computeIntrospect: false,
+                stepCounter: step, codebookIndex: book
+            )
+            let output = try runtime.makeConstantBuffer(Int32(-2))
+            let buffers = [
+                try runtime.makeSharedBuffer(copying: logits),
+                try runtime.makeSharedBuffer(copying: [UInt8](repeating: 0, count: logits.count)),
+                output, try runtime.makeSharedBuffer(byteCount: 8),
+                try runtime.makeConstantBuffer(params),
+            ]
+            try runtime.submitAndWait(temporaryBuffers: buffers) { encoder, args in
+                for (index, buffer) in buffers.enumerated() {
+                    args.setAddress(buffer.gpuAddress, index: index)
+                }
+                encoder.setComputePipelineState(engine.samplePipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: 1, height: 1, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                )
+            }
+            return unsafe output.contents().load(as: Int32.self)
+        }
+
+        // Equal weights on 2^11 bins make the sampled ID exactly the high
+        // 11 bits of the first Philox word, independently of floating-point exp.
+        let equal = [Float](repeating: 0, count: 2_048)
+        for seed: UInt64 in [0, 0xC0DE_CAFE, 0xBA5E_1000_0000_0000, 0xFEDC_BA98_7654_3210] {
+            let key = SIMD2<UInt32>(UInt32(truncatingIfNeeded: seed), UInt32(seed >> 32))
+            for (step, book): (UInt32, UInt32) in [(0, 0), (0, 1), (1, 0), (19, 7), (.max, 15)] {
+                let random = Self.cpuPhilox4x32_10(counter: SIMD4(step, book, 0, 0), key: key)
+                let sampled = try draw(equal, seed: seed, step: step, book: book, k: 0)
+                XCTAssertEqual(sampled, Int32(random.x >> 21), "seed=\(seed), step=\(step), codebook=\(book)")
+            }
+        }
+
+        // Zero counter and key produce 0x6627e8d5. At u ≈ 0.399 the
+        // second of four tied maxima wins. Strictly lower logits are removed.
+        let tied: [Float] = [-0.01, -0.01, 0, 0, 0, 0]
+        XCTAssertEqual(try draw(tied, seed: 0, step: 0, book: 0, k: 1), 3)
+        XCTAssertEqual(try draw(tied, seed: 0, step: 0, book: 0, k: 1, temperature: 0), 2)
+        XCTAssertEqual(try draw([0, 0, 0, 0], seed: 0, step: 0, book: 0, k: 1), 1)
+    }
+
     private static func cpuPhilox4x32_10(counter: SIMD4<UInt32>, key: SIMD2<UInt32>) -> SIMD4<UInt32> {
         let m0: UInt32 = 0xD251_1F53
         let m1: UInt32 = 0xCD9E_8D57
@@ -1034,14 +1092,15 @@ final class VocelloMetal4CoreTests: XCTestCase {
 
             // Measure B=4 16 decode steps (64 frames total)
             let session = try talker.makeBatchSession(batchSize: 4, cacheMode: .linear)
+            var batchCodes: [[Int32]] = []
             for slot in 0 ..< 4 {
-                _ = try session.prefillSlot(
+                let prefill = try session.prefillSlot(
                     slot, inputEmbeddings: prompt64, seqLen: 64,
                     talkerSampling: .greedy(), subtalkerSampling: .greedy(), stepIndex: 0, allowsEOS: false
                 )
+                batchCodes.append(prefill.codes)
             }
             let b4Start = clock.now
-            var b4Slot0Codes: [Int32] = f0.codes
             for step in 1 ... 16 {
                 let inputs = (0 ..< 4).map { _ in
                     Metal4TalkerBatchSession.RowDecodeInput(
@@ -1050,10 +1109,15 @@ final class VocelloMetal4CoreTests: XCTestCase {
                     )
                 }
                 let outs = try session.decodeBatchStep(inputs: inputs)
-                b4Slot0Codes.append(contentsOf: try XCTUnwrap(outs[0]).codes)
+                guard outs.count == batchCodes.count else { return XCTFail("Incomplete B=4 response") }
+                for slot in batchCodes.indices {
+                    batchCodes[slot].append(contentsOf: try XCTUnwrap(outs[slot]).codes)
+                }
             }
             let b4Ms = ms(b4Start.duration(to: clock.now))
-            XCTAssertEqual(b1Codes, b4Slot0Codes, "B=4 slot 0 must stay bit-identical to B=1")
+            for (slot, codes) in batchCodes.enumerated() {
+                XCTAssertEqual(codes, b1Codes, "B=4 slot \(slot) prefill and decode must stay bit-identical to B=1")
+            }
             let b1Digest = sha256Int32(b1Codes)
             XCTAssertEqual(
                 b1Digest,
@@ -1089,6 +1153,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
             let wholeMs = ms(wholeStart.duration(to: clock.now))
             XCTAssertEqual(whole74.count, totalFrames * 1_920)
             XCTAssertTrue(whole74.allSatisfy(\.isFinite))
+            XCTAssertTrue(whole74.contains { $0 != 0 }, "Mimi reference waveform must have non-zero energy")
 
             func benchSchedule(first: Int, later: Int) throws -> (ms: Double, chunks: Int, maxErr: Float) {
                 dec.resetStreamingState()
@@ -1105,10 +1170,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
                     chunks += 1
                 }
                 let elapsed = ms(t0.duration(to: clock.now))
-                var maxErr: Float = 0
-                for i in 0 ..< whole74.count {
-                    maxErr = max(maxErr, abs(whole74[i] - out[i]))
-                }
+                let maxErr = try MimiParity.maximumError(whole74, out, expected: totalFrames * 1_920)
                 return (elapsed, chunks, maxErr)
             }
 
@@ -1118,10 +1180,12 @@ final class VocelloMetal4CoreTests: XCTestCase {
             let s5_10 = try benchSchedule(first: 5, later: 10)
             let s7_7 = try benchSchedule(first: 7, later: 7)
             let s7_14 = try benchSchedule(first: 7, later: 14)
+            var worstError: Float = 0
             for (label, result) in [
                 ("(4,4)", s4_4), ("(4,8)", s4_8), ("(5,5)", s5_5),
                 ("(5,10)", s5_10), ("(7,7)", s7_7), ("(7,14)", s7_14),
             ] {
+                worstError = max(worstError, result.maxErr)
                 XCTAssertLessThan(result.maxErr, 1e-4, "Mimi streaming schedule \(label) maxErr=\(result.maxErr)")
             }
             let mimiDigest = sha256Floats(whole74)
@@ -1139,7 +1203,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
                 "(4,4)=\(fmt2(s4_4.ms))ms/\(s4_4.chunks)c (4,8)=\(fmt2(s4_8.ms))ms/\(s4_8.chunks)c " +
                 "(5,5)=\(fmt2(s5_5.ms))ms/\(s5_5.chunks)c (5,10)=\(fmt2(s5_10.ms))ms/\(s5_10.chunks)c " +
                 "(7,7)=\(fmt2(s7_7.ms))ms/\(s7_7.chunks)c (7,14)=\(fmt2(s7_14.ms))ms/\(s7_14.chunks)c " +
-                "maxErr=\(s7_14.maxErr) sha256=\(mimiDigest)"
+                "maxErr=\(worstError) sha256=\(mimiDigest)"
             )
             dec.hibernate()
         }

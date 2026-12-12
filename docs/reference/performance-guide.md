@@ -126,6 +126,16 @@ and verify the next operation cannot reuse stale resources. Test teardown and wa
 the arithmetic in a kernel change. A smaller wall time caused by missing synchronization
 is a correctness failure.
 
+### Sampling invariants
+
+The production Talker sampler uses Philox4x32-10 with counter
+`(step, codebook, 0, 0)` and key `(seedLow, seedHigh)`. Greedy selection breaks
+ties by lowest token ID. With positive temperature, top-k retains all logits at
+the kth value, matching [the Transformers top-k filter](https://github.com/huggingface/transformers/blob/main/src/transformers/generation/logits_process.py#L549).
+Further probability filters may still remove candidates. A top-k of one therefore
+matches greedy selection for a unique maximum. The synthetic suite dispatches the
+production kernel against independent CPU vectors and explicit ties.
+
 ### Compute and batching
 
 The [Talker](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift)

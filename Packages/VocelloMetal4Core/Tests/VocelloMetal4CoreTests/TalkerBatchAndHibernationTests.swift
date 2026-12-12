@@ -617,25 +617,33 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
         }
     }
 
-    // MARK: - Linear KV Cache Growth (> 256) With Independent Slot Stride Repacking
+    // MARK: - Linear KV Cache Growth With Independent Slot Stride Repacking
 
-    func testLinearKVCacheGrowthBeyond256PreservesAllSlotsBitIdentically() throws {
+    func testLinearKVCacheGrowthPreservesShortAndLongSlotsBitIdentically() throws {
         let runtime = try requireMetal4Runtime()
         let url = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: true, seed: Self.synthASeed)
         defer { try? FileManager.default.removeItem(at: url) }
 
+        for precision in [Metal4TalkerEngine.KVCachePrecision.fp32, .fp16] {
+            try checkLinearKVGrowth(runtime: runtime, url: url, precision: precision)
+        }
+    }
+
+    private func checkLinearKVGrowth(
+        runtime: Metal4Runtime, url: URL, precision: Metal4TalkerEngine.KVCachePrecision
+    ) throws {
         let engine = try Metal4TalkerEngine(
             weightsURL: url,
             runtime: runtime,
             mropeSection: [4, 2, 2],
             codecEosTokenId: 50,
             codecVocabSize: 48,
-            kvCachePrecision: .fp32
+            kvCachePrecision: precision
         )
 
-        // Slot 0 starts at 250, slot 1 starts at 254 -> slot 1 triggers 256 -> 512 growth on decode step 2,
-        // while slot 0 is at 252 and then crosses 256 on decode step 6!
-        let seqLens = [250, 254]
+        // Prefill the short slot first so the long slot fits without reserving
+        // headroom. Its third decode must repack the live rows of both slots.
+        let seqLens = [23, 510]
         let decodeSteps = 8
         var prompts: [(prefill: [Float], trails: [[Float]])] = []
         var refs: [[Metal4TalkerEngine.FrameResult]] = []
@@ -664,9 +672,20 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
                 stepIndex: 0,
                 allowsEOS: false
             )
-            assertFrameBitIdentical(f0, refs[slot][0], context: "KV256 prefill slot=\(slot)")
+            assertFrameBitIdentical(f0, refs[slot][0], context: "KV \(precision) prefill slot=\(slot)")
         }
 
+        let initial = session.kvCapacity
+        XCTAssertEqual(initial, 512)
+        func history() throws -> [[Data]] {
+            try seqLens.indices.map { slot in
+                try TalkerMetal4Tests.kvPrefix(
+                    session.kvBuffersForTesting, config: engine.configuration,
+                    capacity: session.kvCapacity, rows: seqLens[slot] + 2, slot: slot
+                )
+            }
+        }
+        var beforeGrowth: [[Data]] = []
         for step in 0 ..< decodeSteps {
             let inputs = (0 ..< 2).map { slot in
                 Metal4TalkerBatchSession.RowDecodeInput(
@@ -678,11 +697,19 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
                 )
             }
             let outs = try session.decodeBatchStep(inputs: inputs)
+            if step < 2 {
+                XCTAssertEqual(session.kvCapacity, initial)
+                if step == 1 { beforeGrowth = try history() }
+            } else {
+                XCTAssertGreaterThan(session.kvCapacity, initial)
+                XCTAssertEqual(try history(), beforeGrowth)
+            }
             for slot in 0 ..< 2 {
+                XCTAssertEqual(session.positionOffset(forSlot: slot), seqLens[slot] + step + 1)
                 assertFrameBitIdentical(
                     try XCTUnwrap(outs[slot]),
                     refs[slot][step + 1],
-                    context: "KV256 slot=\(slot) step=\(step + 1)"
+                    context: "KV \(precision) slot=\(slot) step=\(step + 1)"
                 )
             }
         }

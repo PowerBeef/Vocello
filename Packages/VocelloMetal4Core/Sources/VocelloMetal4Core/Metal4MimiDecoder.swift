@@ -37,8 +37,8 @@ public final class Metal4MimiDecoder {
     /// Value-type snapshot of streaming conv histories and transformer KV cache (A-26).
     public struct StreamingSnapshot: Sendable {
         public let transformerOffset: Int
-        fileprivate let kCacheData: [[Float]]
-        fileprivate let vCacheData: [[Float]]
+        let kCacheData: [[Float]]
+        let vCacheData: [[Float]]
         fileprivate let preConvHist: [Float]
         fileprivate let upsampleDWHists: [[Float]]
         fileprivate let initConvHist: [Float]
@@ -503,6 +503,7 @@ public final class Metal4MimiDecoder {
     private let sdpaPipe: any MTLComputePipelineState
 
     private var streamState: StreamingState?
+    var allocatedStreamingKVCapacity: Int { streamState?.kvCapacity ?? 0 }
     private var lastSubmittedEvent: UInt64 = 0
     private var activePendingStep: PendingStreamingStep?
 

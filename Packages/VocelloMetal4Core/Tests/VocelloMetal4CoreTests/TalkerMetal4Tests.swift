@@ -1,5 +1,6 @@
 import Foundation
-import VocelloMetal4Core
+import Metal
+@testable import VocelloMetal4Core
 import XCTest
 
 final class TalkerMetal4Tests: XCTestCase {
@@ -278,7 +279,25 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertGreaterThan(swapDiff, 5e-4, "Swapping H and W MRoPE axes must alter logits")
     }
 
-    // MARK: - Rotating Pinned-Prefix KV Wraparound & Linear KV Growth (> 256)
+    // Capture only initialized rows after a synchronous dispatch. A missing
+    // history row can be inaudible or too small to affect the selected code.
+    static func kvPrefix(
+        _ buffers: [any MTLBuffer], config: Metal4TalkerEngine.Configuration,
+        capacity: Int, rows: Int, slot: Int = 0
+    ) throws -> [Data] {
+        let stride = config.numKVHeads * config.headDim * (config.kvCachePrecision == .fp32 ? 4 : 2)
+        let offset = slot * capacity * stride
+        let count = rows * stride
+        guard rows > 0, rows <= capacity, slot >= 0, buffers.count == 2 * config.numLayers,
+              buffers.allSatisfy({ offset + count <= $0.length }) else {
+            throw Metal4Error.invalidInput("Missing initialized KV rows")
+        }
+        return buffers.map { buffer in
+            unsafe Data(bytes: buffer.contents().advanced(by: offset), count: count)
+        }
+    }
+
+    // MARK: - Rotating Pinned-Prefix KV Wraparound & Linear KV Growth
 
     func testRotatingPinnedPrefixKVCacheWraparoundAndLinearGrowth() throws {
         let runtime = try TestMetal4Runtime.make()
@@ -349,30 +368,51 @@ final class TalkerMetal4Tests: XCTestCase {
             XCTAssertEqual(rotLogits13[i], refWrappedLogits[i], accuracy: 1e-4, "Wrapped rotating KV mismatch at logit \(i)")
         }
 
-        // Linear KV growth past initial 256-frame capacity (to 260 total frames):
-        // Verify exact equivalence against a single 260-token prefill (proves KV memcpy preserved rows 0..<256!).
-        engLin.resetState()
-        var seq260Embeds: [Float] = []
-        seq260Embeds.reserveCapacity(260 * 64)
-        for idx in 0 ..< 260 {
-            seq260Embeds.append(contentsOf: rows14[idx % rows14.count])
-        }
-        _ = try engLin.talkerForward(inputEmbeddings: Array(seq260Embeds.prefix(4 * 64)), seqLen: 4, cacheMode: .linear)
-        var grownLogits: [Float] = []
-        for idx in 4 ..< 260 {
-            let (lStep, _) = try engLin.talkerForward(inputEmbeddings: rows14[idx % rows14.count], seqLen: 1)
-            grownLogits = lStep
-        }
-        XCTAssertEqual(engLin.currentPositionOffset, 260)
-
-        let engWhole = try Metal4TalkerEngine(
-            weightsURL: url1L, runtime: runtime,
-            mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48,
-            kvCachePrecision: .fp32
-        )
-        let (whole260Logits, _) = try engWhole.talkerForward(inputEmbeddings: seq260Embeds, seqLen: 260, cacheMode: .linear)
-        for i in 0 ..< grownLogits.count {
-            XCTAssertEqual(grownLogits[i], whole260Logits[i], accuracy: 1e-4, "Linear KV growth corrupted history at logit \(i)")
+        // Allocate with a short first prompt. A long initial prefill would
+        // reserve headroom and never exercise a copy of live cache rows.
+        for precision in [Metal4TalkerEngine.KVCachePrecision.fp32, .fp16] {
+            let incremental = try Metal4TalkerEngine(
+                weightsURL: url1L, runtime: runtime,
+                mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48,
+                kvCachePrecision: precision
+            )
+            let reference = try Metal4TalkerEngine(
+                weightsURL: url1L, runtime: runtime,
+                mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48,
+                kvCachePrecision: precision
+            )
+            let length = 520
+            let embeddings = (0 ..< length).flatMap { rows14[$0 % rows14.count] }
+            _ = try incremental.talkerForward(inputEmbeddings: prefill4, seqLen: 4, cacheMode: .linear)
+            let initial = incremental.allocatedKVCapacity
+            XCTAssertEqual(initial, 512)
+            guard initial > 4, initial < length else { return XCTFail("Growth fixture no longer crosses capacity") }
+            _ = try incremental.talkerForward(
+                inputEmbeddings: Array(embeddings[(4 * 64) ..< (initial * 64)]), seqLen: initial - 4
+            )
+            XCTAssertEqual(incremental.allocatedKVCapacity, initial)
+            let history = try Self.kvPrefix(
+                incremental.kvBuffersForTesting, config: incremental.configuration, capacity: initial, rows: initial
+            )
+            for idx in initial ..< length {
+                let (grown, _) = try incremental.talkerForward(inputEmbeddings: rows14[idx % rows14.count], seqLen: 1)
+                XCTAssertGreaterThan(incremental.allocatedKVCapacity, initial)
+                XCTAssertEqual(incremental.currentPositionOffset, idx + 1)
+                guard idx == initial || idx == length - 1 else { continue }
+                XCTAssertEqual(try Self.kvPrefix(
+                    incremental.kvBuffersForTesting, config: incremental.configuration,
+                    capacity: incremental.allocatedKVCapacity, rows: initial
+                ), history)
+                reference.resetState()
+                let (whole, _) = try reference.talkerForward(
+                    inputEmbeddings: Array(embeddings.prefix((idx + 1) * 64)), seqLen: idx + 1, cacheMode: .linear
+                )
+                XCTAssertFalse(whole.isEmpty)
+                XCTAssertEqual(grown.count, whole.count)
+                for (a, b) in zip(grown, whole) {
+                    XCTAssertEqual(a, b, accuracy: 1e-4, "Growth at \(idx + 1), \(precision)")
+                }
+            }
         }
     }
 
@@ -432,7 +472,7 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertEqual(rA1, rA2, "Identical Philox4x32-10 seed must be bit-exact deterministic")
         XCTAssertNotEqual(rA1, rB, "Distinct Philox4x32-10 seeds must sample different trajectories")
 
-        // Verify 0-ULP Top-K = 1 cutoff at very low temperature (T = 0.01, wide logit span) ALWAYS picks exact argmax.
+        // For this fixture every maximum is unique. See the direct sampler test for exact ties.
         eng.resetState()
         let greedy0 = try eng.generateFrame(
             inputEmbeddings: proj, seqLen: 8,
@@ -447,7 +487,7 @@ final class TalkerMetal4Tests: XCTestCase {
                 subtalkerSampling: Metal4TalkerEngine.SamplingConfig(temperature: 0.01, topP: 1.0, topK: 1, minP: 0.0, seed: testSeed),
                 stepIndex: 0, allowsEOS: false
             )
-            XCTAssertEqual(top1.codes, greedy0.codes, "Top-K=1 at T=0.01 must isolate exact argmax across all seeds")
+            XCTAssertEqual(top1.codes, greedy0.codes, "Top-K=1 must isolate a unique maximum across all seeds")
         }
 
         // Verify repetition penalty applied on Step 1 STILL sees Step 0's token even when Step 0 had repPenalty == 1.0!

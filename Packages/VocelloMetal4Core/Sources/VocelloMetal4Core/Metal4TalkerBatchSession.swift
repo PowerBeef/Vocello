@@ -154,7 +154,8 @@ public final class Metal4TalkerBatchSession {
     private let engine: Metal4TalkerEngine
     private var slotOffsets: [Int]
     private var hasValidNextCodecEmbed: [Bool]
-    private var kvCapacity: Int = 0
+    private(set) var kvCapacity: Int = 0
+    var kvBuffersForTesting: [any MTLBuffer] { talkerKCaches + talkerVCaches }
     private var talkerKCaches: [any MTLBuffer] = []
     private var talkerVCaches: [any MTLBuffer] = []
     private var kvResidency: (any MTLResidencySet)?

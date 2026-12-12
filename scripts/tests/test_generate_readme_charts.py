@@ -65,6 +65,23 @@ class GenerateReadmeChartsTests(unittest.TestCase):
         for figure in MODULE.art.performance_figures(measured):
             self.assertIn(html.escape(figure), svg)
 
+    def test_performance_card_and_readme_share_the_same_measurements_and_binary_units(self) -> None:
+        measured = dataclasses.replace(
+            MODULE.measured(), seconds_per_minute=23.4, peak_low_gb=1.5, peak_high_gb=2.0,
+        )
+        with mock.patch.object(MODULE, "measured", return_value=measured):
+            pool = MODULE.chart_pool()
+            medians, _ = MODULE.load_rtf_medians(pool)
+            rendered = MODULE.render_readme(medians, MODULE.pool_model_label(pool))
+        for narrow in (False, True):
+            svg = MODULE.art.performance(measured, narrow=narrow)
+            description = re.search(r'<desc id="desc">([^<]+)</desc>', svg)
+            assert description
+            self.assertIn('alt="' + description.group(1) + '"', rendered)
+            for expected in ("23 s", "1.5–2 GiB"):
+                self.assertIn(expected, description.group(1))
+                self.assertIn(expected, svg.split("</desc>", 1)[1])
+
     def test_the_calls_to_action_follow_the_product_facts(self) -> None:
         facts = json.loads(MODULE.FACTS_PATH.read_text(encoding="utf-8"))
         version = facts["stableMacRelease"]["version"]
@@ -105,15 +122,27 @@ class GenerateReadmeChartsTests(unittest.TestCase):
                 value = medians[f"{mode}/{length}/warm"]
                 self.assertLess(value, 1.0, "the chart claims every bar sits below the real-time line")
 
-    def test_v4_preview_comparison_cards_cite_shipped_mlx_and_preview_records(self) -> None:
-        preview = MODULE.v4_preview_comparison()
+    def v4_preview_fixture(self):
+        """Keep testing the 3.2.1 to 4.0 preview after the public candidate is retired."""
+        with tempfile.TemporaryDirectory() as directory:
+            facts = Path(directory) / "facts.json"
+            facts.write_text(json.dumps({
+                "stableMacRelease": {"version": "3.2.1"},
+                "ios": {"version": "3.2.1"},
+                "candidateRelease": {"version": "4.0.0", "distributionStatus": "unpublished"},
+                "canonicalBenchmarkProfiles": {"macos": "mac-mini-m6-16gb", "ios": "iphone-17-pro"},
+            }), encoding="utf-8")
+            preview = MODULE.v4_preview_comparison(facts_path=facts)
         self.assertIsNotNone(preview)
-        assert preview is not None
+        return preview
+
+    def test_v4_preview_comparison_cards_cite_shipped_mlx_and_preview_records(self) -> None:
+        preview = self.v4_preview_fixture()
         # Baseline must select true 3.2.1 MLX runs (> 2 GB peak), never pre-bump Metal 4 branch runs.
         for platform in (preview.mac, preview.ios):
             self.assertGreater(min(platform.baseline_peak_mb.values()), 2000.0)
             self.assertLess(max(platform.preview_peak_mb.values()), 550.0)
-        rendered = MODULE.render_all()
+        rendered = MODULE.art.render(ROOT, MODULE.measured(), MODULE.release_facts(), preview)
         for name in (
             "v4-memory-comparison.svg",
             "v4-memory-comparison-narrow.svg",
@@ -127,8 +156,7 @@ class GenerateReadmeChartsTests(unittest.TestCase):
             self.assertIn(preview.ios.preview_record, svg, name)
 
     def test_preview_table_and_both_svg_sizes_derive_timings_from_the_same_takes(self) -> None:
-        preview = MODULE.v4_preview_comparison()
-        assert preview is not None
+        preview = self.v4_preview_fixture()
         # Distinct synthetic values exercise rounding, mode order and inversion before rounding.
         ios = dataclasses.replace(
             preview.ios,
@@ -156,14 +184,17 @@ class GenerateReadmeChartsTests(unittest.TestCase):
             self.assertIn("Unavailable", chart.split("</desc>", 1)[1])
 
     def test_preview_excludes_the_first_load_and_rejects_incomplete_warm_takes(self) -> None:
-        preview = MODULE.v4_preview_comparison()
-        assert preview is not None
+        preview = self.v4_preview_fixture()
         run = json.loads((MODULE.MEMORY_RECORDS_DIR / f"{preview.ios.preview_run_id}.json").read_text())
         custom = [take for take in run["takes"] if take["mode"] == "custom"]
         custom[0]["metrics"]["rtf"] = 9.0
         for take in custom[1:]:
             take["metrics"]["rtf"] = 0.25
         self.assertEqual(MODULE._extract_platform_metrics(run, run).preview_warm_rtf["custom"], 0.25)
+        for take, incorrect in ((custom[0], "warm"), (custom[1], "cold")):
+            with self.subTest(incorrect=incorrect), mock.patch.dict(take, warmState=incorrect):
+                with self.assertRaisesRegex(ValueError, "cold.*warm"):
+                    MODULE._extract_platform_metrics(run, run)
         custom[1]["metrics"]["rtf"] = 0.0
         with self.assertRaisesRegex(ValueError, "invalid warm RTF"):
             MODULE._extract_platform_metrics(run, run)
@@ -179,12 +210,32 @@ class GenerateReadmeChartsTests(unittest.TestCase):
             mock.patch.object(MODULE, "v4_preview_comparison", return_value=None),
             mock.patch("sys.argv", ["generate_readme_charts.py"]),
         ):
-            MODULE.README_PATH.write_text((ROOT / "README.md").read_text(encoding="utf-8"), encoding="utf-8")
+            markers = (*MODULE.PERFORMANCE_MARKERS, *MODULE.README_MARKERS, *MODULE.V4_README_MARKERS)
+            MODULE.README_PATH.write_text("\n".join(markers), encoding="utf-8")
             chart = Path(directory) / "v4-speed-comparison.svg"
             chart.write_text("original", encoding="utf-8")
             with self.assertRaisesRegex(SystemExit, "preview evidence"):
                 MODULE.main()
             self.assertEqual(chart.read_text(encoding="utf-8"), "original")
+
+    def test_released_facts_without_preview_markers_regenerate_only_the_stable_cards(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            facts = Path(directory) / "facts.json"
+            public = json.loads(MODULE.FACTS_PATH.read_text(encoding="utf-8"))
+            public.pop("candidateRelease", None)
+            public["stableMacRelease"]["version"] = "4.0.0"
+            facts.write_text(json.dumps(public), encoding="utf-8")
+            readme = Path(directory) / "README.md"
+            readme.write_text("\n".join((*MODULE.PERFORMANCE_MARKERS, *MODULE.README_MARKERS)), encoding="utf-8")
+            with mock.patch.object(MODULE, "FACTS_PATH", facts), mock.patch.object(MODULE, "README_PATH", readme):
+                self.assertIsNone(MODULE.v4_preview_comparison())
+                rendered = MODULE.render_all()
+                self.assertFalse(any(name.startswith("v4-") for name in rendered))
+                pool = MODULE.chart_pool()
+                medians, _ = MODULE.load_rtf_medians(pool)
+                block = MODULE.render_readme(medians, MODULE.pool_model_label(pool))
+                self.assertIn("performance.svg", block)
+                self.assertNotIn("v4-preview", block)
 
     def test_rtf_chart_uses_the_standard_definition(self) -> None:
         for name in ("rtf-by-mode.svg", "rtf-by-mode-narrow.svg"):
@@ -242,6 +293,16 @@ class MemoryRecordTests(unittest.TestCase):
         self.write("mac-memory-qualification-a", "2026-11-10T00:00:00Z", version="3.0.2")
         with self.assertRaises(SystemExit):
             MODULE.memory_peaks("mac-mini-m6-16gb", "3.1", self.records)
+
+    def test_stable_memory_omits_an_unpublished_patch_in_the_same_release_series(self) -> None:
+        self.write("mac-memory-qualification-stable", "2026-11-10T00:00:00Z", version="3.1.0")
+        self.write("mac-memory-qualification-preview", "2026-11-11T00:00:00Z", version="3.1.1")
+        facts = self.records / "facts.json"
+        facts.write_text(json.dumps({
+            "candidateRelease": {"version": "3.1.1", "distributionStatus": "unpublished"},
+        }), encoding="utf-8")
+        run, _ = MODULE.memory_peaks("mac-mini-m6-16gb", "3.1", self.records, facts_path=facts)
+        self.assertEqual(run, "mac-memory-qualification-stable")
 
 
 def write_record(directory: Path, run_id: str, profile: str, finished_at: str,
@@ -305,6 +366,23 @@ class ChartPoolTests(unittest.TestCase):
         write_record(self.records, "macos-xcui-benchmark-20260920-000000-m6partial", "mac-mini-m6-16gb",
                      "2026-09-20T00:00:00Z", classification="focused")
         self.assertEqual(self.pool(), ["macos-xcui-benchmark-20260914-000000-latestm2"])
+
+    def test_exclude_unpublished_runs_before_choosing_hardware_or_failing_closed(self) -> None:
+        facts = self.records / "facts.json"
+        facts.write_text(json.dumps({
+            "stableMacRelease": {"version": "3.0.0"},
+            "candidateRelease": {"version": "4.0.0", "distributionStatus": "unpublished"},
+        }), encoding="utf-8")
+        write_record(self.records, "macos-preview", "mac-mini-m6-16gb", "2026-12-12T00:00:00Z",
+                     app_version="4.0.0", app_build="37")
+        self.assertEqual(MODULE.chart_pool(self.records, facts_path=facts),
+                         ["macos-xcui-benchmark-20260914-000000-latestm2"])
+        only_preview = self.records / "only-preview"
+        only_preview.mkdir()
+        write_record(only_preview, "macos-preview", "mac-mini-m6-16gb", "2026-12-12T00:00:00Z",
+                     app_version="4.0.0", app_build="37")
+        with self.assertRaisesRegex(SystemExit, "no canonical macOS"):
+            MODULE.chart_pool(only_preview, facts_path=facts)
 
     def test_the_first_canonical_m6_record_becomes_the_anchor_and_fails_the_check(self) -> None:
         first_m6 = "macos-xcui-benchmark-20260923-000000-firstm6"

@@ -392,17 +392,21 @@ communication, written for both non-technical and technical readers:
 
 ## Performance surfaces ship current numbers (standing per-release step)
 
-The README's speed chart and performance card and the website Performance section publish
-measured numbers; a release must not ship while they describe a superseded build. In the same
-change set as the version bump:
+Keep the stable README charts and the website's Engineering page on the public release while
+a candidate is unpublished. Stage candidate claims separately. When an authorized release
+changes the public facts, update these surfaces in the same change.
 
-- Regenerate the README images (`python3 scripts/generate_readme_charts.py`; its `--check`
-  fail-closes on stale SVGs and README alt text). The chart anchors on the newest
-  canonical macOS UI matrix record and pools the warm takes of up to five canonical
-  records that share its comparison key, app version and build, and dependency lock;
-  a lineage change or a new build resets the pool, so it never spans builds. The performance
-  card's memory span needs a passed, memory-qualified memory-qualification record of the
-  release on the same hardware profile; the generator refuses to draw without one.
+- Run `python3 scripts/generate_readme_charts.py` and then repeat it with `--check`. The
+  generator refreshes both sizes of each chart and their README text. Keep the
+  `performance` and `rtf-chart` marker pairs intact. The performance card reports process
+  memory in GiB. The preview table uses MiB.
+- The stable chart excludes unpublished candidates before choosing hardware. It uses the
+  newest eligible canonical macOS UI run on the canonical profile or falls back to the newest
+  eligible profile if necessary. Check the hardware name in the surrounding copy. Generation
+  stops when there is no eligible run. Up to five consecutive canonical records on one profile
+  supply warm takes when comparison key, app version, build and dependency lock agree.
+  The memory span requires a passed, memory-qualified run for every mode on the same hardware
+  and release series. An unpublished patch release is excluded from that selection as well.
 - While 4.0 is unpublished, keep its preview separate from the stable Mac chart pool.
   The generator writes the narrow and wide preview charts, the README table and links to
   four qualified records. Different comparison keys permit reporting each run independently.
@@ -429,9 +433,12 @@ section (`website/src/sections/Engineering.jsx`) are long-term whole-package sur
 present the owned-runtime derivation, the host architecture, the
 streaming/memory/determinism discipline, and the benchmark rigor as one curated story.
 
-- Each release folds durable new results from `benchmarks/OPTIMIZATION.md` and the
-  `Packages/VocelloQwen3Core/` ledgers into that story and retires superseded facts;
-  the sections are refreshed in the same change set as the version bump.
+- At public promotion, check the [current architecture](../ARCHITECTURE.md),
+  [Metal 4 engine](../../Packages/VocelloMetal4Core/README.md) and
+  [Qwen3 facade](../../Packages/VocelloQwen3Core/README.md) against the released tag.
+  Retain older results from `benchmarks/OPTIMIZATION.md` only with their measured scope.
+  When promoting 4.0, replace the 3.x runtime explanation in `scripts/lib/readme_art.py`
+  and on the site. Removing the preview alone cannot update those diagrams or claims.
 - A single release's optimization gets **at most one line** inside the broader story:
   never a headline, a standalone chart, or a stat panel. The 2.2 UI-transparency gate,
   demoted on 2026-07-31 after briefly serving as a headline, is the recorded precedent.

@@ -37,13 +37,18 @@ For audio, `scripts/dev.sh qc report --run RUN --summary` summarizes coverage. C
 separate gate exit status as described in [QC](qc.md). These commands do not qualify or
 promote a release.
 
-The README has two data sources. The stable macOS UI chart pools compatible records.
+The stable README chart pools compatible macOS UI records. Its performance card uses
+the same warm timings and a separate memory-qualification record on the same profile.
+Unpublished candidate runs are excluded from both stable selections. The performance card
+converts the kernel peak from MiB to GiB. The generator writes the README descriptions from
+the same measures as the images.
+
 The 4.0 preview shows individual, optimized memory-qualification records side by side.
 The stable and preview records have different comparison keys, so the preview reports
-absolute results only. For each mode the first take supplies the load window, all takes
-contribute to the peak physical footprint, and subsequent takes supply median RTF and
-CPU time. The Mac's first-chunk times use the cold Built-in Voice take and the median of
-subsequent Voice Cloning takes. The `kernelPhysFootprintPeakMB` field divides bytes by
+absolute results only. Each mode needs one cold take followed by warm takes. The cold take
+supplies the load window, all takes contribute to the peak physical footprint, and the warm
+takes supply median RTF and CPU time. The Mac's first-chunk times use the cold Built-in
+Voice take and the median of warm Voice Cloning takes. The `kernelPhysFootprintPeakMB` field divides bytes by
 1,048,576, so the table uses MiB. Generate the SVGs, accessible descriptions, table and
 source links together with `python3 scripts/generate_readme_charts.py`. Validate with
 `--check`. Never change a record to make the chart agree with hand-written copy.

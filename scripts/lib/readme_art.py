@@ -427,7 +427,7 @@ def _stat(x: float, y: float, value: str, label: str, note: str, color: str, *, 
 
 
 def span(low: float, high: float, *, unit: str, digits: int = 1) -> str:
-    """'2.5–4.2 GB', or one value when both ends round alike."""
+    """'2.5–4.2 GiB', or one value when both ends round alike."""
     low_text, high_text = num(round(low, digits)), num(round(high, digits))
     return f"{low_text} {unit}" if low_text == high_text else f"{low_text}–{high_text} {unit}"
 
@@ -436,7 +436,15 @@ def performance_figures(measured: Measured) -> tuple[str, str, str]:
     """The three headline figures, as the card draws them."""
     return (f"{round(measured.seconds_per_minute):d} s",
             span(measured.first_audio_low, measured.first_audio_high, unit="s"),
-            span(measured.peak_low_gb, measured.peak_high_gb, unit="GB"))
+            span(measured.peak_low_gb, measured.peak_high_gb, unit="GiB"))
+
+
+def performance_alt_text(measured: Measured) -> str:
+    """Shared by the wide and narrow SVG descriptions and the README image."""
+    minute, first, memory = performance_figures(measured)
+    return (f"{measured.release} on {measured.hardware}. With the model loaded, one minute of "
+            f"speech takes about {minute}. The first audio chunk is ready in {first}. "
+            f"Peak process memory is {memory}.")
 
 
 def performance(measured: Measured, *, narrow: bool = False) -> str:
@@ -447,7 +455,7 @@ def performance(measured: Measured, *, narrow: bool = False) -> str:
         (memory, "peak memory while it speaks", "Built-in Voice to Cloning", TERRACOTTA),
     )
     header = f"{measured.release} on a {measured.hardware}"
-    source = f"Benchmark records: {measured.provenance}; memory {measured.memory_record}"
+    source = f"UI {measured.provenance} · Memory record {measured.memory_record}"
     if narrow:
         width, height = NARROW, 506
         defs, background = card(width, height, glows=((0, 0, 320, GOLD, 0.12),))
@@ -470,10 +478,7 @@ def performance(measured: Measured, *, narrow: bool = False) -> str:
                 body.append(f'<rect x="{num(x - 18)}" y="96" width="1" height="104" fill="{FIELD}"/>')
             body.append(_stat(x, 132, value, label, note, color, room=column - 30))
         body.append(text(36, height - 26, source, size=11.5, fill=MUTED))
-    return svg(width, height, "How Vocello performs",
-               f"{measured.release} on a {measured.hardware}: about {minute} to make one minute of speech, "
-               f"{first} until the first audio is ready, and {memory} of peak memory while it speaks.",
-               body, defs)
+    return svg(width, height, "How Vocello performs", performance_alt_text(measured), body, defs)
 
 
 def _box(x: float, y: float, w: float, h: float, *, stroke: str = "#FFFFFF", opacity: float = 0.08,

@@ -24,6 +24,13 @@
       "summary": "The take reported success but its published output is missing (the batch row code published_output_missing before v1)."
     },
     {
+      "code": "output_changed",
+      "category": "failure",
+      "exitCode": 1,
+      "retryable": false,
+      "summary": "A recorded output changed or no longer has verifiable content."
+    },
+    {
       "code": "assembly_failed",
       "category": "failure",
       "exitCode": 1,

@@ -11,6 +11,9 @@ final class CLICommandModelGoldenTests: XCTestCase {
 
     func testCheckedInCommandModelMatchesTheTree() throws {
         let checkedIn = try Data(contentsOf: Self.root.appendingPathComponent("config/cli-contract/v1/commands.json"))
+        let baseline = try Data(contentsOf: Self.root.appendingPathComponent("config/cli-contract/v1/baseline.json"))
+        let contract = try XCTUnwrap(JSONSerialization.jsonObject(with: baseline) as? [String: Any])
+        XCTAssertEqual(contract["contractRevision"] as? Int, CLIContract.revision)
         let rendered = try CLIJSONEncoding.encoder().encode(CLICommandModelDocument())
         let expected = try XCTUnwrap(JSONSerialization.jsonObject(with: rendered) as? NSDictionary)
         let actual = try XCTUnwrap(JSONSerialization.jsonObject(with: checkedIn) as? NSDictionary)

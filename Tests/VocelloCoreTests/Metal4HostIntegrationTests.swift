@@ -993,6 +993,13 @@ final class Metal4HostIntegrationTests: XCTestCase {
             shouldStream: false,
             payload: .custom(speakerID: "serena", deliveryStyle: nil)
         )
+        do {
+            _ = try await store.generateBatch([req0, req0])
+            XCTFail("A collision must fail before the backend receives work")
+        } catch TTSEngineError.unsupportedRequest {
+            XCTAssertTrue(mock.batchCalls.isEmpty)
+            XCTAssertFalse(store.hasActiveGeneration)
+        }
         var receivedOffsets: [Int] = []
         let results = try await store.generateBatch([req0, req1]) { offset, _ in
             receivedOffsets.append(offset)
@@ -1934,6 +1941,25 @@ final class Metal4HostIntegrationTests: XCTestCase {
             } catch is CancellationError {
                 // Expected
             }
+        }
+    }
+
+    func testBatchDestinationsRejectAliasesBeforeGeneration() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let alias = root.appendingPathComponent("alias", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
+        func request(_ url: URL) -> GenerationRequest {
+            GenerationRequest(
+                mode: .custom, modelID: "fixture", text: "Test", outputPath: url.path, shouldStream: false,
+                payload: .custom(speakerID: "serena", deliveryStyle: nil), generationID: UUID()
+            )
+        }
+        let original = request(root.appendingPathComponent("a.wav"))
+        XCTAssertNoThrow(try GenerationRequest.validateBatchDestinations([original, request(root.appendingPathComponent("b.wav"))]))
+        for alternate in [original, request(alias.appendingPathComponent("a.wav")), request(root.appendingPathComponent("A.wav"))] {
+            XCTAssertThrowsError(try GenerationRequest.validateBatchDestinations([original, alternate]))
         }
     }
 

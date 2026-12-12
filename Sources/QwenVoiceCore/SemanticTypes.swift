@@ -1631,6 +1631,21 @@ public enum Qwen3SamplingVariation: String, Codable, Hashable, Sendable, CaseIte
 }
 
 public struct GenerationRequest: Hashable, Codable, Sendable {
+    /// Resolve the parent independently of the unpublished leaf. macOS and
+    /// iOS normally compare filenames without regard to case.
+    public static func validateBatchDestinations(_ requests: [Self]) throws {
+        guard requests.count > 1 else { return }
+        var destinations = Set<String>()
+        for request in requests {
+            let url = URL(fileURLWithPath: request.outputPath, isDirectory: false)
+            let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+            let key = parent.appendingPathComponent(url.lastPathComponent, isDirectory: false).path.lowercased()
+            guard destinations.insert(key).inserted else {
+                throw TTSEngineError.unsupportedRequest("Each batch output needs a distinct destination.")
+            }
+        }
+    }
+
     public enum Payload: Hashable, Codable, Sendable {
         case custom(speakerID: String, deliveryStyle: String?)
         case design(voiceDescription: String, deliveryStyle: String?)

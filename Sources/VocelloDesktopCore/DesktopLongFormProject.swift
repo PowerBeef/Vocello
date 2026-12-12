@@ -61,6 +61,7 @@ public struct DesktopLongFormSegment: Sendable {
     public let status: Status
     public let generationID: UUID?
     public let audioPath: String?
+    public let outputWAVDigest: String?
     public let durationSeconds: Double?
     public let finishReason: String?
     /// The apps' audio QC verdict; nil when the take never reached it.
@@ -71,7 +72,7 @@ public struct DesktopLongFormSegment: Sendable {
     public init(
         index: Int, segmentID: String, boundary: String, intendedPauseMilliseconds: Int, seed: UInt64,
         status: Status, generationID: UUID?, audioPath: String?, durationSeconds: Double?, finishReason: String?,
-        qcPassed: Bool?, qcRequiredFailures: [String], qcWarnings: [String]
+        qcPassed: Bool?, qcRequiredFailures: [String], qcWarnings: [String], outputWAVDigest: String? = nil
     ) {
         self.index = index
         self.segmentID = segmentID
@@ -81,6 +82,7 @@ public struct DesktopLongFormSegment: Sendable {
         self.status = status
         self.generationID = generationID
         self.audioPath = audioPath
+        self.outputWAVDigest = outputWAVDigest
         self.durationSeconds = durationSeconds
         self.finishReason = finishReason
         self.qcPassed = qcPassed
@@ -247,7 +249,8 @@ extension DesktopEngineHost {
                 finishReason: state?.historyRecord?.completionReceipt?.finishReason?.rawValue,
                 qcPassed: state?.qualityReport?.passed,
                 qcRequiredFailures: state?.qualityReport?.requiredFailures ?? [],
-                qcWarnings: state?.qualityReport?.warnings ?? []
+                qcWarnings: state?.qualityReport?.warnings ?? [],
+                outputWAVDigest: state?.historyRecord?.completionReceipt?.outputWAVDigest
             )
         }
         switch outcome {

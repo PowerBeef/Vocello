@@ -28,6 +28,7 @@
         "model_not_installed",
         "model_unknown",
         "network_unavailable",
+        "output_changed",
         "output_missing",
         "output_unavailable",
         "path_not_allowed",

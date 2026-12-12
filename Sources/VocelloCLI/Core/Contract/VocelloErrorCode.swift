@@ -39,6 +39,7 @@ public enum VocelloErrorCode: String, Codable, Sendable, CaseIterable {
     case generationFailed = "generation_failed"
     case qcRejected = "qc_rejected"
     case outputMissing = "output_missing"
+    case outputChanged = "output_changed"
     case assemblyFailed = "assembly_failed"
     case batchIncomplete = "batch_incomplete"
     case downloadFailed = "download_failed"
@@ -82,7 +83,7 @@ public enum VocelloErrorCode: String, Codable, Sendable, CaseIterable {
 
     public var category: CLIErrorCategory {
         switch self {
-        case .generationFailed, .qcRejected, .outputMissing, .assemblyFailed, .batchIncomplete,
+        case .generationFailed, .qcRejected, .outputMissing, .outputChanged, .assemblyFailed, .batchIncomplete,
              .downloadFailed, .integrityFailed, .internalError:
             return .failure
         case .usageError, .invalidInput, .textTooLong, .idempotencyConflict, .unsupportedContractVersion:

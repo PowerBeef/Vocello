@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import QwenVoiceCore
 import System
 
 /// Idempotency for agent requests (`--client-request-id`, a request's
@@ -46,6 +47,7 @@ public struct CLIRequestLedger: Sendable {
         let requestDigest: String
         let completedAt: String
         let result: CLIJSONValue
+        let outputs: [OutputProof]?
     }
 
     /// Completed entries are kept this long, then pruned.
@@ -112,6 +114,98 @@ public struct CLIRequestLedger: Sendable {
         digest.map { unsafe String(format: "%02x", $0) }.joined()
     }
 
+    /// Canonicalize only the container. Looking up the leaf makes a request
+    /// depend on whether the output has already been published.
+    static func outputPath(_ path: String, directory: Bool) -> String {
+        let url = URL(fileURLWithPath: path, isDirectory: directory)
+        let container = directory ? url : url.deletingLastPathComponent()
+        let parent = container.resolvingSymlinksInPath()
+        let resolved = directory ? parent.path : parent.appendingPathComponent(url.lastPathComponent, isDirectory: false).path
+        return Self.foldPrivateAlias(resolved)
+    }
+
+    private static func foldPrivateAlias(_ path: String) -> String {
+        let aliases = ["/private/tmp", "/private/var", "/private/etc"]
+        if aliases.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
+            return String(path.dropFirst("/private".count))
+        }
+        return path
+    }
+
+    /// Prior entries were hashed with Foundation's existing-file-dependent
+    /// /private spelling. Only consider the alternative for that same destination.
+    private static func matchesLegacy(_ request: CLIJSONValue, digest: String) throws -> Bool {
+        guard case .object(var fields) = request, case .object(var take)? = fields["take"] else { return false }
+        for key in ["out", "outDir"] {
+            guard case .string(let path)? = take[key],
+                  foldPrivateAlias("/private" + path) == path else { continue }
+            take[key] = .string("/private" + path)
+            fields["take"] = .object(take)
+            return try Self.digest(of: .object(fields)) == digest
+        }
+        return false
+    }
+
+    struct OutputProof: Codable, Equatable {
+        let size: UInt64
+        let digest: String
+    }
+
+    /// Include individual segments, even though playback of a long project
+    /// uses only the joined WAV. Paths retain the order of the stored report.
+    private static func outputs(_ result: CLIJSONValue) -> [(path: String, expected: String?)] {
+        var rows: [(String, String?)] = []
+        func append(_ row: CLIJSONValue) {
+            guard case .string(let path)? = row.field("audioPath") else { return }
+            let value = row.field("completionReceipt")?.field("outputWAVDigest")
+                ?? row.field("longFormAssembly")?.field("outputDigest") ?? row.field("outputWAVDigest")
+            if case .string(let digest)? = value {
+                rows.append((path, digest))
+            } else {
+                rows.append((path, nil))
+            }
+        }
+        append(result)
+        for name in ["items", "longFormSegments"] {
+            if case .array(let children)? = result.field(name) {
+                children.forEach(append)
+            }
+        }
+        return rows
+    }
+
+    private static func proofs(_ result: CLIJSONValue) throws -> [OutputProof] {
+        try outputs(result).map { path, expected in
+            guard (path as NSString).isAbsolutePath else { throw changedOutput }
+            let url = URL(fileURLWithPath: path, isDirectory: false)
+            guard FileManager.default.fileExists(atPath: path) else {
+                throw CLIError(.outputMissing, "a recorded output no longer exists", hint: "use a new id and destination")
+            }
+            let attrs = try FileManager.default.attributesOfItem(atPath: path)
+            guard attrs[.type] as? FileAttributeType == .typeRegular, let size = attrs[.size] as? NSNumber,
+                  size.uint64Value > 0, let expected else { throw changedOutput }
+            let hash = try SamplingTakeEvidence.sha256FileDigest(at: url)
+            guard expected == hash else { throw changedOutput }
+            return OutputProof(size: size.uint64Value, digest: hash)
+        }
+    }
+
+    private static var changedOutput: CLIError {
+        CLIError(.outputChanged, "a recorded output changed or could not be verified",
+                 hint: "keep the current file and use a new id and destination")
+    }
+
+    private static func validateReplay(_ entry: Entry) throws {
+        do {
+            let current = try proofs(entry.result)
+            if entry.schemaVersion != 1, current != entry.outputs { throw changedOutput }
+        } catch let error as CLIError {
+            throw error
+        } catch {
+            throw changedOutput
+        }
+    }
+
     /// `claim` as a command acts on it: a conflict or a request running elsewhere
     /// fails, and a stored take whose file is gone fails rather than claim a path
     /// with nothing behind it (CM-7).
@@ -127,12 +221,6 @@ public struct CLIRequestLedger: Sendable {
         case .inProgress:
             throw CLIError(.requestInProgress, "client request id '\(id)' is running in another process")
         case .replay(let stored):
-            if let path = Self.audioPaths(of: stored).first(where: { !FileManager.default.fileExists(atPath: $0) }) {
-                throw CLIError(
-                    .outputMissing, "the take kept for client request id '\(id)' no longer exists at \(path)",
-                    hint: "use a new id to generate it again"
-                )
-            }
             return .replay(stored)
         }
     }
@@ -159,7 +247,8 @@ public struct CLIRequestLedger: Sendable {
         } catch {
             throw CLIError(.ioError, "could not create the request ledger: \(error.localizedDescription)")
         }
-        return try withLedgerLock {
+        var replay: Entry?
+        let claim: Claim = try withLedgerLock {
             // An entry past its retention goes as soon as any request is claimed,
             // not only when one completes.
             pruneHoldingLedgerLock(now: now, force: false)
@@ -181,10 +270,18 @@ public struct CLIRequestLedger: Sendable {
             }
             if let entry, !isExpired(entry, now: now) {
                 release(lock)
-                return entry.requestDigest == requestDigest ? .replay(entry.result) : .conflict
+                if entry.requestDigest != requestDigest {
+                    guard entry.schemaVersion == 1,
+                          try Self.matchesLegacy(request, digest: entry.requestDigest) else { return .conflict }
+                }
+                replay = entry
+                return .replay(entry.result)
             }
             return .fresh(Reservation(key: key, requestDigest: requestDigest, lock: lock))
         }
+        // Hash large WAVs after releasing the ledger lock so independent IDs can proceed.
+        if let replay { try Self.validateReplay(replay) }
+        return claim
     }
 
     /// Keeps a successful request's result and releases its lock. False when the
@@ -192,12 +289,13 @@ public struct CLIRequestLedger: Sendable {
     @discardableResult
     public func complete(_ reservation: Reservation, result: CLIJSONValue, now: Date = Date()) -> Bool {
         defer { release(reservation.lock) }
-        let entry = Entry(
-            schemaVersion: 1, requestDigest: reservation.requestDigest,
-            completedAt: ISO8601DateFormatter().string(from: now), result: Self.storable(result)
-        )
         let kept: Bool
         do {
+            let entry = Entry(
+                schemaVersion: 2, requestDigest: reservation.requestDigest,
+                completedAt: ISO8601DateFormatter().string(from: now), result: Self.storable(result),
+                outputs: try Self.proofs(result)
+            )
             try writePrivately(try CLIJSONEncoding.encoder().encode(entry), to: entryURL(key: reservation.key))
             kept = true
         } catch {
@@ -332,7 +430,11 @@ public struct CLIRequestLedger: Sendable {
             throw CLIError(.ioError, "could not read the request ledger entry: \(error.localizedDescription)")
         }
         do {
-            return try JSONDecoder().decode(Entry.self, from: data)
+            let entry = try JSONDecoder().decode(Entry.self, from: data)
+            guard entry.schemaVersion == 1 || (entry.schemaVersion == 2 && entry.outputs != nil) else {
+                throw CLIError(.ioError, "unsupported or incomplete request ledger entry")
+            }
+            return entry
         } catch {
             throw CLIError(.ioError, "a request ledger entry is damaged", hint: "use a new client request id")
         }

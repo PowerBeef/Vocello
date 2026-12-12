@@ -3179,6 +3179,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         onSegmentCompleted: (@MainActor @Sendable (Int, GenerationResult) async throws -> Void)? = nil
     ) async throws -> [GenerationResult] {
         guard !requests.isEmpty else { return [] }
+        try GenerationRequest.validateBatchDestinations(requests)
         let uniqueModelIDs = Set(requests.map(\.modelID))
         guard let metal4Engine,
               preferredParallelBatchSize > 1,

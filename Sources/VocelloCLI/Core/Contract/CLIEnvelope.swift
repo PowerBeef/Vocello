@@ -12,7 +12,7 @@ public enum CLIOutputFormat: String, Sendable, CaseIterable, Codable {
 /// (`config/cli-contract/v1/baseline.json`).
 public enum CLIContract {
     public static let schemaVersion = 1
-    public static let revision = 1
+    public static let revision = 2
 }
 
 public struct CLIWarning: Codable, Sendable, Equatable {

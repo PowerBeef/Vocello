@@ -377,7 +377,11 @@ public enum GenerateCommand {
         }
         func absolutePath(_ option: String) -> CLIJSONValue {
             guard let raw = args.string(option) else { return .null }
-            return .string(URL(fileURLWithPath: (raw as NSString).expandingTildeInPath).standardizedFileURL.path)
+            let path = (raw as NSString).expandingTildeInPath
+            if option == "out" || option == "out-dir" {
+                return .string(CLIRequestLedger.outputPath(path, directory: option == "out-dir"))
+            }
+            return .string(URL(fileURLWithPath: path).standardizedFileURL.path)
         }
         fields["take"] = .object([
             "mode": .string(take.mode.rawValue),
@@ -658,6 +662,7 @@ public enum GenerateCommand {
         let textDigest: String
         let textCharacters: Int
         let audioPath: String
+        let outputWAVDigest: String?
         let durationSeconds: Double
         let finishReason: String?
         /// A decimal string: the batch seed, or the one a repeated line derives from it.
@@ -771,7 +776,8 @@ public enum GenerateCommand {
         let items = outcome.results.enumerated().map { index, result in
             LineTakeJSON(
                 index: index, text: lines[index], textDigest: sha256(Data(lines[index].utf8)),
-                textCharacters: lines[index].count, audioPath: result.audioPath, durationSeconds: result.durationSeconds,
+                textCharacters: lines[index].count, audioPath: result.audioPath,
+                outputWAVDigest: result.completionReceipt?.outputWAVDigest, durationSeconds: result.durationSeconds,
                 finishReason: result.finishReason?.rawValue,
                 // The seed the engine's receipt records, as for a single take.
                 seed: String(result.completionReceipt?.request.seed ?? batch.seed(forLineAt: index)),
@@ -1287,7 +1293,7 @@ public enum GenerateCommand {
         guard !out.hasSuffix("/") else {
             throw CLIError(.invalidInput, "--out \(out) names a folder; pass a .wav file path inside it")
         }
-        let path = (out as NSString).expandingTildeInPath
+        let path = URL(fileURLWithPath: (out as NSString).expandingTildeInPath, isDirectory: false).path
         guard (path as NSString).pathExtension.lowercased() == "wav" else {
             throw CLIError(.invalidInput, "--out must name a .wav file (got \(out)); the take is always written as WAV")
         }

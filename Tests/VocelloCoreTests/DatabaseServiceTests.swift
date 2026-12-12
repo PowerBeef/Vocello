@@ -485,6 +485,30 @@ final class DatabaseServiceTests: XCTestCase {
         XCTAssertEqual(try service.fetchAllGenerations().count, 4)
     }
 
+    func testParallelLineNamesAtOneInstantKeepIndependentAudioAndHistory() async throws {
+        let root = try makeRoot()
+        let service = DatabaseService(rootDirectory: root)
+        let instant = Date(timeIntervalSince1970: 1_790_431_387.25)
+        let ids = (0 ..< 4).map { _ in UUID() }
+        let files = ids.map {
+            root.appendingPathComponent(GenerationOutputFileName.batchName(generationID: $0, date: instant))
+        }
+        XCTAssertEqual(Set(files).count, ids.count)
+        for (i, file) in files.enumerated() {
+            XCTAssertTrue(file.lastPathComponent.contains(ids[i].uuidString.lowercased()))
+            XCTAssertEqual(GenerationOutputFileName.exportName(forTakeNamed: file.lastPathComponent),
+                           GenerationOutputFileName.make(date: instant))
+            try Data([UInt8(i)]).write(to: file, options: .atomic)
+            let saved = try await service.saveGenerationIfMissingAsync(row(file.path, text: "\(i)", at: 0))
+            XCTAssertEqual(saved.text, "\(i)")
+        }
+        let rows = try service.fetchAllGenerations()
+        XCTAssertEqual(rows.count, files.count)
+        for item in rows {
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: item.audioPath)), Data([try XCTUnwrap(UInt8(item.text))]))
+        }
+    }
+
     func testLongFormRecoveryWithNothingPendingMakesNoWrite() throws {
         // No database can be opened under a missing directory, so any write
         // would throw: with nothing pending the service never reaches one.

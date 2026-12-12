@@ -341,7 +341,7 @@ passed, and never after a signal. If that last move fails (the destination canno
 project's joined output and manifest stay in the segments folder and the failure, `output_unavailable`,
 names the file in `detail.joinedPath`; a `batch --long-form` row keeps it there too. The result adds `longForm: true`, `longFormBaseSeed` (also its `seed`), `longFormPlanDigest`,
 `longFormLanguage`, `longFormManifestPath`, `longFormSegments` (each kept segment's index, boundary,
-pause, seed, generation id, path, duration, finish reason and QC warnings) and `longFormAssembly`;
+pause, seed, generation ID, path, available `outputWAVDigest`, duration, finish reason and QC warnings) and `longFormAssembly`;
 `finishReason` is `max_tokens` when any segment was truncated. A rejected segment or join fails with
 `qc_rejected` (`detail.segment` names the segment); a stopped project keeps its completed segments and
 says where (warning `long_form_segments_kept`). A project sent as Korean — whether resolved from
@@ -360,7 +360,7 @@ Auto resolved once over the whole script; the Neutral delivery when none is give
 a package with instruction control); every line streamed at the app's cadence, on one model load. The
 takes are `<stamp>_<mode>_<id>_<NNN>.wav` in `--out-dir`. The result is `{lineByLine: true, mode,
 variant, variantSource, modelID, language, batchSeed, count, wallSeconds, items[]}`, each item `{index,
-text, textDigest, textCharacters, audioPath, durationSeconds, finishReason, seed, generationID}`
+text, textDigest, textCharacters, audioPath, outputWAVDigest, durationSeconds, finishReason, seed, generationID}`
 (`textDigest` is the SHA-256 of the line's UTF-8 bytes; a replayed result carries it without `text`,
 see Idempotency). It stops at the first failed line
 and then keeps every planned row, as `batch` does. `--out`, `--long-form` and `--no-stream` are
@@ -453,9 +453,12 @@ default speaker; every take samples as Expressive, so `variation` never tells tw
 a stored request from before RF-58 that asked for Balanced or Consistent is a different request),
 and neither consent nor how a command reports counts, so a `generate` command line and the same `run`
 request are one request, while one whose omitted setting has since resolved differently (a changed
-app setting, a package installed or removed) is not. A
-replay whose take no longer exists fails with `output_missing` (use a new id), and a success whose
-result could not be kept carries the warning `idempotency_not_recorded`.
+app setting, a package installed or removed) is not. Output identity resolves the directory
+independently of file creation. A replay checks regular files, sizes and SHA-256 for the original
+take, every line, or the joined WAV and all segments. A missing file returns `output_missing`.
+A replacement or an older entry without enough digest evidence returns `output_changed` (1).
+Existing files are left alone. Use a fresh ID and destination to generate again. A success
+whose result could not be kept carries the warning `idempotency_not_recorded`.
 
 ### `mcp`: serve AI agents over the Model Context Protocol
 

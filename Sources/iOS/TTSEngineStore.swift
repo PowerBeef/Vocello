@@ -565,6 +565,7 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
         onSegmentCompleted: (@MainActor @Sendable (Int, GenerationResult) async throws -> Void)? = nil
     ) async throws -> [GenerationResult] {
         guard !requests.isEmpty else { return [] }
+        try GenerationRequest.validateBatchDestinations(requests)
         guard requests.count > 1, preferredParallelBatchSize > 1 else {
             var results: [GenerationResult] = []
             results.reserveCapacity(requests.count)

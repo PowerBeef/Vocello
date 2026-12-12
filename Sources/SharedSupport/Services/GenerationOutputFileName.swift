@@ -29,6 +29,12 @@ enum GenerationOutputFileName {
         "\(timestamp(for: date, timeZone: timeZone))_\(neutralLabel).wav"
     }
 
+    /// Parallel lines can share the same clock tick. Keep the private
+    /// generation identity on disk and strip it when making an exported copy.
+    static func batchName(generationID: UUID, date: Date = Date(), timeZone: TimeZone = .current) -> String {
+        "\(timestamp(for: date, timeZone: timeZone))_\(generationID.uuidString.lowercased())_\(neutralLabel).wav"
+    }
+
     /// `yyyyMMdd_HH-mm-ss-SSS` in `timeZone`, with ASCII digits whatever the
     /// user's locale and calendar.
     static func timestamp(for date: Date, timeZone: TimeZone = .current) -> String {

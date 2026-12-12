@@ -204,11 +204,9 @@ final class MacLineBatchRunner {
                         constructingOffset = offset
                         let lineIndex = index + offset
                         let line = items[lineIndex].line
-                        let outputPath = makeOutputPath(subfolder: request.outputSubfolder)
                         guard let rawRequest = request.generationRequest(
-                            line: line,
-                            outputPath: outputPath,
-                            lineIndex: lineIndex
+                            lineIndex: lineIndex,
+                            directory: AudioService.makeOutputDirectory(subfolder: request.outputSubfolder)
                         ) else {
                             throw MacLineBatchError.requestConstructionFailed(request.mode)
                         }
@@ -363,11 +361,9 @@ final class MacLineBatchRunner {
             ), attempt: attempt)
 
             do {
-                let outputPath = makeOutputPath(subfolder: request.outputSubfolder)
                 guard let generationRequest = request.generationRequest(
-                    line: line,
-                    outputPath: outputPath,
-                    lineIndex: index
+                    lineIndex: index,
+                    directory: AudioService.makeOutputDirectory(subfolder: request.outputSubfolder)
                 ) else {
                     throw MacLineBatchError.requestConstructionFailed(request.mode)
                 }

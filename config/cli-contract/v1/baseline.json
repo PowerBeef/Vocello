@@ -385,7 +385,7 @@
     ]
   },
   "contract": "urn:vocello:cli:v1",
-  "contractRevision": 1,
+  "contractRevision": 2,
   "errorClasses": {
     "assembly_failed": {
       "category": "failure",
@@ -492,6 +492,11 @@
       "exitCode": 75,
       "retryable": true
     },
+    "output_changed": {
+      "category": "failure",
+      "exitCode": 1,
+      "retryable": false
+    },
     "output_missing": {
       "category": "failure",
       "exitCode": 1,
@@ -580,6 +585,7 @@
     "model_not_installed",
     "model_unknown",
     "network_unavailable",
+    "output_changed",
     "output_missing",
     "output_unavailable",
     "path_not_allowed",
@@ -670,6 +676,11 @@
       "change": "The initial v1 machine contract: envelope, error, NDJSON record and generation-request schemas, exit codes, error codes, event types and the command surface of commands.json (RF-25, RF-27).",
       "date": "2026-10-21",
       "revision": 1
+    },
+    {
+      "change": "Report output_changed when replayed output bytes cannot be verified.",
+      "date": "2026-12-12",
+      "revision": 2
     }
   ],
   "schemaProperties": {

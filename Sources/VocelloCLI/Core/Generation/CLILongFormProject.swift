@@ -23,6 +23,7 @@ public enum CLILongFormProject {
         let effectiveSeed: String
         let generationID: String
         let audioPath: String
+        let outputWAVDigest: String?
         let durationSeconds: Double
         let finishReason: String?
         /// The apps' audio QC warnings on the take (it passed).
@@ -281,7 +282,8 @@ public enum CLILongFormProject {
                 index: segment.index, segmentID: segment.segmentID, boundary: segment.boundary,
                 intendedPauseMilliseconds: segment.intendedPauseMilliseconds, effectiveSeed: String(segment.seed),
                 generationID: generationID.uuidString.lowercased(), audioPath: audioPath,
-                durationSeconds: segment.durationSeconds ?? 0, finishReason: segment.finishReason,
+                outputWAVDigest: segment.outputWAVDigest, durationSeconds: segment.durationSeconds ?? 0,
+                finishReason: segment.finishReason,
                 qcWarnings: segment.qcWarnings
             )
         }

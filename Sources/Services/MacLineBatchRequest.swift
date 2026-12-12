@@ -345,6 +345,17 @@ struct MacLineBatchRequest {
 
     private static let retrySeedSalt: UInt64 = 0x5245_5452_5953_4544 // "RETRYSED"
 
+    /// Both serial and parallel submissions allocate the take and its output together.
+    func generationRequest(lineIndex: Int, directory: URL, date: Date = Date()) -> GenerationRequest? {
+        guard lines.indices.contains(lineIndex) else { return nil }
+        let id = UUID()
+        let name = GenerationOutputFileName.batchName(generationID: id, date: date)
+        return generationRequest(
+            line: lines[lineIndex], outputPath: directory.appendingPathComponent(name).path,
+            generationID: id, lineIndex: lineIndex
+        )
+    }
+
     /// The engine request for one line through `MacStudioGenerationRequestFactory`
     /// (streaming, the line's seed, a fresh generation
     /// identity). `lineIndex` is the line's position in the batch, which picks

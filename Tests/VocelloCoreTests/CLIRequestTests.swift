@@ -7,6 +7,11 @@ import XCTest
 /// command line's own parser, and a client request id makes a request
 /// idempotent across processes.
 final class CLIRequestTests: XCTestCase {
+    private static func published(_ url: URL) throws -> CLIJSONValue {
+        let hash = try SamplingTakeEvidence.sha256FileDigest(at: url)
+        return .object(["audioPath": .string(url.path), "outputWAVDigest": .string(hash)])
+    }
+
     private func makeRoot() throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("CLIRequest-\(UUID().uuidString)", isDirectory: true)
@@ -232,7 +237,12 @@ final class CLIRequestTests: XCTestCase {
         guard case .inProgress = try ledger.claim(id: "job-1", request: request) else {
             return XCTFail("the same id while it runs is in progress")
         }
-        let result = try json(#"{"audioPath":"/x.wav","seed":"18446744073709551615"}"#)
+        let take = ledger.directory.appendingPathComponent("sample.wav")
+        try Data([1]).write(to: take)
+        let result: CLIJSONValue = .object([
+            "audioPath": .string(take.path), "seed": "18446744073709551615",
+            "outputWAVDigest": .string(try SamplingTakeEvidence.sha256FileDigest(at: take))
+        ])
         ledger.complete(reservation, result: result)
 
         guard case .replay(let stored) = try ledger.claim(id: "job-1", request: request) else {
@@ -291,7 +301,7 @@ final class CLIRequestTests: XCTestCase {
         try Data([1]).write(to: take)
 
         guard case .run(let first) = try ledger.start(id: "job-1", request: request) else { return XCTFail() }
-        XCTAssertTrue(ledger.complete(first, result: .object(["audioPath": .string(take.path)])))
+        XCTAssertTrue(ledger.complete(first, result: try Self.published(take)))
         guard case .replay = try ledger.start(id: "job-1", request: request) else { return XCTFail("replays") }
         XCTAssertEqual(code { try ledger.start(id: "job-1", request: try self.json(#"{"text":"Other"}"#)) },
                        .idempotencyConflict)
@@ -321,6 +331,100 @@ final class CLIRequestTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: entry.path), "a damaged entry ages out by its file date")
     }
 
+    func testReplaysRequireOriginalBytesAndARegularFileEvenWithTheSameSize() throws {
+        let root = try makeRoot()
+        let ledger = CLIRequestLedger(dataDirectory: root)
+        let file = root.appendingPathComponent("audio.wav")
+        let request: CLIJSONValue = .object(["seed": "12"])
+        let words = Data([1, 2, 3, 4])
+        try words.write(to: file)
+        let receipt = try SamplingTakeEvidence.sha256FileDigest(at: file)
+        let report: CLIJSONValue = .object([
+            "audioPath": .string(file.path),
+            "completionReceipt": .object(["outputWAVDigest": .string(receipt)]),
+        ])
+        guard case .run(let held) = try ledger.start(id: "take", request: request) else { return XCTFail() }
+        XCTAssertTrue(ledger.complete(held, result: report))
+        guard case .replay(let stored) = try ledger.start(id: "take", request: request) else { return XCTFail() }
+        XCTAssertEqual(stored, report)
+        let newer = Data(words.reversed())
+        try newer.write(to: file, options: .atomic)
+        XCTAssertEqual(code { try ledger.start(id: "take", request: request) }, .outputChanged)
+        XCTAssertEqual(try Data(contentsOf: file), newer)
+        guard case .run(let lost) = try ledger.start(id: "other", request: request) else { return XCTFail() }
+        XCTAssertFalse(ledger.complete(lost, result: report), "a concurrent replacement cannot bind to the old receipt")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        XCTAssertEqual(code { try ledger.start(id: "take", request: request) }, .outputChanged)
+    }
+
+    func testLegacyEntryRequiresAnIndependentReceiptAndAcceptsPrivateAliases() throws {
+        let root = try makeRoot()
+        let ledger = CLIRequestLedger(dataDirectory: root)
+        let file = root.appendingPathComponent("recorded.wav")
+        try Data([3, 4]).write(to: file)
+        let hash = try SamplingTakeEvidence.sha256FileDigest(at: file)
+        let request: CLIJSONValue = .object(["take": .object(["out": "/tmp/recorded.wav"])])
+        let old: CLIJSONValue = .object(["take": .object(["out": "/private/tmp/recorded.wav"])])
+        guard case .run(let token) = try ledger.start(id: "legacy", request: old) else { return XCTFail() }
+        let report: CLIJSONValue = .object([
+            "audioPath": .string(file.path), "completionReceipt": .object(["outputWAVDigest": .string(hash)]),
+        ])
+        XCTAssertTrue(ledger.complete(token, result: report))
+        let entry = try XCTUnwrap(FileManager.default.contentsOfDirectory(
+            at: ledger.directory, includingPropertiesForKeys: nil
+        ).first { $0.pathExtension == "json" })
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: entry)) as? [String: Any])
+        json["schemaVersion"] = 1
+        json.removeValue(forKey: "outputs")
+        try JSONSerialization.data(withJSONObject: json).write(to: entry)
+        guard case .replay = try ledger.start(id: "legacy", request: request) else { return XCTFail() }
+        json["result"] = ["audioPath": file.path]
+        try JSONSerialization.data(withJSONObject: json).write(to: entry)
+        XCTAssertEqual(code { try ledger.start(id: "legacy", request: request) }, .outputChanged)
+        XCTAssertEqual(code { try ledger.start(id: "legacy", request: .null) }, .idempotencyConflict)
+    }
+
+    func testDestinationIdentitySurvivesFileCreationAndAnAliasedParent() throws {
+        let root = try makeRoot()
+        let dir = root.appendingPathComponent("real", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        let link = root.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dir)
+        let file = dir.appendingPathComponent("reply.wav")
+        let original = CLIRequestLedger.outputPath(file.path, directory: false)
+        try Data([1]).write(to: file)
+        XCTAssertEqual(CLIRequestLedger.outputPath(file.path, directory: false), original)
+        XCTAssertEqual(CLIRequestLedger.outputPath(link.appendingPathComponent("reply.wav").path, directory: false), original)
+        XCTAssertEqual(CLIRequestLedger.outputPath("/private/tmp/x.wav", directory: false),
+                       CLIRequestLedger.outputPath("/tmp/x.wav", directory: false))
+        XCTAssertNotEqual(CLIRequestLedger.outputPath(dir.appendingPathComponent("other.wav").path, directory: false), original)
+    }
+
+    func testLongProjectChecksJoinedAndSegmentFilesWithoutPlayingSegmentsTwice() throws {
+        let root = try makeRoot()
+        let ledger = CLIRequestLedger(dataDirectory: root)
+        let joined = root.appendingPathComponent("joined.wav")
+        let segment = root.appendingPathComponent("seg.wav")
+        try Data([1]).write(to: joined)
+        try Data([2]).write(to: segment)
+        let digest = try SamplingTakeEvidence.sha256FileDigest(at: joined)
+        let report: CLIJSONValue = .object([
+            "audioPath": .string(joined.path),
+            "longFormAssembly": .object(["outputDigest": .string(digest)]),
+            "longFormSegments": .array([try Self.published(segment)])
+        ])
+        XCTAssertEqual(CLIRequestLedger.audioPaths(of: report), [joined.path])
+        guard case .run(let held) = try ledger.start(id: "long", request: .null) else { return XCTFail() }
+        XCTAssertTrue(ledger.complete(held, result: report))
+        try Data([3]).write(to: segment)
+        guard case .run(let concurrent) = try ledger.start(id: "later", request: .null) else { return XCTFail() }
+        XCTAssertFalse(ledger.complete(concurrent, result: report))
+        guard case .run(let unverifiable) = try ledger.start(id: "no-proof", request: .null) else { return XCTFail() }
+        XCTAssertFalse(ledger.complete(unverifiable, result: .object(["audioPath": .string(segment.path)])))
+        XCTAssertEqual(code { try ledger.start(id: "long", request: .null) }, .outputChanged)
+    }
+
     func testAReplayChecksEveryTakeItNames() throws {
         let root = try makeRoot()
         let ledger = CLIRequestLedger(dataDirectory: root)
@@ -330,12 +434,14 @@ final class CLIRequestTests: XCTestCase {
         try Data([1]).write(to: first)
         try Data([1]).write(to: second)
         let lines: CLIJSONValue = .object(["items": .array([
-            .object(["audioPath": .string(first.path)]), .object(["audioPath": .string(second.path)]),
+            try Self.published(first), try Self.published(second),
         ])])
         XCTAssertEqual(CLIRequestLedger.audioPaths(of: lines), [first.path, second.path])
         guard case .run(let held) = try ledger.start(id: "lines-1", request: request) else { return XCTFail() }
         XCTAssertTrue(ledger.complete(held, result: lines))
         guard case .replay = try ledger.start(id: "lines-1", request: request) else { return XCTFail("replays") }
+        try Data([2]).write(to: second)
+        XCTAssertEqual(code { try ledger.start(id: "lines-1", request: request) }, .outputChanged)
         try FileManager.default.removeItem(at: second)
         XCTAssertEqual(code { try ledger.start(id: "lines-1", request: request) }, .outputMissing,
                        "a line batch replays only while every take exists")
@@ -352,7 +458,10 @@ final class CLIRequestTests: XCTestCase {
         let line = "A sentence only this fixture speaks."
         let lines: CLIJSONValue = .object([
             "lineByLine": true,
-            "items": .array([.object(["index": 0, "text": .string(line), "audioPath": .string(take.path)])]),
+            "items": .array([.object([
+                "index": 0, "text": .string(line), "audioPath": .string(take.path),
+                "outputWAVDigest": .string(try SamplingTakeEvidence.sha256FileDigest(at: take))
+            ])]),
         ])
         let longAgo = Date(timeIntervalSinceNow: -(CLIRequestLedger.retention + 60))
         guard case .run(let held) = try ledger.start(id: "lines-2", request: request) else { return XCTFail() }
@@ -402,7 +511,7 @@ final class CLIRequestTests: XCTestCase {
         let request: CLIJSONValue = .object(["text": "Hello."])
         guard case .fresh(let held) = try ledger.claim(id: "old-1", request: request) else { return XCTFail() }
         let longAgo = Date(timeIntervalSinceNow: -(CLIRequestLedger.retention + 60))
-        XCTAssertTrue(ledger.complete(held, result: .object(["audioPath": "/x.wav"]), now: longAgo))
+        XCTAssertTrue(ledger.complete(held, result: .object(["ok": .bool(true)]), now: longAgo))
         let entries = { try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".json") } }
         XCTAssertEqual(try entries().count, 1)
         // Completing pruned a moment ago, so the next pass waits its hour; a later one removes it.
@@ -424,6 +533,28 @@ final class CLIRequestTests: XCTestCase {
     /// Review S3/S6: requests fail on their own, a repeated id replays, and a
     /// signal stops the run with every planned row.
     @MainActor
+    func testOneJobCannotReplayReplacedAudioOrChangeIdentityAfterPublication() async throws {
+        let root = try makeRoot()
+        let output = root.appendingPathComponent("shared.wav")
+        let shared = ["--data-dir=\(root.path)", "--manifest=\(contract.path)"]
+        let first = "{\"text\":\"A.\",\"clientRequestID\":\"one\",\"out\":\"\(output.path)\"}"
+        let other = "{\"text\":\"B.\",\"clientRequestID\":\"two\",\"out\":\"\(output.path)\"}"
+        var executed = 0
+        let job = await RunCommand.runRequests(
+            [first, first, other, first], shared: shared, ledger: CLIRequestLedger(dataDirectory: root)
+        ) { _ in
+            executed += 1
+            try Data([UInt8(executed)]).write(to: output, options: .atomic)
+            return try Self.published(output)
+        }
+        XCTAssertEqual(executed, 2)
+        XCTAssertEqual(job.rows.map(\.ok), [true, true, true, false])
+        XCTAssertEqual(job.rows.map(\.replayed), [false, true, false, false])
+        XCTAssertEqual(job.rows.last?.error?.code, .outputChanged)
+        XCTAssertEqual(try Data(contentsOf: output), Data([2]))
+    }
+
+    @MainActor
     func testRunKeepsEachRequestApartAndEveryRowWhenStopped() async throws {
         let root = try makeRoot()
         let take = root.appendingPathComponent("take.wav")
@@ -433,7 +564,7 @@ final class CLIRequestTests: XCTestCase {
         var executed = 0
         let execute: (GenerateCommand.PreparedTake) async throws -> CLIJSONValue = { _ in
             executed += 1
-            return .object(["audioPath": .string(take.path)])
+            return try Self.published(take)
         }
         let documents = [
             #"{"text":"One.","clientRequestID":"r-1"}"#,
@@ -456,7 +587,7 @@ final class CLIRequestTests: XCTestCase {
                 unsafe withUnsafeCurrentTask { unsafe $0?.cancel() }
                 throw CancellationError()
             }
-            return .object(["audioPath": .string(take.path)])
+            return try Self.published(take)
         }
         let stopped = await Task { @MainActor in
             await RunCommand.runRequests(
@@ -480,7 +611,7 @@ final class CLIRequestTests: XCTestCase {
         let engineStopping: (GenerateCommand.PreparedTake) async throws -> CLIJSONValue = { _ in
             engineStops += 1
             if engineStops == 1 { throw CancellationError() }
-            return .object(["audioPath": .string(take.path)])
+            return try Self.published(take)
         }
         let continued = await RunCommand.runRequests(
             [#"{"text":"A."}"#, #"{"text":"B."}"#], shared: shared, ledger: ledger, execute: engineStopping

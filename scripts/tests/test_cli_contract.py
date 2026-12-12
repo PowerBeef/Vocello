@@ -151,6 +151,9 @@ class ContractFixture(unittest.TestCase):
         self.root = Path(temporary.name)
         self.contract = self.root / "config" / "cli-contract" / "v1"
         shutil.copytree(CONTRACT, self.contract)
+        baseline = load(self.contract / "baseline.json")
+        self.revision = baseline["contractRevision"]
+        self.revision_date = baseline["revisions"][-1]["date"]
 
     def edit(self, name: str, change: Callable[[Any], Any]) -> None:
         """Apply an in-place change to one JSON file of the copy."""
@@ -272,23 +275,24 @@ class BaselineTests(ContractFixture):
     def test_an_addition_must_be_recorded_and_record_bumps_the_revision(self) -> None:
         self.add_event_type("heartbeat")
         self.assertIssue("event type heartbeat is not in baseline.json")
-        issues, message = cli_contract.record(self.root, "Adds the heartbeat record.", "2026-10-22")
+        issues, message = cli_contract.record(self.root, "Adds the heartbeat record.", self.revision_date)
         self.assertEqual(issues, [])
-        self.assertIn("revision 2", message)
+        self.assertIn(f"revision {self.revision + 1}", message)
         baseline = load(self.contract / "baseline.json")
-        self.assertEqual(baseline["contractRevision"], 2)
+        self.assertEqual(baseline["contractRevision"], self.revision + 1)
         self.assertEqual(baseline["revisions"][-1],
-                         {"revision": 2, "date": "2026-10-22", "change": "Adds the heartbeat record."})
+                         {"revision": self.revision + 1, "date": self.revision_date,
+                          "change": "Adds the heartbeat record."})
         self.assertIn("heartbeat", baseline["eventTypes"])
         self.assertEqual(self.run_validate(), [])
-        _issues, message = cli_contract.record(self.root, "Nothing new.", "2026-10-22")
+        _issues, message = cli_contract.record(self.root, "Nothing new.", self.revision_date)
         self.assertIn("nothing to record", message)
 
     def test_an_added_optional_property_is_recorded_like_any_addition(self) -> None:
         self.edit_envelope_schema(lambda schema: schema["$defs"]["meta"]["properties"].update(
             host={"type": "string", "maxLength": 64}) if "$defs" in schema else None)
         self.assertIssue("envelope.schema.json: property meta.host is not in baseline.json")
-        self.assertEqual(cli_contract.record(self.root, "Adds meta.host.", "2026-10-22")[0], [])
+        self.assertEqual(cli_contract.record(self.root, "Adds meta.host.", self.revision_date)[0], [])
         self.assertEqual(self.run_validate(), [])
 
     def test_removing_or_reclassifying_an_error_code_is_breaking(self) -> None:
@@ -296,9 +300,9 @@ class BaselineTests(ContractFixture):
             errorCodes=[row for row in document["errorCodes"] if row["code"] != "store_busy"]))
         self.edit_error_schema(lambda schema: schema["properties"]["code"]["enum"].remove("store_busy"))
         self.assertIssue("error code store_busy was removed or renamed")
-        issues, _message = cli_contract.record(self.root, "Drops store_busy.", "2026-10-22")
+        issues, _message = cli_contract.record(self.root, "Drops store_busy.", self.revision_date)
         self.assertTrue(any("store_busy was removed" in issue for issue in issues), "record refuses a break")
-        self.assertEqual(load(self.contract / "baseline.json")["contractRevision"], 1)
+        self.assertEqual(load(self.contract / "baseline.json")["contractRevision"], self.revision)
 
         self.setUp()
         self.edit("error-codes.json", lambda document: next(
@@ -332,7 +336,7 @@ class BaselineTests(ContractFixture):
             {"name": "fixture", "placeholder": None, "summary": "A fixture flag.", "takesValue": False,
              "type": "flag", "valueOptional": False}))
         self.assertIssue("command generate: option --fixture is not in baseline.json")
-        issues, _message = cli_contract.record(self.root, "Adds --fixture.", "2026-10-22")
+        issues, _message = cli_contract.record(self.root, "Adds --fixture.", self.revision_date)
         self.assertEqual(issues, [])
         self.assertEqual(self.run_validate(), [])
 
@@ -371,7 +375,7 @@ class BaselineTests(ContractFixture):
         self.assertIssue("envelope.schema.json: property warnings is no longer required")
 
     def test_the_revision_history_matches_the_revision(self) -> None:
-        self.edit("baseline.json", lambda baseline: baseline.update(contractRevision=2))
+        self.edit("baseline.json", lambda baseline: baseline.update(contractRevision=self.revision + 1))
         self.assertIssue("revisions must hold one entry per contract revision")
 
     def test_a_missing_baseline_is_reported_and_record_writes_the_first(self) -> None:
@@ -402,8 +406,8 @@ class ExampleTests(ContractFixture):
         self.assertIssue("matches none of the 2 oneOf alternatives")
 
     def test_an_example_from_a_future_revision_is_refused(self) -> None:
-        self.edit("examples/speakers-list.json", lambda envelope: envelope["meta"].update(contractRevision=9))
-        self.assertIssue("is newer than baseline.json's 1")
+        self.edit("examples/speakers-list.json", lambda envelope: envelope["meta"].update(contractRevision=self.revision + 1))
+        self.assertIssue(f"is newer than baseline.json's {self.revision}")
 
     def stream(self, change: Callable[[list[dict[str, Any]]], Any]) -> None:
         path = self.contract / "examples" / "generate-stream.jsonl"
@@ -489,11 +493,11 @@ class CommandLineTests(ContractFixture):
         self.assertIn("error: error-codes.json generation_failed", err.getvalue())
 
     def test_record_needs_a_description_and_a_date(self) -> None:
-        self.assertEqual(cli_contract.record(self.root, " ", "2026-10-22")[0], ["--change must describe the change"])
+        self.assertEqual(cli_contract.record(self.root, " ", self.revision_date)[0], ["--change must describe the change"])
         self.assertTrue(cli_contract.record(self.root, "x", "22/10/2026")[0])
         self.add_event_type("heartbeat")
         issues, _message = cli_contract.record(self.root, "Adds heartbeat.", "2026-10-01")
-        self.assertTrue(any("before revision 1" in issue for issue in issues), issues)
+        self.assertTrue(any(f"before revision {self.revision}" in issue for issue in issues), issues)
 
 
 if __name__ == "__main__":

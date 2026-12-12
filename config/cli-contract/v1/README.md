@@ -65,9 +65,11 @@ v1 changes only by addition.
   breaking change. The CLI reports the revision it implements in `meta.contractRevision`.
 - A breaking change is v2: a new `config/cli-contract/v2/`, while v1 stays available.
 - Revision 1 shipped with the v3.0.0 (2026-10-23) and v3.1.0 (2026-11-17, `RF-61`) macOS/CLI
-  releases (independent of the parked `RF-31` follow-up), so v1 is frozen at revision 1 and every
+  releases (independent of the parked `RF-31` follow-up). The original surface is frozen. Each
   subsequent additive change bumps `contractRevision` via `record --change` rather than rewriting
   revision 1.
+- Revision 2 adds `output_changed` for a take whose bytes cannot be verified on replay.
+  The v1 examples still exercise the original revision.
 
 `cli_contract.py validate` fails when the tables, schemas or examples disagree, when anything in
 `baseline.json` was removed or reclassified, when something new is not recorded there, and when the

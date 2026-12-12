@@ -60,6 +60,10 @@ enum AudioService {
     /// A new take's path: the output folder and a neutral, timestamped name
     /// that carries none of the script (SEC-1).
     static func makeOutputPath(subfolder: String) -> String {
+        makeOutputDirectory(subfolder: subfolder).appendingPathComponent(GenerationOutputFileName.make()).path
+    }
+
+    static func makeOutputDirectory(subfolder: String) -> URL {
         var outputsDir = effectiveOutputsRoot.appendingPathComponent(subfolder, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: outputsDir, withIntermediateDirectories: true)
@@ -69,7 +73,7 @@ enum AudioService {
             outputsDir = AppPaths.outputsDir.appendingPathComponent(subfolder, isDirectory: true)
             try? FileManager.default.createDirectory(at: outputsDir, withIntermediateDirectories: true)
         }
-        return outputsDir.appendingPathComponent(GenerationOutputFileName.make()).path
+        return outputsDir
     }
 }
 

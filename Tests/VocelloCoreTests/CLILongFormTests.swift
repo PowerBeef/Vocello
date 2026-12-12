@@ -159,7 +159,8 @@ final class CLILongFormTests: XCTestCase {
             seed: UInt64.max - UInt64(index), status: status, generationID: UUID(),
             audioPath: status == .saved ? "/takes/\(index).wav" : nil, durationSeconds: status == .saved ? 2 : nil,
             finishReason: status == .saved ? finish : nil, qcPassed: status == .pending ? nil : qcPassed,
-            qcRequiredFailures: qcPassed == false ? ["pause_budget"] : [], qcWarnings: []
+            qcRequiredFailures: qcPassed == false ? ["pause_budget"] : [], qcWarnings: [],
+            outputWAVDigest: status == .saved ? String(repeating: "a", count: 64) : nil
         )
     }
 
@@ -207,6 +208,10 @@ final class CLILongFormTests: XCTestCase {
         XCTAssertEqual(completed.finishReason, "max_tokens", "a truncated segment is the project's finish reason")
         XCTAssertEqual(completed.language, "english")
         XCTAssertEqual(completed.manifestPath, "/takes/m.json")
+        let encoded = try JSONEncoder().encode(completed.segments)
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
+        XCTAssertEqual(rows.compactMap { $0["outputWAVDigest"] as? String },
+                       Array(repeating: String(repeating: "a", count: 64), count: 2))
 
         let rejected = CLILongFormProject.report(
             outcome(.failed, [segment(0, .saved), segment(1, .failed, qcPassed: false), segment(2, .pending)],

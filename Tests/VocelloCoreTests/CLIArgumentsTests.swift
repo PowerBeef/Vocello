@@ -466,6 +466,9 @@ final class CLIArgumentsTests: XCTestCase {
             try GenerateCommand.resolveOutputDestination(
                 generate(["--out", out]), dataDir: root, mode: .design, generationID: UUID())
         }
+        let relative = try resolve("relative.wav")
+        XCTAssertEqual(relative.path, URL(fileURLWithPath: "relative.wav", isDirectory: false).path)
+        XCTAssertTrue((relative.path as NSString).isAbsolutePath)
         let fresh = try resolve(root.appendingPathComponent("take.wav").path)
         XCTAssertEqual(fresh.path, root.appendingPathComponent("take.wav").path)
         XCTAssertFalse(fresh.replacesExistingFile)

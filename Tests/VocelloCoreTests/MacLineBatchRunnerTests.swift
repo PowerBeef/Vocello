@@ -381,6 +381,23 @@ final class MacLineBatchRunnerTests: XCTestCase {
         )
     }
 
+    func testFourSimultaneousSubmissionsBindEachFinalPathToItsRequestIdentity() throws {
+        let date = Date(timeIntervalSince1970: 1_788_888_888)
+        let lines = Array(repeating: "Same line.", count: 4)
+        let directory = FileManager.default.temporaryDirectory
+        let batch = makeRequest(mode: .custom, lines: lines)
+        let requests = try lines.indices.map { index in
+            try XCTUnwrap(batch.generationRequest(lineIndex: index, directory: directory, date: date))
+        }
+        XCTAssertEqual(Set(requests.map(\.outputPath)).count, 4)
+        XCTAssertNoThrow(try GenerationRequest.validateBatchDestinations(requests))
+        for request in requests {
+            let id = try XCTUnwrap(request.generationID)
+            XCTAssertTrue(request.outputPath.hasSuffix(GenerationOutputFileName.batchName(generationID: id, date: date)))
+            XCTAssertFalse(request.outputPath.contains(lines[0]))
+        }
+    }
+
     func testOutcomeRetryItemsKeepTheirBatchPositions() {
         let items = [
             MacLineBatchItem(index: 0, line: "Saved", status: .saved(audioPath: "/tmp/saved.wav")),

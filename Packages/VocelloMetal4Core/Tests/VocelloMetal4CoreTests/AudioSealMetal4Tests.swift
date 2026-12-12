@@ -36,6 +36,33 @@ final class AudioSealMetal4Tests: XCTestCase {
         XCTAssertEqual(Metal4AudioSealGenerator.messagePayload, 0x56C0)
     }
 
+    func testMarkingRejectsInvalidWindowsAndCountsOnlyUnpaddedSamples() throws {
+        let input: [Float] = [0.25, -0.25, 0.5, 0, 1]
+        func mark(_ deltas: [Float]) throws -> (samples: [Float], statistics: Metal4AudioSealGenerator.MarkingStatistics) {
+            try Metal4AudioSealGenerator.applyDeltas(deltas, to: input, coreSamples: 2)
+        }
+        for bad: [Float] in [
+            [], [1, 1, 1, 1], [.nan, .nan, .nan, .nan, .nan], [0, 0, 0, 0, 0],
+            [0.25, 0.25, -.infinity, .nan, -0.25], [0.25, 0.25, 0.25, 0.25, .infinity],
+            [0.25, 0.25, 0.25, 0.25, 0.25],
+        ] {
+            XCTAssertThrowsError(try mark(bad)) {
+                guard case Metal4Error.gpuExecutionFailed = $0 else { return XCTFail("Expected invalid marking output") }
+            }
+        }
+        XCTAssertThrowsError(try Metal4AudioSealGenerator.applyDeltas(
+            [0, .nan], to: [-32_768.0 / 32_767, 0], coreSamples: 2
+        ))
+        XCTAssertEqual(Metal4AudioSealGenerator.markingWindowLength(for: 25_600), 25_600)
+        XCTAssertEqual(Metal4AudioSealGenerator.markingWindowLength(for: 25_601), 20_480)
+        let marked = try mark([.nan, 0.25, -0.25, .infinity, -0.25, .nan])
+        XCTAssertEqual(marked.samples, [0.25, 0, 0.25, 0, 0.75])
+        XCTAssertEqual(marked.statistics.sampleCount, 5)
+        XCTAssertEqual(marked.statistics.windowCount, 3)
+        XCTAssertEqual(marked.statistics.nonFiniteDeltaCount, 2)
+        XCTAssertEqual(marked.statistics.changedSampleCount, 3)
+    }
+
     func testMissingTensorBadShapeAndUnsupportedDtypeFailClosed() throws {
         let runtime = try requireMetal4Runtime()
 
@@ -118,16 +145,22 @@ final class AudioSealMetal4Tests: XCTestCase {
         // Short-clip non-windowed path (totalFrames = 10 <= 64 + 2*8 = 80).
         let shortPCM: [Float] = (0 ..< 3_200).map { 0.25 * sin(Float($0) * 0.04) }
         let shortDelta = try gen.watermarkDelta(pcm: shortPCM)
-        let shortMarked = try gen.watermark(pcm: shortPCM, coreFrames: 64, marginFrames: 8)
+        let (shortMarked, _, shortStats) = try gen.watermarkWithStatistics(pcm: shortPCM, coreFrames: 64, marginFrames: 8)
+        XCTAssertEqual(shortStats.windowCount, 1)
+        XCTAssertEqual(shortStats.sampleCount, shortPCM.count)
+        XCTAssertEqual(shortStats.nonFiniteDeltaCount, 0)
+        XCTAssertGreaterThan(shortStats.changedSampleCount, 0)
         XCTAssertEqual(shortMarked.count, shortPCM.count)
         let expectedShort = zip(shortPCM, shortDelta).map { Metal4AudioSealGenerator.markedSample($0, delta: $1) }
         XCTAssertEqual(shortMarked, expectedShort)
 
-        // End-to-end P09-04 guard: non-finite input sample stays NaN rather than clamping to +1.
+        // The sample primitive still preserves NaN (P09-04), but invalid
+        // source PCM cannot leave the full pass as publication-ready audio.
         var poisoned = shortPCM
         poisoned[100] = .nan
-        let poisonedMarked = try gen.watermark(pcm: poisoned, coreFrames: 64, marginFrames: 8)
-        XCTAssertTrue(poisonedMarked[100].isNaN)
+        XCTAssertThrowsError(try gen.watermark(pcm: poisoned, coreFrames: 64, marginFrames: 8)) {
+            guard case Metal4Error.invalidInput = $0 else { return XCTFail("Expected non-finite input rejection") }
+        }
 
         // 32,000 samples = 100 frames (> 64 + 2*8 = 80), exercising batched multi-window execution.
         let pcm: [Float] = (0 ..< 32_000).map { i in
@@ -161,7 +194,13 @@ final class AudioSealMetal4Tests: XCTestCase {
 
         let whole = zip(pcm, wholeDelta).map { Metal4AudioSealGenerator.markedSample($0, delta: $1) }
         for (coreFrames, marginFrames) in [(64, 8), (16, 8), (24, 12)] {
-            let windowed = try gen.watermark(pcm: pcm, coreFrames: coreFrames, marginFrames: marginFrames)
+            let (windowed, _, stats) = try gen.watermarkWithStatistics(
+                pcm: pcm, coreFrames: coreFrames, marginFrames: marginFrames
+            )
+            XCTAssertEqual(stats.sampleCount, pcm.count)
+            XCTAssertEqual(stats.windowCount, (100 + coreFrames - 1) / coreFrames)
+            XCTAssertEqual(stats.nonFiniteDeltaCount, 0)
+            XCTAssertGreaterThan(stats.changedSampleCount, 0)
             XCTAssertEqual(windowed.count, pcm.count)
             XCTAssertTrue(windowed.allSatisfy { $0.isFinite && $0 >= -1 && $0 <= 1 })
             let error = zip(windowed, whole).map(-)
@@ -171,6 +210,16 @@ final class AudioSealMetal4Tests: XCTestCase {
                 "Windowed (\(coreFrames)/\(marginFrames)) SNR \(snr) dB below 55 dB parity bar"
             )
         }
+
+        let partial = Array(pcm.dropLast(17))
+        let (tail, _, stats) = try gen.watermarkWithStatistics(pcm: partial)
+        XCTAssertEqual(stats.windowCount, 2)
+        XCTAssertEqual(stats.sampleCount, partial.count)
+        XCTAssertEqual(tail.count, partial.count)
+        let delta = try gen.watermarkDelta(pcm: partial)
+        XCTAssertEqual(delta.count, partial.count)
+        let reference = zip(partial, delta).map { Metal4AudioSealGenerator.markedSample($0, delta: $1) }
+        XCTAssertGreaterThanOrEqual(snrDB(reference: delta, error: zip(tail, reference).map(-)), 55.0)
 
         let repeatA = try gen.watermark(pcm: pcm)
         let repeatB = try gen.watermark(pcm: pcm)
@@ -212,7 +261,11 @@ final class AudioSealMetal4Tests: XCTestCase {
         }
 
         let whole = zip(pcm, wholeDelta).map { Metal4AudioSealGenerator.markedSample($0, delta: $1) }
-        let (windowed, timing) = try gen.watermarkWithBreakdown(pcm: pcm, coreFrames: 64, marginFrames: 8)
+        let (windowed, timing, stats) = try gen.watermarkWithStatistics(pcm: pcm, coreFrames: 64, marginFrames: 8)
+        XCTAssertEqual(stats.sampleCount, pcm.count)
+        XCTAssertEqual(stats.nonFiniteDeltaCount, 0)
+        XCTAssertGreaterThan(stats.changedSampleCount, 0)
+        XCTAssertEqual(whole.count, windowed.count)
         let repeatWindowed = try gen.watermark(pcm: pcm, coreFrames: 64, marginFrames: 8)
 
         XCTAssertEqual(windowed, repeatWindowed, "Real-weight AudioSeal marking must be bit-deterministic")

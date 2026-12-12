@@ -18,6 +18,8 @@ public final class Metal4AudioSealGenerator {
     public static let messagePayload: UInt16 = 0x56C0
     public static let sampleRate = 24_000
     public static let totalStride = 320
+    public static let defaultCoreFrames = 64
+    public static let defaultMarginFrames = 8
     public static let encoderStrides = [2, 4, 5, 8]
     public static let bottleneck = 128
     public static let lstmDim = 512
@@ -598,21 +600,98 @@ public final class Metal4AudioSealGenerator {
 
     // MARK: - Shipping bounded-memory windowed embedder (CP-2 compliant)
 
+    /// Embedding coverage only. These counts do not measure detectability or
+    /// verify the payload. A reference detector is a separate validation step.
+    public struct MarkingStatistics: Sendable, Equatable {
+        public let sampleCount: Int
+        public let windowCount: Int
+        public let nonFiniteDeltaCount: Int
+        public let changedSampleCount: Int
+    }
+
+    /// Keep the original sample for an isolated non-finite delta (P09-04).
+    /// A decoder window that changed no sample cannot attest to embedding.
+    static func applyDeltas(
+        _ deltas: [Float], to pcm: [Float], coreSamples: Int
+    ) throws -> (samples: [Float], statistics: MarkingStatistics) {
+        guard coreSamples > 0, deltas.count >= pcm.count else {
+            throw Metal4Error.gpuExecutionFailed("Incomplete AudioSeal delta output.")
+        }
+        var samples = [Float](repeating: 0, count: pcm.count)
+        var start = 0
+        var windows = 0
+        var invalid = 0
+        var changed = 0
+        while start < pcm.count {
+            let end = start + min(coreSamples, pcm.count - start)
+            let previous = changed
+            for index in start ..< end {
+                let sample = pcm[index]
+                guard sample.isFinite else {
+                    throw Metal4Error.invalidInput("AudioSeal requires finite PCM.")
+                }
+                let delta = deltas[index]
+                if !delta.isFinite { invalid += 1 }
+                let marked = markedSample(sample, delta: delta)
+                // Clipping alone (including PCM16.min / 32767) is not a mark.
+                if delta.isFinite, delta != 0, marked != max(-1, min(1, sample)) { changed += 1 }
+                samples[index] = marked
+            }
+            guard changed > previous else {
+                throw Metal4Error.gpuExecutionFailed("AudioSeal produced an unusable marking window.")
+            }
+            start = end
+            windows += 1
+        }
+        return (samples, MarkingStatistics(
+            sampleCount: pcm.count, windowCount: windows,
+            nonFiniteDeltaCount: invalid, changedSampleCount: changed
+        ))
+    }
+
     public struct StageTimingBreakdown: Sendable {
         public let encoderMs: Double
         public let frameStagesMs: Double
         public let decoderMs: Double
     }
 
-    public func watermark(pcm: [Float], coreFrames: Int = 64, marginFrames: Int = 8) throws -> [Float] {
+    /// The WAV writer checks the same cores after quantization. Short clips
+    /// and windows with unrepresentable margins use one whole-buffer pass.
+    public static func markingWindowLength(for sampleCount: Int) -> Int {
+        guard sampleCount > 0 else { return 0 }
+        return markingWindowLength(for: sampleCount, coreFrames: defaultCoreFrames, marginFrames: defaultMarginFrames)
+    }
+
+    private static func markingWindowLength(for sampleCount: Int, coreFrames: Int, marginFrames: Int) -> Int {
+        let totalFrames = (sampleCount - 1) / totalStride + 1
+        let (twoMargins, mOverflow) = marginFrames.multipliedReportingOverflow(by: 2)
+        let (threshold, tOverflow) = coreFrames.addingReportingOverflow(twoMargins)
+        guard !mOverflow, !tOverflow, totalFrames > threshold else { return sampleCount }
+        return coreFrames * totalStride
+    }
+
+    public func watermark(
+        pcm: [Float],
+        coreFrames: Int = Metal4AudioSealGenerator.defaultCoreFrames,
+        marginFrames: Int = Metal4AudioSealGenerator.defaultMarginFrames
+    ) throws -> [Float] {
         try watermarkWithBreakdown(pcm: pcm, coreFrames: coreFrames, marginFrames: marginFrames).samples
     }
 
     public func watermarkWithBreakdown(
         pcm: [Float],
-        coreFrames: Int = 64,
-        marginFrames: Int = 8
+        coreFrames: Int = Metal4AudioSealGenerator.defaultCoreFrames,
+        marginFrames: Int = Metal4AudioSealGenerator.defaultMarginFrames
     ) throws -> (samples: [Float], timing: StageTimingBreakdown) {
+        let result = try watermarkWithStatistics(pcm: pcm, coreFrames: coreFrames, marginFrames: marginFrames)
+        return (result.samples, result.timing)
+    }
+
+    public func watermarkWithStatistics(
+        pcm: [Float],
+        coreFrames: Int = Metal4AudioSealGenerator.defaultCoreFrames,
+        marginFrames: Int = Metal4AudioSealGenerator.defaultMarginFrames
+    ) throws -> (samples: [Float], timing: StageTimingBreakdown, statistics: MarkingStatistics) {
         guard coreFrames > 0 else {
             throw Metal4Error.invalidInput("AudioSeal coreFrames must be > 0 (got \(coreFrames)).")
         }
@@ -620,15 +699,14 @@ public final class Metal4AudioSealGenerator {
             throw Metal4Error.invalidInput("AudioSeal marginFrames must be >= 0 (got \(marginFrames)).")
         }
         guard !pcm.isEmpty else {
-            return ([], StageTimingBreakdown(encoderMs: 0, frameStagesMs: 0, decoderMs: 0))
+            return (
+                [], StageTimingBreakdown(encoderMs: 0, frameStagesMs: 0, decoderMs: 0),
+                MarkingStatistics(sampleCount: 0, windowCount: 0, nonFiniteDeltaCount: 0, changedSampleCount: 0)
+            )
         }
         wake()
-        let stride = Self.totalStride
-        let totalFrames = (pcm.count + stride - 1) / stride
-        let (twoMargins, mOverflow) = marginFrames.multipliedReportingOverflow(by: 2)
-        let (windowThreshold, tOverflow) = coreFrames.addingReportingOverflow(twoMargins)
-        let shouldWindow = !mOverflow && !tOverflow && totalFrames > windowThreshold
-        guard shouldWindow else {
+        let coreSamples = Self.markingWindowLength(for: pcm.count, coreFrames: coreFrames, marginFrames: marginFrames)
+        guard coreSamples < pcm.count else {
             let t0 = ContinuousClock.now
             let enc = try runEncoderConvs(samples: pcm)
             let t1 = ContinuousClock.now
@@ -636,18 +714,15 @@ public final class Metal4AudioSealGenerator {
             let t2 = ContinuousClock.now
             let dec = try runDecoderConvs(sequence: mid, frames: enc.frames)
             let t3 = ContinuousClock.now
-            let count = min(pcm.count, dec.count)
-            var out = [Float](repeating: 0, count: count)
-            for i in 0 ..< count {
-                out[i] = Self.markedSample(pcm[i], delta: dec[i])
-            }
-            return (out, StageTimingBreakdown(
+            let result = try Self.applyDeltas(dec, to: pcm, coreSamples: pcm.count)
+            return (result.samples, StageTimingBreakdown(
                 encoderMs: Self.elapsedMs(t0, t1),
                 frameStagesMs: Self.elapsedMs(t1, t2),
                 decoderMs: Self.elapsedMs(t2, t3)
-            ))
+            ), result.statistics)
         }
 
+        let totalFrames = (pcm.count - 1) / Self.totalStride + 1
         // Stage 1: ALL encoder windows batched in ONE Metal 4 command buffer reusing ONE bounded workspace.
         let t0 = ContinuousClock.now
         let bottleneck = try runWindowedEncoderConvs(
@@ -670,17 +745,13 @@ public final class Metal4AudioSealGenerator {
             coreFrames: coreFrames,
             marginFrames: marginFrames
         )
-        var out = [Float](repeating: 0, count: pcm.count)
-        let span = min(pcm.count, rawDelta.count)
-        for i in 0 ..< span {
-            out[i] = Self.markedSample(pcm[i], delta: rawDelta[i])
-        }
+        let result = try Self.applyDeltas(rawDelta, to: pcm, coreSamples: coreSamples)
         let t3 = ContinuousClock.now
-        return (out, StageTimingBreakdown(
+        return (result.samples, StageTimingBreakdown(
             encoderMs: Self.elapsedMs(t0, t1),
             frameStagesMs: Self.elapsedMs(t1, t2),
             decoderMs: Self.elapsedMs(t2, t3)
-        ))
+        ), result.statistics)
     }
 
     private static func elapsedMs(_ start: ContinuousClock.Instant, _ end: ContinuousClock.Instant) -> Double {
@@ -897,7 +968,10 @@ public final class Metal4AudioSealGenerator {
             let sampleLen = sampleEnd - sampleStart
             let geom = buildEncoderGeometry(inLen: sampleLen)
             let lo = frame - winStartFrame
-            let copyFrames = min(coreEnd - frame, max(0, geom.finalFrames - lo))
+            let copyFrames = coreEnd - frame
+            guard copyFrames > 0, geom.finalFrames - lo >= copyFrames else {
+                throw Metal4Error.gpuExecutionFailed("Incomplete AudioSeal encoder window.")
+            }
             maxElems = max(maxElems, geom.maxElems)
             plans.append(EncWindowPlan(
                 sampleStart: sampleStart,
@@ -1438,7 +1512,10 @@ public final class Metal4AudioSealGenerator {
             let sampleLo = (frame - winStartFrame) * stride
             let coreStart = frame * stride
             let coreEndSample = min(coreEnd * stride, sampleCount)
-            let copySamples = min(coreEndSample - coreStart, max(0, geom.finalSamples - sampleLo))
+            let copySamples = coreEndSample - coreStart
+            guard copySamples > 0, geom.finalSamples - sampleLo >= copySamples else {
+                throw Metal4Error.gpuExecutionFailed("Incomplete AudioSeal decoder window.")
+            }
             maxElems = max(maxElems, geom.maxElems)
             plans.append(DecWindowPlan(
                 winStartFrame: winStartFrame,

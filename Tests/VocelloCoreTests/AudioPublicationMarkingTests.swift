@@ -82,10 +82,9 @@ final class AudioPublicationMarkingTests: XCTestCase {
         XCTAssertEqual(Int(riffSize), bytes.count - 8)
     }
 
-    /// CORE-22: reading and writing use one scale, so samples an identity
-    /// transform leaves alone are written back bit for bit, including both
-    /// extremes.
-    func testIdentityTransformRewritesTheDataChunkBitForBit() throws {
+    /// CORE-22 uses a single scale so every unaffected sample, including
+    /// both extremes, survives the round trip bit for bit.
+    func testUnaffectedSamplesSurviveMarkingBitForBit() throws {
         var samples: [Int16] = [.min, .min + 1, -32_000, -1, 0, 1, 16_384, 31_620, 32_000, .max - 1, .max]
         samples += (0 ..< 4_800).map { Int16(truncatingIfNeeded: $0 &* 13_579) }
         let url = try makeWAV(samples: samples)
@@ -99,13 +98,79 @@ final class AudioPublicationMarkingTests: XCTestCase {
             at: url,
             configuration: configuration,
             environment: [:],
-            transform: { $0 }
+            transform: { pcm in
+                var adjusted = pcm
+                adjusted[adjusted.count - 1] = 0.5
+                return adjusted
+            }
         ))
 
         let after = try Data(contentsOf: url).subdata(
             in: Int(layout.dataOffset) ..< Int(layout.dataOffset) + samples.count * 2
         )
-        XCTAssertEqual(after, before)
+        XCTAssertEqual(after.dropLast(2), before.dropLast(2))
+        XCTAssertNotEqual(after.suffix(2), before.suffix(2))
+    }
+
+    func testInvalidOrQuantizedAwayMarkLeavesAudioAndProvenanceUnchanged() throws {
+        let samples = [Int16](repeating: 100, count: 2_400)
+        let transforms: [AudioPublicationMarker.PCMTransform] = [
+            { $0 },
+            { $0.map { $0 + 1e-7 } },
+            { pcm in Array(repeating: Float.nan, count: pcm.count) },
+            { pcm in
+                var updated = pcm
+                updated[0] = 0.5
+                updated[updated.count - 1] = .infinity
+                return updated
+            },
+        ]
+        for transform in transforms {
+            let url = try makeWAV(samples: samples)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let before = try Data(contentsOf: url)
+            XCTAssertThrowsError(try AudioPublicationMarker.markStagedWAV(
+                at: url, configuration: configuration, environment: [:], transform: transform
+            )) { error in
+                let terminal = StreamingExecutionContext.publicationMarkingError(error)
+                XCTAssertEqual(NativeGenerationTerminalClassifier.reason(for: terminal), .failed)
+            }
+            XCTAssertEqual(try Data(contentsOf: url), before)
+            XCTAssertTrue(try WAVProvenanceChunk.readInfoFields(fromWAVAt: url).isEmpty)
+        }
+    }
+
+    func testPCM16RequiresAnEffectiveMarkInEveryCoreIncludingThePartialTail() throws {
+        let url = try makeWAV(samples: [Int16](repeating: 100, count: 41_603))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let before = try Data(contentsOf: url)
+        for unmarked in [0, 1, 2] {
+            XCTAssertThrowsError(try AudioPublicationMarker.markStagedWAV(
+                at: url, configuration: configuration, environment: [:],
+                transform: { pcm in
+                    pcm.enumerated().map { index, value in
+                        value + (index / 20_480 == unmarked ? 1e-7 : 0.01)
+                    }
+                }
+            ))
+            XCTAssertEqual(try Data(contentsOf: url), before)
+            XCTAssertTrue(try WAVProvenanceChunk.readInfoFields(fromWAVAt: url).isEmpty)
+        }
+        XCTAssertTrue(try AudioPublicationMarker.markStagedWAV(
+            at: url, configuration: configuration, environment: [:],
+            transform: { pcm in pcm.map { $0 + 0.01 } }
+        ))
+    }
+
+    func testClippingAnExtremeAloneCannotClaimAMark() throws {
+        let url = try makeWAV(samples: [.min, 0, .max])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let before = try Data(contentsOf: url)
+        XCTAssertThrowsError(try AudioPublicationMarker.markStagedWAV(
+            at: url, configuration: configuration, environment: [:],
+            transform: { pcm in pcm.map { max(-1, $0) } }
+        ))
+        XCTAssertEqual(try Data(contentsOf: url), before)
     }
 
     func testRegisteredOverrideDisablesBothMarks() throws {
@@ -134,7 +199,7 @@ final class AudioPublicationMarkingTests: XCTestCase {
             at: url,
             configuration: configuration,
             environment: ["QWENVOICE_MARKING": "off"],
-            transform: { $0 }
+            transform: { pcm in pcm.map { $0 * 0.5 } }
         )
         XCTAssertTrue(marked, "the override is master-gated and inert on its own")
         XCTAssertTrue(try WAVProvenanceChunk.readInfoFields(fromWAVAt: url).keys.contains("ICMT"))

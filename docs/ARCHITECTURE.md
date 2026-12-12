@@ -427,9 +427,13 @@ flowchart TD
 `IncrementalPCM16WAVFileWriter`, defined in `GenerationOutputAdapter.swift`, finishes staging
 before the bridge reopens the WAV. `StreamingExecutionContext.judgePublication` preserves
 unmarked silence measurements. The actor marks PCM with `Metal4AudioSealGenerator` using weights
-from the generating model. `AudioPublicationMarker.markStagedWAV` checks the sample count and
-writes the fixed `0x56C0` mark and `LIST`/`INFO` provenance. A marking error or failing Fast QC
-blocks publication. The diagnostic marking override requires the internal capability and master
+from the generating model. Each decoder window must change at least one finite sample.
+An isolated nonfinite delta leaves its sample unchanged and counts in `MarkingStatistics`.
+The generator rejects nonfinite input, short decoder output and wholly ineffective windows.
+`AudioPublicationMarker.markStagedWAV` verifies finite, equal-length audio and a changed
+PCM16 sample in each core window, including any partial tail, before writing the fixed `0x56C0` mark and `LIST`/`INFO` provenance.
+These embedding checks cannot establish detection or payload recovery. A marking error or
+failing Fast QC blocks publication. The diagnostic marking override requires the internal capability and master
 gate. Long-form assembly keeps each segment's watermark and appends provenance to the stitched file.
 
 **Reading the mark (measured 2026-11-11, RF-44).** The mark is embedded at 24 kHz with no

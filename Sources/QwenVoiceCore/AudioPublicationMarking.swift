@@ -1,4 +1,5 @@
 import Foundation
+internal import VocelloMetal4Core
 import VocelloQwen3Core
 
 /// Publication-time audio marking (EU AI Act Article 50(2), roadmap CP-2).
@@ -9,13 +10,12 @@ import VocelloQwen3Core
 /// `LIST/INFO` provenance chunk appended after `data`. Marking runs on the
 /// finalized staging file — after generation has ended, before Fast QC reads
 /// the exact persisted bytes, before atomic publication — so QC always judges
-/// what the user receives. The generator loads and drops inside the pass
-/// (CPU-scoped in the facade), keeping the take lifecycle's peak footprint
-/// unchanged; the memory-qualification lane enforces that equality
-/// fail-closed.
+/// what the user receives. The Metal actor can reuse a generator, while
+/// the compatibility facade scopes a generator to one call. Embedding
+/// coverage and signal changes do not establish detector accuracy.
 public struct AudioMarkingConfiguration: Sendable {
-    /// Catalog-delivered required artifact file, uniform across all six
-    /// Speed/Quality artifacts (same digest everywhere, validated by
+    /// Catalog-delivered required artifact file, shared by the production
+    /// checkpoints (same digest everywhere, validated by
     /// `model_catalog_contract.py`).
     public static let weightsRelativePath = "marking/audioseal_wm16_generator_fp16.safetensors"
 
@@ -100,12 +100,7 @@ public enum AudioPublicationMarker {
                 weightsURL: configuration.weightsURL
             )
         }
-        guard marked.count == pcm.count else {
-            throw MLXTTSEngineError.generationFailed(
-                "Audio marking changed the sample count; the staged WAV was left unmodified."
-            )
-        }
-        try layout.writeSamples(marked, to: url)
+        try layout.writeMarkedSamples(marked, replacing: pcm, to: url)
 
         try WAVProvenanceChunk.append(
             toWAVAt: url,
@@ -214,12 +209,35 @@ struct WAVDataLayout {
         return samples
     }
 
-    func writeSamples(_ samples: [Float], to url: URL) throws {
-        precondition(samples.count == sampleCount)
+    /// Validate the exact bytes that will be published. A nonzero Float
+    /// delta can disappear when the marker is quantized back to PCM16.
+    func writeMarkedSamples(_ samples: [Float], replacing original: [Float], to url: URL) throws {
+        guard sampleCount > 0, samples.count == sampleCount, original.count == sampleCount else {
+            throw MLXTTSEngineError.generationFailed("Audio marking requires a complete nonempty waveform.")
+        }
+        let core = Metal4AudioSealGenerator.markingWindowLength(for: sampleCount)
+        var windowEnd = core
         var raw = Data(capacity: sampleCount * 2)
-        for value in samples {
-            let scaled = value.isNaN ? 0 : (value * Self.pcm16Scale).rounded()
+        var changed = false
+        for (index, value) in samples.enumerated() {
+            guard value.isFinite else {
+                throw MLXTTSEngineError.generationFailed("Audio marking produced non-finite audio.")
+            }
+            let scaled = (value * Self.pcm16Scale).rounded()
             let quantized = Int16(max(-32768.0, min(32767.0, scaled)))
+            if !changed {
+                // Clipping -32768 to -32767 is not embedding. Count neither
+                // that conversion nor an unchanged extreme.
+                let prior = (original[index] * Self.pcm16Scale).rounded()
+                changed = Float(quantized) != prior && Float(quantized) != max(-32_767, prior)
+            }
+            if index + 1 == windowEnd {
+                guard changed else {
+                    throw MLXTTSEngineError.generationFailed("Audio marking left a PCM16 window unchanged.")
+                }
+                windowEnd = min(sampleCount, windowEnd + core)
+                changed = false
+            }
             withValueBytes(of: quantized.littleEndian) { unsafe raw.append(contentsOf: $0) }
         }
         let handle = try FileHandle(forUpdating: url)

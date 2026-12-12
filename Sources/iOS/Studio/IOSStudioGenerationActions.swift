@@ -42,8 +42,7 @@ enum IOSStudioGenerationActions {
                 try await ttsEngine.cancelActiveGeneration(reason: reason)
                 // A typed reason reached the engine first; now stop any Swift
                 // work that had not been admitted to the engine yet.
-                coordinator.cancelGenerationTask()
-                coordinator.completeCancellation(attempt: attempt)
+                await coordinator.completeCancellationAfterCleanup(attempt: attempt)
             } catch {
                 coordinator.cancelGenerationTask()
                 if coordinator.failCancellation(error, attempt: attempt) {

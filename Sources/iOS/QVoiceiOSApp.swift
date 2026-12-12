@@ -214,9 +214,8 @@ struct QVoiceiOSApp: App {
                 startEngineIfNeeded()
             }
             if let engine = deps.engine {
+                engine.setForegroundActive(true)
                 Task {
-                    // BG-01: proactive model work may run again.
-                    await engine.setForegroundActive(true)
                     await engine.refreshMemoryContext(reason: "scene_active", source: "app")
                 }
             }
@@ -247,7 +246,7 @@ struct QVoiceiOSApp: App {
             // are deactivated, so proactive model work stops here; a running
             // take is the foreground exit's to stop.
             if let engine = deps.engine {
-                Task { await engine.setForegroundActive(false) }
+                engine.setForegroundActive(false)
             }
         @unknown default:
             break
@@ -274,24 +273,28 @@ struct QVoiceiOSApp: App {
             _ = backgroundGeneration.foregroundExitBarrierReturned(exitEpoch)
             return
         }
+        // Acquire before dispatch and overlap the hold with any release it starts.
+        let hold = engine.beginRuntimeRelease()
+        let deactivation = engine.setForegroundActive(false)
+        // Claim the current attempt synchronously, before the scene can change
+        // or an async cleanup can suspend. The barrier carries that attempt.
+        let studioBarrier = plan.studioInterruption.flatMap { interruption in
+            backgroundGeneration.startStudioInterruption(
+                interruption,
+                reason: plan.cancellationReason,
+                ttsEngine: engine,
+                audioPlayer: audioPlayer
+            )
+        }
         Task { @MainActor in
-            // BG-01: no proactive model work in the background, even when the
-            // scene skipped .inactive.
-            await engine.setForegroundActive(false)
-            var studioCancelled = false
-            if let interruption = plan.studioInterruption {
-                studioCancelled = await backgroundGeneration.interruptStudio(
-                    interruption,
-                    reason: plan.cancellationReason,
-                    ttsEngine: engine,
-                    audioPlayer: audioPlayer
-                )
-            }
+            defer { engine.endRuntimeRelease(hold) }
+            await deactivation?.value
+            await studioBarrier?.value
             // Engine work no Studio attempt owns, a Studio attempt that did not
             // accept the cancellation, or one whose barrier failed and left the
             // engine running, still has to stop before suspension.
             let needsEngineCancellation = plan.cancelsUnownedEngineGeneration
-                || (plan.studioInterruption != nil && !studioCancelled)
+                || (plan.studioInterruption != nil && studioBarrier == nil)
                 || engine.hasActiveGeneration
             if needsEngineCancellation, engine.hasActiveGeneration {
                 do {
@@ -457,6 +460,7 @@ struct QVoiceiOSApp: App {
 
     private func performRuntimeRelease(reason: String, wasDeferred: Bool) {
         guard let engine = deps.engine else { return }
+        let hold = engine.beginRuntimeRelease()
         Task { @MainActor in
             defer {
                 let followUpAction = runtimeReleaseCoordinator.completeRelease(
@@ -473,20 +477,20 @@ struct QVoiceiOSApp: App {
                     followUpReleaseExecutes: followUpReleaseExecutes,
                     pendingReleaseReason: runtimeReleaseCoordinator.pendingReason
                 )
+                engine.endRuntimeRelease(hold)
             }
 
+            let backgroundRelease = reason == IOSBackgroundGenerationPolicy.releaseReason
+            guard !backgroundRelease || !engine.isForegroundActive else { return }
             await engine.cancelClonePreparationIfNeeded()
+            guard !backgroundRelease || !engine.isForegroundActive else { return }
+            // Ownership may still belong to the old generation or critical
+            // memory barrier. Requeue until it has actually returned.
             if engine.hasActiveGeneration {
-                do {
-                    // A generation that began after the foreground exit is a shutdown too.
-                    try await engine.cancelActiveGeneration(
-                        reason: reason == IOSBackgroundGenerationPolicy.releaseReason ? .shutdown : .user
-                    )
-                } catch {
-                    engine.clearVisibleError()
-                }
+                releaseRuntime(reason: reason, hasActiveGeneration: true)
+                return
             }
-            if reason == IOSBackgroundGenerationPolicy.releaseReason, engine.supportsFastHibernation {
+            if backgroundRelease, engine.supportsFastHibernation {
                 await engine.hibernateModel(reason: reason)
             } else {
                 do {
@@ -495,6 +499,7 @@ struct QVoiceiOSApp: App {
                     engine.clearVisibleError()
                 }
             }
+            guard !backgroundRelease || !engine.isForegroundActive else { return }
             audioPlayer.abortLivePreviewIfNeeded()
             engine.clearGenerationActivity()
             if TelemetryGate.resolvedEnabled {

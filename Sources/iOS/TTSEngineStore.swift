@@ -71,7 +71,8 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
     let supportsModelManagementMutation: Bool
     let supportedModes: Set<GenerationMode>
 
-    var isReady: Bool { frontendState.isReady }
+    var isReady: Bool { frontendState.isReady && !runtimeReleaseInFlight }
+    var runtimeReleaseInFlight: Bool { generationOwnership.runtimeReleaseInFlight }
     var visibleErrorMessage: String? { frontendState.visibleErrorMessage }
     var preferredParallelBatchSize: Int { backend.preferredParallelBatchSize }
     var supportsFastHibernation: Bool { backend.supportsFastHibernation }
@@ -385,16 +386,40 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
     /// BG-01: whether the scene is active. iOS refuses GPU work from the
     /// background, and Apple directs apps to stop submitting it once they
     /// deactivate, so proactive model work (loads, warms, clone priming, the
-    /// prompt prebuild) starts only while the scene is active. A proactive load
-    /// already running finishes (CONC-1, ER-02); generation is the foreground
-    /// exit's to stop. The Mac app never leaves this state.
+    /// prompt prebuild) starts only while the scene is active and the last
+    /// teardown has returned. Scene changes synchronously revoke permission
+    /// before launching cleanup. The Mac app stays active.
     private(set) var isForegroundActive = true
 
-    /// BG-01: the scene became active or stopped being active. Losing it
-    /// refuses new proactive work and cancels the clone prime and the prompt
-    /// prebuild in flight.
-    func setForegroundActive(_ active: Bool) async {
-        guard updateForegroundPermit(active), !active else { return }
+    private var proactiveCleanupDepth = 0
+    private var allowsForegroundWork: Bool {
+        isForegroundActive && proactiveCleanupDepth == 0 && !generationOwnership.runtimeReleaseInFlight
+    }
+
+    func beginRuntimeRelease() -> UInt64 {
+        objectWillChange.send()
+        let hold = generationOwnership.beginRuntimeRelease()
+        backend.setAllowsProactiveWarmOperations(false)
+        return hold
+    }
+
+    func endRuntimeRelease(_ hold: UInt64) {
+        objectWillChange.send()
+        generationOwnership.endRuntimeRelease(hold)
+        applyForegroundPermit()
+    }
+
+    private func applyForegroundPermit() {
+        backend.setAllowsProactiveWarmOperations(
+            allowsForegroundWork && memoryBudgetPolicy.allowsProactiveWarmOperations(for: latestMemoryContext.pressureBand)
+        )
+    }
+
+    /// Capture the transition on the scene's main-actor turn. A delayed
+    /// deactivation task must never turn off a later foreground permit.
+    @discardableResult
+    func setForegroundActive(_ active: Bool) -> Task<Void, Never>? {
+        guard updateForegroundPermit(active), !active else { return nil }
         #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
         diagnosticsRecorder?.recordAction(
             event: "proactive_work_cancelled",
@@ -402,7 +427,16 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
             context: latestMemoryContext
         )
         #endif
-        await cancelProactiveModelWork()
+        // Inactivity alone revokes only proactive work. A foreground exit
+        // claims its own release hold before this call.
+        proactiveCleanupDepth += 1
+        return Task { @MainActor in
+            defer {
+                proactiveCleanupDepth -= 1
+                applyForegroundPermit()
+            }
+            await cancelProactiveModelWork()
+        }
     }
 
     /// BG-01: the permit at engine start. The store starts permitted, so an
@@ -421,9 +455,7 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
     private func updateForegroundPermit(_ active: Bool) -> Bool {
         guard isForegroundActive != active else { return false }
         isForegroundActive = active
-        backend.setAllowsProactiveWarmOperations(
-            active && memoryBudgetPolicy.allowsProactiveWarmOperations(for: latestMemoryContext.pressureBand)
-        )
+        applyForegroundPermit()
         return true
     }
 
@@ -486,11 +518,13 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
         guard generationOwnership.admitsGeneration(hasActiveGeneration: hasActiveGeneration) else {
             throw MLXTTSEngineError.generationAdmissionRefused(.engineBusy)
         }
+        let epoch = generationOwnership.runtimeReleaseEpoch
         try await guardModelAdmission(shouldSurfaceError: true, reason: "generation_admission")
         // Admission captures live memory asynchronously. Revalidate ownership
         // because a critical-pressure action may have claimed the runtime while
         // that snapshot was in flight.
-        guard generationOwnership.admitsGeneration(hasActiveGeneration: hasActiveGeneration) else {
+        guard epoch == generationOwnership.runtimeReleaseEpoch,
+              generationOwnership.admitsGeneration(hasActiveGeneration: hasActiveGeneration) else {
             throw MLXTTSEngineError.generationAdmissionRefused(.releasingMemory)
         }
         generationOwnership.enterGeneration()
@@ -589,8 +623,10 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
         guard generationOwnership.admitsGeneration(hasActiveGeneration: hasActiveGeneration) else {
             throw MLXTTSEngineError.generationAdmissionRefused(.engineBusy)
         }
+        let epoch = generationOwnership.runtimeReleaseEpoch
         try await guardModelAdmission(shouldSurfaceError: true, reason: "generation_batch_admission")
-        guard generationOwnership.admitsGeneration(hasActiveGeneration: hasActiveGeneration) else {
+        guard epoch == generationOwnership.runtimeReleaseEpoch,
+              generationOwnership.admitsGeneration(hasActiveGeneration: hasActiveGeneration) else {
             throw MLXTTSEngineError.generationAdmissionRefused(.releasingMemory)
         }
         generationOwnership.enterGeneration()
@@ -943,10 +979,7 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
         if hasActiveGeneration != nextHasActiveGeneration {
             hasActiveGeneration = nextHasActiveGeneration
         }
-        backend.setAllowsProactiveWarmOperations(
-            isForegroundActive
-                && memoryBudgetPolicy.allowsProactiveWarmOperations(for: latestMemoryContext.pressureBand)
-        )
+        applyForegroundPermit()
         // Before the chunk forwarding below, which returns early for a
         // streaming backend (every MLXTTSEngine) and when no new chunk arrived:
         // the bridge fires for every applied change (PA-31).
@@ -1017,7 +1050,7 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
 
     private func allowsProactiveWarmOperations(reason: String) async -> Bool {
         // BG-01: no proactive GPU work unless the scene is active.
-        guard isForegroundActive else {
+        guard allowsForegroundWork else {
             #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
             diagnosticsRecorder?.recordAction(
                 event: "proactive_warm_blocked",
@@ -1058,7 +1091,9 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
             #endif
             return false
         }
+        let epoch = generationOwnership.runtimeReleaseEpoch
         let context = await refreshMemoryContext(reason: reason, source: "warm_gate")
+        guard allowsForegroundWork, generationOwnership.runtimeReleaseEpoch == epoch else { return false }
         let allowed = memoryBudgetPolicy.allowsProactiveWarmOperations(for: context.pressureBand)
         if !allowed {
             #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
@@ -1080,9 +1115,7 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
         let band = context.pressureBand
         let previousBand = latestMemoryContext.pressureBand
         latestMemoryContext = context
-        backend.setAllowsProactiveWarmOperations(
-            isForegroundActive && memoryBudgetPolicy.allowsProactiveWarmOperations(for: band)
-        )
+        applyForegroundPermit()
         recordActiveGenerationPeakIfNeeded(context)
         #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
         diagnosticsRecorder?.recordMemoryContext(context, event: "memory_context")

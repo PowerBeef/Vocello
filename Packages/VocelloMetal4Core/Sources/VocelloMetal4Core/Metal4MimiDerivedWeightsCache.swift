@@ -107,14 +107,14 @@ internal final class Metal4MimiDerivedWeightsCache {
         try ensureExcludedCacheDirectory(directoryURL)
 
         let fingerprint = computeSourceFingerprint(mapped: mapped, specs: specs)
-        let hexChars: [Character] = Array("0123456789abcdef")
-        var prefixHex = ""
-        prefixHex.reserveCapacity(16)
-        for byte in fingerprint.prefix(8) {
-            prefixHex.append(hexChars[Int(byte >> 4)])
-            prefixHex.append(hexChars[Int(byte & 0x0F)])
-        }
-        let finalURL = directoryURL.appendingPathComponent("mimi-dec-fp16-v\(formatVersion)-\(prefixHex).bin")
+        let finalURL = directoryURL.appendingPathComponent(fileName(fingerprint, version: formatVersion))
+        // Recover scratch space before a miss can fail for lack of storage.
+        // A hot open also retires leftovers from a previous interrupted build.
+        pruneStaleFiles(
+            in: directoryURL,
+            currentName: finalURL.lastPathComponent,
+            obsoleteName: obsoleteFileName(mapped: mapped, specs: specs)
+        )
 
         if let existing = tryOpenValidated(
             url: finalURL,
@@ -133,9 +133,6 @@ internal final class Metal4MimiDerivedWeightsCache {
             directoryURL: directoryURL,
             finalURL: finalURL
         )
-        pruneOrphanedTempFiles(in: directoryURL, prefix: "\(finalURL.lastPathComponent).")
-        pruneObsoleteVersionFiles(in: directoryURL, prefix: "mimi-dec-fp16-v1-")
-
         guard let opened = tryOpenValidated(
             url: finalURL,
             expectedFingerprint: fingerprint,
@@ -218,47 +215,57 @@ internal final class Metal4MimiDerivedWeightsCache {
         }
     }
 
-    private static func pruneOrphanedTempFiles(in directoryURL: URL, prefix: String) {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: directoryURL,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsSubdirectoryDescendants]
-        ) else {
-            return
+    private static func fileName(_ fingerprint: [UInt8], version: UInt32) -> String {
+        let digits = Array("0123456789abcdef")
+        var prefix = ""
+        for byte in fingerprint.prefix(8) {
+            prefix.append(digits[Int(byte >> 4)])
+            prefix.append(digits[Int(byte & 0x0f)])
         }
-        let cutoff = Date().addingTimeInterval(-60)
-        for url in entries {
-            let name = url.lastPathComponent
-            guard name.hasPrefix(prefix), name.hasSuffix(".tmp") else { continue }
-            if let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-               modified > cutoff {
-                continue
-            }
-            try? FileManager.default.removeItem(at: url)
-        }
+        return "mimi-dec-fp16-v\(version)-\(prefix).bin"
     }
 
-    private static func pruneObsoleteVersionFiles(in directoryURL: URL, prefix: String) {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: directoryURL,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsSubdirectoryDescendants]
-        ) else {
-            return
-        }
+    /// v1 used the same source and layout ordering but omitted the FP32 copies.
+    /// Recreate its exact key so another model's older cache stays untouched.
+    static func obsoleteFileName(mapped: MappedSafetensors, specs: [TensorSpec]) -> String? {
+        let oldSpecs = specs.filter { $0.kind != .rawF32 }
+        guard !oldSpecs.isEmpty else { return nil }
+        return fileName(computeSourceFingerprint(mapped: mapped, specs: oldSpecs, version: 1), version: 1)
+    }
+
+    private static func pruneStaleFiles(in directoryURL: URL, currentName: String, obsoleteName: String?) {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
         let cutoff = Date().addingTimeInterval(-60)
-        for url in entries {
+        func removeOldFile(_ url: URL) {
+            guard let attributes = try? url.resourceValues(forKeys: keys),
+                  attributes.isRegularFile == true, attributes.isSymbolicLink == false,
+                  let modified = attributes.contentModificationDate, modified < cutoff else { return }
+            // A single-file unlink cannot recurse through a replacement directory.
+            _ = unsafe unlink(url.path)
+        }
+
+        if let obsoleteName {
+            removeOldFile(directoryURL.appendingPathComponent(obsoleteName))
+        }
+        guard let entries = FileManager.default.enumerator(
+            at: directoryURL, includingPropertiesForKeys: nil,
+            options: [.skipsSubdirectoryDescendants, .skipsHiddenFiles]
+        ) else { return }
+        let prefixes = [currentName, obsoleteName].compactMap { $0 }.map { $0 + "." }
+        for case let url as URL in entries.prefix(256) {
             let name = url.lastPathComponent
-            guard name.hasPrefix(prefix) else { continue }
-            if name.hasSuffix(".bin") {
-                try? FileManager.default.removeItem(at: url)
-            } else if name.hasSuffix(".tmp") {
-                if let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-                   modified > cutoff {
-                    continue
-                }
-                try? FileManager.default.removeItem(at: url)
-            }
+            guard name.hasSuffix(".tmp"), let prefix = prefixes.first(where: { name.hasPrefix($0) }) else { continue }
+            let parts = name.dropFirst(prefix.count).dropLast(4).split(
+                separator: "-", maxSplits: 1, omittingEmptySubsequences: false
+            )
+            guard parts.count == 2, let pid = pid_t(parts[0]), pid > 0, pid != getpid(),
+                  String(pid) == parts[0], UUID(uuidString: String(parts[1])) != nil else { continue }
+            #if os(macOS)
+            // Desktop hosts can build simultaneously. Signal zero checks existence
+            // without sending a signal. Ambiguous ownership is never pruned.
+            guard kill(pid, 0) == -1, errno == ESRCH else { continue }
+            #endif
+            removeOldFile(url)
         }
     }
 
@@ -277,10 +284,11 @@ internal final class Metal4MimiDerivedWeightsCache {
 
     private static func computeSourceFingerprint(
         mapped: MappedSafetensors,
-        specs: [TensorSpec]
+        specs: [TensorSpec],
+        version: UInt32 = formatVersion
     ) -> [UInt8] {
         var hasher = SHA256()
-        hasher.update(data: Data("vocello-mimi-dec-fp16-v2".utf8))
+        hasher.update(data: Data("vocello-mimi-dec-fp16-v\(version)".utf8))
         var fileLen = UInt64(mapped.fileByteLength).littleEndian
         var dataStart = UInt64(mapped.dataStart).littleEndian
         withUnsafeBytes(of: &fileLen) { unsafe hasher.update(bufferPointer: $0) }

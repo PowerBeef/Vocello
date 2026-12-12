@@ -186,6 +186,7 @@ private final class LongFormFixtureServices: IOSLongFormProjectServices {
     var shouldAutoPlay = false
     /// Thrown in place of History acceptance of the joined project.
     var acceptanceError: LongFormAcceptanceError?
+    var onSubmitted: (@MainActor () -> Void)?
     /// Runs once a take is recorded completed (before its QC), with the
     /// number of takes completed before it.
     var onRecordCompleted: (@MainActor (Int) async -> Void)?
@@ -220,6 +221,7 @@ private final class LongFormFixtureServices: IOSLongFormProjectServices {
 
     func recordSubmitted(id: UUID, mode: String, index: Int) async {
         timeline.append(.submitted(id))
+        onSubmitted?()
     }
 
     func recordCompleted(
@@ -453,6 +455,62 @@ final class IOSLongFormProjectRunnerTests: XCTestCase {
     }
 
     // MARK: - A whole project
+
+    func testNewStudioProjectWaitsForThePreviousForegroundExitToFinish() async throws {
+        let f = try makeFixture()
+        let coordinator = f.makeCoordinator()
+        let hold = f.store.beginRuntimeRelease()
+        await f.store.setForegroundActive(false)?.value
+        f.store.setForegroundActive(true)
+        coordinator.start(request: f.request, ttsEngine: f.store, audioPlayer: f.player, studioCoordinator: f.studio)
+        XCTAssertFalse(coordinator.isProcessing)
+        XCTAssertFalse(f.studio.isGenerating)
+        XCTAssertTrue(f.engine.takeRequests.isEmpty)
+        f.store.endRuntimeRelease(hold)
+        coordinator.start(request: f.request, ttsEngine: f.store, audioPlayer: f.player, studioCoordinator: f.studio)
+        XCTAssertTrue(coordinator.isProcessing)
+        await waitUntil("the fresh project to finish") { !coordinator.isProcessing }
+        XCTAssertEqual(f.engine.takeRequests.count, f.request.lines.count)
+    }
+
+    func testExitBetweenSubmissionAndAdmissionPreservesResumeSeed() async throws {
+        try await checkExitDuringSubmission(withReleaseHold: true)
+        try await checkExitDuringSubmission(withReleaseHold: false)
+    }
+
+    private func checkExitDuringSubmission(withReleaseHold: Bool) async throws {
+        let f = try makeFixture()
+        let coordinator = f.makeCoordinator()
+        let box = LongFormBarrierBox()
+        let store = f.store
+        let player = f.player
+        let studio = f.studio
+        var release: UInt64?
+        f.services.onSubmitted = {
+            if withReleaseHold { release = store.beginRuntimeRelease() }
+            box.barrier = coordinator.startCancellation(
+                ttsEngine: store, audioPlayer: player, studioCoordinator: studio, reason: .shutdown
+            )
+        }
+        coordinator.start(request: f.request, ttsEngine: store, audioPlayer: player, studioCoordinator: studio)
+        await waitUntil("the exit to claim the segment") { box.barrier != nil }
+        await box.barrier?.value
+        f.services.onSubmitted = nil
+        XCTAssertFalse(coordinator.isProcessing)
+        XCTAssertTrue(f.engine.takeRequests.isEmpty)
+        guard case .cancelled(let stopped) = coordinator.outcome else { return XCTFail("Expected a stopped project") }
+        XCTAssertEqual(stopped.first?.status, .cancelled)
+        let id = try XCTUnwrap(stopped.first?.generationID)
+        XCTAssertEqual(f.services.timeline, [.submitted(id), .failed(id, .cancelled)])
+        if withReleaseHold {
+            coordinator.resume(ttsEngine: store, audioPlayer: player, studioCoordinator: studio)
+            XCTAssertFalse(coordinator.isProcessing)
+            store.endRuntimeRelease(try XCTUnwrap(release))
+        }
+        coordinator.resume(ttsEngine: store, audioPlayer: player, studioCoordinator: studio)
+        await waitUntil("the resumed project") { !coordinator.isProcessing }
+        XCTAssertEqual(f.engine.takeRequests.first?.seed, f.plan.segments.first?.evidence.effectiveSubseed)
+    }
 
     func testAProjectRunsOneTakePerSegmentInOrderAndAcceptsOneJoinedRow() async throws {
         let f = try makeFixture()
@@ -749,7 +807,7 @@ final class IOSLongFormProjectRunnerTests: XCTestCase {
 
         // The foreground-exit order (PA-15): the cancellation is recorded first,
         // and the engine still hands back the take it finished.
-        await cancellation.request()
+        cancellation.request()
         f.engine.releaseGeneration()
         await run.value
 
@@ -1292,7 +1350,7 @@ final class IOSLongFormProjectRunnerTests: XCTestCase {
         let f = try makeFixture()
         let cancellation = IOSLongFormCancellationState()
         f.services.onRecordCompleted = { index in
-            if index == 1 { await cancellation.request() }
+            if index == 1 { cancellation.request() }
         }
 
         let outcome = try await runProject(f, cancellation: cancellation)

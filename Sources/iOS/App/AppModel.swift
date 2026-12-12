@@ -246,18 +246,15 @@ final class AppModel {
         return .idle
     }
 
-    /// Cancels the running Studio attempt through its typed barrier (the same
-    /// path as the Stop button, with `reason`), records the notice shown once
-    /// the user is back, and returns after the barrier has made the attempt
-    /// terminal. A single take is discarded; a long-form project keeps its
-    /// completed segments for Resume. Returns `false` when no attempt accepted it.
-    func interruptStudioGeneration(
+    /// Claim the attempt before any suspension. The caller awaits its typed
+    /// cancellation barrier after recording the notice for this specific exit.
+    func startStudioInterruption(
         _ interruption: IOSBackgroundInterruption,
         reason: GenerationCancellationReason,
         ttsEngine: TTSEngineStore,
         audioPlayer: AudioPlayerViewModel
-    ) async -> Bool {
-        guard let studioCoordinator = runningStudioCoordinator else { return false }
+    ) -> Task<Void, Never>? {
+        guard let studioCoordinator = runningStudioCoordinator else { return nil }
         // Route by what is running, not by the notice: a segment regeneration is
         // a long-form operation but is announced as a discarded take.
         let barrier: Task<Void, Never>?
@@ -276,10 +273,9 @@ final class AppModel {
                 reason: reason
             )
         }
-        guard let barrier else { return false }
+        guard let barrier else { return nil }
         studioCoordinator.recordBackgroundInterruption(interruption)
-        await barrier.value
-        return true
+        return barrier
     }
 
     /// The scene is active again: surface every recorded foreground-exit notice.

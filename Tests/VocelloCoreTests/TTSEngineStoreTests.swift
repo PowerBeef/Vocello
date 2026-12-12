@@ -169,7 +169,11 @@ class StoreFixtureEngine: TTSEngineRuntimeControlling, ActiveGenerationCancellab
     func prewarmModelIfNeeded(for request: GenerationRequest) async { prewarmCount += 1 }
     func ensureCloneReferencePrimed(modelID: String, reference: CloneReference) async throws { clonePrimeCount += 1 }
     func cancelClonePreparationIfNeeded() async {}
-    func cancelProactiveModelWork() async { proactiveWorkCancellationCount += 1 }
+    var onCancelProactiveWork: (() async -> Void)?
+    func cancelProactiveModelWork() async {
+        proactiveWorkCancellationCount += 1
+        await onCancelProactiveWork?()
+    }
 
     func generate(_ request: GenerationRequest) async throws -> GenerationResult {
         generateRequests.append(request)
@@ -415,6 +419,65 @@ final class TTSEngineStoreTests: XCTestCase {
         XCTAssertEqual(engine.generateRequests.count, 2, "Admission reopens once the take returned")
     }
 
+    func testTransientInactivitySuspendsOnlyProactiveWorkUntilCleanupFinishes() async throws {
+        let engine = try makeEngine()
+        let store = makeStore(engine: engine, dial: MemoryHeadroomDial(megabytes: MemoryHeadroomDial.healthy))
+        let (parked, completion) = AsyncStream<Void>.makeStream()
+        defer { completion.finish() }
+        engine.onCancelProactiveWork = { for await _ in parked {} }
+        let cleanup = store.setForegroundActive(false)
+        await waitUntil("proactive cleanup to start") { engine.proactiveWorkCancellationCount == 1 }
+        store.setForegroundActive(true)
+        XCTAssertFalse(store.runtimeReleaseInFlight)
+        await store.prewarmModelIfNeeded(for: request())
+        XCTAssertEqual(engine.prewarmCount, 0)
+        _ = try await store.generate(request())
+        XCTAssertEqual(engine.generateRequests.count, 1)
+        XCTAssertEqual(engine.proactiveWarmAllowances.last, false)
+        completion.finish()
+        await cleanup?.value
+        XCTAssertEqual(engine.proactiveWarmAllowances.last, true)
+    }
+
+    func testForegroundReturnCannotAdmitATakeDuringSuspendedRuntimeRelease() async throws {
+        let engine = try makeEngine()
+        let store = makeStore(engine: engine, dial: MemoryHeadroomDial(megabytes: MemoryHeadroomDial.healthy))
+        let coordinator = RuntimeReleaseCoordinator()
+        let reason = IOSBackgroundGenerationPolicy.releaseReason
+        let barrier = store.beginRuntimeRelease()
+        let cleanup = store.setForegroundActive(false)
+        XCTAssertEqual(
+            coordinator.requestRelease(reason: reason, hasActiveGeneration: store.hasActiveGeneration),
+            .execute(reason: reason, wasDeferred: false)
+        )
+        let release = store.beginRuntimeRelease()
+        store.endRuntimeRelease(barrier)
+        let (parked, completion) = AsyncStream<Void>.makeStream()
+        let task = Task { @MainActor in
+            for await _ in parked {}
+            _ = coordinator.completeRelease(hasActiveGeneration: store.hasActiveGeneration)
+            store.endRuntimeRelease(release)
+        }
+
+        store.setForegroundActive(true)
+        await cleanup?.value
+        XCTAssertFalse(coordinator.cancelPendingRelease(reason: reason))
+        XCTAssertTrue(coordinator.isReleaseInFlight)
+        XCTAssertFalse(store.isReady)
+        XCTAssertTrue(store.isForegroundActive)
+        XCTAssertFalse(store.hasActiveGeneration)
+        await assertGenerationRefused(by: store, request(), where: Self.isEngineBusyRefusal)
+        await store.prewarmModelIfNeeded(for: request())
+        XCTAssertEqual(engine.prewarmCount, 0)
+        XCTAssertTrue(engine.generateRequests.isEmpty)
+        XCTAssertEqual(engine.proactiveWarmAllowances.last, false)
+        completion.finish()
+        await task.value
+        _ = try await store.generate(request())
+        XCTAssertEqual(engine.generateRequests.count, 1)
+        XCTAssertFalse(coordinator.isReleaseInFlight)
+    }
+
     func testUnsupportedRequestIsRefusedBeforeTheEngineOrAnyOwnership() async throws {
         let engine = try makeEngine()
         engine.unsupportedModes = [.design]
@@ -581,7 +644,7 @@ final class TTSEngineStoreTests: XCTestCase {
         let engine = try makeEngine()
         let store = makeStore(engine: engine, dial: MemoryHeadroomDial(megabytes: MemoryHeadroomDial.healthy))
 
-        await store.setForegroundActive(false)
+        await store.setForegroundActive(false)?.value
         XCTAssertFalse(store.isForegroundActive)
         XCTAssertEqual(engine.proactiveWorkCancellationCount, 1)
         XCTAssertEqual(engine.proactiveWarmAllowances.last, false)
@@ -599,10 +662,10 @@ final class TTSEngineStoreTests: XCTestCase {
         XCTAssertEqual(engine.clonePrimeCount, 0)
         XCTAssertEqual(engine.proactiveWarmAllowances.last, false, "A later sync keeps the engine gate closed")
 
-        await store.setForegroundActive(false)
+        await store.setForegroundActive(false)?.value
         XCTAssertEqual(engine.proactiveWorkCancellationCount, 1, "Staying inactive cancels nothing more")
 
-        await store.setForegroundActive(true)
+        await store.setForegroundActive(true)?.value
         XCTAssertEqual(engine.proactiveWarmAllowances.last, true)
         await store.ensureModelLoadedIfNeeded(id: "pro_custom")
         XCTAssertEqual(engine.ensureLoadedCount, 1)
@@ -628,7 +691,7 @@ final class TTSEngineStoreTests: XCTestCase {
         await store.ensureModelLoadedIfNeeded(id: "pro_custom")
         XCTAssertEqual(engine.ensureLoadedCount, 0)
 
-        await store.setForegroundActive(true)
+        await store.setForegroundActive(true)?.value
         await store.ensureModelLoadedIfNeeded(id: "pro_custom")
         XCTAssertEqual(engine.ensureLoadedCount, 1)
     }

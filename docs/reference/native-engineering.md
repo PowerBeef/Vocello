@@ -52,7 +52,9 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
 - **Lossless core audio; non-dropping frontend events.** Final PCM crosses the actor-owned,
   single-consumer suspending channel; frontend preview uses a separate bounded suspending router. No
   eviction policy for audio-bearing events. Cancelling a producer suspended on the channel wakes the
-  pending send rather than publishing or stranding it.
+  pending send. `Metal4PreviewDelivery` allows four chunks including the send in flight.
+  Only the dedicated Metal dispatch producer may wait synchronously. Keep cancellation
+  independent of that queue, including during pressure response and shutdown.
 - **Cancellation ownership.** `MLXTTSEngine` conforms to `ActiveGenerationCancellable` on every
   platform. `ActiveGenerationCoordinator` owns one active generation, records the typed reason (`user`,
   `memoryPressure`, `superseded`, `shutdown`) and awaits task termination before trim, unload or release.
@@ -120,10 +122,11 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
 
 - **The engine runs in-process on the shared store.** `MacEngineBootstrap` builds `MLXTTSEngine` through
   `NativeRuntimeFactory` (bundled contract → macOS-expanded registry, floor-tier prewarm policy) and wraps
-  it in the iOS `TTSEngineStore` (compiled by path from `Sources/iOS`, behavior frozen except the
-  shared consent admission, the PA-31 snapshot bridge and its typed admission refusals, A9-01, and
-  F-01's discard of a closed review surface's candidate). No XPC service or wire protocol; a separate
-  engine process must not be reintroduced. Views inject the store as `@EnvironmentObject`; the root
+  it in the shared `TTSEngineStore` compiled by path from `Sources/iOS`. Keep the consent
+  gate, PA-31 snapshot bridge, typed admission refusals and iOS foreground-exit holds.
+  Preserve A9-01 and F-01's discard of a closed review surface's candidate. The Mac stays
+  foreground-permitted. Keep all engine work in-process without an XPC service or wire protocol.
+  Views inject the store as `@EnvironmentObject`. The root
   shell subscribes to `snapshotChanges` with `onReceive` and never reads the store in `body`
   (W1-D/W2-A).
 - **Memory relief is in-process.** `MacMemoryBudgetPolicy` gates admission on footprint and Metal

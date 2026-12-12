@@ -499,9 +499,11 @@ suspending router. Capacity is platform-specific (`MLXTTSEngine.swift`):
 
 The frontend router (`GenerationEventDeliveryProbe.swift`) suspends a send when full and counts
 accepted, terminated and unobserved deliveries. The Metal callback first appends the limited PCM
-to the staged WAV. A separate asynchronous drain forwards chunk events to the router. Its
-`AsyncStream` handoff and the bounded frontend queue are distinct. Do not infer a bound on all
-in-flight PCM from the frontend event count.
+to the staged WAV. `Metal4PreviewDelivery` forwards single-take and batch-lead chunks in
+order. Its four permits cover queued chunks and the send in progress. Only the dedicated Metal
+dispatch queue can wait for a permit. Both typed and task cancellation wake the producer and
+cancel the pending router send. The drain finishes before the terminal event. Kernel warning
+trims coalesce so the pressure monitor can process a critical cancellation while a trim waits.
 
 `NativeStreamingPreviewDataPolicy`, the stream flag and `suppressStreamingPreview` control
 preview audio. Batch streaming is for the first row. Later rows still write their own audio.
@@ -521,6 +523,13 @@ constructs `Metal4Qwen3Synthesizer` with FP16 KV and calls `warmResidency()` bef
 the load key. Loading the model, priming clone conditioning and producing the first PCM chunk
 are different boundaries in the startup measurements.
 
+When the model omits `tokenizer.json`, the loader uses a versioned cache derived from the
+config, vocabulary and merges. A content digest covers the generated JSON. A damaged entry
+is rebuilt from verified inputs and replaced atomically. A parse or initialization failure
+on a hit gets one rebuild. Direct model files stay read-only. Decoder cache cleanup runs
+before lookup and allocation, targeting the matching obsolete version and abandoned temporary
+files while retaining other models and live builders.
+
 ### 4.8 Voice cloning cache
 
 `Metal4GenerationBridge.resolveClonePreparation` fingerprints the reference, resolves the
@@ -534,7 +543,9 @@ fading apply to this path. Audio-only conditioning needs the speaker embedding a
 the transcript and reference-code steps. The actor holds the computed prompt in memory. The
 facade's serialized [clone manifest](../Packages/VocelloQwen3Core/CLONE_ARTIFACT_FORMAT.md)
 is a separate contract. Soft trim, hibernation, model replacement and full unload invalidate
-the actor's entries. Saved voices and normalized audio have their own storage lifecycle.
+the actor's entries. Readiness checks match a specific prompt and model epoch without
+promoting the entry. A failed preparation retains its own error, and a later resident model
+still unloads on idle. Saved voices and normalized audio have their own storage lifecycle.
 
 ### 4.9 Cancellation
 
@@ -559,11 +570,15 @@ the runtime fault epoch available for diagnosis. The next load can construct a f
 instead of waking a poisoned one. Consult [`Metal4Runtime`](../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift)
 for submission, completion and timeout handling.
 
-**Leaving the foreground (iOS).** The store holds a foreground permit: when the scene stops being
-active it refuses proactive model work (loads, warms, clone priming, the prompt prebuild) and
-cancels the clone prime and the chained prompt prebuilds; a running take is the foreground exit's
-to stop, and a take checks cancellation once more before marking. An engine started in the
-background starts without the permit (BG-01).
+**Leaving the foreground on iOS.** Inactivity immediately revokes proactive load, prewarm,
+clone priming and prompt prebuild admission. Each operation carries its own revocation state
+through normalization and both encoder submissions. An existing take can continue through
+transient inactivity. A background exit claims the current Studio attempt on the same
+main-actor turn. The typed shutdown barrier and the cancelled task's cleanup complete
+before a new attempt can use the player. Overlapping runtime releases hold admission
+independently of generation activity. Returning cancels a deferred background release.
+An in-flight hold lasts until its owner finishes. A store started in the background starts
+with proactive work disabled (BG-01).
 
 ### 4.10 Audio prep & QC
 

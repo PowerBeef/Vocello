@@ -1170,7 +1170,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
             let (engine, services, hooks, runner, cancellation, request, studio, attempt) = try makeHarness()
             engine.onBeforeSegmentCallback = { offset in
                 if offset == 1 {
-                    await cancellation.request()
+                    cancellation.request()
                 }
             }
             let initial = request.lines.enumerated().map {
@@ -1304,8 +1304,38 @@ final class Metal4HostIntegrationTests: XCTestCase {
         let cachedFiles = try FileManager.default.contentsOfDirectory(
             atPath: cacheDir.appendingPathComponent("metal4_tokenizers").path
         )
-        XCTAssertEqual(cachedFiles.count, 1)
-        XCTAssertTrue(cachedFiles[0].hasSuffix(".json"))
+        let cachedName = try XCTUnwrap(cachedFiles.first { $0.hasSuffix(".json") })
+        let cached = cacheDir.appendingPathComponent("metal4_tokenizers").appendingPathComponent(cachedName)
+        let checksum = cached.deletingPathExtension().appendingPathExtension("sha256")
+        let original = try Data(contentsOf: cached)
+        XCTAssertEqual(try Data(contentsOf: checksum), Data(SHA256.hash(data: original)))
+        var invalidObject = try XCTUnwrap(try JSONSerialization.jsonObject(with: original) as? [String: Any])
+        var model = try XCTUnwrap(invalidObject["model"] as? [String: Any])
+        model["merges"] = [["single"]]
+        invalidObject["model"] = model
+        let invalidPair = try JSONSerialization.data(withJSONObject: invalidObject)
+        for damage in [Data(original.prefix(70)), Data("{}".utf8), Data("unparseable".utf8), invalidPair] {
+            try damage.write(to: cached, options: .atomic)
+            if damage.count != 70 {
+                // Simulate a prior producer with a good digest but invalid data.
+                try Data(SHA256.hash(data: damage)).write(to: checksum, options: .atomic)
+            }
+            let repaired = try await Metal4TokenizerLoader.load(fromModelDirectory: modelDir, cacheDirectory: cacheDir)
+            XCTAssertEqual(repaired.encode(text: "hello"), [8])
+            XCTAssertEqual(try Data(contentsOf: cached), original)
+            XCTAssertEqual(try Data(contentsOf: checksum), Data(SHA256.hash(data: original)))
+            XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: modelDir.path)), beforeFiles)
+        }
+        let direct = modelDir.appendingPathComponent("tokenizer.json")
+        let invalid = invalidPair
+        try invalid.write(to: direct)
+        do {
+            _ = try await Metal4TokenizerLoader.load(fromModelDirectory: modelDir, cacheDirectory: cacheDir)
+            XCTFail("A model-supplied tokenizer cannot fall back to the cache")
+        } catch {
+            XCTAssertEqual(try Data(contentsOf: direct), invalid)
+            XCTAssertEqual(try Data(contentsOf: cached), original)
+        }
 
         let encoded = tokenizer.encode(text: "hello")
         XCTAssertEqual(encoded, [8])

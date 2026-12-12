@@ -50,6 +50,29 @@ final class StudioGenerationCoordinatorTests: XCTestCase {
         }
     }
 
+    func testCancellationKeepsAttemptUntilItsLastPreviewCleanupReturns() async throws {
+        let coordinator = StudioGenerationCoordinator(mode: .custom)
+        let first = try XCTUnwrap(coordinator.start(live: liveItem()))
+        var cleanupFinished = false
+        let barrier = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(30))
+            XCTAssertTrue(Task.isCancelled)
+            // The cleanup can suspend on the generation timeline. The next
+            // attempt must not claim the player on that suspension.
+            await Task.yield()
+            XCTAssertNil(coordinator.start(live: self.liveItem("too early")))
+            cleanupFinished = true
+        }
+        coordinator.installGenerationTask(barrier, for: first)
+        XCTAssertEqual(coordinator.requestCancellation(cancelsTask: false), first)
+        await coordinator.completeCancellationAfterCleanup(attempt: first)
+        XCTAssertTrue(cleanupFinished)
+        let second = try XCTUnwrap(coordinator.start(live: liveItem("new")))
+        await coordinator.completeCancellationAfterCleanup(attempt: first)
+        XCTAssertEqual(coordinator.activeAttempt, second)
+        XCTAssertTrue(coordinator.isAttemptRunning)
+    }
+
     func testStartPublishesARunningAttemptAndClearsThePreviousOutcome() throws {
         let coordinator = StudioGenerationCoordinator(mode: .custom)
         XCTAssertFalse(coordinator.isGenerating)

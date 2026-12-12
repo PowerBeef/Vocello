@@ -221,7 +221,7 @@ extension DesktopEngineHost {
         } onCancel: {
             Task { @MainActor in
                 _ = studio.requestCancellation(cancelsTask: false)
-                await cancellationState.request()
+                cancellationState.request()
             }
         }
         return Self.report(outcome, request: projectRequest, accepted: services.accepted)

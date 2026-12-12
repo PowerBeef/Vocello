@@ -1289,14 +1289,17 @@ final class MimiCodecMetal4Tests: XCTestCase {
             .appendingPathComponent("vocello-mimi-fp16-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: cacheDir) }
 
-        // 1. Synthetic cache miss -> atomic build -> backup-excluded -> v1 pruning -> cache hit -> tight SNR & streaming parity.
+        // 1. A synthetic cache miss, backup exclusion, a hit and streaming parity.
         let decURL = try writeSyntheticDecoderSafetensors()
         defer { try? FileManager.default.removeItem(at: decURL) }
 
         try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-        let obsoleteV1Bin = cacheDir.appendingPathComponent("mimi-dec-fp16-v1-0123456789abcdef.bin")
+        let otherModelV1Bin = cacheDir.appendingPathComponent("mimi-dec-fp16-v1-0123456789abcdef.bin")
         let unrelatedBin = cacheDir.appendingPathComponent("keep-unrelated.bin")
-        try Data([0x01, 0x02]).write(to: obsoleteV1Bin)
+        try Data([0x01, 0x02]).write(to: otherModelV1Bin)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(-300)], ofItemAtPath: otherModelV1Bin.path
+        )
         try Data([0x03, 0x04]).write(to: unrelatedBin)
 
         let baselineResidencyCount = runtime.attachedResidencySetCount
@@ -1309,7 +1312,7 @@ final class MimiCodecMetal4Tests: XCTestCase {
         XCTAssertFalse(fp16Dec1.derivedFP16CacheHit, "First open must build derived FP16 cache")
         let cacheFile = try XCTUnwrap(fp16Dec1.derivedFP16CacheFileURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: cacheFile.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: obsoleteV1Bin.path), "Obsolete v1 cache file must be pruned on v2 build")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: otherModelV1Bin.path), "Retain other model caches")
         XCTAssertTrue(FileManager.default.fileExists(atPath: unrelatedBin.path), "Unrelated cache files must not be pruned")
         let dirValues = try cacheDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
         let fileValues = try cacheFile.resourceValues(forKeys: [.isExcludedFromBackupKey])
@@ -1334,10 +1337,34 @@ final class MimiCodecMetal4Tests: XCTestCase {
         XCTAssertEqual(runtime.attachedResidencySetCount, baselineResidencyCount + 2, "Waking derived FP16 decoder must re-attach its residency set")
         fp16Dec1.hibernate()
 
+        // Even a hit must recover old scratch files. Recent writes, active
+        // builders, directories and lookalikes are never cleanup candidates.
+        func temporary(_ suffix: String, aged: Bool = true) throws -> URL {
+            let url = cacheDir.appendingPathComponent("\(cacheFile.lastPathComponent).\(suffix).tmp")
+            try Data([1]).write(to: url)
+            if aged {
+                try FileManager.default.setAttributes(
+                    [.modificationDate: Date().addingTimeInterval(-300)], ofItemAtPath: url.path
+                )
+            }
+            return url
+        }
+        let abandoned = try temporary("9999999-\(UUID().uuidString)")
+        let recent = try temporary("9999999-\(UUID().uuidString)", aged: false)
+        let live = try temporary("\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)")
+        let lookalike = try temporary("malformed")
+        let negative = try temporary("-9999999-\(UUID().uuidString)")
+        let nested = cacheDir.appendingPathComponent("\(cacheFile.lastPathComponent).9999999-\(UUID().uuidString).tmp")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-300)], ofItemAtPath: nested.path)
         let fp16Dec2 = try Metal4MimiDecoder(
             weightsURL: decURL, runtime: runtime, slidingWindow: 12,
             weightPrecision: .derivedFP16Cache(directoryURL: cacheDir)
         )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: abandoned.path))
+        for keep in [recent, live, lookalike, negative, nested, cacheFile, otherModelV1Bin, unrelatedBin] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: keep.path))
+        }
         XCTAssertTrue(fp16Dec2.derivedFP16CacheHit, "Second open must hit existing read-only MAP_SHARED cache")
 
         let nQ = fp32Dec.configuration.numQuantizers
@@ -1429,6 +1456,16 @@ final class MimiCodecMetal4Tests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: overflowURL) }
         let mappedOverflow = try MappedSafetensors(url: overflowURL, device: runtime.device)
         let overflowView = try mappedOverflow.tensor("w")
+        let obsoleteName = try XCTUnwrap(Metal4MimiDerivedWeightsCache.obsoleteFileName(
+            mapped: mappedOverflow,
+            specs: [.init(name: "w", kind: .linear, dim0: 4, dim1: 4, dim2: 1, sourceView: overflowView)]
+        ))
+        // Independent v1 key over the 80-byte safetensors header, 64-byte
+        // payload and one FP16 linear spec (4 x 4, absolute byte offset 80).
+        XCTAssertEqual(obsoleteName, "mimi-dec-fp16-v1-5fe7cc44440a614c.bin")
+        let obsolete = cacheDir.appendingPathComponent(obsoleteName)
+        try Data([1, 2]).write(to: obsolete)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-300)], ofItemAtPath: obsolete.path)
         XCTAssertThrowsError(
             try Metal4MimiDerivedWeightsCache.openOrBuild(
                 mapped: mappedOverflow,
@@ -1441,6 +1478,9 @@ final class MimiCodecMetal4Tests: XCTestCase {
                 return XCTFail("Expected invalidInput for FP16 overflow weight, got \(error)")
             }
         }
+        // Overflow fails during conversion. Cleanup must happen before that build.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: obsolete.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cacheFile.path))
         let nanURL = try Self.writeF32Safetensors(
             entries: [("w", [4, 4], [Float.nan] + Array(repeating: 0.1, count: 15))],
             filename: "mimi-fp16-nan"

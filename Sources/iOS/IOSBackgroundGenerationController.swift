@@ -109,17 +109,14 @@ final class IOSBackgroundGenerationController {
 
     // MARK: - Studio
 
-    /// Cancels the Studio's running attempt through its typed barrier, records
-    /// the notice for return and returns once that barrier has finished.
-    /// Returns `false` when no attempt accepted the cancellation.
-    func interruptStudio(
+    /// Claims the running attempt now and returns its typed barrier.
+    func startStudioInterruption(
         _ interruption: IOSBackgroundInterruption,
         reason: GenerationCancellationReason,
         ttsEngine: TTSEngineStore,
         audioPlayer: AudioPlayerViewModel
-    ) async -> Bool {
-        guard let appModel else { return false }
-        return await appModel.interruptStudioGeneration(
+    ) -> Task<Void, Never>? {
+        appModel?.startStudioInterruption(
             interruption,
             reason: reason,
             ttsEngine: ttsEngine,

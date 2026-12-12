@@ -25,7 +25,23 @@ public struct IOSGenerationOwnershipAuthority: Equatable, Sendable {
     public private(set) var activeGenerationDepth = 0
     public private(set) var criticalMemoryActionInFlight = false
 
+    /// Foreground exits can overlap on a fast return. Their holds close
+    /// admission without fabricating an active take or deferring release itself.
+    public private(set) var runtimeReleaseEpoch: UInt64 = 0
+    private var releaseHolds: Set<UInt64> = []
+    public var runtimeReleaseInFlight: Bool { !releaseHolds.isEmpty }
+
     public init() {}
+
+    public mutating func beginRuntimeRelease() -> UInt64 {
+        runtimeReleaseEpoch &+= 1
+        releaseHolds.insert(runtimeReleaseEpoch)
+        return runtimeReleaseEpoch
+    }
+
+    public mutating func endRuntimeRelease(_ hold: UInt64) {
+        releaseHolds.remove(hold)
+    }
 
     /// True while at least one generation scope is held (by a generation or a critical action).
     public var ownsGenerationScope: Bool { activeGenerationDepth > 0 }
@@ -35,7 +51,7 @@ public struct IOSGenerationOwnershipAuthority: Equatable, Sendable {
     ///   activity). A critical action that claimed the runtime while the snapshot was in flight
     ///   closes admission through `criticalMemoryActionInFlight`.
     public func admitsGeneration(hasActiveGeneration: Bool) -> Bool {
-        !hasActiveGeneration && !criticalMemoryActionInFlight
+        !hasActiveGeneration && !criticalMemoryActionInFlight && !runtimeReleaseInFlight
     }
 
     /// A generation body claims one scope.

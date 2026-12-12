@@ -598,7 +598,7 @@ final class IOSLongFormCoordinator {
         audioPlayer: any IOSLongFormAudioPlayback,
         studioCoordinator: StudioGenerationCoordinator
     ) {
-        guard canRegenerateSegments, !ttsEngine.hasActiveGeneration,
+        guard canRegenerateSegments, !ttsEngine.runtimeReleaseInFlight, !ttsEngine.hasActiveGeneration,
               let request = lastRequest,
               let priorSegments = outcome?.segments,
               index >= 0, index < priorSegments.count else { return }
@@ -694,17 +694,17 @@ final class IOSLongFormCoordinator {
         guard let attempt = studioCoordinator.requestCancellation(
             cancelsTask: order == .taskThenBarrier
         ) else { return nil }
-        let state = cancellationState
+        cancellationState.request()
         let runTask = self.runTask
         if order == .taskThenBarrier {
             runTask?.cancel()
         }
         audioPlayer.abortLivePreviewIfNeeded()
         return Task {
-            await state.request()
             do {
                 try await ttsEngine.cancelActiveGeneration(reason: reason)
                 runTask?.cancel()
+                await runTask?.value
                 studioCoordinator.completeCancellation(attempt: attempt)
             } catch {
                 runTask?.cancel()
@@ -722,7 +722,7 @@ final class IOSLongFormCoordinator {
         audioPlayer: any IOSLongFormAudioPlayback,
         studioCoordinator: StudioGenerationCoordinator
     ) {
-        guard !isProcessing, !ttsEngine.hasActiveGeneration else { return }
+        guard !isProcessing, !ttsEngine.runtimeReleaseInFlight, !ttsEngine.hasActiveGeneration else { return }
         guard let attempt = studioCoordinator.start(live: nil) else { return }
         // A new project starts its own lineage; only a resume continues one.
         if prior == nil || lastRequest?.historyProjectID != request.historyProjectID {
@@ -843,7 +843,10 @@ final class IOSLongFormCoordinator {
     }
 }
 
-actor IOSLongFormCancellationState {
+/// Studio owns admission and the cancellation flag on the same main-actor
+/// turn, including while the runner is awaiting timeline or History work.
+@MainActor
+final class IOSLongFormCancellationState {
     private var isRequested = false
     func request() { isRequested = true }
     func wasRequested() -> Bool { isRequested }
@@ -885,12 +888,12 @@ final class IOSLongFormProjectRunner {
         while !Task.isCancelled,
               LongFormHeatPause.holdsNextSegment(at: heatPause.thermalState()),
               waited < heatPause.maximumPause {
-            if await cancellationState.wasRequested() { return true }
+            if cancellationState.wasRequested() { return true }
             await heatPause.wait(heatPause.pollInterval)
             waited += heatPause.pollInterval
         }
         if Task.isCancelled { return true }
-        return await cancellationState.wasRequested()
+        return cancellationState.wasRequested()
     }
 
     private func evaluateQC(path: String, expectedPauseCount: Int) async -> AudioQualityGate.Report {
@@ -967,7 +970,7 @@ final class IOSLongFormProjectRunner {
         var index = 0
         while index < segments.count {
             let line = segments[index].line
-            if await cancellationState.wasRequested() {
+            if cancellationState.wasRequested() {
                 markCancelled(startingAt: index)
                 return .cancelled(segments: segments)
             }
@@ -1091,13 +1094,14 @@ final class IOSLongFormProjectRunner {
                 let capturedWaveSeeds = waveSeeds
                 var finalizedOffsets: Set<Int> = []
                 do {
+                    if cancellationState.wasRequested() { throw CancellationError() }
                     _ = try await ttsEngine.generateBatch(waveRequests) { [self] offset, result in
                         let segIndex = capturedWaveIndices[offset]
                         let segLine = segments[segIndex].line
                         let segGenID = capturedWaveGenerationIDs[offset]
                         let segSeed = capturedWaveSeeds[offset]
 
-                        let cancellationRequestedAfterTake = await cancellationState.wasRequested()
+                        let cancellationRequestedAfterTake = cancellationState.wasRequested()
                         if Task.isCancelled || cancellationRequestedAfterTake {
                             finalizedOffsets.insert(offset)
                             await services.recordFailed(id: segGenID, finishReason: .cancelled)
@@ -1132,7 +1136,7 @@ final class IOSLongFormProjectRunner {
                         segments[segIndex].publishedDigest = await Self.publicationDigest(
                             path: result.audioPath, receipt: result.completionReceipt?.outputWAVDigest
                         )
-                        let cancellationRequestedAfterQC = await cancellationState.wasRequested()
+                        let cancellationRequestedAfterQC = cancellationState.wasRequested()
                         if Task.isCancelled || cancellationRequestedAfterQC {
                             try? FileManager.default.removeItem(atPath: result.audioPath)
                             audioPlayer.abortLivePreviewIfNeeded()
@@ -1152,7 +1156,7 @@ final class IOSLongFormProjectRunner {
                         if persistence == .queuedForRecovery {
                             segments[segIndex].status = .saved(audioPath: result.audioPath)
                             audioPlayer.abortLivePreviewIfNeeded()
-                            let cancelled = await cancellationState.wasRequested()
+                            let cancelled = cancellationState.wasRequested()
                             if Task.isCancelled || cancelled {
                                 throw CancellationError()
                             }
@@ -1173,7 +1177,7 @@ final class IOSLongFormProjectRunner {
                     let batch = error as? GenerationBatchFailure
                     let cause = batch?.primary ?? error
                     let rejection = cause as? WaveSegmentRejection
-                    let cancelled = await cancellationState.wasRequested()
+                    let cancelled = cancellationState.wasRequested()
                     let isCancelled = cause is CancellationError || batch?.stopped == true
                         || Task.isCancelled || cancelled
                     var failures = batch?.failures ?? [:]
@@ -1259,6 +1263,7 @@ final class IOSLongFormProjectRunner {
                 ), attempt: studioAttempt)
                 segments[index].generationID = generationID
                 await services.recordSubmitted(id: generationID, mode: request.mode.rawValue, index: index)
+                if cancellationState.wasRequested() { throw CancellationError() }
                 let result = try await ttsEngine.generate(
                     request.makeGenerationRequest(
                         segmentIndex: index,
@@ -1267,7 +1272,7 @@ final class IOSLongFormProjectRunner {
                         seedOverride: seed
                     )
                 )
-                let cancellationRequestedAfterTake = await cancellationState.wasRequested()
+                let cancellationRequestedAfterTake = cancellationState.wasRequested()
                 if Task.isCancelled || cancellationRequestedAfterTake {
                     await services.recordFailed(id: generationID, finishReason: .cancelled)
                     hooks.segmentTelemetryFinalized(generationID: generationID, publishedAudioURL: nil)
@@ -1304,7 +1309,7 @@ final class IOSLongFormProjectRunner {
                 segments[index].publishedDigest = await Self.publicationDigest(
                     path: result.audioPath, receipt: result.completionReceipt?.outputWAVDigest
                 )
-                let cancellationRequestedAfterQC = await cancellationState.wasRequested()
+                let cancellationRequestedAfterQC = cancellationState.wasRequested()
                 if Task.isCancelled || cancellationRequestedAfterQC {
                     try? FileManager.default.removeItem(atPath: result.audioPath)
                     audioPlayer.abortLivePreviewIfNeeded()
@@ -1329,7 +1334,7 @@ final class IOSLongFormProjectRunner {
                     // Stop that cancelled the History write lands here (U24).
                     segments[index].status = .saved(audioPath: result.audioPath)
                     audioPlayer.abortLivePreviewIfNeeded()
-                    let cancellationRequested = await cancellationState.wasRequested()
+                    let cancellationRequested = cancellationState.wasRequested()
                     if Task.isCancelled || cancellationRequested {
                         markCancelled(startingAt: index + 1)
                         return .cancelled(segments: segments)
@@ -1342,7 +1347,7 @@ final class IOSLongFormProjectRunner {
                 publish(active: index, message: hooks.presentation.generatedSegmentPending(index + 1, total: total))
             } catch {
                 audioPlayer.abortLivePreviewIfNeeded()
-                let cancellationRequested = await cancellationState.wasRequested()
+                let cancellationRequested = cancellationState.wasRequested()
                 // A History failure after a completed take never overwrites the
                 // engine's completed boundary, as in `regenerateSegment`.
                 if !generationCompleted {
@@ -1364,7 +1369,7 @@ final class IOSLongFormProjectRunner {
             index += 1
         }
 
-        if await cancellationState.wasRequested() {
+        if cancellationState.wasRequested() {
             markCancelled(startingAt: 0)
             return .cancelled(segments: segments)
         }
@@ -1395,7 +1400,7 @@ final class IOSLongFormProjectRunner {
                 assembly: joined.evidence, replacements: priorReplacements,
                 joined: joinedRecord, joinedQCPassed: joinedReport.passed, ownedAudioURLs: [joined.outputURL]
             )
-            if await cancellationState.wasRequested() { throw CancellationError() }
+            if cancellationState.wasRequested() { throw CancellationError() }
             // The Stop-during-save rule of a single take (A1-01): from here the
             // attempt refuses a Stop, so the History acceptance runs to its end
             // and a project that lands in History is never reported stopped or
@@ -1419,7 +1424,7 @@ final class IOSLongFormProjectRunner {
             let acceptanceError = error as? LongFormAcceptanceError
             // Recovery keeps, or completes after resume, what it owns (PA-30).
             if acceptanceError?.leavesCandidateToRecovery == true { candidateJoinedURL = nil }
-            let cancellationRequested = await cancellationState.wasRequested()
+            let cancellationRequested = cancellationState.wasRequested()
             if error is CancellationError || Task.isCancelled || cancellationRequested {
                 return .cancelled(segments: segments)
             }
@@ -1530,6 +1535,7 @@ final class IOSLongFormProjectRunner {
                 estimatedAudioDuration: LivePreviewEstimate(text: line)?.estimatedAudioDuration ?? 0
             ), attempt: studioAttempt)
             await services.recordSubmitted(id: generationID, mode: request.mode.rawValue, index: segmentIndex)
+            if cancellationState.wasRequested() { throw CancellationError() }
             let result = try await ttsEngine.generate(
                 request.makeGenerationRequest(
                     segmentIndex: segmentIndex,
@@ -1538,7 +1544,7 @@ final class IOSLongFormProjectRunner {
                     seedOverride: replacementSeed
                 )
             )
-            let cancellationRequestedAfterTake = await cancellationState.wasRequested()
+            let cancellationRequestedAfterTake = cancellationState.wasRequested()
             candidateAudioURLs.append(URL(fileURLWithPath: result.audioPath))
             if Task.isCancelled || cancellationRequestedAfterTake {
                 await services.recordFailed(id: generationID, finishReason: .cancelled)
@@ -1626,7 +1632,7 @@ final class IOSLongFormProjectRunner {
                 assembly: joined.evidence, replacements: replacements,
                 joined: joinedRecord, joinedQCPassed: joinedReport.passed, ownedAudioURLs: candidateAudioURLs
             )
-            if await cancellationState.wasRequested() { throw CancellationError() }
+            if cancellationState.wasRequested() { throw CancellationError() }
             // As in `run`: a Stop is refused once History accepts the
             // replacement, and one accepted first discards it (U24).
             guard studioCoordinator.beginFinalization(attempt: studioAttempt) else { throw CancellationError() }
@@ -1648,7 +1654,7 @@ final class IOSLongFormProjectRunner {
             // Recovery keeps, or completes after resume, what it owns (PA-30).
             if acceptanceError?.leavesCandidateToRecovery == true { candidateAudioURLs.removeAll() }
             audioPlayer.abortLivePreviewIfNeeded()
-            let cancellationRequested = await cancellationState.wasRequested()
+            let cancellationRequested = cancellationState.wasRequested()
             // Assembly or History acceptance can fail after successful synthesis.
             // Do not overwrite the engine's completed boundary with a storage failure.
             if !generationCompleted {

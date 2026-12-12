@@ -22,6 +22,21 @@ final class IOSGenerationOwnershipAuthorityTests: XCTestCase {
         XCTAssertTrue(authority.admitsGeneration(hasActiveGeneration: authority.ownsGenerationScope))
     }
 
+    func testRuntimeReleaseClosesAdmissionAcrossOverlappingExitsAndStaleCompletions() {
+        var authority = IOSGenerationOwnershipAuthority()
+        let initial = authority.runtimeReleaseEpoch
+        let first = authority.beginRuntimeRelease()
+        let second = authority.beginRuntimeRelease()
+        XCTAssertFalse(authority.ownsGenerationScope)
+        XCTAssertFalse(authority.admitsGeneration(hasActiveGeneration: false))
+        authority.endRuntimeRelease(first)
+        authority.endRuntimeRelease(first)
+        XCTAssertFalse(authority.admitsGeneration(hasActiveGeneration: false))
+        authority.endRuntimeRelease(second)
+        XCTAssertTrue(authority.admitsGeneration(hasActiveGeneration: false))
+        XCTAssertNotEqual(authority.runtimeReleaseEpoch, initial)
+    }
+
     /// (b, normal branch) Completion returns the scope and never underflows.
     func testGenerationCompletionReleasesScopeWithoutCriticalAction() {
         var authority = IOSGenerationOwnershipAuthority()

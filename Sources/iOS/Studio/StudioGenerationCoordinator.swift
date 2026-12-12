@@ -159,6 +159,16 @@ final class StudioGenerationCoordinator {
         generationTask?.cancel()
     }
 
+    /// After the typed engine barrier, retain the attempt until its own
+    /// cancellation hooks have stopped touching the shared preview player.
+    func completeCancellationAfterCleanup(attempt: StudioGenerationAttemptToken) async {
+        guard isCancellationRequested(for: attempt) else { return }
+        let task = generationTask
+        task?.cancel()
+        await task?.value
+        completeCancellation(attempt: attempt)
+    }
+
     /// Marks a normally finishing in-flight attempt as terminal. Generation task
     /// completion cannot clear an attempt whose cancellation barrier is pending.
     @discardableResult

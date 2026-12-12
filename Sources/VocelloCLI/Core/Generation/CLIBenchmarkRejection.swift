@@ -34,22 +34,13 @@ public struct CLIBenchmarkRejection: Sendable {
         ), let contents = try? String(contentsOf: log, encoding: .utf8) else {
             return Self("unavailable")
         }
-        let decoder = JSONDecoder()
         let key = generationID.uuidString
-        var rows: [GenerationTelemetryRecord] = []
-        for line in contents.split(separator: "\n") where line.contains(key) {
-            guard let row = try? decoder.decode(GenerationTelemetryRecord.self, from: Data(line.utf8)) else {
-                return Self("unverifiable")
-            }
-            guard row.layer == .engine, row.generationID == key else { continue }
-            guard row.notes["benchRunID"] == runID,
-                  row.notes["benchTakeIndex"] == String(takeIndex), row.notes["benchCell"] == cell else {
-                return Self("unverifiable")
-            }
-            rows.append(row)
+        guard let grouped = try? CLIBenchmarkRun.engineRows(in: contents, runID: runID, generationIDs: [key]) else {
+            return Self("unverifiable")
         }
-        guard !rows.isEmpty else { return Self("unavailable") }
-        guard let row = CLIBenchmarkRun.terminal(rows, generationID: key, receipt: \.requestReceipt),
+        guard let rows = grouped[key] else { return Self("unavailable") }
+        guard rows.allSatisfy({ $0.notes["benchTakeIndex"] == String(takeIndex) && $0.notes["benchCell"] == cell }),
+              let row = CLIBenchmarkRun.terminal(rows, generationID: key),
               row.finishReason == GenerationTerminalReason.failed.rawValue, row.audioQC?.verdict == .fail else {
             return Self("unverifiable")
         }

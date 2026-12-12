@@ -1277,18 +1277,6 @@ enum BenchCommand {
     /// abstention is not a pass (audit 2026-09-25, section 3.3): the summary
     /// counts it, and any abstained take ends the run as inconclusive after
     /// the verdicts are written, unless a take failed. No gate abstains yet.
-    private struct ComposeEngineRow: Decodable {
-        struct AnyObjectElement: Decodable {}
-        let generationID: String?
-        let requestReceipt: GenerationRequestReceipt?
-        let finishReason: String?
-        let usedStreaming: Bool?
-        let notes: [String: String]?
-        let audioQC: AudioQCReport?
-        let chunkTimeline: [AnyObjectElement]?
-        let counters: [String: Int]?
-    }
-
     private struct ComposedTakeVerdict: Codable {
         let generationID: String
         let deliveryWav: String
@@ -1343,33 +1331,26 @@ enum BenchCommand {
               let rowText = String(data: rowData, encoding: .utf8) else {
             throw CLIError(.internalError, "composed quality: engine telemetry rows not found at \(rowsURL.path)")
         }
-        let decoder = JSONDecoder()
-        let expected = Set(entries.map(\.generationID))
-        var rowsByID: [String: [ComposeEngineRow]] = [:]
-        for line in rowText.split(separator: "\n") where !line.isEmpty {
-            guard let row = try? decoder.decode(ComposeEngineRow.self, from: Data(line.utf8)),
-                  row.notes?["benchRunID"] == runID,
-                  let id = row.generationID, expected.contains(id) else { continue }
-            rowsByID[id, default: []].append(row)
-        }
+        let rowsByID = try CLIBenchmarkRun.engineRows(
+            in: rowText, runID: runID, generationIDs: Set(entries.map(\.generationID))
+        )
 
         let policy = GenerationQualityReportProducer.canonicalPolicy(requiresLanguageASR: false)
         var verdicts: [ComposedTakeVerdict] = []
         var failures: [String] = []
         var abstentions: [String] = []
         for entry in entries {
-            guard let rows = rowsByID[entry.generationID], let row = CLIBenchmarkRun.terminal(
-                rows, generationID: entry.generationID, receipt: \.requestReceipt
-            ) else {
+            guard let rows = rowsByID[entry.generationID],
+                  let row = CLIBenchmarkRun.terminal(rows, generationID: entry.generationID) else {
                 throw CLIError(.internalError, "composed quality: no unique final engine row for generation \(entry.generationID)")
             }
             guard let reasonRaw = row.finishReason,
                   let finishReason = GenerationFinishReason(rawValue: reasonRaw) else {
                 throw CLIError(.internalError, "composed quality: row \(entry.generationID) has no typed finish reason")
             }
-            let notes = row.notes ?? [:]
+            let notes = row.notes
             guard let chunkCount = GenerationTelemetryRecord.qualityChunkCount(
-                usedStreaming: row.usedStreaming, notes: notes, counters: row.counters ?? [:],
+                usedStreaming: row.usedStreaming, notes: notes, counters: row.counters,
                 timelineCount: row.chunkTimeline?.count
             ) else {
                 throw CLIError(.internalError, "composed quality: row \(entry.generationID) lacks consistent stream counts")

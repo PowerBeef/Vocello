@@ -57,16 +57,55 @@ public final class CLIBenchmarkRun {
         }
     }
 
+    /// Ignore old diagnostics left by --keep. A corrupt row for a requested
+    /// generation could be a retry. Dropping it would promote the earlier row.
+    public static func engineRows(
+        in contents: String, runID: String, generationIDs: Set<String>
+    ) throws -> [String: [GenerationTelemetryRecord]] {
+        struct Header: Decodable {
+            struct Receipt: Decodable { let generationID: String? }
+            let generationID: String
+            let requestReceipt: Receipt?
+        }
+        let decoder = JSONDecoder()
+        var grouped: [String: [GenerationTelemetryRecord]] = [:]
+        let single = generationIDs.count == 1 ? generationIDs.first : nil
+        for line in contents.split(separator: "\n") {
+            // Rejection retention asks for a single UUID after each refusal.
+            if let single, !line.contains(single) { continue }
+            let bytes = Data(line.utf8)
+            guard let header = try? decoder.decode(Header.self, from: bytes), !header.generationID.isEmpty else {
+                guard !generationIDs.contains(where: { line.contains($0) }) else {
+                    throw CLIError(.internalError, "Unreadable engine row for a selected benchmark generation.")
+                }
+                continue
+            }
+            let id = header.generationID
+            if let nested = header.requestReceipt?.generationID, nested != id,
+               generationIDs.contains(id) || generationIDs.contains(nested) {
+                throw CLIError(.internalError, "Conflicting engine and receipt IDs for a selected benchmark generation.")
+            }
+            guard generationIDs.contains(id) else { continue }
+            guard let row = try? decoder.decode(GenerationTelemetryRecord.self, from: bytes),
+                  row.layer == .engine, row.notes["benchRunID"] == runID else {
+                throw CLIError(.internalError, "Invalid or mismatched engine evidence for a selected benchmark generation.")
+            }
+            grouped[id, default: []].append(row)
+        }
+        return grouped
+    }
+
     /// A journal can contain more than one attempt, in either order. A
     /// duplicate at the highest index is ambiguous. Older rows with no
     /// request receipt belong to attempt zero.
-    public static func terminal<Row>(
-        _ rows: [Row], generationID: String, receipt: (Row) -> GenerationRequestReceipt?
-    ) -> Row? {
+    public static func terminal(
+        _ rows: [GenerationTelemetryRecord], generationID: String
+    ) -> GenerationTelemetryRecord? {
         var latest = -1
-        var result: Row?
+        var result: GenerationTelemetryRecord?
         for row in rows {
-            let identity = receipt(row)
+            guard row.generationID == generationID else { return nil }
+            let identity = row.requestReceipt
             let index = identity?.retryAttempt ?? 0
             guard index >= 0, identity == nil || identity?.generationID == generationID else { return nil }
             if index > latest {

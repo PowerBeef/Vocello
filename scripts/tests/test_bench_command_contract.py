@@ -438,6 +438,29 @@ class BenchDeliveryProsodyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no engine telemetry row"):
                 prosody.analyze_run(self.diagnostics, self.manifest)
 
+    def test_a_broken_selected_retry_cannot_promote_an_earlier_attempt(self) -> None:
+        takes = [self.take(1, "neutral", "custom_pro_custom_speed_medium_warm_0.wav", delivery=None),
+                 self.take(2, "delivery", "custom_pro_custom_speed_medium_warm_d-happy.strong_0.wav",
+                           delivery="happy.strong")]
+        self.write_manifest(takes)
+        self.write_engine_rows(takes)
+        log = self.diagnostics / "engine/generations.jsonl"
+        good = log.read_text()
+        later = {**json.loads(good.splitlines()[1]), "requestReceipt": {"retryAttempt": 1, "generationID": "delivery"}}
+        with mock.patch.object(prosody, "analyze", side_effect=self.metrics):
+            for bad in ('{"generationID":"delivery",', json.dumps({**later, "layer": "app"}),
+                        json.dumps({**later, "notes": {}}), json.dumps({**later, "notes": "broken"}),
+                        *(json.dumps({**later, "generationID": key}) for key in (None, "", "other"))):
+                for text in (bad + "\n" + good, good + bad + "\n"):
+                    with self.subTest(row=bad, first=text.startswith(bad)):
+                        log.write_text(text)
+                        with self.assertRaisesRegex(ValueError, "selected benchmark generation"):
+                            prosody.analyze_run(self.diagnostics, self.manifest)
+            log.write_text('{"generationID":"unrelated",\n' + good)
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                self.assertEqual(len(prosody.analyze_run(self.diagnostics, self.manifest)), 1)
+                self.assertIn("1 engine telemetry row", stderr.getvalue())
+
     def test_analysis_ignores_stale_shared_outputs(self) -> None:
         neutral = "custom_pro_custom_speed_medium_warm_0.wav"
         delivery = "custom_pro_custom_speed_medium_warm_d-happy.strong_0.wav"

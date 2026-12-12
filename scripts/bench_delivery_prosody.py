@@ -334,6 +334,9 @@ def load_engine_provenance(
     provenance: dict[str, dict[str, Any]] = {}
     final: dict[str, tuple[int, dict[str, Any] | None]] = {}
     unparsable = 0
+    # Old --keep rows can be incomplete. A damaged row that still names a
+    # selected generation could be a later retry and cannot be discarded.
+    selected_ids = tuple(json.dumps(key) for key in required or ())
     with rows_path.open("r", encoding="utf-8") as handle:
         for line in handle:
             line = line.strip()
@@ -342,22 +345,25 @@ def load_engine_provenance(
             try:
                 row = json.loads(line)
             except json.JSONDecodeError:
-                # Reported, not swallowed (audit #104): a lost row surfaces as
-                # a missing-provenance failure, and this count explains it.
+                row = None
+            generation_id = row.get("generationID") if isinstance(row, dict) else None
+            if not isinstance(row, dict) or not isinstance(generation_id, str) or not generation_id:
+                if any(key in line for key in selected_ids):
+                    raise ValueError("unreadable engine row for a selected benchmark generation")
                 unparsable += 1
-                continue
-            if not isinstance(row, dict):
-                unparsable += 1
-                continue
-            notes = row.get("notes") or {}
-            if not isinstance(notes, dict) or notes.get("benchRunID") != run_id:
-                continue
-            generation_id = row.get("generationID")
-            if not isinstance(generation_id, str) or not generation_id:
-                continue
-            if required is not None and generation_id not in required:
                 continue
             receipt = row.get("requestReceipt")
+            if required is not None and generation_id not in required:
+                nested = receipt.get("generationID") if isinstance(receipt, dict) else None
+                if isinstance(nested, str) and nested in required:
+                    raise ValueError("conflicting engine and receipt IDs for a selected benchmark generation")
+                continue
+            notes = row.get("notes")
+            if (not isinstance(notes, dict) or notes.get("benchRunID") != run_id
+                    or row.get("layer", "engine") != "engine"):
+                if required is not None:
+                    raise ValueError("invalid or mismatched engine evidence for a selected benchmark generation")
+                continue
             if receipt is None:
                 attempt = 0
             elif isinstance(receipt, dict):

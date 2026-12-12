@@ -108,6 +108,31 @@ final class GenerationTerminalDiagnosticEvidenceTests: XCTestCase {
         XCTAssertNil(retain().fileName)
         let valid = try record()
         let recovered = try record(finish: "eos", qc: false, retry: 1)
+        let key = id.uuidString
+        func selected(_ data: Data) throws -> GenerationTelemetryRecord? {
+            let grouped = try CLIBenchmarkRun.engineRows(
+                in: String(decoding: data, as: UTF8.self), runID: runID, generationIDs: [key]
+            )
+            return CLIBenchmarkRun.terminal(grouped[key] ?? [], generationID: key)
+        }
+        let unrelated = Data("{\"generationID\":\"\(UUID().uuidString)\",\n".utf8)
+        XCTAssertEqual(try selected(unrelated + recovered + valid)?.finishReason, "eos")
+        XCTAssertNil(try selected(valid + recovered + recovered))
+        let broken = Data("{\"generationID\":\"\(key)\",\n".utf8)
+        let foreign = Data(String(decoding: recovered, as: UTF8.self)
+            .replacingOccurrences(of: "\"layer\":\"engine\"", with: "\"layer\":\"app\"").utf8)
+        let invalid = Data(String(decoding: recovered, as: UTF8.self)
+            .replacingOccurrences(of: "\"retryAttempt\":1", with: "\"retryAttempt\":\"one\"").utf8)
+        func conflictingHeader(_ header: String) -> Data {
+            Data("{\"generationID\":\(header),\"requestReceipt\":{\"generationID\":\"\(key)\",\"retryAttempt\":1}}\n".utf8)
+        }
+        for bad in try [broken, invalid, foreign, record(changes: ["benchRunID": "other"], retry: 1),
+                        conflictingHeader("null"), conflictingHeader("\"\""), conflictingHeader("\"\(UUID().uuidString)\"")] {
+            XCTAssertThrowsError(try selected(valid + bad))
+            XCTAssertThrowsError(try selected(bad + valid))
+            try (valid + bad).write(to: log)
+            XCTAssertEqual(retain().status, "unverifiable")
+        }
         for ineligible in try [record(changes: ["benchRunID": "other"]), record(changes: ["benchCell": "other"]),
                                record(changes: ["benchTakeIndex": "2"]), record(finish: "cancelled"), record(qc: false),
                                record(changes: ["rejectedAudioSHA256": digestA]),

@@ -664,7 +664,9 @@ Each failure has a `rejectedOutputStatus`. Only `retained` includes the filename
 error and a unique final engine rejection with the same generation, run, cell and take index,
 a matching v1 artifact receipt, duration and bytes. Other outcomes are `not-qc-rejection`,
 `unavailable`, `unverifiable` and `write-failed`. A successful retry supersedes an earlier
-rejection. The delivery analyzer rechecks retained bytes and engine receipts and requires
+rejection. For each selected generation, an unreadable retry, conflicting run ID or wrong
+telemetry layer blocks analysis. Unrelated damaged lines from earlier runs are counted
+separately. The delivery analyzer rechecks retained bytes and engine receipts and requires
 verified audio to use a rejected neutral reference. Keep the matching engine diagnostics for
 that analysis. All raw files stay local and untracked. Multi-seed scoring reads the durable
 archive because successful diagnostics may be removed after publication. Prune manually.

@@ -198,7 +198,7 @@
         "iphone"
       ],
       "updated": "2026-12-10",
-      "notes": "v4.0 merged into local main after iOS 3.2.1 release (35ddd301). Ready for temporary branch-lint cleanup, 4.0.0 build 37 bump, release notes, and full qualification."
+      "notes": "4.0.0 (37) bumped, docs/releases/v4.0.0.md curated, and Metal 4 Phases 0-5B + self-contained v2 derived FP16 Mimi cache (RF-57 ADOPT, 144/144 takes, 0 B model re-download) landed on main. Full CI green (48915651571). Pre-tag qualification PASS on Mac (gate+bench 79535b18: 0.23 warm RTF, 1,848 MB peak GPU; memory f2a59e3d: 11/11; UI bench b34627be: 29/29, max stall 248 ms; UI perf c1e2a145: 12/12; UI localization aa3dc5fb) and physical iPhone 17 Pro (engine cc7eb5a2; memory cfe68b41: 9/9, 0.46-0.53 warm RTF beating 3.2.1 MLX, 341-385 MB peak RAM; speech-assets 00d131b8 + lang-bench f8c60ffc: 23/23 spoken_content PASS; UI bench 3bb2a78a: 29/29; UI perf e5ba1eb8: 12/12; UI localization d0730370; UI smoke af929a7e: 4/4 incl. critical-memory cancel/recovery and 2:17 long-form; 0 crashes). Remaining: clear local StoreKitTest tx for ios purchase rerun (precondition stop 6dae2a8d), then exact-tag v4.0.0 / v4.0.0-ios.1 release cut on maintainer go."
     },
     {
       "id": "RF-06",

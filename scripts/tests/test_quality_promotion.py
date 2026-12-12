@@ -584,6 +584,18 @@ class QualityPromotionTests(unittest.TestCase):
             with self.assertRaisesRegex(PROMOTION.PromotionError, "exceed the promotion allowlist"):
                 PROMOTION.validate_manifest(self.validation_args(path))
 
+    def test_malformed_warning_lists_report_the_field_before_sorting(self) -> None:
+        manifest = PROMOTION.create(self.create_args())
+        path = self.root / "quality-promotion.json"
+        for invalid in ([[]], [None, "written-output-warn"], [0], {"warning": False}):
+            unsigned = {key: value for key, value in manifest.items() if key != "digest"}
+            unsigned["acceptedWarnings"] = invalid
+            self.write_json(path, {**unsigned, "digest": PROMOTION.digest_value(unsigned)})
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                PROMOTION.PromotionError, "accepted warnings are malformed"
+            ):
+                PROMOTION.validate_manifest(self.validation_args(path))
+
     def test_a_warning_outside_every_family_is_refused_whatever_is_accepted(self) -> None:
         with mock.patch.object(PROMOTION.benchmark_history, "validate_record"):
             self.record_with_warnings("dropout:120ms")
@@ -787,6 +799,61 @@ class QualityPromotionTests(unittest.TestCase):
         self.write_json(path, manifest)
         with self.assertRaises(PROMOTION.PromotionError):
             PROMOTION.validate_manifest(self.validation_args(path))
+
+    def test_invalid_lane_objects_give_a_named_error_in_the_real_command(self) -> None:
+        identity = "macos-model-download-lifecycle"
+        contract = PROMOTION.load_contract(self.root)
+        contract["platformMinimumEvidence"]["macos"].append(identity)
+        self.write_json(self.root / PROMOTION.CONTRACT_PATH, contract)
+        command = contract["evidence"][identity]["command"]
+        stamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        receipt = {
+            "schemaVersion": 1, "evidenceID": identity, "platform": "macos",
+            "sourceCommit": self.commit, "sourceDirty": False, "command": command,
+            "commandDigest": PROMOTION.digest_value(command), "startedAt": stamp, "finishedAt": stamp,
+            "exitCode": 0, "outputDigest": "a" * 64, "contractDigest": PROMOTION.digest_value(contract),
+        }
+        path = self.root / "receipt.json"
+        receipt["digest"] = PROMOTION.digest_value(receipt)
+        self.write_json(path, receipt)
+        manifest = PROMOTION.create(self.create_args(receipt=[f"{identity}={path}"]))
+        output = self.root / "manifest.json"
+        self.write_json(output, manifest)
+        PROMOTION.validate_manifest(self.validation_args(output))
+        for lane, key, message in [(identity, "receipt", "managed-command receipt is malformed"),
+                                   ("macos-ui-benchmark", "record", "benchmark record is invalid")]:
+            for value in ("missing", None, [], "wrong", 0):
+                with self.subTest(lane=lane, value=value):
+                    broken = copy.deepcopy(manifest)
+                    target = broken["lanes"][lane]
+                    if value == "missing":
+                        del target[key]
+                    else:
+                        target[key] = value
+                    del broken["digest"]
+                    broken["digest"] = PROMOTION.digest_value(broken)
+                    self.write_json(output, broken)
+                    with self.assertRaisesRegex(PROMOTION.PromotionError, f"{lane} {message}"):
+                        PROMOTION.validate_manifest(self.validation_args(output))
+            result = subprocess.run([
+                sys.executable, str(SCRIPTS / "quality_promotion.py"), "--root", str(self.root),
+                "validate", "--platform", "macos", "--tag", "v2.4.0", "--manifest", str(output),
+                "--release-evidence", str(self.release_path),
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f"error: {lane} {message}", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
+        for key, value in (("schemaVersion", True), ("exitCode", False), ("contractDigest", []),
+                           ("outputDigest", int("8" * 64)),
+                           ("startedAt", "2026-08-19T12:00:00"), ("finishedAt", "2026-08-19T12:00:00")):
+            invalid = {**receipt, key: value}
+            del invalid["digest"]
+            invalid["digest"] = PROMOTION.digest_value(invalid)
+            with self.subTest(key=key), self.assertRaisesRegex(PROMOTION.PromotionError, identity):
+                PROMOTION.validate_receipt(identity, invalid, contract["evidence"][identity], self.commit,
+                                           PROMOTION.digest_value(contract), contract["maxEvidenceAgeSeconds"],
+                                           datetime.now(timezone.utc))
 
     def test_managed_command_receipt_digest_is_fail_closed(self) -> None:
         contract = PROMOTION.load_contract(self.root)

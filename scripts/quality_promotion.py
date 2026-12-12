@@ -321,9 +321,12 @@ def parse_time(value: Any, label: str) -> datetime:
     if not isinstance(value, str):
         raise PromotionError(f"{label} is missing")
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as error:
         raise PromotionError(f"{label} is invalid") from error
+    if result.tzinfo is None:
+        raise PromotionError(f"{label} requires a time zone")
+    return result
 
 
 def privacy_scan(value: Any, contract: dict[str, Any], path: str = "manifest") -> None:
@@ -658,13 +661,15 @@ def warning_acceptance_name(contract: dict[str, Any], warning: str) -> str | Non
 
 
 def validate_record(
-    identity: str, record: dict[str, Any], definition: dict[str, Any], release: dict[str, Any],
+    identity: str, record: object, definition: dict[str, Any], release: dict[str, Any],
     commit: str, accepted_warnings: set[str], contract: dict[str, Any], now: datetime,
     built_with: dict[str, str] | None = None,
     accepted_differences: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """`accepted_differences`, when given, collects per evidence id the toolchain fields that differ
     from the release's instead of refusing them; the caller decides whether they were accepted."""
+    if not isinstance(record, dict):
+        raise PromotionError(f"{identity} benchmark record is invalid: record must be a JSON object")
     try:
         benchmark_history.validate_record(record)
     except benchmark_history.HistoryError as error:
@@ -764,7 +769,7 @@ def accepted_receipt_contract_digests(
 
 
 def validate_receipt(
-    identity: str, receipt: dict[str, Any], definition: dict[str, Any], commit: str,
+    identity: str, receipt: object, definition: dict[str, Any], commit: str,
     contract_digest: str, max_age_seconds: int, now: datetime,
     *, accepted_contract_digests: set[str] | None = None,
 ) -> dict[str, Any]:
@@ -773,7 +778,9 @@ def validate_receipt(
         "command", "commandDigest", "startedAt", "finishedAt", "exitCode", "outputDigest",
         "contractDigest", "digest",
     }
-    if set(receipt) != expected_keys or receipt.get("schemaVersion") != 1:
+    if (not isinstance(receipt, dict) or set(receipt) != expected_keys
+            or type(receipt["schemaVersion"]) is not int or receipt["schemaVersion"] != 1
+            or type(receipt["exitCode"]) is not int or not isinstance(receipt["contractDigest"], str)):
         raise PromotionError(f"{identity} managed-command receipt is malformed")
     unsigned = dict(receipt)
     claimed = unsigned.pop("digest")
@@ -789,7 +796,8 @@ def validate_receipt(
         or receipt.get("commandDigest") != digest_value(definition["command"])
         or receipt.get("contractDigest") not in valid_contract_digests
         or receipt.get("exitCode") != 0
-        or DIGEST_RE.fullmatch(str(receipt.get("outputDigest", ""))) is None
+        or not isinstance(receipt["outputDigest"], str)
+        or DIGEST_RE.fullmatch(receipt["outputDigest"]) is None
     ):
         raise PromotionError(f"{identity} managed-command receipt is cross-source or did not pass")
     started = parse_time(receipt.get("startedAt"), f"{identity}.startedAt")
@@ -956,7 +964,11 @@ def validate_manifest(args: argparse.Namespace) -> dict[str, Any]:
     ):
         raise PromotionError("quality promotion impact classification is stale or incomplete")
     accepted = manifest.get("acceptedWarnings")
-    if not isinstance(accepted, list) or accepted != sorted(set(accepted)):
+    if (
+        not isinstance(accepted, list)
+        or not all(isinstance(name, str) for name in accepted)
+        or accepted != sorted(set(accepted))
+    ):
         raise PromotionError("quality promotion accepted warnings are malformed")
     if set(accepted) - allowed_warning_names(contract):
         raise PromotionError("quality promotion accepted warnings exceed the promotion allowlist")

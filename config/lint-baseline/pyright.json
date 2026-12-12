@@ -43,8 +43,6 @@
     {"file": "scripts/qc/runners/espeak_g2p.py", "code": "reportArgumentType", "fingerprint": "4379b25e362e804d", "count": 1},
     {"file": "scripts/qc/runners/espeak_g2p.py", "code": "reportCallIssue", "fingerprint": "4379b25e362e804d", "count": 1},
     {"file": "scripts/qc/runners/fcpe.py", "code": "reportArgumentType", "fingerprint": "596bda5419089bb0", "count": 2},
-    {"file": "scripts/quality_promotion.py", "code": "reportArgumentType", "fingerprint": "805628c9074ed476", "count": 1},
-    {"file": "scripts/quality_promotion.py", "code": "reportArgumentType", "fingerprint": "e756ca00177a9266", "count": 1},
     {"file": "scripts/qwen3_core_contract.py", "code": "reportArgumentType", "fingerprint": "6442ed1924bfcd9b", "count": 1},
     {"file": "scripts/release_sbom.py", "code": "reportAttributeAccessIssue", "fingerprint": "303b3c27b35e541a", "count": 1},
     {"file": "scripts/runtime_security_contract.py", "code": "reportArgumentType", "fingerprint": "08d3686e3bd6ac43", "count": 1},

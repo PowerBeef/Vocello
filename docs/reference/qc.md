@@ -619,6 +619,46 @@ PY="$(python3 scripts/select_python.py)"
   failures and zero extra refusals. Report every panel. Stop after this fixed screen
   even if the result is inconclusive. Keep the engine logs for each panel under its
   arm's private diagnostics directory to prevent loss when the active log rotates.
+- **Replication outcome (2026-12-12).** Baseline `13d1d776` generated 1,118 takes and
+  refused two. Repeating all 1,120 reproduced every outcome and PCM digest. Alternate seeds
+  produced 1,119 takes with one refusal. All 894 affected baseline versus alternate pairs
+  had both ASR scores. The largest absolute 95% bounds were 0.01996, 0.02251 and 0.01774
+  versus limits of 0.030, 0.0375 and 0.0375. The fixed replication cleared all three limits.
+  Candidate `e41e265d` produced 1,116 takes with 4 refusals and 0 execution failures.
+  All 224 controls retained the same PCM or refusal. The decision is **REJECT**.
+  Affected refusals increased from 1 to 3 and gross failures from 26 to 85.
+  On 892 pairs, the increase in error rate exceeded the margin for Qwen and for the lower
+  of the two ASR error rates on each recording. Whisper's interval straddled its margin.
+  The production recipe remains unchanged. This concludes the registered experiment.
+
+The [upstream processor](https://github.com/QwenLM/Qwen3-TTS/blob/main/qwen_tts/core/models/processing_qwen3_tts.py#L36)
+uses the Qwen2 tokenizer. Its [merge reader](https://github.com/huggingface/transformers/blob/v4.57.3/src/transformers/models/qwen2/tokenization_qwen2.py#L167-L173)
+skips a leading format header. The [Qwen3-TTS sidecars](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base/tree/main)
+contain 151,387 pairs, including 96 starting with a number sign. The candidate encoder
+matched all 401 offline vectors for each input format (sidecars, legacy and complete prebuilt).
+That includes CRLF, which needs an explicit alternative in the Swift regex.
+
+The table shows error-rate changes from baseline with two-sided 95% intervals.
+Positive means more recognition errors. The Seeds rows compare the alternate seeds to
+baseline. The Candidate rows compare the changed encoder on the original seeds. Each panel
+uses 224 affected scripts. The pooled interval resamples script clusters. The gross count
+includes refusals, unscorable short clips, runaways and recordings with at least 50% errors
+even on the more accurate ASR for that recording.
+These checks measure recognized content and cannot establish listener preference.
+
+| Comparison | Pairs | Gross | Refused | Better ASR | Qwen3 ASR | Whisper |
+|---|---:|---:|---:|---|---|---|
+| Seeds 1 | 223 | 7 → 8 | 0 → 1 | 0.01029 [-0.01757, 0.03992] | 0.00234 [-0.02903, 0.03419] | 0.00400 [-0.02605, 0.03539] |
+| Seeds 2 | 224 | 2 → 5 | 0 → 0 | 0.01228 [-0.00768, 0.03367] | 0.01696 [-0.00749, 0.04243] | 0.01229 [-0.00965, 0.03401] |
+| Seeds 3 | 224 | 7 → 11 | 0 → 0 | 0.01285 [-0.01648, 0.04461] | 0.01636 [-0.01619, 0.05286] | -0.00471 [-0.03898, 0.02987] |
+| Seeds 4 | 223 | 10 → 4 | 1 → 0 | -0.01496 [-0.04290, 0.01298] | -0.01207 [-0.04091, 0.01551] | -0.02450 [-0.05380, 0.00555] |
+| **Seeds pooled** | 894 | 26 → 28 | 1 → 1 | 0.00513 [-0.00983, 0.01996] | 0.00592 [-0.00960, 0.02251] | -0.00321 [-0.01774, 0.01168] |
+| Candidate 1 | 222 | 7 → 21 | 0 → 2 | 0.05832 [0.01986, 0.09605] | 0.06387 [0.02563, 0.10505] | 0.06481 [0.02813, 0.10470] |
+| Candidate 2 | 224 | 2 → 20 | 0 → 0 | 0.09302 [0.05708, 0.13183] | 0.08647 [0.05119, 0.12289] | 0.10104 [0.06252, 0.13923] |
+| Candidate 3 | 223 | 7 → 23 | 0 → 1 | 0.07416 [0.03842, 0.11424] | 0.07818 [0.03944, 0.11796] | 0.06183 [0.02371, 0.10206] |
+| Candidate 4 | 223 | 10 → 21 | 1 → 0 | 0.06693 [0.02720, 0.10829] | 0.08462 [0.04136, 0.12622] | 0.06393 [0.02068, 0.10559] |
+| **Candidate pooled** | 892 | 26 → 85 | 1 → 3 | 0.07314 [0.05006, 0.09883] | 0.07831 [0.05275, 0.10531] | 0.07294 [0.04814, 0.09689] |
+
 - **The clone screen (version 1)** is 48 saved voices enrolled from licensed human clips (six
   languages, eight speakers each), each asked for three scripts in its language and one in
   another: 192 takes, about six minutes to generate and fifteen to score on the M6.

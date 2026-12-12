@@ -3,7 +3,6 @@ import Foundation
 internal import Hub
 internal import Tokenizers
 internal import VocelloMetal4Core
-import VocelloQwen3Core
 
 /// Adapts `swift-transformers`'s `PreTrainedTokenizer` to `VocelloMetal4Core`'s
 /// dependency-free `Metal4TextTokenizer` protocol.
@@ -26,10 +25,11 @@ struct Metal4TokenizersAdapter: Metal4TextTokenizer {
 /// Shipping Qwen3 checkpoints carry `vocab.json`, `merges.txt`, and
 /// `tokenizer_config.json` without a prebuilt `tokenizer.json`. This loader
 /// synthesizes the fast `tokenizer.json` once into `cacheDirectory/metal4_tokenizers/`
-/// keyed by the format version and every input, including any prebuilt file.
-/// Only a prebuilt matching the old materializer exactly can be superseded.
+/// keyed by the format version and the SHA-256 digest of those three files.
 enum Metal4TokenizerLoader {
-    private static let synthesisVersion = 2
+    private static let synthesisVersion = 1
+    private static let qwenSplitRegex =
+        "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
 
     @concurrent static func load(
         fromModelDirectory modelDirectory: URL,
@@ -59,11 +59,15 @@ enum Metal4TokenizerLoader {
                 throw MLXTTSEngineError.modelUnavailable("The Qwen tokenizer has an invalid merge table.")
             }
             return try Metal4TokenizersAdapter(tokenizer: PreTrainedTokenizer(
-                tokenizerConfig: tokenizerConfig, tokenizerData: swiftTokenizerData(data), strict: true
+                tokenizerConfig: tokenizerConfig, tokenizerData: data, strict: true
             ))
         }
 
-        let derived = try resolveTokenizerJSON(
+        let direct = modelDirectory.appendingPathComponent("tokenizer.json")
+        if FileManager.default.fileExists(atPath: direct.path) {
+            return try open(direct)
+        }
+        let derived = try ensureSynthesizedTokenizerJSON(
             in: modelDirectory, tokenizerConfigURL: tokenizerConfigURL, cacheDirectory: cacheDirectory
         )
         do {
@@ -72,7 +76,7 @@ enum Metal4TokenizerLoader {
             // Only retry a derived hit. Errors in the source model are never
             // repaired in place, and a failed fresh build cannot loop.
             try Task.checkCancellation()
-            let replacement = try resolveTokenizerJSON(
+            let replacement = try ensureSynthesizedTokenizerJSON(
                 in: modelDirectory, tokenizerConfigURL: tokenizerConfigURL, cacheDirectory: cacheDirectory,
                 forceRebuild: true
             )
@@ -84,30 +88,7 @@ enum Metal4TokenizerLoader {
         }
     }
 
-    // Swift matches a CRLF pair as a single Character. The reference Qwen
-    // split treats both scalars as line endings. Spell out that alternative
-    // for the known recipe so a number sign and its CRLF can merge. Only the
-    // in-memory split changes, leaving model and cache bytes portable.
-    private static func swiftTokenizerData(_ data: Config) -> Config {
-        guard var root = data.dictionary(),
-              var sequence = root["pre_tokenizer"]?.dictionary(),
-              sequence["type"]?.string() == "Sequence",
-              var steps = sequence["pretokenizers"]?.array(),
-              var split = steps.first?.dictionary(), split["type"]?.string() == "Split",
-              var pattern = split["pattern"]?.dictionary(), pattern.count == 1,
-              let regex = pattern["Regex"]?.string(), regex == VocelloQwen3Runtime.qwenSplitRegex
-        else { return data }
-        pattern["Regex"] = Config(regex.replacingOccurrences(
-            of: #"[\r\n]"#, with: #"(?:\r\n|\r|\n)"#, options: .literal
-        ))
-        split["pattern"] = Config(pattern)
-        steps[0] = Config(split)
-        sequence["pretokenizers"] = Config(steps)
-        root["pre_tokenizer"] = Config(sequence)
-        return Config(root)
-    }
-
-    private static func resolveTokenizerJSON(
+    private static func ensureSynthesizedTokenizerJSON(
         in modelDirectory: URL,
         tokenizerConfigURL: URL,
         cacheDirectory: URL,
@@ -116,36 +97,27 @@ enum Metal4TokenizerLoader {
         let vocabURL = modelDirectory.appendingPathComponent("vocab.json")
         let mergesURL = modelDirectory.appendingPathComponent("merges.txt")
         let fm = FileManager.default
-        let direct = modelDirectory.appendingPathComponent("tokenizer.json")
-        let hasPrebuilt = fm.fileExists(atPath: direct.path)
         guard fm.fileExists(atPath: vocabURL.path),
               fm.fileExists(atPath: mergesURL.path) else {
-            if hasPrebuilt { return (direct, false) }
             throw MLXTTSEngineError.modelUnavailable(
                 "Model directory is missing tokenizer.json and vocab.json/merges.txt."
             )
         }
 
         let configData = try Data(contentsOf: tokenizerConfigURL)
-        let prebuilt = hasPrebuilt ? try Data(contentsOf: direct) : nil
-        let vocabData: Data
-        let mergesData: Data
-        do {
-            vocabData = try Data(contentsOf: vocabURL)
-            mergesData = try Data(contentsOf: mergesURL)
-        } catch where hasPrebuilt {
-            return (direct, false)
-        }
+        let vocabData = try Data(contentsOf: vocabURL)
+        let mergesData = try Data(contentsOf: mergesURL)
 
         var hasher = SHA256()
         hasher.update(data: Data("vocello-qwen-bpe-v\(synthesisVersion)".utf8))
-        for input in [configData, vocabData, mergesData, prebuilt].compactMap({ $0 }) {
+        for input in [configData, vocabData, mergesData] {
             hasher.update(data: Data("\(input.count):".utf8))
             hasher.update(data: input)
         }
         let digestHex = hexString(for: hasher.finalize())
 
         let cacheRoot = cacheDirectory.appendingPathComponent("metal4_tokenizers", isDirectory: true)
+        try fm.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
         let stem = "v\(synthesisVersion)-\(digestHex)"
         let cachedURL = cacheRoot.appendingPathComponent("\(stem).json")
         let checksumURL = cacheRoot.appendingPathComponent("\(stem).sha256")
@@ -158,20 +130,81 @@ enum Metal4TokenizerLoader {
             return (cachedURL, true)
         }
 
-        let encoded: Data
-        do {
-            guard let json = try VocelloQwen3Runtime.tokenizerJSONIfNeeded(
-                vocabulary: vocabData, merges: mergesData, configuration: configData, prebuilt: prebuilt
-            ) else { return (direct, false) }
-            encoded = json
-        } catch where hasPrebuilt {
-            // Direct files do not need valid sidecars and must still pass
-            // open(). Once a legacy recipe is recognized, cache failures
-            // must propagate instead of silently returning obsolete tokens.
-            return (direct, false)
+        guard let vocabDict = try JSONSerialization.jsonObject(with: vocabData) as? [String: Int] else {
+            throw MLXTTSEngineError.modelUnavailable("Invalid vocab.json format in model directory.")
         }
+        guard let mergesText = String(data: mergesData, encoding: .utf8) else {
+            throw MLXTTSEngineError.modelUnavailable("Invalid UTF-8 merges.txt in model directory.")
+        }
+        let mergeLines = mergesText
+            .components(separatedBy: .newlines)
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+
+        var addedTokens: [[String: Any]] = []
+        if let cfgDict = try JSONSerialization.jsonObject(with: configData) as? [String: Any],
+           let decoder = cfgDict["added_tokens_decoder"] as? [String: [String: Any]] {
+            for (idStr, info) in decoder {
+                guard let tokenID = Int(idStr),
+                      let content = info["content"] as? String else { continue }
+                addedTokens.append([
+                    "id": tokenID,
+                    "content": content,
+                    "single_word": info["single_word"] as? Bool ?? false,
+                    "lstrip": info["lstrip"] as? Bool ?? false,
+                    "rstrip": info["rstrip"] as? Bool ?? false,
+                    "normalized": info["normalized"] as? Bool ?? false,
+                    "special": info["special"] as? Bool ?? true,
+                ])
+            }
+            addedTokens.sort { ($0["id"] as? Int ?? 0) < ($1["id"] as? Int ?? 0) }
+        }
+
+        let tokenizerJSON: [String: Any] = [
+            "version": "1.0",
+            "truncation": NSNull(),
+            "padding": NSNull(),
+            "added_tokens": addedTokens,
+            "normalizer": NSNull(),
+            "pre_tokenizer": [
+                "type": "Sequence",
+                "pretokenizers": [
+                    [
+                        "type": "Split",
+                        "pattern": ["Regex": qwenSplitRegex],
+                        "behavior": "Isolated",
+                        "invert": false,
+                    ] as [String: Any],
+                    [
+                        "type": "ByteLevel",
+                        "add_prefix_space": false,
+                        "trim_offsets": true,
+                        "use_regex": false,
+                    ] as [String: Any],
+                ] as [[String: Any]],
+            ] as [String: Any],
+            "post_processor": NSNull(),
+            "decoder": [
+                "type": "ByteLevel",
+                "add_prefix_space": true,
+                "trim_offsets": true,
+                "use_regex": true,
+            ] as [String: Any],
+            "model": [
+                "type": "BPE",
+                "dropout": NSNull(),
+                "unk_token": NSNull(),
+                "continuing_subword_prefix": "",
+                "end_of_word_suffix": "",
+                "fuse_unk": false,
+                "byte_fallback": false,
+                "ignore_merges": false,
+                "vocab": vocabDict,
+                "merges": mergeLines,
+            ] as [String: Any],
+        ]
+
+        let encoded = try JSONSerialization.data(withJSONObject: tokenizerJSON, options: [.sortedKeys])
         try Task.checkCancellation()
-        try fm.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
         try encoded.write(to: cachedURL, options: .atomic)
         try Data(SHA256.hash(data: encoded)).write(to: checksumURL, options: .atomic)
         return (cachedURL, false)

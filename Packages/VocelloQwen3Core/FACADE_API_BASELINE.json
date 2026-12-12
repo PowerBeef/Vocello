@@ -382,8 +382,6 @@
     "Sources/VocelloQwen3Core/LoadedModel.swift::public func fillingCreatedAtIfNeeded() -> Self",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public enum VocelloQwen3CloneArtifactSchema",
     "Sources/VocelloQwen3Core/LoadedModel.swift::public static var speakerFeatureVersion: String",
-    "Sources/VocelloQwen3Core/PreparedDirectoryPreparation.swift::public static let qwenSplitRegex =",
-    "Sources/VocelloQwen3Core/PreparedDirectoryPreparation.swift::public static func tokenizerJSONIfNeeded( vocabulary: Data, merges: Data, configuration: Data?, prebuilt: Data? = nil ) throws -> Data?",
     "Sources/VocelloQwen3Core/ProductOutputAdapter.swift::public enum VocelloQwen3ProductOutputAdapterError: Error, Equatable, Sendable",
     "Sources/VocelloQwen3Core/ProductOutputAdapter.swift::public struct VocelloQwen3PreviewAudioChunk: Hashable, Sendable",
     "Sources/VocelloQwen3Core/ProductOutputAdapter.swift::public let generationID: UUID",
@@ -449,7 +447,7 @@
     },
     {
       "path": "Sources/VocelloQwen3Core/PreparedDirectoryPreparation.swift",
-      "sha256": "fec236675ab4ede6c8a426938150bf8b61b6deea1529f4d4a66c9998aabc0d76"
+      "sha256": "1f75633db283b90708059f840c3fe3125964427d41ba425a2b23a3c000323f42"
     },
     {
       "path": "Sources/VocelloQwen3Core/ProductOutputAdapter.swift",

@@ -3601,7 +3601,14 @@
             }
           },
           "expected": "The pooled limits stay at four extra gross failures and zero extra refusals across four times the observations. Keep all three margins, the maximum floor share and the two-sided 95% intervals unchanged.",
-          "decision": "ADOPT only if all requirements hold and no harmful 95% interval extends past its margin. REJECT if a whole interval exceeds a margin, controls change, or gross failures or refusals exceed their allowances. Missing or noisy evidence is INCONCLUSIVE. Identical affected takes are INERT. Only ADOPT plus exact token parity permits changing the production recipe. The screen cannot establish listener preference."
+          "decision": "ADOPT only if all requirements hold and no harmful 95% interval extends past its margin. REJECT if a whole interval exceeds a margin, controls change, or gross failures or refusals exceed their allowances. Missing or noisy evidence is INCONCLUSIVE. Identical affected takes are INERT. Only ADOPT plus exact token parity permits changing the production recipe. The screen cannot establish listener preference.",
+          "result": {
+            "date": "2026-12-12",
+            "baseline": "13d1d776",
+            "candidate": "e41e265d",
+            "verdict": "REJECT",
+            "reason": "Affected refusals increased from 1 to 3 and gross failures from 26 to 85."
+          }
         }
       }
     },

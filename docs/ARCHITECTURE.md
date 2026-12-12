@@ -534,6 +534,13 @@ on a hit gets one rebuild. Direct model files stay read-only. Decoder cache clea
 before lookup and allocation, targeting the matching obsolete version and abandoned temporary
 files while retaining other models and live builders.
 
+The production recipe still excludes rows beginning with a number sign. In the verified
+Qwen sidecars that excludes 96 valid pairs along with the optional file header. The
+[registered tokenizer screen](reference/qc.md) found additional Fast QC refusals with
+the complete table. Preserve the existing recipe and cache identity until a separate
+sample-changing proposal clears RF-57. The reference candidate stays available at
+`e41e265d`. Neither approach requires changing downloaded model files.
+
 ### 4.8 Voice cloning cache
 
 `Metal4GenerationBridge.resolveClonePreparation` fingerprints the reference, resolves the

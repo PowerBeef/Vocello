@@ -665,6 +665,19 @@ class DecisionTests(unittest.TestCase):
         return {"grossFailures": {"a": gross[0], "b": gross[1]}, "metrics": {
             "speakerSimilarity": {"interval95": list(similarity)}, "errorRateBetterFamily": {"interval95": list(error)}}}
 
+    def test_bpe_refusals_block_adoption_even_when_recognizers_improve(self):
+        rule = screen.load_screen("hash-merges-replicated")["rules"]["hash-bpe-replicated"]
+        metrics = {name: {"pairs": 892, "interval95": [-0.02, -0.01]} for name in rule["guards"]}
+        floor = {"paired": 892, "metrics": metrics}
+        summary: dict = {"paired": 892, "metrics": metrics, "controlsIdentical": True,
+                   "outcomes": {"a": {"refused": 1}, "b": {"refused": 1}},
+                   "grossFailures": {"a": 26, "b": 22}}
+        self.assertEqual(screen.decide(summary, rule, floor)["verdict"], "ADOPT")
+        summary["outcomes"] = {"a": {"refused": 1}, "b": {"refused": 3}}
+        result = screen.decide(summary, rule, floor)
+        self.assertEqual(result["verdict"], "REJECT")
+        self.assertEqual(result["harms"], ["2 more refusals than arm A"])
+
     def test_adopt_when_nothing_is_worse_beyond_its_margin(self):
         decision = screen.decide(self.summary((-0.01, 0.01), (-0.004, 0.006)), self.RULE)
         self.assertEqual(decision["verdict"], "ADOPT")

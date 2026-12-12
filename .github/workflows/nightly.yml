@@ -171,12 +171,9 @@ jobs:
           fi
 
   shipped-config:
-    # Report-only (audit P2-5): the deterministic suites built the way the release ships.
-    # The owned code compiles -O whole-module, keeping testability for @testable imports,
-    # and the runtime package runs in release with TF32 on. The TF32-off partition
-    # determinism contract is skipped. GitHub's macOS 26 runner rejected the TF32 kernel
-    # under Xcode 26.5 (scripts/macos_test.sh), so a failure here may be the runner, not
-    # the code. It files no issue.
+    # Report-only. Compile owned code with whole-module optimization and
+    # testability. Run the compatibility package in Release with testability.
+    # The separate Metal package owns GPU execution and AudioSeal parity.
     name: Shipped-configuration test run (report-only)
     runs-on: xcode-27
     timeout-minutes: 60

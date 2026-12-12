@@ -55,6 +55,17 @@ The lane keeps stdout, diagnostic stderr, a parsed XCTest summary and terminal c
 all-skipped and incomplete selections fail. Check the skip count for hardware or fixture gaps
 before claiming specific coverage. These tests cannot qualify performance or memory.
 
+For AudioSeal, `scripts/dev.sh test --metal --only AudioSealMetal4Tests` exercises
+the synthetic fixtures. After the same host checks, use
+`scripts/macos_test.sh --lead-only metal-test --installed --only AudioSealMetal4Tests`
+for installed weights. The run's `metal-execution.json` binds the selection, input and
+test binary digests, parsed summary and separate `audioSealParity` outcomes. A selected
+parity test must be present and pass locally. A skipped case covered by the CI fallback
+is labelled separately. A filtered-out case is `not-selected`. The host suite never
+imports a previous run's parity status. Keep the Metal run directory name when
+copying evidence. Offline triage verifies that the verdict, receipt and summary
+belong to that run. Older receipts lack this extra binding.
+
 The full local synthetic lane requires every test to pass. Run
 `scripts/macos_test.sh metal-test --record-receipt` on an Apple10+ Mac with the pinned Xcode
 and Swift after changing the package. Review and stage `config/metal4-synthetic-receipt.json`

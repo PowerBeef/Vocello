@@ -73,6 +73,8 @@ def lane_name(run_dir: Path, metadata: dict | None) -> str:
         return "macos-tsan"
     if run_dir.name.startswith("mac-test-"):
         return "macos-deterministic"
+    if run_dir.name.startswith("mac-core-"):
+        return "macos-core"
     if run_dir.name.startswith("mac-metal-"):
         return "macos-metal"
     if run_dir.name.startswith("mac-shipped-"):

@@ -497,7 +497,7 @@ macOS and iOS apps plus policy tests optimized `-O wholemodule` with warnings as
 titled "Nightly lane failing", commenting on it rather than filing a second
 (`scripts/ci/failure_issue.py`). Its report-only jobs file no issue and gate nothing: `coverage`,
 `migration-warnings`, `shipped-config` (`scripts/macos_test.sh test --shipped-config`: owned code
-`-O` whole-module, the runtime package in release with TF32 on) and `dead-code`, where
+`-O` whole-module and the compatibility package in Release with testability) and `dead-code`, where
 `scripts/dead_code_report.sh` compiles the macOS app,
 the CLI and the iOS app into one scratch root with the index store kept (`QVOICE_INDEX_STORE=1`),
 runs the pinned Periphery over all three schemes and keeps owned code only, and

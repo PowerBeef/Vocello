@@ -15,6 +15,7 @@ from shell_stubs import LaneShell
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib import metal_test_evidence as metal, xctest_summary  # noqa: E402
+from workflow_diagnostics import triage  # noqa: E402
 
 COMPLETE = """Test Suite 'Selected tests' started at now.
 Test Case '-[ExampleTests testExample]' passed (0.001 seconds).
@@ -28,11 +29,17 @@ class MetalTestEvidenceTests(unittest.TestCase):
         shell = LaneShell(self, "macos_test.sh")
         shell.helper("scripts/lane_ledger.py", "exit 0")
         shell.file("fixture.log", log)
-        shell.tool("swift", f'cat "$QV_SANDBOX/fixture.log"\nexit {status}')
+        binary = shell.file(
+            "build/cache/swiftpm/vocello-metal4-core/out/Products/Release/"
+            "VocelloMetal4CoreTests.xctest/Contents/MacOS/VocelloMetal4CoreTests", "fixture binary",
+        )
+        shell.tool("swift", f'case "$*" in *--show-bin-path*) echo {shlex.quote(str(binary.parents[3]))} ;;\n'
+                   f'  *) cat "$QV_SANDBOX/fixture.log" ;; esac\nexit {status}')
         result = shell.run(f"""qv_stub acquire_native_lock
 qv_stub release_native_lock
 qv_stub ensure_swiftpm_scratch_location
 qv_stub require_quiet_host {quiet}
+qv_stub assert_macho_arm64_only
 QVOICE_MAC_TEST_DEADLINE_SECONDS=0
 cmd_metal_test {args}
 """)
@@ -51,6 +58,37 @@ cmd_metal_test {args}
         self.assertNotIn("require_quiet_host", shell.names())
         [verdict] = shell.build.rglob("verdict.txt")
         self.assertIn("metal_summary=0", verdict.read_text())
+        self.assertLess(shell.index("assert_macho_arm64_only"), shell.index("release_native_lock"))
+        [binary] = shell.build.rglob("Contents/MacOS/VocelloMetal4CoreTests")
+        receipt = json.loads(verdict.with_name("metal-execution.json").read_text())
+        self.assertEqual(receipt["testProductSHA256"], metal.jsonio.sha256_file(binary))
+        self.assertEqual(receipt["audioSealParity"], {"synthetic": "not-selected", "installed": "not-selected"})
+
+    def test_retained_metal_run_cannot_borrow_parity_or_a_different_passing_result(self):
+        shell, result = self.lane("--only ExampleTests")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [verdict] = shell.build.rglob("verdict.txt")
+        record = verdict.with_name("metal-execution.json")
+        summary = verdict.with_name("metal.test-results.json")
+        self.assertEqual(triage(verdict.parent)["verdict"], "PASS")
+        for path, old, new in (
+            (record, "not-selected", "passed"),
+            (verdict, "installed not-selected", "installed passed"),
+            (verdict, "selection=ExampleTests", "selection=all"),
+            (verdict, "installed=0", "installed=1"),
+            (summary, "testExample", "testOther"),
+        ):
+            with self.subTest(file=path.name, before=old):
+                original = path.read_text()
+                self.assertIn(old, original)
+                path.write_text(original.replace(old, new))
+                self.assertNotEqual(triage(verdict.parent)["verdict"], "PASS")
+                path.write_text(original)
+        renamed = verdict.parent.rename(verdict.parent.with_name("mac-metal-other"))
+        self.assertNotEqual(triage(renamed)["verdict"], "PASS")
+        renamed.rename(verdict.parent)
+        record.unlink()
+        self.assertNotEqual(triage(verdict.parent)["verdict"], "PASS")
 
     def test_ci_cannot_select_installed_models_or_record_a_filtered_receipt(self):
         for args in ("--installed --ci", "--record-receipt --only Test", "--record-receipt --ci"):
@@ -62,14 +100,15 @@ cmd_metal_test {args}
         def summary(*verdicts):
             names = (*metal.GPU_TESTS, metal.NAX_TEST, "MetalTests/testCPU")
             return xctest_summary.summarize(
-                runtime_log(*[(name.replace("/", " "), result) for name, result in zip(names, verdicts)]),
+                runtime_log(*[(name.replace("/", " "), result) for name, result in zip(names, verdicts)],
+                            (metal.SYNTHETIC_PARITY.replace("/", " "), verdicts[0])),
                 require_complete=True,
             )
 
         source = {"packageSHA256": "1" * 64, "xcode": "27.2", "swift": "6.4.2"}
         receipt, direct = metal.validate(summary(*(["passed"] * 4)), source)
         self.assertTrue(direct)
-        self.assertEqual(receipt["passed"], 4)
+        self.assertEqual(receipt["passed"], 5)
         for unavailable in (summary("skipped", "skipped", "skipped", "passed"),
                             summary("passed", "passed", "skipped", "passed")):
             self.assertFalse(metal.validate(unavailable, source, fallback=receipt)[1])
@@ -96,10 +135,38 @@ cmd_metal_test {args}
             shell, result = self.lane(args, quiet=1)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("swift", shell.names())
-        shell, result = self.lane("--installed")
+        log = runtime_log((metal.SYNTHETIC_PARITY.replace("/", " "), "passed"),
+                          (metal.INSTALLED_PARITY.replace("/", " "), "passed"))
+        shell, result = self.lane("--installed", log)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertLess(shell.index("require_quiet_host"), shell.index("swift"))
         self.assertNotIn("--skip", shell.calls_to("swift")[0])
+
+        [verdict] = shell.build.rglob("verdict.txt")
+        self.assertIn("audioseal_parity=synthetic passed, installed passed", verdict.read_text())
+        receipt = json.loads(verdict.with_name("metal-execution.json").read_text())
+        self.assertEqual(receipt["audioSealParity"], {"synthetic": "passed", "installed": "passed"})
+        self.assertEqual(receipt["summaryFileSHA256"],
+                         metal.jsonio.sha256_file(verdict.with_name("metal.test-results.json")))
+        self.assertEqual(receipt["inputsSHA256"], metal.jsonio.sha256_json(metal.inputs(metal.ROOT)))
+
+    def test_parity_requires_a_passing_case_in_the_current_selection(self):
+        synthetic = (metal.SYNTHETIC_PARITY.replace("/", " "), "passed")
+        installed = metal.INSTALLED_PARITY.replace("/", " ")
+        for cases in [(synthetic,), (synthetic, (installed, "skipped")), (synthetic, (installed, "failed"))]:
+            with self.subTest(cases=cases):
+                shell, result = self.lane("--installed", runtime_log(*cases))
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertFalse(list(shell.build.rglob("metal-execution.json")))
+        shell, result = self.lane("--only AudioSealMetal4Tests", runtime_log(synthetic))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [verdict] = shell.build.rglob("verdict.txt")
+        self.assertIn("audioseal_parity=synthetic passed, installed not-selected", verdict.read_text())
+        _, mismatch = self.lane("--only AudioSealMetal4Tests", log=COMPLETE)
+        self.assertEqual(mismatch.returncode, 3)
+        fallback = metal.parity_outcomes({metal.SYNTHETIC_PARITY: "skipped"},
+                                         installed=False, only=None, matching_receipt=True)
+        self.assertEqual(fallback, {"synthetic": "skipped-matching-mac-receipt", "installed": "not-selected"})
 
     def test_empty_skipped_failed_and_nonzero_runs_cannot_pass(self):
         for log, status in (("", 0), (runtime_log(("ExampleTests testExample", "skipped")), 0),
@@ -110,7 +177,50 @@ cmd_metal_test {args}
             self.assertTrue(list(shell.build.rglob("verdict.txt")))
 
 
+class SwiftPMProductTests(unittest.TestCase):
+    def test_only_the_requested_current_arm64_product_can_supply_evidence(self):
+        for layout, arch, success in (([], 0, False), (["TestTarget"], 0, True), (["Aggregate"], 0, True),
+                                      (["TestTarget", "Aggregate"], 0, False), (["TestTarget"], 1, False)):
+            with self.subTest(layout=layout, arch=arch):
+                shell = LaneShell(self, "macos_test.sh")
+                for name in layout:
+                    shell.file(f"cache/bin/{name}.xctest/Contents/MacOS/{name}", "test")
+                shell.tool("swift", 'echo "$QV_SANDBOX/cache/bin"')
+                result = shell.run(f"""
+qv_stub assert_macho_arm64_only {arch}
+swiftpm_test_product pkg "$QV_SANDBOX/cache" debug TestTarget Aggregate
+""")
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                if success:
+                    self.assertTrue(result.stdout.strip().endswith(f"Contents/MacOS/{layout[0]}"))
+
+    def test_moved_swift_build_products_get_the_same_location_check_as_classic_scratch(self):
+        shell = LaneShell(self, "macos_test.sh")
+        shell.file("cache/out/Products/Debug/fixture", "old path")
+        shell.file("cache/.qvoice-scratch-location-v1", "old-location")
+        shell.tool("swift", "exit 0")
+        result = shell.run("""
+ensure_swiftpm_scratch_location pkg "$QV_SANDBOX/cache"
+ensure_swiftpm_scratch_location pkg "$QV_SANDBOX/cache"
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [command] = shell.calls_to("swift", "package")
+        self.assertIn("clean", command)
+        self.assertIn(str(shell.path / "cache"), command)
+
+
 class MacTestEvidenceTests(unittest.TestCase):
+    def test_coverage_exports_the_host_binary_once(self):
+        shell = LaneShell(self, "macos_test.sh")
+        shell.file("evidence/profraw/run.profraw", "profile")
+        binary = shell.file("bin/VocelloCoreTests.xctest/Contents/MacOS/VocelloCoreTests", "binary")
+        binary.chmod(0o755)
+        shell.tool("xcrun", """echo '{"data": []}'""")
+        result = shell.run('write_mac_coverage "$QV_SANDBOX/evidence" "$QV_SANDBOX/bin"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [export] = shell.calls_to("xcrun", "llvm-cov")
+        self.assertEqual(export.count(str(binary)), 1)
+
     def test_runtime_capture_separates_diagnostics_and_preserves_exit(self):
         shell = LaneShell(self, "macos_test.sh")
         log = shell.path / "runtime streams" / "runtime.log"
@@ -143,6 +253,37 @@ cmd_core_test --only ExampleTests
         verdict = (root / "tests/core-test.verdict.txt").read_text()
         summary = root / "tests/core-test.test-results.json"
         return result.returncode, verdict, json.loads(summary.read_text()) if summary.exists() else None
+
+    def test_next_invocation_finishes_before_the_first_summary_is_read(self):
+        shell = LaneShell(self, "macos_test.sh")
+        shell.file("first.log", COMPLETE)
+        shell.file("second.log", COMPLETE.replace("testExample", "testOther"))
+        result = shell.run("""
+qv_stub build_mac_test_bundles
+run_mac_test_bundle() {
+  if [[ "$4" == "First" ]]; then
+    cp "$QV_SANDBOX/first.log" "$2"
+    # Force the overlap deterministically, without running two native commands.
+    (cmd_core_test --only Second)
+    cp "$QVOICE_ARTIFACTS_MACOS/tests/core-test.log" "$QV_SANDBOX/during.log"
+  else
+    cp "$QV_SANDBOX/second.log" "$2"
+  fi
+}
+cmd_core_test --only First
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = list(shell.build.rglob("mac-core-*/verdict.txt"))
+        self.assertEqual(len(runs), 2)
+        self.assertIn("testOther", (shell.path / "during.log").read_text())
+        tests = runs[0].parent.parent
+        self.assertEqual((tests / "core-test.log").read_text(), COMPLETE)
+        latest = (tests / "core-test-latest").resolve()
+        self.assertIn(latest, [run.parent for run in runs])
+        self.assertEqual((tests / "core-test.verdict.txt").resolve(), latest / "verdict.txt")
+        self.assertEqual((tests / "core-test.test-results.json").resolve(), latest / "core.test-results.json")
+        observed = {json.loads(run.with_name("core.test-results.json").read_text())["tests"][0]["test"] for run in runs}
+        self.assertEqual(observed, {"testExample", "testOther"})
 
     def test_complete_pass(self):
         code, verdict, summary = self.run_core(COMPLETE)
@@ -190,6 +331,7 @@ qv_stub build_mac_test_bundles
 run_mac_test_bundle() {{
   local n=$(( $(cat {shlex.quote(str(count))} 2>/dev/null || echo 0) + 1 ))
   echo "$n" > {shlex.quote(str(count))}
+  echo "$n" > "${{2%.log}}.main-thread-checker.txt"
   if [[ "$n" == "{fail_on or 0}" ]]; then cp {shlex.quote(str(failing))} "$2"; return 1; fi
   cp {shlex.quote(str(passing))} "$2"
 }}
@@ -199,6 +341,11 @@ cmd_core_test --only ExampleTests --repeat {shlex.quote(repeat)}
         verdict_path = root / "tests/core-test.verdict.txt"
         verdict = verdict_path.read_text() if verdict_path.exists() else ""
         runs = int(count.read_text()) if count.exists() else 0
+        if runs:
+            self.assertEqual((root / "tests/core-test.main-thread-checker.txt").read_text().strip(), str(runs))
+        if runs > 1:
+            prior = root / "tests/core-test-latest/previous/core.main-thread-checker.txt"
+            self.assertEqual(prior.read_text().strip(), str(runs - 1))
         return result.returncode, verdict, runs, shell.calls_to("build_mac_test_bundles"), result.stderr
 
     def test_every_iteration_passing_runs_all_of_them_after_one_build(self) -> None:
@@ -244,47 +391,8 @@ def runtime_log(*cases: tuple[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-PARITY = ("AudioSealParityTests testWholeBufferParityAgainstReferenceFixtures",
-          "AudioSealParityTests testWindowedPathMatchesWholeBufferExactly")
-# The synthetic-weight tests of the same class always run; they are not parity evidence.
-SYNTHETIC = ("AudioSealParityTests testStreamableConvPaddingPreservesFrameArithmetic", "passed")
-
-
-class WatermarkParityOutcomeTests(unittest.TestCase):
-    """audit T13: the test lane says whether the reference-fixture watermark parity
-    tests ran or skipped, from the runtime log it already has."""
-
-    def outcome(self, log_text: str | None, fixtures: str | None = None) -> str:
-        shell = LaneShell(self, "macos_test.sh")
-        log = shell.path / "runtime.log"
-        if log_text is not None:
-            log.write_text(log_text, encoding="utf-8")
-        environment = {"QWENVOICE_AUDIOSEAL_FIXTURES": fixtures} if fixtures is not None else {}
-        completed = shell.run(f"audioseal_parity_outcome {shlex.quote(str(log))}\n", env=environment)
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        return completed.stdout.strip()
-
-    def test_the_outcome_names_what_the_parity_tests_did(self) -> None:
-        skipped = runtime_log(SYNTHETIC, *((test, "skipped") for test in PARITY))
-        self.assertEqual(
-            self.outcome(skipped), "skipped (2 of 2 tests: QWENVOICE_AUDIOSEAL_FIXTURES is unset)")
-        # A path that holds no fixtures skips them too; the path itself is never printed.
-        with_path = self.outcome(skipped, fixtures="/fixture-root/audioseal")
-        self.assertEqual(
-            with_path,
-            "skipped (2 of 2 tests: the QWENVOICE_AUDIOSEAL_FIXTURES directory holds no parity fixtures)",
-        )
-        self.assertNotIn("/fixture-root", with_path)
-        ran = runtime_log(SYNTHETIC, *((test, "passed") for test in PARITY))
-        self.assertEqual(
-            self.outcome(ran, fixtures="/fixture-root/audioseal"), "ran (2 tests against the reference fixtures)")
-        # A parity test that ran and failed still ran; the runtime status carries the failure.
-        failed = runtime_log((PARITY[0], "failed"), (PARITY[1], "passed"))
-        self.assertEqual(self.outcome(failed, fixtures="/x"), "ran (2 tests against the reference fixtures)")
-        # The synthetic tests alone, an empty log and a missing log are no parity run.
-        for log_text in (runtime_log(SYNTHETIC), "", None):
-            with self.subTest(log=log_text):
-                self.assertEqual(self.outcome(log_text), "not run (the runtime tests never reached them)")
+class HostScopeTests(unittest.TestCase):
+    """A facade build has no authority to report installed Metal parity."""
 
     def run_lane(self, runtime_text: str) -> tuple[int, str, str]:
         """The real `cmd_test` over stand-in bundles and a `swift` that prints `runtime_text`."""
@@ -294,11 +402,15 @@ class WatermarkParityOutcomeTests(unittest.TestCase):
         core.write_text(COMPLETE, encoding="utf-8")
         runtime = shell.path / "runtime-fixture.log"
         runtime.write_text(runtime_text, encoding="utf-8")
-        products = shell.path / "swiftpm-bin"
+        product = shell.file(
+            "build/cache/swiftpm/mlx-audio-runtime/out/Products/Debug/"
+            "Qwen3RuntimeTests.xctest/Contents/MacOS/Qwen3RuntimeTests", "fixture binary",
+        )
+        products = product.parents[3]
         shell.tool(
             "swift",
             'case "$*" in\n'
-            '  *--show-bin-path*) echo "$QV_SANDBOX/swiftpm-bin" ;;\n'
+            f'  *--show-bin-path*) echo {shlex.quote(str(products))} ;;\n'
             f'  test\\ *) cat {shlex.quote(str(runtime))} ;;\n'
             "esac\nexit 0",
         )
@@ -315,20 +427,21 @@ cmd_test
 """
         completed = shell.run(body)
         [verdict] = list((root / "tests").glob("mac-test-*/verdict.txt"))
+        [args] = shell.calls_to("swift", "test")
+        self.assertNotIn("--build-system", args)
+        self.assertNotIn("--skip-build", args)
+        self.assertIn(str(product), shell.calls_to("write_build_provenance")[0])
+        self.assertLess(shell.index("assert_macho_arm64_only"), shell.index("release_native_lock"))
         return completed.returncode, verdict.read_text(encoding="utf-8"), completed.stderr
 
-    def test_the_lanes_verdict_carries_the_outcome_and_never_depends_on_it(self) -> None:
-        code, verdict, stderr = self.run_lane(runtime_log(SYNTHETIC, *((test, "skipped") for test in PARITY)))
-        self.assertEqual(code, 0, stderr)
-        self.assertIn("runtime=0\n", verdict)
-        self.assertIn(
-            "audioseal_parity=skipped (2 of 2 tests: QWENVOICE_AUDIOSEAL_FIXTURES is unset)\n", verdict)
-        # The verdict is printed, so the summary on screen says it too.
-        self.assertIn("audioseal_parity=skipped", stderr)
-        self.assertIn("test verdict: PASS", stderr)
-        code, verdict, stderr = self.run_lane(runtime_log(SYNTHETIC, *((test, "passed") for test in PARITY)))
-        self.assertEqual(code, 0, stderr)
-        self.assertIn("audioseal_parity=ran (2 tests against the reference fixtures)\n", verdict)
+    def test_host_scope_ignores_legacy_or_unrelated_audioseal_rows(self) -> None:
+        for text in (runtime_log(("FacadeTests testHostContracts", "passed")),
+                     runtime_log((metal.INSTALLED_PARITY.replace("/", " "), "passed"))):
+            code, verdict, stderr = self.run_lane(text)
+            self.assertEqual(code, 0, stderr)
+            self.assertIn("runtime=0\n", verdict)
+            self.assertIn("audioseal_parity=outside host suite (use metal-test)\n", verdict)
+            self.assertIn("test verdict: PASS", stderr)
 
 
 class GateCrashDeltaTests(unittest.TestCase):

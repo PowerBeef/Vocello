@@ -713,12 +713,18 @@ frontend timeline, the live-preview estimate, the playback handoff with autoplay
 persistence and the two-layer telemetry merge. A screen validates its draft and hands the immutable
 plan to `MacStudioGenerationActions`, whose `MacStudioSingleTakeRunner` starts the take, installs its
 task on the coordinator and cancels through the engine's barrier; no screen constructs or holds a
-generation task. The batch sheet (`MacBatchGenerationSheet`) runs the two batch shapes on the same
-pipeline: a line-by-line batch on `MacLineBatchRunner` (one ordinary take per line through the
-single-take executor and the macOS hooks) and a long-form project on the shared iOS
-`IOSLongFormCoordinator` / `IOSLongFormProjectRunner` with `MacStudioLongFormPlatformHooks`, both
-owned by `MacAppModel` and both under the mode's `StudioGenerationCoordinator` attempt, so the
-canvas locks and shows the live card as during a single take. Voice Cloning primes the clone
+generation task.
+
+The batch sheet (`MacBatchGenerationSheet`) displays the runners owned by `MacAppModel`.
+Both use the mode's `StudioGenerationCoordinator` attempt so the canvas locks and shows
+the live card. `MacLineBatchRunner` sends a lone line through the single-take executor.
+Consecutive selected lines on eligible Macs use `TTSEngineStore.generateBatch` in
+groups of two to four. Only the first can preview. Each slot checks cancellation and
+publication independently, and retries retain saved lines. Long-form uses the shared
+`IOSLongFormCoordinator` and `IOSLongFormProjectRunner` with `MacStudioLongFormPlatformHooks`.
+See [batch execution](reference/native-engineering.md) and [long-form planning](#411-spoken-text-and-long-form-planning-status).
+
+Voice Cloning primes the clone
 reference proactively (`ensureCloneReferencePrimed`)
 and again on demand before the take. A primed reference does not hold the model: the idle unload
 releases it, and the screen primes the same reference again only once it changes or the screen is
@@ -865,7 +871,7 @@ machine-readable (a path, or JSON with `--json`); progress goes to stderr. Full 
   for the root shell and the gate model.
 - `Sources/Services/` — app-level services: `MacEngineBootstrap` (in-process
   engine + `MacMemoryBudgetPolicy`),
-  `MacLineBatchRunner` (line batch over the shared single-take executor),
+  `MacLineBatchRunner` (single-line and parallel generation, per-line recovery),
   `MacStudioLongFormPlatformHooks` (desktop adapter of the shared long-form
   runner), `GenerationTelemetryMerger` (app + engine rows),
   `MacGenerationWarmupCoordinator`, `AudioService`.

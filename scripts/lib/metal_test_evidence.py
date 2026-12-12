@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify complete synthetic Metal execution or a matching Mac result on GPU-less CI."""
+"""Bind one Metal run to its inputs and distinguish direct execution from CI receipt coverage."""
 from __future__ import annotations
 
 import argparse
@@ -15,6 +15,8 @@ from lib import jsonio  # noqa: E402
 from workflow_diagnostics import valid_test_summary  # noqa: E402
 
 RECEIPT = Path("config/metal4-synthetic-receipt.json")
+INSTALLED_PARITY = "AudioSealMetal4Tests/testRealInstalledAudioSealMatchesMLXCPUGoldenAndWindowedParity"
+SYNTHETIC_PARITY = "AudioSealMetal4Tests/testSyntheticGeneratorMatchesMLXCPUGoldenAndWindowedParityAndEdgeCases"
 NAX_TEST = "MimiCodecMetal4Tests/testApple10NAXMimiKernelsMatchCPUAndTiledReferenceAndResistTF32Drift"
 # Both functions require a Metal 4 device. The first compiles and inspects
 # the actual bundled shaders, the second dispatches the GPU known-answer test.
@@ -47,12 +49,39 @@ def check_toolchain(binding: dict) -> None:
             raise ValueError(f"Metal receipt requires the pinned {key} version")
 
 
-def validate(summary: dict, binding: dict, *, fallback: dict | None = None) -> tuple[dict, bool]:
+def validated_outcomes(summary: dict) -> dict[str, str]:
     if not isinstance(summary, dict) or not valid_test_summary(summary) or summary["counts"]["failed"]:
         raise ValueError("incomplete or failed Metal tests")
-    outcomes = {f"{row['suite']}/{row['test']}": row["verdict"] for row in summary["tests"]}
-    if any(name not in outcomes for name in GPU_TESTS):
-        raise ValueError("missing required Metal shader or sampling test")
+    return {f"{row['suite']}/{row['test']}": row["verdict"] for row in summary["tests"]}
+
+
+def parity_outcomes(outcomes: dict[str, str], *, installed: bool, only: str | None,
+                    matching_receipt: bool = False) -> dict[str, str]:
+    """Use only rows from this invocation. No lookup of another lane's latest log."""
+    def selected(name: str) -> bool:
+        return not only or name == only or name.startswith(only + "/")
+
+    if only and any(not selected(name) for name in outcomes):
+        raise ValueError("unexpected Metal test outside the requested selection")
+    if not installed and any(re.search(r"/test(RealInstalled|Phase0Microbench)", name) for name in outcomes):
+        raise ValueError("installed-model tests in a synthetic run")
+    result = {}
+    for kind, name in (("synthetic", SYNTHETIC_PARITY), ("installed", INSTALLED_PARITY)):
+        if not selected(name) or (kind == "installed" and not installed):
+            result[kind] = "not-selected"
+        elif outcomes.get(name) == "passed":
+            result[kind] = "passed"
+        elif kind == "synthetic" and matching_receipt and outcomes.get(name) == "skipped":
+            result[kind] = "skipped-matching-mac-receipt"
+        else:
+            raise ValueError(f"{kind} AudioSeal parity {outcomes.get(name, 'missing')}")
+    return result
+
+
+def validate(summary: dict, binding: dict, *, fallback: dict | None = None) -> tuple[dict, bool]:
+    outcomes = validated_outcomes(summary)
+    if any(name not in outcomes for name in (*GPU_TESTS, SYNTHETIC_PARITY)):
+        raise ValueError("missing required Metal shader, sampling or AudioSeal test")
     if any(re.search(r"/test(RealInstalled|Phase0Microbench)", name) for name in outcomes):
         raise ValueError("installed-model tests cannot supply synthetic Metal coverage")
     receipt = {
@@ -79,7 +108,10 @@ def validate(summary: dict, binding: dict, *, fallback: dict | None = None) -> t
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("fingerprint", "require", "record", "ci"))
+    parser.add_argument("action", choices=("fingerprint", "require", "record", "ci", "selected"))
+    parser.add_argument("--installed", action="store_true")
+    parser.add_argument("--only")
+    parser.add_argument("--product-sha256")
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--before")
     args = parser.parse_args()
@@ -91,13 +123,20 @@ def main() -> int:
             return 0
         if args.before != digest or args.summary is None:
             raise ValueError("Metal inputs changed during testing or summary missing")
+        if not re.fullmatch(r"[0-9a-f]{64}", args.product_sha256 or ""):
+            raise ValueError("missing Metal test product digest")
         summary = jsonio.load_json(args.summary, reject_duplicate_keys=True)
         receipt_path = ROOT / RECEIPT
         fallback = None
         counts = summary.get("counts") if isinstance(summary, dict) else None
         if args.action == "ci" and isinstance(counts, dict) and counts.get("skipped") and receipt_path.is_file():
             fallback = jsonio.load_json(receipt_path, reject_duplicate_keys=True)
-        receipt, executed = validate(summary, binding, fallback=fallback)
+        outcomes = validated_outcomes(summary)
+        selected = args.action == "selected"
+        if selected != bool(args.installed or args.only):
+            raise ValueError("installed or filtered Metal results require selected mode")
+        receipt, executed = ({}, True) if selected else validate(summary, binding, fallback=fallback)
+        parity = parity_outcomes(outcomes, installed=args.installed, only=args.only, matching_receipt=not executed)
         if args.action == "record":
             if os.environ.get("CI"):
                 raise ValueError("CI cannot record a local Metal result")
@@ -105,10 +144,19 @@ def main() -> int:
             jsonio.atomic_json(receipt_path, receipt)
             print(f"Updated {RECEIPT} from this full synthetic run.")
         jsonio.atomic_json(args.summary.with_name("metal-execution.json"), {
-            "schemaVersion": 1, "execution": "direct" if executed else "matching-mac-receipt",
-            "packageSHA256": binding["packageSHA256"], "testsSHA256": receipt["testsSHA256"],
+            "schemaVersion": 2, "runID": args.summary.parent.name,
+            "execution": "direct" if executed else "matching-mac-receipt",
+            "packageSHA256": binding["packageSHA256"], "testsSHA256": jsonio.sha256_json(sorted(outcomes)),
+            "inputsSHA256": digest, "summaryFileSHA256": jsonio.sha256_file(args.summary), "configuration": "release",
+            "testProductSHA256": args.product_sha256,
+            "installed": args.installed, "selection": args.only or "all", "audioSealParity": parity,
             "runnerCounts": summary["counts"], "receiptSHA256": None if executed else jsonio.sha256_json(receipt),
         })
+        print("metal-test:", summary["counts"]["passed"], "passed,", summary["counts"]["failed"], "failed,",
+              summary["counts"]["skipped"], "skipped")
+        print(f"AudioSeal parity: synthetic {parity['synthetic']}, installed {parity['installed']}")
+        if selected:
+            return 0
         if executed:
             print(f"Metal 4 GPU execution verified. All {receipt['passed']} synthetic tests passed here.")
         else:

@@ -386,6 +386,37 @@ def _native_codes(text: str, issues: list[str]) -> tuple[dict[str, int], bool]:
     return codes, interrupted
 
 
+def _metal_binding(root: Path, verdict: str, record: dict | None, summaries: set[str]) -> bool:
+    """A new Metal verdict binds one run's product, selection and exact summary files.
+
+    Do not compare a historical run to today's checkout or follow a latest link.
+    """
+    fields: dict[str, str] = {}
+    for line in verdict.splitlines():
+        key, sep, value = line.partition("=")
+        if key.strip() not in {"installed", "selection", "audioseal_parity", "metal_execution_sha256"}:
+            continue
+        if not sep or key.strip() in fields:
+            return False
+        fields[key.strip()] = value.strip()
+    # Legacy runs predate the binding and still use the runner codes and totals.
+    if not ({"audioseal_parity", "metal_execution_sha256"} & fields.keys()) and (
+        record is None or record.get("schemaVersion") == 1
+    ):
+        return True
+    if (not record or record.get("schemaVersion") != 2 or record.get("runID") != root.name
+            or "metal.test-results.json" not in summaries or type(record.get("installed")) is not bool):
+        return False
+    parity = record.get("audioSealParity")
+    if not isinstance(parity, dict) or not all(key in parity for key in ("synthetic", "installed")):
+        return False
+    return (fields.get("metal_execution_sha256") == _digest(root / "metal-execution.json")
+            and record.get("summaryFileSHA256") == _digest(root / "metal.test-results.json")
+            and fields.get("installed") == ("1" if record["installed"] else "0")
+            and fields.get("selection") == record.get("selection")
+            and fields.get("audioseal_parity") == f"synthetic {parity['synthetic']}, installed {parity['installed']}")
+
+
 def _native_completion(codes: dict[str, int], summaries: set[str], issues: list[str]) -> bool:
     if not codes:
         return False
@@ -571,6 +602,9 @@ def triage(run_directory: Path) -> dict:
         issues.append("nonempty crash-delta marker requires inspection; it may contain a crash or a collection failure")
     codes, native_interrupted = _native_codes(verdict_text, issues)
     interrupted |= native_interrupted
+    if (codes.get("metal") == 0 and codes.get("metal_summary") == 0
+            and not _metal_binding(root, verdict_text, read_json("metal-execution.json"), valid_summaries)):
+        issues.append("inconsistent Metal execution receipt or summary")
     for step, code in codes.items():
         if code and step in ("core_summary", "runtime_summary"):
             issues.append(f"test summary collection failed: {step} (exit {code})")

@@ -24,8 +24,7 @@
 #   scripts/macos_test.sh test [--coverage|--shipped-config]  # Core + Qwen3 runtime tests (no UI)
 #                                                    # --coverage: llvm-cov line coverage (rebuilds instrumented; opt-in)
 #                                                    # --shipped-config: owned code -O whole-module (still testable),
-#                                                    #   the runtime package in release with TF32 on as shipped; skips
-#                                                    #   the TF32-off partition-determinism contract (audit P2-5)
+#                                                    #   the facade package in release with testability enabled
 #   scripts/macos_test.sh telemetry-overhead        # seeded PCM + RTF/TTFC (explicit, model-dependent)
 #   scripts/macos_test.sh crashes [--test]          # collect + xcsym-symbolicate .ips (app)
 #   scripts/macos_test.sh debug                     # LLDB attach guidance (app PID)
@@ -212,8 +211,7 @@ mac_test_deadline_seconds() {
   echo "${QVOICE_MAC_TEST_DEADLINE_SECONDS:-900}"
 }
 
-# Test execution holds the host-wide native lock too: an MLX test run next to
-# another native build would contend for the 16 GB host's memory.
+# Test execution holds the host-wide native lock to avoid overlapping builds.
 run_mac_test_bundle() {
   local status=0
   if ! acquire_native_lock "macos-test:xctest:$1"; then
@@ -289,36 +287,6 @@ write_mac_test_summary() {
   return "$status"
 }
 
-# The reference-fixture watermark parity tests of Qwen3RuntimeTests (audit T13).
-# They compare the AudioSeal port with fixtures minted from the PyTorch
-# reference; the fixtures are not committed, so the tests skip unless
-# QWENVOICE_AUDIOSEAL_FIXTURES names a directory that holds them (ordinary CI
-# never does). Reads the runtime log the lane already has and says which
-# happened, so a run that skipped them never reads as parity evidence. The
-# path itself is never printed.
-AUDIOSEAL_PARITY_TESTS='testWholeBufferParityAgainstReferenceFixtures|testWindowedPathMatchesWholeBufferExactly'
-
-audioseal_parity_outcome() {
-  local log_path="$1" ran skipped
-  local test_case="Test Case '-\[Qwen3RuntimeTests\.AudioSealParityTests ($AUDIOSEAL_PARITY_TESTS)\]'"
-  ran="$(grep -cE "$test_case (passed|failed) " "$log_path" 2>/dev/null || true)"
-  skipped="$(grep -cE "$test_case skipped " "$log_path" 2>/dev/null || true)"
-  ran="${ran:-0}"
-  skipped="${skipped:-0}"
-  if (( skipped > 0 )); then
-    if [[ -z "${QWENVOICE_AUDIOSEAL_FIXTURES:-}" ]]; then
-      printf 'skipped (%s of %s tests: QWENVOICE_AUDIOSEAL_FIXTURES is unset)\n' "$skipped" "$((ran + skipped))"
-    else
-      printf 'skipped (%s of %s tests: the QWENVOICE_AUDIOSEAL_FIXTURES directory holds no parity fixtures)\n' \
-        "$skipped" "$((ran + skipped))"
-    fi
-  elif (( ran > 0 )); then
-    printf 'ran (%s tests against the reference fixtures)\n' "$ran"
-  else
-    printf 'not run (the runtime tests never reached them)\n'
-  fi
-}
-
 # SwiftPM diagnostics can be written between fragments of an XCTest stdout line.
 # Keep both streams verbatim, with only verdict stdout entering the parser.
 run_runtime_test_command() {
@@ -341,13 +309,11 @@ write_mac_coverage() {
     return 1
   fi
   xcrun llvm-profdata merge -sparse "$artifacts"/profraw/*.profraw -o "$profdata" || return 1
-  local objects=()
   local core_binary="$products/VocelloCoreTests.xctest/Contents/MacOS/VocelloCoreTests"
-  [[ -x "$core_binary" ]] && objects+=(-object "$core_binary")
-  (( ${#objects[@]} > 0 )) || { warn "coverage: no instrumented test binaries found"; return 1; }
+  [[ -x "$core_binary" ]] || { warn "coverage: no instrumented test binary found"; return 1; }
   xcrun llvm-cov export -format=text -summary-only -instr-profile "$profdata" \
     -ignore-filename-regex='(/Tests/|/\.build/|/SourcePackages/|/DerivedData/|/build/|/Packages/VocelloQwen3Core/Tests/)' \
-    "${objects[@]:1}" "${objects[1]}" > "$artifacts/coverage.json" 2>"$artifacts/coverage.err" || {
+    "$core_binary" > "$artifacts/coverage.json" 2>"$artifacts/coverage.err" || {
       warn "coverage: llvm-cov export failed (see $artifacts/coverage.err)"; return 1; }
   python3 "$LANE_DATA" coverage-summary \
     "$artifacts/coverage.json" "$artifacts/coverage-summary.txt" "$ROOT_DIR"
@@ -589,7 +555,7 @@ cmd_profile() {
     profile_length="long"
     profile_warm="0"
   elif [[ "$kind" == "metal" ]]; then
-    # Metal System Trace captures MLX GPU command buffers and shader kernels
+    # Metal System Trace captures native GPU command buffers and shader kernels
     # for Instruments / axiom_xcprof analysis (DW-04); 1 cold + 1 warm medium
     # take keeps raw trace size bounded.
     profile_length="medium"
@@ -939,12 +905,42 @@ EOF
   esac
 }
 
+# Query the same configuration under the native lock. Swift Build emits one
+# XCTest product per test target. Older layouts use the package test runner.
+# Never scan another cache or accept a missing or ambiguous binary.
+swiftpm_test_product() {
+  local package="$1" cache="$2" configuration="$3" target="$4" aggregate="$5"
+  local bin name binary="" candidate
+  bin="$(swift build --package-path "$package" --scratch-path "$cache" \
+    --configuration "$configuration" --show-bin-path)" || return 1
+  if [[ ! -d "$bin" || "$bin" != "$cache/"* ]]; then
+    warn "missing or unexpected SwiftPM products directory for $target"
+    return 1
+  fi
+  for name in "$target" "$aggregate"; do
+    candidate="$bin/$name.xctest/Contents/MacOS/$name"
+    [[ -f "$candidate" ]] || continue
+    if [[ -n "$binary" ]]; then
+      warn "multiple SwiftPM test products for $target"
+      return 1
+    fi
+    binary="$candidate"
+  done
+  if [[ -z "$binary" ]]; then
+    warn "missing SwiftPM test product for $target"
+    return 1
+  fi
+  assert_macho_arm64_only "$binary" "$target" >&2 || return 1
+  printf '%s\n' "$binary"
+}
+
 # Metal 4 is a separate SwiftPM package. Its installed-weight tests include
 # timing canaries, so keep them out of ordinary checks and behind host preflight.
 cmd_metal_test() {
   local package="$ROOT_DIR/Packages/VocelloMetal4Core" cache="$QVOICE_SWIFTPM_METAL4_CACHE"
   local only="" installed=0 status=0 summary=0 out
   local action=require before="" verifier="$SCRIPT_DIR/lib/metal_test_evidence.py"
+  local product="" product_sha=""
   local -a flags=(--configuration release -Xswiftc -enable-testing)
   while (( $# )); do
     case "$1" in
@@ -975,12 +971,15 @@ cmd_metal_test() {
       flags+=(--filter "[.]$only/")
     fi
   fi
-  mkdir -p "$QVOICE_ARTIFACTS_MACOS/tests"
-  out="$(mktemp -d "$QVOICE_ARTIFACTS_MACOS/tests/mac-metal-$(date +%Y%m%d-%H%M%S)-XXXXXXXX")"
+  out="$(mac_test_directory mac-metal)" || return 1
   note "metal-test: ${only:-all} (installed=$installed) · ${out##*/}"
-  if [[ -z "$only" && "$installed" == 0 ]]; then
-    before="$(python3 "$verifier" fingerprint)" || return 3
+  local -a evidence=()
+  if [[ -n "$only" || "$installed" == 1 ]]; then
+    action=selected
+    if [[ -n "$only" ]]; then evidence+=(--only "$only"); fi
+    if (( installed )); then evidence+=(--installed); fi
   fi
+  before="$(python3 "$verifier" fingerprint)" || return 3
   acquire_native_lock "macos-test:swiftpm-metal4" || return 1
   if ensure_swiftpm_scratch_location "$package" "$cache"; then
     run_with_deadline "$(mac_test_deadline_seconds)" "$out/metal.log" \
@@ -989,30 +988,85 @@ cmd_metal_test() {
   else
     status=1
   fi
+  if (( status == 0 )); then
+    if product="$(swiftpm_test_product "$package" "$cache" release VocelloMetal4CoreTests VocelloMetal4CorePackageTests)" \
+        && product_sha="$(shasum -a 256 "$product")"; then
+      evidence+=(--product-sha256 "${product_sha%% *}")
+    else
+      status=3
+    fi
+  fi
   release_native_lock
   write_mac_test_summary "$out/metal.log" || summary=$?
-  if (( summary == 0 )); then
-    python3 - "$out/metal.test-results.json" <<'PYTHON' || summary=$?
+  local details=audioseal_parity=unverified
+  if (( status == 0 && summary == 0 )); then
+    python3 "$verifier" "$action" --before "$before" --summary "$out/metal.test-results.json" \
+      ${evidence[@]+"${evidence[@]}"} || summary=$?
+    if (( summary == 0 )); then
+      details="$(python3 - "$out/metal-execution.json" <<'PYTHON'
+import hashlib
 import json
-import sys
 from pathlib import Path
+import sys
 
-counts = json.loads(Path(sys.argv[1]).read_text())["counts"]
-print("metal-test:", counts["passed"], "passed,", counts["failed"], "failed,", counts["skipped"], "skipped")
-sys.exit(3 if not counts["passed"] or counts["failed"] else 0)
+data = Path(sys.argv[1]).read_bytes()
+result = json.loads(data)["audioSealParity"]
+print(f"audioseal_parity=synthetic {result['synthetic']}, installed {result['installed']}")
+print(f"metal_execution_sha256={hashlib.sha256(data).hexdigest()}")
 PYTHON
-  fi
-  if [[ -n "$before" ]] && (( status == 0 && summary == 0 )); then
-    python3 "$verifier" "$action" --before "$before" --summary "$out/metal.test-results.json" || summary=$?
+)" || summary=3
+    fi
   fi
   printf 'metal=%s\nmetal_summary=%s\ninstalled=%s\nselection=%s\n' \
     "$status" "$summary" "$installed" "${only:-all}" > "$out/verdict.txt"
+  printf '%s\n' "$details" >> "$out/verdict.txt"
   python3 "$SCRIPT_DIR/lane_ledger.py" record "$out" >&2 2>/dev/null || true
   if (( status || summary )); then
     warn "metal-test failed or incomplete · ${out##*/}"
     if (( status )); then return "$status"; fi
     return "$summary"
   fi
+}
+
+# The native lock serializes commands, not the interval before a build or
+# after a test while its summary is parsed. Every invocation owns its files.
+mac_test_directory() {
+  local root="$QVOICE_ARTIFACTS_MACOS/tests"
+  mkdir -p "$root" || return 1
+  mktemp -d "$root/$1-$(date +%Y%m%d-%H%M%S)-XXXXXXXX"
+}
+
+# Compatibility names point through one atomically replaced directory link.
+# No test or summary writer opens any of these links for output.
+publish_core_test_links() {
+  python3 - "$1" <<'PYTHON'
+import os
+from pathlib import Path
+import shutil
+import sys
+
+run = Path(sys.argv[1])
+latest = "core-test-latest"
+for name, target in (
+    ("core-test-build.log", f"{latest}/xcode-test-build.log"),
+    ("core-test.log", f"{latest}/core.log"),
+    ("core-test.test-results.json", f"{latest}/core.test-results.json"),
+    ("core-test.main-thread-checker.txt", f"{latest}/core.main-thread-checker.txt"),
+    ("core-test.verdict.txt", f"{latest}/verdict.txt"),
+    (latest, run.name),
+):
+    destination = run.parent / name
+    if destination.is_symlink() and os.readlink(destination) == target:
+        continue
+    if destination.is_file() and not destination.is_symlink():
+        # Save the last pre-migration logs before installing the aliases.
+        prior = run / "legacy"
+        prior.mkdir(exist_ok=True)
+        shutil.copyfile(destination, prior / name)
+    staged = run / f".publish-{name}"
+    staged.symlink_to(target)
+    os.replace(staged, destination)
+PYTHON
 }
 
 # core-test: VocelloCoreTests (core semantics + host-runnable iOS policy, no models).
@@ -1035,18 +1089,31 @@ cmd_core_test() {
   else
     note "core-test: VocelloCoreTests (QwenVoiceCore + iOS policy semantics, no models)"
   fi
-  local build_log="$QVOICE_ARTIFACTS_MACOS/tests/core-test-build.log"
-  local test_log="$QVOICE_ARTIFACTS_MACOS/tests/core-test.log"
-  rm -f "$test_log" "${test_log%.log}.test-results.json" "${test_log%.log}.verdict.txt"
+  local artifacts
+  artifacts="$(mac_test_directory mac-core)" || return 1
+  local build_log="$artifacts/xcode-test-build.log" test_log="$artifacts/core.log"
+  note "core-test evidence · ${artifacts##*/}"
   set +e
   local build_st=0 st=0 summary_st=0 iteration=0
+  local -a prior_logs=()
   build_mac_test_bundles "$build_log" || build_st=$?
   if (( build_st == 0 )); then
-    # Each iteration overwrites the log and its summary, so after a failure they are the
-    # failing iteration's.
+    # Stop at the first failure so its own log and verdict stay together.
     while (( iteration < repeat && st == 0 && summary_st == 0 )); do
       iteration=$((iteration + 1))
       (( repeat == 1 )) || note "core-test: iteration $iteration of $repeat"
+      if (( iteration > 1 )); then
+        # Keep the preceding success. A runner that produces no new log must
+        # not inherit the preceding iteration's result.
+        prior_logs=("$test_log" "$artifacts/core.test-results.json")
+        if [[ -f "$artifacts/core.main-thread-checker.txt" ]]; then
+          prior_logs+=("$artifacts/core.main-thread-checker.txt")
+        fi
+        if ! mkdir -p "$artifacts/previous" || ! mv "${prior_logs[@]}" "$artifacts/previous/"; then
+          summary_st=3
+          break
+        fi
+      fi
       run_mac_test_bundle VocelloCoreTests "$test_log" 0 "$test_filter" || st=$?
       write_mac_test_summary "$test_log" || summary_st=$?
     done
@@ -1055,10 +1122,12 @@ cmd_core_test() {
   fi
   set -e
   printf 'build=%s\ncore=%s\ncore_summary=%s\n' "$build_st" "$st" "$summary_st" \
-    > "${test_log%.log}.verdict.txt"
+    > "$artifacts/verdict.txt"
   if (( repeat > 1 )); then
-    printf 'repeat=%s\niterations=%s\n' "$repeat" "$iteration" >> "${test_log%.log}.verdict.txt"
+    printf 'repeat=%s\niterations=%s\n' "$repeat" "$iteration" >> "$artifacts/verdict.txt"
   fi
+  publish_core_test_links "$artifacts" || warn "core-test evidence saved but latest links could not be updated"
+  python3 "$SCRIPT_DIR/lane_ledger.py" record "$artifacts" >&2 2>/dev/null || true
   if (( st == 0 && summary_st == 0 )); then
     if (( repeat > 1 )); then
       note "core-test PASS ($iteration of $repeat iterations)"
@@ -1066,29 +1135,25 @@ cmd_core_test() {
       note "core-test PASS"
     fi
   elif (( build_st != 0 )); then
-    warn "core-test BUILD FAIL (see build/artifacts/macos/tests/core-test-build.log)"
+    warn "core-test BUILD FAIL (see $build_log)"
   elif (( repeat > 1 )); then
-    warn "core-test FAIL on iteration $iteration of $repeat (see build/artifacts/macos/tests/core-test.log)"
+    warn "core-test FAIL on iteration $iteration of $repeat (see $test_log)"
   else
-    warn "core-test FAIL (see build/artifacts/macos/tests/core-test.log)"
+    warn "core-test FAIL (see $test_log)"
   fi
   (( st != 0 )) || st="$summary_st"
   return "$st"
 }
 
-# Thread Sanitizer characterization deliberately excludes execution of the
-# MLX/Metal runtime test bundle: the owned deterministic core is the stable CPU
-# subset, while MLX has its own single-owner/runtime tests. Xcode may still
-# compile linked package targets while building the host.
+# Thread Sanitizer runs the deterministic CPU subset. The separate Metal
+# package exercises GPU execution. Xcode still compiles linked targets.
 # Since 2026-09-14 the push workflow runs this lane as a required job (blocking,
 # config/tsan-policy.json) and the nightly keeps a cold run; both retain the logs.
 cmd_tsan() {
   [[ $# -eq 0 ]] || die "tsan accepts no arguments"
-  local run_id
-  run_id="tsan-$(date +%Y%m%d-%H%M%S)"
-  local artifacts="$QVOICE_ARTIFACTS_MACOS/tests/$run_id"
+  local artifacts
+  artifacts="$(mac_test_directory tsan)" || return 1
   local build_st=0 core_st=0 core_summary_st=0
-  mkdir -p "$artifacts"
   note "tsan: deterministic core subset"
   set +e
   QWENVOICE_ENABLE_TSAN=1 build_mac_test_bundles "$artifacts/build.log" || build_st=$?
@@ -1558,15 +1623,10 @@ cmd_test() {
     esac
   done
   (( coverage && shipped )) && die "--coverage and --shipped-config measure different builds; pass one"
-  local run_id
-  # A shipped-configuration run is its own lane in the ledger (mac-shipped-*), never a deterministic run.
-  if (( shipped )); then
-    run_id="mac-shipped-$(date +%Y%m%d-%H%M%S)"
-  else
-    run_id="mac-test-$(date +%Y%m%d-%H%M%S)"
-  fi
-  local artifacts="$QVOICE_ARTIFACTS_MACOS/tests/$run_id"
-  mkdir -p "$artifacts"
+  local artifacts prefix=mac-test
+  # Shipped configuration stays separate in the lane ledger.
+  if (( shipped )); then prefix=mac-shipped; fi
+  artifacts="$(mac_test_directory "$prefix")" || return 1
   local test_build_st=0 core_st=0 runtime_st=0 coverage_st=0
   local core_summary_st=0 runtime_summary_st=0
   local products="$QVOICE_XCODE_MACOS_DERIVED/Build/Products/Release"
@@ -1579,7 +1639,7 @@ cmd_test() {
   if (( shipped )); then
     # The release values project.yml gives the owned targets, with testability kept for
     # @testable imports. Like --coverage it rebuilds the shared arena.
-    note "test: shipped configuration — owned code -O whole-module, runtime package in release with TF32 on"
+    note "test: shipped configuration — owned code -O whole-module, facade package in release with testability enabled"
     QVOICE_OWNED_DEV_SETTINGS=(
       QVOICE_OWNED_SWIFT_OPTIMIZATION=-O
       QVOICE_OWNED_SWIFT_COMPILATION_MODE=wholemodule
@@ -1603,18 +1663,10 @@ cmd_test() {
     core_st="$test_build_st"
   fi
 
-  note "test: Qwen3RuntimeTests (owned core runtime, seeded Metal fixture)"
+  note "test: Qwen3RuntimeTests (compatibility facade contracts)"
   local runtime_package="$ROOT_DIR/Packages/VocelloQwen3Core"
-  # SwiftPM in Xcode 27 (Swift 6.4) defaults to the Swift Build engine, whose
-  # bin path is a different layout and which does not assemble the XCTest
-  # bundle for --build-tests, so the lane keeps the classic engine while the
-  # toolchain still offers the switch (2026-09-15). Toolchains without the
-  # option (the pinned CI Xcode) are classic already; bash 3.2 needs the
-  # guarded expansion for an empty array under set -u.
-  local -a swiftpm_engine=()
-  if swift build --help 2>/dev/null | grep -q -- '--build-system'; then
-    swiftpm_engine=(--build-system native)
-  fi
+  # Use the same SwiftPM engine and invocation for building and running.
+  # Verify the resulting XCTest binary before sealing the run's receipt.
   # The runtime package's build: debug normally, release with -enable-testing under
   # --shipped-config. Instrumentation only under --coverage.
   local runtime_configuration=debug runtime_optimization=Onone
@@ -1635,46 +1687,30 @@ cmd_test() {
     echo "could not acquire the host native lock ($QVOICE_NATIVE_LOCK)" > "$artifacts/runtime.log"
   fi
   if (( runtime_locked )) \
-      && ensure_swiftpm_scratch_location "$runtime_package" "$QVOICE_SWIFTPM_RUNTIME_CACHE" \
-      && swift build --package-path "$runtime_package" \
+      && ensure_swiftpm_scratch_location "$runtime_package" "$QVOICE_SWIFTPM_RUNTIME_CACHE"; then
+    local runtime_product=""
+    run_with_deadline "$(mac_test_deadline_seconds)" "$artifacts/runtime.log" \
+      run_runtime_test_command "$artifacts/runtime.log" \
+      swift test --package-path "$runtime_package" \
       --scratch-path "$QVOICE_SWIFTPM_RUNTIME_CACHE" --configuration "$runtime_configuration" \
-      ${swiftpm_engine[@]+"${swiftpm_engine[@]}"} \
-      --build-tests \
       ${runtime_flags[@]+"${runtime_flags[@]}"} \
-      > "$artifacts/runtime-build.log" 2>&1; then
-    local runtime_bin
-    runtime_bin="$(swift build --package-path "$runtime_package" \
-      --scratch-path "$QVOICE_SWIFTPM_RUNTIME_CACHE" --configuration "$runtime_configuration" \
-      ${swiftpm_engine[@]+"${swiftpm_engine[@]}"} \
-      ${runtime_flags[@]+"${runtime_flags[@]}"} \
-      --show-bin-path 2>/dev/null)"
-    if assert_macho_arm64_only \
-        "$runtime_bin/MLXAudioPackageTests.xctest/Contents/MacOS/MLXAudioPackageTests" \
-        "MLXAudioPackageTests"; then
-      run_with_deadline "$(mac_test_deadline_seconds)" "$artifacts/runtime.log" \
-        run_runtime_test_command "$artifacts/runtime.log" \
-        swift test --package-path "$runtime_package" \
-        --scratch-path "$QVOICE_SWIFTPM_RUNTIME_CACHE" --configuration "$runtime_configuration" \
-        ${swiftpm_engine[@]+"${swiftpm_engine[@]}"} \
-        --skip-build \
-        ${runtime_flags[@]+"${runtime_flags[@]}"} \
-        "${runtime_selection[@]}" || runtime_st=$?
-      write_mac_test_summary "$artifacts/runtime.log" || runtime_summary_st=$?
-      if (( coverage )); then
-        local codecov_path
-        codecov_path="$(swift test --package-path "$runtime_package" \
-          --scratch-path "$QVOICE_SWIFTPM_RUNTIME_CACHE" --configuration debug \
-          ${swiftpm_engine[@]+"${swiftpm_engine[@]}"} \
-          --show-codecov-path 2>/dev/null || true)"
-        if [[ -n "$codecov_path" && -f "$codecov_path" ]]; then
-          cp "$codecov_path" "$artifacts/coverage-runtime.json"
-        else
-          warn "coverage: SwiftPM codecov export not found"
-          coverage_st=1
-        fi
+      "${runtime_selection[@]}" || runtime_st=$?
+    write_mac_test_summary "$artifacts/runtime.log" || runtime_summary_st=$?
+    if (( runtime_st == 0 && runtime_summary_st == 0 )); then
+      runtime_product="$(swiftpm_test_product "$runtime_package" "$QVOICE_SWIFTPM_RUNTIME_CACHE" \
+        "$runtime_configuration" Qwen3RuntimeTests MLXAudioPackageTests)" || runtime_st=$?
+    fi
+    if (( coverage )); then
+      local codecov_path
+      codecov_path="$(swift test --package-path "$runtime_package" \
+        --scratch-path "$QVOICE_SWIFTPM_RUNTIME_CACHE" --configuration debug \
+        --show-codecov-path 2>/dev/null || true)"
+      if [[ -n "$codecov_path" && -f "$codecov_path" && "$runtime_st" == 0 && "$runtime_summary_st" == 0 ]]; then
+        cp "$codecov_path" "$artifacts/coverage-runtime.json" || coverage_st=$?
+      else
+        warn "coverage: SwiftPM codecov export unavailable"
+        coverage_st=1
       fi
-    else
-      runtime_st=1
     fi
     if (( runtime_st == 0 && runtime_summary_st == 0 )); then
       local runtime_configuration_label=Debug
@@ -1682,7 +1718,7 @@ cmd_test() {
       write_build_provenance "$QVOICE_SWIFTPM_RUNTIME_CACHE/last-build.json" \
         "scripts/macos_test.sh runtime" Qwen3RuntimeTests "$runtime_configuration_label" \
         "platform=macOS,arch=arm64" arm64 "$runtime_optimization" unsigned \
-        "$QVOICE_SWIFTPM_RUNTIME_CACHE" "$QVOICE_SWIFTPM_RUNTIME_CACHE" \
+        "$QVOICE_SWIFTPM_RUNTIME_CACHE" "$QVOICE_SWIFTPM_RUNTIME_CACHE" "$runtime_product" \
         || runtime_st=$?
     fi
   else
@@ -1696,10 +1732,7 @@ cmd_test() {
   printf 'test_build=%s\ncore=%s\nruntime=%s\ncore_summary=%s\nruntime_summary=%s\n' \
     "$test_build_st" "$core_st" "$runtime_st" "$core_summary_st" "$runtime_summary_st" \
     > "$artifacts/verdict.txt"
-  # Whether the reference-fixture watermark parity tests ran or skipped (audit
-  # T13): reported beside the statuses, never a verdict input.
-  printf 'audioseal_parity=%s\n' "$(audioseal_parity_outcome "$artifacts/runtime.log")" \
-    >> "$artifacts/verdict.txt"
+  printf 'audioseal_parity=outside host suite (use metal-test)\n' >> "$artifacts/verdict.txt"
   if (( coverage )); then
     # Non-blocking in this pass: coverage is measured and retained, never a verdict input.
     if (( coverage_st == 0 )) && [[ -f "$artifacts/coverage-summary.txt" ]]; then

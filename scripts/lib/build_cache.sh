@@ -536,7 +536,7 @@ ensure_swiftpm_scratch_location() {
     [[ ! -f "$marker" ]] || IFS= read -r recorded < "$marker" || true
     if [[ "$recorded" != "$expected" ]] \
         && find "$scratch_path" -mindepth 1 -maxdepth 1 -type d \
-            \( -name '*-apple-*' -o -name debug -o -name release \) \
+            \( -name '*-apple-*' -o -name debug -o -name release -o -name out \) \
             -print -quit | grep -q .; then
         echo "==> Invalidating relocated SwiftPM build products in $scratch_path"
         swift package --package-path "$package_path" --scratch-path "$scratch_path" clean \

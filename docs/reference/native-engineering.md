@@ -155,9 +155,18 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
   `MacStudioSingleTakeGenerationHooks` (timeline, playback handoff, History, telemetry merge) and
   `MacStudioGenerationActions` starts each take from the view's immutable plan and cancels through the
   engine barrier (both on `MacStudioSingleTakeRunner`); no view starts or holds a generation task.
-  Line batch loops the same executor through `MacLineBatchRunner`; long-form runs the iOS
-  `IOSLongFormCoordinator` with `MacStudioLongFormPlatformHooks`; both are owned by `MacAppModel` and
-  the batch sheet (`MacBatchGenerationSheet`) only projects their state.
+- **Line batches have two execution paths.** `MacLineBatchRunner` reads
+  `TTSEngineStore.preferredParallelBatchSize`. The 8 GB Mac tier uses one slot.
+  The 16 GB and higher tiers allow up to four. A single selected line runs through
+  `IOSSingleTakeGenerationExecutor`. Two to four consecutive selected lines use
+  `TTSEngineStore.generateBatch`. Only the lead can preview. Each line keeps its
+  own output path, generation ID, Fast QC, History and telemetry. The runner checks
+  cancellation and the active attempt before accepting each result. Saved lines
+  survive a sibling failure. Retry preserves their positions and selects unfinished
+  work. Cover both paths when changing acceptance or recovery.
+- **Batch ownership.** `MacAppModel` owns the line runner and the long-form
+  `IOSLongFormCoordinator` with `MacStudioLongFormPlatformHooks`.
+  `MacBatchGenerationSheet` displays their state.
 - **Requests are built by `MacStudioGenerationRequestFactory`** so language, identity, seed and
   prompt are testable before the engine call (every take samples as Expressive, RF-58). Reference
   language is conditioning metadata only: Clone Auto follows the target script, an explicit Studio

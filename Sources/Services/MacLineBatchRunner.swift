@@ -3,12 +3,11 @@ import Observation
 import QwenVoiceCore
 import VocelloSharedPolicies
 
-/// The macOS line batch: one ordinary Studio take per line, looped over the
-/// shared `IOSSingleTakeGenerationExecutor` with `MacStudioSingleTakeGenerationHooks`
-/// (timeline, live-preview handoff, History append, telemetry merge, cancelled
-/// output removal), under one attempt of the mode's `StudioGenerationCoordinator`
-/// so the canvas locks exactly as during a single take. Owned by `MacAppModel`
-/// like the long-form `IOSLongFormCoordinator`; the batch sheet renders it.
+/// One Studio output per selected line under a single coordinator attempt.
+/// A lone line uses `IOSSingleTakeGenerationExecutor`. Consecutive eligible
+/// lines use `TTSEngineStore.generateBatch` with lead-only preview and
+/// per-slot acceptance through `MacStudioSingleTakeGenerationHooks`.
+/// `MacAppModel` owns the runner and the batch sheet displays its state.
 /// Cancellation goes through the engine barrier the way the long-form
 /// coordinator cancels: the store's typed cancellation closes the attempt of a
 /// user cancel, and a batch the engine cancelled closes its own (A14-01).

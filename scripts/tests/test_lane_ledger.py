@@ -83,6 +83,9 @@ class LaneLedgerTests(unittest.TestCase):
         (run / "runtime.test-results.json").unlink()
         self.assertEqual(LEDGER.entry_for(run)["verdict"], "incomplete")
 
+    def test_focused_core_checks_do_not_count_as_full_deterministic_runs(self) -> None:
+        self.assertEqual(LEDGER.lane_name(Path("mac-core-20261212-070000-abcdefgh"), None), "macos-core")
+
     def test_metal_runs_are_separate_from_deterministic_and_shipped_runs(self) -> None:
         self.assertEqual(LEDGER.lane_name(Path("mac-metal-20261211-190000-abcdefgh"), None), "macos-metal")
 

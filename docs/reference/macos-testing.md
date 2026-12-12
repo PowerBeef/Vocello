@@ -45,19 +45,31 @@ request). None of them needs UI execution, installed generation models, or relea
 `scripts/macos_test.sh test` writes each bundle's raw log plus a structured summary next to it
 (`core.test-results.json`, `runtime.test-results.json`, produced by
 `scripts/lib/xctest_summary.py`, the same writer the XCUITest lanes use) and `verdict.txt` under
-`build/artifacts/macos/tests/<run>/`. The bundles run through the direct `xcrun xctest` runner on
+`build/artifacts/macos/tests/<run>/`. The host bundle runs through the direct `xcrun xctest` runner on
 purpose (originally adopted under Xcode 26.6, which could compile and then wait indefinitely before
 spawning `xctest` for these hostless bundles through `xcodebuild`, and retained after the 2026-11-20
 `DW-04` cutover to GA Xcode 27.2), so no `.xcresult` is produced for this lane.
 
-On the 4.0 candidate, `scripts/dev.sh test --all` includes the host tests and the
-`Qwen3RuntimeTests` facade suite. The runner's `audioseal_parity=` line refers to the retired
-3.x fixture tests. A value of `not run` there does not establish current AudioSeal coverage.
+On the 4.0 candidate, `scripts/dev.sh test --all` runs the host tests and the
+`Qwen3RuntimeTests` compatibility suite. The latter builds and runs with `swift test`
+in the owned scratch directory. The lane checks the arm64 product and includes its
+digest in the build receipt. The host verdict marks AudioSeal parity outside its
+scope. Older host logs referring to the retired 3.x fixtures cannot establish current
+coverage.
+
+A focused `scripts/dev.sh test --only Class[/test]` keeps its build, runner log,
+structured summary and verdict in its own `mac-core-*` directory. For repeated
+selections the top level holds the last iteration reached and `previous/` holds the
+preceding success. A failed iteration ends the run. The `core-test-latest` link
+updates on completion. The legacy `core-test*` log, summary and verdict names point
+through that link. Use `QVOICE_MAIN_THREAD_CHECKER=1` for the report-only checker.
+The host run records its count next to the matching log in `core.main-thread-checker.txt`.
+Read the named run directory when comparing different runs.
 
 For the current implementation run `scripts/dev.sh test --metal --only AudioSealMetal4Tests`.
 [The Metal suite](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/AudioSealMetal4Tests.swift)
 includes synthetic golden comparisons, windowing, error cases and scratch reuse. The
-installed-weight test is separate and excluded by default. See the
+installed-weight test needs `--installed`. Read that run’s `metal-execution.json` for the two parity outcomes. See the
 [testing runbook](testing-runbook.md#metal-4-package-tests) before an installed-model run.
 
 `scripts/macos_test.sh test --coverage` is opt-in and non-blocking: it builds the bundles with

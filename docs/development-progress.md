@@ -35,6 +35,10 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   cover the current procedures. The [README preview](../README.md#whats-next-for-vocello)
   derives the figures from four separate optimized runs. Their comparison keys differ, so
   the results do not support a controlled 3.2.1 to 4.0 speedup claim.
+- **December 12 remediation.** The maintainer requested wireless iPhone development followed by
+  fixes from the review of `8bb7345b`. Use [wireless testing](reference/ios-device-testing.md#wireless-testing-and-benchmarking)
+  after pairing. Check `scripts/ios_device.sh connection` before a lane. Instruments remains
+  wired. Prioritize CLI replay integrity and unique Mac batch destinations before qualification.
 - **QC continuity.** `scripts/dev.sh qc runtimes verify` checks the installed environments.
   The new runner and G2P identities invalidate previous cache hits. The synthetic feature checks
   matched across environments. They establish no full model, quality or threshold equivalence.

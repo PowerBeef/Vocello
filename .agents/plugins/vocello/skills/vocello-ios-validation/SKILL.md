@@ -18,8 +18,9 @@ substitute another driver.
 
 Before a measured lane join/stop all subagents (see client-specific checks in `AGENTS.md`), commit the
 checkpoint, check `scripts/dev.sh doctor` (which reports read-only iOS platform support and signing
-status), and probe reachability with `python3 scripts/lib/ios_coredevice_probe.py probe`; never print
-device IDs. Before any phone lane quit iPhone Mirroring (`scripts/ios_device.sh mirroring stop`):
+status). Prefer the paired iPhone over Wi-Fi. Run `scripts/ios_device.sh connection` and check
+for a live local-network link and an unlocked phone. Never print device IDs. Only Instruments
+profiling needs USB after pairing. Before any phone lane quit iPhone Mirroring (`scripts/ios_device.sh mirroring stop`):
 XCUITest breaks under it and `ui-preflight` refuses while it runs; the phone must then be unlocked.
 When lifecycle tracking is unavailable, declare `--lead-only` (or `QVOICE_LEAD_ONLY=1`) only after
 joining all workers. Explain the lane and expected device interaction, then run

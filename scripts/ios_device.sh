@@ -16,6 +16,7 @@
 #
 # Usage:
 #   scripts/ios_device.sh [--lead-only] <command>  # --lead-only works before or after the subcommand
+#   scripts/ios_device.sh connection               # paired iPhone over Wi-Fi or USB, no device identifiers
 #   scripts/ios_device.sh doctor                   # environment + device preflight
 #   scripts/ios_device.sh build [--optimized]      # signed device build (-Onone owned, or -O wholemodule)
 #   scripts/ios_device.sh install                 # install the built app
@@ -25,7 +26,7 @@
 #   scripts/ios_device.sh pull [dest]             # pull the app-container diagnostics mirror
 #   scripts/ios_device.sh pull DEST --subtree NAME... [--optional-subtree NAME...]
 #                                                 # pull only those diagnostics subtrees
-#   scripts/ios_device.sh bench [spec] [--label RUN_ID] [--memory-profile PROFILE]
+#   scripts/ios_device.sh bench [spec] [--no-publish] [--label RUN_ID] [--memory-profile PROFILE]
 #                               [--voice-id SAVED_VOICE_ID]
 #   scripts/ios_device.sh lang-bench [--subset quick|full] [--label RUN_ID]
 #                               [--diagnostic-cohort[=PATH]]
@@ -319,56 +320,10 @@ build_sign_args() {
   fi
 }
 
-# Resolve the target device id. Prefer $QVOICE_IOS_DEVICE_ID; otherwise auto-pick a
-# connected/paired CoreDevice (prefers "iPhone 17 Pro" when multiple are paired).
+# Share physical-phone selection with XCUITest. A network tunnel may open on
+# the first operation. Never choose among multiple reachable phones by name.
 resolve_device() {
-  if [[ -n "${QVOICE_IOS_DEVICE_ID:-}" ]]; then
-    printf '%s' "$QVOICE_IOS_DEVICE_ID"
-    return
-  fi
-  local tmp; tmp="$(mktemp)"
-  xcrun devicectl list devices --json-output "$tmp" >/dev/null 2>&1 \
-    || die "devicectl could not list devices (is Xcode 27 installed?)"
-  local id
-  id="$(python3 - "$tmp" <<'PY'
-import json, sys
-data = json.load(open(sys.argv[1]))
-devs = (data.get("result") or {}).get("devices") or []
-def connected(d):
-    cp = d.get("connectionProperties") or {}
-    return cp.get("pairingState") == "paired" or cp.get("tunnelState") in ("connected", "available")
-# Xcode 27 CoreDevice also lists Simulator runtimes as paired devices; the lanes drive the
-# physical iPhone only, as scripts/lib/ios_coredevice_probe.py does.
-cands = [d for d in devs if connected(d)
-         and (d.get("hardwareProperties") or {}).get("reality") != "simulated"]
-if not cands:
-    sys.exit(3)
-preferred = "iPhone 17 Pro"
-for d in cands:
-    props = d.get("deviceProperties") or {}
-    if props.get("name") == preferred:
-        print(d.get("identifier", ""))
-        sys.exit(0)
-if len(cands) == 1:
-    print(cands[0].get("identifier", ""))
-else:
-    for d in cands:
-        props = d.get("deviceProperties") or {}
-        raw_id = str(d.get("identifier") or "")
-        redacted = f"…{raw_id[-4:]}" if len(raw_id) > 8 else "configured"
-        sys.stderr.write(f"  {redacted}  {props.get('name','?')}\n")
-    sys.exit(4)
-PY
-)" || {
-    local code=$?
-    rm -f "$tmp"
-    [[ $code -eq 3 ]] && die "no paired iPhone found — connect via USB + trust this Mac, or set QVOICE_IOS_DEVICE_ID"
-    [[ $code -eq 4 ]] && die "multiple devices found (above) — set QVOICE_IOS_DEVICE_ID to one"
-    die "device discovery failed"
-  }
-  rm -f "$tmp"
-  [[ -n "$id" ]] || die "could not resolve a device id"
-  printf '%s' "$id"
+  python3 "$ROOT_DIR/scripts/lib/ios_coredevice_probe.py" resolve
 }
 
 # xctrace and CoreDevice intentionally expose different identifiers for the
@@ -429,7 +384,7 @@ cmd_doctor() {
     rc=1
   fi
   local dev; dev="$(resolve_device)"
-  printf '  device: %s\n' "$dev" >&2
+  python3 "$ROOT_DIR/scripts/lib/ios_coredevice_probe.py" status --device "$dev" >&2 || rc=1
   if [[ -d "$APP_PATH" ]]; then
     printf '  app:   built (%s)\n' "$APP_PATH" >&2
     local ent; ent="$(codesign -d --entitlements :- "$APP_PATH" 2>/dev/null || true)"
@@ -2216,13 +2171,14 @@ PY
 cmd_bench() {
   require_team
   note "bench requires Built-in Voice (Speed) on device — confirm it in Settings → Models & Files → Voice Models before generation"
-  local spec="custom:speed:" label=""
+  local spec="custom:speed:" label="" no_publish=0
   # parse: first non-flag arg = spec; --label RUN_ID; --memory-profile <profile>;
   # --voice-id <saved-voice-id> is mandatory for clone diagnostics.
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --label) label="${2:-}"; shift 2 ;;
       --label=*) label="${1#*=}"; shift ;;
+      --no-publish) no_publish=1; shift ;;
       # Restriction simulation (memory dimension only): forwards
       # QVOICE_IOS_MEMORY_PROFILE so the app clamps its effective per-process
       # limit to the profile's entitled budget (iphone15pro → 5000 MB,
@@ -2240,6 +2196,12 @@ cmd_bench() {
   require_diagnostic_clone_voice "$spec"
   local run_id
   run_id="ios-engine-$(date -u +%Y%m%d-%H%M%S)-$(benchmark_nonce)"
+  # Pin one verified destination across build, install, launch and collection.
+  local selected
+  selected="$(resolve_device)" || die "cannot select the benchmark iPhone"
+  local -x QVOICE_IOS_DEVICE_ID="$selected"
+  python3 "$ROOT_DIR/scripts/lib/ios_coredevice_probe.py" status --device "$selected" >&2 \
+    || die "the iPhone must answer before a benchmark"
   local artifacts="$QVOICE_ARTIFACTS_IOS/engine-bench/$run_id"
   mkdir -p "$artifacts"
 
@@ -2325,6 +2287,10 @@ PY
     --run-id "$run_id" --evidence-manifest "$artifacts/benchmark-evidence.json" \
     --engine-only ${label:+--label "$label"} >&2 \
     || die "strict frozen telemetry summary failed for runID=$run_id"
+  if (( no_publish )); then
+    note "bench PASS (local, history unchanged) · $artifacts"
+    return 0
+  fi
   record_benchmark_history "$artifacts" >/dev/null \
     || die "device benchmark history publication failed"
   note "bench PASS · $artifacts"
@@ -3219,31 +3185,7 @@ cmd_preflight() {
     printf '  iphone-mirroring: OK (not running)\n' >&2
   fi
 
-  local dev; dev="$(resolve_device 2>/dev/null)" || dev=""
-  if [[ -z "$dev" ]]; then warn "  device: ✗ none resolved"; rc=1; else printf '  device: %s\n' "$(redact_device_id "$dev")" >&2; fi
-
-  if [[ -n "$dev" ]]; then
-    local tmp; tmp="$(mktemp)"
-    if xcrun devicectl list devices --json-output "$tmp" >/dev/null 2>&1; then
-      python3 - "$tmp" "$dev" <<'PY' >&2 || rc=1
-import json, sys
-data = json.load(open(sys.argv[1]))
-devs = (data.get("result") or {}).get("devices") or []
-m = next((d for d in devs if d.get("identifier") == sys.argv[2]), None)
-if not m:
-    print("  reachability: ✗ device not in devicectl list"); sys.exit(1)
-cp = m.get("connectionProperties") or {}
-tunnel, pairing = cp.get("tunnelState", ""), cp.get("pairingState", "")
-ok = tunnel in ("connected", "available") or pairing == "paired"
-print(f"  reachability: {'OK' if ok else 'FAIL'} tunnel={tunnel or '?'} pairing={pairing or '?'}")
-sys.exit(0 if ok else 1)
-PY
-    else
-      warn "  reachability: ✗ devicectl list failed"; rc=1
-    fi
-    rm -f "$tmp"
-    if ! guard_device_state "$dev"; then rc=1; fi
-  fi
+  python3 "$ROOT_DIR/scripts/lib/ios_coredevice_probe.py" status >&2 || rc=1
 
   local team; team="$(derive_team 2>/dev/null)"
   if [[ -n "$team" ]]; then
@@ -3413,6 +3355,7 @@ main() {
     *) vocello_use_selected_python "$ROOT_DIR" ;;
   esac
   case "$sub" in
+    connection) python3 "$ROOT_DIR/scripts/lib/ios_coredevice_probe.py" status ;;
     doctor)  cmd_doctor "$@" ;;
     build)   cmd_build "$@" ;;
     install) cmd_install "$@" ;;
@@ -3470,7 +3413,7 @@ main() {
       ;;
     help|-h|--help)
       sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' >&2 ;;
-    *) die "unknown subcommand '$sub' (try: doctor|build|install|launch|console|device-state|mirroring|pull|bench|lang-bench|delivery-reliability|voice-reliability|voice-reliability-export|speech-assets|enroll-clone-fixture|crashes|debug|logs|profile|memory|clone-conditioning|memory-field-report|preflight|gate|help)" ;;
+    *) die "unknown subcommand '$sub' (try: connection|doctor|build|install|launch|console|device-state|mirroring|pull|bench|lang-bench|delivery-reliability|voice-reliability|voice-reliability-export|speech-assets|enroll-clone-fixture|crashes|debug|logs|profile|memory|clone-conditioning|memory-field-report|preflight|gate|help)" ;;
   esac
 }
 

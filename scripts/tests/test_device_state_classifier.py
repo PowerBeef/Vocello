@@ -78,6 +78,30 @@ class CoreDeviceProbeTests(unittest.TestCase):
         }
         self.assertTrue(probe.summarize_device(device)["availableForDevelopment"])
 
+    def test_wireless_probe_checks_the_live_link_and_sanitizes_the_summary(self) -> None:
+        inventory = json.loads((FIXTURES / "devicectl-list-unavailable.json").read_text())
+        phone = inventory["result"]["devices"][0]
+        phone["capabilities"] = [{"featureIdentifier": "com.apple.coredevice.feature.connectdevice"}]
+        for lock, expected in (({"state": "known", "deviceLocked": False}, True),
+                               ({"state": "unknown", "error": "private failure"}, False)):
+            with unittest.mock.patch.object(probe, "list_devices_json", return_value=inventory), \
+                    unittest.mock.patch.object(probe, "query_lock_state", return_value=lock) as call:
+                core = probe.probe_coredevice(phone["identifier"])
+                call.assert_called_once_with(phone["identifier"])
+                self.assertEqual(core["reachable"], expected)
+                summary = probe.connection_status(core)
+                self.assertIn("Wi-Fi", summary)
+                for private in (phone["identifier"], phone["deviceProperties"]["name"], "private failure"):
+                    self.assertNotIn(private, summary)
+
+    def test_unpaired_and_non_phone_targets_are_ineligible_even_with_live_tunnels(self) -> None:
+        data = json.loads((FIXTURES / "devicectl-list-connected.json").read_text())
+        phone = data["result"]["devices"][0]
+        phone["connectionProperties"]["pairingState"] = "unpaired"
+        self.assertIsNone(probe.pick_device(data))
+        phone["hardwareProperties"]["deviceType"] = "iPad"
+        self.assertIsNone(probe.pick_device(data, phone["identifier"]))
+
     def test_lock_state_locked_fixture_shape(self) -> None:
         raw = json.loads((FIXTURES / "lockState-locked.json").read_text())
         lock = raw["result"]["lockState"]

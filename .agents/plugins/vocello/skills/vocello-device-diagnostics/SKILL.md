@@ -9,7 +9,8 @@ Apply this procedure to the verb and options the user asked for from `scripts/io
 
 Read `docs/reference/ios-device-testing.md` and `docs/reference/native-engineering.md`. Use
 `scripts/ios_device.sh help` to select its current verb; begin with `doctor`, `preflight`, or
-`device-state --json-v2` when the environment is uncertain. Prefer retained logs and crashes first.
+the privacy-safe `scripts/ios_device.sh connection` when the environment is uncertain. Prefer
+the paired Wi-Fi link for tests and benchmarks. Use `bench --no-publish` for local probes. Prefer retained logs and crashes first.
 Run only the relevant `scripts/ios_device.sh <verb> <options>` (for profiling, use
 `profile --kind cpu|memory|metal|witness` over wired USB — Wi-Fi CoreDevice drops `xctrace` — where
 `metal` captures an Instruments Metal System Trace and `witness` captures an untimed signpost

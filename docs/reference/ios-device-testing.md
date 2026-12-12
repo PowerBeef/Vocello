@@ -5,6 +5,7 @@ reviewed: 2026-12-12
 summary: iOS physical-device testing — deterministic compile lanes, device preparation, explicit XCUITest lanes (smoke, candidate rows, purchase, control audit, perf), pause and resume, headless diagnostics and retained evidence.
 sourceOfTruth:
   - scripts/ios_device.sh
+  - scripts/lib/ios_coredevice_probe.py
   - scripts/ui_test.sh
   - scripts/farm_smoke.sh
   - scripts/ios_candidate_acceptance.py
@@ -83,6 +84,40 @@ its prompt, or turn on Settings → Developer → Enable UI Automation), not by 
 build (observed after the Xcode 27.1 update, October 16).
 
 ## Device preparation
+
+### Wireless testing and benchmarking
+
+Use the paired iPhone over Wi-Fi by default. Pair and trust the Mac in Xcode once, using a
+cable if needed. Keep Developer Mode and UI automation enabled. Disconnect the cable, join the
+same local network, quit iPhone Mirroring and keep the phone awake and unlocked. No address,
+name or device identifier belongs in a project file.
+
+```sh
+scripts/ios_device.sh connection
+```
+
+Look for **Wi-Fi (local network), unlocked**. This live check asks CoreDevice for the lock
+state, which can open a dormant network tunnel. A remembered pairing alone is insufficient.
+If the phone is unavailable, check that both devices can communicate on the same network and
+inspect the pairing in Xcode. For multiple reachable phones set `QVOICE_IOS_DEVICE_ID` locally
+to the intended CoreDevice identifier. Neither driver selects a phone by name. A wired phone
+also works when attached. The scripts report the transport chosen by CoreDevice.
+
+After confirming the committed source, quiet host and zero workers, use the smallest relevant
+lane. Run each independently and leave the device in the foreground during the measurement.
+
+```sh
+scripts/ui_test.sh --lead-only ios smoke --scenario studio-layout
+scripts/ios_device.sh --lead-only bench --no-publish
+scripts/ui_test.sh --lead-only ios benchmark --no-publish --retain-result
+```
+
+Wireless also supports the language, memory and UI performance lanes. Engine `bench --no-publish`
+still builds optimized, verifies the sentinel and freezes and summarizes local evidence. It skips
+the tracked history update. The ordinary `bench` command records history on success. A lost
+connection is a failed or incomplete attempt. Keep its evidence and explain a new run ID before
+trying again. Use USB for [Instruments profiles](#instruments-profiles), where this project has
+observed network disconnects. Routine testing and benchmarking do not use Instruments.
 
 ### Development-device preflight
 

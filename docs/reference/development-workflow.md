@@ -184,8 +184,9 @@ Never copy `build/` from another machine; rebuild it.
   ensure` on explicit request; copying that folder from the old Mac also works.
 - **iPhone.** Device lanes need an Apple Development identity with its key, an iPhone paired with and
   trusting this Mac, and Developer Mode enabled on the phone ([`ios-device-testing.md`](ios-device-testing.md)).
-  Pair once over USB; afterwards CoreDevice reaches the unlocked phone over the local network
-  (`scripts/ios_device.sh device-state`). With the Apple ID signed in under Xcode → Settings →
+  After initial pairing, use [wireless device testing](ios-device-testing.md#wireless-testing-and-benchmarking)
+  by default. Check the unlocked phone with `scripts/ios_device.sh connection`. Only the
+  Instruments profiling lane needs a cable for routine development. With the Apple ID signed in under Xcode → Settings →
   Accounts, the first `scripts/ios_device.sh build` creates the team development provisioning profile.
 
 ### 8. Codex or Antigravity

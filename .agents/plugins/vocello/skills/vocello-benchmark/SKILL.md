@@ -14,7 +14,9 @@ benchmark and perf, plus `--retain-result` for multi-run work. For kernel correc
 `scripts/dev.sh test --metal`. Those tests cannot establish performance.
 
 Read `docs/reference/telemetry-and-benchmarking.md`, `docs/reference/testing-runbook.md`,
-`docs/reference/qc.md` and `docs/reference/tooling-and-evidence.md` as relevant. Inspect the benchmark
+`docs/reference/qc.md` and `docs/reference/tooling-and-evidence.md` as relevant. For normal iPhone measurement, prefer Wi-Fi after pairing. Confirm the live link with
+`scripts/ios_device.sh connection`. Use `scripts/ios_device.sh --lead-only bench --no-publish`
+for a local engine probe. Reserve USB for Instruments traces. Inspect the benchmark
 registry and script help before choosing the smallest applicable `scripts/macos_test.sh` or
 `scripts/ios_device.sh` lane. Source-bound measurements run on committed checkpoints with complete
 source identity, fixed seeds, optimized-build receipts, compatible baselines and required memory

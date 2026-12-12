@@ -48,6 +48,7 @@ def list_devices_json() -> dict[str, Any]:
     tmp = _json_output_path("list")
     code, _, err = _run_devicectl(["list", "devices", "--json-output", str(tmp)])
     if code != 0 or not tmp.is_file():
+        tmp.unlink(missing_ok=True)
         return {"error": err.strip() or f"devicectl list failed (exit {code})"}
     try:
         return _load_json_output(tmp)
@@ -60,18 +61,21 @@ def _devices(data: dict[str, Any]) -> list[dict[str, Any]]:
     # the lanes drive the physical iPhone only, so a simulated entry never
     # counts, never makes the choice ambiguous and is never selected.
     devices = (data.get("result") or {}).get("devices") or []
-    return [d for d in devices if (d.get("hardwareProperties") or {}).get("reality") != "simulated"]
+    def is_phone(d: dict[str, Any]) -> bool:
+        hw = d.get("hardwareProperties") or {}
+        return (
+            hw.get("reality") == "physical"
+            and (hw.get("deviceType") == "iPhone" or str(hw.get("productType", "")).startswith("iPhone"))
+            and bool(d.get("identifier"))
+        )
 
-
-def _connected(d: dict[str, Any]) -> bool:
-    cp = d.get("connectionProperties") or {}
-    tunnel = cp.get("tunnelState", "")
-    pairing = cp.get("pairingState", "")
-    return pairing == "paired" or tunnel in ("connected", "available")
+    return [d for d in devices if is_phone(d)]
 
 
 def _reachable(d: dict[str, Any]) -> bool:
     cp = d.get("connectionProperties") or {}
+    if cp.get("pairingState") != "paired":
+        return False
     if cp.get("tunnelState", "") in ("connected", "available"):
         return True
     # A paired network device may expose Connect to Device while its tunnel is
@@ -82,7 +86,7 @@ def _reachable(d: dict[str, Any]) -> bool:
         for item in capabilities
         if isinstance(item, dict)
     )
-    return cp.get("pairingState") == "paired" and can_connect
+    return can_connect
 
 
 class AmbiguousDeviceError(RuntimeError):
@@ -97,7 +101,8 @@ def pick_device(data: dict[str, Any], device_id: str | None = None) -> dict[str,
             if d.get("identifier") == device_id:
                 return d
         return None
-    cands = [d for d in devs if _connected(d)]
+    # A remembered but unavailable phone must not hide a paired wireless phone.
+    cands = [d for d in devs if _reachable(d)]
     if not cands:
         return None
     if len(cands) == 1:
@@ -135,6 +140,7 @@ def query_lock_state(device_id: str) -> dict[str, Any]:
         ["device", "info", "lockState", "--device", device_id, "--json-output", str(tmp)]
     )
     if code != 0 or not tmp.is_file():
+        tmp.unlink(missing_ok=True)
         return {"state": "unknown", "error": (err or f"exit {code}").strip()}
     try:
         raw = _load_json_output(tmp)
@@ -173,9 +179,31 @@ def probe_coredevice(device_id: str | None = None) -> dict[str, Any]:
     summary = summarize_device(dev)
     out: dict[str, Any] = {"reachable": _reachable(dev), **summary}
     ident = summary.get("identifier")
-    if ident:
-        out["lock"] = query_lock_state(str(ident))
+    if ident and out["reachable"]:
+        lock = query_lock_state(str(ident))
+        out["lock"] = lock
+        # A dormant wireless tunnel advertises a capability, not a live connection.
+        # The read-only lock query asks CoreDevice to open it. A failed command is
+        # different from a successful reply omitting the current lock field.
+        if lock.get("error"):
+            out["reachable"] = False
+            out["availableForDevelopment"] = False
+            out["error"] = "the paired iPhone did not answer the connection check"
     return out
+
+
+def connection_status(core: dict[str, Any]) -> str:
+    """Describe the link without names, identifiers or raw devicectl errors."""
+    transport = {"localNetwork": "Wi-Fi (local network)", "wired": "USB"}.get(
+        str(core.get("transportType")), "CoreDevice"
+    )
+    if not core.get("reachable"):
+        if "QVOICE_IOS_DEVICE_ID" in str(core.get("error")):
+            return "Several iPhones are available. Select one with QVOICE_IOS_DEVICE_ID."
+        return f"{transport} unavailable. Unlock the paired iPhone and check the shared network and Xcode pairing."
+    locked = (core.get("lock") or {}).get("deviceLocked")
+    detail = "locked" if locked is True else "unlocked" if locked is False else "lock state unknown"
+    return f"Paired iPhone reachable over {transport}, {detail}."
 
 
 def automation_blockers(*, verdict: str, coredevice: dict[str, Any]) -> tuple[bool, list[str]]:
@@ -195,7 +223,7 @@ def main() -> int:
 
 def _main() -> int:
     if len(sys.argv) < 2:
-        print("usage: ios_coredevice_probe.py list|reachable|lock-state|probe [--device ID]", file=sys.stderr)
+        print("usage: ios_coredevice_probe.py status|list|reachable|lock-state|probe [--device ID]", file=sys.stderr)
         return 2
 
     cmd = sys.argv[1]
@@ -205,6 +233,29 @@ def _main() -> int:
         idx = args.index("--device")
         if idx + 1 < len(args):
             device_id = args[idx + 1]
+
+    if cmd == "status":
+        core = probe_coredevice(device_id)
+        print(connection_status(core))
+        return 0 if core.get("reachable") else 14
+
+    if cmd == "resolve":
+        # Internal pipe to ios_device.sh. Never echo the selection in lane logs.
+        data = list_devices_json()
+        if "error" in data:
+            print("CoreDevice inventory unavailable", file=sys.stderr)
+            return 1
+        try:
+            dev = pick_device(data, device_id)
+        except AmbiguousDeviceError as error:
+            print(error, file=sys.stderr)
+            return 1
+        if not dev or not _reachable(dev):
+            print("no paired iPhone found on the local network or USB. "
+                  "Unlock the phone, verify Xcode pairing and check QVOICE_IOS_DEVICE_ID.", file=sys.stderr)
+            return 1
+        print(dev["identifier"])
+        return 0
 
     if cmd == "list":
         data = list_devices_json()
@@ -216,11 +267,7 @@ def _main() -> int:
         return 0
 
     if cmd == "reachable":
-        data = list_devices_json()
-        dev = pick_device(data, device_id)
-        if dev and _reachable(dev):
-            return 0
-        return 1
+        return 0 if probe_coredevice(device_id).get("reachable") else 1
 
     if cmd == "lock-state":
         if not device_id:

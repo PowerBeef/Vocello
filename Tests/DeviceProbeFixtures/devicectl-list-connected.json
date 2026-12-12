@@ -3,6 +3,7 @@
     "devices": [
       {
         "identifier": "00000000-0000-0000-0000-000000000001",
+        "hardwareProperties": {"deviceType": "iPhone", "reality": "physical"},
         "deviceProperties": {
           "name": "iPhone 17 Pro"
         },

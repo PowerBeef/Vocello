@@ -705,6 +705,12 @@ reported, a fail or an uncomputed gate fails the lane. The report is
 
 ### 4.7 iOS on-device bench
 
+Use [Wi-Fi after pairing](ios-device-testing.md#wireless-testing-and-benchmarking).
+Check the actual link with `scripts/ios_device.sh connection`. For a local run on a quiet,
+committed checkpoint with no workers use `scripts/ios_device.sh --lead-only bench --no-publish`.
+It verifies the optimized take and retains local evidence without recording benchmark history.
+The following form records history and needs the same host posture.
+
 ```sh
 scripts/ios_device.sh bench custom:speed: \
   --label "ios-device-bench"

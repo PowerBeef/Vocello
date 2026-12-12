@@ -1012,7 +1012,7 @@ else:
       device="${verdict#lock-unknown }"
       note "ui-preflight: CoreDevice does not report the lock state; keep the iPhone unlocked" ;;
     unreachable)
-      warn "ui-preflight: the paired iPhone is not reachable through CoreDevice; unlock it and check USB or local-network connectivity"
+      warn "ui-preflight: the paired iPhone is not reachable through CoreDevice; unlock it and check the shared network or run scripts/ios_device.sh connection"
       return 1 ;;
     no-developer-mode)
       warn "ui-preflight: the paired iPhone is not available for development; turn Developer Mode on (Settings > Privacy & Security)"
@@ -1021,6 +1021,9 @@ else:
       warn "ui-preflight: the paired iPhone is locked; XCUITest needs it unlocked for the whole run"
       return 1 ;;
   esac
+  if [[ "$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("transportType"))' <<<"$probe")" == localNetwork ]]; then
+    note "ui-preflight: paired iPhone reachable over Wi-Fi (local network)"
+  fi
   team="$(derive_team)" && [[ -n "$team" ]] || {
     warn "ui-preflight: no Apple Development team found; set QWENVOICE_DEVELOPMENT_TEAM"
     return 1

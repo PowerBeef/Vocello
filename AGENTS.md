@@ -183,7 +183,11 @@ Lane notes:
   `doctor` first. Browser downloads need approval. Follow the [project-local setup](website/README.md#commands).
   `npm ci` replaces `website/node_modules` and removes local browsers. Keep the acceptance suite
   even when using supplementary visual inspection.
-- **iPhone Instruments (`xctrace`) needs wired USB** (`scripts/ios_device.sh profile --kind
+- **Wireless iPhone first.** Use `scripts/ios_device.sh connection` to confirm the paired iPhone
+  answers over the local network. Leave USB unplugged for normal builds, XCUITest, engine,
+  language, memory and UI benchmarks. Keep the phone unlocked and Mirroring closed.
+  Use `scripts/ios_device.sh --lead-only bench --no-publish` for a local one-take check.
+- **Only iPhone Instruments (`xctrace`) needs wired USB after pairing** (`scripts/ios_device.sh profile --kind
   cpu|memory|metal|witness`; Wi-Fi drops Instruments). For local UI benchmark and perf probes use
   `--no-publish`. Multi-run probes also need
   `--retain-result`. Read `--help` before passing lane flags.

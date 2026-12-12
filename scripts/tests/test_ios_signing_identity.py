@@ -73,9 +73,13 @@ IDENTITY = "scripts/lib/ios_signing_identity.py"
 VALID = 'echo "Apple Development identity valid"'
 EXPIRED = 'echo "the Apple Development certificate expired"; exit 1'
 DEVICE_LIST = r'''
-[[ "$1 $2 $3" == "devicectl list devices" ]] || exit 97
+case "$1 $2 $3 $4" in
+  "devicectl list devices "*) result='{"devices":[{"identifier":"fixture-device","hardwareProperties":{"reality":"physical","deviceType":"iPhone"},"connectionProperties":{"pairingState":"paired","transportType":"localNetwork","tunnelState":"connected"}}]}' ;;
+  "devicectl device info lockState") result='{"passcodeRequired":false}' ;;
+  *) exit 97 ;;
+esac
 while (( $# )); do case "$1" in --json-output) output="$2"; shift 2 ;; *) shift ;; esac; done
-printf '{"result": {"devices": [{"identifier": "fixture-device", "connectionProperties": {"pairingState": "paired"}}]}}\n' >"$output"
+printf '{"result":%s}\n' "$result" >"$output"
 '''
 
 
@@ -121,14 +125,13 @@ class DeviceLaneSigningTests(unittest.TestCase):
                 shell.tool("xcrun", DEVICE_LIST)
                 body = (
                     "derive_team() { printf 'TEAMFIXTURE\\n'; }\n"
-                    "resolve_device() { printf 'fixture-device\\n'; }\n"
                     "require_ios_xcode_platform() { return 0; }\n"
-                    "qv_stub guard_device_state\n"
                     'mkdir -p "$APP_PATH" "$APP_PATH.dSYM"\n'
                     "cmd_preflight\n"
                 )
                 completed = shell.run(body)
                 self.assertEqual(completed.returncode, status, completed.stderr)
+                self.assertIn("Wi-Fi (local network), unlocked", completed.stderr)
                 self.assertIn(line, completed.stderr)
                 self.assertEqual(shell.calls_to(IDENTITY), [["check", "--team", "TEAMFIXTURE"]])
 

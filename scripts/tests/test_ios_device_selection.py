@@ -129,11 +129,13 @@ class DiagnosticsLaunchEnvironmentTests(unittest.TestCase):
 class ResolveDeviceTests(unittest.TestCase):
     PHONE = {
         "identifier": "physical-phone",
-        "hardwareProperties": {"reality": "physical"},
+        "hardwareProperties": {"reality": "physical", "deviceType": "iPhone"},
         "deviceProperties": {"name": "A paired iPhone"},
-        "connectionProperties": {"pairingState": "paired"},
+        "connectionProperties": {"pairingState": "paired", "transportType": "localNetwork",
+                                 "tunnelState": "disconnected"},
+        "capabilities": [{"featureIdentifier": "com.apple.coredevice.feature.connectdevice"}],
     }
-    # Named like the device the lane prefers by name, so only the reality filter refuses it.
+    # A familiar name must never influence discovery.
     SIMULATED = {
         "identifier": "simulated-runtime",
         "hardwareProperties": {"reality": "simulated"},
@@ -158,6 +160,48 @@ class ResolveDeviceTests(unittest.TestCase):
         result = self.resolve([self.SIMULATED])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no paired iPhone found", result.stderr)
+
+    def test_discovery_prefers_a_reachable_wireless_phone_to_stale_pairings_and_tablets(self) -> None:
+        stale = {**self.PHONE, "identifier": "old", "capabilities": []}
+        tablet = {**self.PHONE, "identifier": "tablet",
+                  "hardwareProperties": {"deviceType": "iPad", "reality": "physical"}}
+        picked = self.resolve([stale, tablet, self.PHONE])
+        self.assertEqual((picked.returncode, picked.stdout.strip()), (0, "physical-phone"))
+        self.assertNotEqual(self.resolve([stale, tablet]).returncode, 0)
+
+    def test_never_chooses_by_name_or_prints_names_and_identifiers(self) -> None:
+        second = {**self.PHONE, "identifier": "another-phone", "deviceProperties": {"name": "iPhone 17 Pro"}}
+        result = self.resolve([self.PHONE, second])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("QVOICE_IOS_DEVICE_ID", result.stderr)
+        self.assertNotIn("another-phone", result.stderr)
+        self.assertNotIn("iPhone 17 Pro", result.stderr)
+        self.assertFalse(result.stdout.strip())
+
+
+class WirelessBenchmarkTests(unittest.TestCase):
+    def test_local_mode_keeps_validation_but_does_not_record_history(self) -> None:
+        for args, publish in (("--no-publish", False), ("", True)):
+            with self.subTest(args=args):
+                shell = LaneShell(self, "ios_device.sh")
+                shell.helper("scripts/lib/ios_coredevice_probe.py", "exit 0")
+                shell.helper("scripts/publish_benchmark_history.py", "exit 0")
+                shell.helper("scripts/summarize_generation_telemetry.py", "exit 0")
+                sentinel = shell.file("take/done.json", '{"status":"ok"}')
+                shell.file("take/engine/generations.jsonl", "{}\n")
+                result = shell.run(r"""
+for step in require_team cmd_build cmd_install capture_benchmark_source \
+        snapshot_device_process_exit_baseline report_clone_consent_advice record_benchmark_history
+do qv_stub "$step"; done
+resolve_device() { echo 'test-phone'; }
+cmd_launch() { printf '%s\n' "$QVOICE_LAUNCH_RUN_ID"; }
+read_devicectl_launch_pid() { echo 1234; }
+wait_device_diagnostics_sentinel() { printf '%s\n' "$TEST_SENTINEL"; }
+cmd_bench """ + args, env={"TEST_SENTINEL": str(sentinel)})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("scripts/summarize_generation_telemetry.py", shell.names())
+                self.assertIn("--defer-record", shell.calls()[shell.index("scripts/publish_benchmark_history.py")])
+                self.assertEqual("record_benchmark_history" in shell.names(), publish)
 
 
 class LeadOnlyFlagPositionTests(unittest.TestCase):

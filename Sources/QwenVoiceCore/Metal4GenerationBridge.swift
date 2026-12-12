@@ -117,6 +117,163 @@ final class Metal4PreviewDelivery: Sendable {
     }
 }
 
+/// One observation stream per generation. The model calls from its dedicated
+/// queue and the preview consumer calls after handoff. Neither waits on an
+/// actor, writes a file or retains PCM on the model queue.
+final class Metal4SynthesisDiagnostics: Sendable {
+    private struct State: Sendable {
+        var marks: [NativeTelemetryStageMark] = []
+        var timeline: [GenerationChunkTelemetry] = []
+        var eventCount = 0
+        var firstEventUptimeNS: UInt64?
+        var firstEventMS: Int?
+        var generated = false
+        var decoded = false
+        var rejection: AudioQCReport?
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+        var frames: [[Int32]] = []
+        var dropped = 0
+        var ranges: [StartupReliabilityCodecFrameRange] = []
+        var rejectionNotes: [String: String] = [:]
+        #endif
+    }
+
+    private let state = Mutex(State())
+    private let clock: NativeTelemetryClock
+    private let captureRequested: Bool
+    private let runID: String?
+
+    init(clock: NativeTelemetryClock, captureRequested: Bool, environment: [String: String]? = nil) {
+        self.clock = clock
+        self.captureRequested = captureRequested
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+        guard captureRequested else {
+            runID = nil
+            return
+        }
+        let env = environment ?? ProcessInfo.processInfo.environment
+        runID = StartupReliabilityDiagnosticEvidence.captureRunID(
+            environment: env, telemetryEnabled: RuntimeDebugGate.isEnabled(environment: env)
+        )
+        #else
+        runID = nil
+        #endif
+    }
+
+    var observer: Metal4Qwen3Synthesizer.SynthesisObserver {
+        .init(allCodeGroups: runID != nil, onCodeGroup: generated, onDecode: decoded)
+    }
+
+    func generated(_ group: [Int32]) {
+        guard !group.isEmpty else { return }
+        state.withLock { state in
+            if !state.generated {
+                state.generated = true
+                // Metal returns the primary token and predictors together.
+                let time = clock.now()
+                for event in [GenerationStartupBoundary.firstModelToken, .firstAudioCodeGroup] {
+                    state.marks.append(.init(tMS: time.ms, tNS: time.ns, stage: event.telemetryStage))
+                }
+            }
+            #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+            if runID != nil {
+                if state.frames.count < StartupReliabilityDiagnosticEvidence.maximumCodecFrames {
+                    state.frames.append(group)
+                } else {
+                    state.dropped += 1
+                }
+            }
+            #endif
+        }
+    }
+
+    func decoded(end: Int, sampleCount: Int) {
+        state.withLock { state in
+            if !state.decoded, sampleCount > 0 {
+                state.decoded = true
+                let time = clock.now()
+                state.marks.append(.init(
+                    tMS: time.ms, tNS: time.ns, stage: GenerationStartupBoundary.firstDecodedAudioFrame.telemetryStage
+                ))
+            }
+            #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+            let start = state.ranges.last?.endExclusive ?? 0
+            if runID != nil, end > start, end <= state.frames.count {
+                state.ranges.append(.init(start: start, endExclusive: end))
+            }
+            #endif
+        }
+    }
+
+    @discardableResult
+    func published(_ event: GenerationEvent) -> Bool {
+        guard case let .chunk(eventChunk) = event else { return false }
+        let handedOffAt = DispatchTime.now().uptimeNanoseconds
+        return state.withLock { state in
+            // The CLI benchmark intentionally drains metadata without preview PCM.
+            if state.eventCount == 0 {
+                state.firstEventUptimeNS = handedOffAt
+                state.firstEventMS = max(0, clock.now().ms)
+            }
+            state.eventCount += 1
+            guard let audio = eventChunk.previewAudio, audio.frameCount > 0 else { return false }
+            let chunk = Metal4GenerationBridge.makeChunkTelemetry(chunkIndex: state.timeline.count, clock: clock)
+            if state.timeline.isEmpty {
+                state.marks.append(.init(
+                    tMS: chunk.arrivalMS, tNS: chunk.arrivalNS,
+                    stage: GenerationStartupBoundary.firstPublishedStreamChunk.telemetryStage
+                ))
+            }
+            state.timeline.append(chunk)
+            return state.timeline.count == 1
+        }
+    }
+
+    var eventCount: Int { state.withLock { $0.eventCount } }
+    var firstEventMS: Int? { state.withLock { $0.firstEventMS } }
+    var firstEventUptimeNS: UInt64? { state.withLock { $0.firstEventUptimeNS } }
+    var marks: [NativeTelemetryStageMark] { state.withLock { $0.marks } }
+    var timeline: [GenerationChunkTelemetry]? { state.withLock { $0.timeline.isEmpty ? nil : $0.timeline } }
+    var rejection: AudioQCReport? { state.withLock { $0.rejection } }
+
+    func rejected(_ report: AudioQCReport, stagedURL: URL, directory: URL?, generationID: UUID) {
+        state.withLock { $0.rejection = report }
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+        guard let runID, let directory else { return }
+        let evidence = try? StartupReliabilityDiagnosticEvidence.persistRejectedAudio(
+            from: stagedURL, appSupportDirectory: directory, runID: runID,
+            generationID: generationID, durationSeconds: report.durationSeconds
+        )
+        state.withLock { $0.rejectionNotes = evidence?.telemetryNotes ?? ["rejectedAudioStatus": "unavailable"] }
+        #endif
+    }
+
+    /// Only the terminal gate owner persists the decoded prefix. A cancelled or
+    /// capped trace with missing groups can never qualify for complete replay.
+    func persist(directory: URL, generationID: UUID) -> [String: String] {
+        guard captureRequested else { return [:] }
+        var notes = ["codecTraceStatus": "unavailable"]
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+        guard let runID else { return notes }
+        let values = state.withLock { $0 }
+        notes.merge(values.rejectionNotes) { _, new in new }
+        guard let end = values.ranges.last?.endExclusive else { return notes }
+        let trace = VocelloQwen3CodecTrace(
+            frames: Array(values.frames.prefix(end)),
+            droppedFrameCount: values.dropped + values.frames.count - end
+        )
+        if let evidence = try? StartupReliabilityDiagnosticEvidence.persistCodecTrace(
+            trace, codecChunkRanges: values.ranges, appSupportDirectory: directory,
+            runID: runID, generationID: generationID
+        ) {
+            notes.merge(evidence.telemetryNotes) { _, new in new }
+            notes["codecTraceStatus"] = trace.isComplete ? "complete" : "partial"
+        }
+        #endif
+        return notes
+    }
+}
+
 /// Bridges `GenerationRequest` and the production `QwenVoiceCore` publication
 /// pipeline (limiter, runaway-silence stop, atomic hidden staging WAV,
 /// pre-marking silence measurement `RF-53`, Metal 4 AudioSeal `0x56C0` +
@@ -190,6 +347,13 @@ enum Metal4GenerationBridge {
         let retryAttempt: Int
         let clonePromptCacheHit: Bool?
         let resolvedPromptAssemblyDigest: String?
+        var observations: Metal4SynthesisDiagnostics?
+
+        func stageMarks() async -> [NativeTelemetryStageMark] {
+            let stages = await telemetryRecorder?.snapshot() ?? []
+            guard let observations else { return stages }
+            return (stages + observations.marks).sorted(by: NativeTelemetryStageMark.chronologicallyPrecedes)
+        }
 
         var workPlan: NativeTelemetryWorkPlan {
             NativeTelemetryWorkPlan(
@@ -264,7 +428,6 @@ enum Metal4GenerationBridge {
         var chunkSequence: UInt64 = 0
         var seamFrameOffsets: [Int] = []
         var pcmScratch: [Int16] = []
-        var chunkTimeline: [GenerationChunkTelemetry] = []
     }
 
     /// Refuses a one-off clone reference that fails quality checks (too long or
@@ -691,7 +854,13 @@ enum Metal4GenerationBridge {
             warmState: warmState,
             retryAttempt: retryAttempt,
             clonePromptCacheHit: clonePromptCacheHit,
-            resolvedPromptAssemblyDigest: resolvedPromptAssemblyDigest
+            resolvedPromptAssemblyDigest: resolvedPromptAssemblyDigest,
+            observations: telemetryRecorder.map {
+                Metal4SynthesisDiagnostics(
+                    clock: $0.clock,
+                    captureRequested: request.captureCodecTrace == true && diagnosticAppSupportBox != nil
+                )
+            }
         )
         return PreparedSynthesisItem(
             request: request,
@@ -714,7 +883,7 @@ enum Metal4GenerationBridge {
         item: PreparedSynthesisItem,
         actor: Metal4SpeechEngineActor,
         cancellationIngress: GenerationCancellationIngress,
-        emitEvent: @escaping @Sendable @concurrent (UUID, GenerationEvent) async -> Void
+        emitEvent: @escaping @Sendable @concurrent (UUID, GenerationEvent) async -> Bool
     ) async throws -> GenerationResult {
         NativeMemoryPolicyResolver.resetPeakMemory()
         let signpostCorrelation = Metal4RuntimeSignposts.Correlation.current(
@@ -768,12 +937,9 @@ enum Metal4GenerationBridge {
                 }
             }
 
-            let preview = Metal4PreviewDelivery { @concurrent event, first in
-                await emitEvent(item.generationID, event)
-                if first {
-                    await item.telemetry.telemetryRecorder?.mark(
-                        stage: GenerationStartupBoundary.firstPublishedStreamChunk.telemetryStage
-                    )
+            let preview = Metal4PreviewDelivery { @concurrent event, _ in
+                guard await emitEvent(item.generationID, event) else { return }
+                if item.telemetry.observations?.published(event) == true {
                     await item.telemetry.telemetrySampler?.captureBoundary("first_chunk")
                     allocatorStages.record("first_chunk")
                 }
@@ -785,8 +951,6 @@ enum Metal4GenerationBridge {
             await item.telemetry.telemetryRecorder?.mark(
                 stage: GenerationStartupBoundary.engineOpened.telemetryStage
             )
-            let telemetryActive = item.telemetry.workPlan.computesDerivedDiagnostics
-            let telemetryClock = telemetryActive ? item.telemetry.telemetryRecorder?.clock : nil
             let synthResult = try await preview.run(ingress: cancellationIngress) { @concurrent in
                 try await actor.synthesizeSingle(
                     item.synthesisRequest,
@@ -815,14 +979,6 @@ enum Metal4GenerationBridge {
                             current.totalFramesWritten += Int64(current.pcmScratch.count)
                             let seq = current.chunkSequence
                             current.chunkSequence &+= 1
-                            if let telemetryClock {
-                                current.chunkTimeline.append(
-                                    Self.makeChunkTelemetry(
-                                        chunkIndex: Int(seq),
-                                        clock: telemetryClock
-                                    )
-                                )
-                            }
                             let chunk = Self.makeStreamingChunk(
                                 generationID: item.generationID,
                                 requestID: item.requestID,
@@ -844,6 +1000,7 @@ enum Metal4GenerationBridge {
                             try preview.send(.chunk(emittedChunk))
                         }
                     },
+                    observer: item.telemetry.observations?.observer,
                     isCancelled: { cancellationIngress.reason != nil || Task.isCancelled }
                 )
             }
@@ -880,8 +1037,7 @@ enum Metal4GenerationBridge {
                 limiterMetrics: finalState.scratchBuffer.limiterMetrics,
                 totalFramesWritten: finalState.totalFramesWritten,
                 seamFrameOffsets: finalState.seamFrameOffsets,
-                chunkCount: Int(finalState.chunkSequence),
-                chunkTimeline: finalState.chunkTimeline.isEmpty ? nil : finalState.chunkTimeline,
+                emittedChunkCount: itemStreams ? Int(finalState.chunkSequence) : 0,
                 sampleRate: sampleRate,
                 synthResult: synthResult,
                 actor: actor,
@@ -890,7 +1046,7 @@ enum Metal4GenerationBridge {
                 allocatorStages: allocatorStages,
                 signpostCorrelation: signpostCorrelation
             )
-            await emitEvent(item.generationID, .completed(result))
+            _ = await emitEvent(item.generationID, .completed(result))
             return result
         } catch {
             let isCancelled = NativeGenerationTerminalClassifier.reason(for: error) == .cancelled
@@ -928,7 +1084,7 @@ enum Metal4GenerationBridge {
         batchSize: Int,
         actor: Metal4SpeechEngineActor,
         cancellationIngress: GenerationCancellationIngress,
-        emitEvent: @escaping @Sendable @concurrent (UUID, GenerationEvent) async -> Void,
+        emitEvent: @escaping @Sendable @concurrent (UUID, GenerationEvent) async -> Bool,
         onSegmentPublished: (@Sendable @concurrent (Int, GenerationResult) async throws -> Void)?,
         synthesizeBatchOverride: (
             @Sendable (
@@ -1014,12 +1170,9 @@ enum Metal4GenerationBridge {
                 }
             }
 
-            let preview = Metal4PreviewDelivery { @concurrent event, first in
-                await emitEvent(seg0Item.generationID, event)
-                if first {
-                    await seg0Item.telemetry.telemetryRecorder?.mark(
-                        stage: GenerationStartupBoundary.firstPublishedStreamChunk.telemetryStage
-                    )
+            let preview = Metal4PreviewDelivery { @concurrent event, _ in
+                guard await emitEvent(seg0Item.generationID, event) else { return }
+                if seg0Item.telemetry.observations?.published(event) == true {
                     await seg0Item.telemetry.telemetrySampler?.captureBoundary("first_chunk")
                     allocatorStageTrackers[0].record("first_chunk")
                 }
@@ -1034,9 +1187,6 @@ enum Metal4GenerationBridge {
                 )
             }
 
-            let seg0TelemetryClock = seg0Item.telemetry.workPlan.computesDerivedDiagnostics
-                ? seg0Item.telemetry.telemetryRecorder?.clock
-                : nil
             let synthRequests = items.map(\.synthesisRequest)
             let onSeg0Chunk: @Sendable ([Float]) throws -> Void = { rawChunk in
                 guard !rawChunk.isEmpty else { return }
@@ -1066,14 +1216,6 @@ enum Metal4GenerationBridge {
                     current.totalFramesWritten += Int64(current.pcmScratch.count)
                     let seq = current.chunkSequence
                     current.chunkSequence &+= 1
-                    if let seg0TelemetryClock {
-                        current.chunkTimeline.append(
-                            Self.makeChunkTelemetry(
-                                chunkIndex: Int(seq),
-                                clock: seg0TelemetryClock
-                            )
-                        )
-                    }
                     let chunk = Self.makeStreamingChunk(
                         generationID: seg0Item.generationID,
                         requestID: seg0Item.requestID,
@@ -1110,6 +1252,7 @@ enum Metal4GenerationBridge {
                         batchSize: batchSize,
                         onSegment0AudioChunk: onSeg0Chunk,
                         onSegmentCompleted: nil,
+                        observers: items.map { $0.telemetry.observations?.observer },
                         isCancelled: isBatchCancelled
                     )
                 }
@@ -1174,8 +1317,7 @@ enum Metal4GenerationBridge {
                             limiterMetrics: seg0State.scratchBuffer.limiterMetrics,
                             totalFramesWritten: seg0State.totalFramesWritten,
                             seamFrameOffsets: seg0State.seamFrameOffsets,
-                            chunkCount: Int(seg0State.chunkSequence),
-                            chunkTimeline: seg0State.chunkTimeline.isEmpty ? nil : seg0State.chunkTimeline,
+                            emittedChunkCount: seg0Streams ? Int(seg0State.chunkSequence) : 0,
                             sampleRate: sampleRate,
                             synthResult: synthResult,
                             actor: actor,
@@ -1215,17 +1357,13 @@ enum Metal4GenerationBridge {
                         )
                         defer { segWriter.discard() }
                         try segWriter.append(pcmSamples: pcm)
-                        let segChunkTimeline: [GenerationChunkTelemetry]? = item.telemetry.workPlan.computesDerivedDiagnostics
-                            ? item.telemetry.telemetryRecorder.map { [Self.makeChunkTelemetry(chunkIndex: 0, clock: $0.clock)] }
-                            : nil
                         publishedResult = try await finalizeAndPublishStagedWAV(
                             item: item,
                             writer: segWriter,
                             limiterMetrics: segScratch.limiterMetrics,
                             totalFramesWritten: Int64(pcm.count),
                             seamFrameOffsets: [],
-                            chunkCount: 0,
-                            chunkTimeline: segChunkTimeline,
+                            emittedChunkCount: 0,
                             sampleRate: sampleRate,
                             synthResult: synthResult,
                             actor: actor,
@@ -1270,7 +1408,7 @@ enum Metal4GenerationBridge {
                 }
 
                 closeBatchStreamSignpost(at: idx)
-                await emitEvent(item.generationID, .completed(publishedResult))
+                _ = await emitEvent(item.generationID, .completed(publishedResult))
                 publishedResults.append(publishedResult)
                 handledIndices.insert(idx)
                 if let onSegmentPublished {
@@ -1376,8 +1514,7 @@ enum Metal4GenerationBridge {
         limiterMetrics: PCM16StreamLimiter.Metrics,
         totalFramesWritten: Int64,
         seamFrameOffsets: [Int],
-        chunkCount: Int,
-        chunkTimeline: [GenerationChunkTelemetry]?,
+        emittedChunkCount: Int,
         sampleRate: Int,
         synthResult: Metal4Qwen3Synthesizer.SynthesisResult,
         actor: Metal4SpeechEngineActor,
@@ -1487,6 +1624,10 @@ enum Metal4GenerationBridge {
         await item.telemetry.telemetrySampler?.captureBoundary("after_audio_qc")
 
         guard audioQC.verdict != .fail else {
+            item.telemetry.observations?.rejected(
+                audioQC, stagedURL: stagingURL, directory: item.telemetry.diagnosticAppSupportBox?.url,
+                generationID: item.generationID
+            )
             throw StreamingExecutionContext.finalAudioQCRejectionError(flags: audioQC.flags)
         }
 
@@ -1566,7 +1707,7 @@ enum Metal4GenerationBridge {
             allocatorStages.record("after_generation_trim")
         }
         await item.telemetry.telemetrySampler?.captureBoundary("terminal_success")
-        let stageMarks = await item.telemetry.telemetryRecorder?.snapshot() ?? []
+        let stageMarks = await item.telemetry.stageMarks()
         let (summary, rawSamples) = await Self.stopTelemetrySampler(
             item.telemetry.telemetrySampler,
             stageMarks: stageMarks
@@ -1594,7 +1735,8 @@ enum Metal4GenerationBridge {
             audioQC: audioQC,
             wavDigest: publishedWAVDigest,
             usedStreaming: usedStreaming,
-            chunkCount: chunkCount,
+            // Fast QC checks stream production even when the CLI suppresses preview PCM.
+            chunkCount: emittedChunkCount,
             audioChannel: nil
         )
         successNotes.merge(
@@ -1615,13 +1757,12 @@ enum Metal4GenerationBridge {
             stageMarks: stageMarks,
             usedStreaming: usedStreaming,
             finishReason: finishReason.rawValue,
-            counters: ["chunkCount": chunkCount, "codecFrames": synthResult.codes.count],
+            counters: ["codecFrames": synthResult.codes.count],
             notes: successNotes,
             timingsMS: timingsMS,
             derivedMetrics: derivedMetrics,
             audioQC: audioQC,
             mlxMemoryByStage: allocatorStages.snapshot(),
-            chunkTimeline: chunkTimeline,
             rawSamples: NativeTelemetryMode.current().persistsRawSamples ? rawSamples : nil,
             terminalGate: telemetryTerminalGate
         )
@@ -1688,6 +1829,7 @@ enum Metal4GenerationBridge {
             message: error.localizedDescription
         ).merging(BenchRunContext.telemetryNotes(intendedWarmState: warmState.rawValue)) { current, _ in current }
         failureNotes["inferenceBackend"] = NativeInferenceBackend.metal4.rawValue
+        failureNotes.merge(measurementNotes) { _, value in value }
         failureNotes["samplingVariation"] = Qwen3SamplingVariation.expressive.rawValue
         failureNotes["samplingAlgorithmVersion"] = String(samplingConfiguration.algorithmVersion)
         failureNotes["samplingSeed"] = String(samplingConfiguration.effectiveSeed)
@@ -1874,7 +2016,7 @@ enum Metal4GenerationBridge {
         await item.telemetry.telemetrySampler?.captureBoundary(
             NativeTelemetryTerminalBoundary.name(for: reason)
         )
-        let stageMarks = await item.telemetry.telemetryRecorder?.snapshot() ?? []
+        let stageMarks = await item.telemetry.stageMarks()
         let (summary, rawSamples) = await Self.stopTelemetrySampler(
             item.telemetry.telemetrySampler,
             stageMarks: stageMarks
@@ -1901,7 +2043,7 @@ enum Metal4GenerationBridge {
             notes: failureNotes,
             timingsMS: [:],
             derivedMetrics: nil,
-            audioQC: nil,
+            audioQC: item.telemetry.observations?.rejection,
             mlxMemoryByStage: allocatorStages.snapshot(),
             rawSamples: NativeTelemetryMode.current().persistsRawSamples ? rawSamples : nil,
             terminalGate: terminalGate
@@ -2083,6 +2225,8 @@ enum Metal4GenerationBridge {
         )
     }
 
+    static let measurementNotes = ["startupMeasurementVersion": "3", "streamDeliveryMeasurement": "metal4-published-v2"]
+
     @concurrent private static func writeEngineTelemetryRecord(
         for item: PreparedSynthesisItem,
         summary: TelemetrySummary,
@@ -2095,7 +2239,6 @@ enum Metal4GenerationBridge {
         derivedMetrics: [String: Double]?,
         audioQC: AudioQCReport?,
         mlxMemoryByStage: [String: NativeMLXMemorySnapshot]?,
-        chunkTimeline: [GenerationChunkTelemetry]? = nil,
         rawSamples: [TelemetrySample]?,
         terminalGate: NativeTelemetryTerminalGate
     ) async {
@@ -2110,12 +2253,28 @@ enum Metal4GenerationBridge {
             summary: summary,
             resolvedPromptAssemblyDigest: item.telemetry.resolvedPromptAssemblyDigest
         )
-        let notesWithTier = tierNotes
+        let timeline = item.telemetry.observations?.timeline
+        let evidence = item.telemetry.observations?.persist(directory: appSupportDirectory, generationID: item.generationID)
+        var recordCounters = counters
+        if recordCounters["codecFrames"] == nil, evidence?["codecTraceStatus"] == "complete",
+           let total = evidence?["codecTraceFrameCount"].flatMap(Int.init) {
+            recordCounters["codecFrames"] = total
+        }
+        recordCounters["chunkCount"] = timeline?.count ?? 0
+        recordCounters["chunkEventCount"] = item.telemetry.observations?.eventCount ?? 0
+        recordCounters["firstStreamEventMS"] = item.telemetry.observations?.firstEventMS
+        var notesWithTier = tierNotes
             .merging(notes) { _, caller in caller }
+            .merging(evidence ?? [:]) { _, value in value }
+            .merging(measurementNotes) { _, value in value }
+            .merging(GenerationPreparationReceipt.metal4Loaded(requested: .modelLoad).telemetryNotes) { _, value in value }
             .merging(currentTaskQOSNotes()) { current, _ in current }
             .merging(currentProcessSchedulingNotes()) { current, _ in current }
             .merging(BenchRunContext.telemetryNotes(intendedWarmState: item.telemetry.warmState.rawValue)) { current, _ in current }
 
+        if let uptime = item.telemetry.observations?.firstEventUptimeNS {
+            notesWithTier["firstStreamEventUptimeNS"] = String(uptime)
+        }
         let record = GenerationTelemetryRecord(
             generationID: item.generationID.uuidString,
             layer: .engine,
@@ -2129,11 +2288,11 @@ enum Metal4GenerationBridge {
             summary: summary,
             thermalState: summary.thermalState,
             timingsMS: timingsMS,
-            counters: counters,
+            counters: recordCounters,
             notes: notesWithTier,
             derivedMetrics: derivedMetrics,
             mlxMemoryByStage: mlxMemoryByStage,
-            chunkTimeline: chunkTimeline,
+            chunkTimeline: timeline,
             audioQC: audioQC,
             modelRuntimeIdentity: item.telemetry.modelRuntimeIdentity,
             streamingTelemetryV9: nil,

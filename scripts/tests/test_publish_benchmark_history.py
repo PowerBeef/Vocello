@@ -763,6 +763,39 @@ class PublisherTests(unittest.TestCase):
         )
         self.assertIsNone(publisher.engine_ttfc_definition("macos", [{"metrics": {}}]))
 
+    def test_native_preview_and_cli_event_are_separate_measurements(self) -> None:
+        row = engine_row("preview")
+        row["notes"].update(streamDeliveryMeasurement="metal4-published-v2", firstStreamEventUptimeNS="3000000000")
+        row.update(usedStreaming=True, counters={"chunkCount": 1, "chunkEventCount": 1},
+                   chunkTimeline=[{"chunkIndex": 0, "arrivalMS": 299}])
+        row["backendMetrics"]["stages"] = [
+            {"stage": "startup.mode_preparation_started", "tMS": 10},
+            {"stage": "startup.mode_preparation_completed", "tMS": 50},
+            {"stage": "startup.first_published_stream_chunk", "tMS": 299},
+            {"stage": "streamCompleted", "tMS": 904},
+        ]
+        metrics = publisher.row_metrics(row, {"firstChunkMS": 299}, platform="ios")
+        self.assertEqual(metrics["ttfcMS"], 299)
+        self.assertEqual(metrics["modePreparationWindowMS"], 40)
+        self.assertNotIn("prewarmWindowMS", metrics)
+        self.assertEqual(publisher.engine_ttfc_definition("ios", [{"metrics": metrics}], [row]),
+                         "engine-prepare-to-preview-pcm-v2")
+        with self.assertRaises(publisher.PublicationError):
+            publisher.row_metrics(row, {"firstChunkMS": 275}, platform="ios")
+        with self.assertRaises(publisher.PublicationError):
+            publisher.engine_ttfc_definition("ios", [{"metrics": metrics}], [row, {}])
+        row["chunkTimeline"] = []
+        row["counters"]["chunkCount"] = 0
+        row["backendMetrics"]["stages"].pop(2)
+        self.assertNotIn("ttfcMS", publisher.row_metrics(row, {}, platform="ios"))
+        cli = {"firstChunkMS": 305, "firstChunkUptimeNS": 3_001_000_000}
+        metrics = publisher.row_metrics(row, cli, platform="macos")
+        self.assertEqual(metrics["ttfcMS"], 305)
+        self.assertEqual(metrics["ttfcObserverLagMS"], 1.0)
+        row["usedStreaming"] = False
+        with self.assertRaises(publisher.PublicationError):
+            publisher.row_metrics(row, cli, platform="macos")
+
     def test_row_metrics_publish_the_startup_windows_rtf_excludes(self) -> None:
         row = engine_row("windows")
         row["backendMetrics"]["stages"] = [

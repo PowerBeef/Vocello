@@ -235,7 +235,9 @@ final class GenerationScopedEventRouter: @unchecked Sendable {
         }
     }
 
-    @concurrent func yield(_ event: GenerationEvent, for generationID: UUID) async {
+    /// True only when a subscribed channel accepted this event.
+    @discardableResult
+    @concurrent func yield(_ event: GenerationEvent, for generationID: UUID) async -> Bool {
         let channel = lock.withLock { state -> BoundedGenerationEventChannel? in
             if state.active[generationID] == nil {
                 state.active[generationID] = ActiveSubscription(
@@ -273,6 +275,7 @@ final class GenerationScopedEventRouter: @unchecked Sendable {
                 state.active[generationID] = subscription
             }
         }
+        return accepted == true
     }
 
     func snapshot(for generationID: UUID, consuming: Bool = false) -> GenerationEventDeliverySnapshot {

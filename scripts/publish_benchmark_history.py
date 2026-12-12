@@ -773,7 +773,9 @@ def successful_row(row: dict[str, Any]) -> None:
         raise PublicationError(f"generation {row.get('generationID')} has unacceptable audio QC={verdicts!r}")
 
 
-def row_metrics(row: dict[str, Any], take: dict[str, Any] | None = None) -> dict[str, float]:
+def row_metrics(
+    row: dict[str, Any], take: dict[str, Any] | None = None, *, platform: str | None = None,
+) -> dict[str, float]:
     derived = _as_dict(row.get("derivedMetrics"))
     summary = _as_dict(row.get("summary"))
     timings = _as_dict(row.get("timingsMS"))
@@ -858,10 +860,28 @@ def row_metrics(row: dict[str, Any], take: dict[str, Any] | None = None) -> dict
     # The startup windows the standard RTF leaves out of the request wall.
     candidates.update(rtf_semantics.startup_windows_ms(row) or {})
     if take is not None:
-        candidates["ttfcMS"] = take.get("firstChunkMS")
-        # The observer's share of ttfcMS: its lag behind the engine's
-        # first-chunk hand-off (audit #48). Absent unless both sides exist.
-        candidates["ttfcObserverLagMS"] = rtf_semantics.ttfc_observer_lag_ms(row, take)
+        observed = finite_number(take.get("firstChunkMS"))
+        measurement = _as_dict(row.get("notes")).get("streamDeliveryMeasurement")
+        if measurement is not None:
+            if measurement != rtf_semantics.PREVIEW_MEASUREMENT:
+                raise PublicationError("unsupported stream delivery measurement")
+            counters = _as_dict(row.get("counters"))
+            if platform == "ios":
+                actual = rtf_semantics.published_chunk_ms(row)
+                if observed is not None and observed != actual:
+                    raise PublicationError("iOS first chunk disagrees with the preview handoff")
+                if (counters.get("chunkCount") or row.get("chunkTimeline")) and actual is None:
+                    raise PublicationError("inconsistent preview chunk evidence")
+                observed = actual
+            elif observed is not None:
+                event_count = counters.get("chunkEventCount")
+                if (row.get("usedStreaming") is not True or type(event_count) is not int or event_count <= 0
+                        or rtf_semantics.ttfc_observer_lag_ms(row, take) is None):
+                    raise PublicationError("CLI first chunk lacks a matching stream event")
+        if row.get("usedStreaming") is not False and observed is not None and observed >= 0:
+            candidates["ttfcMS"] = observed
+            if platform != "ios":
+                candidates["ttfcObserverLagMS"] = rtf_semantics.ttfc_observer_lag_ms(row, take)
     return {
         key: number for key, value in candidates.items()
         if (number := finite_number(value)) is not None
@@ -1401,6 +1421,7 @@ def engine_take(
     output_dir: Path | None,
     *,
     run_id: str,
+    platform: str | None = None,
 ) -> dict[str, Any]:
     successful_row(row)
     generation_id = str(take.get("generationID", ""))
@@ -1445,7 +1466,7 @@ def engine_take(
         "status": "passedWithWarnings" if qc["verdict"] == "warn" else "passed",
         "layerCompleteness": "complete",
         "layers": ["engine"],
-        "metrics": row_metrics(row, take),
+        "metrics": row_metrics(row, take, platform=platform),
         "output": output,
         "audioQC": qc,
         "thermalState": thermal_state(row),
@@ -2036,7 +2057,7 @@ def engine_command(args: argparse.Namespace, *, kind: str = "engine-generation",
         if args.platform == "ios" else []
     )
     takes = [
-        engine_take(index, result_take, row, args.output_dir, run_id=args.run_id)
+        engine_take(index, result_take, row, args.output_dir, run_id=args.run_id, platform=args.platform)
         for index, (result_take, row) in enumerate(zip(result_takes, selected), start=1)
     ]
     if seed is not None:
@@ -2190,7 +2211,7 @@ def engine_command(args: argparse.Namespace, *, kind: str = "engine-generation",
         optimization=optimization,
         classification=engine_record_classification(kind, args.platform, takes, selected),
         memory_evidence={**compact_memory_evidence(memory_run), **retention_evidence},
-        ttfc_definition=engine_ttfc_definition(args.platform, takes),
+        ttfc_definition=engine_ttfc_definition(args.platform, takes, selected),
         runtime_policy=runtime_policy_provenance(selected),
         engine_rows=selected,
     )
@@ -2200,7 +2221,9 @@ def engine_command(args: argparse.Namespace, *, kind: str = "engine-generation",
     )
 
 
-def engine_ttfc_definition(platform: str, takes: list[dict[str, Any]]) -> str | None:
+def engine_ttfc_definition(
+    platform: str, takes: list[dict[str, Any]], rows: list[dict[str, Any]] | None = None,
+) -> str | None:
     """What `ttfcMS` means in a bench-results record (audit #59).
 
     bench-results.json comes from `vocello bench` on macOS, whose firstChunkMS
@@ -2210,6 +2233,12 @@ def engine_ttfc_definition(platform: str, takes: list[dict[str, Any]]) -> str | 
     """
     if not any("ttfcMS" in (take.get("metrics") or {}) for take in takes):
         return None
+    if platform == "ios" and rows:
+        versions = {_as_dict(row.get("notes")).get("streamDeliveryMeasurement") for row in rows}
+        if versions == {rtf_semantics.PREVIEW_MEASUREMENT}:
+            return rtf_semantics.TTFC_ENGINE_PREPARE_TO_PREVIEW
+        if versions != {None}:
+            raise PublicationError("mixed iOS first-chunk measurement versions")
     return {
         "macos": rtf_semantics.TTFC_CLI_SUBMIT_TO_FIRST_CHUNK,
         "ios": rtf_semantics.TTFC_ENGINE_PREPARE_TO_FIRST_CHUNK,
@@ -2328,7 +2357,7 @@ def ios_engine_command(
         run_id=args.run_id,
     )
     takes = [
-        {**engine_take(index, take_source, row, None, run_id=args.run_id), "layers": ["engine", "app"]}
+        {**engine_take(index, take_source, row, None, run_id=args.run_id, platform="ios"), "layers": ["engine", "app"]}
         for index, (take_source, row) in enumerate(zip(take_sources, rows, strict=True), start=1)
     ]
     try:
@@ -2388,6 +2417,7 @@ def ios_engine_command(
             executed_sha256=executed_sha if isinstance(executed_sha, str) and executed_sha else None,
         ),
         classification=engine_record_classification(kind, "ios", takes, rows),
+        ttfc_definition=engine_ttfc_definition("ios", takes, rows),
         memory_evidence=compact_memory_evidence(memory_run),
         runtime_policy=runtime_policy_provenance(rows),
         engine_rows=rows,

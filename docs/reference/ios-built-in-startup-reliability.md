@@ -12,6 +12,7 @@ sourceOfTruth:
   - Sources/QwenVoiceCore/IOSUnloadQuiescence.swift
   - Sources/iOS/IOSStartupReliabilityRunner.swift
   - config/ios-startup-reliability-result-schema-v2.json
+  - config/ios-startup-reliability-result-schema-v3.json
   - scripts/ios_device.sh
   - scripts/ios_startup_reliability.py
 ---
@@ -51,18 +52,21 @@ prewarm digests plus model, speaker, canonical delivery cell, instruction digest
 language, seed and source, variation, streaming, warm state, predecessor, retry attempt, and
 operation generation. It never retains the prompt, instruction, output path, or arbitrary error.
 
-The verbose telemetry timeline records one-shot boundaries at existing ownership points:
+Result v3 records the Metal 4 boundaries observed by the runtime.
 
 ```text
-request validation -> memory admission -> model load -> prewarm
-  -> generation reservation -> audio-consumer claim -> session directory
+request validation -> memory admission -> model load -> mode preparation
   -> engine open -> first model token / first audio-code group
-  -> first decoded frame -> first published stream chunk
+  -> first decoded audio frame -> first accepted preview PCM (streaming only)
 ```
 
-The first token and first audio-code boundaries may share one observed timestamp when the owned
-runtime materializes them through the same signal. Capture is allocation-light and does not add a
-per-token file write, actor hop, or parallel state machine.
+The runtime returns the primary token and its code group together. They share a timestamp.
+An empty decoder result cannot count as audio. The first preview requires an accepting
+subscriber. The validator retains the separate v1 and v2 rules for historical attempts,
+including reservation, consumer, session directory and prewarm events.
+A passing v3 take requires a distinct generation ID matching the terminal receipt, an EOS
+finish, the complete trace and the published WAV. An interrupted decoder may retain only
+its decoded prefix. A partial trace cannot qualify for complete replay.
 
 Failure-journal schema v3 adds the privacy-safe receipt needed to reconstruct a deferred allocation
 attempt while continuing to decode schema-v2 rows. The first allocation failure remains absent from
@@ -84,11 +88,10 @@ character count. Each take fixes speaker, strict `<preset>.<intensity>` delivery
 seed, variation, streaming, predecessor, and one preparation mode: production state, full runtime
 unload, prepared-cache clear, or prewarm disabled.
 
-The current iOS production bootstrap already selects `skipDedicatedCustomPrewarm` to avoid a
-memory spike. Consequently, the production and prewarm-disabled rows are expected-equivalent on
-this checkout: the latter is a verification arm that proves the skip remained active, not an
-independent runtime treatment. The result must not be interpreted as an A/B prewarm comparison
-unless a future supported runtime path creates that contrast explicitly.
+Production and prewarm-disabled runs verify the same load-only preparation on Metal 4.
+The receipt records the requested, supported and completed stages. This backend has no
+dedicated prewarm operation. The two preparation modes therefore provide a consistency
+check. They cannot establish a prewarm performance difference.
 
 ```sh
 scripts/ios_device.sh delivery-reliability \
@@ -111,12 +114,10 @@ ordered startup marks, decoded-audio evidence for a pass, predecessor continuity
 ordering, and complete allocation-retry accounting. It rejects cross-run evidence and any retained
 private field.
 
-Result schema v2 preserves schema-v1 decoding and closes the diagnostic gaps exposed by the first
-device characterization. A QC rejection carries the complete final `AudioQCReport`, its bounded
+The v3 wire format keeps v2's nullable QC field and generation-scoped artifacts. A QC rejection carries the complete final `AudioQCReport`, its bounded
 chunk reports, the exact silence start/duration, and a run/generation-scoped rejected WAV identity.
 When the diagnostic request captured a complete codec trace, the loaded engine replays the same
-codes through Mimi twice: once at the exact observed production chunk boundaries and once as a
-single full decode. Both outputs are written with the production PCM limiter and receive persisted
+codes through Mimi twice, at the observed production chunk boundaries and as a single full decode. Both outputs are written with the production PCM limiter and receive persisted
 WAV QC. Retained JSON contains only artifact digests, sizes, duration, code counts/ranges, and QC;
 the WAV and binary trace remain untracked and are removed after successful collection.
 

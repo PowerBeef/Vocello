@@ -182,6 +182,88 @@ class IOSStartupReliabilityTests(unittest.TestCase):
         result_path.write_text(json.dumps(result))
         return result, artifacts, result_path
 
+    def test_native_v3_stream_and_whole_file_require_real_boundaries_and_traces(self):
+        result, root, path = self.result_fixture()
+        result.update(schemaVersion=3, publishedAudioCaptureRequired=True)
+        schema = json.loads((ROOT / "config/ios-startup-reliability-result-schema-v3.json").read_text())
+        self.assertEqual(schema["properties"]["schemaVersion"]["const"], 3)
+        self.assertEqual(schema["$defs"]["boundary"]["properties"]["boundary"]["enum"],
+                         list(MODULE.METAL_BOUNDARY_ORDER))
+        for take in result["takes"]:
+            gid = take["generationID"]
+            capture = root / "outputs" / f"{gid}.wav"
+            capture.parent.mkdir(exist_ok=True)
+            with wave.open(str(capture), "wb") as handle:
+                handle.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+                handle.writeframes(b"\x01\x00" * 1920)
+            data = capture.read_bytes()
+            codec = b"VQCT" + (1).to_bytes(4, "little") * 2 + bytes(4) + b"\x10\x00" + bytes(64)
+            trace = root / "evidence" / gid / "codec-trace-v1.bin"
+            trace.parent.mkdir(parents=True)
+            trace.write_bytes(codec)
+            stages = [("request_validated", 0), ("memory_admitted", 1), ("model_load_started", 2),
+                      ("model_loaded", 40), ("mode_preparation_started", 41),
+                      ("mode_preparation_completed", 52), ("engine_opened", 55),
+                      ("first_audio_code_group", 84), ("first_model_token", 84),
+                      ("first_decoded_audio_frame", 208)]
+            if take["requestReceipt"]["streaming"]:
+                stages.append(("first_published_stream_chunk", 211))
+            timeline = [{"boundary": name, "tMS": stamp} for name, stamp in stages]
+            take["attempts"][0]["startupTimeline"] = timeline
+            take.update(
+                prePreparationStoreWarmState="cold", preRequestStoreWarmState="cold", startupTimeline=timeline,
+                preparationReceipt={"supported": "model_load", "requested": "model_load", "completed": "model_load"},
+                preparationEvidence=[{"stage": "before_preparation", "sequence": 0, "capturedAtUptimeSeconds": 1,
+                    "hasActiveGeneration": False, "memoryActionInFlight": False, "modelOperationInFlight": False,
+                    "generationReservationInFlight": False, "engineLifecycle": "idle", "violations": []}],
+                output={"sha256": hashlib.sha256(data).hexdigest(), "byteCount": len(data), "durationSeconds": 0.08},
+                audioQC={"algorithmVersion": 4, "instabilityVerdict": "pass", "writtenOutputVerdict": "pass",
+                         "verdict": "pass", "flags": [], "rmsDBFS": -20.0, "dcOffset": 0.0, "peak": 0.8,
+                         "clippedSamples": 0, "hotSamples": 0, "nonFiniteSamples": 0, "clickEvents": 0,
+                         "longestSilenceMS": 0, "durationSeconds": 0.08},
+                diagnosticArtifacts=[{"schemaVersion": 1, "kind": "codec_trace",
+                    "sha256": hashlib.sha256(codec).hexdigest(), "byteCount": len(codec), "codecFrameCount": 1,
+                    "codeGroupRange": {"minimum": 16, "maximum": 16}, "complete": True,
+                    "codecChunkRanges": [{"start": 0, "endExclusive": 1}]}],
+            )
+
+        def validate(value):
+            path.write_text(json.dumps(value))
+            return MODULE.validate_result(self.plan_path, root, "run-1", write_summary=False)
+
+        self.assertEqual(validate(result)["result"], "pass")
+        for key in ("preparationReceipt", "diagnosticArtifacts", "publishedAudioCaptureRequired",
+                    "mode_preparation_completed", "first_decoded_audio_frame", "first_published_stream_chunk",
+                    "failingQC", "wrongDepth", "extraChunk", "legacyBoundary", "duplicate", "wrongID", "cancelled"):
+            with self.subTest(key=key), self.assertRaises(MODULE.ContractError):
+                bad = json.loads(json.dumps(result))
+                take = bad["takes"][0]
+                if key == "publishedAudioCaptureRequired":
+                    bad.pop(key)
+                elif key in take:
+                    take.pop(key)
+                elif key == "failingQC":
+                    take["audioQC"]["verdict"] = "fail"
+                elif key == "duplicate":
+                    bad["takes"][1]["generationID"] = take["generationID"]
+                elif key == "wrongID":
+                    take["requestReceipt"]["generationID"] = "00000000-0000-0000-0000-000000000002"
+                    take["attempts"][0]["requestReceipt"] = take["requestReceipt"]
+                elif key == "cancelled":
+                    take["attempts"][0]["finishReason"] = "cancelled"
+                elif key == "wrongDepth":
+                    take["preparationReceipt"]["completed"] = "dedicated_prewarm"
+                else:
+                    if key == "extraChunk":
+                        take = bad["takes"][1]
+                        take["startupTimeline"].append({"boundary": "first_published_stream_chunk", "tMS": 230})
+                    elif key == "legacyBoundary":
+                        take["startupTimeline"][4]["boundary"] = "prewarm_started"
+                    else:
+                        take["startupTimeline"] = [m for m in take["startupTimeline"] if m["boundary"] != key]
+                    take["attempts"][0]["startupTimeline"] = take["startupTimeline"]
+                validate(bad)
+
     def test_result_validation_requires_parity_order_and_terminal_last(self):
         result, artifacts, result_path = self.result_fixture()
         summary = MODULE.validate_result(self.plan_path, artifacts, "run-1")

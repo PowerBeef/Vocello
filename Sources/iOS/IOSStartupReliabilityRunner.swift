@@ -329,8 +329,8 @@ enum IOSStartupReliabilityRunner {
                     generationID: generationID
                 )
             }
-            let preparationVerified = take.preparation != .prewarmDisabled
-                || generationResult.diagnosticBooleanFlags["custom_dedicated_prewarm_skipped"] == true
+            let actualPreparation = GenerationPreparationReceipt(notes: final.notes)
+            let preparationVerified = actualPreparation?.confirmsLoadOnly == true
             guard audioQCPassed, preparationVerified else {
                 return makeResult(
                     take: take,
@@ -338,7 +338,7 @@ enum IOSStartupReliabilityRunner {
                     status: "failed",
                     receipt: receipt,
                     records: records,
-                    failureCode: audioQCPassed ? "prewarm_disable_unverified" : "audio_qc_failed",
+                    failureCode: audioQCPassed ? "load_only_unverified" : "audio_qc_failed",
                     classification: "post_generation_qc",
                     output: evidence,
                     prePreparationStoreWarmState: prePreparationStoreWarmState,
@@ -494,7 +494,7 @@ enum IOSStartupReliabilityRunner {
                 retryAttempt: receipt.retryAttempt,
                 finishReason: safeIdentifier(record.finishReason) ?? "unknown",
                 requestReceipt: receipt,
-                startupTimeline: startupTimeline(record.stageMarks)
+                startupTimeline: IOSStartupReliabilityRecord.startupTimeline(record.stageMarks)
             )
         }
         for entry in failureJournalEntries(generationID: generationID) {
@@ -529,7 +529,8 @@ enum IOSStartupReliabilityRunner {
             output: output,
             audioQC: terminalTelemetryRecord(in: records)?.audioQC,
             diagnosticArtifacts: artifacts.sorted { $0.kind.rawValue < $1.kind.rawValue },
-            codecReplay: codecReplay
+            codecReplay: codecReplay,
+            preparationReceipt: terminalTelemetryRecord(in: records).flatMap { GenerationPreparationReceipt(notes: $0.notes) }
         )
     }
 
@@ -733,18 +734,6 @@ enum IOSStartupReliabilityRunner {
         }
     }
 
-    private static func startupTimeline(_ marks: [NativeTelemetryStageMark]) -> [BoundaryResult] {
-        marks.compactMap { mark in
-            guard mark.stage.hasPrefix("startup."),
-                  let boundary = GenerationStartupBoundary(
-                    rawValue: String(mark.stage.dropFirst("startup.".count))
-                  ) else { return nil }
-            return BoundaryResult(boundary: boundary.rawValue, tMS: mark.tMS)
-        }.sorted { lhs, rhs in
-            lhs.tMS == rhs.tMS ? lhs.boundary < rhs.boundary : lhs.tMS < rhs.tMS
-        }
-    }
-
     private static func outputEvidence(at url: URL) throws -> OutputDigest {
         let audio = try AVAudioFile(forReading: url)
         guard audio.length > 0, audio.fileFormat.sampleRate > 0 else {
@@ -919,7 +908,7 @@ enum IOSStartupReliabilityRunner {
     private typealias CodecReplayComparison = IOSStartupReliabilityRecord.CodecReplayComparison
 
     private struct ResultRecord: Codable {
-        var schemaVersion = 2
+        var schemaVersion = 3
         var publishedAudioCaptureRequired = true
         let status: String
         let runID: String
@@ -935,7 +924,7 @@ enum IOSStartupReliabilityRunner {
     }
 
     private struct FailureRecord: Codable {
-        var schemaVersion = 2
+        var schemaVersion = 3
         let runID: String
         let failedAt: String
         let failureCode: String

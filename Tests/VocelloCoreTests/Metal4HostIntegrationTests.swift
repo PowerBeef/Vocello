@@ -744,6 +744,50 @@ final class Metal4HostIntegrationTests: XCTestCase {
         XCTAssertEqual(suppressed.requestID, 43)
         XCTAssertNil(suppressed.previewAudio)
 
+        let observations = Metal4SynthesisDiagnostics(clock: .init(), captureRequested: false)
+        XCTAssertFalse(observations.published(.chunk(suppressed)))
+        XCTAssertEqual(observations.eventCount, 1)
+        XCTAssertNotNil(observations.firstEventUptimeNS)
+        XCTAssertNil(observations.timeline)
+        XCTAssertTrue(observations.marks.isEmpty)
+        XCTAssertTrue(observations.published(.chunk(chunk)))
+        XCTAssertFalse(observations.published(.chunk(chunk)))
+        XCTAssertEqual(observations.timeline?.map(\.chunkIndex), [0, 1])
+        XCTAssertEqual(observations.marks.count, 1)
+        XCTAssertEqual(observations.marks.first?.tNS, observations.timeline?.first?.arrivalNS)
+
+        func row(streaming: Bool, count: Int, notes: [String: String],
+                 marks: [NativeTelemetryStageMark]) -> GenerationTelemetryRecord {
+            GenerationTelemetryRecord(
+                generationID: genID.uuidString, layer: .engine, recordedAt: "2026-12-12T00:00:00Z",
+                mode: "custom", modelID: "pro_custom", warmState: .warm, usedStreaming: streaming,
+                finishReason: "eos", stageMarks: marks, summary: .empty(stageMarks: marks), thermalState: nil,
+                timingsMS: [:], counters: ["chunkCount": count], notes: notes, chunkTimeline: observations.timeline
+            )
+        }
+        let versioned = Metal4GenerationBridge.measurementNotes
+        let legacy = [NativeTelemetryStageMark(tMS: 456, stage: "firstChunk")]
+        let valid = row(streaming: true, count: 2, notes: versioned, marks: observations.marks)
+        let decoded = try JSONDecoder().decode(GenerationTelemetryRecord.self, from: JSONEncoder().encode(valid))
+        XCTAssertEqual(try XCTUnwrap(decoded.firstPublishedChunkMS), observations.timeline?.first?.arrivalMS)
+        XCTAssertNil(row(streaming: true, count: 0, notes: versioned, marks: observations.marks).firstPublishedChunkMS)
+        XCTAssertNil(row(streaming: false, count: 2, notes: versioned, marks: observations.marks).firstPublishedChunkMS)
+        XCTAssertNil(row(streaming: true, count: 2, notes: versioned, marks: legacy).firstPublishedChunkMS)
+        XCTAssertEqual(row(streaming: true, count: 2, notes: [:], marks: legacy).firstPublishedChunkMS, 456)
+        let repeated = observations.marks + observations.marks
+        XCTAssertNil(row(streaming: true, count: 2, notes: versioned, marks: repeated).firstPublishedChunkMS)
+        for (index, arrival) in [(3, 999), (1, -1)] {
+            var value = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(valid)) as? [String: Any])
+            var timeline = try XCTUnwrap(value["chunkTimeline"] as? [[String: Any]])
+            timeline[1]["chunkIndex"] = index
+            timeline[1]["arrivalMS"] = arrival
+            value["chunkTimeline"] = timeline
+            let invalid = try JSONDecoder().decode(
+                GenerationTelemetryRecord.self, from: JSONSerialization.data(withJSONObject: value)
+            )
+            XCTAssertNil(invalid.firstPublishedChunkMS)
+        }
+
         XCTAssertNil(
             Metal4GenerationBridge.makeStreamingChunk(
                 generationID: genID,
@@ -2151,7 +2195,11 @@ final class Metal4HostIntegrationTests: XCTestCase {
             Float(sin(2.0 * Double.pi * 240.0 * Double(idx) / Double(sampleRate)) * 0.25)
         }
 
-        func makePreparedItem(index: Int, text: String, streaming: Bool) -> Metal4GenerationBridge.PreparedSynthesisItem {
+        let diagnosticsRoot = DiagnosticAppSupportBox()
+        diagnosticsRoot.url = root
+        func makePreparedItem(
+            index: Int, text: String, streaming: Bool, diagnostic: Bool = false, suppress: Bool = false
+        ) -> Metal4GenerationBridge.PreparedSynthesisItem {
             let genID = UUID()
             let outputURL = root.appendingPathComponent("slot-\(index).wav")
             let request = GenerationRequest(
@@ -2163,7 +2211,8 @@ final class Metal4HostIntegrationTests: XCTestCase {
                 payload: .custom(speakerID: "serena", deliveryStyle: nil),
                 generationID: genID,
                 seed: UInt64(100 + index),
-                suppressStreamingPreview: true
+                suppressStreamingPreview: !diagnostic || suppress,
+                captureCodecTrace: diagnostic
             )
             let synthReq = Metal4Qwen3Synthesizer.SynthesisRequest(
                 text: text,
@@ -2222,18 +2271,23 @@ final class Metal4HostIntegrationTests: XCTestCase {
                 retryAttempt: 0,
                 operationGeneration: 1
             )
+            let clock = NativeTelemetryClock()
             let telemetry = Metal4GenerationBridge.TelemetryContext(
-                telemetryRecorder: nil,
+                telemetryRecorder: diagnostic ? NativeTelemetryRecorder(clock: clock) : nil,
                 telemetrySampler: nil,
                 telemetryTerminalPolicy: .publish,
-                diagnosticAppSupportBox: nil,
+                diagnosticAppSupportBox: diagnostic ? diagnosticsRoot : nil,
                 memoryPolicy: memoryPolicy,
                 loadCapabilityProfile: .fullCapabilities,
                 modelRuntimeIdentity: identity,
                 warmState: .warm,
                 retryAttempt: 0,
                 clonePromptCacheHit: nil,
-                resolvedPromptAssemblyDigest: nil
+                resolvedPromptAssemblyDigest: nil,
+                observations: diagnostic ? Metal4SynthesisDiagnostics(
+                    clock: clock, captureRequested: TelemetryGate.resolvedEnabled && NativeTelemetryMode.current() != .off,
+                    environment: ["QWENVOICE_DEBUG": "1", "QVOICE_MAC_BENCH_RUN_ID": "batch-qc"]
+                ) : nil
             )
             return Metal4GenerationBridge.PreparedSynthesisItem(
                 request: request,
@@ -2254,7 +2308,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
             Metal4Qwen3Synthesizer.SynthesisResult(
                 audio: audio,
                 sampleRate: sampleRate,
-                codes: [[1, 2], [3, 4]],
+                codes: [Array(repeating: 1, count: 16), Array(repeating: 2, count: 16)],
                 entropies: [0.5, 0.5],
                 eosProbabilities: [0.01, 0.99],
                 finishReason: finishReason,
@@ -2269,6 +2323,112 @@ final class Metal4HostIntegrationTests: XCTestCase {
         }
 
         let expectedMaxTokens = NativeRuntimeError.maximumTokenLimit()
+
+        // Drive the real final WAV judge and terminal sink. A silent follower
+        // fails Fast QC without tripping the earlier three-second runaway guard.
+        do {
+            let items = (0 ..< 3).map {
+                makePreparedItem(index: 70 + $0, text: "Test line.", streaming: $0 == 0, diagnostic: true)
+            }
+            let silence = [Float](repeating: 0, count: sampleRate)
+            do {
+                _ = try await Metal4GenerationBridge.runBatch(
+                    items: items, batchSize: 3, actor: Metal4SpeechEngineActor(),
+                    cancellationIngress: GenerationCancellationIngress(),
+                    emitEvent: { @concurrent _, _ in true },
+                    onSegmentPublished: nil,
+                    synthesizeBatchOverride: { _, _, lead, _ in
+                        for item in items {
+                            item.telemetry.observations?.generated(Array(repeating: 1, count: 16))
+                            item.telemetry.observations?.decoded(end: 1, sampleCount: 1920)
+                            item.telemetry.observations?.generated(Array(repeating: 2, count: 16))
+                            item.telemetry.observations?.decoded(end: 2, sampleCount: 1920)
+                        }
+                        try lead?(tone)
+                        return [makeSynthResult(tone, .endOfSequence), makeSynthResult(silence, .endOfSequence),
+                                makeSynthResult(tone, .endOfSequence)]
+                    }
+                )
+                XCTFail("Expected the silent slot to be refused")
+            } catch let failure as GenerationBatchFailure {
+                XCTAssertEqual(failure.failures.keys.sorted(), [1])
+            }
+            XCTAssertEqual(items[1].telemetry.observations?.rejection?.verdict, .fail)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: items[1].request.outputPath))
+            let sink = root.appendingPathComponent("diagnostics/engine/generations.jsonl")
+            if TelemetryGate.resolvedEnabled, NativeTelemetryMode.current() != .off {
+                let rows = try Data(contentsOf: sink).split(separator: 10).map {
+                    try JSONDecoder().decode(GenerationTelemetryRecord.self, from: Data($0))
+                }
+                XCTAssertEqual(rows.map(\.generationID), items.map { $0.generationID.uuidString })
+                XCTAssertEqual(rows.map { $0.counters["chunkCount"] }, [1, 0, 0])
+                XCTAssertNotNil(rows[0].firstPublishedChunkMS)
+                XCTAssertEqual(GenerationPreparationReceipt(notes: rows[0].notes), .metal4Loaded(requested: .modelLoad))
+                XCTAssertNil(rows[1].chunkTimeline)
+                XCTAssertNil(rows[2].firstPublishedChunkMS)
+                XCTAssertEqual(rows[1].audioQC, items[1].telemetry.observations?.rejection)
+                if RuntimeDebugGate.internalDiagnosticsAvailable {
+                    for (slot, row) in zip(items, rows) {
+                        XCTAssertEqual(row.notes["codecTraceStatus"], "complete")
+                        let trace = try StartupReliabilityDiagnosticEvidence.loadCodecTrace(
+                            appSupportDirectory: root, runID: "batch-qc", generationID: slot.generationID
+                        )
+                        XCTAssertEqual(trace.frames, makeSynthResult([], .endOfSequence).codes)
+                        XCTAssertEqual(row.notes["codecTraceFrameCount"], row.counters["codecFrames"].map(String.init))
+                    }
+                    XCTAssertNotNil(rows[1].notes["rejectedAudioSHA256"])
+                    XCTAssertNil(rows[0].notes["rejectedAudioSHA256"])
+                }
+            } else {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: sink.path))
+            }
+        }
+
+        // A genuine metadata-only CLI stream passes both continuity gates
+        // without producing a preview arrival. The second run has no listener.
+        for accepted in [true, false] {
+            let items = (0 ..< 2).map {
+                makePreparedItem(index: 80 + $0, text: "Test line.", streaming: $0 == 0, diagnostic: true, suppress: true)
+            }
+            _ = try await Metal4GenerationBridge.runBatch(
+                items: items, batchSize: 2, actor: Metal4SpeechEngineActor(),
+                cancellationIngress: GenerationCancellationIngress(),
+                emitEvent: { @concurrent _, _ in accepted }, onSegmentPublished: nil,
+                synthesizeBatchOverride: { _, _, lead, _ in
+                    try lead?(tone)
+                    return [makeSynthResult(tone, .endOfSequence), makeSynthResult(tone, .endOfSequence)]
+                }
+            )
+            XCTAssertEqual(items[0].telemetry.observations?.eventCount, accepted ? 1 : 0)
+            XCTAssertNil(items[0].telemetry.observations?.timeline)
+            if TelemetryGate.resolvedEnabled, NativeTelemetryMode.current() != .off {
+                let sink = root.appendingPathComponent("diagnostics/engine/generations.jsonl")
+                let rows = try Data(contentsOf: sink).split(separator: 10).map {
+                    try JSONDecoder().decode(GenerationTelemetryRecord.self, from: Data($0))
+                }
+                let row = try XCTUnwrap(rows.first { $0.generationID == items[0].generationID.uuidString })
+                XCTAssertNil(row.firstPublishedChunkMS)
+                XCTAssertEqual(row.counters["chunkEventCount"], accepted ? 1 : 0)
+                XCTAssertEqual(row.counters["firstStreamEventMS"] != nil, accepted)
+                XCTAssertEqual(row.notes["firstStreamEventUptimeNS"] != nil, accepted)
+                XCTAssertEqual(row.counters["chunkCount"], 0)
+                XCTAssertNotEqual(row.notes["quality_registry_outcome"], "fail")
+                XCTAssertNotNil(row.notes["quality_registry_outcome"])
+                let events = try XCTUnwrap(GenerationTelemetryRecord.qualityChunkCount(
+                    usedStreaming: row.usedStreaming, notes: row.notes, counters: row.counters, timelineCount: nil
+                ))
+                XCTAssertEqual(events, accepted ? 1 : 0)
+                if accepted {
+                    let fast = GenerationQualityReportProducer.fastReport(
+                        generationID: items[0].generationID, finishReason: .eos, hitTokenCap: false,
+                        audioQC: row.audioQC, wavDigest: nil, usedStreaming: true, chunkCount: events, audioChannel: nil
+                    )
+                    for gate in [GenerationQualityGateID.codecBehavior, .streamingContinuity] {
+                        XCTAssertEqual(fast.results.first { $0.gate == gate }?.outcome, .pass)
+                    }
+                }
+            }
+        }
 
         // Case A: slot 1 hits maximumTokens while slots 0 (streamed) and 2 finish normally.
         do {
@@ -2291,6 +2451,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
                         if case .completed = event {
                             completedGenIDs.withLock { $0.append(genID) }
                         }
+                        return true
                     },
                     onSegmentPublished: { @concurrent (idx, _) async in
                         publishedIndices.withLock { $0.append(idx) }
@@ -2334,7 +2495,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
                     batchSize: 2,
                     actor: actor,
                     cancellationIngress: GenerationCancellationIngress(),
-                    emitEvent: { @concurrent (_, _) async in },
+                    emitEvent: { @concurrent (_, _) async in true },
                     onSegmentPublished: { @concurrent (idx, _) async in
                         publishedIndices.withLock { $0.append(idx) }
                     },
@@ -2376,7 +2537,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
                 _ = try await Metal4GenerationBridge.runBatch(
                     items: items, batchSize: 3, actor: Metal4SpeechEngineActor(),
                     cancellationIngress: GenerationCancellationIngress(),
-                    emitEvent: { @concurrent _, _ in },
+                    emitEvent: { @concurrent _, _ in true },
                     onSegmentPublished: { @concurrent index, _ in
                         published.withLock { $0.append(index) }
                     },
@@ -2411,7 +2572,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
                 _ = try await Metal4GenerationBridge.runBatch(
                     items: items, batchSize: 2, actor: Metal4SpeechEngineActor(),
                     cancellationIngress: GenerationCancellationIngress(),
-                    emitEvent: { @concurrent _, _ in },
+                    emitEvent: { @concurrent _, _ in true },
                     onSegmentPublished: { @concurrent _, _ in throw Consumer.queued },
                     synthesizeBatchOverride: { _, _, lead, _ in
                         try lead?(tone)
@@ -2440,7 +2601,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
                 _ = try await Metal4GenerationBridge.runBatch(
                     items: items, batchSize: 3, actor: Metal4SpeechEngineActor(),
                     cancellationIngress: GenerationCancellationIngress(),
-                    emitEvent: { @concurrent _, _ in },
+                    emitEvent: { @concurrent _, _ in true },
                     onSegmentPublished: { @concurrent _, _ in throw CancellationError() },
                     synthesizeBatchOverride: { _, _, lead, _ in
                         try lead?(tone)
@@ -2480,7 +2641,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
                     batchSize: 2,
                     actor: actor,
                     cancellationIngress: ingress,
-                    emitEvent: { @concurrent (_, _) async in },
+                    emitEvent: { @concurrent (_, _) async in true },
                     onSegmentPublished: { @concurrent (idx, _) async in
                         publishedIndices.withLock { $0.append(idx) }
                         ingress.request(.user)
@@ -2517,7 +2678,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
                     batchSize: 2,
                     actor: actor,
                     cancellationIngress: GenerationCancellationIngress(),
-                    emitEvent: { @concurrent (_, _) async in },
+                    emitEvent: { @concurrent (_, _) async in true },
                     onSegmentPublished: { @concurrent (idx, _) async in
                         publishedIndices.withLock { $0.append(idx) }
                     },

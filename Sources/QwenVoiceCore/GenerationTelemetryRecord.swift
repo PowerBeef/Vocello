@@ -818,6 +818,45 @@ public struct GenerationTelemetryRecord: Hashable, Codable, Sendable {
     public let usedStreaming: Bool?
     public let finishReason: String?
     public let stageMarks: [NativeTelemetryStageMark]
+
+    /// Deep quality checks count actual stream events, including the CLI's
+    /// metadata-only events. Older engines recorded these on the timeline.
+    public static func qualityChunkCount(
+        usedStreaming: Bool?, notes: [String: String], counters: [String: Int], timelineCount: Int?
+    ) -> Int? {
+        guard let version = notes["streamDeliveryMeasurement"] else {
+            return usedStreaming == false ? 0 : timelineCount
+        }
+        guard version == "metal4-published-v2", let usedStreaming,
+              let events = counters["chunkEventCount"], events >= 0,
+              let previews = counters["chunkCount"], previews >= 0, previews <= events,
+              previews == timelineCount ?? 0, usedStreaming || events == 0 else { return nil }
+        return events
+    }
+
+    /// Prepare entry to the first preview PCM handoff. The CLI's observer of
+    /// metadata-only stream events is a separate measurement.
+    public var firstPublishedChunkMS: Int? {
+        guard usedStreaming != false, counters["chunkCount"].map({ $0 > 0 }) ?? true else { return nil }
+        let stage = GenerationStartupBoundary.firstPublishedStreamChunk.telemetryStage
+        let published = stageMarks.first { $0.stage == stage }?.tMS
+        if let version = notes["streamDeliveryMeasurement"] {
+            guard version == "metal4-published-v2", usedStreaming == true, let published, published >= 0,
+                  let timeline = chunkTimeline, timeline.count == counters["chunkCount"],
+                  timeline.first?.arrivalMS == published,
+                  stageMarks.lazy.filter({ $0.stage == stage }).count == 1 else { return nil }
+            var prior = 0
+            for (index, chunk) in timeline.enumerated() {
+                guard chunk.chunkIndex == index, chunk.arrivalMS >= prior else { return nil }
+                prior = chunk.arrivalMS
+            }
+            return published
+        }
+        if let published { return published >= 0 ? published : nil }
+        guard notes["inferenceBackend"] != NativeInferenceBackend.metal4.rawValue else { return nil }
+        return stageMarks.first { $0.stage == NativeRuntimeStage.firstChunk.rawValue && $0.tMS >= 0 }?.tMS
+    }
+
     /// Raw integer timings. For the engine layer this carries the full MLX decode
     /// breakdown (talker forward, code predictor, decoder, stream-step eval/EOS,
     /// token-loop total, unattributed) + counters (generated codes, decoder calls),

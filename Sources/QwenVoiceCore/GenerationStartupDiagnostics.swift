@@ -6,6 +6,9 @@ public enum GenerationStartupBoundary: String, CaseIterable, Codable, Hashable, 
     case memoryAdmitted = "memory_admitted"
     case modelLoadStarted = "model_load_started"
     case modelLoaded = "model_loaded"
+    case modePreparationStarted = "mode_preparation_started"
+    case modePreparationCompleted = "mode_preparation_completed"
+    // Retained for legacy startup receipts and older adapters.
     case prewarmStarted = "prewarm_started"
     case prewarmCompleted = "prewarm_completed"
     case generationReserved = "generation_reserved"

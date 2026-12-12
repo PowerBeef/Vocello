@@ -14,6 +14,18 @@ public enum IOSStartupReliabilityRecord {
         }
     }
 
+    public static func startupTimeline(_ marks: [NativeTelemetryStageMark]) -> [BoundaryResult] {
+        marks.compactMap { mark in
+            guard mark.stage.hasPrefix("startup."),
+                  let boundary = GenerationStartupBoundary(
+                    rawValue: String(mark.stage.dropFirst("startup.".count))
+                  ) else { return nil }
+            return BoundaryResult(boundary: boundary.rawValue, tMS: mark.tMS)
+        }.sorted { lhs, rhs in
+            lhs.tMS == rhs.tMS ? lhs.boundary < rhs.boundary : lhs.tMS < rhs.tMS
+        }
+    }
+
     public struct AttemptResult: Codable, Sendable {
         public let retryAttempt: Int
         public let finishReason: String
@@ -118,6 +130,7 @@ public enum IOSStartupReliabilityRecord {
         public let audioQC: AudioQCReport?
         public let diagnosticArtifacts: [StartupReliabilityArtifactEvidence]
         public let codecReplay: CodecReplayComparison?
+        public let preparationReceipt: GenerationPreparationReceipt?
 
         public init(
             takeIndex: Int,
@@ -136,7 +149,8 @@ public enum IOSStartupReliabilityRecord {
             output: OutputDigest?,
             audioQC: AudioQCReport?,
             diagnosticArtifacts: [StartupReliabilityArtifactEvidence],
-            codecReplay: CodecReplayComparison?
+            codecReplay: CodecReplayComparison?,
+            preparationReceipt: GenerationPreparationReceipt? = nil
         ) {
             self.takeIndex = takeIndex
             self.takeID = takeID
@@ -155,6 +169,7 @@ public enum IOSStartupReliabilityRecord {
             self.audioQC = audioQC
             self.diagnosticArtifacts = diagnosticArtifacts
             self.codecReplay = codecReplay
+            self.preparationReceipt = preparationReceipt
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -175,6 +190,7 @@ public enum IOSStartupReliabilityRecord {
             case audioQC
             case diagnosticArtifacts
             case codecReplay
+            case preparationReceipt
         }
 
         // v2 requires this nullable key even when generation stopped before QC.
@@ -198,6 +214,7 @@ public enum IOSStartupReliabilityRecord {
             try values.encode(audioQC, forKey: .audioQC)
             try values.encode(diagnosticArtifacts, forKey: .diagnosticArtifacts)
             try values.encodeIfPresent(codecReplay, forKey: .codecReplay)
+            try values.encodeIfPresent(preparationReceipt, forKey: .preparationReceipt)
         }
     }
 

@@ -397,7 +397,8 @@ procedure explicitly changes that contract; a Clone cold row that does appear is
 ### Streaming default
 
 `vocello bench` streams by default (`--no-stream` for legacy quality-first accumulation).
-Streaming populates `chunkTimeline`; non-streaming leaves it empty.
+The CLI drains metadata-only events. Only accepted events carrying preview PCM populate
+`chunkTimeline`. Whole-file and suppressed-preview takes leave it empty.
 
 ---
 
@@ -593,12 +594,10 @@ refuses as inconclusive, though no gate abstains yet).
   `--continue-delivery-failures` (it requires `--delivery` and `--no-summary`) records one typed
   success or failure for every attempted cell and preserves rejected WAVs, so a failed take stays
   in the denominator; such a run is never eligible for history publication.
-- `--no-cold` (it requires `--delivery`) skips the Built-in Voice and Voice Design cold take, which
-  no delivery analysis pairs (about 11.5% of sweep time). It loads the model explicitly, runs the
-  cold length's prewarm itself and fails if that prewarm did not run. The 8 GB tier defers the
-  Built-in Voice prewarm into the first generation, so there `--no-cold` refuses a Built-in Voice
-  sweep. The run has no `cold#0` cell and records `coldTakes: false`; it is a delivery sweep, not a
-  timing benchmark.
+- `--no-cold` requires `--delivery` and a receipt for a completed dedicated prewarm.
+  Metal 4 prefetch loads the model only. Omit `--no-cold` for Built-in Voice and Voice Design.
+  Missing, unsupported or incomplete preparation stops the sweep before the first warm take.
+
 
 **Instruction provenance (fail closed).** A delivery measurement is only as good as its proof that
 the instruction entered the engine:
@@ -1774,7 +1773,24 @@ can carry an empty timing map. Keep it in the outcome count.
 
 ### 6.7 Per-chunk timeline (`chunkTimeline`, streaming only)
 
-When emitted, `makeChunkTelemetry` records `chunkIndex`, `arrivalMS` and `arrivalNS`.
+The Metal 4 delivery measurement `metal4-published-v2` starts at prepare entry.
+The engine records `chunkIndex`, `arrivalMS` and `arrivalNS` after a subscriber accepts
+preview PCM. The first timestamp also supplies `startup.first_published_stream_chunk`.
+The `chunkCount` counter counts these previews. Progress messages without PCM, whole-file
+takes and non-streaming followers have no preview latency. The iPhone publisher names
+this interval `engine-prepare-to-preview-pcm-v2`. Playback scheduling is a later app event.
+
+`chunkEventCount` counts all accepted stream events. The Mac CLI uses metadata-only
+events. Its `--ttfc` timing starts at CLI submission and ends when its observer receives
+the first event. The separate `engineFirstEventMS` summary starts at engine preparation
+and ends at acceptance. New comparisons bind the measurement version. Keep historical
+baselines intact and requalify on a compatible version before comparing these metrics.
+
+The startup v3 recorder separates model load and mode preparation. The RTF calculation
+continues to subtract both windows. `modePreparationWindowMS` replaces the earlier
+`prewarmWindowMS` in new Metal records.
+
+
 The Metal bridge fills legacy Talker, predictor, decoder, evaluation, enqueue, wait and EOS
 timing slots with zeros. These are compatibility placeholders. Use arrival deltas to find
 stalls and a trace for attribution. Do not label a zero field as zero GPU cost.

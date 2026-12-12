@@ -1590,9 +1590,7 @@ enum IOSDeviceDiagnosticsRunner {
                             repetition: plannedTake.repetition,
                             audioSeconds: result.durationSeconds,
                             wallSeconds: wallSeconds,
-                            firstChunkMS: engineRecord.stageMarks.first(where: {
-                                $0.stage == "firstChunk"
-                            }).map { Double($0.tMS) },
+                            firstChunkMS: engineRecord.firstPublishedChunkMS.map(Double.init),
                             outputFileName: outputFileName,
                             environment: qualificationEnvironment(from: engineRecord.summary)
                         )

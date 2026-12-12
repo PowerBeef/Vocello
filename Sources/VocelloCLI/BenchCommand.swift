@@ -525,13 +525,12 @@ enum BenchCommand {
                         let prewarm = await runtime.engine.prefetchInteractiveReadinessIfNeeded(
                             for: prewarmRequest
                         )
-                        let prewarmRan = prewarm.map {
-                            $0.booleanFlags["custom_dedicated_prewarm_skipped"] != true
-                        } ?? false
-                        guard prewarmRan else {
+                        let status = prewarm?.preparation?.dedicatedPrewarm
+                        guard status == .completed else {
                             throw CLIError(
                                 .generationFailed,
-                                "--no-cold could not prewarm \(mode.rawValue)/\(variantStr.lowercased()) before its first take"
+                                "--no-cold requires dedicated prewarm for \(mode.rawValue)/\(variantStr.lowercased()). "
+                                    + "Status \(status?.rawValue ?? "unverified"). Run without --no-cold."
                             )
                         }
                     }
@@ -772,7 +771,7 @@ enum BenchCommand {
                     note("  ttfc \(mode.rawValue)/\(quality ? "Q" : "S"): \(ms.map { unsafe String(format: "%.0f", $0) } ?? "-")ms")
                 }
             }
-            reportTTFC(rows, diagnostics: diagDir)
+            try reportTTFC(rows, diagnostics: diagDir)
         }
 
         // Publication is deliberately last: an optional TTFC probe is still part
@@ -1262,6 +1261,7 @@ enum BenchCommand {
         let notes: [String: String]?
         let audioQC: AudioQCReport?
         let chunkTimeline: [AnyObjectElement]?
+        let counters: [String: Int]?
     }
 
     private struct ComposedTakeVerdict: Codable {
@@ -1327,10 +1327,13 @@ enum BenchCommand {
                   let finishReason = GenerationFinishReason(rawValue: reasonRaw) else {
                 throw CLIError(.internalError, "composed quality: row \(entry.generationID) has no typed finish reason")
             }
-            guard let chunkCount = row.chunkTimeline?.count else {
-                throw CLIError(.internalError, "composed quality: row \(entry.generationID) has no chunk timeline")
-            }
             let notes = row.notes ?? [:]
+            guard let chunkCount = GenerationTelemetryRecord.qualityChunkCount(
+                usedStreaming: row.usedStreaming, notes: notes, counters: row.counters ?? [:],
+                timelineCount: row.chunkTimeline?.count
+            ) else {
+                throw CLIError(.internalError, "composed quality: row \(entry.generationID) lacks consistent stream counts")
+            }
             let hitTokenCap = finishReason == .maxTokens || notes.contains { key, value in
                 (key == "generation_end_reason" || key.hasSuffix("_generation_end_reason"))
                     && value == "token_cap"
@@ -1658,23 +1661,22 @@ enum BenchCommand {
         }
     }
 
-    /// Print the engine first-chunk-latency table (stderr) + write a sidecar JSON.
-    private static func reportTTFC(_ rows: [TTFCRow], diagnostics: URL) {
+    /// The CLI observer measures submission to the first stream event.
+    private static func reportTTFC(_ rows: [TTFCRow], diagnostics: URL) throws {
         guard !rows.isEmpty else { return }
         CLIStandardError.write(
-            "\nEngine first-chunk latency (TTFC, ms) — warm streaming probe (engine-side, not the app's playback-scheduled latency)\n")
+            "\nCLI submission to first stream event (TTFC, ms) — warm, metadata only\n")
         for r in rows {
             let ms = r.firstChunkMS.map { unsafe String(format: "%.0f", $0) } ?? "-"
             CLIStandardError.write("  \(r.mode)/\(r.variant)\t\(ms)\n")
         }
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? enc.encode(rows) {
-            try? FileManager.default.createDirectory(at: diagnostics, withIntermediateDirectories: true)
-            let url = diagnostics.appendingPathComponent("bench-ttfc.json")
-            try? data.write(to: url)
-            note("wrote \(url.path)")
-        }
+        let data = try enc.encode(rows)
+        try FileManager.default.createDirectory(at: diagnostics, withIntermediateDirectories: true)
+        let url = diagnostics.appendingPathComponent("bench-ttfc.json")
+        try data.write(to: url, options: .atomic)
+        note("wrote \(url.path)")
     }
 
     private static func parseList(_ s: String?) -> [String]? {
@@ -1728,10 +1730,9 @@ enum BenchCommand {
         Repository summary/history tools run unless telemetry is off or the CLI is
         outside a Vocello checkout; local WAVs and bench-results.json are retained.
 
-        Measures engine truth — RTF / decode / memory / audioQC. It does NOT capture
-        the app's end-to-end submit-to-first-chunk or
-        playback-scheduled latency, or the merged app+engine row
-        (use the app for those); --ttfc adds an engine-side first-chunk probe.
+        Bench measures RTF, decode time, memory and audio QC. The --ttfc probe
+        times CLI submission to the first stream event with preview PCM disabled.
+        Use the app to measure playback scheduling and merged app and engine data.
         Prerequisites: the requested models installed; saved clone voice
         '\(defaultCloneVoice)' and --confirm-consent when clone is in --modes.
 
@@ -1744,10 +1745,9 @@ enum BenchCommand {
           --warm         warm reps per (cell × length); default 3. Zero is
                          allowed for a Custom/Design cold-only diagnostic;
                          Clone and --delivery require at least one warm take.
-          --no-cold      (with --delivery) skip the Custom/Design cold take a
-                         delivery sweep never pairs; the model is loaded and
-                         prewarmed first so every take stays warm (Custom is
-                         refused on the 8 GB tier, which defers its prewarm)
+          --no-cold      With --delivery, require dedicated prewarm before
+                         skipping the cold take. Metal 4 supports model loading
+                         only, so omit this flag for Custom and Design.
           --voice        (clone) saved voice name; default \(defaultCloneVoice)
           --confirm-consent  required when clone is in --modes: confirms you own or
                          have permission to clone the saved voice
@@ -1786,7 +1786,7 @@ enum BenchCommand {
                          retained-memory protocol and strict verbose evidence
           --seed         deterministic sampling seed applied to every take
           --no-stream    accumulate the full result before decoding (old bench behavior)
-          --ttfc         add an engine first-chunk-latency probe per cell (warm
+          --ttfc         time CLI submission to the first stream event (warm
                          streaming) → table + diagnostics/bench-ttfc.json
           --data-dir     runtime dir; default the debug-isolated folder (full model set)
           --manifest     override path to qwenvoice_contract.json

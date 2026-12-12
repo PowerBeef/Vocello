@@ -4,6 +4,30 @@ import XCTest
 @testable import QwenVoiceCore
 
 final class GenerationEventDeliveryProbeTests: XCTestCase {
+    @concurrent func testRouterReportsActualHandoffForUnobservedAndCancelledSenders() async {
+        let router = GenerationScopedEventRouter()
+        let unobservedID = UUID()
+        router.beginGeneration(unobservedID)
+        let unobserved = await router.yield(Self.chunk(index: 0, generationID: unobservedID), for: unobservedID)
+        XCTAssertFalse(unobserved)
+
+        let id = UUID()
+        let stream = router.stream(for: id, capacity: 1)
+        router.beginGeneration(id)
+        let accepted = await router.yield(Self.chunk(index: 0, generationID: id), for: id)
+        XCTAssertTrue(accepted)
+        let blocked = Task { @concurrent in await router.yield(Self.chunk(index: 1, generationID: id), for: id) }
+        while router.snapshot(for: id).yielded < 2 { await Task.yield() }
+        blocked.cancel()
+        let cancelled = await blocked.value
+        XCTAssertFalse(cancelled)
+        XCTAssertEqual(router.snapshot(for: id).terminatedYields, 1)
+        var consumer = stream.makeAsyncIterator()
+        let first = await consumer.next()
+        XCTAssertEqual(first, Self.chunk(index: 0, generationID: id))
+        await router.yield(.failed("fixture"), for: id)
+    }
+
     @concurrent func testBoundedGenerationStreamBackpressuresWithoutEvictingAudioOrTerminal() async {
         let router = GenerationScopedEventRouter()
         let generationID = UUID()

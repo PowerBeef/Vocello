@@ -823,10 +823,11 @@
           ]
         },
         "ttfcDefinition": {
-          "description": "What the takes' `ttfcMS` measures, on records since 2026-09-25 that carry one: \"cli-submit-to-first-chunk\" (macOS CLI bench: its own submission to the first chunk its stream observer receives) or \"engine-prepare-to-first-chunk\" (iOS device runner: the engine recorder's first-chunk mark from prepare entry). Absent on older records.",
+          "description": "CLI submission to first stream event, historical iOS engine first chunk, or v2 iOS engine preparation to accepted preview PCM. Older records can omit this definition.",
           "enum": [
             "cli-submit-to-first-chunk",
-            "engine-prepare-to-first-chunk"
+            "engine-prepare-to-first-chunk",
+            "engine-prepare-to-preview-pcm-v2"
           ]
         },
         "warnings": {

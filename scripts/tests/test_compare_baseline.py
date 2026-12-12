@@ -537,6 +537,18 @@ def _gate_cell(key, *, rtf=0.58, first_chunk=440.0, mlx=2324.7, phys=2600.0, n=3
     return cell
 
 
+def test_metadata_event_latency_is_timed_without_claiming_preview_delivery():
+    key = ("custom", "pro_custom_speed", "warm", "medium")
+    baseline = dict(_gate_cell(key), engineFirstChunkMS=None, engineFirstEventMS=200, engineFirstEventMAD=1)
+    later = dict(baseline, engineFirstEventMS=260)
+    assert [r["metric"] for r in sgt.compare_summaries([baseline], [later])] == ["engineFirstEventMS"]
+    evidence = _evidence()
+    legacy = sgt.baseline_identity_from_evidence(evidence)
+    evidence["historyRecord"]["inputs"]["lineageMeasurementVersion"] = 3
+    current = sgt.baseline_identity_from_evidence(evidence)
+    assert sgt.identity_differences(legacy, current) == ["lineageMeasurementVersion"]
+
+
 def test_engine_first_chunk_and_mlx_peak_are_judged_against_their_floors():
     key = ("custom", "pro_custom_speed", "warm", "medium")
     baseline = [_gate_cell(key)]
@@ -559,7 +571,7 @@ def test_a_baseline_saved_before_the_new_metrics_is_not_judged_on_them():
     details = []
     assert sgt.compare_summaries([legacy], [_gate_cell(key, rtf=0.56, phys=2650.0)], details=details) == []
     skipped = {row["metric"] for row in details if not row["judged"]}
-    assert skipped == {"engineFirstChunkMS", "mlxPeakMB"}
+    assert skipped == {"engineFirstChunkMS", "engineFirstEventMS", "mlxPeakMB"}
     # A key that is present but empty is still a coverage failure.
     empty = dict(legacy, mlxPeakMB=None)
     assert [r["metric"] for r in sgt.compare_summaries([empty], [_gate_cell(key, rtf=0.56)])] == [

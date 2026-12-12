@@ -6,7 +6,7 @@ Since 2026-09-12 Vocello uses the industry-standard definition:
 
 The wall side is the engine request span on the per-generation monotonic
 recorder (prepare entry to the final WAV write) minus one-time startup stages
-(model load, prewarm), so cold and warm takes both measure synthesis. The
+(model load and mode preparation, legacy prewarm), so both measure synthesis. The
 engine emits it as ``derivedMetrics.requestWallSeconds`` / ``realTimeFactor``;
 this module recomputes it from the stage marks when a row predates that field.
 
@@ -37,6 +37,10 @@ STARTUP_INTERVALS = (
 # Per-take keys naming the startup windows the request wall excludes (audit
 # #58), in STARTUP_INTERVALS order; `excludedStartupMS` is their sum.
 STARTUP_WINDOW_KEYS = ("modelLoadWindowMS", "prewarmWindowMS")
+MODE_PREPARATION = ("startup.mode_preparation_started", "startup.mode_preparation_completed")
+METAL_WINDOW_KEYS = ("modelLoadWindowMS", "modePreparationWindowMS")
+PREVIEW_MEASUREMENT = "metal4-published-v2"
+PREVIEW_STAGE = "startup.first_published_stream_chunk"
 
 # What a record's `ttfcMS` measures (audit #59). The key has carried two
 # different spans: the macOS CLI bench stamps it from its own submission to the
@@ -46,7 +50,10 @@ STARTUP_WINDOW_KEYS = ("modelLoadWindowMS", "prewarmWindowMS")
 # a comparison lineage.
 TTFC_CLI_SUBMIT_TO_FIRST_CHUNK = "cli-submit-to-first-chunk"
 TTFC_ENGINE_PREPARE_TO_FIRST_CHUNK = "engine-prepare-to-first-chunk"
-TTFC_DEFINITIONS = frozenset({TTFC_CLI_SUBMIT_TO_FIRST_CHUNK, TTFC_ENGINE_PREPARE_TO_FIRST_CHUNK})
+TTFC_ENGINE_PREPARE_TO_PREVIEW = "engine-prepare-to-preview-pcm-v2"
+TTFC_DEFINITIONS = frozenset({
+    TTFC_CLI_SUBMIT_TO_FIRST_CHUNK, TTFC_ENGINE_PREPARE_TO_FIRST_CHUNK, TTFC_ENGINE_PREPARE_TO_PREVIEW,
+})
 
 
 def _finite(value: Any) -> float | None:
@@ -65,6 +72,73 @@ def stage_marks(row: dict[str, Any]) -> list[dict[str, Any]]:
     return [mark for mark in marks if isinstance(mark, dict)]
 
 
+def first_stream_event_ms(row: dict[str, Any]) -> int | None:
+    """Engine handoff to a subscriber, including the CLI's metadata-only stream."""
+    counters = row.get("counters") or {}
+    count = counters.get("chunkEventCount")
+    elapsed = counters.get("firstStreamEventMS")
+    if (row.get("usedStreaming") is True
+            and (row.get("notes") or {}).get("streamDeliveryMeasurement") == PREVIEW_MEASUREMENT
+            and type(count) is int and count > 0 and type(elapsed) is int and elapsed >= 0):
+        return elapsed
+    return None
+
+
+def _preview_eligible(row: dict[str, Any]) -> bool:
+    count = (row.get("counters") or {}).get("chunkCount")
+    return row.get("usedStreaming") is not False and (
+        count is None or (type(count) is int and count > 0)
+    )
+
+
+def preview_chunks(row: dict[str, Any]) -> list[dict[str, Any]]:
+    """A whole-file follower's old synthetic arrival is never a stream."""
+    chunks = row.get("chunkTimeline")
+    if not _preview_eligible(row) or not isinstance(chunks, list) or not chunks:
+        return []
+    measurement = (row.get("notes") or {}).get("streamDeliveryMeasurement")
+    if measurement is not None and (
+        measurement != PREVIEW_MEASUREMENT or row.get("usedStreaming") is not True
+        or (row.get("counters") or {}).get("chunkCount") != len(chunks)
+    ):
+        return []
+    previous = 0
+    for index, chunk in enumerate(chunks):
+        if not isinstance(chunk, dict):
+            return []
+        arrival = chunk.get("arrivalMS")
+        milliseconds = _finite(arrival)
+        if milliseconds is None or milliseconds < previous or (measurement is not None and type(arrival) is not int):
+            return []
+        if measurement is not None and (type(chunk.get("chunkIndex")) is not int or chunk["chunkIndex"] != index):
+            return []
+        previous = milliseconds
+    if measurement is not None:
+        marks = [m.get("tMS") for m in stage_marks(row) if m.get("stage") == PREVIEW_STAGE]
+        if len(marks) != 1 or type(marks[0]) is not int or marks[0] != chunks[0]["arrivalMS"]:
+            return []
+    return chunks
+
+
+def published_chunk_ms(row: dict[str, Any]) -> int | None:
+    """Mirror GenerationTelemetryRecord.firstPublishedChunkMS for preview handoff."""
+    if not _preview_eligible(row):
+        return None
+    notes = row.get("notes") or {}
+    if "streamDeliveryMeasurement" in notes:
+        chunks = preview_chunks(row)
+        return chunks[0]["arrivalMS"] if chunks else None
+    marks = stage_marks(row)
+    for stage in (PREVIEW_STAGE, "firstChunk"):
+        if stage == "firstChunk" and notes.get("inferenceBackend") == "metal4":
+            break
+        for mark in marks:
+            if mark.get("stage") == stage:
+                value = mark.get("tMS")
+                return value if type(value) is int and value >= 0 else None
+    return None
+
+
 def _first_stage_ms(marks: Iterable[dict[str, Any]]) -> dict[str, int]:
     first: dict[str, int] = {}
     for mark in marks:
@@ -80,7 +154,9 @@ def _startup_windows(first: dict[str, int]) -> list[int]:
     return [
         first[end] - first[start]
         if start in first and end in first and first[end] > first[start] else 0
-        for start, end in STARTUP_INTERVALS
+        for start, end in (
+            (STARTUP_INTERVALS[0], MODE_PREPARATION) if MODE_PREPARATION[0] in first else STARTUP_INTERVALS
+        )
     ]
 
 
@@ -97,8 +173,8 @@ def request_wall_seconds_from_marks(marks: Iterable[dict[str, Any]]) -> float | 
 def startup_windows_ms(row: dict[str, Any]) -> dict[str, float] | None:
     """The startup time the standard RTF leaves out of the request wall (audit #58).
 
-    `modelLoadWindowMS` and `prewarmWindowMS` are the model-load and in-request
-    prewarm windows on the take's own stage recorder, and `excludedStartupMS`
+    Model loading and mode preparation (legacy prewarm) use the take's
+    own stage recorder, and `excludedStartupMS`
     is exactly what `request_wall_seconds_from_marks` subtracts. They are not
     `prewarmMS`, which times the explicit prewarm. None when the row has no
     terminal mark, since there is then no request wall to exclude them from.
@@ -107,7 +183,8 @@ def startup_windows_ms(row: dict[str, Any]) -> dict[str, float] | None:
     if not any(stage in first for stage in TERMINAL_STAGES):
         return None
     windows = _startup_windows(first)
-    result = {key: float(value) for key, value in zip(STARTUP_WINDOW_KEYS, windows, strict=True)}
+    keys = METAL_WINDOW_KEYS if MODE_PREPARATION[0] in first else STARTUP_WINDOW_KEYS
+    result = {key: float(value) for key, value in zip(keys, windows, strict=True)}
     result["excludedStartupMS"] = float(sum(windows))
     return result
 
@@ -130,6 +207,14 @@ def ttfc_observer_lag_ms(row: dict[str, Any], take: dict[str, Any] | None) -> fl
     observed = take.get("firstChunkUptimeNS")
     if isinstance(observed, bool) or not isinstance(observed, int) or observed <= 0:
         return None
+    notes = row.get("notes") or {}
+    if notes.get("streamDeliveryMeasurement") == PREVIEW_MEASUREMENT:
+        published = notes.get("firstStreamEventUptimeNS")
+        if (row.get("usedStreaming") is not True or not isinstance(published, str)
+                or not published.isascii() or not published.isdecimal() or not 0 < len(published) <= 20
+                or not 0 < int(published) < 2**64):
+            return None
+        return round((observed - int(published)) / 1_000_000.0, 3)
     transition = row.get("streamingTelemetryV9")
     chunks = transition.get("chunks") if isinstance(transition, dict) else None
     if not isinstance(chunks, list):

@@ -6,6 +6,75 @@ import XCTest
 import VocelloiOSPolicies
 
 final class StartupReliabilityDiagnosticsV2Tests: XCTestCase {
+    func testMetalPreparationRequiresAnExplicitSupportedDepth() throws {
+        typealias Receipt = GenerationPreparationReceipt
+        let generation = Receipt.metal4Loaded(requested: .modelLoad)
+        XCTAssertEqual(generation.dedicatedPrewarm, .unsupported)
+        XCTAssertTrue(generation.confirmsLoadOnly)
+        XCTAssertEqual(Receipt(notes: generation.telemetryNotes), generation)
+        let prefetch = Receipt.metal4Loaded(requested: .dedicatedPrewarm)
+        XCTAssertEqual(prefetch.dedicatedPrewarm, .unsupported)
+        XCTAssertFalse(prefetch.confirmsLoadOnly)
+        XCTAssertNil(Receipt(notes: [:]))
+        let missing = InteractivePrefetchDiagnostics(timingsMS: [:], booleanFlags: [:], requestKey: nil)
+        XCTAssertNil(missing.preparation)
+        let disabled = Receipt(supported: .dedicatedPrewarm, requested: .modelLoad, completed: .modelLoad)
+        XCTAssertTrue(disabled.confirmsLoadOnly)
+        XCTAssertEqual(disabled.dedicatedPrewarm, .disabled)
+        let incomplete = Receipt(supported: .dedicatedPrewarm, requested: .dedicatedPrewarm, completed: .modelLoad)
+        XCTAssertEqual(incomplete.dedicatedPrewarm, .incomplete)
+        let ready = Receipt(supported: .dedicatedPrewarm, requested: .dedicatedPrewarm, completed: .dedicatedPrewarm)
+        XCTAssertEqual(ready.dedicatedPrewarm, .completed)
+        XCTAssertFalse(ready.confirmsLoadOnly)
+        let mismatch = Receipt(supported: .modelLoad, requested: .modelLoad, completed: .dedicatedPrewarm)
+        XCTAssertEqual(mismatch.dedicatedPrewarm, .inconsistent)
+        XCTAssertFalse(mismatch.confirmsLoadOnly)
+        let diagnostics = InteractivePrefetchDiagnostics(
+            timingsMS: [:], booleanFlags: [:], requestKey: nil, preparation: ready
+        )
+        let decoded = try JSONDecoder().decode(InteractivePrefetchDiagnostics.self, from: JSONEncoder().encode(diagnostics))
+        XCTAssertEqual(decoded.preparation?.dedicatedPrewarm, .completed)
+    }
+
+    func testMetalCodecCaptureKeepsOnlyDecodedGroupsAndHonorsAllGates() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = UUID()
+        let env = ["QWENVOICE_DEBUG": "1", "QVOICE_MAC_BENCH_RUN_ID": "run-1"]
+        let frame = [Int32](repeating: 7, count: 16)
+        for (requested, environment) in [(false, env), (true, [:]), (true, ["QWENVOICE_DEBUG": "1"]),
+                                         (true, ["QVOICE_MAC_BENCH_RUN_ID": "run-1"]),
+                                         (true, env.merging(["QVOICE_IOS_DEVICE_RUN_ID": "other"]) { _, new in new })] {
+            let disabled = Metal4SynthesisDiagnostics(clock: .init(), captureRequested: requested, environment: environment)
+            disabled.generated(frame)
+            disabled.decoded(end: 1, sampleCount: 1920)
+            let notes = disabled.persist(directory: root, generationID: id)
+            XCTAssertEqual(notes["codecTraceStatus"], requested ? "unavailable" : nil)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+        }
+        let partial = Metal4SynthesisDiagnostics(clock: .init(), captureRequested: true, environment: env)
+        partial.generated(frame)
+        XCTAssertEqual(partial.persist(directory: root, generationID: id)["codecTraceStatus"], "unavailable")
+        partial.decoded(end: 1, sampleCount: 1920)
+        partial.generated(frame)
+        partial.decoded(end: 2, sampleCount: 1920)
+        partial.generated(frame)
+        let status = partial.persist(directory: root, generationID: id)["codecTraceStatus"]
+        guard RuntimeDebugGate.internalDiagnosticsAvailable else {
+            XCTAssertEqual(status, "unavailable")
+            return
+        }
+        XCTAssertEqual(status, "partial")
+        let trace = try StartupReliabilityDiagnosticEvidence.loadCodecTrace(
+            appSupportDirectory: root, runID: "run-1", generationID: id
+        )
+        XCTAssertEqual(trace.frames, [frame, frame])
+        XCTAssertEqual(trace.droppedFrameCount, 1)
+        let timeline = IOSStartupReliabilityRecord.startupTimeline(partial.marks)
+        XCTAssertEqual(timeline.map(\.boundary).sorted(), ["first_audio_code_group", "first_decoded_audio_frame", "first_model_token"])
+        XCTAssertEqual(timeline.first?.tMS, timeline.last { $0.boundary == "first_model_token" }?.tMS)
+    }
+
     func testReferencePrimedReplayPreservesGeneratedTokensAndPartitions() throws {
         let reference = Array(repeating: Array(repeating: Int32(1), count: 16), count: 31)
         let generated = Array(repeating: Array(repeating: Int32(2), count: 16), count: 9)
@@ -76,11 +145,10 @@ final class StartupReliabilityDiagnosticsV2Tests: XCTestCase {
         XCTAssertEqual(terminal.diagnosticArtifacts, [artifact])
         XCTAssertEqual(terminal.classification, .postGenerationFailure)
         typealias Record = IOSStartupReliabilityRecord
-        let timeline: [Record.BoundaryResult] = [
-            .init(boundary: "first_model_token", tMS: 1),
-            .init(boundary: "first_audio_code_group", tMS: 1),
-            .init(boundary: "first_decoded_audio_frame", tMS: 2)
-        ]
+        let diagnostic = Metal4SynthesisDiagnostics(clock: .init(), captureRequested: false)
+        diagnostic.generated(trace.frames[0])
+        diagnostic.decoded(end: 1, sampleCount: 1920)
+        let timeline = Record.startupTimeline(diagnostic.marks)
         let take = Record.TakeResult(
             takeIndex: 1, takeID: "cap-1", generationID: receipt.generationID,
             status: "failed", preparation: "production", prePreparationStoreWarmState: "cold",
@@ -157,6 +225,9 @@ for mutation, reason in [
     try:m.validate_result(plan_path,root,'run-1')
     except m.ContractError as e:assert reason in str(e), str(e)
     else:raise AssertionError('invalid take accepted')
+result['schemaVersion']=3
+terminal.write_text(json.dumps(result))
+assert m.validate_result(plan_path,root,'run-1')['failedTakeCount']==1
 assert take_path.read_bytes()==original
 """#, root.path, takeURL.path]
         let log = Pipe()
@@ -322,6 +393,37 @@ assert take_path.read_bytes()==original
                 ), "Invalid or unowned diagnostic identity must not be captured")
             }
         }
+    }
+
+    func testMetalRejectedEvidenceWriteFailureDoesNotReplaceTheQCReport() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = UUID()
+        let blocked = root.appendingPathComponent("not-a-directory")
+        try AtomicPCM16WAVWriter.write(
+            pcmSamples: Array(repeating: 0, count: 240), sampleRate: 24_000, outputURL: blocked
+        )
+        let report = AudioQCReport(
+            algorithmVersion: 4, instabilityVerdict: .pass, writtenOutputVerdict: .fail, verdict: .fail, flags: ["fixture"],
+            rmsDBFS: -20, peak: 0.4, clippedSamples: 0, hotSamples: 0, nonFiniteSamples: 0,
+            clickEvents: 0, longestSilenceMS: 10, durationSeconds: 0.01
+        )
+        let observation = Metal4SynthesisDiagnostics(
+            clock: .init(), captureRequested: true,
+            environment: ["QWENVOICE_DEBUG": "1", "QVOICE_IOS_DEVICE_RUN_ID": "run-1"]
+        )
+        observation.generated(Array(repeating: 1, count: 16))
+        observation.decoded(end: 1, sampleCount: 240)
+        observation.rejected(report, stagedURL: blocked, directory: blocked, generationID: id)
+        let notes = observation.persist(directory: blocked, generationID: id)
+        XCTAssertEqual(observation.rejection, report)
+        XCTAssertEqual(notes["codecTraceStatus"], "unavailable")
+        if RuntimeDebugGate.internalDiagnosticsAvailable {
+            XCTAssertEqual(notes["rejectedAudioStatus"], "unavailable")
+        }
+        XCTAssertNil(notes["rejectedAudioSHA256"])
+        XCTAssertNil(notes["codecTraceSHA256"])
     }
 
     func testUIOnlyRejectedAudioUsesTheSameRunDirectoryAsTheCollector() throws {

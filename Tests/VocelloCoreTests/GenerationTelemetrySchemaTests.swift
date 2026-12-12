@@ -1558,6 +1558,10 @@ final class GenerationTelemetrySchemaTests: XCTestCase {
         ]
         // 8 030 ms total, minus 1 500 ms of model load and 500 ms of prewarm.
         XCTAssertEqual(GenerationOutputAdapter.requestWallSeconds(stageMarks: marks), 6.03)
+        let native = marks + [
+            mark("startup.mode_preparation_started", 1_550), mark("startup.mode_preparation_completed", 1_800),
+        ]
+        XCTAssertEqual(GenerationOutputAdapter.requestWallSeconds(stageMarks: native), 6.28)
     }
 
     func testRequestWallSecondsFallsBackToGenerationEndedAndRefusesEmptyTimelines() {

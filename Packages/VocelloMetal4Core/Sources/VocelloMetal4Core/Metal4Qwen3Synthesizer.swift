@@ -464,6 +464,28 @@ public final class Metal4Qwen3Synthesizer {
         )
     }
 
+    /// Synchronous host observations on the synthesis queue, after GPU
+    /// completion. Frame indices and decoded ranges exclude reference priming.
+    public struct SynthesisObserver: Sendable {
+        let allCodeGroups: Bool
+        let onCodeGroup: @Sendable ([Int32]) -> Void
+        let onDecode: @Sendable (_ frameEndExclusive: Int, _ sampleCount: Int) -> Void
+
+        public init(
+            allCodeGroups: Bool = false,
+            onCodeGroup: @escaping @Sendable ([Int32]) -> Void,
+            onDecode: @escaping @Sendable (Int, Int) -> Void
+        ) {
+            self.allCodeGroups = allCodeGroups
+            self.onCodeGroup = onCodeGroup
+            self.onDecode = onDecode
+        }
+
+        fileprivate func generated(_ group: [Int32], at index: Int) {
+            if index == 0 || allCodeGroups { onCodeGroup(group) }
+        }
+    }
+
     // MARK: - Single-Stream Synthesis (`B = 1`)
 
     /// Synthesizes one take end-to-end (prompt assembly -> Talker + 15-pass CodePredictor -> Mimi
@@ -471,6 +493,7 @@ public final class Metal4Qwen3Synthesizer {
     public func synthesize(
         _ request: SynthesisRequest,
         onAudioChunk: (([Float]) throws -> Void)? = nil,
+        observer: SynthesisObserver? = nil,
         isCancelled: (() -> Bool)? = nil
     ) throws -> SynthesisResult {
         try validateRequest(request)
@@ -540,6 +563,7 @@ public final class Metal4Qwen3Synthesizer {
                 try mimiDecoder.finishStreamingStep(pending)
             }
             mimiDuration += mStart.elapsed
+            observer?.onDecode(codes.count, chunk.count)
             audio.append(contentsOf: chunk)
             try onAudioChunk?(chunk)
         }
@@ -596,6 +620,7 @@ public final class Metal4Qwen3Synthesizer {
                 break
             }
 
+            observer?.generated(frame.codes, at: codes.count)
             codes.append(frame.codes)
             if request.streaming {
                 pendingStreamFlat.append(contentsOf: frame.codes)
@@ -619,6 +644,7 @@ public final class Metal4Qwen3Synthesizer {
                             try mimiDecoder.streamingStep(codes: pendingStreamFlat, frameCount: pendingStreamFrames)
                         }
                         mimiDuration += mStart.elapsed
+                        observer?.onDecode(codes.count, chunk.count)
                         audio.append(contentsOf: chunk)
                         pendingStreamFlat.removeAll(keepingCapacity: true)
                         pendingStreamFrames = 0
@@ -639,6 +665,7 @@ public final class Metal4Qwen3Synthesizer {
                     try mimiDecoder.streamingStep(codes: pendingStreamFlat, frameCount: pendingStreamFrames)
                 }
                 mimiDuration += mStart.elapsed
+                observer?.onDecode(codes.count, tail.count)
                 audio.append(contentsOf: tail)
                 try onAudioChunk?(tail)
             }
@@ -650,6 +677,7 @@ public final class Metal4Qwen3Synthesizer {
                     primeCloneDecoder: request.primeCloneDecoder,
                     refCodes: prompt.refCodes,
                     refFrameCount: prompt.refFrameCount,
+                    observer: observer,
                     isCancelled: isCancelled
                 )
             }
@@ -702,8 +730,13 @@ public final class Metal4Qwen3Synthesizer {
         batchSize: Int = 4,
         onSegment0AudioChunk: (([Float]) throws -> Void)? = nil,
         onSegmentCompleted: ((Int, SynthesisResult) throws -> Void)? = nil,
+        observers: [SynthesisObserver?] = [],
         isCancelled: (() -> Bool)? = nil
     ) throws -> [SynthesisResult] {
+        guard observers.isEmpty || observers.count == requests.count else {
+            throw Metal4Error.invalidInput("Observation count must match the batch request count.")
+        }
+        func observer(for index: Int) -> SynthesisObserver? { observers.isEmpty ? nil : observers[index] }
         guard !requests.isEmpty else { return [] }
         for req in requests {
             try validateRequest(req)
@@ -722,6 +755,7 @@ public final class Metal4Qwen3Synthesizer {
                 let res = try synthesize(
                     req,
                     onAudioChunk: idx == 0 ? onSegment0AudioChunk : nil,
+                    observer: observer(for: idx),
                     isCancelled: isCancelled
                 )
                 results.append(res)
@@ -780,6 +814,7 @@ public final class Metal4Qwen3Synthesizer {
                         codes: state.seg0PendingFlat,
                         frameCount: state.seg0PendingFrames
                     )
+                    observer(for: state.segmentIndex)?.onDecode(state.codes.count, tail.count)
                     state.seg0Audio.append(contentsOf: tail)
                     state.seg0PendingFlat.removeAll(keepingCapacity: false)
                     state.seg0PendingFrames = 0
@@ -799,6 +834,7 @@ public final class Metal4Qwen3Synthesizer {
                     primeCloneDecoder: state.request.primeCloneDecoder,
                     refCodes: state.prompt.refCodes,
                     refFrameCount: state.prompt.refFrameCount,
+                    observer: observer(for: state.segmentIndex),
                     isCancelled: isCancelled
                 )
             } else {
@@ -807,6 +843,7 @@ public final class Metal4Qwen3Synthesizer {
                     primeCloneDecoder: state.request.primeCloneDecoder,
                     refCodes: state.prompt.refCodes,
                     refFrameCount: state.prompt.refFrameCount,
+                    observer: observer(for: state.segmentIndex),
                     isCancelled: isCancelled
                 )
                 if state.segmentIndex == 0 && !audio.isEmpty {
@@ -897,6 +934,7 @@ public final class Metal4Qwen3Synthesizer {
                     }
                     continue
                 }
+                observer(for: state.segmentIndex)?.generated(f0.codes, at: state.codes.count)
                 state.codes.append(f0.codes)
                 if segIdx == 0 && req.streaming && seg0StreamingOpen {
                     state.seg0PendingFlat.append(contentsOf: f0.codes)
@@ -909,6 +947,7 @@ public final class Metal4Qwen3Synthesizer {
                             frameCount: state.seg0PendingFrames
                         )
                         state.mimiDuration += mStart.elapsed
+                        observer(for: state.segmentIndex)?.onDecode(state.codes.count, chunk.count)
                         state.seg0Audio.append(contentsOf: chunk)
                         state.seg0PendingFlat.removeAll(keepingCapacity: true)
                         state.seg0PendingFrames = 0
@@ -981,6 +1020,7 @@ public final class Metal4Qwen3Synthesizer {
                     continue
                 }
 
+                observer(for: st.segmentIndex)?.generated(fr.codes, at: st.codes.count)
                 st.codes.append(fr.codes)
                 if st.segmentIndex == 0 && st.request.streaming && seg0StreamingOpen {
                     st.seg0PendingFlat.append(contentsOf: fr.codes)
@@ -994,6 +1034,7 @@ public final class Metal4Qwen3Synthesizer {
                             frameCount: st.seg0PendingFrames
                         )
                         st.mimiDuration += mStart.elapsed
+                        observer(for: st.segmentIndex)?.onDecode(st.codes.count, chunk.count)
                         st.seg0Audio.append(contentsOf: chunk)
                         st.seg0PendingFlat.removeAll(keepingCapacity: true)
                         st.seg0PendingFrames = 0
@@ -1161,6 +1202,7 @@ public final class Metal4Qwen3Synthesizer {
         primeCloneDecoder: Bool,
         refCodes: [Int32]?,
         refFrameCount: Int,
+        observer: SynthesisObserver?,
         isCancelled: (() -> Bool)? = nil
     ) throws -> [Float] {
         mimiDecoder.resetStreamingState()
@@ -1186,6 +1228,7 @@ public final class Metal4Qwen3Synthesizer {
                 flat.append(contentsOf: codes[idx])
             }
             let chunk = try mimiDecoder.streamingStep(codes: flat, frameCount: end - offset)
+            observer?.onDecode(end, chunk.count)
             audio.append(contentsOf: chunk)
             offset = end
             isFirst = false
@@ -1202,6 +1245,7 @@ public final class Metal4Qwen3Synthesizer {
         primeCloneDecoder: Bool,
         refCodes: [Int32]?,
         refFrameCount: Int,
+        observer: SynthesisObserver?,
         isCancelled: (() -> Bool)? = nil
     ) throws -> [Float] {
         mimiDecoder.resetStreamingState()
@@ -1227,6 +1271,7 @@ public final class Metal4Qwen3Synthesizer {
                 flat.append(contentsOf: codes[idx])
             }
             let chunk = try mimiDecoder.streamingStep(codes: flat, frameCount: end - offset)
+            observer?.onDecode(end, chunk.count)
             audio.append(contentsOf: chunk)
             offset = end
         }

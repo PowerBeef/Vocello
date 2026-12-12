@@ -28,6 +28,35 @@ class _MonkeyPatch:
             setattr(target, name, original)
 
 
+def test_metal_chunk_telemetry_uses_only_genuine_preview_handoffs():
+    row = {
+        "generationID": "preview", "usedStreaming": True,
+        "notes": {"streamDeliveryMeasurement": "metal4-published-v2", "inferenceBackend": "metal4"},
+        "stageMarks": [{"stage": "startup.first_published_stream_chunk", "tMS": 220}],
+        "chunkTimeline": [{"chunkIndex": 0, "arrivalMS": 220}], "counters": {"chunkCount": 1},
+    }
+
+    def first(record):
+        native = sgt._engine_run(record, {})
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "generations-merged.jsonl"), "w") as handle:
+                handle.write(json.dumps({"generationID": "preview", "engine": record}) + "\n")
+            merged = sgt.load_merged_runs(root)[0]
+        return native["firstChunkArrivalMS"], native["chunkCount"], merged["engineFirstChunkMS"]
+
+    assert first(row) == (220, 1, 220)
+    event = {**row, "counters": {"chunkCount": 0, "chunkEventCount": 1, "firstStreamEventMS": 225},
+             "chunkTimeline": [], "stageMarks": []}
+    assert first(event) == (None, None, None)
+    assert sgt._engine_run(event, {})["firstStreamEventMS"] == 225
+    for changes in ({"counters": {"chunkCount": 0}}, {"usedStreaming": False}, {"stageMarks": []},
+                    {"stageMarks": [{"stage": "firstChunk", "tMS": 220}]},
+                    {"chunkTimeline": [{"chunkIndex": 0, "arrivalMS": 224}]}):
+        assert first({**row, **changes}) == (None, None, None)
+    assert first({"usedStreaming": False, "counters": {"chunkCount": 0},
+                  "chunkTimeline": [{"arrivalMS": 2234}]}) == (None, None, None)
+
+
 def test_labels_are_opaque_privacy_safe_identifiers():
     assert sgt.opaque_label("release-QA.v1") == "release-QA.v1"
     with unittest.TestCase().assertRaisesRegex(Exception, "opaque 1-96"):

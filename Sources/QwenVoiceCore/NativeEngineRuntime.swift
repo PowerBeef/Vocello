@@ -375,16 +375,74 @@ struct NativePreparedGeneration: Sendable {
     let requestReceipt: GenerationRequestReceipt
 }
 
+/// What the backend can do, what this operation asked it to do, and the
+/// deepest stage actually reached. A missing receipt proves neither outcome.
+public struct GenerationPreparationReceipt: Codable, Equatable, Sendable {
+    public enum Stage: String, Codable, Sendable {
+        case modelLoad = "model_load"
+        case dedicatedPrewarm = "dedicated_prewarm"
+    }
+
+    public enum Status: String, Sendable {
+        case unsupported, disabled, completed, incomplete, inconsistent
+    }
+
+    public let supported: Stage
+    public let requested: Stage
+    public let completed: Stage
+
+    public init(supported: Stage, requested: Stage, completed: Stage) {
+        self.supported = supported
+        self.requested = requested
+        self.completed = completed
+    }
+
+    public static func metal4Loaded(requested: Stage) -> Self {
+        Self(supported: .modelLoad, requested: requested, completed: .modelLoad)
+    }
+
+    public var dedicatedPrewarm: Status {
+        if completed == .dedicatedPrewarm {
+            return supported == .dedicatedPrewarm && requested == .dedicatedPrewarm ? .completed : .inconsistent
+        }
+        if supported == .modelLoad { return .unsupported }
+        return requested == .modelLoad ? .disabled : .incomplete
+    }
+
+    public var confirmsLoadOnly: Bool {
+        requested == .modelLoad && completed == .modelLoad
+            && (dedicatedPrewarm == .unsupported || dedicatedPrewarm == .disabled)
+    }
+
+    var telemetryNotes: [String: String] {
+        [
+            "preparationSupported": supported.rawValue,
+            "preparationRequested": requested.rawValue,
+            "preparationCompleted": completed.rawValue,
+        ]
+    }
+
+    public init?(notes: [String: String]) {
+        guard let supported = notes["preparationSupported"].flatMap(Stage.init(rawValue:)),
+              let requested = notes["preparationRequested"].flatMap(Stage.init(rawValue:)),
+              let completed = notes["preparationCompleted"].flatMap(Stage.init(rawValue:)) else { return nil }
+        self.init(supported: supported, requested: requested, completed: completed)
+    }
+}
+
 public struct InteractivePrefetchDiagnostics: Codable, Equatable, Sendable {
     public let timingsMS: [String: Int]
     public let booleanFlags: [String: Bool]
     public let requestKey: String?
+    public let preparation: GenerationPreparationReceipt?
 
     public init(
         timingsMS: [String: Int],
         booleanFlags: [String: Bool],
-        requestKey: String?
+        requestKey: String?,
+        preparation: GenerationPreparationReceipt? = nil
     ) {
+        self.preparation = preparation
         self.timingsMS = timingsMS
         self.booleanFlags = booleanFlags
         self.requestKey = requestKey
@@ -758,11 +816,14 @@ actor NativeEngineRuntime {
         ]
         var conditioningPrepareMS = 0
         var requestKey: String?
+        var requested: GenerationPreparationReceipt.Stage = .dedicatedPrewarm
+        var completed: GenerationPreparationReceipt.Stage = .modelLoad
 
         switch request.payload {
         case .custom:
             if shouldSkipDedicatedCustomPrewarm(for: request, model: model) {
                 booleanFlags["custom_dedicated_prewarm_skipped"] = true
+                requested = .modelLoad
             } else {
                 let genericWarmReady: Bool
                 if let identity, activeModelID == request.modelID {
@@ -770,12 +831,17 @@ actor NativeEngineRuntime {
                 } else {
                     genericWarmReady = false
                 }
-                if !genericWarmReady {
-                    _ = try await ensureWarmStateIfNeeded(
+                if genericWarmReady {
+                    completed = .dedicatedPrewarm
+                } else {
+                    let warm = try await ensureWarmStateIfNeeded(
                         for: request,
                         model: model,
                         customPrewarmDepth: customPrewarmDepth
                     )
+                    // Only the completed model operation supplies this timer.
+                    // A skipped or unidentifiable request has no such proof.
+                    if warm["prewarm_model"] != nil { completed = .dedicatedPrewarm }
                     booleanFlags.merge(await model.latestPreparationBooleanFlags()) { _, rhs in rhs }
                 }
                 requestKey = identity?.cacheKey
@@ -788,6 +854,7 @@ actor NativeEngineRuntime {
                 model: model,
                 source: .prefetch
             )
+            if warmState.prewarmed || warmState.reused { completed = .dedicatedPrewarm }
             conditioningPrepareMS = warmState.prewarmed ? conditioningStartedAt.elapsedMilliseconds : 0
             requestKey = warmState.requestKey.isEmpty ? nil : warmState.requestKey
             booleanFlags.merge(await model.latestPreparationBooleanFlags()) { _, rhs in rhs }
@@ -802,7 +869,7 @@ actor NativeEngineRuntime {
                 timingsMS["design_stream_step_warm_ms"] = streamStepWarmMS
             }
         case .clone:
-            break
+            requested = .modelLoad
         }
 
         timingsMS["interactive_prefetch_conditioning_prepare_ms"] = conditioningPrepareMS
@@ -810,7 +877,8 @@ actor NativeEngineRuntime {
         return InteractivePrefetchDiagnostics(
             timingsMS: timingsMS,
             booleanFlags: booleanFlags,
-            requestKey: requestKey
+            requestKey: requestKey,
+            preparation: .init(supported: .dedicatedPrewarm, requested: requested, completed: completed)
         )
     }
 

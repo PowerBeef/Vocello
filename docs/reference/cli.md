@@ -778,7 +778,8 @@ CLI is run from a Vocello checkout (skipped when `--telemetry off` or repository
 | `--telemetry` | `off` · `lightweight` · `verbose` (default; raw per-sample sidecars). `off` builds no recorder, sampler or sink and writes no engine row even though the bench's runtime overrides set `QWENVOICE_DEBUG=1`; `verbose` sizes the sidecar budget to the planned generations and refuses a plan above 256 |
 | `--seed` | deterministic sampling seed applied to every benchmark take |
 | `--no-stream` | accumulate the full result before decoding (old bench behavior) |
-| `--ttfc` | add an engine first-chunk-latency probe per cell → table + `bench-ttfc.json` in the diagnostics directory |
+| `--ttfc` | Time CLI submission to the first stream event per warm cell and save `bench-ttfc.json` in diagnostics |
+| `--no-cold` | Requires `--delivery` and a completed dedicated prewarm. Metal 4 only loads models, so omit this flag. |
 | `--keep` / `--force` | append to existing diagnostics / allow clearing even the real app data dir |
 | `--data-dir` / `--manifest` | override the runtime data dir (default: the debug-isolated folder) / the `qwenvoice_contract.json` path |
 | `--no-summary` | skip the aggregator and standalone registry publication because a parent diagnostic/profile lane owns evidence and publication; do not use for a normal standalone benchmark |
@@ -789,13 +790,11 @@ and disable inline preview PCM (`QWENVOICE_STREAMING_PREVIEW_DATA=off`) so long 
 do not retain chunk events across takes. Pass `--no-stream` to run the old accumulate-then-decode
 behavior for comparison.
 
-**What it measures.** Engine truth: RTF, decode, memory, per-stage GPU, and the `audioQC` verdict.
-It does **not** capture the app's submit-to-first-chunk or submit-to-playback-scheduled timing, nor
-the merged 3-layer telemetry row; those exist only in the real app process topology. CLI rows also
-have no delayed-heartbeat coverage because there is no UI process, so the summarizer's
-`UI heartbeat` column shows a dash placeholder for bench runs. `--ttfc` adds an *engine-side* first-chunk probe (a
-warm streaming take per cell, run after the matrix and excluded from its frozen summary selection),
-distinct from app playback scheduling, which is not proof of acoustic audibility.
+Bench measures RTF, decode time, memory, per-stage GPU activity and the `audioQC` verdict.
+It drains stream metadata with preview PCM disabled. The optional `--ttfc` probe measures
+CLI submission to the first observed stream event on a separate warm take per cell.
+The app owns its playback timing and heartbeat coverage. The CLI's heartbeat column
+therefore stays empty.
 
 **Preflight.** Before running, `bench` fails fast if any requested `(mode × variant)` model isn't
 installed (listing the missing ids), and fails if `clone` is in `--modes` but the saved voice

@@ -1431,8 +1431,12 @@ class BenchmarkHistoryTests(unittest.TestCase):
         # the two definitions, and a declared one versus none, never share one.
         legacy = v2_record("ttfc-legacy", None)
         engine = v2_record("ttfc-engine", "engine-prepare-to-first-chunk")
+        pcm = v2_record("ttfc-pcm", "engine-prepare-to-preview-pcm-v2")
+        pcm["evidence"]["rawTelemetryDigest"] = "7" * 64
+        published = json.loads(self.publish(pcm, "ttfc-pcm").read_text())
+        self.assertEqual(published["run"]["ttfcDefinition"], "engine-prepare-to-preview-pcm-v2")
         self.assertEqual(
-            len({history.comparison_key(item) for item in (cli, legacy, engine)}), 3
+            len({history.comparison_key(item) for item in (cli, legacy, engine, pcm)}), 4
         )
         undeclared = copy.deepcopy(legacy)
         undeclared["run"].pop("ttfcDefinition", None)

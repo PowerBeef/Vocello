@@ -438,13 +438,6 @@ def prosody_for_delivery(prosody_rows, mode, model_id, delivery):
     }
 
 
-def first_stage_mark_ms(record, stage):
-    for mark in record.get("stageMarks", []):
-        if mark.get("stage") == stage:
-            return mark.get("tMS")
-    return None
-
-
 def load_merged_runs(diag_dir, *, run_id="", generation_ids=None, strict=False):
     """Load generations-merged.jsonl and join per-layer first-chunk marks."""
     path = os.path.join(diag_dir, "generations-merged.jsonl")
@@ -482,7 +475,7 @@ def load_merged_runs(diag_dir, *, run_id="", generation_ids=None, strict=False):
             "appTTFCMS": app_frontend.get("submitToFirstChunkMS")
                 if app_frontend.get("submitToFirstChunkMS") is not None
                 else (app.get("timingsMS") or {}).get("submitToFirstChunkMS"),
-            "engineFirstChunkMS": first_stage_mark_ms(engine, "firstChunk"),
+            "engineFirstChunkMS": rtf_semantics.published_chunk_ms(engine),
         }
         if run["appTTFCMS"] is not None and run["engineFirstChunkMS"] is not None:
             run["frontendOverheadMS"] = run["appTTFCMS"] - run["engineFirstChunkMS"]
@@ -625,6 +618,7 @@ def _engine_run(e, app_lookup, *, cell_override=None):
         # inter-chunk interval, and the per-chunk substage latencies.
         "chunkCount": None,
         "firstChunkArrivalMS": None,
+        "firstStreamEventMS": rtf_semantics.first_stream_event_ms(e),
         "medianInterChunkMS": None,
         **{f"chunk_{key}": None for key in _CHUNK_SUBSTAGE_KEYS},
         **{f"mimi_{key}": None for key in _MIMI_DECODER_KEYS},
@@ -632,10 +626,11 @@ def _engine_run(e, app_lookup, *, cell_override=None):
         "qcVerdict": qc.get("verdict"),
         "qcFlags": qc.get("flags") or [],
     }
-    chunks = e.get("chunkTimeline") or []
+    chunks = rtf_semantics.preview_chunks(e)
     if chunks:
         run["chunkCount"] = len(chunks)
-        run["firstChunkArrivalMS"] = chunks[0]["arrivalMS"]
+        published = rtf_semantics.published_chunk_ms(e)
+        run["firstChunkArrivalMS"] = published if published is not None else chunks[0]["arrivalMS"]
         run["medianInterChunkMS"] = med(
             chunks[i]["arrivalMS"] - chunks[i - 1]["arrivalMS"]
             for i in range(1, len(chunks))
@@ -712,6 +707,7 @@ class CellAccumulator:
     qc_flags: set = field(default_factory=set)
     chunk_counts: list = field(default_factory=list)
     first_chunk_arrivals: list = field(default_factory=list)
+    first_stream_events: list = field(default_factory=list)
     median_inter_chunks: list = field(default_factory=list)
     chunk_substage_values: dict = field(default_factory=lambda: defaultdict(list))
     mimi_decoder_values: dict = field(default_factory=lambda: defaultdict(list))
@@ -760,6 +756,8 @@ class CellAccumulator:
             self.qc_flags.add(f.split(":")[0])
         if run.get("chunkCount") is not None:
             self.chunk_counts.append(run["chunkCount"])
+        if run.get("firstStreamEventMS") is not None:
+            self.first_stream_events.append(run["firstStreamEventMS"])
         if run.get("firstChunkArrivalMS") is not None:
             self.first_chunk_arrivals.append(run["firstChunkArrivalMS"])
         if run.get("medianInterChunkMS") is not None:
@@ -836,6 +834,8 @@ class CellAccumulator:
             "qcVerdict": qc,
             "qcFlags": sorted(self.qc_flags),
             "chunkCount": med(self.chunk_counts),
+            "firstStreamEventMS": med(self.first_stream_events),
+            "firstStreamEventMAD": mad(self.first_stream_events),
             "firstChunkArrivalMS": med(self.first_chunk_arrivals),
             "firstChunkArrivalMAD": mad(self.first_chunk_arrivals),
             "medianInterChunkMS": med(self.median_inter_chunks),
@@ -1158,9 +1158,9 @@ def build_summary(cells):
     """Build a JSON-serializable summary of per-cell medians for baseline save/compare.
 
     `cells` is a dict of finalized cell summaries (as returned by aggregate_runs).
-    `engineFirstChunkMS` is the engine-side first-chunk arrival (median of
-    chunkTimeline[0].arrivalMS), the only latency a headless `--engine-only` run
-    has; app-level `ttfcMS` stays with the UI lanes."""
+    `engineFirstChunkMS` measures preview audio. `engineFirstEventMS` tracks
+    the first accepted stream event even for metadata-only CLI benchmarks.
+    App-level `ttfcMS` stays with UI lanes."""
     summary = []
     for key, s in cells.items():
         mode, model_id, state, lb = key
@@ -1178,6 +1178,8 @@ def build_summary(cells):
                 "decodeSpeedupX": s.get("decodeSpeedupX"),
                 "tokps": s["tokps"],
                 "ttfcMS": s["ttfcMS"],
+                "engineFirstEventMS": s.get("firstStreamEventMS"),
+                "engineFirstEventMAD": s.get("firstStreamEventMAD"),
                 "engineFirstChunkMS": s.get("firstChunkArrivalMS"),
                 "engineFirstChunkMAD": s.get("firstChunkArrivalMAD"),
                 "physFootMB": s["physFootMB"],
@@ -1332,6 +1334,8 @@ def baseline_identity_from_evidence(payload, *, require_host_identity=True, requ
             "telemetrySchemaVersion", "qcAlgorithmVersion",
         )
     }
+    if "lineageMeasurementVersion" in history["inputs"]:
+        identity["lineageMeasurementVersion"] = history["inputs"]["lineageMeasurementVersion"]
     runtime_policy = history["run"].get("runtimePolicy")
     if runtime_policy is not None or require_device_class:
         if not isinstance(runtime_policy, dict):
@@ -1427,6 +1431,7 @@ def host_load_verdict(evidence_payload, *, cpu_count=None, states=None):
 #   makes it the memory-regression signal.
 METRIC_THRESHOLD_FLOORS = {
     "engineFirstChunkMS": 0.15,
+    "engineFirstEventMS": 0.15,
     "physFootMB": 0.30,
     "mlxPeakMB": 0.02,
 }
@@ -1435,6 +1440,7 @@ COMPARED_METRICS = (
     ("rtf", "up", "rtfMAD"),
     ("ttfcMS", "up", None),
     ("engineFirstChunkMS", "up", "engineFirstChunkMAD"),
+    ("engineFirstEventMS", "up", "engineFirstEventMAD"),
     ("physFootMB", "up", "physFootMAD"),
     ("mlxPeakMB", "up", "mlxPeakMAD"),
     ("tokps", "down", None),
@@ -1442,7 +1448,7 @@ COMPARED_METRICS = (
 # Metrics added after baselines were first saved: a baseline cell without the
 # key predates them and is not judged on them (a key present with no value is
 # still a coverage failure).
-LATER_BASELINE_METRICS = frozenset({"engineFirstChunkMS", "mlxPeakMB"})
+LATER_BASELINE_METRICS = frozenset({"engineFirstChunkMS", "engineFirstEventMS", "mlxPeakMB"})
 # A between-run spread widens a threshold once a baseline pools this many runs.
 MINIMUM_POOLED_RUNS = 3
 
@@ -1735,10 +1741,10 @@ def compare_summaries(
 # ---------------------------------------------------------------------------
 
 _POOLED_VALUE_KEYS = (
-    "rtf", "decodeSpeedupX", "tokps", "ttfcMS", "engineFirstChunkMS",
+    "rtf", "decodeSpeedupX", "tokps", "ttfcMS", "engineFirstChunkMS", "engineFirstEventMS",
     "physFootMB", "mlxPeakMB", "generatedTokens",
 )
-_POOLED_MAD_KEYS = ("rtfMAD", "physFootMAD", "engineFirstChunkMAD", "mlxPeakMAD")
+_POOLED_MAD_KEYS = ("rtfMAD", "physFootMAD", "engineFirstChunkMAD", "engineFirstEventMAD", "mlxPeakMAD")
 
 
 def _numbers(values):

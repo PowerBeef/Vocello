@@ -373,6 +373,7 @@ actor Metal4SpeechEngineActor {
     func synthesizeSingle(
         _ request: Metal4Qwen3Synthesizer.SynthesisRequest,
         onAudioChunk: (@Sendable ([Float]) throws -> Void)? = nil,
+        observer: Metal4Qwen3Synthesizer.SynthesisObserver? = nil,
         isCancelled: @escaping @Sendable () -> Bool
     ) throws -> Metal4Qwen3Synthesizer.SynthesisResult {
         if isCancelled() || Task.isCancelled {
@@ -388,6 +389,7 @@ actor Metal4SpeechEngineActor {
         return try synth.synthesize(
             request,
             onAudioChunk: onAudioChunk,
+            observer: observer,
             isCancelled: isCancelled
         )
     }
@@ -397,6 +399,7 @@ actor Metal4SpeechEngineActor {
         batchSize: Int,
         onSegment0AudioChunk: (@Sendable ([Float]) throws -> Void)? = nil,
         onSegmentCompleted: (@Sendable (Int, Metal4Qwen3Synthesizer.SynthesisResult) throws -> Void)? = nil,
+        observers: [Metal4Qwen3Synthesizer.SynthesisObserver?] = [],
         isCancelled: @escaping @Sendable () -> Bool
     ) throws -> [Metal4Qwen3Synthesizer.SynthesisResult] {
         if isCancelled() || Task.isCancelled {
@@ -414,6 +417,7 @@ actor Metal4SpeechEngineActor {
             batchSize: batchSize,
             onSegment0AudioChunk: onSegment0AudioChunk,
             onSegmentCompleted: onSegmentCompleted,
+            observers: observers,
             isCancelled: isCancelled
         )
     }

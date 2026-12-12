@@ -4075,7 +4075,7 @@ extension GenerationOutputAdapter {
     /// Request span in seconds from the per-generation stage recorder, whose
     /// clock starts at prepare entry: the terminal mark (`streamCompleted`,
     /// recorded after the final WAV write; `streamGenerationEnded` as the
-    /// fallback) minus the one-time startup intervals (model load, prewarm).
+    /// fallback) minus load and mode preparation (legacy prewarm).
     /// nil when no terminal mark exists or the span is not positive.
     static func requestWallSeconds(stageMarks: [NativeTelemetryStageMark]) -> Double? {
         func firstMS(_ stage: String) -> Int? {
@@ -4086,7 +4086,9 @@ extension GenerationOutputAdapter {
         else { return nil }
         let startupIntervals: [(GenerationStartupBoundary, GenerationStartupBoundary)] = [
             (.modelLoadStarted, .modelLoaded),
-            (.prewarmStarted, .prewarmCompleted),
+            firstMS(GenerationStartupBoundary.modePreparationStarted.telemetryStage) == nil
+                ? (.prewarmStarted, .prewarmCompleted)
+                : (.modePreparationStarted, .modePreparationCompleted),
         ]
         var excludedMS = 0
         for (start, end) in startupIntervals {

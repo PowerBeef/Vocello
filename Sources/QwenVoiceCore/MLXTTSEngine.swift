@@ -1496,7 +1496,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                         "metal4_native_backend": true,
                         "cold_load": loadOutcome.didColdLoad,
                     ],
-                    requestKey: "metal4|\(request.modelID)|\(request.mode.rawValue)"
+                    requestKey: "metal4|\(request.modelID)|\(request.mode.rawValue)",
+                    preparation: .metal4Loaded(requested: .dedicatedPrewarm)
                 )
             } else {
                 diagnostics = try await runtime.prepareInteractiveReadiness(
@@ -2466,10 +2467,11 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         )
     }
 
+    @discardableResult
     @concurrent nonisolated private func yieldEvent(
         _ event: GenerationEvent,
         generationID: UUID
-    ) async {
+    ) async -> Bool {
         await eventRouter.yield(event, for: generationID)
     }
 
@@ -3567,7 +3569,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             let warmState: EngineWarmState = didColdLoad ? .cold : .warm
             let parity = Metal4GenerationBridge.ReferenceParityOptions.resolved()
             await genTelemetrySampler?.captureBoundary("before_mode_preparation")
-            await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.prewarmStarted.telemetryStage)
+            await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modePreparationStarted.telemetryStage)
             item = try await Metal4GenerationBridge.prepareItem(
                 request: request,
                 resolvedGenerationID: resolvedGenerationID,
@@ -3594,7 +3596,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 skipOneOffValidation: true
             )
             await genTelemetrySampler?.captureBoundary("prewarm_skipped")
-            await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.prewarmCompleted.telemetryStage)
+            await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modePreparationCompleted.telemetryStage)
             await genTelemetrySampler?.captureBoundary("after_mode_preparation")
             await genTelemetrySampler?.captureBoundary("after_preparation")
             closePrepareInterval()
@@ -3624,8 +3626,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             actor: actor,
             cancellationIngress: cancellationIngress,
             emitEvent: { @concurrent [weak self] genID, event in
-                await self?.yieldEvent(event, generationID: genID)
+                let accepted = await self?.yieldEvent(event, generationID: genID)
                 self?.latestEventCoalescer.push(event.withoutPreviewAudioPayload())
+                return accepted == true
             }
         )
     }
@@ -3719,7 +3722,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 await itemRecorder?.mark(stage: GenerationStartupBoundary.modelLoaded.telemetryStage)
                 await itemSampler?.captureBoundary("after_model_load")
                 await itemSampler?.captureBoundary("before_mode_preparation")
-                await itemRecorder?.mark(stage: GenerationStartupBoundary.prewarmStarted.telemetryStage)
+                await itemRecorder?.mark(stage: GenerationStartupBoundary.modePreparationStarted.telemetryStage)
                 let resolvedItemGenID = request.generationID ?? UUID()
                 let itemPrepareCorrelation = Metal4RuntimeSignposts.Correlation.current(
                     generationID: resolvedItemGenID
@@ -3767,7 +3770,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                         skipOneOffValidation: true
                     )
                     await itemSampler?.captureBoundary("prewarm_skipped")
-                    await itemRecorder?.mark(stage: GenerationStartupBoundary.prewarmCompleted.telemetryStage)
+                    await itemRecorder?.mark(stage: GenerationStartupBoundary.modePreparationCompleted.telemetryStage)
                     await itemSampler?.captureBoundary("after_mode_preparation")
                     await itemSampler?.captureBoundary("after_preparation")
                     closeItemPrepare()
@@ -3804,8 +3807,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 actor: actor,
                 cancellationIngress: cancellationIngress,
                 emitEvent: { @concurrent [weak self] genID, event in
-                    await self?.yieldEvent(event, generationID: genID)
+                    let accepted = await self?.yieldEvent(event, generationID: genID)
                     self?.latestEventCoalescer.push(event.withoutPreviewAudioPayload())
+                    return accepted == true
                 },
                 onSegmentPublished: { @concurrent idx, result in
                     if let onSegmentCompleted {

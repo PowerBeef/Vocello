@@ -1693,7 +1693,7 @@
         },
         {
           "name": "no-cold",
-          "summary": "with --delivery, skip the Custom/Design cold take",
+          "summary": "requires dedicated prewarm with --delivery (unsupported on Metal 4)",
           "takesValue": false,
           "type": "flag",
           "valueOptional": false
@@ -1815,7 +1815,7 @@
         },
         {
           "name": "ttfc",
-          "summary": "add an engine first-chunk-latency probe per cell",
+          "summary": "time CLI submission to the first stream event per cell",
           "takesValue": false,
           "type": "flag",
           "valueOptional": false

@@ -1,9 +1,25 @@
 import Foundation
 import Metal
+import Synchronization
 import VocelloMetal4Core
 import XCTest
 
 final class Qwen3SynthesizerMetal4Tests: XCTestCase {
+    private final class Observations: Sendable {
+        private let groups = Mutex<[[Int32]]>([])
+        private let ranges = Mutex<[Int]>([])
+        var codes: [[Int32]] { groups.withLock { $0 } }
+        var ends: [Int] { ranges.withLock { $0 } }
+
+        func observer(all: Bool = true) -> Metal4Qwen3Synthesizer.SynthesisObserver {
+            .init(allCodeGroups: all, onCodeGroup: { frame in
+                self.groups.withLock { $0.append(frame) }
+            }, onDecode: { end, sampleCount in
+                if sampleCount > 0 { self.ranges.withLock { $0.append(end) } }
+            })
+        }
+    }
+
     private static let talkerSeed: UInt64 = 0x5157_454E_2026_4510
 
     /// Deterministic ASCII/word tokenizer for synthetic unit tests honoring the exact
@@ -654,7 +670,10 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         let iclCold = try synth.synthesize(iclReq)
         XCTAssertEqual(synth.primedDecoderCacheHitCount, 0)
         XCTAssertEqual(synth.primedDecoderCacheEntryCount, 1)
-        let iclWarm = try synth.synthesize(iclReq) // hits A-26 cached primed decoder snapshot!
+        let streamed = Observations()
+        let iclWarm = try synth.synthesize(iclReq, observer: streamed.observer())
+        XCTAssertEqual(streamed.codes, iclCold.codes)
+        XCTAssertEqual(streamed.ends, [2, 5, 6], "exclude reference priming and include the overlapped decoder tail")
         XCTAssertEqual(synth.primedDecoderCacheHitCount, 1, "Second ICL call must hit primedDecoderCache")
         XCTAssertEqual(iclCold.codes.count, 6)
         XCTAssertEqual(iclWarm.codes, iclCold.codes)
@@ -725,7 +744,17 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             primeCloneDecoder: false,
             applyWatermark: false
         )
-        let coldBatch = try synth.synthesizeBatch([coldBatchReq, coldBatchReq], batchSize: 2)
+        let whole = Observations()
+        let follower = Observations()
+        let coldBatch = try synth.synthesizeBatch(
+            [coldBatchReq, coldBatchReq], batchSize: 2,
+            observers: [whole.observer(), follower.observer(all: false)]
+        )
+        XCTAssertEqual(whole.codes, coldBatch[0].codes)
+        XCTAssertEqual(follower.codes, Array(coldBatch[1].codes.prefix(1)))
+        XCTAssertEqual(whole.ends, [4])
+        XCTAssertEqual(follower.ends, [4])
+        XCTAssertThrowsError(try synth.synthesizeBatch([coldBatchReq, coldBatchReq], observers: [whole.observer()]))
         XCTAssertEqual(coldBatch[0].audio, iclNonStreamCold.audio)
         XCTAssertEqual(coldBatch[1].audio, iclNonStreamCold.audio)
 

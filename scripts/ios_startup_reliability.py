@@ -19,7 +19,7 @@ from lib import jsonio  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_VERSION = 1
-RESULT_SCHEMA_VERSIONS = {1, 2}
+RESULT_SCHEMA_VERSIONS = {1, 2, 3}
 SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 DELIVERY = re.compile(r"^(neutral|happy|sad|angry|fearful|surprised|calm|whisper)\.(normal|strong)$")
@@ -54,6 +54,16 @@ BOUNDARY_ORDER = (
     "first_published_stream_chunk",
 )
 REQUIRED_PASS_BOUNDARIES = frozenset(BOUNDARY_ORDER[:-1])
+# The native backend has no MLX reservation, audio consumer, session
+# directory or dedicated prewarm. Keep historical timelines independently valid.
+METAL_BOUNDARY_ORDER = (
+    "request_validated", "memory_admitted", "model_load_started", "model_loaded",
+    "mode_preparation_started", "mode_preparation_completed", "engine_opened",
+    "first_model_token", "first_audio_code_group", "first_decoded_audio_frame",
+    "first_published_stream_chunk",
+)
+METAL_PASS_BOUNDARIES = frozenset(METAL_BOUNDARY_ORDER[:-1])
+METAL_PREPARATION = {"supported": "model_load", "requested": "model_load", "completed": "model_load"}
 FORBIDDEN_KEYS = {"script", "text", "path", "url", "error", "message", "deviceID", "deviceName"}
 UI_MANIFEST = re.compile(
     r"VOCELLO-STARTUP-PARITY-UI-MANIFEST "
@@ -340,7 +350,8 @@ def validate_receipt(value: Any, field: str) -> None:
                 raise ContractError(f"{field}.samplingPolicy.{key}.topK is invalid")
 
 
-def validate_timeline(value: Any, field: str) -> None:
+def validate_timeline(value: Any, field: str, result_version: int = 2) -> None:
+    order = METAL_BOUNDARY_ORDER if result_version >= 3 else BOUNDARY_ORDER
     if not isinstance(value, list):
         raise ContractError(f"{field} must be a boundary array")
     seen: set[str] = set()
@@ -349,14 +360,14 @@ def validate_timeline(value: Any, field: str) -> None:
         if not isinstance(row, dict) or set(row) != {"boundary", "tMS"}:
             raise ContractError(f"{field}[{index}] does not match the boundary schema")
         boundary, time_ms = row["boundary"], row["tMS"]
-        if boundary not in BOUNDARIES or boundary in seen:
+        if not isinstance(boundary, str) or boundary not in order or boundary in seen:
             raise ContractError(f"{field} contains an invalid or repeated one-shot boundary")
-        if not isinstance(time_ms, int) or isinstance(time_ms, bool) or time_ms < prior:
+        if not isinstance(time_ms, int) or isinstance(time_ms, bool) or time_ms < max(0, prior):
             raise ContractError(f"{field} is not monotonic")
         seen.add(boundary)
         prior = time_ms
     observed_times = {row["boundary"]: row["tMS"] for row in value}
-    ordered_times = [observed_times[boundary] for boundary in BOUNDARY_ORDER if boundary in observed_times]
+    ordered_times = [observed_times[boundary] for boundary in order if boundary in observed_times]
     if ordered_times != sorted(ordered_times):
         raise ContractError(f"{field} violates causal startup-boundary order")
     token_time = observed_times.get("first_model_token")
@@ -670,6 +681,7 @@ def validate_diagnostic_artifacts(
     *,
     artifact_dir: Path,
     generation_id: str,
+    native: bool = False,
 ) -> None:
     if not isinstance(value, list) or len(value) > 4:
         raise ContractError(f"{field} exceeds the bounded diagnostic artifact set")
@@ -714,6 +726,8 @@ def validate_diagnostic_artifacts(
             version, frame_count, dropped_count = struct.unpack_from("<III", data, 4)
             if version != 1 or frame_count != row["codecFrameCount"]:
                 raise ContractError(f"{field}[{index}] codec trace header drifted")
+            if native and not 0 < frame_count <= 8_192:
+                raise ContractError(f"{field}[{index}] native codec frame count is invalid")
             offset = 16
             group_counts: list[int] = []
             for _ in range(frame_count):
@@ -723,6 +737,13 @@ def validate_diagnostic_artifacts(
                 offset += 2
                 if not 1 <= group_count <= 64 or offset + group_count * 4 > len(data):
                     raise ContractError(f"{field}[{index}] codec frame is out of bounds")
+                if native:
+                    codes = struct.unpack_from(f"<{group_count}i", data, offset)
+                    if group_count != 16 or any(
+                        code < 0 or code >= (4096 if position == 0 else 2048)
+                        for position, code in enumerate(codes)
+                    ):
+                        raise ContractError(f"{field}[{index}] invalid native codec group")
                 group_counts.append(group_count)
                 offset += group_count * 4
             if offset != len(data):
@@ -785,10 +806,12 @@ def validate_result(
         raise ContractError("terminal result is missing" + ("; typed failure marker exists" if failure else ""))
     result = json.loads(result_path.read_text(encoding="utf-8"))
     result_version = result.get("schemaVersion") if isinstance(result, dict) else None
-    if result_version not in RESULT_SCHEMA_VERSIONS or result.get("runID") != run_id:
+    if type(result_version) is not int or result_version not in RESULT_SCHEMA_VERSIONS or result.get("runID") != run_id:
         raise ContractError("terminal result identity is invalid")
     required_result = {"schemaVersion", "status", "runID", "scriptSHA256", "scriptCharacters", "plannedTakeCount", "representedTakeCount", "startedAt", "finishedAt", "startingDeviceState", "finishingDeviceState", "takes"}
-    allowed_result = required_result | ({"publishedAudioCaptureRequired"} if result_version == 2 else set())
+    if result_version >= 3:
+        required_result.add("publishedAudioCaptureRequired")
+    allowed_result = required_result | ({"publishedAudioCaptureRequired"} if result_version >= 2 else set())
     if not required_result.issubset(result) or set(result) - allowed_result or result.get("status") not in {"pass", "diagnosed_failure"}:
         raise ContractError(f"terminal result does not match result schema v{result_version}")
     capture_required = "publishedAudioCaptureRequired" in result
@@ -810,19 +833,35 @@ def validate_result(
     if result.get("scriptSHA256") != plan["scriptSHA256"] or result.get("scriptCharacters") != plan["scriptCharacters"]:
         raise ContractError("terminal result script identity drifted")
     previous_session: str | None = None
+    generations: set[uuid.UUID] = set()
     for planned, observed in zip(plan["takes"], takes):
         required_take = {"takeIndex", "takeID", "generationID", "status", "preparation", "attempts", "startupTimeline", "classification"}
         allowed_take = required_take | {"requestReceipt", "failureCode", "output"}
-        if result_version == 2:
+        if result_version >= 2:
             required_take |= {
                 "prePreparationStoreWarmState", "preRequestStoreWarmState",
                 "preparationEvidence", "audioQC", "diagnosticArtifacts",
             }
             allowed_take |= required_take | {"codecReplay"}
+        if result_version >= 3:
+            allowed_take.add("preparationReceipt")
         if not isinstance(observed, dict) or not required_take.issubset(observed) or set(observed) - allowed_take:
             raise ContractError(f"take does not match result schema v{result_version}")
         validate_uuid(observed["generationID"], "take.generationID")
-        classifications = CLASSIFICATIONS | ({"post_generation_failure"} if result_version == 2 else set())
+        if result_version >= 3:
+            generation = uuid.UUID(observed["generationID"])
+            if generation in generations:
+                raise ContractError("duplicate native generation ID")
+            generations.add(generation)
+            validate_timeline(observed["startupTimeline"], "take.startupTimeline", result_version)
+            if observed.get("preparation") != planned["preparation"]:
+                raise ContractError("take preparation differs from the plan")
+            if "preparationReceipt" in observed or observed.get("status") == "pass":
+                if observed.get("preparationReceipt") != METAL_PREPARATION:
+                    raise ContractError("native preparation receipt does not confirm load-only preparation")
+            if (observed["status"] == "pass") != (observed["classification"] == "success"):
+                raise ContractError("startup outcome and classification disagree")
+        classifications = CLASSIFICATIONS | ({"post_generation_failure"} if result_version >= 2 else set())
         if observed["status"] not in {"pass", "failed"} or observed["preparation"] not in PREPARATIONS or observed["classification"] not in classifications:
             raise ContractError("take has invalid terminal vocabulary")
         if observed["classification"] == "post_generation_failure":
@@ -842,7 +881,7 @@ def validate_result(
                 ))
         elif capture_required and observed["status"] == "pass":
             raise ContractError("passing take lacks published output identity")
-        if result_version == 2:
+        if result_version >= 2:
             for key in ("prePreparationStoreWarmState", "preRequestStoreWarmState"):
                 if observed.get(key) not in {"cold", "warm"}:
                     raise ContractError(f"take.{key} is invalid")
@@ -861,7 +900,7 @@ def validate_result(
                 observed.get("diagnosticArtifacts"),
                 "take.diagnosticArtifacts",
                 artifact_dir=artifact_dir,
-                generation_id=observed["generationID"],
+                generation_id=observed["generationID"], native=result_version >= 3,
             )
             artifacts = observed.get("diagnosticArtifacts", [])
             codec_replay = observed.get("codecReplay")
@@ -883,14 +922,16 @@ def validate_result(
         receipt = observed.get("requestReceipt")
         if not isinstance(receipt, dict):
             allowed_receiptless = {"request_receipt_unavailable"}
-            if result_version == 2:
+            if result_version >= 2:
                 allowed_receiptless.add("preparation_not_quiescent")
             if observed.get("status") == "pass" or observed.get("failureCode") not in allowed_receiptless:
                 raise ContractError("take request receipt is missing without a typed diagnostic failure")
             previous_session = None
             continue
         validate_receipt(receipt, "take.requestReceipt")
-        if result_version == 2:
+        if result_version >= 3 and uuid.UUID(receipt["generationID"]) != generation:
+            raise ContractError("request and take generation IDs do not match")
+        if result_version >= 2:
             artifacts = observed.get("diagnosticArtifacts", [])
             has_codec_trace = any(
                 artifact.get("kind") == "codec_trace"
@@ -898,7 +939,7 @@ def validate_result(
                 if isinstance(artifact, dict)
             )
             reached_codec_boundary = any(
-                row.get("boundary") == "first_audio_code_group"
+                row.get("boundary") == ("first_decoded_audio_frame" if result_version >= 3 else "first_audio_code_group")
                 for row in observed.get("startupTimeline", [])
                 if isinstance(row, dict)
             )
@@ -906,6 +947,13 @@ def validate_result(
                 raise ContractError("materialized-code take lacks its codec trace")
             if observed.get("status") == "pass" and not isinstance(observed.get("audioQC"), dict):
                 raise ContractError("passing take lacks its complete AudioQCReport")
+            if result_version >= 3 and observed["status"] == "pass":
+                if any(observed["audioQC"].get(key) == "fail" for key in (
+                    "verdict", "instabilityVerdict", "writtenOutputVerdict"
+                )) or observed.get("failureCode"):
+                    raise ContractError("passing native take carries a failure")
+                if not any(a["kind"] == "codec_trace" and a.get("complete") is True for a in artifacts):
+                    raise ContractError("passing native take lacks a complete codec trace")
         required_matches = {
             "speakerID": planned["speakerID"], "deliveryID": planned["deliveryID"],
             # v2 separates the requested selection from the model-facing
@@ -931,10 +979,12 @@ def validate_result(
             if not isinstance(attempt_receipt, dict) or attempt_receipt.get("retryAttempt") != expected_retry:
                 raise ContractError("retry attempt receipt accounting is inconsistent")
             validate_receipt(attempt_receipt, "take.attempt.requestReceipt")
-            validate_timeline(attempt.get("startupTimeline"), "take.attempt.startupTimeline")
+            validate_timeline(attempt.get("startupTimeline"), "take.attempt.startupTimeline", result_version)
             attempt_receipts.append(attempt_receipt)
         if len(attempt_receipts) > 2:
             raise ContractError("startup reliability permits at most one allocation retry")
+        if result_version >= 3 and observed["status"] == "pass" and attempts[-1]["finishReason"] != "eos":
+            raise ContractError("passing native take must finish at EOS")
         if attempt_receipts[-1] != receipt:
             raise ContractError("terminal request receipt is not the final represented attempt")
         stable_retry_fields = {
@@ -955,7 +1005,7 @@ def validate_result(
         elif receipt.get("predecessorIdentityDigest") != previous_session:
             raise ContractError("take predecessor identity is not the prior session")
         stages = observed.get("startupTimeline")
-        validate_timeline(stages, "take.startupTimeline")
+        validate_timeline(stages, "take.startupTimeline", result_version)
         if not isinstance(stages, list):
             raise ContractError("take.startupTimeline must be a list")
         if stages != attempts[-1].get("startupTimeline"):
@@ -968,7 +1018,8 @@ def validate_result(
             observed_boundaries = {
                 stage["boundary"] for stage in stages if isinstance(stage, dict)
             }
-            missing = REQUIRED_PASS_BOUNDARIES - observed_boundaries
+            required = METAL_PASS_BOUNDARIES if result_version >= 3 else REQUIRED_PASS_BOUNDARIES
+            missing = required - observed_boundaries
             if missing:
                 raise ContractError(
                     "passing take lacks required startup boundaries: " + ",".join(sorted(missing))

@@ -551,7 +551,7 @@ METRIC_KEYS = {
     "rtf", "requestWallSeconds", "decodeSpeedupX", "rtfAppEndToEnd",
     # The startup windows the standard RTF excludes from requestWallSeconds
     # (records since 2026-09-25); `prewarmMS` keeps timing the explicit prewarm.
-    "excludedStartupMS", "modelLoadWindowMS", "prewarmWindowMS",
+    "excludedStartupMS", "modelLoadWindowMS", "prewarmWindowMS", "modePreparationWindowMS",
     "tokensPerSecond", "ttfcMS", "submitToFirstChunkMS", "submitToCompletedMS",
     # The CLI first-chunk observer's lag behind the engine's first-chunk
     # hand-off, part of ttfcMS (records since 2026-09-25, audit #48); signed.
@@ -3468,7 +3468,12 @@ def validate_record(
         for metric, value in take["metrics"].items():
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(float(value)):
                 raise HistoryError(f"take metric {metric} must be finite numeric data")
-        startup_keys = (*rtf_semantics.STARTUP_WINDOW_KEYS, "excludedStartupMS")
+        if "modePreparationWindowMS" in take["metrics"]:
+            if "prewarmWindowMS" in take["metrics"]:
+                raise HistoryError("startup windows mix mode preparation and legacy prewarm")
+            startup_keys = (*rtf_semantics.METAL_WINDOW_KEYS, "excludedStartupMS")
+        else:
+            startup_keys = (*rtf_semantics.STARTUP_WINDOW_KEYS, "excludedStartupMS")
         present_startup = [key for key in startup_keys if key in take["metrics"]]
         if present_startup:
             windows = [float(take["metrics"].get(key, -1)) for key in startup_keys]

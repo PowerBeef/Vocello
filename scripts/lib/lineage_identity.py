@@ -244,12 +244,15 @@ LINEAGE_MEASUREMENT_VERSIONS: dict[tuple[str, str], int] = {
     # threads, the floor tiers (8 GB Mac, iPhone) sample every 250 ms instead of
     # 500 ms, and every sample times its own capture. The versions below that
     # name it moved for it; the others were already moved in the same batch.
-    ("ui-generation", "macos"): 2,
+    # R400-09. The engine now distinguishes actual preview PCM from CLI
+    # progress, and mode preparation from legacy prewarm. All generation,
+    # memory and profile consumers of those windows start fresh series.
+    ("ui-generation", "macos"): 3,
     # 3 (2026-11-21, DW-04 iOS overhaul): iOS UI benchmark now captures and
     # qualifies both engine and app-layer memory series in one process series
     # (matching macOS), validates process ownership and take identity across
     # layers, and supports recorded-exploratory-v1 refused takes.
-    ("ui-generation", "ios"): 3,
+    ("ui-generation", "ios"): 4,
     # Also 2 for audit #39: delivery takes publish the remaining
     # expectation-bound paired features and their per-take adherence flags as a
     # diagnostic count; the cell verdict, not each take's flags, warns. And for
@@ -257,8 +260,8 @@ LINEAGE_MEASUREMENT_VERSIONS: dict[tuple[str, str], int] = {
     # every streamed chunk carries, so the preview-less bench publishes it. A
     # --no-cold delivery sweep's explicit prewarm before its first warm take
     # (BT-05 review) rides 2 too: the stamped records carry 1.
-    ("engine-generation", "macos"): 2,
-    ("memory-qualification", "macos"): 2,
+    ("engine-generation", "macos"): 3,
+    ("memory-qualification", "macos"): 3,
     # 2 (2026-09-25, audit #12/#99): the CPU profile records three warm takes
     # instead of one on a quiet host, and publishes per-take decode-loop
     # interval statistics that must keep 36 intervals per decode step.
@@ -273,7 +276,7 @@ LINEAGE_MEASUREMENT_VERSIONS: dict[tuple[str, str], int] = {
     # benchmark_history refuses a CPU Profiler capture from this version on and
     # a Time Profiler one before it. The witness records no sampler but rides
     # the kind-wide version, so it starts a new lineage too.
-    ("instrument-profile", "macos"): 4,
+    ("instrument-profile", "macos"): 5,
     # 2 (2026-11-15, RF-61, audit findings T11 and A10): the History scenarios
     # run on a profile of their own, seeded to an exact row count, instead of
     # topping up the shared debug History (737 rows by November, past the
@@ -297,8 +300,8 @@ LINEAGE_MEASUREMENT_VERSIONS: dict[tuple[str, str], int] = {
     # 3 (2026-09-25): the sampler change, and iPhone evidence judged on the
     # measured process budget instead of absolute bands (audit #68); the floor
     # tiers keep a 1,000 ms unobserved-gap floor at their new 250 ms cadence.
-    ("engine-generation", "ios"): 3,
-    ("memory-qualification", "ios"): 3,
+    ("engine-generation", "ios"): 4,
+    ("memory-qualification", "ios"): 4,
     # 2 (2026-09-25, audit #89): the whisper recognition time excludes model
     # load and warm-up, and the processed duration is the decoded sample count.
     # 3 (2026-09-25): the sampler change; and (audit #42/#43) the word gate
@@ -346,7 +349,7 @@ LINEAGE_MEASUREMENT_VERSIONS: dict[tuple[str, str], int] = {
     # os_signpost-only witness kinds, runs multi-take sequences (1c+3w cpu/witness,
     # 1c+1w metal, 1c memory), and hashes profileKind into inputs.matrixHash so
     # kinds never collide in lineage.
-    ("instrument-profile", "ios"): 3,
+    ("instrument-profile", "ios"): 4,
 }
 
 # (scheme, extra root targets) whose project.yml subset each lane builds;

@@ -1,8 +1,8 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-25
-summary: Source-bound quality promotion for making a verified macOS draft public or submitting an iOS candidate for external App Store review.
+reviewed: 2026-12-12
+summary: Source-bound promotion for the public Mac and CLI release and iOS App Review, with separate candidate production and exact-tag evidence.
 sourceOfTruth:
   - config/quality-promotion-contract.json
   - scripts/quality_promotion.py
@@ -10,21 +10,18 @@ sourceOfTruth:
 ---
 # Source-bound quality promotion
 
-Candidate production and public promotion are separate operations. `release.yml` may build, sign,
-notarize, attest, archive, upload an internal TestFlight build, and create a verified draft using
-deterministic evidence only. It never makes the GitHub Release public. `promote-release.yml` is the
-only GitHub publication route and requires `quality-promotion.json` for the exact tag.
+`release.yml` creates candidate artifacts and deterministic `release-evidence.json`.
+For macOS it can create a verified draft. Only `promote-release.yml` makes the GitHub
+Release public, after validating `quality-promotion.json` for the exact tag. An authorized
+iOS candidate upload can precede promotion evidence. App Review and public App Store
+release require the validated iOS manifest.
 
-The same boundary applies to iOS: archive/export and internal TestFlight upload remain useful
-candidate-validation steps; external TestFlight distribution, App Review submission, and public
-App Store release require a validated iOS promotion manifest.
-
-Two recorded maintainer exceptions sit outside this route. The Mac app and CLI 3.0.0 were
-published on 2026-10-23 without a promotion record (RF-10 records it and keeps the canonical
-benchmark and promotion lanes open), and iPhone builds 26 and 27 joined the TestFlight Public
-Beta under the RF-17 waiver (2026-10-26 and 2026-10-29). Neither changes the rule: App Review
-still requires the validated iOS manifest (RF-17), and a later public Mac release goes through
-`promote-release.yml`.
+The [active focus](release-first-execution-2026-09.md#current-focus) is `R400-09`. The
+4.0.0 build 37 candidate is unpublished. Local qualification, old 3.x manifests and the
+historical waivers for Mac 3.0.0 or iPhone beta builds 26 and 27 do not qualify it.
+There are no further TestFlight beta builds. Every push, tag, dispatch, upload and
+publication needs explicit authority. Read [the submission checklist](ios-appstore-submission.md)
+for the consequences of an iOS tag.
 
 Before either platform can promote, release-source authority also requires the exact candidate
 commit to be contained in `origin/main`, an annotated GitHub-verified tag, and a successful latest
@@ -97,8 +94,9 @@ previous public release as the base: the tag `stableMacRelease` names in the can
 `config/public-product-facts.json`. The facts flip to the new release before its tag, so they
 usually name the candidate itself; the base is then the last release the file named before that,
 read from the file's own history. A nearer base would shrink the evidence a candidate must prove.
-iOS has no public App Store release yet, so its base stays the manifest author's choice until the
-facts name one.
+For iOS the script checks ancestry but does not derive the previous tag from public facts.
+Use the commit of the previous public iOS build (`v3.2.1-ios.3` for the 4.0 candidate)
+and verify it against the [release record](ios-appstore-submission.md).
 Every tracked product file routes to a class or is listed in `promotionRouting.unrouted` with the
 reason it needs no promotion lane; `validate-contract` fails on a file that is neither.
 
@@ -137,13 +135,19 @@ lane requirements and exact contract digest; they are not reinterpreted as curre
 
 ## Capture after the candidate is frozen
 
-1. Commit the release candidate, create its protected tag, and let `release.yml` produce the
-   verified draft and `release-evidence.json`.
-2. Check out that exact tag with a clean tree. Run only the lanes `classify` selects.
-   Publish successful benchmark records locally but do not create another source commit: exact-tag
-   promotion records are external draft evidence, avoiding a self-referential commit.
-   The Mac lanes, each rehearsed on the 3.1 tree on 2026-11-16 (run the UI lanes in a window
-   the maintainer gives; the others are headless):
+1. Commit the intended candidate on local `main`. For an authorized release, follow
+   [the repository push and tag rules](../../AGENTS.md). After the authorized push and
+   green required CI, use the appropriate repository tag script only on explicit request.
+   Retain the exact candidate's `release-evidence.json` from `release.yml`.
+2. Verify the clean checkout matches the release tag's commit and use the lanes selected
+   by `classify`. Keep exact-tag evidence separate from the source commit. Publish or attach
+   records only within the authorized scope. Check worker ownership and host availability
+   and run measured lanes as the sole lead. A diagnostic rerun cannot replace a failed
+   take or change a seed.
+   For the Mac, use these entry points with `QVOICE_LEAD_ONLY=1` after the worker
+   checks. Schedule both UI runs with the maintainer and run the UI benchmark first.
+   Capture any required download receipt before creating tracked benchmark outputs.
+   Large downloads and model installs need explicit authorization.
 
    | Evidence | Lane |
    |---|---|
@@ -153,7 +157,7 @@ lane requirements and exact contract digest; they are not reinterpreted as curre
    | `macos-language-benchmark` | `scripts/macos_test.sh lang-bench` (the full matrix: all ten languages) |
    | `macos-delivery-benchmark` | `QWENVOICE_DEBUG=1 ./build/vocello bench --modes custom --variants speed --lengths medium --warm 1 --delivery happy.strong,calm.normal,whisper.normal --seed 19790615 --label promo-delivery`, after the gate lane built the CLI |
    | `macos-retained-memory` | `scripts/macos_test.sh memory` |
-   | `macos-model-download-lifecycle` | the managed capture of step 4; remove `build/scratch/transient/model-download-acceptance` first if an earlier run left it, or the command finds the model installed and downloads nothing |
+   | `macos-model-download-lifecycle` | the managed capture in step 4. Confirm the isolated acceptance directory has no installed model. Preserve prior evidence before resetting any disposable state. |
 
    Run the delivery bench with the repository's Python first on the `PATH`
    (`PATH="$(dirname "$(python3 scripts/select_python.py)"):$PATH"`): the bench starts its
@@ -163,8 +167,8 @@ lane requirements and exact contract digest; they are not reinterpreted as curre
    after confirming zero active workers): they
    inherit the shell's environment, and publication does not read a take's active overrides
    (BKL-22).
-3. Download the draft's exact release evidence and the metadata file it binds, into one folder,
-   for assembly (or download every asset and validate the complete deterministic bundle):
+3. For Mac, download the draft release evidence and its bound metadata into the same folder.
+   For iOS, use the matching release workflow artifact and supply its release toolchain.
 
    ```sh
    gh release download vX.Y.Z --pattern release-evidence.json --pattern release-metadata.txt \
@@ -183,7 +187,7 @@ lane requirements and exact contract digest; they are not reinterpreted as curre
        --data-dir build/scratch/transient/model-download-acceptance --verbose
 
    python3 scripts/quality_promotion.py capture \
-     --platform ios --tag vX.Y.Z \
+     --platform ios --tag vX.Y.Z-ios.N \
      --evidence-id ios-model-download-lifecycle \
      --output build/artifacts/quality-promotion/ios-model-download.json -- \
      scripts/ui_test.sh ios model-download
@@ -246,6 +250,6 @@ the promotion manifest against the checked-out tag, and only then changes the dr
 candidate rebuild resets all draft assets, so its quality manifest must be regenerated and
 re-uploaded.
 
-For iOS, retain the validated iOS manifest with the submission evidence and validate it immediately
-before external TestFlight distribution or App Review submission. Internal TestFlight upload is
-deliberately not blocked: it can be needed to finish candidate validation.
+For iOS retain the validated manifest with the matching submission evidence. Validate it
+again before App Review submission and public release. The candidate upload used to process
+the build is a separate step. See [the iOS runbook](ios-appstore-submission.md).

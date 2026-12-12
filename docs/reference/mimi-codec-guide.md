@@ -1,26 +1,95 @@
 ---
 status: active
-owner: backend-mlx
-reviewed: 2026-11-25
-summary: The Qwen3-TTS 12 Hz speech tokenizer guide (formerly the Mimi codec guide; the filename is kept) — the Mimi-derived encoder, split RVQ and Qwen decoder as owned in Vocello, streaming and partition semantics, where Vocello's decode and clone-reference encode diverge from the reference (A-02, A-03, A-04, G-03), and the shipped fp32 codec.
+owner: backend-and-platform
+reviewed: 2026-12-12
+summary: Metal 4 reference encoding, streaming and non-streaming decode, chunk schedule and derived decoder weights. Includes archived 3.x codec research.
 sourceOfTruth:
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSConfig.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSVoiceClonePrompt.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSLoading.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioCodecs/Mimi/Transformer.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioCodecs/Mimi/Quantization.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioCodecs/Mimi/Seanet.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDerivedWeightsCache.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
+  - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
+  - Sources/QwenVoiceCore/RuntimeRefactorContracts.swift
+  - Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift
   - docs/audits/2026-10-17-qwen3-tts-model-research.md
   - docs/audits/2026-10-16-engine-runtime-audit.md
   - docs/audits/2026-11-11-qwen3-tts-quality-report-review.md
 ---
 # Qwen3-TTS 12 Hz Speech Tokenizer Guide
 
-> This file used to be the "Mimi codec guide" and keeps its filename. It describes the Qwen3-TTS
-> 12 Hz speech tokenizer as owned in `Packages/VocelloQwen3Core/`. When it disagrees with the code,
-> the code wins: fix this file.
+## Metal 4 codec on main
+
+The product family is named **Qwen3-TTS 12 Hz**. The codec emits **12.5 frames per second**.
+Each frame has 16 codes and expands to 1,920 samples at 24 kHz. The codec source file remains
+`speech_tokenizer/model.safetensors`. The 4.0 candidate runs the codec in
+[`VocelloMetal4Core`](../../Packages/VocelloMetal4Core/README.md) using ahead-of-time
+compiled shaders. Follow the [model guide](qwen3-tts-guide.md) for sampling and EOS.
+
+### Reference audio
+
+The bridge checks the actor's conditioning cache before normalizing a miss to 24 kHz mono.
+[`extractVoiceClonePrompt`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift)
+requires nonempty finite input. Audio-only conditioning uses the speaker encoder.
+Transcript-backed ICL requires reference text and the Mimi encoder. The shipping options
+trim and fade reference edges on the ICL path, add zero trailing samples, use adjacent-pair
+encoder rotary and prime the decoder with reference codes. Priming discards reference PCM.
+Its state may be reused by digest. The primed decoder cache defaults to one entry and
+48 MiB on iOS, four entries and 96 MiB on macOS. It is separate from the
+[clone prompt cache](../ARCHITECTURE.md#48-voice-cloning-cache).
+
+### Decode schedule
+
+[`StreamChunkPolicy.currentShippingDefault`](../../Sources/QwenVoiceCore/RuntimeRefactorContracts.swift)
+computes `max(1, Int(effectiveInterval * 12.5))` codec frames for the first chunk and doubles it
+for later chunks. Truncation matters. [`NativeMemoryPolicyResolver`](../../Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift)
+resolves the interval before the bridge constructs a request.
+
+| Request | Default interval | First / later frames | Explicit interval |
+| --- | ---: | ---: | --- |
+| Floor Mac or iOS, single | 0.6 s | 7 / 14 | Lower bound 0.6 s |
+| Mid- or high-memory Mac, single | 0.4 s | 5 / 10 | Uses the requested interval |
+| `batchTotal` present | 0.8 s | 10 / 20 | Lower bound 0.8 s |
+
+The first streaming chunk is decoded synchronously. Later steps can overlap decoder work
+with generation. Drain pending work and flush the final partial chunk in order. For a batch,
+the first segment can stream live. Other streaming rows replay the chunk schedule when
+decoded. Non-streaming output still uses incremental decoder state in blocks of up to
+25 frames. State resets between independent rows and cancellation is checked between blocks.
+
+### Source precision and derived weights
+
+[`Metal4MimiDecoder`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift)
+defaults to FP32 in isolation. The 4.0 host selects a derived FP16 cache and no decoder
+sliding-window override. The cache is self-contained as of format v2. It packs dense
+matrices in FP16 and retains auxiliary tensors such as codebooks, biases and norms in FP32.
+The decoder can release its source buffer. A loaded clone encoder can still need that source.
+
+[`Metal4MimiDerivedWeightsCache`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDerivedWeightsCache.swift)
+writes a unique temporary file and renames it into the backup-excluded `Vocello/DerivedWeights`
+cache. It maps the result read-only. Source identity, layout, bounds, metadata and tensor
+boundary slices are checked on open. Those checks are distinct from the full model-download
+SHA-256 receipts. A stale or invalid cache can be rebuilt locally. Do not edit or replace the
+downloaded tokenizer to diagnose a cache miss.
+
+### Checks
+
+```sh
+scripts/dev.sh test --metal --only MimiCodecMetal4Tests
+scripts/dev.sh test --metal --only Qwen3SynthesizerMetal4Tests
+```
+
+The synthetic tests cover chunk scheduling, asynchronous parity, cancellation, EOS, cache
+lifecycle, corruption and FP16 kernel references. Keep installed-model, audio and performance
+evidence separate. See the [testing runbook](testing-runbook.md#metal-4-package-tests).
+
+## Historical codec research
+
+<details>
+<summary>3.x research and implementation notes · reviewed November 2026</summary>
+
+> **Historical scope.** Throughout this appendix, “current”, “shipping” and all source line
+> numbers refer to the 3.x implementation. Read those files at Git tag `v3.2.1`. The measurements
+> and diagnostic switches below describe that revision and its predecessors.
 
 **Conventions.** Vocello paths are relative to `Packages/VocelloQwen3Core/Sources/`: `ST` is
 `MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift`, `Q` is
@@ -587,3 +656,5 @@ branch there for a new naming convention.
 - mlx-audio-swift: <https://github.com/Blaizzy/mlx-audio-swift>.
 - Vocello's sourced research and parity ledger:
   [`2026-10-17-qwen3-tts-model-research.md`](../audits/2026-10-17-qwen3-tts-model-research.md).
+
+</details>

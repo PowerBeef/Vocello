@@ -1,10 +1,12 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-25
+reviewed: 2026-12-12
 summary: Standing policy: Vocello is the public name; QwenVoice/QVoice remain compatibility identities wherever change would break imports, signatures, persisted data, or evidence — with the compatibility map and migration bar.
 sourceOfTruth:
   - project.yml
+  - Packages/VocelloQwen3Core/Package.swift
+  - Packages/VocelloMetal4Core/Package.swift
 ---
 # Product identity compatibility
 
@@ -33,7 +35,8 @@ history, diagnostics, and release identity.
 | Public app/site/release name | Vocello | Use for user-facing copy and new public artifacts |
 | Repository | `PowerBeef/Vocello` (renamed from QwenVoice; GitHub redirects the old name) | Stable project and automation identity |
 | Swift application/core modules | `QwenVoice*` | Preserve until a facade-backed source migration proves compatibility |
-| Owned model package | `Packages/VocelloQwen3Core` | First-party path and public facade; legacy `MLXAudio*` products are transitional implementation compatibility |
+| Qwen3 facade | `Packages/VocelloQwen3Core` | `MLXAudio` remains the manifest name and Xcode package key. The only library product is `VocelloQwen3Core`. |
+| Native runtime | `Packages/VocelloMetal4Core` and `VocelloMetal4Shaders.bundle` | Use the first-party Metal 4 engine. `MLXTTSEngine` is the existing Swift host name. |
 | macOS/iOS bundle IDs | `config/apple-platform-capability-matrix.json` | Never rename without signed update and data/keychain migration review |
 | Shared iOS App Group | `group.com.patricedery.vocello.shared` | Persistent container identity; never rotate without container migration |
 | macOS support directory | `QwenVoice` / debug-isolated equivalent | Preserve installed models, voices, outputs, and history |
@@ -44,10 +47,10 @@ history, diagnostics, and release identity.
 
 ## New naming
 
-New public APIs and first-party package capabilities use `VocelloQwen3*` names. Low-level imported
-or compatibility symbols may keep `MLXAudio*` until product imports have migrated and parity is
-proven. New persistent identifiers should use Vocello naming only when no installed-state migration
-is created by doing so.
+Use Vocello names for new public APIs. Keep the Qwen3 facade and the Metal 4 implementation
+distinct. `R400-07` retired the MLX runtime and the old `MLXAudio*` products. Preserve the
+remaining package key and existing identifiers where tools or stored data rely on them.
+Use Vocello naming for new persistent identifiers when this requires no installed-state migration.
 
 ## Migration requirements
 

@@ -1,109 +1,58 @@
 # Qwen3 clone artifact format
 
-Vocello persists reusable clone prompts as a versioned, atomic artifact. The runtime source and
-integrity tests are authoritative; this specification describes the compatibility contract.
+This is the 4.0 **facade serialization contract** in
+[`VocelloQwen3ClonePrompt`](Sources/VocelloQwen3Core/LoadedModel.swift).
+The product Metal bridge reuses an [in-memory prompt](../../docs/ARCHITECTURE.md#48-voice-cloning-cache)
+by conditioning digest. A saved voice, a normalized reference file and a serialized facade
+prompt have different lifetimes. A saved voice does not imply a prompt directory exists.
 
 ## File set
 
-A completed artifact contains the manifest and exactly the tensor files required by its mode:
+| File | Contents |
+| --- | --- |
+| `manifest.json` | Schema 3, speaker feature version, optional `refText` and `metadata`, mode flags and payload presence flags |
+| `integrity.json` | Schema 1, byte count and SHA-256 for the manifest and each declared payload |
+| `speaker_embedding.bin` | When declared, a nonempty vector of finite Float32 values, four little-endian bytes per value, no header |
+| `ref_codes.json` | When declared, a JSON array of Int32 arrays |
 
-- `manifest.json`
-- `integrity.json`
-- `ref_codes.safetensors` when reference codes are present
-- `speaker_embedding.safetensors` when a speaker embedding is present
+The mode flags must be complementary. X-vector-only mode requires the embedding. In-context
+learning (ICL) requires nonblank reference text and a nonempty rectangular code array with
+positive width. Any supplied embedding must be nonempty and finite. The presence flags determine
+the exact file set even when a payload is optional for that mode.
 
-Transcript-backed ICL artifacts require both `ref_codes.safetensors` and a non-empty transcript
-in the manifest. X-vector-only artifacts require `speaker_embedding.safetensors`, omit reference
-codes and transcript text, and condition generation solely with that learned speaker embedding.
-
-Speaker embeddings are stored canonically as finite `float32` tensors shaped `[1, D]`, where `D`
-matches the selected model's decoded speaker-encoder dimension and talker hidden size. The runtime
-may accept the official transient `[D]` vector form, but normalizes it before persistence. Prefix
-construction casts the validated vector to the talker's compute dtype without changing the durable
-artifact representation.
-
-Reference audio accepts exactly one mono recording in `[T]`, `[1, T]`, or `[1, 1, T]` form. The
-runtime removes only the supported singleton channel axis and normalizes all three forms to a
-`[1, T]` mono batch for the speaker frontend and speech-tokenizer encoder. Batched or multi-channel
-input fails; the runtime never chooses the first recording or channel implicitly.
-
-Unexpected, missing, empty, or duplicate files fail validation. Temporary staging directories are
-not valid artifacts.
+**Treat the entire directory as private.** The manifest can contain the actual reference
+transcript. Optional metadata such as a transcript hash does not redact `refText`. Keep these
+files out of Git, reports, screenshots and shared diagnostics.
 
 ## Manifest identity
 
-Schema 3 binds the required `speakerFeatureVersion` directly in every manifest, in addition to the
-model repository and pinned revision, installed model artifact version and integrity-manifest
-digest, language, source-audio fingerprint, transcript presence/digest, x-vector mode,
-runtime-profile signature, and creation time. Raw audio, transcript text, user paths, and voice
-descriptions are not stored as identity metadata. The prompt tensors do not depend on the target
-language (prompt creation takes none), so Vocello binds every artifact under the one language value
-`auto` and a single artifact serves takes in every language.
+[`CloneReferenceConditioning.swift`](Sources/VocelloQwen3Core/CloneReferenceConditioning.swift)
+provides the three components of `speakerFeatureVersion`. Their joined value is
+`qwen-speaker-mel-v1+icl-ref-edges-trimmed-v4+metal4-v1`. A different feature version,
+including one ending in an MLX version, fails the reader's equality check.
 
-The composite runtime-contract signature includes that immutable installed-artifact identity, the
-validated Qwen runtime topology, and the speaker-feature identifier
-(`Qwen3TTSVoiceClonePrompt.speakerFeatureVersion`,
-`Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSVoiceClonePrompt.swift:285-293`). That identifier joins three versions
-with `+`:
+When the caller supplies expected metadata, each non-nil expectation must match. The fields
+cover model ID, revision, artifact version and integrity-manifest digest, language, source audio
+fingerprint, transcript hash and presence, x-vector-only mode and runtime profile signature.
+An unspecified field imposes no comparison. Supply all relevant expectations before reuse.
 
-1. the speaker mel frontend, `qwen-speaker-mel-v1`: 24 kHz audio, 1024-point FFT, 256-sample hop,
-   384-sample reflect padding, periodic Hann window, magnitude spectrum, 128
-   Slaney-scale/Slaney-normalized mel bands, and natural-log scaling;
-2. the ICL reference-encode preprocessing, `icl-ref-edges-trimmed-v4`: a transcript-backed reference's
-   silent edges are trimmed (100 ms kept around its sound) and it is faded in and out over 10 ms before
-   the speaker embedding and the encode read it, then encoded unpadded (since 2026-11-12, G-07, RF-52;
-   `icl-ref-unpadded-v3` took it as given, `icl-ref-silence500ms-v2` appended 0.5 s of silence);
-3. the MLX build that computed the stored tensors, `mlx-swift-<pin>` (since 2026-10-16, F-06;
-   currently `mlx-swift-0.32.3`). It moves with the mlx-swift pin, and
-   `scripts/qwen3_core_contract.py` fails when the two differ.
+## Integrity and publication
 
-The identifier today reads `qwen-speaker-mel-v1+icl-ref-edges-trimmed-v4+mlx-swift-0.32.3`. Changed
-weights, a runtime or feature-contract change, or an MLX move invalidates both in-memory and
-persisted prompts, so each saved voice rebuilds its prompt once from its reference audio.
-Schema-2 artifacts predate this binding and are rejected by both the compatibility reader and the
-public `VocelloQwen3Core` facade; they must be rebuilt from their reference audio.
-
-**Known gaps** (engine audit; the parity ledger in
-[`docs/reference/qwen3-tts-guide.md`](../../docs/reference/qwen3-tts-guide.md) tracks it):
-
-- **A-02, G-03: the encoder's RoPE convention.** The reference codes in transcript-backed artifacts
-  come from a speech-tokenizer encoder that applies `RoPE(traditional: true)` (adjacent pairs,
-  `Sources/MLXAudioCodecs/Mimi/Transformer.swift:130`) to weights stored for the split-half
-  `rotate_half` layout, so they differ from the official tokenizer's codes. mlx-audio used
-  `rope_traditional=False` from the start (not a fix of a measured defect). Behind the diagnostic
-  knob `QWENVOICE_ENCODER_ROTARY=split-half` (which appends `+mimi-encoder-rope-split-half` to the
-  identifier), the Swift clone screen (`encoder-rotary-split-half`, RF-52, 2026-11-11) finished
-  INCONCLUSIVE pointing at harm (better-ASR error `+0.021`, gross failures `2 → 5`, speaker
-  similarity `−0.007`), so the default stays adjacent-pair. The default identifier does not name the
-  encoder implementation yet; if the default convention ever changes, it bumps the encoder version
-  in the identifier so every transcript-backed artifact rebuilds once (ER-04).
-
-## Integrity
-
-`integrity.json` records the exact file set, byte count, SHA-256 digest, and each tensor’s key,
-shape, and dtype. Validation fails closed when any digest, length, tensor key, shape, dtype, model,
-mode requirement, runtime-profile signature, or speaker-embedding finiteness check differs.
-
-Adoption and persistence run inside an MLX error scope, and the speaker embedding's finite check
-runs on the CPU stream, so validating a stored artifact submits no Metal work and an MLX failure
-there becomes a typed error rather than a crash (BG-01, F-01; `docs/reference/mlx-guide.md` §2.6). A
-file error from MLX's own I/O fails the operation without unloading the model.
-
-## Publication
-
-Writers create and verify a complete sibling staging directory, synchronize its files, and replace
-the destination atomically. An interrupted write must leave the previous valid artifact intact and
-remove or ignore incomplete staging data.
+`writeAtomically(to:)` validates the mode and writes a unique sibling staging directory.
+It hashes the manifest and payload bytes, writes the integrity record and then moves or replaces
+the destination. `load` checks the integrity schema, verifies the manifest before decoding it,
+checks schema, mode and feature version, and compares both the integrity keys and directory
+entries to the declared file set. Payloads are length- and hash-checked before decoding.
+The loader validates the reconstructed prompt again.
 
 ## Compatibility and rebuild
 
-Readers may accept only explicitly supported schema versions. A model revision, artifact version,
-runtime-profile, required-file, tensor-layout, or integrity-schema change requires rebuilding the
-artifact unless a tested migration is added. Silent partial reuse is forbidden.
-Transcript-backed and x-vector-only artifacts are separate compatibility identities and must never
-be reused across modes, even when they share the same source-audio fingerprint.
+Reject an incompatible or damaged artifact and rebuild from the authorized local reference
+when available. Never rename old 3.x safetensors payloads into this format or edit their
+version token. The earlier specification is in `v3.2.1:Packages/VocelloQwen3Core/CLONE_ARTIFACT_FORMAT.md`.
 
-Deterministic coverage lives in
-`Tests/Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests.swift`; semantic ownership is
-the `clone-artifacts` entry in `RUNTIME_CAPABILITIES.json`; `CLONE-001` and `CLONE-002` in
-`SEMANTIC_DELTAS.json` are the active semantic delta entries with explicit removal criteria.
+[`Qwen3CloneArtifactIntegrityTests`](Tests/Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests.swift)
+covers round trips, tampering, schema and mode checks, the feature identifier, non-finite
+embeddings and reference edge conditioning. From the repository root, `scripts/dev.sh test --all`
+includes the `Qwen3RuntimeTests` bundle. See the [maintenance guide](../../docs/reference/qwen3-core-maintenance.md)
+for changes to the compatibility contract.

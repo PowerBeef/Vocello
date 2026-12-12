@@ -7,20 +7,24 @@ This directory contains the public Vocello marketing site. It is a React + Vite 
 Run these from the repository root:
 
 ```sh
-npm --prefix website ci
-npm --prefix website exec playwright install chromium webkit   # once per machine, for the browser tests
-npm --prefix website run dev
+scripts/dev.sh doctor --json             # inspect versions and browser revisions
+npm --prefix website ci                  # fresh install, replaces local node_modules
+npm --prefix website run dev -- --host 127.0.0.1 --port 5173 --strictPort
 npm --prefix website run lint
 npm --prefix website test
 npm --prefix website run build
 npm --prefix website run review:layouts   # optional Chromium captures after build
 npm --prefix website run check
-npm --prefix website run preview
+npm --prefix website run preview -- --host 127.0.0.1 --port 4174 --strictPort
 ```
 
-When working from this directory, the same commands can be run without `--prefix website`.
+Run the servers individually and keep port 4173 free for Playwright. Inside `website/`,
+omit `--prefix website` from npm commands. Use Node 24 and npm 11. Commit the lock with any
+manifest change. [Website guidance](AGENTS.md) covers the release, review and dependency rules.
 
-To keep browser builds local to this checkout, use
+Browser checks and layout captures require matching browser revisions. Check the installed
+builds before downloading anything and obtain approval for downloads. For a shared install use
+`npm --prefix website exec playwright install chromium webkit`. To keep builds local, use
 `PLAYWRIGHT_BROWSERS_PATH=0 node website/node_modules/playwright/cli.js install chromium webkit`
 from the root instead of the shared install above. The test and layout scripts honor an explicit
 cache override first, then a project-local cache, then the shared cache. A clean `npm ci` removes
@@ -28,7 +32,7 @@ the project-local builds. Check the required revisions with `scripts/dev.sh doct
 
 ## Deployment
 
-Vercel should be configured with:
+The Git integration uses these project settings. Deployment and configuration changes require explicit approval.
 
 - Repository: `PowerBeef/Vocello`
 - Root directory: `website`

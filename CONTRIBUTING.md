@@ -1,15 +1,16 @@
 # Contributing to Vocello
 
-Thank you for helping improve Vocello. This guide is the human contribution path. Antigravity,
-the repository's coding agent (a lead session on `main`, optionally with parallel subagents in
-shared worktrees), follows [`AGENTS.md`](AGENTS.md) and the
-[development workflow](docs/reference/development-workflow.md).
+This is the human contribution path. For agent-assisted changes, read
+[AGENTS.md](AGENTS.md) and the [Codex workflow](docs/reference/development-workflow.md#codex-setup-and-tool-routing).
+The Codex lead owns local `main`. Shared reviewers read the checkout without editing it.
+[Antigravity instructions](docs/reference/development-workflow.md#antigravity-setup-and-tool-routing)
+apply only in that client.
 
 ## Before starting
 
 - Use an Apple Silicon Mac with full Xcode (CI pins the version in `config/toolchain.json`) and set
   it up with [New Mac setup](docs/reference/development-workflow.md#new-mac-setup): Xcode
-  components, the pinned command-line tools, Python and Node. The no-phone
+  components, the pinned command-line tools, Python 3.11+ and Node 24. The no-phone
   `-destination generic/platform=iOS` compile needs the selected Xcode's iOS platform component; it
   never authorizes Simulator testing.
 - Read the current checkpoint in [`docs/development-progress.md`](docs/development-progress.md).
@@ -20,17 +21,25 @@ Models, a physical iPhone, and UI automation are not required for ordinary sourc
 
 ## Build and verify
 
-Repository scripts are the authoritative interface:
+Use the repository scripts from the project root. Source on `main` targets the unreleased 4.0
+Metal 4 engine. Keep public download and App Store copy aligned with the [stable product
+facts](config/public-product-facts.json). The [documentation index](docs/INDEX.md) separates the
+active engineering guides from dated records by summary.
 
 ```sh
-scripts/dev.sh check                     # lint, contracts, selected tests, the native lanes the dirty tree touches
+scripts/dev.sh doctor --json             # discover installed tools without installing anything
+scripts/dev.sh check --dry-run --json    # review the planned commands and test selection
+scripts/dev.sh check                     # verify the current working changes
+scripts/dev.sh check --since origin/main # include committed changes
+scripts/dev.sh test --metal              # synthetic Metal 4 tests, no installed weights needed
 ./scripts/regenerate_project.sh --fast   # after editing project.yml (never edit the .xcodeproj)
-scripts/dev.sh ci                        # every gate push CI runs, serially (no lane skipped by routing)
+scripts/dev.sh ci                        # run local equivalents of push checks
 ```
 
-`scripts/dev.sh check` is advisory: it routes the dirty tree into the Python, native and website lanes
-without scheduling model generation, UI acceptance or release operations. The commit lint is the only
-local block and CI on `main` is the gate. Use the [development workflow](docs/reference/development-workflow.md)
+`scripts/dev.sh check` selects Python, native and website lanes, including Playwright for the
+website. It does not run native UI acceptance, model generation or release operations.
+Run `scripts/hooks/commit_lint.sh --staged` after staging your assigned paths. Push CI on
+`main` supplies the required verdict. Use the [development workflow](docs/reference/development-workflow.md)
 for the single-lane commands and cache policy. State exactly what ran and any deferred acceptance in the pull request.
 `CI required` runs on every push to `main` and on pull requests against `main`. A pull request runs
 only the Linux jobs (contracts, Python, website) with a read-only token and no secrets; the macOS
@@ -64,8 +73,9 @@ docs/                    architecture, references, audits, release notes, README
 - UI suites run only when frontend acceptance is explicitly needed:
 
 ```sh
-scripts/ui_test.sh macos smoke
-scripts/ui_test.sh ios smoke
+# Only after checking worker ownership, host availability and platform prerequisites
+scripts/ui_test.sh --lead-only macos smoke
+scripts/ui_test.sh --lead-only ios smoke
 ```
 
 - Preserve stable accessibility identifiers on real visible controls.
@@ -98,9 +108,9 @@ stale. The screenshots under `docs/screenshots/` come from the marketing capture
 - Code and machine-readable contracts take precedence over prose.
 - Update relevant documentation in the same change when behavior, public facts, commands, platform support, models, or test contracts change.
 - Keep dated run details in preserved evidence/checkpoints, not general instructions. During a frozen acceptance campaign, record progress untracked; a deliberate source/documentation checkpoint creates a new acceptance identity.
-- Keep dependencies pinned. Swift package dependency changes require maintainer authorization and the review and evidence process in [`config/swift-dependency-update-policy.json`](config/swift-dependency-update-policy.json) and the [native engineering rules](docs/reference/native-engineering.md).
+- Preserve exact release and model pins. Keep the [website lock](website/package-lock.json), [Pyright lock](config/pyright/package-lock.json) and [QC runtime locks](docs/reference/qc.md#models-and-runtimes) in sync with their inputs. Swift package dependency changes require maintainer authorization and the review and evidence process in [`config/swift-dependency-update-policy.json`](config/swift-dependency-update-policy.json) and the [native engineering rules](docs/reference/native-engineering.md).
 - Keep external Actions pinned to the full SHA in [`config/toolchain.json`](config/toolchain.json).
-  Dependabot proposals must update that manifest and the adjacent workflow version comment together.
+  The weekly watcher proposes updates to workflows and manifest together. Review the patch before adoption.
 - Do not commit prompts, transcripts, usernames, device identifiers, absolute paths, secrets, raw telemetry, WAV evidence, screenshots from test results, traces, or `.xcresult` bundles.
 - Successful benchmark runners publish only their compact privacy-safe record. They never commit or push it automatically.
 

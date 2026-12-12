@@ -15,7 +15,8 @@ relies on come from the maintainer's push to `main`.
 ## Documentation impact
 
 - [ ] Active docs and role guidance still match source, `project.yml`, scripts, and machine-readable contracts.
-- [ ] Owned-runtime changes (`Packages/VocelloQwen3Core`) update its `RUNTIME_MANIFEST.json`, `SEMANTIC_DELTAS.json`, tests, and current guidance as applicable.
+- [ ] Metal 4 engine changes cover the relevant synthetic tests and any required quality or performance evidence.
+- [ ] Qwen3 facade changes update `Packages/VocelloQwen3Core` contracts, tests, lineage and guidance as applicable.
 - [ ] Telemetry or benchmark schema changes received backend, affected-platform, and release/QA review.
 - [ ] Public product claims were checked against `config/public-product-facts.json`, the model contract, hardware profiles, and tracked benchmark evidence.
 - [ ] Historical snapshots remain clearly labelled and were not rewritten as active runbooks.

@@ -1,8 +1,22 @@
 ---
 status: active
 owner: release-qa
-summary: Tooling, CI, packaging, benchmark and evidence rule; Antigravity loads it on demand through .agents/plugins/vocello/rules/tooling.md when matching files are touched.
-reviewed: 2026-11-25
+summary: Repository checks, CI, release tooling, offline audio QC, benchmark and evidence rules for Codex and Antigravity.
+reviewed: 2026-12-12
+sourceOfTruth:
+  - scripts/development_workflow.py
+  - scripts/lib/contract_gate.py
+  - scripts/docs_index.py
+  - scripts/ci/classify_changes.py
+  - scripts/benchmark_history.py
+  - scripts/qc.py
+  - scripts/qc/runtime_lock.py
+  - scripts/quality_promotion.py
+  - config/toolchain.json
+  - config/build-output-policy.json
+  - config/memory-qualification-policy.json
+  - .github/workflows/ci.yml
+  - .github/workflows/release.yml
 ---
 # Release / QA rule — scripts, CI, packaging, benchmarks, evidence
 
@@ -18,7 +32,7 @@ The local loop, the contract gate's mechanics and the CI job graph are described
 rules they enforce:
 
 - Nothing local blocks a commit except the commit lint; CI on `main` is the gate.
-  `scripts/dev.sh ci` runs every gate push CI runs, serially, without routing.
+  `scripts/dev.sh ci` runs the local equivalents of the push checks serially, without path routing.
 - `./scripts/check_project_inputs.sh` is the deterministic contract gate; `scripts/lib/contract_gate.py`
   declares the inputs each validator reads, and `--local` (refused in CI) skips a validator none of
   whose inputs changed. Add a check only when it protects a product invariant, with its inputs in
@@ -49,7 +63,10 @@ rules they enforce:
   `rebuild-index --check`). `docs/INDEX.md` is written by `python3 scripts/docs_index.py render` from
   each document's front-matter `summary` or first heading, and is stale after any added, renamed or
   deleted document, or changed summary, under `docs/reference`, `docs/audits`, `docs/decisions` or
-  `docs/releases` (the gate runs `render --check`). The generated-file guard refuses hand edits.
+  `docs/releases`. The gate runs `render --check`. Active guides, including `benchmarks/README.md`,
+  list their source files or directories under `sourceOfTruth`, one repository-relative path per
+  list item. Keep references current when moving source. Historical documents retain their
+  original references. The generated-file guard refuses hand edits.
 
 ## Invariants (do not regress)
 
@@ -156,9 +173,10 @@ rules they enforce:
   process; no gap between samples above `unobservedGapBound` in
   `config/memory-qualification-policy.json`, twice the cadence with a 500 ms floor, calibrated on the
   M6 on 2026-09-25, and a 1,000 ms floor on the iPhone and 8 GB Mac until a record of theirs
-  calibrates it; each take's sampled peaks published against the exact high-water marks,
-  MLX's per-request peak and the kernel footprint ledger when sampled, a ledger below a sample
-  failing), zero capture failures, no critical pressure, warning, `hardTrim` or `fullUnload`;
+  calibrates it. Compare sampled peaks with the recorded high-water fields. The Metal 4 host
+  tracks observed device allocation through `Metal4MemoryAllocatorBackend`. Historical MLX records
+  use the allocator peak. Check the separate kernel footprint ledger when present. A ledger below a
+  sample fails), zero capture failures, no critical pressure, warning, `hardTrim` or `fullUnload`;
   contract-v1 records keep their ≥95% coverage rule. Marking evidence keeps the take peak
   (`config/marking-peak-equality.json`).
 - **Audio QA: Fast QC gates, QC v2 reports, no automated score is a quality verdict
@@ -233,8 +251,12 @@ rules they enforce:
   overrides. `QVOICE_ALLOW_BUSY_HOST=1` records the numbers and continues for an explicitly
   exploratory run, which the publisher classifies from the run's own load sample; it never grants
   publication authority.
+- **QC environment.** Keep the direct pins, target and hashed graphs aligned. Verify all three
+  environments with `scripts/dev.sh qc runtimes verify` before new scoring. An environment change
+  changes cache identity. Preserve run directories and reevaluate controls and qualification
+  before using old thresholds. [QC v2](qc.md#models-and-runtimes) owns the installation procedure.
 - **TSan.** `config/tsan-policy.json` names the subset, the tests that skip under the sanitizer and the
-  blocking decision; push CI and the nightly run it; never weaken deterministic or MLX runtime coverage
+  blocking decision; push CI and the nightly run it; never weaken deterministic or native runtime coverage
   to make it pass, and never relax the status without a new dated decision.
 - **Assistant state stays external.** Sessions, memory, credentials and personal settings never enter
   Git, CI or evidence. Track only shared instructions, project configuration, reviewed hooks,

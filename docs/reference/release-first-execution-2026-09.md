@@ -1,36 +1,82 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-07
-summary: Historical 3.2 release path (Mac/CLI 3.2.0 live since 2026-11-26 under RF-71; iOS 3.2.0 build 34 + Design & Clone Export live on the App Store since 2026-12-06), October 12 rebaseline, maintainer decisions, and transition to release-3-2-1-2026-12 focus lock.
+reviewed: 2026-12-12
+summary: Active 4.0 focus lock and release constraints, followed by the historical 3.x program, decisions and submission sequence.
 sourceOfTruth:
   - config/roadmap.json
   - config/quality-promotion-contract.json
   - config/release-evidence-contract.json
   - project.yml
 ---
-# Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission
+# Release-first execution
 
-**Decision of 2026-11-21 (updated through 2026-12-07).** Mac and CLI 3.1.0 shipped on 2026-11-17
-(`RF-61`) and **3.2.0** shipped live on 2026-11-26 (`v3.2.0`, `RF-71`, `33e65c15`). **Vocello for
-iPhone `3.2.0`** (`v3.2.0-ios.4`, build **`34`**) and **`Design & Clone Export`** (`6809878634`,
-`APPROVED`) passed first-try App Store Review (`958be849-7f34-4dfc-8bfc-500a69ff5cf6` `COMPLETE`)
-and launched live on **2026-12-06** across **`147` territories** (`CHN` excluded; EU-27 pending EU
-DSA Trader verification under `BKL-41`). On **2026-12-07**, `config/roadmap.json`'s `focusLock`
-transitioned from `release-first-3-0-2026-09` (parked complete) to **`release-3-2-1-2026-12`** for
-the sample-preserving `3.2.1` maintenance release (`R321-01`–`R321-09`). Where historical notes or
-earlier items say 3.0.0 or 3.1.0 for the iPhone submission, read **3.2.0**.
+## Current focus
 
-**Decision of 2026-11-14 (superseded for iOS by 2026-11-21).** There was no iOS 3.0 release: Mac and
-CLI 3.1 shipped first (`RF-61`), while iPhone-only checks waited for a phone window. The October 12
-rebaseline below stays the record of how the plan was set.
+[`config/roadmap.json`](../../config/roadmap.json) owns the active plan, freeze and item
+gates. Read `python3 scripts/roadmap.py status` and [Resume now](../development-progress.md#resume-now)
+before assigning work. The maintainer's December 10 decision selected `release-4-0-2026-12`,
+a maximum of three items in flight and the live 3.2.1 baseline `35ddd301` as the freeze.
+Every later commit names an `R400-*` item in its subject. `R400-09` remains in qualification.
 
+| Surface | Released | Candidate on `main` |
+| --- | --- | --- |
+| macOS and CLI | `v3.2.1` | `4.0.0` build `37`, unpublished |
+| iOS | `3.2.1` build `36` (`v3.2.1-ios.3`), released December 10 | `4.0.0` build `37`, unpublished |
 
-The maintainer adopted the release-first programme on 2026-09-04 and rebaselined it on 2026-10-12
-onto one goal: submit Vocello 3.0 for iPhone to the App Store. `config/roadmap.json` is the only status
-ledger. Its `focusLock` names `release-first-3-0-2026-09` as the only plan that may hold planned or
-in-flight work. This document holds the order, the decisions and the rules; item gates hold the exit
-criteria.
+The 4.0 candidate uses the native Metal 4 engine with the existing hybrid model downloads.
+The [release notes](../releases/v4.0.0.md) describe the candidate. Keep links and store
+claims on the stable release as directed by [public product facts](../../config/public-product-facts.json).
+Run deterministic checks and preserve source-bound Mac and physical-iPhone qualification.
+Prior local runs apply only to the recorded source. Follow the [promotion contract](quality-promotion.md)
+for final exact-tag evidence. No further TestFlight beta builds are planned or authorized.
+
+## Rules while the focus lock holds
+
+- **One plan holds live work.** Only the plan named by `focusLock.plan` may hold planned or in-flight items, at most
+  `focusLock.maxInFlight` in flight (the lock's dated decision records the cap). `roadmap.py validate`
+  fails otherwise.
+- **Blocker definition.** A new finding joins the active plan only if it risks App Review rejection, a crash
+  or hang, data loss, a broken purchase or restore, or a privacy or metadata mismatch on iOS. It joins
+  with a gate; due dates were removed on 2026-11-10.
+- **Intake for everything else.** Any other finding becomes one parked line in
+  `post-3-0-backlog-2026-10`, without investigation. A backlog item that needs no iPhone may be fixed
+  before the submission (2026-10-16); it closes in the change that fixes it and takes no in-flight
+  slot.
+- **No new plans, audits or research programmes** except by the maintainer's decision. The core
+  overhaul joined the 3.x plan that way on 2026-11-10.
+- **Moving the primary plan means rewriting `focusLock`** with a new dated maintainer decision.
+- **After the freeze, every commit names an item of the active plan in its subject.**
+  `focusLock.freeze.commit` records the freeze commit and the validator checks every later commit. A
+  commit that slipped through is accepted only through `freeze.exceptions`, with its reason; history
+  is never rewritten.
+- **No target dates.** Use the item's gate and recorded evidence. A prior upload,
+  release or authorization does not grant authority for the next one.
+- **Explicit requests.** Local work stays on `main`. A push, release tag, workflow dispatch,
+  environment approval, upload, submission or publication needs explicit authority. Run only
+  the approved step. Tags go through `scripts/release_tag.py` or `scripts/ios_candidate_tag.py`
+  after the authorized push and green required CI on the exact commit.
+
+## Standing constraints
+
+- **Monetization is iOS-only.** A single StoreKit non-consumable unlocks Design and Clone
+  export. Generation, playback, internal History and Built-in export stay free. macOS and
+  CLI have no paywall. The December 9 account readback recorded the app and export purchase
+  available in 174 territories including the EU-27, with China Mainland excluded. See the
+  [submission record](ios-appstore-submission.md#1-privacy--compliance-app-store-connect).
+- **Version and identity.** `project.yml` owns the version and build number. Confirm the
+  next build number is unused before archiving. A local diagnostic build cannot stand in for
+  a processed candidate or validate a real purchase.
+- **Personal data.** Fresh-install proof never erases personal data without verified
+  recovery and separate approval. Account agreements and billing remain maintainer actions.
+
+## History of the 3.x release program
+
+> The decisions and dated checklists below explain earlier freezes, assignments and
+> exceptions. They no longer set the active plan, schedule, agent roles or release order.
+> The iPhone 3.2.0 submission and export purchase went live December 6, 2026. The public
+> beta ended. The 3.2.1 maintenance release followed on Mac and CLI December 9 and iOS
+> December 10. Completed items live in [the archive](../../config/roadmap-archive.json).
 
 ## Why the rebaseline
 
@@ -304,62 +350,12 @@ manifest, `RF-15` with its purchase rows, the AUD items, `ASR-06`, `RF-35`'s cel
 `RF-66`'s demo video, and `ASR-05`'s screenshots (note `RF-42`'s iPad portrait compatibility
 admission already landed under `RF-73`).
 
-## Rules while the focus lock holds
-
-- **One plan holds live work.** Only this plan may hold planned or in-flight items, at most
-  `focusLock.maxInFlight` in flight (the lock's dated decision records the cap). `roadmap.py validate`
-  fails otherwise.
-- **Blocker definition.** A new finding joins this plan only if it risks App Review rejection, a crash
-  or hang, data loss, a broken purchase or restore, or a privacy or metadata mismatch on iOS. It joins
-  with a gate; due dates were removed on 2026-11-10.
-- **Intake for everything else.** Any other finding becomes one parked line in
-  `post-3-0-backlog-2026-10`, without investigation. A backlog item that needs no iPhone may be fixed
-  before the submission (2026-10-16); it closes in the change that fixes it and takes no in-flight
-  slot.
-- **No new plans, audits or research programmes** except by the maintainer's decision. The core
-  overhaul joined this plan that way on 2026-11-10.
-- **Moving the primary plan means rewriting `focusLock`** with a new dated maintainer decision.
-- **After the freeze, every commit names an item of this plan in its subject.**
-  `focusLock.freeze.commit` records the freeze commit and the validator checks every later commit. A
-  commit that slipped through is accepted only through `freeze.exceptions`, with its reason; history
-  is never rewritten.
-- **Gates, not dates.** No item carries a due date (2026-11-10). If one is given a date again, a
-  missed date is a decision, never a silent extension: cut scope, move the date with a recorded
-  reason, or close the item.
-- **Maintainer-only actions.** Pushing the tag, dispatching the release workflow and approving its
-  environment, the TestFlight upload, App Store Connect edits and the submission. Neither this
-  document nor the roadmap authorizes any of them.
-
 ## After the submission
 
-The maintainer lifts the focus lock and picks the next primary plan from the parked work:
+The 3.x plan called for the maintainer to lift the focus lock and pick the next primary plan from the parked work:
 - the audio QC programme (labels, detectors, PA-16 and QC-04/06/08);
 - the 201-take campaign and the full acceptance matrix;
 - the remaining engine-remediation, CLI History (`RF-30`) and audit/benchmark backlogs.
-
-## Standing constraints
-
-- **Monetization is iOS-only.** One StoreKit non-consumable unlocks Design and Clone output export.
-  Generation, listening, internal History and Built-in export stay free. macOS and the CLI have no
-  paywall, and there is no Mac App Store route. The product `com.patricedery.vocello.design_clone_export`
-  was approved on September 8 at USD 19.99 with automatic regional pricing and Family Sharing off. Its
-  en-US, fr-CA and fr-FR details were entered on 2026-10-12 (RF-02), and availability covers **147
-  territories** (27 EU territories excluded 2026-10-27 under `BKL-41` and China Mainland `CHN`
-  excluded 2026-11-25 under `RF-73`; live ASC state lives in
-  [`ios-appstore-submission.md` §1](ios-appstore-submission.md#1-privacy--compliance-app-store-connect)).
-  The updated Developer Program License Agreement, the Paid Apps agreement, tax and banking remain
-  the maintainer's. See the [app guide](ios-app-guide.md#ios-export-purchase).
-- **Version.** Next release target is **3.2.0** (maintainer decision 2026-11-21); `project.yml`
-  remains at `3.1.0` until Phase 4 (`RF-71`) bumps it to `3.2.0` (`RF-72`, `RF-69`, `RF-68` Mac work,
-  `RF-70`, and `RF-73` are landed), and owns the build number, which moves with each candidate. A
-  fresh read-only check confirms the build is unused immediately before the archive.
-- **No substitutes.** No diagnostics or development build stands in for the processed candidate. No
-  faked entitlement replaces the purchase.
-- **Personal data.** Fresh-install proof never erases personal data without verified recovery and
-  separate approval.
-- **Related documents:** the [content-rights packet](content-rights-review.md), the
-  [submission procedure](ios-appstore-submission.md), the [quality-promotion contract](quality-promotion.md)
-  and the [v3.1.0 release notes](../releases/v3.1.0.md).
 
 ## Historical programme checkpoints
 

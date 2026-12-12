@@ -1,8 +1,8 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-10
-summary: Setting up a new Mac, the local edit loop, the commit lint and how push CI routes lanes; scripts/dev.sh is the interface and CI on main is the gate.
+reviewed: 2026-12-12
+summary: Codex setup, day-to-day commands, dependency policy, testing, CI, reviewer roles and the separate Antigravity integration.
 sourceOfTruth:
   - scripts/dev.sh
   - scripts/development_workflow.py
@@ -15,8 +15,10 @@ sourceOfTruth:
 ---
 # Development workflow
 
-Local verification is fast and advisory; CI on `main` is the gate. Nothing blocks a commit except a
-15-second lint.
+Start with [AGENTS.md](../../AGENTS.md) and the [checkpoint](../development-progress.md#resume-now).
+Use [Codex setup](#codex-setup-and-tool-routing) for a new session and [Daily loop](#daily-loop)
+to route a change. The local checks provide early feedback. Push CI on `main` owns the required
+verdict. The [commit lint](#the-commit-lint) is also callable without client hooks.
 
 ## New Mac setup
 
@@ -24,8 +26,8 @@ A fresh clone contains the whole project: source, the tracked Xcode project and 
 scripts, CI, `AGENTS.md` and the Codex and Antigravity configurations. What it cannot contain is the machine:
 Xcode and its downloadable components, command-line tools, Python and Node toolchains, credentials,
 signing identities, privacy grants, downloaded models and caches. This guide sets those up in order.
-Versions are never repeated here; `config/toolchain.json` is the pin authority and the commands below
-read it.
+Use `config/toolchain.json` for exact pins. Setup examples that install tools, download components,
+change global settings or authenticate are maintainer operations and require authorization.
 
 ```sh
 git clone https://github.com/PowerBeef/Vocello.git
@@ -223,8 +225,9 @@ and CLIs) is assistance, never a CI dependency; see the unified routing table an
   deleted: rebuild with `scripts/dev.sh ci` or the individual lanes. The LSP stays broken until the
   `build/cache/xcode/macos` arena is rebuilt.
 - `xcodegen` not found: the pinned tools directory is not on `PATH` (section 2).
-- The iOS compile refuses to start: the iOS platform component is missing or does not match the
-  selected Xcode (section 1).
+- If iOS compilation stops at preflight, run `python3 scripts/lib/ios_platform_preflight.py check --json`.
+  A restricted shell can prevent an inventory query. [Check the error code](ios-device-testing.md#host-toolchain-prerequisite)
+  before considering any component download.
 
 ## Daily loop
 
@@ -232,25 +235,30 @@ and CLIs) is assistance, never a CI dependency; see the unified routing table an
 scripts/dev.sh check --dry-run       # what the dirty tree needs
 scripts/dev.sh check                 # lint, contracts, selected Python tests, native lanes touched
 scripts/dev.sh check --since origin/main  # the same over an unpushed batch of commits
-scripts/dev.sh test --only FooTests  # one XCTest class on the incremental test build (--ios runs all VocelloiOSLogicTests classes)
-scripts/dev.sh test --only FooTests --repeat 50  # flaky hunting: up to 50 runs, stops at the first failure
+scripts/dev.sh test --only RequestLocalSamplingPolicyTests  # accepts --repeat N
+scripts/dev.sh test --ios            # iOS logic tests on the Mac
+scripts/dev.sh test --metal --only MimiCodecMetal4Tests
+scripts/dev.sh qc runtimes verify    # local evaluator inventory and receipts
+scripts/dev.sh release-tools         # verify the dedicated gh pin without authenticating
 scripts/dev.sh py                    # Python consumers of the changed tooling (--all, --lane, or modules)
 scripts/dev.sh contracts             # the contract gate alone (check_project_inputs.sh --local)
 scripts/dev.sh lint                  # changed-file advisory SwiftLint, ruff/pyright, shellcheck, privacy
-scripts/dev.sh build | run           # warm incremental macOS development build / launch
+scripts/dev.sh build                 # warm incremental build, use scripts/dev.sh run to launch
 ./scripts/build.sh cli && build/vocello models list  # the development CLI
 npm --prefix website run check       # the website's lint, tests, build and browser tests
 scripts/hooks/commit_lint.sh --staged  # the commit safeguard, callable directly
-scripts/dev.sh ios [--fast] [--ui]   # generic device-SDK compile (incremental, no phone; --fast owned -Onone, --ui XCUITest bundles)
+scripts/dev.sh ios                   # generic device SDK, optional --fast or --ui
 scripts/dev.sh regen                 # regenerate roadmap render, docs index, catalog, inventories, charts, attributions
-scripts/dev.sh ci                    # every gate push CI runs, serially, when you want the push green first time
-git add <assigned-files>
-git commit
-git push  # only after an explicit request
+scripts/dev.sh ci                    # serial replay of the local equivalents of push checks
 ```
 
-Routing is `scripts/ci/classify_changes.py`, the same file CI uses, so the local plan and the CI
-lanes agree. `scripts/dev.sh check` compiles the affected XCUITest bundles through
+Stage explicit assigned paths, check the staged diff, run the commit lint and commit on local
+`main`. A push needs an explicit request that includes queued commits.
+
+`scripts/ci/classify_changes.py` supplies shared routing. The local router adds a synthetic
+`metal-test` for changes to `.swift`, `.metal` or `.h` under `Packages/VocelloMetal4Core/`.
+This extra package test is separate from the deterministic Mac bundles and the static
+`scripts/dev.sh ci` sequence. `scripts/dev.sh check` compiles the affected XCUITest bundles through
 `scripts/build_ui_test_bundles.sh` when UI-test sources or `project.yml` change; it never runs them.
 It also builds the `vocello` executable (`./scripts/build.sh cli --version`, CI's command) when a
 source the CLI links changes (`Sources/VocelloCLI`, the cores, `Packages/`) or `project.yml` does:
@@ -275,7 +283,7 @@ sources name a changed record or fixture by file name (`config/ios-memory-budget
 parity fixtures). Any other input runs the whole `scripts/macos_test.sh test`: product Swift, lane
 scripts and their imports, `scripts/lib/`, build and toolchain configs, project and workflow files,
 and a record that only a helper without a test class or the owned runtime package's tests read (the
-package tests have no focused runner). A `swift` lane that would schedule nothing runs it too.
+Qwen3 facade tests run together). A `swift` lane that would schedule nothing runs it too.
 
 The Python selection follows the import graph CI builds (`scripts/ci/classify_changes.py`) in
 reverse: a changed module reaches every file that imports it, transitively, and a module inside a
@@ -291,7 +299,8 @@ be missed locally; the Linux CI job still runs the whole suite.
 
 ## The commit lint
 
-`scripts/hooks/commit_lint.sh` (invoked via `.agents/hooks.json` and `agy_hook_adapter.py`) requires
+`scripts/hooks/commit_lint.sh` is shared by the Codex and Antigravity adapters.
+Run `scripts/hooks/commit_lint.sh --staged` on the exact staged set. It requires
 branch `main` in the main checkout, or a `subagent-*`, `swarm-*` or `worktree-*` branch in a
 registered linked worktree; pushes only from `main` in the main checkout; a whitespace-clean staged
 diff (`git diff --cached --check`); and a clean `scripts/privacy_scan.py --staged` (no developer home
@@ -302,7 +311,7 @@ Two checks only advise. Each returns a warning, never a block, and a message the
 
 - behaviour-bearing Swift committed without the Swift review's trailer (see Operating defaults);
 - while `config/roadmap.json` records a freeze (`focusLock.freeze`), a commit whose subject names
-  no item of the focus plan, as in `... (RF-61)`. It is the rule `roadmap.py validate` applies to
+  no item of the focus plan. Use the active ID in the subject, currently `R400-09`. It is the rule `roadmap.py validate` applies to
   every commit after the freeze, said before the commit exists; the plan's open and archived items
   and their legacy ids count.
 
@@ -335,8 +344,8 @@ security (debug knobs, concurrency registry, TSan policy), owned-runtime invento
 model catalog and host availability, iOS storage protection, supply chain, release steps, benchmark
 history, README charts, the text-level delivery-instruction copy and audio QC take inputs (script
 pool, calibration-take policy), the roadmap, the documentation index (`docs/INDEX.md`, fresh
-against `python3 scripts/docs_index.py render`), the exact
-product-invariant greps in `scripts/repo_invariants.sh`, the privacy scan, and the Python suite.
+against `python3 scripts/docs_index.py render`), active guides' `sourceOfTruth` references,
+the exact product-invariant greps in `scripts/repo_invariants.sh`, the privacy scan, and the Python suite.
 `scripts/lib/contract_gate.py` lists the validators and runs them in parallel, one per core, printing
 each one's output as one block in their fixed order; every validator runs even after one fails, and
 any failure fails the gate (about 3 s, where running them one after another took about 11 s).
@@ -344,10 +353,11 @@ any failure fails the gate (about 3 s, where running them one after another took
 With `--local`, a validator runs only when a changed path falls under the inputs `contract_gate.py`
 declares for it (its script, the modules it imports, the files and directories it reads or tests for
 existence), and one line says how many were skipped. A validator whose result also depends on every
-tracked file, git history or the date declares no inputs and always runs: the build-output policy,
-runtime security, `roadmap.py validate`, `repo_invariants.sh` and the privacy scan. Everything runs on
-a clean tree, when git cannot list the changes or when the gate itself changed; a roadmap-only change
-runs six validators in about 2 s. The changed paths are the dirty tree (renames as both sides) plus
+tracked file, Git history or the date always runs. This includes the build-output policy,
+runtime security, `roadmap.py validate`, the documentation check, `repo_invariants.sh` and the
+privacy scan. The documentation check catches a deleted source even when its guide is unchanged.
+Everything runs on a clean tree, when Git cannot list the changes or when the gate itself changed.
+The changed paths are the dirty tree (renames as both sides) plus
 `check --since` work, or `QVOICE_CHANGED_PATHS` (one path per line) when a caller sets it. CI, the
 release and `scripts/dev.sh ci` never pass `--local`, so they run every validator. A validator that
 starts reading a new path updates its entry in `contract_gate.py` in the same change.
@@ -512,8 +522,7 @@ selects its image's newest Xcode 27 instead.
   therefore never recompiles the `-Onone` arena; `build/vocello` points at whichever CLI built last.
   `scripts/macos_test.sh test` prints how many `SwiftCompile` tasks its build ran, the number that
   proves a warm cache locally and in CI.
-- Internal diagnostic flags are target settings, so diagnostics never rebuild MLX and the other
-  dependencies. `scripts/macos_test.sh test --coverage` is an opt-in llvm-cov export and forces a full
+- Internal diagnostic flags are target settings, keeping changes out of third-party packages. `scripts/macos_test.sh test --coverage` is an opt-in llvm-cov export and forces a full
   rebuild of the shared cache.
 - Native Xcode/SwiftPM commands are serialized host-wide: `xcb_run`, SwiftPM resolution, the UI-bundle
   compile, the macOS XCTest bundle runs and the runtime `swift build`/`swift test` hold the native lock
@@ -709,7 +718,7 @@ These cooperative guards cannot sandbox interpreter indirection or arbitrary ext
 Use the lightest model tier that preserves engineering rigor (`AGENTS.md`: editing subagents inherit
 the lead's model; read-only research/visual/policy sweeps may use a lighter tier):
 
-- **Gemini 4 Carbon (`model="pro"` / lead):** architecture changes, MLX runtime and concurrency fixes,
+- **Gemini 4 Carbon (`model="pro"` / lead):** architecture changes, Metal 4 runtime and concurrency fixes,
   root-cause crash/Instruments triage, release-critical and adversarial Swift reviews.
 - **Gemini 4 Neon (`model="inherit"`):** daily Swift/Python/website implementation, editing worktree
   subagents (`Workspace: "share"`), contract/test authoring, CI maintenance, and the calibrated
@@ -728,7 +737,7 @@ Reusable `.agents/workflows/` scripts (invoked via `run_workflow(ScriptPath=...,
 - `debt_burndown_pipeline.py` — runs at most 3 disjoint `workspace="share"` editing workers on the
   inherited model and hands their worktree branches/SHAs back to the lead for cherry-pick integration.
 - `qc_experiment_synthesizer.py` — synthesizes retained QC v2 metrics, `RF-57` self-test/seed compliance,
-  and MLX/Instruments traces (`axiom_xcprof_*` when a `.trace` bundle is supplied).
+  and Metal/Instruments traces (`axiom_xcprof_*` when a `.trace` bundle is supplied).
 
 ### Repeatable innovation playbook, Metal tracing and Xcode 27 cutover
 
@@ -748,7 +757,7 @@ For any multi-file feature, runtime optimization or debt wave, run one determini
    substantive Swift diff (`Reviewed-by: vocello-swift-review`), and `.agents/workflows/xcuitest_visual_qa.py`
    on every live XCUITest run directory.
 
-**GPU / MLX profiling (`--kind metal`):** run `scripts/macos_test.sh --lead-only profile --kind metal`
+**GPU / Metal 4 profiling (`--kind metal`):** run `scripts/macos_test.sh --lead-only profile --kind metal`
 (`--lead-only` must precede the subcommand on `macos_test.sh`) or `scripts/ios_device.sh profile --kind
 metal --lead-only` (over wired USB on iPhone — Wi-Fi
 CoreDevice disconnects Instruments immediately), with zero active workers, to capture a bounded
@@ -756,12 +765,11 @@ Metal System Trace + `os_signpost` `.trace` bundle (1 cold + 1 warm medium take,
 15 GiB disk floor, kept by default for history), then inspect it offline via `axiom_xcprof_analyze`
 / `axiom_xcprof_compare` or `.agents/workflows/qc_experiment_synthesizer.py`.
 
-**Xcode 27 / Swift 6.4 pin (`DW-04`):** on 2026-11-20 CI, nightly, release rehearsal, release,
-promote-release and CodeQL cut over to GitHub's GA `xcode-27` runner image (`Xcode 27.2` build
-`27B52`, `Swift 6.4.2` in `config/toolchain.json`), eliminating local-vs-CI compiler skew.
-`xcode-preview.yml` stays report-only to preview newer Xcode 27.x point releases ahead of the pin;
-evaluating Swift 6.4 warnings-as-errors on `MLXAudioTTS` still waits on upstream `mlx-swift` adding
-`MLXArray: Sendable`.
+**Toolchain groups.** Native build, test and release lanes use `native` in
+`config/toolchain.json` (Xcode 27.2 and Swift 6.4.2 on `xcode-27`). The Swift job in
+`security.yml` uses the separate `codeql` group (Xcode 26.6 and Swift 6.3.3 on `macos-26`).
+`xcode-preview.yml` is a manual report-only comparison. Check each workflow's selected
+toolchain before interpreting a discrepancy.
 
 Safeguards remain directly callable without hook activation:
 

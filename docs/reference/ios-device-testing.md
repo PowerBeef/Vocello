@@ -1,7 +1,7 @@
 ---
 status: active
 owner: ios
-reviewed: 2026-11-25
+reviewed: 2026-12-12
 summary: iOS physical-device testing — deterministic compile lanes, device preparation, explicit XCUITest lanes (smoke, candidate rows, purchase, control audit, perf), pause and resume, headless diagnostics and retained evidence.
 sourceOfTruth:
   - scripts/ios_device.sh
@@ -55,21 +55,26 @@ release or external write is implied. The shared project skills `vocello-ios-val
 
 ### Host toolchain prerequisite
 
-`-destination 'generic/platform=iOS'` does not launch or execute a Simulator. The pinned Xcode 27.2 toolchain (in both CI and local development, DW-04) still
-require the selected Xcode installation to expose usable iOS Platform Support and a compatible iOS
-runtime component before that physical-device SDK destination becomes eligible. An `iphoneos`
-entry in `xcodebuild -showsdks` is not sufficient proof. Repository build routes run this read-only
-check before package resolution or compilation:
+The generic device destination uses the iOS SDK without launching a Simulator. The selected
+Xcode must expose both iOS Platform Support and a compatible runtime component. Finding
+`iphoneos` in the SDK list alone cannot establish readiness. Repository build routes run
+this read-only check before package resolution or compilation.
 
 ```sh
 python3 scripts/lib/ios_platform_preflight.py check
 ```
 
-If it reports `blocked-toolchain-component`, install or enable the matching iOS component in
-Xcode → Settings → Components. Apple also exposes the attended command
-`xcodebuild -downloadPlatform iOS -architectureVariant arm64`. This can be a multi-gigabyte
-operation, so repository scripts never invoke it automatically. Installing the component is a host
-toolchain repair; it does not authorize Simulator builds, launches, tests, or UI automation. See
+Add `--json` to inspect `code` when the status is `blocked-toolchain-component`.
+
+- `runtimeRegistryUnavailable` means the inventory query failed. A restricted shell can
+  produce this result even with a working SDK. Repeat the same read-only preflight with
+  authorized host access. If it still fails, restore the Xcode runtime service and recheck.
+- For `missingPlatformComponent` or `missingIOSSDK`, confirm the selected Xcode and
+  inspect Xcode → Settings → Components. Ask before installing or enabling a component.
+  The attended command `xcodebuild -downloadPlatform iOS -architectureVariant arm64`
+  can download several gigabytes. Repository scripts never run it automatically.
+
+A platform repair grants no permission to run Simulator builds, tests or UI automation. See
 [Apple's additional Xcode components guide](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components).
 
 After an Xcode update the paired iPhone may also need UI automation allowed again: a lane that ends
@@ -343,7 +348,8 @@ scripts/ui_test.sh ios smoke --scenario long-form
 scripts/ui_test.sh ios smoke --scenario background-warmup
 ```
 
-iOS rejects GPU work from the background, and MLX turns the refusal into an abort. Each pass runs in a
+The store must suppress proactive work after losing its foreground permit. The scenario
+checks that backgrounding during model work does not terminate the app. Each pass runs in a
 fresh process, presses Home while model work is visibly in flight, waits 15 s and returns:
 
 - after choosing the benchmark clone voice, as soon as the composer's readiness row shows "Preparing
@@ -719,11 +725,10 @@ host (`require_quiet_host ios-gate`), and it follows the targeted checkpoint pol
 
 `bench`, `lang-bench`, `speech-assets`, `profile`, `memory`, and the deliberate crash diagnostic launch
 `IOSDeviceDiagnosticsRunner` through purpose-specific `QVOICE_IOS_*` environment contracts. A
-diagnostics launch also forwards the caller's value of every key `config/runtime-debug-knobs.json`
-registers (the keys the app reads, tuning and run identity alike), and three keys MLX reads itself:
-`MLX_MAX_OPS_PER_BUFFER`, `MLX_MAX_MB_PER_BUFFER` and `MLX_ENABLE_TF32` (RF-45). Nothing else of
-the host's environment reaches the phone: not the build-output paths `scripts/lib/build_paths.sh`
-exports, the worker session or the lane's own timeouts (BKL-70). `bench`
+diagnostics launch forwards registered values after removing the script's macOS-only keys.
+The host allowlist still accepts `MLX_MAX_OPS_PER_BUFFER`, `MLX_MAX_MB_PER_BUFFER` and
+`MLX_ENABLE_TF32` for compatibility. They do not tune the 4.0 Metal engine. Build paths,
+worker sessions and lane timeout variables are outside that allowlist. `bench`
 builds the app with `build --optimized` (`-O`, the shipped topology); every build writes a receipt
 naming the app executable and its digest, and publication binds `toolchain.optimization` to that
 receipt instead of a literal. While a headless take runs, the host copies only the run's completion
@@ -1016,7 +1021,7 @@ model per mode since `RF-59`) for Custom, then Design, then Clone (nine total). 
 sentinel is written only after all output/QC/telemetry proofs pass. Policy `retained-memory-v1`
 compares first-to-last retained-take footprint growth within each mode and allows at most 5% of
 physical RAM; cross-mode residency is diagnostic because different models are intentionally loaded.
-`retained-memory-v2` (MLX active growth at the end of each take) is calibrated for iOS in
+`retained-memory-v2` (growth in end-of-take active allocator bytes) is calibrated for iOS in
 `config/memory-qualification-policy.json` at `growthLimitMB = 16.0` across Custom, Design, and Clone
 (2026-11-21, `ios-memory-qualification-20261121-182637-c2b75046`) and gates alongside
 `retained-memory-v1`. A PASS creates `memory-qualification`, while any generation, memory,
@@ -1125,9 +1130,11 @@ DerivedData is isolated under `build/scratch/derived-data/release-ios/`; the rel
 
 ## Release boundary
 
-An iOS archive/TestFlight candidate uses deterministic signing, entitlement, catalog, archive, and
-artifact checks. Physical-device smoke and benchmark results are independent frontend QA artifacts
-and never an archive, upload, or Git-publishing prerequisite.
+The archive and upload workflow checks signing, entitlements, the catalog and the exported
+artifact. Its success does not establish physical-device quality. Before App Review and
+public release, validate the [promotion manifest](quality-promotion.md) for the candidate
+tag with the required physical-iPhone evidence. Follow the [iOS submission runbook](ios-appstore-submission.md)
+for authorization and build checks. The 4.0 plan has no further TestFlight beta builds.
 
 See also [`testing-runbook.md`](testing-runbook.md) and
 [`telemetry-and-benchmarking.md`](telemetry-and-benchmarking.md).

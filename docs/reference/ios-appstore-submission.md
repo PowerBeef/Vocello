@@ -1,11 +1,16 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-07
-summary: Operator checklist for shipping Vocello for iPhone to TestFlight / the App Store — account prerequisites, App Store Connect privacy and compliance rows, App Review notes, and the credential-bound archive/upload steps.
+reviewed: 2026-12-12
+summary: iOS App Store candidate checklist for 4.0, including the recorded 3.2.1 rollout, purchase and privacy boundaries, signing, exact-tag evidence and submission.
 sourceOfTruth:
   - project.yml
   - config/roadmap.json
+  - config/public-product-facts.json
+  - config/ios-release-analyzer-warning-policy.json
+  - config/quality-promotion-contract.json
+  - scripts/ios_candidate_tag.py
+  - .github/workflows/release.yml
   - Sources/iOSSupport/Services/IOSDeviceEligibilityPolicy.swift
   - scripts/ios_device_eligibility.py
   - scripts/verify_ios_release_artifacts.py
@@ -13,114 +18,68 @@ sourceOfTruth:
 ---
 # iOS App Store submission runbook
 
-The end-to-end steps to ship **Vocello for iPhone** (`com.patricedery.vocello`) to TestFlight and
-the App Store. `config/roadmap.json` owns the live status of every gate below (the release-first
-plan's `RF-*` items and the remaining `ASR-*` items); this document is the operator checklist.
+This is the operator checklist for Vocello for iPhone. Start with
+[Resume now](../development-progress.md#resume-now), the [release focus](release-first-execution-2026-09.md#current-focus)
+and [promotion requirements](quality-promotion.md). Account state below is the last recorded
+readback. Recheck changing fields before a release. Keep credentials, private account details
+and raw receipts out of Git, chat and public evidence.
 
-Source-of-truth rule: if this disagrees with the code, the code wins.
+| Item | Recorded status |
+| --- | --- |
+| Stable app | `3.2.1` build `36`, `v3.2.1-ios.3`, released December 10, 2026 (`READY_FOR_DISTRIBUTION`) |
+| Export purchase | Design & Clone Export approved with the initial 3.2.0 release |
+| Local candidate | `4.0.0` build `37`, unpublished. `R400-09` requires exact-source Mac and physical-iPhone qualification. |
 
-This runbook is release-only. Commits, pushes, CI, archive, and internal TestFlight
-packaging/upload use deterministic verification and do not require a phone, models, or
-XCUITest evidence. External TestFlight distribution, App Review submission, and public App Store
-release require the exact-tag iOS manifest in
-[`quality-promotion.md`](quality-promotion.md).
+**No additional TestFlight beta builds.** The public beta ended December 6. An authorized
+App Store candidate upload is distinct from distributing a beta. A candidate tag can trigger
+an upload once the release environment is approved. Obtain explicit authority for those
+actions before using the route. A roadmap entry, previous release or successful local test
+grants no signing, account-write, tagging, upload, submission or release authority.
 
-**Current state (2026-12-07):** Mac and `vocello` CLI shipped **3.1.0** (`v3.1.0`, `RF-61`) on
-2026-11-17 and **3.2.0** (`v3.2.0`, `RF-71`, `33e65c15`) on 2026-11-26. **Vocello for iPhone
-`3.2.0`** (`9b81e984-745c-4fa9-898b-3acd1fee09ea`, `v3.2.0-ios.4`, build **`34`**) and **`Design &
-Clone Export`** (`6809878634`, `APPROVED`) passed App Store Review on first try (`958be849-7f34-4dfc-8bfc-500a69ff5cf6`
-`COMPLETE`) and went **live (`READY_FOR_SALE`) on 2026-12-06** across **`147` territories** (`CHN`
-excluded; EU-27 pending EU DSA Trader verification under `BKL-41`). Public TestFlight beta links
-were sunset on `2026-12-06`. Local `main` now carries the sample-preserving **`3.2.1`** maintenance
-fixes under `release-3-2-1-2026-12` (`R321-01`–`R321-08`), with version bump (`3.2.1` build `35`),
-on-device iPhone verification, tagging, and any App Store Connect mutation held for explicit
-maintainer permission (`R321-09`). The checkpoint
-([`../development-progress.md`](../development-progress.md), Resume now) owns the live state.
-Physical-device XCUITest runs separately at coherent checkpoints; CI and archive packaging are
-deterministic-only ([`testing-runbook.md`](testing-runbook.md)). Local development builds derive the
-signing team from the keychain's Apple Development certificate (`scripts/ios_device.sh`).
-
-Before any local generic-device compile or archive, verify the selected Xcode installation:
+For local checks use the repository runners. The first command checks for the selected
+Xcode's iOS platform. A missing platform requires a separate approved component install.
 
 ```sh
 python3 scripts/lib/ios_platform_preflight.py check
+scripts/dev.sh ios
+scripts/dev.sh test --ios
 ```
 
-The generic physical-device destination needs matching iOS Platform Support/runtime availability
-even though it does not run a Simulator. If the check is blocked, restore the component through
-Xcode → Settings → Components before signing or archiving; repository release scripts never
-download it automatically.
+Compilation uses a generic device destination. The logic tests run on the Mac. Neither
+replaces a paired physical iPhone for candidate acceptance.
 
 ## 0. One-time account prerequisites
 
-- [ ] Apple Developer Program membership active; latest Program License Agreement accepted.
-- [x] **iOS Distribution certificate** with its private key, held as the `IOS_DIST_CERT_P12` CI
-      secret (§4). This checkbox does not authorize signing or upload.
-- [x] App ID `com.patricedery.vocello` has **App Groups** + **Increased Memory Limit** capabilities enabled.
-      The `increased-memory-limit` capability is self-serve (no Apple review). It MUST be on the App Store
-      provisioning profile or the multi-gigabyte model load is Jetsam-killed on a signed build. The
-      exact remote App ID reported both capabilities on 2026-09-04; archive verification remains the
-      authority for what the signed candidate actually receives.
-- [x] **App Store provisioning profile** for `com.patricedery.vocello` (Distribution → App Store),
-      carrying `increased-memory-limit` and the App Group; it expires 2027-07-25. Every candidate's
-      exported IPA proves both entitlements and the signing identity through
-      `verify_ios_release_artifacts.py` (first on build 24, ASR-10). Regenerate the profile after
-      any capability change.
-- [x] App record exists in App Store Connect for `com.patricedery.vocello`, with one `en-US`
-      localization. Version 3.0.0 (Prepare for Submission) replaced the unreleased 1.0 draft on
-      2026-10-12, in category Productivity (secondary Utilities since 2026-11-04) (RF-02), and will be
-      updated to **3.2.0** on explicit maintainer request ahead of submission. The 3.0.0 train held
-      builds 24–27 and 29–30, the superseded internal 3.1.0 train held `v3.1.0-ios.1`–`v3.1.0-ios.3`
-      (build 31), and the 3.2.0 train holds `v3.2.0-ios.2` (build 32), `v3.2.0-ios.3` (build 33),
-      and **`v3.2.0-ios.4`** (build `34`). Every new candidate needs an unused build
-      number (§4, ASR-08).
-- [x] App Store installation eligibility matches the runtime hardware floor. The built bundle
-      requires `arm64` and Apple's `iphone-performance-gaming-tier`; the runtime guard admits
-      iPhone 15 Pro or newer **and** eligible 8 GB+ Apple silicon (M-series) / A17 Pro iPads in
-      portrait compatibility mode (`RF-73`, superseding the historical 2026-11-10 `RF-42` iPad
-      refusal so App Review on iPad compatibility mode is never blocked by Guideline 2.1).
-      Unsupported devices with less memory still show the localized unsupported-device screen.
-      Deterministic source and archive/IPA verification (`verify_ios_release_artifacts.py`) reject
-      future eligibility drift (ASR-01) and verify zero dormant device-runner, `QVOICE_*`, or
-      `QWENVOICE_*` diagnostic strings (including in `VocelloQwen3Core`) and no
-      `UIFileSharingEnabled` in the shipping binary (`RF-73`, Guideline 2.5.19).
-      The bundle also sets `LSSupportsGameMode` to NO, because the gaming-tier capability otherwise
-      shows the Game Mode banner at every launch; build 27 is the first candidate with it (RF-37).
+For each candidate, recheck membership, agreements, signing certificate and profile
+validity. The app ID is `com.patricedery.vocello`. Check App Groups and Increased Memory
+Limit in the entitlements and distribution profile. `scripts/verify_ios_release_artifacts.py`
+checks the actual signed archive and exported IPA. Recheck the build number immediately
+before archiving. The previous release's metadata is insufficient.
+
+Check the target and runtime hardware floor. The bundle requires `arm64` and
+`iphone-performance-gaming-tier`. The app targets iPhone and also admits eligible 8 GB+
+Apple silicon or A17 Pro iPads in portrait compatibility mode (`RF-73`). Unsupported
+devices show a localized message. Check the device policy and the signed artifacts together.
+
+Verify the release excludes dormant device runners and `QVOICE_*` and `QWENVOICE_*`
+diagnostic switches, including those in `VocelloQwen3Core`. Confirm `UIFileSharingEnabled`
+is absent and `LSSupportsGameMode` is `NO`. The latter suppresses the Game Mode banner
+associated with the gaming-tier capability (`RF-37`).
 
 ## 1. Privacy + compliance (App Store Connect)
 
-**Implemented and locally accepted (RF-13, closed 2026-10-16); live product entered (RF-02,
-2026-10-12):** the iOS app remains free to generate and listen in all three modes, with free
-Built-in output export. The StoreKit entitlement owner and output-provenance export boundary are
-implemented, and the local StoreKit exports scenario passed (RF-13). The product has en-US,
-fr-CA and fr-FR names and descriptions. Still open:
-- Paid Apps agreement, tax forms, and banking became **Active** on 2026-11-27 and Apple Small
-  Business Program enrollment was submitted (RF-02; details remain in the maintainer's private
-  record, never in Git); EU DSA Trader verification was submitted on 2026-11-29 (`En cours de
-  vérification`) and the maintainer decided to wait 1–3 business days for approval so `3.2.0`
-  enables the 27 EU territories on both app and export IAP (**174 territories**, `BKL-41`);
-- the product's review screenshot from processed TestFlight `3.2.0 (34)` and a final Airplane Mode
-  owned-export check on build `34` (`RF-12` passed on build `33`);
-- review, which happens with the first submission.
-Monetization and App Store submission apply only to iOS. The macOS app remains distributed through
-GitHub Releases with unrestricted exports; neither macOS nor CLI gains an entitlement requirement.
+### Availability and purchase
 
-The approved identifier is `com.patricedery.vocello.design_clone_export`, reference name
-**Design & Clone Export**. The approved US base price is **USD 19.99**, with Apple-managed regional
-pricing and no manual regional overrides. Readback confirmed USA/USD, one manual base price and
-automatic schedules for 174 other territories. Family Sharing was not enabled during creation;
-the API readback omits that flag; it was confirmed off in the web portal on 2026-10-12, when the
-localized names and descriptions were entered (RF-02). Review remains pending until submission.
-The local-only `Tests/Fixtures/VocelloExports.storekit` fixture carries an arbitrary price, is not
-an approved live offer and is never bundled in the app or activated in shipping schemes. RF-02 owns
-the remaining account and product metadata work. On 2026-11-10 the purchase's availability was set to
-the app's 148 territories and its review note was entered
-([`app-store-listing.md`](app-store-listing.md) carries both); on 2026-11-25 China Mainland (`CHN`)
-was excluded on both the app and the export IAP (`147` territories, keeping South Korea `KOR` and
-`availableInNewTerritories: true`), and readback confirmed 0 IAP review screenshots uploaded
-(`state: MISSING_METADATA` pending the screenshot and RF-02 Paid Apps activation). Settings → Design & Clone Export
-provides the StoreKit-localized price, Restore, status, privacy/support links and dismissal.
-See the [app guide](ios-app-guide.md#ios-export-purchase) for routes and compatibility.
+The [December 9 checkpoint](../development-progress.md) records verified EU trader contact
+details and availability for **174 of 175 territories** on both the app and the export
+purchase. All 27 EU territories are included. China Mainland (`CHN`) is excluded. `BKL-41`
+is closed. Do not reapply the original launch exclusions when preparing the next version.
+
+Generation, playback, History and Built-in Voice export are free. The iOS non-consumable
+`com.patricedery.vocello.design_clone_export` unlocks Design and Clone export. The recorded
+US base price is USD 19.99. Use StoreKit's current localized price. Verify availability,
+Restore, cancellation, offline access, relaunch and every outward route described in
+[the iOS app guide](ios-app-guide.md#ios-export-purchase). There is no Mac or CLI purchase.
 
 Phone-independent checks: `scripts/macos_test.sh core-test --only IOSExportPurchaseTests` executes
 production state/policy with deterministic StoreKit-boundary fixtures, including StoreKit-fixture
@@ -144,156 +103,48 @@ own (a project leaves as its History row or through the automatic folder copy, w
 gating `IOSSavedOutputsDestinationTests` cover), and saved-voice provenance is covered by
 `IOSExportPurchaseTests`.
 
-The local lane does not qualify the live App Store's offline cache, the App Store sandbox or the
-processed TestFlight candidate. RF-12 checks owned exports in Airplane Mode on the processed
-TestFlight build, and RF-15's with-purchase export, Restore and Cancel rows wait for RF-02; a
-sandbox session needs a confirmed test account and an available configured product. The stateful
-control audit reaches and dismisses the purchase options but never buys. Never fake entitlements
-for the release acceptance (RF-15) or the 201-take campaign.
+The local fixture lane cannot qualify a real transaction, a processed candidate or the
+App Store's offline cache. The December 11 purchase probe stopped on
+`preexistingLocalTransactions`. Preserve that result. Any transaction cleanup is the
+maintainer's decision. System prompts, live purchases, restores and account actions remain
+manual. See [the device checklist](ios-device-testing.md#checks-xcuitest-does-not-cover).
 
-- [x] Approve product identifier/reference name, USD 19.99 and automatic regional pricing; create
-      the non-consumable and price schedule under explicit authorization, leaving Family Sharing off.
-- [x] Complete localized product details (en-US, fr-CA, fr-FR) and territory availability (free
-      and iPhone only; 148 territories since the EU removal of 2026-10-27, narrowed to 147 on
-      2026-11-25 by excluding China Mainland `CHN` on both app and IAP while keeping `KOR`); Family
-      Sharing confirmed off (2026-10-12, RF-02). No submission is authorized.
-- [x] Verify purchase/cancellation/pending/failure, restore, relaunch/offline owned access and
-      refund/revocation, including every output export surface and Built-in free-export controls,
-      in the local StoreKit session (RF-13, `ios-xcui-purchase-20261016-175234-5cbdbead`; the
-      lane has since added AUD-07's unverified purchase).
-- [ ] Repeat the owned-export check on the processed TestFlight build in Airplane Mode (RF-12).
-- [x] Accept the updated Apple Developer Program License Agreement, activate the Paid Apps agreement
-      with tax and banking, and enroll in the **Apple Small Business Program** (`15%` vs `30%`
-      commission on the USD 19.99 one-time IAP): Paid Apps agreement, banking, and tax forms are
-      **Active** and Small Business Program enrollment was submitted on 2026-11-27 (RF-02; private
-      receipts and tax records stay in the maintainer's private off-Git record). Wait for Small
-      Business Program approval email and verify live StoreKit Sandbox fetches the product before
-      submitting `3.2.0`.
-- [ ] Capture the IAP review screenshot from the processed TestFlight build at the live USD 19.99
-      (decision 2026-10-13), and submit the first IAP in the **same App Store Connect draft
-      submission** as version 3.2.0 (2026 ASC flow: click **Add for Review** on version 3.2.0, add
-      `Design & Clone Export` into that draft submission, then click **Submit to App Review**
-      together). Explain the free/paid boundary and the restore path in the reviewer notes.
+### Account readback for the candidate
 
-Apple references: [purchase types](https://developer.apple.com/help/app-store-connect/reference/in-app-purchases-and-subscriptions/in-app-purchase-types),
-[IAP configuration](https://developer.apple.com/help/app-store-connect/configure-in-app-purchase-settings/overview-for-configuring-in-app-purchases),
-[review rules](https://developer.apple.com/app-store/review/guidelines/#in-app-purchase).
+Use the available `asc-*` skills or an authorized read-only App Store Connect view for
+the exact version and build. Keep private records outside the repo. Record unavailable
+answers as pending. The following are the project's recorded decisions and checks.
 
-Current account state (2026-10-12 baseline set in the web portal under RF-02; refreshed via
-authorized `asc` read/write readback on 2026-11-25 and 2026-11-27):
-- version 3.0.0 (`PREPARE_FOR_SUBMISSION`, 0 screenshot sets), which replaced the unreleased 1.0
-  draft (will bump to `3.2.0` on explicit request ahead of submission);
-- category Productivity, secondary Utilities (changed from Music on 2026-11-04, maintainer decision);
-- free and iPhone only (Apple-silicon Mac and Vision Pro availability off), in **147 territories**
-  on both app and export IAP (`availableInNewTerritories: true`): 27 EU territories excluded
-  2026-10-27 (BKL-41) and China Mainland (`CHN`) excluded 2026-11-25, with South Korea (`KOR`) kept;
-- age rating complete at **`13+`** (`RF-62` closed 2026-11-27): `ageRatingOverride` and
-  `ageRatingOverrideV2` read back `THIRTEEN_PLUS` (territory age ratings `THIRTEEN_PLUS`, legacy
-  enum `TWELVE_PLUS`, Brazil `SELF_RATED_TWELVE`), and Apple's two Nov 16 descriptors
-  (`sharedLocation: false`, `datingAndRelationships: false`) were completed in the web portal and
-  verified via read-only `asc age-rating view` readback on 2026-11-27;
-- App Privacy published as Data Not Collected, with the `en-US` Privacy Policy URL updated and read
-  back on 2026-11-25 as `https://vocello.vercel.app/privacy/`;
-- Paid Apps agreement, tax forms, and banking are **Active** in App Store Connect and Apple Small
-  Business Program enrollment was submitted on 2026-11-27 (redacted; private details off-Git); the
-  export purchase remains `state: MISSING_METADATA` until its review screenshot is uploaded from the
-  processed 3.2.0 TestFlight build (RF-12) and attached to the version;
-- EU Digital Services Act status set on 2026-10-27 (details in the maintainer's private record);
-- export compliance answered: build 30, attached to version 3.0.0 since 2026-11-10, reads back
-  VALID with `usesNonExemptEncryption` false, as build 29 did on 2026-11-01, and App Store
-  Connect asked no further question.
+- **Privacy.** The recorded declaration is Data Not Collected. Reconcile the candidate's
+  network behavior, included SDKs, manifest, [privacy and storage inventory](privacy-storage.md),
+  [rights packet](content-rights-review.md) and store answers. Model downloads use Hugging
+  Face for static files. Text-to-speech inference runs locally. Review the disclosure again
+  if data handling changes.
+- **Policy links.** Verify [Privacy](https://vocello.vercel.app/privacy/),
+  [Terms](https://vocello.vercel.app/terms/) and [Support](https://vocello.vercel.app/support/)
+  against the app and all store localizations.
+- **Encryption and age rating.** The project declares `ITSAppUsesNonExemptEncryption=false`.
+  Recheck the processed build. The recorded rating is `13+`, with Shared Location and Dating
+  and Relationships both set to No. Confirm current answers and regional declarations.
+- **Accessibility.** Use exact-candidate evidence for any claims. Check all common tasks,
+  including onboarding, generation, purchase, restore and export. Record unsupported or
+  untested features separately. A source inspection alone cannot certify a declaration.
+- **Account and pricing.** Recheck agreements, tax and banking status, regional notices,
+  availability on both products, localized prices and purchase approval. The maintainer
+  handles any portal-only questions or changes.
+- **Marking.** Verify AudioSeal and WAV provenance in published output. The dated
+  [Article 50 assessment](eu-ai-act-article50-assessment.md) is historical. For a change
+  in scope or distribution, obtain a current maintainer decision.
 
-The `en-US` Support URL and the `USES_THIRD_PARTY_CONTENT` declaration remain configured. Still open:
-- `RF-02`'s export IAP review screenshot from processed `3.2.0` TestFlight (`RF-12`) and Small
-  Business Program approval email;
-- the accessibility declaration, which is voluntary and cannot be published before a version is
-  live (see the row below).
+## 2. App Review notes and attachment
 
-App Store Connect readiness is a manual, read-only pass: review the live app identity, platforms,
-category, pricing/availability, metadata, localizations and URLs, screenshots, review contact,
-content rights, age rating and version state in the App Store Connect web portal, or through the
-maintainer's `asc` plugin skills (rorkai's app-store-connect-cli-skills, which drive the Homebrew `asc`
-CLI from Rork; reads only, any write needs an explicit
-request). The repository pins no App Store Connect CLI and keeps no automated inventory. App Privacy
-publication, agreement/tax/banking readiness, DSA trader status and regional-compliance fields are
-owner/web checks; record an unavailable answer as pending, never as PASS. Keep only redacted outcomes
-(states and counts), never credentials or account identifiers. ASR-11 remains open until that pass
-is complete.
-
-- [x] **Privacy Policy URL** = `https://vocello.vercel.app/privacy/` (hosted by this repo's website;
-      in-app onboarding, Export Purchase, and Settings → Privacy & Permissions → Privacy Policy link
-      to the same URL). **Terms of Use URL** = `https://vocello.vercel.app/terms/` (linked from
-      onboarding, inline voice-cloning consent, Export Purchase, and Settings → Privacy & Permissions).
-- [x] **App Privacy "nutrition label"**: published as **Data Not Collected** on 2026-10-12 (the
-      maintainer's ASR-02 decision of the same day). The rationale and the source facts it rests on are in the
-      [content-rights review](content-rights-review.md#asr-02-app-privacy-label-is-data-not-collected).
-      Mic audio, transcripts, prompts and generated audio stay local; Hugging Face serves immutable
-      static model weights only (no third-party AI inference APIs, Guideline 5.1.2(i)) and its
-      standard HTTP request logging is disclosed in the privacy policy. `PrivacyInfo.xcprivacy`,
-      the policy and the review notes agree; revisit the decision if the app adds network code, an
-      SDK, an account, analytics or a non-Apple purchase path.
-- [x] **Encryption**: `ITSAppUsesNonExemptEncryption=false` is already in `Sources/iOS/Info.plist`,
-      and the 2026-09-04 API read returned no separate encryption-declaration resource (only HTTPS +
-      CryptoKit SHA-256 for download integrity). The processed build 30 reads back `VALID` with
-      `usesNonExemptEncryption` false and asks for no further export-compliance information
-      (2026-11-10; build 29 read the same on 2026-11-01). Repeat the read for any later candidate.
-- [x] **Age rating**: raised from `4+` to **`13+`** on 2026-11-25 (`ageRatingOverride` and
-      `ageRatingOverrideV2: THIRTEEN_PLUS`, territory ratings `THIRTEEN_PLUS`), and Apple's two Nov
-      16 descriptors (`sharedLocation: false`, `datingAndRelationships: false`) were completed in
-      the App Store Connect web portal and verified via read-only `asc age-rating view` readback on
-      2026-11-27 (`RF-62` closed). Every future write to App Store Connect requires an explicit
-      maintainer request.
-- [ ] **Accessibility declaration** (Accessibility Nutrition Labels): none is entered. It does not
-      block the submission. Apple's App Store Connect help (read 2026-11-10) says the labels are
-      voluntary for now, and that support can be published only for a device with a live App Store
-      version, so before 3.2 is live the most that can exist is a saved draft. Complete it only from
-      the exact-candidate accessibility evidence; do not infer supported features from source or
-      historical device runs. Apple's test is that every common task (first launch, purchase and
-      settings included) can be completed with the feature. Draft for iPhone, approved by
-      the maintainer on 2026-11-10. Save it in App Store Connect after RF-15's rows on the 3.2
-      submission candidate confirm Dark Interface from their screenshots, and publish it once 3.2 is
-      live; each is an App Store Connect write on the maintainer's go:
-
-      | Feature | Draft answer | Basis |
-      |---|---|---|
-      | VoiceOver | Not claimed | Only XCTest's automated audit has run; the hand VoiceOver pass is open (RF-15), as are AUD-06 and BKL-59 |
-      | Voice Control | Not claimed | Never evaluated |
-      | Larger Text | Not claimed | Maintainer decision of 2026-10-24 (`BKL-31` AX-XXXL audit closed 2026-11-29; stays conservatively unclaimed until dedicated Larger Text walk) |
-      | Dark Interface | Claim, once the 3.2 candidate's lane screenshots confirm it | The app is dark only: `UIUserInterfaceStyle` is Dark and the window forces the dark scheme |
-      | Differentiate Without Color Alone | Not claimed | No grayscale walk has been done |
-      | Sufficient Contrast | Not claimed | Same decision; the purchase sheet failed the contrast audit on build 24 |
-      | Reduced Motion | Not claimed | Source honors the setting in two places; never checked on a device |
-      | Captions | Not claimed | A take's script is shown, but not as time-synchronized text |
-      | Audio Descriptions | Not claimed | The app has no video |
-- [x] **Pricing and availability**: free, iPhone only (2026-10-12, RF-02), updated and read back
-      on 2026-11-25 at **147 territories** on both the app and the export IAP (27 EU territories
-      removed 2026-10-27 + China Mainland `CHN` excluded 2026-11-25; South Korea `KOR` kept;
-      `availableInNewTerritories: true`). Review new-territory policy at submission.
-- [ ] **Account deletion / Sign in with Apple**: N/A — there is no account and no third-party login.
-- [ ] **EU DSA status**: Trader verification submitted on 2026-11-29 (`En cours de vérification`;
-      details in the maintainer's private record). Wait 1–3 business days for approval, confirm
-      Vocello's per-app Trader status, and enable the 27 EU territories on **both** app and export
-      IAP (`147 → 174` territories, keeping `CHN` excluded) before submitting `3.2.0` (`BKL-41`).
-- [ ] **Portal-only regional declarations**: verify in App Store Connect web portal that Canada's
-      **Part XX of the Income Tax Act** warning is cleared (`Non` on personal services) and that
-      **App Information → App Store Regulations and Permits** has no `PENDING_COLLECTION` row.
-- [ ] **EU AI Act Article 50**: published audio must ship with the built-in AI marking enabled
-      (AudioSeal watermark + WAV provenance chunk; the only off-switch is a registered debug knob).
-      Review [`eu-ai-act-article50-assessment.md`](eu-ai-act-article50-assessment.md) for the
-      posture and the paid-launch gates (C2PA, Code of Practice, legal review). It is a
-      historical, point-in-time assessment (2026-08-06), not current guidance.
-
-## 2. App Review demo notes & attachment (paste into "App Review Information")
-
-The notes text to paste into **App Review Information → Notes** is in
-[`app-store-listing.md`](app-store-listing.md#app-review-notes-4000), with the rest of the 3.2.0
-listing draft. No demo account is needed (no login); the notes spell out the model download
-requirement, developer ownership linkage (`PowerBeef/Vocello`, `PowerBeef02`, `vocello.vercel.app`),
-static external services, and 147-territory regional scope so the app is not bounced under
-Guideline 2.1, 4.1, or 5.2. Upload the physical-device `RF-66` end-to-end demo recording (covering
-onboarding, model install, generation, native Microphone & Speech Recognition permission prompts,
-voice-cloning consent, and the `Design & Clone Export` sheet at live USD 19.99) directly into
-**App Review Information → Attachment** (keeping an unlisted backup URL in Review Notes).
+Start from the [4.0 draft](app-store-listing.md#draft-updates-for-upcoming-version-400).
+The [archived review text](app-store-listing.md#app-review-notes) is an example from 3.2.0.
+Check the current app version, build, demo attachment, device requirements, download sizes,
+territory coverage and Metal 4 runtime. Reviewer steps should explain first launch, the model
+download, local generation, microphone and speech permissions, clone consent and the export
+purchase. No app login is required. Use a private, reviewed candidate demo without personal
+content. Verify the final notes fit the 4,000-byte UTF-8 budget.
 
 Storage guidance is grounded in `IOSModelDeliverySupport.ensureSufficientDiskSpace`:
 `max(2 × bytes, bytes + 256 MiB)`. The coordinator supplies the bytes still to fetch, without
@@ -305,29 +156,27 @@ advice in the listing notes provides reviewer headroom, not a different runtime 
 against concurrent storage use. Recheck against the candidate catalog before pasting these notes into
 App Store Connect.
 
-Before using these notes, close ASR-09. By the maintainer's 2026-10-12 decision, North America,
-where App Review runs, is the verified download region, and Europe and East Asia stay unverified as
-a recorded residual risk. On 2026-09-01 the North America host passed range and full SHA-256
-verification of the three exact iOS artifacts. A fresh full-artifact North America proof within 24
-hours of submission remains (ASR-09).
+`ASR-09` recorded a North American download proof for 3.x. It did not establish worldwide
+performance. Check the active candidate's own model-download proof, catalog IDs, receipts
+and freshness rules. The old submission's proof cannot establish a fresh 4.0 result.
+Full model downloads require explicit approval.
 
 ## 3. Screenshots + metadata
 
-- [ ] iPhone screenshots: Apple's screenshot specifications (checked 2026-11-03) require at least one
-      screenshot for iPhone with Dynamic Island (medium display), the 6.3-inch size, and App Store
-      Connect scales it down for smaller iPhones. The iPhone 17 Pro captures 1206×2622, an accepted
-      portrait size for that slot (`APP_IPHONE_61` in the API); 6.9-inch (1260×2736, 1290×2796, or
-      1320×2868) and 6.5-inch sets are optional. The same page still calls the 6.5-inch size required
-      when no 6.9-inch set is present, so confirm which iPhone size App Store Connect's media manager
-      marks required before uploading. Capture from the
-      exact signed candidate on the supported **physical device** for Studio, model installation,
-      Voice Design, Voice Cloning, Voices, History, and Settings. Reject clipping, stale UI, diagnostic
-      state, personal data, and misleading claims. Do not submit the tracked 780×1696 historical image
-      or the 1440×1224 Mac images as iPhone screenshots.
-- [ ] App name, subtitle (≤30 chars each), description, keywords (≤100), marketing URL
-      (`https://vocello.vercel.app`), and copyright. The reconciled 3.2.0 en-US draft is in
-      [`app-store-listing.md`](app-store-listing.md) (ready to paste when authorized to bump ASC
-      version 3.0.0 to 3.2.0); enter the copyright line in that same ASC metadata update.
+- Use a supported physical iPhone with the exact signed candidate. Follow the
+  [preinstalled candidate lane](ios-device-testing.md#already-installed-distribution-candidate)
+  and review the retained screenshot index. Capture Studio, model installation, Voice Design,
+  Voice Cloning, Voices, History and Settings as applicable. Reject clipping, personal data,
+  misleading examples and diagnostic controls. Check current media slots before upload.
+- The 3.2.1 checkpoint records 12 App Information, Version and purchase locales. Verify the
+  candidate's full locale set, name, subtitle, description, keywords, What's New, URLs and
+  copyright. Check release claims against the final build and its evidence. Separate the
+  [published baseline](app-store-listing.md) from the unpublished draft.
+
+### Existing evidence to verify for each candidate
+
+The checks below record earlier submissions. Repeat applicable checks for the new build.
+
 - [x] Source support identity is single-sourced in `config/support-contact.json`: the unauthenticated
       support page exposes the monitored address and response owner, the website privacy/footer surfaces
       link it, and Settings opens the exact route. `scripts/support_contact_contract.py` rejects drift,
@@ -335,8 +184,7 @@ hours of submission remains (ASR-09).
 - [x] The production support route returned HTTPS 200 with the expected monitored contact, response owner,
       and privacy link. The `en-US` localization read back the exact governed Support URL in App Store
       Connect on 2026-08-27 and again on 2026-11-25 (`https://vocello.vercel.app/support/`). Verify it
-      again once the App Store Connect version record bumps to 3.2.0, and add the same URL to any new
-      localization.
+      again for each new version and locale.
 - [x] The accessible in-app Open Source & Licenses browser reads the deterministic offline manifest generated
       from the exact SwiftPM graph (with `Sparkle` scoped to macOS only so iOS does not claim a desktop-only
       dependency), owned-runtime NOTICE/origins, all three catalog-pinned hybrid model cards, and Meta
@@ -351,49 +199,38 @@ hours of submission remains (ASR-09).
 
 ## 4. Build the signed IPA
 
-Before producing a signed candidate, run a generic-device Release Analyze with the repository's
-governed caches and validate its log with
-`python3 scripts/ios_release_analyzer_warnings.py check --log <log>`. Application-source warnings
-are not allowlisted. The reviewed residual MLX isolation, cross-platform shim, no-App-Intents,
-mlx-swift Metal header (C++17 extensions) and shared-folder project group classes are count-bounded
-by `config/ios-release-analyzer-warning-policy.json`; a warning from a resolved package checkout is
-attributed to that dependency, never to repository source. A new warning or count increase blocks
-the candidate. Run the analyze in the isolated `build/scratch/derived-data/release-ios` root and
-remove it afterwards: an incremental cache skips package compilation, so its log omits the MLX
-classes.
+### Analyzer policy
 
-Two paths produce the same App-Store-uploadable IPA.
+Validate the isolated generic-device Release Analyze log with
+`python3 scripts/ios_release_analyzer_warnings.py check --log LOG`.
+[The reviewed policy](../../config/ios-release-analyzer-warning-policy.json) currently allows
+two bounded toolchain classes, empty cross-platform shims and the absence of an App Intents
+dependency. It allows no application-source warning. A new class or count increase blocks the
+candidate. Keep the log in governed release output. An incremental build can miss dependency
+compilation entirely.
 
-### A. CI (the candidate route)
+### Authorized candidate route
 
-Add these repo **Secrets** (Settings → Secrets and variables → Actions):
+Use [`release.yml`](../../.github/workflows/release.yml) for signing, archive and export.
+The release environment owns the distribution certificate, profile, team and API credentials.
+Keep these out of local instructions and logs. Check `scripts/dev.sh release-tools` for
+the release CLI pin. This check is local and performs no release action.
 
-| Secret | What |
-| --- | --- |
-| `IOS_DIST_CERT_P12` | base64 of the iOS Distribution `.p12` (`base64 -i dist.p12 \| pbcopy`) |
-| `IOS_DIST_CERT_PASSWORD` | the `.p12` export password |
-| `IOS_PROVISION_PROFILE` | base64 of the App Store `.mobileprovision` (must carry increased-memory-limit) |
-| `QWENVOICE_DEVELOPMENT_TEAM` | the 10-char Apple team id |
-| `ASC_API_KEY_ID` / `ASC_API_ISSUER_ID` / `ASC_API_KEY_P8` | App Store Connect API key (id, issuer, base64 of `.p8`) |
+1. Confirm the exact release commit, a clean local `main` matching `origin/main`, the
+   required successful push CI, the intended version and an unused increasing build number.
+   Follow the [tag rules](../../AGENTS.md). A push requires its own explicit request.
+2. On an explicit candidate request use `scripts/ios_candidate_tag.py`. Its `--dry-run`
+   performs the preflight, including remote checks, without creating a tag. The real invocation
+   signs, verifies and pushes the next `v<version>-ios.<n>` tag. That triggers the iOS path,
+   including upload to App Store Connect via the workflow's TestFlight upload step after
+   release-environment approval. It does not publish a Mac release.
+3. For an explicitly authorized rebuild, dispatch against the exact existing tag with the same
+   `tag` input, `archive_ios=true` and `package_macos=false`. The default Mac packaging input
+   is true and can replace draft assets. The optional `upload_to_testflight` input defaults
+   to false for a manual dispatch. Never select it without upload authority. Recheck the
+   build identity first. A previous upload cannot be overwritten.
 
-For a TestFlight candidate, push `main`, wait for its `CI required` check, then run
-`python3 scripts/ios_candidate_tag.py` (`--dry-run` first if you like). It refuses a dirty tree, a
-`HEAD` other than `origin/main`, a commit whose CI has not passed and a build number App Store Connect
-already has, then signs the next `v<version>-ios.N` tag with the configured SSH key, verifies it and
-pushes only that tag. That push runs the iPhone path of `release.yml` alone (source authority, the
-signed archive, IPA verification and evidence, and the TestFlight upload; no Mac packages) once the
-`release` environment is approved. Follow the active release plan and the explicit request
-requirements in AGENTS.md for all tag operations. This procedure alone authorizes no release.
-
-To rebuild an existing tag instead, run the **Release** workflow from the Actions tab, choosing the version tag itself under
-"Use workflow from" and entering the same `tag`, with `archive_ios = true`, `package_macos = false`
-and optionally `upload_to_testflight = true` to push straight to TestFlight (from the CLI:
-`gh workflow run release.yml --ref <tag> -f tag=<tag> -f archive_ios=true -f package_macos=false`).
-A dispatch from any other ref is refused by the `release-trigger` job. With `package_macos = false`
-the dispatch leaves the macOS draft and its DMGs untouched; left at its default (true) it rebuilds,
-re-notarizes and re-uploads the macOS candidate, replacing every asset on the draft. Runs for one
-tag, including promotion, never overlap (`concurrency` group `release-<tag>`). The workflow
-first executes `scripts/macos_test.sh gate` plus the generic iOS device-SDK compile as one
+The workflow first executes `scripts/macos_test.sh gate` plus the generic iOS device-SDK compile as one
 contract-bound `platform-readiness` subprocess. Only then does it archive `VocelloiOS`, assert the
 bundled catalog, export via `ExportOptions-appstore.plist`, and run the release-blocking
 `verify_ios_release_artifacts.py` contract. That verifier checks the
@@ -409,147 +246,50 @@ prefix. It and the IPA are both hashed into the release evidence before SPDX/Cyc
 inventories, checksums, provenance attestation, candidate upload, or the optional TestFlight upload
 can proceed.
 
-The optional upload is an internal candidate step. Before assigning that build to external testers,
-submitting it for App Review, or releasing it publicly, produce and validate the iOS
-`quality-promotion.json` against this exact release evidence. This preserves TestFlight as a useful
-validation environment without allowing a source-stale phone verdict to authorize public promotion.
-Builds 26 and 27 joined the Public Beta under the maintainer's RF-17 waiver (2026-10-26 and
-2026-10-29), which covers that distribution only; App Review still requires the manifest.
-
-`release.yml` does not query App Store Connect for an existing build, and it never invents or
-increments a build number. The candidate-tag script checks it before tagging; for a dispatch rebuild
-or the local route, confirm read-only in App Store Connect (the web portal or the asc-* skills) that
-the exact bundle/version/build identity (`com.patricedery.vocello` with `MARKETING_VERSION` and
-`CURRENT_PROJECT_VERSION` from `project.yml`) is unused. When it is not, bump
-`CURRENT_PROJECT_VERSION` in `project.yml`, run `./scripts/regenerate_project.sh --fast`, review the
-diff and rerun deterministic validation. Apple
-rejects a reused build number at the altool upload, so a missed check fails the upload; it cannot
-replace an existing build.
-
-**Distributing a processed candidate.** Each step is an App Store Connect or GitHub write, done by
-the maintainer or on the maintainer's explicit request for that candidate.
-
-1. The run pauses for the `release` environment. Approve it in the Actions tab or with
-   `gh api -X POST repos/PowerBeef/Vocello/actions/runs/<run>/pending_deployments
-   -F 'environment_ids[]=22764362076' -f state=approved -f comment="<reason>"`.
-2. Wait until `asc builds list --app 6794692745 --platform IOS --build-number <N>
-   --processing-state all` shows the build VALID, and take its build id.
-3. `asc builds test-notes create --build-id <ID> --locale en-US --whats-new <TEXT>`, where TEXT is the
-   "TestFlight: what to test" section of `docs/releases/v<version>.md`
-   ([`macos-release-qa.md`](macos-release-qa.md) owns that section's rules; `docs/releases/v3.1.0.md`
-   is frozen and superseded for iOS, so `docs/releases/v3.2.0.md` owns the 3.2.0 TestFlight notes).
-   A published notes file is frozen, so that section is the base text: update the build number and
-   the lines specific to the candidate when pasting, not in the file.
-4. `asc testflight review submit --build-id <ID> --confirm` submits the build for beta review.
-   Internal testers get every build already: the Internal group has access to all builds, so adding
-   it by hand is refused.
-5. Add the Public Beta group (`asc builds add-groups --build-id <ID> --group
-   2375b641-4224-486c-8c0a-0fa326d7b641`) only with the exact-tag promotion or the maintainer's
-   explicit waiver for that build.
-
-A new TestFlight build's first launch shows TestFlight's What to Test sheet; tap Continue before a
-candidate row ([`ios-device-testing.md`](ios-device-testing.md)).
-
-### B. Local (Xcode-logged-in maintainer)
-
-Do the same manual build-identity check in App Store Connect before resolving or archiving.
-
-```sh
-export QWENVOICE_DEVELOPMENT_TEAM=<your-team-id>
-./scripts/regenerate_project.sh
-scripts/ios_device.sh preflight
-mkdir -p build/cache/xcode/source-packages build/scratch/derived-data/release-ios \
-  build/scratch/transient/ios-release build/dist/ios
-xcodebuild -resolvePackageDependencies -project QwenVoice.xcodeproj -scheme VocelloiOS \
-  -clonedSourcePackagesDirPath build/cache/xcode/source-packages \
-  -derivedDataPath build/scratch/derived-data/release-ios
-xcodebuild archive -project QwenVoice.xcodeproj -scheme VocelloiOS -configuration Release \
-  -destination 'generic/platform=iOS' \
-  -derivedDataPath build/scratch/derived-data/release-ios \
-  -clonedSourcePackagesDirPath build/cache/xcode/source-packages \
-  -disableAutomaticPackageResolution \
-  -archivePath build/dist/ios/Vocello.xcarchive -allowProvisioningUpdates \
-  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-  QVOICE_IOS_APP_ENTITLEMENTS=Sources/iOS/VocelloiOSRelease.entitlements \
-  "OTHER_CFLAGS=\$(inherited) -fmacro-prefix-map=$PWD=." \
-  "OTHER_CPLUSPLUSFLAGS=\$(inherited) -fmacro-prefix-map=$PWD=."
-export_options=build/scratch/transient/ios-release/ExportOptions-appstore.plist
-cp ExportOptions-appstore.plist "$export_options"
-/usr/libexec/PlistBuddy -c "Add :teamID string $QWENVOICE_DEVELOPMENT_TEAM" "$export_options"
-xcodebuild -exportArchive -archivePath build/dist/ios/Vocello.xcarchive \
-  -exportOptionsPlist "$export_options" -exportPath build/dist/ios/export \
-  -allowProvisioningUpdates
-```
-
-Then run the mandatory non-device artifact check:
-
-```sh
-./scripts/check_ios_catalog.sh
-python3 scripts/verify_ios_release_artifacts.py \
-  --archive build/dist/ios/Vocello.xcarchive \
-  --export-dir build/dist/ios/export \
-  --expected-team-id-env QWENVOICE_DEVELOPMENT_TEAM \
-  --output build/dist/ios/ios-release-artifact-verification.json
-```
-
-This local route may produce a development-signed archive that Xcode re-signs during export. That is
-valid: the verifier requires a trusted Apple signing/profile relationship on the archive, then applies
-the final App Store distribution rules to the exported IPA and compares signature-normalized code.
-The tracked export-options template is read-only input; inject maintainer identity only into the
-governed scratch copy shown above.
-
-When a separate physical-device release-validation session was explicitly performed, its local
-metadata can additionally be checked with the older device-context verifier. That optional evidence
-does not replace the mandatory archive/IPA contract above and does not gate packaging:
-
-```sh
-./scripts/verify_ios_release_archive.sh build/dist/ios/Vocello.xcarchive build/dist/ios/export release_metadata.txt
-```
-
-For frontend acceptance, run `scripts/ui_test.sh ios smoke` and `scripts/ui_test.sh ios benchmark`
-separately at a coherent checkpoint; their result bundles do not gate the archive.
-
-Upload the IPA via Transporter or `xcrun altool --upload-app -f build/dist/ios/export/Vocello.ipa -t ios \
-  --apiKey <KEY_ID> --apiIssuer <ISSUER_ID>` (with `AuthKey_<KEY_ID>.p8` in `~/.appstoreconnect/private_keys/`).
+Check the exact version and build again before reusing any evidence. The workflow never
+increments the source build number. A new candidate number belongs in `project.yml` and
+requires project regeneration, review, deterministic validation and new source-bound evidence.
+Keep the signed release directory and `release-evidence.json` together. Validate the iOS
+`quality-promotion.json` for that exact source before App Review or public release.
+The 2026 public beta waivers belong only to the builds that received them.
 
 ## 5. Pre-flight (run before every submission)
 
-The repo's standing iOS quality work covers the code side (audio-session lifecycle, accessibility, dismissible
-onboarding, error/empty states, portrait lock, privacy link). Before submitting, additionally confirm on a real
-device: launch + all 4 tabs; install a model; generate in each mode; record→enroll→clone with mic/speech permission
-**denial + recovery** via Settings → Privacy & Permissions → Permissions (iOS Settings); cancel mid-generation; an incoming call mid-record
-keeps the take; VoiceOver reads the primary controls; the largest Dynamic Type doesn't clip the composer.
-Most of these are rows of the candidate acceptance (RF-15): run them on the processed build with
-`scripts/ui_test.sh ios smoke --preinstalled-candidate` ([Already installed distribution
-candidate](ios-device-testing.md#already-installed-distribution-candidate)). What XCUITest cannot drive
-goes to the maintainer ([Checks XCUITest does not cover](ios-device-testing.md#checks-xcuitest-does-not-cover));
-permission prompts, calls and VoiceOver stay the maintainer's.
+After confirming worker and host availability, use the
+[preinstalled candidate procedure](ios-device-testing.md#already-installed-distribution-candidate)
+on the paired physical iPhone. Supply the verified release directory. Use a new run ID for
+a justified retry and preserve the first result.
+
+```sh
+scripts/ui_test.sh --lead-only ios smoke --preinstalled-candidate VERIFIED_RELEASE_DIRECTORY --retain-result
+```
+
+Review the screenshot index and the actual coverage of the selected rows. Check launch,
+navigation, model installation, all three modes, clone enrollment, cancellation, History,
+export and recovery. Record the remaining manual checks separately, including permission
+prompts, denial and recovery, interruptions, purchases and restore, VoiceOver and large text.
+A missing row is a coverage gap. See [manual boundaries](ios-device-testing.md#checks-xcuitest-does-not-cover).
+Use [quality promotion](quality-promotion.md) for the independent exact-tag lanes.
 
 ## 6. Submit & in-review discipline
 
-1. **2026 App Store Connect submission sequence:** Paid Apps (`RF-02`, Active 2026-11-27), Age
-   Rating (`RF-62`, closed 2026-11-27 with Nov 16 descriptors verified), and Privacy Policy URL are
-   set; ensure `ASR-05` real-device screenshots (genuine `3.2.0` UI captures only, zero stylized
-   fake UI or celebrity voice hints under `2.3.3` / `1.2`), `RF-66` **App Review Information →
-   Attachment** video, and `Design & Clone Export` review screenshot are complete. Select **Manual
-   Release** (`Pending Developer Release`), attach the processed 3.2.0 build, click **Add for
-   Review** on version 3.2.0, add the `Design & Clone Export` IAP into that **same draft
-   submission**, and click **Submit to App Review** together — **never submit the first IAP
-   standalone**, and prefer US Pacific daytime submission hours (submit one app at a time).
-2. **Account & signing hygiene (`3.2(f)`):**
-   - Never sign in to the Apple Developer account on shared rented cloud Macs (hardware
-     fingerprinting can associate the account with previously banned tenants); keep interactive
-     signing on the maintainer's own Mac and CI archive signing on isolated GitHub Actions runners
-     via App Store Connect API keys.
-   - Never ad-hoc sign or sideload IPAs for friends' devices outside official TestFlight.
-3. **While in review:**
-   - **Never pull or cancel a build mid-review** for a minor polish; pulling resets queue position.
-   - **Reply in Resolution Center before uploading a new binary** whenever Apple asks a question or
-     clarification; a reply keeps your place while a new build restarts the queue.
-   - **Use formal App Review Appeals** (with archived evidence) rather than blind duplicate
-     resubmissions if a reviewer repeatedly ignores Review Notes.
-   - **Never leave a rejected submission thread abandoned**; resolve cleanly or withdraw formally.
-   - **Archive dated screenshots** of every submission, rejection notice, Resolution Center reply,
-     and notes from any App Review phone call in the maintainer's private (off-Git) record.
-   - If stuck >14 days in `Waiting for Review` or >7 days after a reply, submit a single polite App
-     Review status inquiry or request a callback via App Store Connect.
+1. Confirm the intended App Store version, processed build and matching release evidence.
+   Validate the iOS promotion manifest immediately before submission. Check every localization,
+   attachment, privacy declaration, rights decision, purchase status and review contact.
+   The existing non-consumable was approved with 3.2.0. Check for any new purchase metadata
+   version that needs review. Do not recreate the approved product.
+2. Confirm the release mode with the maintainer. The 3.2.1 submission used manual release.
+   Version creation, metadata writes, attaching a build, submission and release are separate
+   actions. Execute only those explicitly requested. Read back the resulting state after
+   each authorized change.
+3. Keep submission, review and any appeals in the maintainer's private records. Respond
+   through the approved channel only with explicit authorization. An approval awaiting
+   developer release does not make a version public.
+4. After release, verify the distribution state, version, territories and purchase availability.
+   Update the [public facts](../../config/public-product-facts.json), listing record and
+   checkpoint together, then verify the README and website contracts. Publication of those
+   changes still requires a separate push request.
+
+For historical first-submission steps and the former beta workflow, see
+`v3.2.1:docs/reference/ios-appstore-submission.md`. The current roadmap and workflow own
+the active gates.

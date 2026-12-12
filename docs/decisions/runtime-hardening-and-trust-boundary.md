@@ -1,10 +1,12 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-08
-summary: Standing policy: why the macOS engine stays outside the App Sandbox, why both hardened-runtime CS exceptions were removed in 3.2.1 (BKL-92), and the trust boundary the app must never widen.
+reviewed: 2026-12-12
+summary: macOS runtime boundaries, the 3.2.1 removal of both hardened-runtime exceptions and the 4.0 policy after MLX retirement.
 sourceOfTruth:
   - Sources/QwenVoice.entitlements
+  - config/macos-entitlement-policy.json
+  - scripts/entitlement_contract.py
 ---
 # Runtime hardening and trust boundary
 
@@ -23,6 +25,9 @@ exceptions (`com.apple.security.cs.disable-library-validation` and
 `com.apple.security.cs.allow-unsigned-executable-memory`) and the inert sandbox-only
 `com.apple.security.files.user-selected.read-write` entitlement are unnecessary for `mlx-swift 0.32.3`,
 `mlx-swift-lm 3.32.3`, and same-team re-signed `Sparkle 2.10.0`, so all three were removed.
+That test covers 3.2.1. On December 10, `R400-07` retired both MLX packages. The 4.0
+candidate uses [the in-process Metal 4 engine](../ARCHITECTURE.md#4-engine-core-qwenvoicecore)
+and its compiled shader bundle under the same entitlement limits.
 
 Vocello does not load user-selected executables, plug-ins, frameworks, or arbitrary dynamic
 libraries. Library validation remains enabled, unsigned executable memory remains disallowed, and
@@ -47,8 +52,9 @@ downloaded artifact cannot become installed until its catalog identity, path, si
 
 1. `scripts/verify_release_bundle.sh` fails signed releases when the app's Team ID differs from
    its signed metadata or the expected release identity, or when the bundle embeds an XPC service.
-2. The release workflow builds a draft, verifies signature/notarization/checksums/SBOM/evidence,
-   then publishes last. Failure leaves no newly public release.
+2. The Mac release workflow verifies the candidate and produces a draft. The separate
+   [promotion workflow](../reference/quality-promotion.md) validates the evidence for
+   that tag before publication.
 3. Production-affecting environment overrides are inventoried in
    `config/runtime-debug-knobs.json` and require both the repository-owned
    `VOCELLO_INTERNAL_DIAGNOSTICS` build capability and explicit `QWENVOICE_DEBUG`. Distribution
@@ -70,9 +76,9 @@ downloaded artifact cannot become installed until its catalog identity, path, si
    `scripts/entitlement_contract.py` checks source routing and
    rejects owned arbitrary-code loading APIs on every deterministic change, while packaged release
    verification compares the actual signed entitlements against the same allowlist.
-9. The entitlement policy binds its exception review to the exact resolved `mlx-swift` and
-   `mlx-swift-lm` versions. An MLX pin change cannot pass until the need and removal condition for
-   both hardened-runtime exceptions are explicitly re-reviewed.
+9. The policy records both retired MLX packages as `null` in `mlxExceptionReview.reviewedPins`.
+   The validator compares that record to the resolved dependencies. Reintroducing either
+   package or either exception requires an explicit review and policy change.
 
 ## Explicitly unsupported
 
@@ -87,8 +93,6 @@ downloaded artifact cannot become installed until its catalog identity, path, si
 Running outside the App Sandbox still keeps dependency, model-data, and file-handling boundaries
 critical, even after removing `com.apple.security.cs.disable-library-validation` and
 `com.apple.security.cs.allow-unsigned-executable-memory`. The release and runtime contracts enforce
-those boundaries fail-closed. Re-evaluate App Sandbox viability whenever MLX packaging or Apple
-platform capabilities change. The 2026-12-08 review for 0.32.3/3.32.3 (`BKL-92`) empirically proved
-signed hardened-runtime execution across all three MLX modes (with AudioSeal marking) and Sparkle
-EdDSA appcast verification without either exception and removed both. The machine-readable policy
-makes that review stale automatically when either resolved pin moves.
+those boundaries fail-closed. Re-evaluate App Sandbox viability whenever engine packaging
+or Apple platform capabilities change. Repeat signed verification for the actual release
+candidate. The December 8 check on 3.2.1 does not qualify a Metal 4 build.

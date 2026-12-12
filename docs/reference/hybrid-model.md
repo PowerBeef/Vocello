@@ -1,13 +1,15 @@
 ---
 status: active
-owner: backend-mlx
-reviewed: 2026-11-25
-summary: Vocello's hybrid (mixed-precision) Qwen3-TTS model, RF-55 — the recipe and why, how it is built from the two 3.0 artifacts, the identity proof, the evidence that chose it, how it was delivered, and what one model means for the backend.
+owner: backend-and-platform
+reviewed: 2026-12-12
+summary: Hybrid Qwen3-TTS artifacts shared by 3.1, 3.2.x and the 4.0 candidate, including the original mixed-precision recipe, identity proof and selection evidence.
 sourceOfTruth:
   - scripts/build_hybrid_model.py
   - config/quality-screens.json
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSLoading.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3StreamingMemoryTuning.swift
+  - Sources/Resources/qwenvoice_contract.json
+  - config/model-artifact-receipts.json
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Config.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift
 ---
 
 # Hybrid model (RF-55)
@@ -19,7 +21,14 @@ model may ship if it beats the stock artifacts at a similar footprint, accepting
 generation time. This guide records the model the screens chose, how it is built, and how it was
 delivered.
 
-**Status (2026-11-25).** `attn` is the single model (`hybrid-single-model`): every rule it was
+**On `main`.** The 4.0 candidate keeps the same three installed artifacts as 3.1 and
+3.2.x. `Metal4Qwen3Config`, `MappedSafetensors` and `Metal4TalkerEngine` now read the hybrid.
+The FP32 codec in the recipe below describes the downloaded file. A [local derived decoder
+cache](mimi-codec-guide.md) changes its in-memory representation without changing the catalog,
+receipts or model download. The experiments, MLX loader behavior and rollout decisions below
+describe selection of the original hybrid. Do not reuse these medians as Metal 4 measurements.
+
+**Selection record (2026-11-25).** `attn` is the single model (`hybrid-single-model`): every rule it was
 screened by is ADOPT, and it has 176 MB more weights than Speed. In the formal speed lane its median
 real-time factor on the M6 is 0.303, against 0.279 for Speed and 0.412 for Quality: about 9% more
 generation time than Speed and about 27% less than Quality (per cell, 4 to 6% more than Speed; §4).

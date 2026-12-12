@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-25
+reviewed: 2026-12-12
 summary: What the benchmark registry may hold, how successful runs are published into it, the privacy and size rules on committed records, and the canonical hardware and run classes.
 sourceOfTruth:
   - scripts/benchmark_history.py
@@ -43,17 +43,26 @@ command-buffer evidence.
 
 ## Registry commands
 
-Successful benchmark validators write an untracked `benchmark-evidence.json`; the runner then publishes it:
+For an existing run, start with a read-only comparison from the repository root. Substitute
+real IDs from [the generated history](HISTORY.md). The default baseline is the one recorded
+for the run. An explicit baseline must be earlier and share a comparison key and metric medians.
 
 ```sh
-# Publication-repair example; use the exact policy-owned artifact directory printed by the runner.
-python3 scripts/benchmark_history.py record \
-  --artifact-dir build/artifacts/macos/<runner-owned-path>/<run-id>
+scripts/dev.sh compare RUN_ID --json
+scripts/dev.sh compare RUN_ID --baseline EARLIER_RUN_ID --json
 python3 scripts/benchmark_history.py validate --all
 python3 scripts/benchmark_history.py rebuild-index --check
-# Optional subjective annotation; never a PASS prerequisite.
-python3 scripts/benchmark_history.py annotate --run-id <id> --listening pass --note "reviewed"
 ```
+
+Report the source, optimization, memory status, take counts, comparable cells and limits.
+An incompatible or missing baseline yields no comparison. Retained medians cannot establish
+a gate or promotion result. For a 4.0 record, use the [Metal 4 timing definitions](../docs/reference/telemetry-and-benchmarking.md#66-decode-breakdown-timingsms).
+Old field names such as `mlxPeakMB` do not identify the inference backend.
+
+Successful validators produce an untracked `benchmark-evidence.json`. Check the runner's
+publication behavior before starting a lane. Use `--no-publish` for local UI benchmark or perf
+probes and `--retain-result` for multi-run probes. Do not turn an inspection into a publication
+or annotate a listening result without actual review.
 
 Publication only writes the JSON record and generated index. It never stages, commits, or pushes. Repeating
 `record` with byte-identical evidence is idempotent; conflicting run IDs or duplicate evidence fail.

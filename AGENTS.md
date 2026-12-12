@@ -7,42 +7,67 @@ Preserve unrelated edits and prior commits; stage explicit paths, never stash or
 
 ## Start here
 
-For Codex, read [Codex setup and tool routing](docs/reference/development-workflow.md#codex-setup-and-tool-routing).
-Use `$vocello-workflows` for Swift review, XCUITest visual QA, debt burndown or QC synthesis.
-If discovery is unavailable, read `.agents/skills/vocello-workflows/SKILL.md`.
-Use the live agent list plus `python3 scripts/active_workers.py status` for worker checks.
-Shared-checkout Codex reviewers are read-only. All authorization and isolation rules below
-remain in force, including when local hooks or Antigravity tools are unavailable.
+1. Read [Codex setup and tool routing](docs/reference/development-workflow.md#codex-setup-and-tool-routing)
+   and the [current checkpoint](docs/development-progress.md#resume-now). The Codex
+   `SessionStart` hook supplies context when active. Without it run `git status --short --branch`,
+   `git rev-parse HEAD`, `git worktree list`, `scripts/dev.sh status` and
+   `python3 scripts/roadmap.py status`. Check `scripts/dev.sh doctor --json` for prerequisites.
+   A file on disk does not establish that a hook is trusted or a connector is live.
+2. In Codex open the applicable rules explicitly. Antigravity applies the glob rules under
+   `.agents/plugins/vocello/rules/`. Read [native engineering](docs/reference/native-engineering.md)
+   for Swift, Metal, Xcode and runtime changes, [tooling and evidence](docs/reference/tooling-and-evidence.md)
+   for contracts, scripts, CI, agents and measurements, and [website/AGENTS.md](website/AGENTS.md)
+   for the site. Use [the documentation index](docs/INDEX.md) to locate domain references.
+3. Inspect the relevant code, tests and machine-readable contracts. For engine changes start with
+   [architecture](docs/ARCHITECTURE.md) and the [performance guide](docs/reference/performance-guide.md).
+   Use relevant Axiom or Metal skills. `docs/reference/mlx-guide.md` and `swift-mlx*` cover the
+   3.x product only. Offline Python QC has its own dependencies.
+4. Implement on local `main`, verify, review the diff and run `scripts/hooks/commit_lint.sh --staged`
+   before committing. Substantive Swift requires a read-only `vocello-swift-review` and
+   `--trailer 'Reviewed-by: vocello-swift-review'` after the review. Give hooks, security,
+   persistence and release edits focused review.
+5. Report the commit, checks, evidence and limits. Update the roadmap and checkpoint on status
+   changes. Keep one work ledger. Preserve any unrelated changes.
 
-1. `SessionStart` injects git status, open worktrees, `scripts/dev.sh status`, cache health and
-   **Resume now** (`docs/development-progress.md`). Without it, run `git status --short --branch`,
-   `git rev-parse HEAD`, `python3 scripts/roadmap.py status` and read **Resume now**.
-2. Domain rules load via `.agents/plugins/vocello/rules/`: `native.md` →
-   `docs/reference/native-engineering.md`; `tooling.md` → `docs/reference/tooling-and-evidence.md`.
-   Read `website/AGENTS.md` for website work. Codex must open applicable rules explicitly.
-   Loop, CI, agents, hooks and routing:
-   `docs/reference/development-workflow.md`.
-3. Inspect source/tests; load only applicable Axiom skills (`axiom` MCP),
-   `docs/reference/performance-guide.md`, or `docs/ARCHITECTURE.md` (`docs/reference/mlx-guide.md`
-   and `swift-mlx*` skills are historical 3.x reference only since `R400-07` retired MLX).
-4. Implement, verify, review the diff and commit assigned files on `main`. Substantive Swift gets
-   read-only `vocello-swift-review` (`--trailer 'Reviewed-by: vocello-swift-review'`); hooks,
-   security, persistence and release edits get focused review.
-5. Report results, evidence and limits. Update roadmap/checkpoint on status changes; no other ledger.
+## Codex in this checkout
+
+- `.codex/config.toml` caps additional threads at three. The lead edits serially. Reviewers
+  sharing the checkout are read-only. The two profiles in `.codex/agents/` cover Swift review
+  and retained XCTest evidence. Follow the session's delegation rules.
+- `.codex/hooks.json` routes lifecycle and tool events through `scripts/hooks/codex_hook.py`.
+  The hook can deny forbidden actions. An approval notice does **not** pause the tool.
+  Check authorization first. All boundaries below apply even without hooks.
+- `.agents/skills/` exposes seven shared `vocello-*` procedures plus
+  [`vocello-workflows`](.agents/skills/vocello-workflows/SKILL.md) for Swift review, XCUITest
+  visual QA, scoped debt burndown and QC synthesis. If discovery fails, read the relevant
+  `SKILL.md`. The Python files under `.agents/workflows/` require Antigravity.
+- Before a measured, model or device lane, check the live agent list and
+  `python3 scripts/active_workers.py status`. Join all workers and confirm no other host session
+  is active. Resolve unknown ownership before declaring `QVOICE_LEAD_ONLY=1`. A restricted
+  process listing cannot prove the host is idle. Poll the same command through completion.
+- Repository scripts own build, test and evidence results. Use Axiom and Sosumi for Apple
+  references, MemoryDetective and Axiom for retained traces, MobileBuildMCP only for discovery
+  and coverage. No Simulator, LLDB, UI or independent build route through these tools.
+  Use Context7 for library references. Connector access grants no publication authority.
 
 ## Product and authority
 
-Vocello is local-first Qwen3-TTS on Metal 4 in Swift 6: in-process native runtime on macOS and iOS,
-`vocello` CLI, Python tooling and React/Vite website. No bundled weights, no MLX/C++ runtime and no
-cloud inference. Public stable release is `3.2.1` across macOS, CLI and the iOS App Store (`174`
-territories including EU-27); `main` carries `4.0.0` in pre-release qualification (`R400-09`). iOS
-is compile-safe only on `main`, iPhone-targeted (`TARGETED_DEVICE_FAMILY=1`) while admitting
-eligible 8 GB+ iPads in portrait compatibility mode.
+Vocello runs Qwen3-TTS on device in the macOS app, iOS app and `vocello` CLI. It ships
+without model weights or cloud inference. The website uses React and Vite.
 
-Authority: `Sources/` → `project.yml` → `config/` contracts → `scripts/` → CI → this file and
-reference rules → other prose (fix conflicting active prose in the same change).
-`config/public-product-facts.json` and `project.yml` own public facts; `config/roadmap.json` and
-`config/roadmap-archive.json` own work (`roadmap.py set|note|close` validates/renders
+- **Public stable** is `3.2.1` for Mac, CLI and the iOS App Store. The last recorded iOS rollout
+  covers 174 territories including the EU-27. Keep public links and release claims on the
+  stable version until the public facts change.
+- **Local `main`** carries unpublished `4.0.0` build `37` in `R400-09` qualification. Its Swift 6
+  engine uses Metal 4 directly. Prior device results belong to their recorded commits.
+  Routine iOS validation compiles against the device SDK. Device and iOS UI tests require a paired
+  physical iPhone. The iOS app targets iPhone (`TARGETED_DEVICE_FAMILY=1`) and admits
+  eligible 8 GB+ iPads in portrait compatibility mode.
+
+Resolve conflicts in this order. `Sources/` and `Packages/` → `project.yml` → `config/` contracts
+→ `scripts/` → CI → this file and reference rules → other prose. Fix conflicting active prose.
+`config/public-product-facts.json` owns public release claims and `project.yml` owns the build
+version. `config/roadmap.json` and `config/roadmap-archive.json` own work (`roadmap.py set|note|close` validates/renders
 `docs/ROADMAP.md`). `docs/ARCHITECTURE.md` traces ownership and lifecycles.
 
 ## Architecture
@@ -57,21 +82,24 @@ reference rules → other prose (fix conflicting active prose in the same change
 - **Layering:** `QwenVoiceBackendCore` ← `QwenVoiceCore` ← {`VocelloSharedPolicies`,
   `VocelloiOSPolicies`} ← hosts (`VocelloiOSPolicies` links only `VocelloiOS`, `VocelloCoreTests`,
   `VocelloiOSLogicTests`, zero link on macOS/CLI; `VocelloDesktopCore` ← `VocelloCLICore` ← CLI).
-  Platform code lives only in bootstraps (`MacEngineBootstrap`, `IOSAppBootstrap.swift` /
+  Wire the shared engine through the host bootstraps (`MacEngineBootstrap`, `IOSAppBootstrap.swift` /
   `QVoiceiOSApp.makeBackend`, `CLIRuntime`) calling `NativeRuntimeFactory.make`. Never reintroduce a
   separate engine process.
-- **Generation flow:** view → `StudioGenerationCoordinator` → `IOSSingleTakeGenerationExecutor` →
-  `TTSEngineStore.generate` → `MLXTTSEngine` → `Metal4GenerationBridge` → `Metal4SpeechEngineActor`
-  (`DispatchSerialQueue`-backed actor) → `Metal4Qwen3Synthesizer` (`Packages/VocelloMetal4Core`,
-  single take or `B=2..4` batch on 16 GB+ Macs) → ordered PCM chunks → limiter, atomic WAV,
-  `Metal4AudioSealGenerator` (`0x56C0` watermark + `LIST`/`INFO` provenance), Fast QC →
-  `GenerationPersistence` (outbox + GRDB). CLI shares `TTSEngineStore` via `DesktopEngineHost`;
-  `bench` drives `MLXTTSEngine`.
+- **Generation flow.** For a Studio single take, follow `StudioGenerationCoordinator` →
+  `IOSSingleTakeGenerationExecutor` → `TTSEngineStore.generate` → `MLXTTSEngine` →
+  `Metal4GenerationBridge` → `Metal4SpeechEngineActor` (dedicated serial executor) →
+  `Metal4Qwen3Synthesizer`. The bridge limits ordered PCM, stages a WAV, applies AudioSeal
+  (`0x56C0`) and `LIST`/`INFO` provenance, runs Fast QC and checks cancellation before atomic
+  publication. App persistence uses the outbox and GRDB. The CLI uses `DesktopEngineHost`
+  and `TTSEngineStore`. `bench` drives `MLXTTSEngine` directly. Mac line and long-form runners
+  can batch two to four items on mid- and high-memory Macs. iOS stays sequential.
 - **Owned packages:** `Packages/VocelloMetal4Core` is the pure Swift 6 + Metal 4 Qwen3-TTS engine
   (28-layer hybrid Q8/Q4 Talker, 5-layer 15-pass Code Predictor, 12 Hz Mimi encoder/decoder,
   ECAPA-TDNN speaker encoder, AudioSeal watermark generator, `MAP_SHARED` `MappedSafetensors`,
   `B=1..4` batched decode, zero external dependencies) paired with
-  `VocelloMetal4Shaders.bundle/default.metallib` (zero runtime shader compilation).
+  `VocelloMetal4Shaders.bundle/default.metallib` (no runtime shader compilation in products).
+  The default Mimi decoder uses the rebuildable v2 FP16 matrix cache with FP32 auxiliary
+  tensors. It leaves downloaded model files intact. `MLXTTSEngine` is the host's retained name.
   `Packages/VocelloQwen3Core` (`MLXAudio` compatibility package identity) is the zero-MLX Qwen3
   contract, capability, clone-prompt manifest and audio-marking facade
   (`scripts/qwen3_core_contract.py`). Exact `GRDB`, `Sparkle`, `swift-transformers` and
@@ -81,38 +109,65 @@ reference rules → other prose (fix conflicting active prose in the same change
   (`qwenvoice_production_model_catalog.json` + `config/model-artifact-receipts.json`) pin exact
   sizes and SHA-256 digests (`PowerBeef02/*-hybrid-attn`, reused unchanged across 3.1, 3.2.x and
   4.0); hosts download, verify, then atomically activate.
-- **Audio quality:** Fast QC gates takes. Offline QC v2 (`scripts/qc.py`, exit 0/1/2/3/4
-  `NOT_ASSESSED`) and the separate `RF-72` Gemini 4 Neon multimodal complement (`scripts/qc.py
-  multimodal`, `vocello-audio-qc`, outside QC v2 `SCORING_SOURCES`/Fast QC, blocking personal audio)
-  are report-only. No score is a quality verdict; for 3.x nobody listens (2026-10-13;
-  `docs/reference/tooling-and-evidence.md`, Audio QA).
+- **Audio quality.** Fast QC gates takes. Offline [QC v2](docs/reference/qc.md) reports
+  diagnostics. Preserve strict `gate` exits of `0` assessed pass, `1` fail, `2` error, `3` warn
+  and `4` `NOT_ASSESSED`. A report command's success says nothing about the gate.
+  RF-72 Gemini 4 Neon is a separate report-only protocol outside Fast QC and `SCORING_SOURCES`.
+  Block personal audio. Never substitute a Codex judgment for its receipts or claim human
+  listening from automated scores. See [Audio QA](docs/reference/tooling-and-evidence.md).
 - **Website** (`website/`): React 19 + Vite SSR/prerender, Playwright acceptance, Vercel Git deploy
   (`website/AGENTS.md`).
 
 ## Commands
 
+Run from the repository root. The first block is read-only.
+
 ```sh
-scripts/dev.sh doctor --json             # read-only prerequisites; no installs/downloads
+scripts/dev.sh doctor --json
 scripts/dev.sh status
-scripts/dev.sh check [--dry-run --json]  # lint, contracts, selected tests, touched native lanes
-scripts/dev.sh check --since <ref>       # include commits since <ref>
-scripts/dev.sh check --paths <p...>      # gate only these paths while unrelated dirty work waits
-scripts/dev.sh test --only Class[/test]  # targeted XCTest (A,B, --ios, --repeat N)
-scripts/dev.sh test --metal [--only Class[/test]]  # synthetic Metal 4 package tests
-scripts/dev.sh compare RUN [--baseline RUN] --json # compatible benchmark medians
-scripts/dev.sh qc report --run RUN --summary       # aggregate diagnostic coverage
-scripts/dev.sh py scripts/tests/test_x.py::Class::test_y
-scripts/dev.sh qc <args...>              # QC v2 on pinned Python
-"$(python3 scripts/select_python.py)" -m pytest scripts/tests/test_x.py -k expr
-scripts/dev.sh build | run               # warm incremental macOS dev build / launch
-scripts/dev.sh ios [--fast] [--ui]       # generic device-SDK compile (no phone; --fast -Onone)
-scripts/dev.sh regen                     # derived artifacts (+ Xcode project when inputs changed)
-scripts/dev.sh triage <run-dir> --json   # summarize retained evidence
-scripts/dev.sh triage <run-dir> --screenshots --json  # one-based image positions and gaps
+scripts/dev.sh check --dry-run --json
+scripts/dev.sh release-tools             # check the dedicated release CLI, no release action
+scripts/dev.sh qc runtimes verify        # installed evaluator environments only
 ```
 
-More commands (lint, CLI, website, commit lint): `docs/reference/development-workflow.md` ("Daily
-loop"). Run targeted tests while editing, `check` before committing, and the smallest relevant
+```sh
+scripts/dev.sh check                     # dirty tree, including untracked paths
+scripts/dev.sh check --since origin/main # include the local batch of commits
+scripts/dev.sh check --paths AGENTS.md   # focus while unrelated work waits
+scripts/dev.sh py scripts/tests/test_agent_hooks.py::CodexHooksTests
+scripts/dev.sh test --only RequestLocalSamplingPolicyTests
+scripts/dev.sh test --all                # Mac host and Qwen3 contract suites
+scripts/dev.sh test --ios                # iOS logic tests on the macOS host
+scripts/dev.sh test --metal              # synthetic Metal 4 package tests
+scripts/dev.sh build                     # warm incremental macOS build
+scripts/dev.sh run                       # build and launch
+scripts/dev.sh ios                       # generic device SDK, no phone
+scripts/dev.sh regen                     # refresh generated files when inputs change
+```
+
+Replace `RUN` with a retained ID, `LANE` with the QC lane and `RUN_DIR` with a native run directory.
+Use the [testing runbook](docs/reference/testing-runbook.md) for lane prerequisites.
+
+```sh
+scripts/dev.sh compare RUN --json                     # optional --baseline EARLIER_RUN
+scripts/dev.sh qc report --run RUN --summary
+scripts/dev.sh qc gate --lane LANE --run RUN --json
+scripts/dev.sh triage RUN_DIR --json
+scripts/dev.sh triage RUN_DIR --screenshots --json    # one-based positions and gaps
+```
+
+Full tooling requires Python 3.11+. `scripts/select_python.py` and hooks retain 3.9 bootstrap
+compatibility. `scripts/dev.sh` selects an installed interpreter and prefers project-local
+Pyright when present. QC runners use separate hash-locked environments in
+`build/cache/qc/runtimes/locked/`. A lock or target change invalidates matching cache hits.
+Read [the refresh procedure](docs/reference/qc.md#models-and-runtimes) before a dependency change.
+
+When a source moves, update the active guides that list it under `sourceOfTruth`.
+`python3 scripts/docs_index.py --check` verifies those paths and index freshness.
+Use `scripts/dev.sh regen` to refresh generated files.
+
+See the [daily loop](docs/reference/development-workflow.md#daily-loop) for flags and other commands.
+Run targeted tests while editing, `check` before committing, and the smallest relevant
 model/UI/device/perf lane at checkpoints. Adding/moving/deleting Swift files requires
 `./scripts/regenerate_project.sh --fast` in the same commit. Check `config/toolchain.json` when
 local Xcode differs from CI; watch CI (`gh run watch`, backgrounded) only after an authorized push.
@@ -124,18 +179,20 @@ Lane notes:
   only, backgrounded (short command yield in Codex, `WaitMsBeforeAsync: 500` in Antigravity,
   never `&`). Poll through completion. Run UI benchmark first in a sitting.
 - **Refused benchmark takes stand** as product outcomes; seeds never move (2026-11-15).
-- **Website checks need Playwright browsers** (`npm --prefix website exec playwright install chromium
-  webkit`; download: ask). Codex uses the site's Playwright matrix. Antigravity's `browser`
-  subagent supplements, never replaces, `npm run check`.
+- **Website checks** run `npm --prefix website run check` with Chromium and WebKit. Inspect
+  `doctor` first. Browser downloads need approval. Follow the [project-local setup](website/README.md#commands).
+  `npm ci` replaces `website/node_modules` and removes local browsers. Keep the acceptance suite
+  even when using supplementary visual inspection.
 - **iPhone Instruments (`xctrace`) needs wired USB** (`scripts/ios_device.sh profile --kind
-  cpu|memory|metal|witness`; Wi-Fi drops Instruments). Multi-run `ui_test.sh --no-publish` needs
+  cpu|memory|metal|witness`; Wi-Fi drops Instruments). For local UI benchmark and perf probes use
+  `--no-publish`. Multi-run probes also need
   `--retain-result`. Read `--help` before passing lane flags.
 
 ## Hard boundaries
 
 - **Release focus:** `focusLock` in `config/roadmap.json` owns the active plan
-  (`release-4-0-2026-12`), `maxInFlight`, freeze commit and release order (`SessionStart` injects
-  live status; no target dates; no more TestFlight beta builds).
+  (`release-4-0-2026-12`), `maxInFlight` and freeze commit. Item gates own the release order.
+  No target dates or further TestFlight beta builds.
   - **Classify findings:** release blockers (App Review risk, crash/hang, data loss, broken
     purchase/restore, iOS privacy/metadata mismatch) join the plan with a gate; everything else gets
     one parked line in `post-3-0-backlog-2026-10` without investigation.
@@ -149,7 +206,8 @@ Lane notes:
   explicit request. No hand-made branches/worktrees, ref rewrites or force pushes. Release tags go
   through `python3 scripts/release_tag.py` (public `v<x.y.z>`) or
   `python3 scripts/ios_candidate_tag.py` (`v<x.y.z>-ios.<n>`) on explicit maintainer request after
-  `main` is pushed and CI passes (both `force_ask`-gated).
+  `main` is pushed and CI passes. Antigravity marks both `force_ask`. In Codex confirm explicit
+  authority before invocation.
 - **Subagents and worktrees:** max 4 active including lead; editing workers inherit lead's model
   (read-only research may use a lighter tier). Lead stays on main checkout. In Codex the lead
   edits serially and shared reviewers stay read-only. Antigravity editing workers
@@ -164,8 +222,9 @@ Lane notes:
   owned caches. Join/stop all workers before measurements.
 - **Physical iPhone only:** automated device testing targets a paired physical iPhone; generic iOS
   compile is phone-free and Simulator routes are unsupported. After Xcode updates, iPhone builds
-  need the matching iOS platform component (ask first; `scripts/lib/ios_platform_preflight.py check`)
-  and UI automation re-enabled on the phone.
+  need the matching iOS platform component and may need UI automation re-enabled on the phone.
+  [Check the inventory](docs/reference/ios-device-testing.md#host-toolchain-prerequisite)
+  before diagnosing a missing component. Ask before any download.
 - **Every Vocello UI check is an XCUITest lane** via `scripts/ui_test.sh` (2026-11-17): genuine
   controls, no hidden test UI/coordinates, never `cua-driver` for Vocello UI checks, quit iPhone
   Mirroring before phone lanes, review `<run>/screenshots/index.json`; system
@@ -200,34 +259,19 @@ Lane notes:
   releases, signing/publication, App Store/Vercel deploys and external writes need explicit request.
   Local validation lanes are authorized; tool availability is not authorization.
 
-## Antigravity harness
+## Antigravity compatibility and shared safeguards
 
-`.agents/hooks.json` wires `scripts/hooks/agy_hook_adapter.py` to repo guards and the external-write
-ask matrix (guardrails, not authorization). Full matrix and routing:
-`docs/reference/development-workflow.md` ("Antigravity setup and tool routing").
-
-- **Worker tracking:** Antigravity has no `SubagentStart`/`SubagentStop`/`SessionEnd` hooks and the
-  sandbox blocks `ps`. Before measured/model/device lanes, confirm zero active workers
-  (`manage_subagents list`, `swarm status`) and no other host sessions, then set `QVOICE_LEAD_ONLY=1`
-  explicitly (never to bypass a live worker or unknown lease).
-- **Workspace plugin** (`.agents/plugins/vocello/`): glob-triggered `rules/` (`native.md`,
-  `tooling.md`), seven `vocello-*` `skills/`, read-only `agents/` (`vocello-swift-review`,
-  `vocello-xcresult-triage`).
-- **Reusable workflows** (`.agents/workflows/`): `swift_adversarial_review.py`,
-  `xcuitest_visual_qa.py`, `debt_burndown_pipeline.py`, `qc_experiment_synthesizer.py`
-  (`run_workflow`; no external-write authority).
-- **Tool routing:** repo scripts own builds, tests and evidence. `mobilebuildmcp` runs
-  discovery/coverage only (no `persist: true`, Simulator, build, LLDB or UI tools); `cua-driver` is
-  allowed on the lead checkout for maintainer-requested host GUI tasks (denied in linked worktrees;
-  never for Vocello UI checks); `axiom` supplies Apple skills, read-only auditors, `xcsym`, `xcprof`
-  and `xclog` (no `xcui`/simulator agents); `memorydetective` runs read-only offline trace, memgraph
-  and Swift-symbol analysis only (no out-of-lane recording, builds, tests or Simulator routes);
-  global `ios-app-store-conformance`, `impeccable`, `swift-mlx`/`swift-mlx-lm` and
-  `modern-web-guidance` skills are advisory within repo contracts; `vercel-plugin` (`vercel-plugin_vercel`
-  MCP reads allowed; MCP writes/deploys/sandboxes and `vercel` CLI require explicit request); `colab`
-  remote compute requires explicit request (not for native Mac/iPhone work); `perfetto-mcp` is
-  Android-only (out of scope).
-- **Artifacts, chat and maintainer commands:** keep raw diagnostics, private paths, prompts,
-  transcripts, reference audio and credentials out of artifacts, screenshots and chat. Give
-  interactive/maintainer-run commands (logins, model installs, publication) in a plain `sh` block;
-  secrets stay in the maintainer's terminal.
+- [Antigravity setup and tool routing](docs/reference/development-workflow.md#antigravity-setup-and-tool-routing)
+  covers `.agents/hooks.json`, `scripts/hooks/agy_hook_adapter.py`, the shared plugin and
+  `run_workflow`. Antigravity lacks Codex's worker lifecycle events. Check `manage_subagents list`,
+  `swarm status` and other host sessions before declaring lead-only. Unknown leases block work.
+- Use host GUI automation only on the lead checkout for maintainer-requested host tasks.
+  Never use it for Vocello UI checks. Keep MobileBuildMCP discovery and coverage temporary
+  (`persist: true` is forbidden). No out-of-lane capture, recording, native builds or tests.
+- Treat GitHub writes and reruns, Hugging Face writes, jobs and Space invocation, Vercel mutations,
+  sandboxes and the `vercel` CLI as explicit-request operations. Vercel and GitHub read-only
+  inspection may support diagnostics. Remote compute also needs an explicit request. Colab is
+  unsuitable for native Apple lanes and Perfetto's Android route is out of scope.
+- Keep raw diagnostics, private paths, prompts, transcripts, reference audio and credentials out
+  of shared artifacts, screenshots and chat. Present interactive maintainer commands in plain
+  `sh` blocks. Secrets stay in the maintainer's terminal.

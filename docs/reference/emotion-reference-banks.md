@@ -1,7 +1,7 @@
 ---
 status: active
-owner: backend-mlx
-reviewed: 2026-11-25
+owner: backend-and-platform
+reviewed: 2026-12-12
 summary: The design-then-clone workflow — what a curated emotion reference bank is, how curation selects and honestly refuses candidates, and how banks present as personas with a delivery choice in both apps.
 sourceOfTruth:
   - Sources/QwenVoiceCore/VoiceBankCatalog.swift
@@ -25,12 +25,12 @@ reference clips of that persona, each enrolled as an ordinary saved voice:
 - `Warm Narrator` — the neutral anchor (the persona's base voice)
 - `Warm Narrator (Angry)`, `Warm Narrator (Sad)`, … — emotion references
 
-Because bank entries are plain saved voices with transcripts, **every existing
-clone surface uses them today with no engine changes**: pick the entry that
-carries the delivery you want, write the line, generate. The clone request
-machinery already conditions on the reference clip's full codec-token sequence
-(in-context mode — the transcript is what unlocks it), so the entry's pacing
-and emotion carry into the take.
+Select the saved voice that carries the intended delivery, then generate from
+the new text. A matching reference transcript enables in-context cloning with
+the clip's codec tokens. Without it the model uses speaker identity alone.
+The [4.0 clone path](../ARCHITECTURE.md#48-voice-cloning-cache) prepares the
+reference in Metal 4. The measurements from August describe the earlier engine.
+They do not establish how closely a new take will reproduce a delivery.
 
 ## Building a bank
 

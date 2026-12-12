@@ -1,8 +1,8 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-23
-summary: Testing entry point and evidence boundaries; platform guides own execution, the development workflow owns the edit loop, and delivery research stays opt-in.
+reviewed: 2026-12-12
+summary: Choose local, CI and release checks, read retained results in Codex and distinguish synthetic kernel tests, evaluator verification and product evidence.
 sourceOfTruth:
   - scripts/check_project_inputs.sh
   - scripts/macos_test.sh
@@ -47,7 +47,7 @@ Run `scripts/dev.sh test --metal` for synthetic kernel, sampling, codec and audi
 suite in `scripts/macos_test.sh test` are separate. The package lane uses Release with testability,
 its own SwiftPM cache, a host lock and the XCTest deadline. A new test that reads installed weights
 must use the `testRealInstalled` prefix. The default excludes this prefix and the Phase 0 microbench.
-Run `scripts/macos_test.sh metal-test --installed` only on a committed checkpoint after worker
+Run `scripts/macos_test.sh --lead-only metal-test --installed` only on a committed checkpoint after worker
 and host checks. It includes synthetic tests too. No models are downloaded.
 
 Inspect the unique `mac-metal-*` run in `build/artifacts/macos/tests/` with `scripts/dev.sh triage`.
@@ -57,10 +57,24 @@ before claiming specific coverage. These tests cannot qualify performance or mem
 
 ## Agent QA shortcuts
 
-Routine edits use `scripts/dev.sh`; no skill is required. The seven `vocello-*` workspace skills in
-`.agents/plugins/vocello/skills/` select the existing iOS, macOS UI, device diagnostics, benchmark,
-debugging, offline multimodal audio QC and read-only release-readiness procedures; they add no gate
-or authority ([tool routing](development-workflow.md#antigravity-setup-and-tool-routing)).
+Use [Codex setup](development-workflow.md#codex-setup-and-tool-routing) and the eight entries
+in `.agents/skills/`. Seven shared procedures cover iOS, macOS UI, device diagnostics,
+benchmarking, debugging, audio QC and release readiness. `vocello-workflows` covers review,
+visual QA, scoped maintenance and QC synthesis. [Antigravity](development-workflow.md#antigravity-setup-and-tool-routing)
+has a separate orchestration host. Both use the same repository checks.
+
+| Question | Read-only starting point |
+| --- | --- |
+| What will run? | `scripts/dev.sh check --dry-run --json` or add `--since origin/main` to include committed changes |
+| Did a native test run finish? | `scripts/dev.sh triage RUN_DIR --json` |
+| Which UI frames need review? | `scripts/dev.sh triage RUN_DIR --screenshots --json` lists one-based positions and inventory gaps |
+| Did performance change? | `scripts/dev.sh compare RUN --baseline BASELINE --json` checks compatibility before reporting deltas |
+| Are the installed QC runtimes usable? | `scripts/dev.sh qc runtimes verify` checks receipts, packages and libsndfile without installing anything |
+| What did offline QC cover? | `scripts/dev.sh qc report --run RUN --summary` then `scripts/dev.sh qc gate --lane LANE --run RUN --json` |
+
+Substitute real retained IDs and directories. Keep the strict QC exit status, including
+`4` for `NOT_ASSESSED`. Runtime verification and test-tone comparisons alone cannot qualify
+model output. A lock change affects the runner identity. See [QC environments](qc.md#models-and-runtimes).
 
 ### Read a finished run
 

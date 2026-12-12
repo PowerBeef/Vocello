@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-11
+reviewed: 2026-12-12
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -18,9 +18,32 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 12, 2026 · `R400-09` remains in flight
+
+- **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. Local `main` carries
+  unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
+  results below apply to their recorded source and devices. Exact-source promotion remains open.
+  The local iOS purchase probe stopped on `preexistingLocalTransactions`. The maintainer owns
+  any cleanup of device transactions before a new attempt.
+- **Development.** Codex leads on local `main`. Start with [AGENTS.md](../AGENTS.md),
+  [Codex setup](reference/development-workflow.md#codex-setup-and-tool-routing),
+  `scripts/dev.sh doctor --json` and `scripts/dev.sh check --dry-run --json`.
+  `74e35d27` and `b728c80c` added the project hooks, skills, review profiles, focused
+  Metal tests and retained evidence commands. `7c47b750` isolated the release CLI, locked
+  Pyright and the three QC environments, and added read-only coordinated action proposals.
+- **QC continuity.** `scripts/dev.sh qc runtimes verify` checks the installed environments.
+  The new runner and G2P identities invalidate previous cache hits. The synthetic feature checks
+  matched across environments. They establish no full model, quality or threshold equivalence.
+  Requalify controls and the pool under the new identities before relying on prior thresholds.
+  Preserve earlier evidence. See [QC runtime procedure](reference/qc.md#models-and-runtimes).
+- **Next.** Keep release qualification on a committed source. Use [testing routes](reference/testing-runbook.md)
+  and [promotion requirements](reference/quality-promotion.md). Check the actual Git status
+  before considering any queued work. Push, tag, signing, distribution and App Store actions
+  each require explicit authorization.
+
 ### December 11 (`R400-09` Metal 4 RTF optimization Phases 0 through 5 complete, RF-57 `ADOPT`, Mac memory qualification PASS)
 
-- **Metal 4 RTF optimization suite landed on local `main` (`7159273d..de9dede3`, unpushed):**
+- **Metal 4 RTF optimization suite on `main` (through `27df688e`):**
   - **Phases 0-2 (`7159273d`, `Reviewed-by: vocello-swift-review`):** Mimi 96->1 output conv, precomputed SnakeBeta LUT + fused `postSnake`, unified `4/8, 5/10, 7/14` chunking, `warmResidency()`, 256-thread AudioSeal SkipLSTM, 128-bit `packed_uint4`/`packed_float4` Talker GEMVs, XOR-swizzled `xNorm4`, Code Predictor Pass 0 `r2` fusions, and 2-out/sg zero-TG-SRAM GEMVs.
   - **Phase 3 (`7d0977ca`, `Reviewed-by: vocello-swift-review`):** fused `vocello_talker_cp_fused_qk_rope_kv_sdpa_f32` (-75 dispatches/barriers/frame), `vocello_talker_cp_sample_and_embed_f32` (-14 dispatches/barriers/frame), and zero-blit split-history Mimi streaming (`histLen` + direct `hist` binding + concurrent `saveTailOnly`).
   - **Phase 4 (`72a5bad2`, `Reviewed-by: vocello-swift-review`):** Apple10+ strict-FP32 NAX Mimi kernels (`mpp::tensor_ops::matmul2d`, `relaxed_precision = false`), bounded 3-slot `MTL4CommandAllocator` ring (`maxInFlightSubmissions = 2`) with sequence-aware `CommitFeedbackTracker`, and async Mimi/Talker streaming overlap.
@@ -42,7 +65,7 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   - iPhone UI smoke (`ios-xcui-smoke-20261212-030459-af929a7e`): **4/4 PASS** (`testPhysicalDeviceSmokeJourney` incl. forced critical-memory cancel + full unload + post-pressure recovery, `testRecordThenPlayReviewsTheClip`, `testStudioModesKeepTheirDockLayout`, `testZLongFormProjectJourney` `2:17` 3-segment project, `28` screenshots spot-checked clean).
   - On-device crash/MetricKit check (`scripts/ios_device.sh crashes`): **PASS** (`0` crash payloads).
   - Note: `ios purchase` (`ios-xcui-purchase-20261212-025423-6dae2a8d`) stopped on its intentional safety guard (`preexistingLocalTransactions`) because the phone already has a leftover local `StoreKitTest` transaction; clear local StoreKit test transactions in Xcode before rerunning `ios purchase`.
-- **Next (`R400-09`):**
+- **Follow-up recorded December 11 (`R400-09`)**
   1. Clear local StoreKitTest transactions on device in Xcode and rerun `scripts/ui_test.sh --lead-only ios purchase` (optional before exact-tag qualification).
   2. Optional: run 3-run `QWENVOICE_GATE_BENCH_SEED=1 scripts/macos_test.sh --lead-only gate` when the Mac is quiet to re-seed `benchmarks/baselines/mac-gate-bench.json`.
   3. Push `main` and cut `v4.0.0` / `v4.0.0-ios.1` only on explicit maintainer request.

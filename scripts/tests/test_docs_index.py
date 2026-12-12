@@ -98,6 +98,36 @@ class DocsIndexTests(unittest.TestCase):
         write(self.root, "docs/reference/alpha.md", "---\nsummary: Alpha, reworded.\n---\n# Alpha\n")
         self.assertEqual(run("--check", "--root", str(self.root))[0], 1)
 
+    def test_active_source_rename_fails_even_when_the_index_is_fresh(self) -> None:
+        write(self.root, "Sources/Engine/Host.swift", "")
+        write(self.root, "docs/reference/engine.md",
+              '---\nstatus: active\nsourceOfTruth:\n  - Sources/Engine\n  - "Sources/Engine/Host.swift"\n'
+              'related:\n  - unrelated\n---\n# Engine\n- A list in the body\n')
+        self.assertEqual(run("render", "--root", str(self.root))[0], 0)
+        self.assertEqual(run("--check", "--root", str(self.root))[0], 0)
+        (self.root / "Sources/Engine/Host.swift").rename(self.root / "Sources/Engine/Replacement.swift")
+        status, _, err = run("--check", "--root", str(self.root))
+        self.assertEqual(status, 2)
+        self.assertIn("docs/reference/engine.md:5: sourceOfTruth not found: Sources/Engine/Host.swift", err)
+
+    def test_historical_paths_can_be_retired_but_the_active_registry_guide_is_checked(self) -> None:
+        entry = "---\nstatus: historical\nsourceOfTruth:\n  - scripts/retired.py\n---\n# Old guide\n"
+        write(self.root, "docs/decisions/old.md", entry)
+        self.assertEqual(run("render", "--root", str(self.root))[0], 0)
+        write(self.root, "benchmarks/README.md", entry.replace("historical", "active"))
+        status, _, err = run("--check", "--root", str(self.root))
+        self.assertEqual(status, 2)
+        self.assertIn("benchmarks/README.md:4: sourceOfTruth not found: scripts/retired.py", err)
+
+    def test_source_paths_are_relative_to_the_repository(self) -> None:
+        for source in ("../outside.md", "/"):
+            with self.subTest(source=source):
+                write(self.root, "docs/ARCHITECTURE.md",
+                      f"---\nstatus: active\nsourceOfTruth:\n  - {source}\n---\n# Architecture\n")
+                status, _, err = run("--check", "--root", str(self.root))
+                self.assertEqual(status, 2)
+                self.assertIn("repository-relative path", err)
+
     def test_a_document_with_nothing_to_show_is_an_error(self) -> None:
         write(self.root, "docs/reference/empty.md", "---\nstatus: active\n---\nNo heading here.\n")
         status, _, err = run("render", "--root", str(self.root))

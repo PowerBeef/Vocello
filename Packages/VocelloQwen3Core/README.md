@@ -7,7 +7,7 @@ In **Vocello 4.0** (`R400-07`), all MLX dependencies (`mlx-swift`, `mlx-swift-lm
 ## Checked-in products and targets
 
 - **`VocelloQwen3Core`** - the stable first-party facade imported by `QwenVoiceCore`. It owns typed model-bundle, capability, sampling, memory, request, engine-lease, classified generation-session, clone-reference conditioning/manifest, audio-marking, terminal, cancellation, finalization, and diagnostic contracts.
-- **`Qwen3RuntimeTests`** - deterministic Swift Testing coverage for the runtime contracts, session state machine, clone-prompt manifest integrity, and audio-marking contracts owned by this package.
+- **`Qwen3RuntimeTests`** - deterministic XCTest coverage for the runtime contracts, session state machine, clone-prompt manifest integrity, and audio-marking contracts owned by this package.
 
 There are no checked-in STT, speech-to-speech, VAD/diarization, UI, MLX, or non-Qwen TTS targets.
 
@@ -29,7 +29,7 @@ Vocello consumes `VocelloQwen3Core` and `VocelloMetal4Core` as owned local packa
 - `QwenVoiceBackendCore` holds narrow, dependency-light provenance and policy vocabulary.
 - `VocelloQwen3Core` defines the typed Qwen3 model-bundle, sampling, memory, clone-artifact (`CLONE_ARTIFACT_FORMAT.md`), audio-marking (`AudioMarking.swift`), and classified-session contracts, enforced fail-closed by `scripts/qwen3_core_contract.py` and `FACADE_API_BASELINE.json`.
 - `VocelloMetal4Core` executes all GPU inference, zero-copy `MAP_SHARED` weight residency, deterministic GPU Philox4x32-10 sampling, `B = 1..4` Talker batching, Mimi streaming decode, ECAPA-TDNN speaker encoding, and AudioSeal watermarking against ahead-of-time compiled shaders (`VocelloMetal4Shaders.bundle/default.metallib`).
-- `QwenVoiceCore` coordinates host admission, `Metal4SpeechEngineActor`, `Metal4GenerationBridge`, `MLXModelLoadCoordinator`, `NativePreparedCloneConditioningCache`, `PCM16StreamLimiter`, `AtomicPCM16WAVWriter`, `AudioPublicationMarker`, Fast QC, and telemetry across macOS, iOS, and the `vocello` CLI.
+- `QwenVoiceCore` coordinates host admission, `Metal4SpeechEngineActor`, `Metal4GenerationBridge`, `Metal4TokenizerLoader`, clone reference preparation, `PCM16StreamLimiter`, `IncrementalPCM16WAVFileWriter`, `AudioPublicationMarker`, Fast QC, and telemetry across macOS, iOS, and the `vocello` CLI.
 
 Sampling and memory policy remain immutable, request-local values (`temperature = 0.9`, `topK = 50`, `topP = 1.0` across talker and subtalker stages since `RF-58`, with request-local `VocelloQwen3ReferenceParity` overrides gated strictly behind registered internal-diagnostics knobs). Under App Store Guideline 2.5.19 (`RF-73`), shipping iOS builds compile out all `QVOICE_*` and `QWENVOICE_*` environment-variable reads across `RuntimeDebugGate.swift` and host targets (`scripts/verify_ios_release_artifacts.py`).
 
@@ -45,10 +45,14 @@ From the repository root, run the deterministic native test lane or contract val
 
 ```sh
 python3 scripts/qwen3_core_contract.py validate
-scripts/dev.sh test
+scripts/dev.sh test --all
+scripts/dev.sh test --metal
 ```
 
-`scripts/dev.sh test` drives `scripts/macos_test.sh test` (`VocelloCoreTests` and `Qwen3RuntimeTests`); `scripts/dev.sh check` runs lint, repository contracts, and touched lanes locally, and push CI on `main` is the authoritative gate.
+`scripts/dev.sh test --all` runs the full deterministic Mac lane including `Qwen3RuntimeTests`.
+`scripts/dev.sh test` can select a subset from the working tree. The separate `--metal` lane
+covers synthetic engine tests. `scripts/dev.sh check` runs the applicable local checks and
+push CI on `main` is the integration gate.
 
 ## Provenance and license
 

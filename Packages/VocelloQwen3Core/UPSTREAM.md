@@ -32,10 +32,13 @@ files added after it; it is not the live inventory.
 
 - Imported release `v0.1.2`, commit `fcbd04daa1bfebe881932f630af2ba6ce9af3274` (2026-03-12;
   [`ORIGINS.md`](ORIGINS.md)).
-- The import was specialized to Qwen3-TTS. Vocello retains `MLXAudioCore`, the Mimi subset of
-  `MLXAudioCodecs`, `MLXAudioTTS` and product-owned Qwen3 tests, and adds the `VocelloQwen3Core`
-  facade and `MLXAudioMark`. STT, STS, VAD, LID, G2P, UI and tools, non-Qwen TTS models and non-Mimi
-  codec families are outside the package.
+- The 3.x import retained Qwen3-specific MLX targets and added the facade and marking
+  implementation. `R400-07` retired all MLX targets and dependencies. The package now contains
+  `VocelloQwen3Core` and `Qwen3RuntimeTests` and depends on the local Metal 4 package.
+
+The review points and dispositions below are historical. References to live pins, pending MLX
+changes or diagnostic switches describe the reviewed 3.x tree. For current execution and
+dependency policy, use the [maintenance guide](../../docs/reference/qwen3-core-maintenance.md).
 
 ## Tracked upstreams
 

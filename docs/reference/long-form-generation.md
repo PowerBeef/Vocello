@@ -1,22 +1,27 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-11-25
-summary: The shipping long-form v4 path on both platforms — planner-owned segmentation, sequential streaming execution, manifest/resume, grouped History — and what remains open.
+reviewed: 2026-12-12
+summary: Long-form v4 planning, sequential and batched Metal 4 execution, per-segment QC, assembly, History acceptance, resume and replacement.
 sourceOfTruth:
   - Sources/QwenVoiceCore/LongFormPlanning.swift
   - Sources/iOS/Studio/IOSLongFormProject.swift
   - Sources/Views/Studio/MacBatchGenerationSheet.swift
+  - Sources/Services/MacLineBatchRunner.swift
+  - Sources/QwenVoiceCore/MLXTTSEngine.swift
+  - Sources/QwenVoiceCore/NativeInferenceBackend.swift
+  - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
   - Sources/SharedSupport/Database/LongFormHistoryAcceptance.swift
   - config/runtime-refactor-contract.json
 ---
 # Long-form generation
 
-This reference describes the shipping long-form v4 path — macOS since 2026-07-23 (stages A–E),
-iOS since 2026-07-24 — and what remains open. Source and `config/runtime-refactor-contract.json`
-(`longForm`, `longFormV4`) remain higher authority.
+The long-form **v4 manifest** predates product version 4.0. The 4.0 candidate keeps the
+planner and History acceptance contract while allowing parallel generation on eligible Macs.
+Public 3.2.1 uses the earlier sequential runner. Historical validation below applies to the
+recorded revision, device and execution path.
 
-## Shipping path (macOS)
+## Planning and execution on main
 
 `LongTextGenerationRouter` routes a script into a long-form project when its single-take length
 passes 900 (`SingleTakeScriptBudget`, untrimmed): each Han, kana or Hangul character counts three,
@@ -32,16 +37,16 @@ check and `vocello generate` use the same predicate:
    from the base seed. Under `RF-60`/`RF-69` (`bb006502`, `b1a560e2`), Korean long-form projects
    surface an upfront caution in both apps' UIs and emit `long_form_korean` in the CLI for both
    Auto-detected and explicit `--language korean` requests.
-2. **Sequential streaming execution.** The shared `IOSLongFormProjectRunner`
-   (`Sources/iOS/Studio/IOSLongFormProject.swift`, driven on the desktop by the batch sheet through
-   `IOSLongFormCoordinator` with `MacStudioLongFormPlatformHooks`) runs one ordinary streaming take
-   per planned segment — the same shipping path as a single take, with mandatory per-segment engine
-   pre-watermark Fast QC v10 (since `RF-69`, `b1a560e2`, the redundant post-watermark Fast QC pass
-   on already-checked segments is removed), standard streaming telemetry, app-layer timeline rows, and live segment preview
-   (auto-play-gated; the request-local `suppressStreamingPreview` flag remains available for silent
-   contexts). Batch markers are never sent; the legacy XPC `generateBatch` route was retired
-   2026-07-24 and the caller-less in-process engine batch API was removed on 2026-09-24 (the CLI
-   `batch` command loops single takes and owns per-item result accounting).
+2. **Execution.** [`IOSLongFormProjectRunner`](../../Sources/iOS/Studio/IOSLongFormProject.swift)
+   is shared by both apps. iOS and floor-tier Macs execute one streaming take per segment.
+   On a mid- or high-memory Mac, `preferredParallelBatchSize` allows a group of two to four
+   consecutive unsaved segments. The runner stops collecting at a saved segment or the width
+   limit. A lone segment follows the single-take path. The first segment can stream live
+   narration when preview is enabled. Each segment has its own seed, generation ID, output
+   and telemetry. [The bridge](../ARCHITECTURE.md#44-synthesis-pipeline) preserves unmarked
+   silence metrics, applies the watermark and judges the staged file before publication.
+   The runner checks cancellation and the segment QC result before saving. On interruption,
+   account for each completed or unfinished row separately. Resume rechecks retained takes.
 3. **Bounded assembly.** `BoundedLongFormAssembler` joins the persisted PCM16 segment WAVs in fixed
    blocks (bounded gain, edge trim/fade over verified non-speech, declared pauses, atomic publish)
    and the joined output passes its own duration-aware Fast QC with the plan's pause budget.
@@ -79,9 +84,10 @@ check and `vocello generate` use the same predicate:
    starts, a Stop is refused, as for a single take. This is session-scoped generation
    continuation, not restart-after-relaunch support.
 
-The ordinary line-separated batch (`MacLineBatchRunner`, macOS only) loops the shared single-take
-executor over the lines with the same QC, telemetry, and preview semantics; only the planning and
-assembly stages are long-form-specific. Its lines share one seed (the pinned one, if any) and one
+The separate [`MacLineBatchRunner`](../../Sources/Services/MacLineBatchRunner.swift)
+uses the same width preference for consecutive lines and keeps independent line outcomes.
+It uses the single-take executor for a lone line. The CLI `batch` command loops through
+requests and has its own per-item accounting. Mac sheet lines share one seed (the pinned one, if any) and one
 language resolved over all lines under Auto; a repeated line derives its own seed from the batch
 seed, a retry keeps each remaining line's seed, and a failed line's retry derives a fresh one.
 The sustained performance gate (`TTSEngineStore.hasSustainedPerformanceActivity`) holds across the

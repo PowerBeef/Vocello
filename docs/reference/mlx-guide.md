@@ -1,19 +1,24 @@
 ---
-status: active
-owner: backend-mlx
-reviewed: 2026-11-25
-summary: Project-specific MLX reference for the Qwen3-TTS engine on mlx-swift 0.32.3 — lazy evaluation and the pipelined per-frame step, MLX error scopes, quantization mechanics and the per-layer recipe, the KV cache, sampler and seed behaviour, cache clearing and memory posture, the version pins and the pin-move procedure (§9).
+status: historical
+owner: backend-and-platform
+reviewed: 2026-12-12
+summary: Historical 3.x MLX implementation, dependency versions, numerical behavior, error scopes and optimization experiments. Use the Metal 4 performance guide for main.
 sourceOfTruth:
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift
+  - docs/ARCHITECTURE.md
   - Packages/VocelloQwen3Core/Package.swift
   - Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Runtime.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift
   - Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift
   - config/swift-dependency-update-policy.json
 ---
-# MLX Guide for Vocello
+# MLX guide for Vocello 3.x (historical)
 
-> **Living document.** When this guide disagrees with the code, the code wins: fix this file.
+> **Historical reference for the 3.x release line.** `93434b98` (`R400-07`) removed MLX and
+> the MLXAudio execution targets from `main`. Pins, upgrade instructions, diagnostic switches,
+> benchmarks and source line numbers below refer to that earlier implementation.
+> Inspect it at `v3.2.1`. For the 4.0 candidate use the [architecture](../ARCHITECTURE.md),
+> [Metal 4 performance guide](performance-guide.md) and [Swift pin policy](../../config/swift-dependency-update-policy.json).
+>
 > Reviewed 2026-11-25 against the shipping pins (mlx-swift 0.32.3, mlx-swift-lm 3.32.3,
 > swift-transformers 1.3.5 and swift-huggingface 1.0.0, moved together by CONV-21 on 2026-10-16),
 > the RF-18 sampling changes of 2026-10-20, the RF-55/RF-59 `attn` hybrid artifacts of 2026-11-13,
@@ -35,7 +40,7 @@ facts have one owner each:
 | The 12 Hz speech tokenizer (codec) | [`mimi-codec-guide.md`](mimi-codec-guide.md) |
 | Artifact bytes, digests, quantization map and artifact history | [`model-delivery.md`](model-delivery.md) |
 | Engine structure, memory tiers, event router, prewarm, cancellation | [`ARCHITECTURE.md` §4](../ARCHITECTURE.md#4-engine-core-qwenvoicecore) |
-| Metal under MLX | [`performance-guide.md` §11](performance-guide.md#11-metal-fundamentals) |
+| Metal under MLX | `v3.2.1:docs/reference/performance-guide.md` §11 |
 | The owned package's maintenance and upstream intake | [`qwen3-core-maintenance.md`](qwen3-core-maintenance.md) |
 
 ---

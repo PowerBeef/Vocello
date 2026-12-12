@@ -1,10 +1,14 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-25
-summary: The single telemetry and benchmarking reference — which benchmark lane to run, preflight and the macOS CLI/app and iOS device procedures, the Phase 2-3 language bench, per-generation typed telemetry schemas and fields, PASS-only publication, lineage and baselines, and the artifact map.
+reviewed: 2026-12-12
+summary: Benchmark lanes, Metal 4 timing fields, per-generation telemetry, memory qualification, retained comparisons and evidence publication.
 sourceOfTruth:
   - Sources/QwenVoiceCore/NativeTelemetrySampler.swift
+  - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
+  - Sources/QwenVoiceCore/Metal4MemoryAllocatorBackend.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
+  - scripts/lib/trace_intervals.py
   - scripts/macos_test.sh
   - scripts/ios_device.sh
   - scripts/ui_test.sh
@@ -20,12 +24,29 @@ sourceOfTruth:
 ---
 # Telemetry and benchmarking
 
-How Vocello measures itself: when to bench and which lane to run, how to drive each platform path,
-the language bench, the per-generation telemetry that spans the **frontend (app UI)** and the
-**backend core (MLX / Qwen3-TTS)** — one process on macOS and iOS since 2026-09-15 — and how
-evidence is published and where it lives. Telemetry stays cheap enough to run on restricted
-hardware (8 GB Macs, iPhone) without distorting the numbers you optimize against. For CLI flags see
-[`cli.md`](cli.md) §bench.
+The app and the Qwen3 engine share a process. On `main` the producer is the
+[Metal 4 bridge](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift). Public 3.2.1 used
+MLX. Read `notes.inferenceBackend` and the available fields before interpreting a row.
+Historical `mlx*` field names remain in the schema. MLX-based offline ASR is a separate
+evaluator process.
+
+**For a retained run**, start with `scripts/dev.sh compare RUN --baseline EARLIER_RUN --json`.
+It reads compatible benchmark medians without publishing. If the baseline is missing or
+incompatible, report that gap. Use `scripts/dev.sh triage RUN_DIR --json` for local evidence.
+For audio, `scripts/dev.sh qc report --run RUN --summary` summarizes coverage. Check the
+separate gate exit status as described in [QC](qc.md). These commands do not qualify or
+promote a release.
+
+The README has two data sources. The stable macOS UI chart pools compatible records.
+The 4.0 preview shows individual, optimized memory-qualification records side by side.
+The stable and preview records have different comparison keys, so the preview reports
+absolute results only. For each mode the first take supplies the load window, all takes
+contribute to the peak physical footprint, and subsequent takes supply median RTF and
+CPU time. The Mac's first-chunk times use the cold Built-in Voice take and the median of
+subsequent Voice Cloning takes. The `kernelPhysFootprintPeakMB` field divides bytes by
+1,048,576, so the table uses MiB. Generate the SVGs, accessible descriptions, table and
+source links together with `python3 scripts/generate_readme_charts.py`. Validate with
+`--check`. Never change a record to make the chart agree with hand-written copy.
 
 If anything here disagrees with the code, the code wins — fix this file.
 
@@ -61,7 +82,7 @@ replace a seeded gate or qualify a release. No record or index is written.
 Run a benchmark when you change anything that can affect **decode throughput**, **memory
 peaks**, **first-chunk latency**, or **audio quality**:
 
-- MLX / owned Qwen3-TTS core runtime or Mimi codec
+- Metal 4 Qwen3-TTS runtime or Mimi codec
 - Memory policy, streaming interval, idle-unload, in-process relief
 - Model load path, prewarm, clone conditioning
 - Before explicitly promoting engine-adjacent work or cutting a macOS/iOS release
@@ -100,14 +121,10 @@ the summarizer's `xRT` column.
    nothing is written.
 3. **Correlated by `generationID`.** The app mints a `UUID` per generation and threads it down;
    the engine reuses it. Every layer keys its rows on that one ID so they join.
-4. **Cheap on the hot path.** No per-chunk file I/O, no per-chunk allocations or MainActor hops
-   added by telemetry. Per-generation work happens at boundaries; the memory sampler runs on a
-   background task at a device-tiered cadence.
-5. **Measure, don't perturb.** The fine-grained backend timings read clocks around work that
-   already happens (including the GPU syncs that generation requires); telemetry does not add
-   synchronization ([§6.12](#612-overhead-and-observer-effect)). Decode-breakdown columns are
-   Swift wall-clock around lazy MLX graph ops, not per-stage GPU compute; use Instruments
-   signposts for GPU attribution ([§7.3](#73-decode-breakdown-lazy-mlx)).
+4. **Measure overhead.** Keep persistence off the per-frame path. The sampler runs at a
+   device-tiered cadence. Check overhead in the matching build and mode ([§6.12](#612-overhead-and-observer-effect)).
+5. **Respect timing boundaries.** Stage clocks measure Swift-side elapsed time including
+   waits. Use signposts and Instruments for GPU attribution ([§7.3](#73-decode-breakdown)).
 6. **Select one run, never a directory history.** Benchmark validators emit an atomic
    `benchmark-evidence.json` with the exact ordered generation IDs and cells. Summaries and the
    tracked registry consume that manifest plus its run ID; unrelated historical rows are ignored.
@@ -276,10 +293,10 @@ distributed binaries.
 | `lightweight` (default when gate on) | `lightweight` / `light` | device-tiered cadence | no |
 | `verbose` | `verbose` / `full` / `deep` | device-tiered cadence | **yes** (sidecar) |
 
-`NativeTelemetryWorkPlan` makes the off contract explicit: no recorder, sampler, sink,
-per-chunk QC, or expensive derived diagnostics are constructed. The engine builds its stage
-recorder only when the gate is on and the mode is not off, and writes engine rows, raw sample
-sidecars, streaming v9 sidecars and the published-WAV digest only through the plan's `writesSink`.
+`NativeTelemetryWorkPlan` controls recorder, sampler, derived work and sink use.
+The Metal bridge gates engine row writes and verbose sample sidecars through `writesSink`.
+Fast QC and product completion receipts still have a job with telemetry off. A published-WAV
+digest is therefore not evidence that a telemetry row was written.
 `vocello bench --telemetry off` sets the off mode and latches it, so the off arm stays off although
 its runtime overrides set `QWENVOICE_DEBUG=1`; the telemetry-overhead lane
 ([§4.12](#412-telemetry-overhead-parity-lane)) verifies it.
@@ -321,10 +338,8 @@ and artifacts stand, and the run stays local.
 | `QWENVOICE_BENCH_SEED_POLICY=cell-hash-v2` | **UI benchmark seed policy** (`BenchSeedPolicy`, audit #29; `cell-hash-v1` is the earlier derivation): every generation samples with the seed of the benchmark cell it measures (the first eight bytes of SHA-256 of `vocello-ui-bench-seed-v2`, or `-v1` under the earlier policy, NUL, the cell ID such as `custom/short/warm#1`), replacing a draft's pinned seed; the cell comes from `QWENVOICE_BENCH_SEED_CELLS` (a comma-separated launch schedule consumed one per generation, the iPhone lane) or else the benchmark's current-take file (macOS). Rows stamp `notes.samplingSeedPolicy`; the lane checkers and the history validator recompute each take's seed (`scripts/lib/bench_seed.py`) and the record names `run.seedPolicy`. `scripts/ui_test.sh <platform> benchmark` sets it by default (`--seed-policy generated` keeps random seeds). |
 | `QWENVOICE_MAC_WARM_GATE=off\|records\|enforce` | macOS warm-admission gate (`MacWarmupAdmissionPolicy`): defers **proactive** warms while the app-process kernel pressure level is soft/hardTrim on every Mac tier (the high-memory Mac since AUD-10). Default `enforce` (validated 2026-06-09); `records` logs verdicts without blocking; user generations are never gated. Events land in the app layer's `native-events.jsonl`. |
 | `QWENVOICE_MARKING=off` | Disables both publication marks only in a repository-built internal diagnostics binary with the master gate enabled. It exists for A/B isolation of the marking pass, is unavailable in distributed builds, and must never be set for canonical records. |
-| `QVOICE_TALKER_KV_QUANT=8\|4` | **Dev-only** opt-in talker KV-cache quantization (QuantizedKVCache, group 64). Measured (P4, §H): clone/long −271 MB physFoot but **−8.6% decode speedup** (`decodeSpeedupX`; pre-2026-09-12 "RTF") — not shipped on any tier; insurance knob only. Never combined with `QVOICE_TALKER_KV_WINDOW`. |
-| `QWENVOICE_STREAM_CHUNK_CACHE_CLEAR=on\|off` | **Dev-only** switch for the per-chunk MLX cache clear on any tier (`NativeMemoryPolicyResolver.policy`, RF-45), leaving the tier's cache limit and clear cadence as they are. It isolates the clear for an A/B: on the M6 the clear changes no sample and costs about 1.7% where the host bounds a frame; on the iPhone 17 Pro (2026-11-11, cooled interleaved fixed-seed takes, [`mlx-guide.md` §5.4](mlx-guide.md#54-cache-clearing-and-what-it-costs)) turning it off cut a medium take's clears from 39 to 5 and changed neither its samples nor its frame time (35.5 ms either way), so the iPhone tier keeps the clear. |
-| `QVOICE_IOS_MLX_CACHE_LIMIT_MB=<n>` | **Dev-only** override of the MLX `Memory.cacheLimit` for the iPhone tier. Useful for sweeps; production uses the tier default. |
-| `QVOICE_IOS_MLX_MEMORY_LIMIT_MB=<n>` | **Dev-only / do not ship** override of MLX `Memory.memoryLimit`. Production avoids a hard `memoryLimit`; see `mlx-guide.md` §5.2. |
+| `QWENVOICE_MIMI_DECODER_WEIGHTS=fp32` | Internal Mac comparison with the default derived decoder cache. iOS uses the production settings. |
+| `QWENVOICE_DECODER_WINDOW=on` | Internal Mac comparison with a 72-frame decoder window. The host normally supplies no window override. See [the codec guide](mimi-codec-guide.md). |
 | `QVOICE_IOS_MEMORY_PROFILE=iphone15pro` | **Physical-device memory-profile diagnostic**: clamps the effective per-process limit inside `IOSMemorySnapshot.capture()` so bands/admission/clone-gate use the smaller-device budget (`iphone15pro` → 5,000 MB). Rows stamp `notes.memoryProfile` and `notes.simulatedProcessLimitMB`. GPU compute and thermals remain those of the connected device; this is not proof for a different device. Driven by `ios_device.sh bench --memory-profile` ([§4.7](#47-ios-on-device-bench)). |
 
 ---
@@ -511,10 +526,10 @@ benchmark lane also hands to the app. A forced band trims or unloads, which fail
 qualification by design, so such a run is a band-path diagnostic that keeps its artifacts and
 publishes nothing.
 
-What the evidence can claim is **policy and footprint**: the floor tier's policy values (256 MB MLX
-cache, the per-generation clear, the 0.6 s streaming interval, the skipped dedicated custom
-prewarm, the 2-minute idle unload, one clone cache slot), the footprint each take reaches against
-the floor's bands, and Metal allocations against the floor's working set. The kernel still has
+Floor emulation exercises the floor-tier policy, including one clone-prompt slot, a 0.6 s
+single-take interval floor, width one and a nominal 120 s idle timeout. It records observed
+process footprint and Metal allocations. The compatibility cache limit is bookkeeping.
+The kernel still has
 16 GB: it cannot claim kernel memory pressure, compression, swap or the real Metal budget of an
 8 GB Mac, and M6 timings say nothing about the floor's speed. A pressure balloon that would
 reproduce pressure needs its own quiet-host exemption and is not part of this path.
@@ -787,7 +802,7 @@ scripts/macos_test.sh profile custom:speed:
 
 scripts/macos_test.sh profile --kind memory custom:speed:
 
-# Metal System Trace + os_signpost (MLX GPU command buffers and shader kernels; kept by default):
+# Metal System Trace + os_signpost (Metal 4 command buffers and shader kernels; kept by default):
 scripts/macos_test.sh profile --kind metal custom:speed:
 
 # The low-perturbation timing witness: os_signpost only, on the gate bench's seed.
@@ -852,7 +867,7 @@ repeated retained growth.
 
 The macOS Metal profile (`--kind metal`, DW-04) records one cold and one warm medium take under
 Apple's `Metal System Trace` template plus `os_signpost` (`Metal System Trace + os_signpost`,
-120-second default cap via `QVOICE_MAC_METAL_PROFILE_DURATION`), capturing MLX GPU command buffers
+120-second default cap via `QVOICE_MAC_METAL_PROFILE_DURATION`), capturing Metal 4 command buffers
 and shader kernels for Instruments or `xcprof` inspection while keeping raw trace size bounded.
 
 Produces `build/artifacts/macos/profiles/<run-id>/<run-id>.trace` containing Time Profiler samples and
@@ -1148,10 +1163,9 @@ Tracker Instruments lane.
 
 Since 2026-09-25 the same run also reports policy `retained-memory-v2`
 (`config/memory-qualification-policy.json` `retainedMemoryV2`; `evidence.retainedMemoryV2` on the
-record). v1's 5% bound lets a leak of up to about 410 MB per take pass on the canonical 16 GB M6
-(819 MB over two takes; 307 MB per take on the 12 GB iPhone), and on a tier without the
-post-generation cache clear its end value includes the MLX cache. Each take now publishes
-`mlxEndActiveMB`/`mlxEndCacheMB` from the MLX snapshot after that clear (else after the stream) and,
+record). v1 measures process footprint. For v2, `mlxEndActiveMB` and `mlxEndCacheMB`
+keep their wire names. With Metal 4 these reflect the allocator snapshot at the end of the
+take. The Metal cache field is zero. The record also includes,
 when sampled, `graphicsFootprintEndMB`; v2's metric is each mode's growth of `mlxEndActiveMB` from
 the first retained take to the highest later one. It gates per mode only against a bound calibrated
 from a consented memory run on the platform's canonical host (`derive_memory_calibration.py`,
@@ -1622,25 +1636,22 @@ Phase 1 unit tests run in `scripts/macos_test.sh core-test`; language semantics 
 
 ### 6.1 Architecture
 
-```
- App process (Vocello)                    Engine (same process on macOS and iOS)
- ┌───────────────────────────┐  in-proc  ┌──────────────────────────────────────────┐
- │ Coordinators              │  ───────► │ NativeEngineRuntime.prepareGeneration      │
- │   mint generationID       │ generate  │   creates per‑generation recorder          │
- │ AudioPlayerViewModel      │           │ MLXModelLoadCoordinator (load/tokenize)    │
- │   submit→firstChunk→       │ ◄──────   │ GenerationOutputAdapter                    │
- │   playbackScheduled→done  │  chunks   │   decode loop + shared sampler/session      │
- │ AppGenerationTimeline      │           │   reads MLX timings, per‑chunk substages   │
- │ GenerationTelemetryMerger  │           │ Qwen3TTS (owned) emits timings/counters │
- └───────────────────────────┘           └──────────────────────────────────────────┘
-        │  writes app row                          │  writes the engine row
-        └──────────────► diagnostics/*/generations.jsonl ◄───────┘
-                                  │ merge by generationID
-                                  ▼
-                         generations-merged.jsonl
+```mermaid
+flowchart LR
+    Host["Studio or CLI request"] --> Core["MLXTTSEngine host"]
+    Host --> UI["AppGenerationTimeline in app hosts"]
+    Core --> Bridge["Metal4GenerationBridge"]
+    Bridge --> Actor["Metal4SpeechEngineActor"]
+    Actor --> Metal["Metal4Qwen3Synthesizer"]
+    Bridge --> Record["Stage marks, timings, allocator and chunk observations"]
+    Record --> Sink["GenerationTelemetryJSONLSink"]
+    UI --> Sink
+    Sink --> Merge["Join app and engine by generation ID where applicable"]
 ```
 
-Core types (all in `Sources/QwenVoiceCore/` unless noted):
+The CLI can emit engine-only records. Never sum the two layers' memory samples in the
+same app process. A batch can share a runtime and a peak reset while retaining separate
+per-generation rows.
 
 | Type | Role |
 |---|---|
@@ -1659,7 +1670,7 @@ Under `~/Library/Application Support/QwenVoice[-Debug]/diagnostics/` (the `-Debu
 
 | File | Layer | Contents |
 |---|---|---|
-| `engine/generations.jsonl` | backend | The decode breakdown, KPIs, per-stage MLX memory, per-chunk timeline, stage marks, memory summary. **The richest source for backend work.** |
+| `engine/generations.jsonl` | backend | The decode breakdown, KPIs, per-stage allocator snapshots, per-chunk timeline, stage marks, memory summary. **The richest source for backend work.** |
 | `app/generations.jsonl` | frontend | Submit→first chunk→playback scheduled→completed, delayed-heartbeat coverage, and playback health. It does not claim acoustic audibility or inherit engine memory. |
 | `generations-merged.jsonl` | merged | Layers joined per `generationID`, with explicit `requiredLayers`, `missingLayers`, and `complete`. |
 | `engine/samples-*.jsonl` | backend (verbose only) | Raw per-sample memory/timing series, one file per `generationID`. |
@@ -1675,20 +1686,10 @@ size-capped and auto-pruned, so no manual clearing is needed ([§9](#9-artifact-
 v1–v7 rows remain decodable. New history publication that claims qualified memory requires v8;
 older rows stay readable but are marked memory-contract-incomplete and excluded from memory trends.
 
-> **Convergence status:** The shipping JSONL envelope remains schema v8 and still embeds a nested
-> `GenerationStreamingTelemetryTransitionV9` projection. When the transition is publication-ready
-> and every chunk carries its MLX instants, the engine also publishes a complete
-> `*.streaming-telemetry-v9.json` sidecar and stamps `streamingTelemetryV9SidecarDigest` /
-> `streamingTelemetryV9PublicationReady` notes. No producer observes MLX events: a chunk's
-> `generatedAtNS`, `mlxEvaluationEnqueuedAtNS` and the two MLX durations are counted back from the
-> engine's per-chunk step durations, and `materializedAtNS` is the output adapter's receipt of the
-> chunk. Since output-adapter identity version 3 each such chunk says so with
-> `mlxInstantProvenance: derived-from-step-durations`; older sidecars carry the same derived values
-> without the label (audit #49/#62). Since version 4 every streamed chunk in the nested transition
-> also carries `transportPublishedAtNS`, its hand-off to the product sink, with or without preview
-> PCM (audit #48). History may bind those sidecar digests; the
-> top-level JSONL schema is not flipped to 9. Sampling promotion packaging stamps
-> `samplingPromotionPackaged=true` after `SamplingTakeEvidence.validatedForPromotion()`.
+> **Check the producer.** `Metal4GenerationBridge.writeEngineTelemetryRecord` sets
+> `streamingTelemetryV9` and `engineIntrospection` to `nil`. The decoder still understands
+> older transition fields and complete v9 sidecars. Their existence in contracts or retained
+> runs does not imply a current take captured them. A missing value supplies no observation.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -1707,14 +1708,14 @@ older rows stay readable but are marked memory-contract-incomplete and excluded 
 | `backendMetrics` | `BackendGenerationMetrics?` | Typed lifecycle stages, warm/streaming state, finish reason, timing/counter enums, and final-chunk barrier. |
 | `outputMetrics` | `GenerationOutputMetrics?` | Duration, readable-WAV verdict, atomic-publication verdict, and audio QC. |
 | `timingsMS` / `counters` | compatibility maps | Generated compatibility output for existing summarizers and old rows; new validators consume typed payloads. |
-| `derivedMetrics` | `[String: Double]?` | Headline KPIs ([§6.8](#68-derived-kpis-derivedmetrics)). Includes `kvCacheEstimatedPeakMB` (2026-07-01, audit P1-2) — the peak of the per-chunk KV-cache footprint estimates, surfaced at row level so regression tooling doesn't walk the chunk timeline. |
-| `mlxMemoryByStage` | `[String: {activeMB, cacheMB, peakMB, stagePeakMB?}]?` | MLX GPU memory at each stage ([§6.9](#69-memory-probes)); `stagePeakMB` only under `QWENVOICE_MLX_STAGE_PEAKS=1`. |
-| `chunkTimeline` | `[GenerationChunkTelemetry]?` | Per-chunk decode substages, with `arrivalNS` (v5) and optional `mimiDecoderBreakdownMS` (v5) ([§6.7](#67-per-chunk-timeline-chunktimeline-streaming-only)). |
+| `derivedMetrics` | `[String: Double]?` | Producer-specific [headline KPIs](#68-derived-kpis-derivedmetrics). Check the available fields before comparing. |
+| `mlxMemoryByStage` | `[String: {activeMB, cacheMB, peakMB, stagePeakMB?}]?` | Allocator memory at each observed stage ([§6.9](#69-memory-probes)); `stagePeakMB` only under `QWENVOICE_MLX_STAGE_PEAKS=1`. |
+| `chunkTimeline` | `[GenerationChunkTelemetry]?` | Chunk arrivals and producer-specific fields ([§6.7](#67-per-chunk-timeline-chunktimeline-streaming-only)). |
 | `audioQC` | `AudioQCReport?` | Versioned reference-free overall, model-instability, and written-output verdicts plus flags, defect offsets, and optional per-chunk QC. Algorithm v10 (`makeAudioQCReport`; v7 adds warn-only `onset_step_burst`, v8 warn-only `speaking_rate_slow`, v9 failing `speaking_rate_fast`, v10 judges silent runs before the publication watermark) judges the atomically published WAV frames and, since 2026-09-12, also asserts the file's sample rate, channel count and frame count against the request ([§7.7](#77-output-quality-layers)). |
 | `audioQC.signal` | `AudioQCSignalObservations?` | Since 2026-09-26 (AQ-04, additive on QC v8): the Stage 0 observational measures of the persisted WAV (BS.1770 loudness, loudness range and 4x true peak, noise floor, WADA-SNR, effective bandwidth, spectral-flux events, 12.5 Hz codec-frame modulation, seam z-score, repetition stripe) under their own `algorithmVersion`. No flag or verdict reads them; eleven reach the tracked take as `audioQC.metrics`. |
-| `engineIntrospection` | `GenerationEngineIntrospection?` | Since 2026-09-26 (AQ-04, engine rows, success and post-terminal failure): the talker's own signals, from the facade's `VocelloQwen3GenerationIntrospection`: codebook-0 token cycles, per-step entropy (mean, p95, longest run at or above 4 nats), the EOS-probability trajectory and the streaming seam frames. Observational; telemetry only. Since `RF-68` (`dc9d6898`/`1513b744`), capture is gated by `captureIntrospection: telemetryRecorder != nil` (`Sources/QwenVoiceCore/NativeEngineRuntime.swift:1184,1401-1404,1467`) so non-telemetry product takes skip ~31 per-step GPU-scalar `.item()` reads. |
+| `engineIntrospection` | `GenerationEngineIntrospection?` | Optional legacy introspection. Absent from Metal 4 bridge records. |
 | `summary` | `TelemetrySummary?` | Owning-process resident/physical-footprint/compressed/headroom/Metal start, end, delta, peak/min and aligned extrema snapshots; total RAM and implied process limit; independent memory/thread/headroom/Metal coverage; sampler cadence/boundaries; and process CPU/page-fault/context-switch/block-I/O deltas. `timeToPeakMS` tracks the physical-footprint peak. |
-| `streamingTelemetryV9` | `GenerationStreamingTelemetryTransitionV9?` | Nested partial v9 transition projection carried by new schema-v8 rows. Invalid generation IDs may omit it; otherwise missing producer domains are explicit `unavailable` entries and never inferred as zero. It is not a publishable schema-v9 envelope. |
+| `streamingTelemetryV9` | `GenerationStreamingTelemetryTransitionV9?` | Optional transition data from compatible producers. The current Metal 4 bridge omits it. |
 | `notes` | `[String: String]` | Bounded compatibility metadata such as `deviceClass`, `promptChars`, privacy-safe `promptDigest` (script text only — never the delivery instruction), the bench `delivery` cell stamp, the delivery-instruction receipt `instructChars`/`instructDigest` on instructed takes (verified fail-closed by the delivery bench; [§4.6](#46-delivery--prosody-cells)), and memory pressure. Raw script, transcript, voice description, file path, and failure message are forbidden; prompts/failures/instructions use SHA-256 identity rather than content. |
 | `recordedAt` / `processName` / `processIdentifier` | | Provenance. |
 
@@ -1725,186 +1726,76 @@ authoritative.
 
 ### 6.4 os_signpost interval mirrors (`timingsMS`)
 
-Beside the MLX decode counters, the runtime and output adapter time each lifecycle
-span twice: an `os_signpost` interval (subsystem `com.qwenvoice.engine`, carrying the
-run, generation, take and cell correlation fields) and a `timingsMS` key read where that
-interval closes, so a JSONL row and a trace time the same span (audit #48):
-
-| Key | Interval |
-|---|---|
-| `native_prepare_generation_ms` | `Native Prepare Generation` |
-| `native_model_load_ms` | `Native Model Load` |
-| `native_clone_conditioning_ms` | `Native Clone Conditioning` |
-| `native_explicit_prewarm_ms` | `Native Explicit Prewarm` |
-| `native_generation_stream_ms` | `Native Generation Stream` |
-| `native_final_wav_finish_ms` | `Native Final WAV Finish` |
-
-Each key appears only when its span ran. The pairs are written by hand at each site,
-because every interval carries correlation arguments; the unused generic helper
-(`withMirroredSignpost`, which could not carry them) was removed on 2026-09-25.
-
-Some intervals are trace-only, with no `timingsMS` key, so no telemetry row or published
-value changes with them. Inside `Native Final WAV Finish`, the manual writer's
-`Native Final WAV Manual Header Build` / `File Write` / `Publish` and the publication marking pass
-`Native Final WAV Marking` carry the take correlation. Outside a take, subsystem
-`com.qwenvoice.engine` also emits `Long-Form Assembly`, `Long-Form Segment Join` and
-`Long-Form Provenance Marking` (category `long-form`); `Model Artifact Download`,
-`Model File Download` and `Model File Verification` (the SHA-256 pass; category `model-download`);
-and the point events `Native Memory Pressure`, `Native Memory Trim` and `Native Model Unload`
-(category `runtime`; the unload event marks unloads through `NativeEngineRuntime.unloadModel`,
-not `stop()`, an iOS model switch inside a load or a failed load or prewarm). None of these names is in `scripts/lib/trace_intervals.py`'s decode-loop set,
-and only `Native Prepare Generation` and `Native Generation Stream` bound a take's window, so the
-per-take interval statistics ignore them; a profile's total signpost row counts include them. The
-macOS CLI bench also publishes `ttfcObserverLagMS`, the part of `ttfcMS` its own
-first-chunk observer adds after the engine handed chunk 0 to the product sink: the
-observer's uptime at its first chunk minus chunk 0's nested-v9 `transportPublishedAtNS`,
-the one clock read the output adapter takes as each streamed chunk's event returns from
-the sink. The bench turns preview PCM off, so it joins on that stamp and never on
-`previewPublishedAtNS`, which only preview-bearing chunks carry. Rows written before
-output-adapter identity version 4 have no hand-off stamp and publish no lag.
+[`trace_intervals.py`](../../scripts/lib/trace_intervals.py) maps `Metal4 Prefill Frame`,
+`Metal4 Decode Frame` and `Audio Decoder` to their respective `metal4_*_ms` fields. The
+validator also recognizes older MLX traces. Use the correct backend and take identity
+when comparing a trace with JSONL. The bridge correlates signposts by run, generation,
+take index and cell. Intervals may overlap. Do not add interval durations to infer wall time.
 
 ### 6.5 Stage timeline (`stageMarks`)
 
-Coarse milestones for one generation, in ms from generation start (the recorder and the
-memory sampler **share one high-resolution `NativeTelemetryClock`**, so marks and samples
-align on both ms and ns timelines). The session exists before model preparation and finishes
-exactly once on success, cancellation, or failure. Each mark carries `tMS`, optional `tNS`
-(nanoseconds since start), and a monotonic `sequence` number. Readers order by nanoseconds and use
-sequence only to break ties. `metadata` values are
-typed (`string`/`int`/`double`/`bool`) in v5, while remaining JSON-serializable.
-Stages (`NativeRuntimeStage`): `preparedCacheValidation`, `preparedCacheRebuild`,
-`tokenizerPreparation`, `upstreamModelLoad`, `prewarm`, `clonePreparation`, `streamStartup`,
-`firstChunk`, `streamGenerationEnded`, `streamCompleted` / `streamFailed`, `unload`.
-`streamGenerationEnded` closes the model/decode span before final WAV publication, while
-`streamCompleted` is the successful terminal lifecycle mark. Load/prewarm marks appear only on a **cold**
-run (warm runs skip that work — that's correct, not missing data). Two additional
-string-keyed marks record memory events on every tier: `memory_pressure` and
-`memory_trim` ([§6.9](#69-memory-probes)).
+`NativeTelemetryClock` gives stage marks and samples a shared time base. Use `tNS` when
+available and the sequence number to break ties. Inspect the actual marks on the row.
+On the Metal path, `streamStartup` and the engine-opened boundary precede synthesis.
+The first published chunk is recorded when the asynchronous drain forwards it. A silent
+take, later batch row or failed attempt can have different coverage. `streamGenerationEnded`
+precedes final publication. `streamCompleted` follows the successful atomic write.
+Use the app timeline to investigate rendering and playback.
 
 ### 6.6 Decode breakdown (`timingsMS`)
 
-The engine re-reads the model's diagnostics **after** the decode loop (the MLX hot-loop
-totals are only finalized post-loop), so `timingsMS` carries the per-substage wall-clock
-breakdown of where decode time actually went, accumulated across the whole generation.
-The MLX layer owns these keys; the set is mode-dependent — **inspect a real row for the
-authoritative list.** Representative keys (prefix `qwen_…`):
+[`makeSuccessTelemetryMetadata`](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift)
+rounds synthesis timings to integer milliseconds. Older `qwen_*_total` substage keys and
+zero values in a compatibility structure cannot substitute for these timings.
 
-| Key (representative) | Meaning |
-|---|---|
-| `qwen_talker_forward_total` | LLM talker forward pass, summed over tokens. |
-| `qwen_code_predictor_total` | Multi-codebook code-predictor loop. |
-| `qwen_stream_decoder_total` | Streaming audio decoder (codec → waveform). |
-| `qwen_stream_step_eval_total` | `eval(...)` flush after each forward step (GPU dispatch; under the default `.pipelined` policy only the `asyncEval` enqueue). |
-| `qwen_stream_step_token_read_total` | The step's first blocking read, the sampled token: under `.pipelined` the host's wait for the step's GPU work (signpost `Token Read`). |
-| `qwen_stream_step_eval_wait_total` | The observed step wait: equals the token read under `.pipelined`; 0 under synchronous policies, whose wait stays inside the eval call, and under `.deferred`, whose token read itself dispatches and waits for the work the token depends on. The v9 sidecar's derived `mlxMaterializationDurationNS` counts back this wait; rows and sidecars with that meaning carry output-adapter identity version 2 or later (3 labels the derived instants). |
-| `qwen_stream_step_eos_read_total` | EOS-flag readback (a GPU sync). |
-| `qwen_audio_chunk_eval_total` | Audio-chunk evals: the assembly `asyncEval`, the pipelined flush (signpost `Audio Chunk Flush`) and the tail chunk. |
-| `qwen_token_loop_total` | Whole per-token loop wall time. |
-| `qwen_tail_decode_total` | The work after the loop: the final pipelined flush, `.info`, and the tail chunk's decode, eval and sends (or quality-first's full decode). Rows since 2026-09-25 (audit #60); no loop key covers it. |
-| `qwen_token_loop_unattributed` | In-loop time no named substage covers (slack to chase), read when the loop exits so the tail work after it cannot hide it. It still contains the sink hand-offs below. |
-| `qwen_token_loop_sink_handoff_total` / `_count` | The awaited materialized-sink hand-offs inside the token loop (`.token`, `.codecFrame`, `.chunkTimings`, `.audio`, the pipelined flush's sends and the codec-trace sink); the final flush, `.info` and tail chunk after the loop are not counted (audit #61, 2026-09-25). A part of `qwen_token_loop_unattributed`, never subtracted from it. |
-| `qwen_generated_code_count` | Tokens generated (counter). |
-| `qwen_stream_decoder_calls` | Streaming chunk decode count. |
-| prep / prewarm keys | `*_prefix_tokenize_ms`, `*_prefix_embed_build_ms`, `decoder_bucket_warm`, `*_prewarm_eval_ms`, … |
+| Key | Metal 4 interpretation |
+| --- | --- |
+| `metal4_prefill_ms` | Prefill span reported by the synthesizer |
+| `metal4_decode_ms` | Accumulated decode time used for decode throughput before rounding |
+| `metal4_mimi_ms` | Audio decoder duration |
+| `metal4_total_ms` | Synthesis elapsed time, excluding later host publication |
+| `qwen_generated_code_count` | Number of generated codec frames, a count despite the map name |
+| `talker_eos_suppression_frames` and `talker_eos_suppression_start_frame` | Optional EOS controls expressed in frames |
 
-Use the breakdown to see which substage dominates (talker vs code-predictor vs decoder)
-and how much loop time is `unattributed` (candidate for new sub-probes). The engine sums
-each span unrounded and rounds a total once at export (audit #61), and every span has a
-same-named `os_signpost` interval (subsystem `com.qwenvoice.engine.qwen3`) opened and
-closed around the same code, so a profile's per-take interval sums line up with these keys. How
-the summarizer groups them, and why they are not per-stage GPU compute, is in
-[§7.3](#73-decode-breakdown-lazy-mlx).
+Successful rows also report `counters.chunkCount` and `counters.codecFrames`. Inspect
+`requestReceipt`, sampling notes, generation end reason and row identity together. A failure
+can carry an empty timing map. Keep it in the outcome count.
 
 ### 6.7 Per-chunk timeline (`chunkTimeline`, streaming only)
 
-One entry per emitted audio chunk — the decode substage deltas that produced it, plus its
-wall-clock arrival. Mirrors the owned runtime's `ChunkSubstageTimings`:
-`talkerForwardMS`, `codePredictorMS`, `audioDecoderMS`, `streamStepEvalMS`,
-`streamStepEOSReadMS`, `audioChunkEvalMS`, plus `chunkIndex`, `arrivalMS`, and in v5
-`arrivalNS` (nanosecond resolution from `NativeTelemetryClock`). In v5 verbose mode,
-`mimiDecoderBreakdownMS` further splits the chunk decode into `quantizer`, `transformer`,
-`upsample`, `seanet`, and `output` (coarse stage clocks around the Mimi decoder). This
-exposes **cold-start vs steady-state** behavior and localizes stalls to a substage and a
-chunk. Captured cheaply (a small struct appended per chunk, only when telemetry is on) and
-written once at generation end.
+When emitted, `makeChunkTelemetry` records `chunkIndex`, `arrivalMS` and `arrivalNS`.
+The Metal bridge fills legacy Talker, predictor, decoder, evaluation, enqueue, wait and EOS
+timing slots with zeros. These are compatibility placeholders. Use arrival deltas to find
+stalls and a trace for attribution. Do not label a zero field as zero GPU cost.
 
 ### 6.8 Derived KPIs (`derivedMetrics`)
 
-Computed once at generation end from data already gathered — the headline numbers for
-backend throughput:
+Use `Metal4GenerationBridge.computeDerivedMetrics` for the candidate. It uses unrounded
+synthesis values and supplies ratios only with valid denominators.
 
-| Key | Definition | Read as |
-|---|---|---|
-| `audioSeconds` | Generated audio duration (frames ÷ sample rate). | Output length. |
-| `requestWallSeconds` | Whole request on the per-generation monotonic recorder: prepare entry → `streamCompleted` (after the final WAV write), minus the one-time `startup.model_load_*` and `startup.prewarm_*` intervals. | Synthesis wall time; the wall side of RTF on cold and warm takes alike. |
-| (published) `excludedStartupMS`, `modelLoadWindowMS`, `prewarmWindowMS` | The `startup.model_load_*` and `startup.prewarm_*` windows on the take's own recorder, and their sum: exactly what `requestWallSeconds` leaves out (`scripts/lib/rtf.py`, records since 2026-09-25). `prewarmMS` still times the explicit prewarm. | How much startup work the RTF excludes; work moved into these windows lowers RTF without being faster. |
-| `realTimeFactor` | `requestWallSeconds ÷ audioSeconds`. | **Standard real-time factor (RTF): lower is faster, <1 = faster than real time.** Primary throughput KPI since 2026-09-12; published as `rtf`. Every record since then declares `run.rtfDefinition: "wall/audio"`; a record without that field predates the cutover, stores the decode speedup under `rtf`, and never shares a comparison key with a new one. |
-| `decodeWallSeconds` | Decode wall time (`qwen_token_loop_total` when present, else model `.info.generateTime`, else `streamStartup→streamGenerationEnded` span). Excludes WAV finalize I/O. | Compute cost — **same time base as the summarizer `decode ms` column.** |
-| `audioSecondsPerWallSecond` | `audioSeconds ÷ decodeWallSeconds`. | **Decode-loop speedup** (higher is faster), published as `decodeSpeedupX`. Records before 2026-09-12 stored it under `rtf`; it is not an RTF. |
-| `tokensPerSecond` | Codec tokens ÷ decode wall seconds (from `.info` when present). | Decode throughput; compare across model variants / patches. |
-| `generatedTokenCount` | Codec tokens produced. | Work done; normalize other metrics by this. |
+| Field | Meaning |
+| --- | --- |
+| `audioSeconds` | Duration of the generated audio |
+| `requestWallSeconds` | Duration from stage marks, falling back to synthesis elapsed time when unavailable |
+| `realTimeFactor` | Request wall seconds divided by audio seconds. Lower is faster. |
+| `decodeWallSeconds` | Synthesizer decode milliseconds divided by 1,000 |
+| `audioSecondsPerWallSecond` | Audio seconds divided by decode wall seconds |
+| `generatedTokenCount` | Number of generated codec frames |
+| `tokensPerSecond` | Generated frames divided by decode wall seconds |
 
-A record's published `ttfcMS` is not one measurement: the macOS CLI bench stamps it from its own
-submission to the first chunk its stream observer receives, while the iOS device runner reads the
-engine recorder's `firstChunk` mark from prepare entry. Records since 2026-09-25 that carry a
-`ttfcMS` declare which as `run.ttfcDefinition` (`cli-submit-to-first-chunk` or
-`engine-prepare-to-first-chunk`), and the two never share a comparison key; older records carry no
-declaration and keep their keys. (The summarizer's TTFC column is a third view: the app row's
-submit→first chunk, `-` for CLI rows; [§7.2](#72-headline-table-columns).)
-
-Frontend latency is the app row's `submitToFirstChunkMS` and
-`submitToPlaybackScheduledMS`. The latter means the player was commanded with a bounded queued
-buffer; it is **not** proof that acoustic output was audible — the macOS UI benchmark's played-audio
-capture measures that ([§4.10](#410-macos-ui-benchmark-supplementary-integration-net)). The engine
-row's `firstChunk` mark is backend-only; the transport row's `requestToFirstChunkMS` exists only in
-macOS records before 2026-09-15.
-
-#### RTF vs `decode ms` (read together, don't diff naively)
-
-The summarizer prints **RTF** (`derivedMetrics.realTimeFactor`, request wall ÷ audio), **xRT**
-(`audioSecondsPerWallSecond`, the decode-loop speedup) and **decode ms** from
-`timingsMS.qwen_token_loop_total`. xRT and decode ms share the token-loop wall clock when
-`qwen_token_loop_total` is present; RTF spans the whole request, so it is always the slower-looking
-of the two figures.
-
-Caveats that still apply (besides lazy MLX, [§7.3](#73-decode-breakdown-lazy-mlx)):
-
-- **`.info.generateTime`** — a ContinuousClock span from KV-cache setup to the end of the token
-  loop, emitted before the trailing decoder flush; retained only as a fallback and as the span behind
-  `tokensPerSecond`. `qwen_token_loop_total` sums in-loop iterations only, so the two spans never
-  isolate a decoder drain (the former `qwen_stream_decoder_drain_ms` key could not be positive and
-  was removed on 2026-09-25).
-- **Token-loop rounding (BT-06, 2026-09-25)** — `qwen_token_loop_total` and the other hot-loop
-  totals are now summed unrounded and rounded once at export. Rows written before BT-06 summed
-  per-step rounded milliseconds: an error of up to 0.5 ms per step, near zero when step durations
-  jitter but systematic when they cluster. `decodeWallSeconds` and `decodeSpeedupX` (and the
-  `tokensPerSecond` fallback when a row has no `.info`) can therefore shift at that change by up to
-  0.5 ms x steps without an engine speedup; the gate's `tokps` reads `.info`'s own span and does
-  not move. Rows since then carry `streamingV9OutputAdapterVersion` 2 or later.
-- **Stage marks** — `streamGenerationEnded` closes before WAV finalize; do not compare
-  `streamStartup→streamCompleted` to decode ms (finalize I/O inflates the old span).
-
-Use **RTF** (lower is better; a higher value is the regression direction) for release throughput
-gates; use **decode breakdown + chunk timeline** for where time goes; use **Instruments
-signposts** ([§4.8](#48-macos-instruments-profile-signpost-validation)) for GPU attribution.
+The request and decode clocks have different boundaries. `audioSecondsPerWallSecond`
+therefore differs from `1 / realTimeFactor`. Preserve the same clock definition, warm
+state, batch width and backend when comparing results.
 
 ### 6.9 Memory probes
 
-- **`mlxMemoryByStage`** — MLX GPU `active`/`cache`/`peak` MB captured at stage boundaries
-  (`before_stream`, `first_chunk`, `after_stream`, `after_final_write`,
-  `after_generation_trim`, `before_marking`/`after_marking` when marking runs, plus
-  prepare/clone/prewarm stages). `peak` is cumulative since the request began, so a stage raised
-  the request's high-water mark exactly when its peak exceeds the previous stage's. With
-  `QWENVOICE_MLX_STAGE_PEAKS=1` (a production-affecting diagnostic behind `QWENVOICE_DEBUG`, named in the
-  row's runtime-debug provenance; audit #3 part 2) each stage snapshot
-  also carries `stagePeakMB`, that stage's own exact peak: the snapshot reads MLX's peak counter and
-  resets it, bounded below by the memory active at the reset, while `peak` stays the running
-  request maximum. It is off by default because a mid-request reset races the generation's
-  allocations and the gate compares the per-request peak exactly. Both marking
-  snapshots follow the cache release that precedes the marking pass, so the take's
-  `mlxCachePeakMB` keeps excluding the end-of-generation cache. Shows GPU memory growth
-  across the pipeline — key for restricted-hardware tuning. Captured at boundaries only
-  (a GPU snapshot is too costly per chunk).
+- **`mlxMemoryByStage`** retains its schema name. The bridge captures allocator snapshots
+  at boundaries such as `before_stream`, `first_chunk`, `before_marking`, `after_marking`,
+  `after_final_write`, `after_stream` and `after_generation_trim` when applicable.
+  [The Metal backend](../../Sources/QwenVoiceCore/Metal4MemoryAllocatorBackend.swift)
+  reports `currentAllocatedSize`, zero cache bytes and the largest allocation observed
+  since reset. Resets occur at the beginning of the single or batch path. A batch peak
+  can include other rows. These samples do not establish a continuous hardware maximum.
 - **`summary`** (`TelemetrySummary`) — owning-process memory **curve** summary from the background
   sampler: resident, physical footprint, compressed, headroom, and GPU allocated start/end/delta
   plus peak/min; recommended Metal working set and usage ratio; total device RAM and the implied
@@ -1918,15 +1809,10 @@ signposts** ([§4.8](#48-macos-instruments-profile-signpost-validation)) for GPU
   at the last (`graphicsFootprintEndMB`). The ledger peak is exact but a process-lifetime maximum:
   it is the window's own peak only when the end value is above the start value, and never a system
   peak.
-- **Boundary samples** — capture immediately around model load, first chunk, final WAV, and trim.
-  They sit at stage edges, not at the allocation spike, so sampled peaks still miss allocations
-  shorter than the sampler tick ([§6.12](#612-overhead-and-observer-effect)): more than half of the
-  committed takes sampled a Metal peak below the exact `mlxPeakMB` (the MLX allocator's own
-  per-request high-water mark), typically by hundreds of MB. Treat sampled peaks as lower bounds
-  and `mlxPeakMB` as the exact MLX figure. `benchmark_history.py validate`
-  and `record` warn (without failing) when a take's `peakGPUAllocatedMB` is below its `mlxPeakMB`,
-  and `benchmark_history.py peak-miss-report [--json]` reports the count for every committed record
-  without rewriting any.
+- **Boundary samples** supplement the background sampler. Both periodic and boundary
+  snapshots can miss short allocations. Compare `peakGPUAllocatedMB` with `mlxPeakMB` as
+  different observation series. A 3.x MLX allocator high-water mark has different semantics.
+  `python3 scripts/benchmark_history.py peak-miss-report --json` reads existing records.
 - **Verbose raw series** — `verbose` mode writes every sample (`tMS`, `scheduledElapsedNS`,
   `capturedElapsedNS`, absolute `capturedUptimeNS`, `latenessNS`, `kind`, `boundary`,
   `processRole`, resident/physical-footprint/compressed/headroom/Metal values, total RAM, implied
@@ -2007,7 +1893,7 @@ prints what the run measured and the bounds it proposes: from a Mac above the fl
 multiple (never below 2, the floor unchanged) that covers every take's longest gap with a 1.25
 margin; from an iPhone or 8 GB Mac record, the floor tiers' floor (the largest such bound rounded up
 to 50 ms, never below 500 ms); and each mode's retained-memory-v2 bound
-([§4.11](#411-retained-memory-qualification); the mode's MLX growth plus three times its end-of-take
+([§4.11](#411-retained-memory-qualification); the mode's end-of-take allocator growth plus three times its end-of-take
 spread, rounded up to 8 MB, at least 16 MB). `--write` records them in the policy as calibrated with
 the run ID; a forced or emulated tier, or a record without its runtime policy, calibrates no gap
 bound. The maintainer commits the policy with the record.
@@ -2080,13 +1966,12 @@ Designed so the numbers you optimize against are trustworthy.
 - **Per-sample cost reduced.** The Metal device is resolved **once per generation** and
   reused (`IOSMemorySnapshot.capture` would otherwise allocate a fresh `MTLCreateSystemDefaultDevice()`
   every tick). A sample is a few `task_info`/mach calls + one cached-device GPU read.
-- **No hot-path additions.** Writes happen at generation boundaries; the per-chunk timeline
-  is an in-memory append, persisted once at the end. The bounded macOS chunk stream is drained
-  continuously and never blocked by file I/O; `GenerationScopedEventRouter` accounts every send as
-  accepted, terminated or unobserved.
-- **The backend timing reads do not add GPU syncs.** The `eval`/EOS-read syncs that
-  `qwen_stream_step_*` measure are required by generation itself — telemetry times existing
-  work. Signposts are near-zero when Instruments isn't attached.
+- **Separate event and file work.** Chunk telemetry is collected in memory and written
+  with the terminal record. The staged audio writer still appends PCM during synthesis.
+  The chunk drain forwards events asynchronously to the frontend router. Inspect queueing,
+  file I/O and scheduling before attributing an arrival gap to the GPU.
+- **Measure the observer effect.** Avoid extra GPU waits for telemetry. Use the overhead
+  lane for the build and platform under test.
 
 Rule of thumb: compare like with like. Lightweight and verbose run the same sampler; `verbose`
 adds the raw-sample sidecar write, so for the tightest latency numbers use `lightweight` and read
@@ -2095,26 +1980,19 @@ adds the raw-sample sidecar write, so for the tightest latency numbers use `ligh
 
 ### 6.13 Extending the telemetry
 
-- **New backend substage timing:** add a `ContinuousClock` accumulator in the Qwen3TTS
-  decode loop (`Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift`) and store it into
-  the model's preparation-timings dict — see [`qwen3-core-maintenance.md`](qwen3-core-maintenance.md)
-  for the patch + validation gates. It will surface automatically in the engine row's
-  `timingsMS` (the session re-reads the model post-loop). Avoid adding `eval()`/`.item()`
-  syncs purely to measure — they distort the very thing you're measuring.
+- **New backend timing.** Capture an existing work boundary in `Metal4Qwen3Synthesizer`.
+  Propagate it explicitly through `SynthesisResult` and `makeSuccessTelemetryMetadata`.
+  Check scalar and batch paths, trace mappings and the summarizer. Avoid a GPU wait solely
+  to observe a metric.
 - **New stage mark:** add a `NativeRuntimeStage` case and `recorder.mark(stage:)` at the site
   (or a string-keyed `recorder.mark(stage: "…")` for one-off events like `memory_pressure` /
   `memory_trim` — no enum/schema change, the mark flows through `stageMarks` automatically).
   In v5 prefer typed metadata (`recorder.mark(stage:, metadata:)`) over string formatting for
   numeric metadata.
-- **New derived KPI:** extend `computeDerivedMetrics` in `GenerationOutputAdapter`
-  (`Sources/QwenVoiceCore/GenerationOutputAdapter.swift`).
-- **New signpost interval:** open the interval and read the clock around the same code, and
-  close it where the timing is captured (as `native_prepare_generation_ms` and the Qwen3 loop
-  spans do), so the trace and the `timingsMS` key time the same span (audit #48). Inside the token loop use the allocation-free
-  `os_signpost` entry point: `OSSignposter.beginInterval` allocates per call. A trace-only
-  interval (no `timingsMS` key, so no telemetry change) is listed in [§6.4](#64-os_signpost-interval-mirrors-timingsms), takes a name outside
-  `scripts/lib/trace_intervals.py`'s decode-loop set, and takes its own signpost ID when instances
-  can overlap.
+- **New derived KPI.** Update `Metal4GenerationBridge.computeDerivedMetrics` and
+  tests for denominator guards, units and compatibility with older records.
+- **New signpost interval.** Correlate overlapping work with distinct IDs. Update
+  `scripts/lib/trace_intervals.py` for measured and trace-only spans.
 - **New field on the record:** add an optional field to `GenerationTelemetryRecord` (so old
   rows still decode) and bump `currentSchemaVersion`.
 - **Naming:** use the `NativeTelemetry…` / `GenerationTelemetry…` families for new telemetry
@@ -2140,8 +2018,8 @@ were one run. Ad-hoc diagnostics may still use the default directory
 merges the app and engine layers by `generationID`; CLI rows have only the engine boundary. Read
 `finishReason` and `audioQC` before interpreting performance, keep cold and warm populations
 separate, and compare `derivedMetrics.realTimeFactor` (and the decode speedup
-`audioSecondsPerWallSecond`) with the dominant `timingsMS` substage. A cold Custom or Design row
-should include `upstreamModelLoad` in `stageMarks`; an immediately repeated row should be warm.
+`audioSecondsPerWallSecond`) with the dominant `timingsMS` substage. Check the recorded warm state and actual preparation boundaries.
+Do not require the legacy `upstreamModelLoad` stage on a Metal 4 row.
 
 The summarizer is streaming (it walks JSONL once with `iter_jsonl`, maintains a lightweight app
 index, and aggregates with `CellAccumulator`), so it handles large verbose logs without loading
@@ -2174,40 +2052,29 @@ The main block is a `mode × model × cold/warm` table (median over warm). A hea
 | xRT | `derivedMetrics.audioSecondsPerWallSecond` (audio ÷ decode s) | Decode-loop speedup, higher is faster |
 | tok/s | Codec tokens / decode wall | Compare across variants |
 | TTFC ms | App row `submitToFirstChunkMS` | `-` for CLI (no app process) |
-| decode ms | `timingsMS.qwen_token_loop_total` | Same time base as xRT ([§6.8](#68-derived-kpis-derivedmetrics)) |
+| decode ms | Legacy `tokenLoop` or `qwen_token_loop_total` | For Metal 4 read `metal4_decode_ms` in `timingsMS`. |
 | peakGPU / RSS / physFoot | Sampler peaks | `physFoot` (phys_footprint peak) is the Jetsam-relevant OOM figure |
 | headMin | Minimum available headroom | iOS only; `-` on macOS |
 | trims | `memory_trim` stage marks | Median count per cell, annotated with the worst level (`soft`/`hard`/`full`); derived from `stageMarks`, no new record field |
 | UIdelay | App row delayed-heartbeat count/max plus coverage | Sampling signal; `-` for CLI, not an exhaustive stall count |
 | QC | `audioQC.verdict` + flags | `fail` = hard stop ([§7.7](#77-output-quality-layers)) |
 
-A second block — **GPU MB by stage** (`load → stream → peak → trim`, from `mlxMemoryByStage`) —
-shows *where* GPU memory grows across the pipeline and how much the post-generation trim reclaims.
-A third block is the decode breakdown ([§7.3](#73-decode-breakdown-lazy-mlx)), and delivery runs
-add the prosody block ([§4.6](#46-delivery--prosody-cells)).
+Read GPU stage snapshots with [§6.9](#69-memory-probes). A zero cache field is expected
+on Metal 4. Delivery runs also include prosody results ([§4.6](#46-delivery--prosody-cells)).
 
-### 7.3 Decode breakdown (lazy MLX)
+### 7.3 Decode breakdown
 
-Columns: `talker · sampCB0 · codePred · code2wav · stepEval · other`, from the `timingsMS` sub-keys
-([§6.6](#66-decode-breakdown-timingsms)); named + other ≈ decode ms.
-
-These are Swift-side wall-clock timers around **lazy** MLX graph ops, not per-stage GPU compute;
-they sum to less than `qwen_token_loop_total` when work is pipelined across iterations:
-
-- **stepEval** ≈ the fused per-frame `eval()` (Talker + CodePredictor + sampling) — the best compute
-  proxy in JSONL
-- **talker / codePred** ≈ graph **build** time, not GPU kernels
-- **code2wav ≈ 0** — the decoder is `asyncEval`'d (Phase 2c) and overlaps the token loop
-  (pipelined, not free)
-
-To attribute compute per stage, capture the os_signpost intervals under Instruments `xctrace`
-([§4.8](#48-macos-instruments-profile-signpost-validation)): **Step Eval Flush**, **Code Predictor
-Loop**, **Talker Forward**, **Audio Decoder**.
+For a Metal 4 run inspect `metal4_prefill_ms`, `metal4_decode_ms`, `metal4_mimi_ms`
+and `metal4_total_ms` in the engine row ([§6.6](#66-decode-breakdown-timingsms)).
+The summarizer's legacy decode columns read `tokenLoop` or `qwen_token_loop_total`
+and older MLX counters. Those columns may be absent on Metal 4. The request-level
+RTF and decode-only throughput are defined [above](#68-derived-kpis-derivedmetrics).
 
 ### 7.4 Chunk timeline block
 
-When streaming, the summarizer prints per-cell medians: chunk count, first-chunk ms, inter-chunk ms,
-substage ms. Use for cold-start vs steady-state analysis ([§6.7](#67-per-chunk-timeline-chunktimeline-streaming-only)).
+Use first-chunk and inter-chunk arrival times to compare startup and steady state.
+A 3.x substage duration cannot be compared with a Metal 4 placeholder
+([§6.7](#67-per-chunk-timeline-chunktimeline-streaming-only)).
 
 ### 7.5 Thermal and environment
 
@@ -2296,10 +2163,9 @@ summaries and baselines remain permitted.
    operate on bench WAVs.
 3. **Language hint and output verification.** The language bench ([§5](#5-language-bench)) checks
    the resolved language hint and scores spoken output against the script.
-4. **Optional listening annotation.** Automated checks deliberately claim structural integrity,
-   intelligibility, language accuracy, reference consistency, and bounded prosody — not subjective
-   beauty or naturalness. A person may annotate those impressions
-   ([§8](#listening-annotation)), but the annotation never changes the machine verdict.
+4. **Scope of evidence.** Record observed metrics and unsupported or missing checks.
+   No automated score establishes naturalness or subjective quality. See
+   [listening annotation](#listening-annotation) and [the QC protocol](qc.md).
 
 ---
 
@@ -2386,18 +2252,11 @@ and warm separate, and compare medians/IQR from equivalent matrices.
 
 ### Listening annotation
 
-Automated success and optional perceptual review are independent. Add the latter without rewriting
-the run:
-
-```sh
-python3 scripts/benchmark_history.py annotate --run-id <run-id> \
-  --listening pass --note "reviewed representative takes"
-```
-
-Use `fail` or `not-performed` when appropriate; never edit `HISTORY.md` directly. Listening never
-changes the automated verdict, is not required for promotion, and does not authorize overriding a
-deterministic failure or warning; it records subjective observations that deterministic gates do
-not claim to measure.
+The registry can preserve a separate perceptual annotation. The 3.x program uses no
+listening lane. Never infer a listening result from Fast QC, offline QC, a multimodal
+report or a benchmark pass. Keep `not-performed` when nobody listened. An annotation
+cannot override a machine outcome. Follow [the evidence rules](tooling-and-evidence.md)
+and leave generated `HISTORY.md` to its publisher.
 
 ### Like-for-like comparison rules
 
@@ -2577,7 +2436,7 @@ device or XCUITest.
 | Clone missing from matrix | No enrolled voice | `scripts/macos_test.sh models ensure` |
 | `--variants quality` rejected | Quality tier retired (RF-59) | Use `--variants speed` (the single hybrid compatibility variant ID) |
 | Summarizer empty | Wrong diagnostics dir / gate off | Confirm `QWENVOICE_DEBUG=1`; check `engine/generations.jsonl` |
-| RTF vs decode ms disagree | Different time bases + lazy MLX | RTF spans the whole request, decode ms the token loop; read [§6.8](#rtf-vs-decode-ms-read-together-dont-diff-naively) and [§7.3](#73-decode-breakdown-lazy-mlx); use a signpost trace |
+| RTF vs decode ms disagree | Different clocks and producer fields | Check [the KPI definitions](#68-derived-kpis-derivedmetrics) and the backend. |
 | All QC warn:dropout on long | Often natural pauses | Run the fixed-seed exact-WAV cohort; inspect the punctuation-aware budget, ASR consensus, and prosody evidence |
 | iOS bench timeout | Model missing / device diagnostics did not complete | `scripts/ios_device.sh console`; install the required voice model |
 | Clone cold row appears | Corrupt matrix ordering, generation map, or frozen evidence | **Hard failure:** inspect `bench-results.json` or the UI generation map plus `benchmark-evidence.json`, repair the producer/selection mismatch, and rerun. Never relabel or ignore a Clone cold row. |

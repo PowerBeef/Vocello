@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-11-27
+reviewed: 2026-12-12
 summary: Local-first privacy and on-disk storage layout on both platforms — app transfers, operating-system backups, deletion semantics, diagnostics, and the repository's build-output ownership.
 sourceOfTruth:
   - Sources/SharedSupport
@@ -50,10 +50,11 @@ Maintained macOS subtrees and preferences:
   replica, or a download that reuses it: the download hard-links each reused blob into its own
   staging until the install consumes it). Otherwise a blob published in the last 15 minutes is left
   for a later pass, except the deleted model's own blobs, which its delete reclaims at once. The
-  rebuildable prepared-model overlay (symlinks to the model's files plus its sanitized config) lives
-  in `cache/native_mlx/prepared_models/`, never in the model folder, and is removed with its model.
-  A rebuild stages in `<model folder>.tmp.<UUID>/` beside it; each engine start removes one a crash
-  interrupted once untouched for an hour (CORE-15).
+  older prepared-model overlay in `cache/native_mlx/prepared_models/` can remain on an
+  upgraded install. The 4.0 actor reads the verified model directory directly.
+- **Metal 4 derived weights.** Under the user Caches directory, `Vocello/DerivedWeights/`
+  stores a rebuildable, backup-excluded Mimi decoder cache. It holds model-derived weights.
+  The original model download and catalog receipts are unchanged. See [decoder precision](mimi-codec-guide.md#source-precision-and-derived-weights).
 - `.qwenvoice-model-update.json` (RF-59) records which modes an earlier Vocello installed whose
   model still needs its update: per mode, the earlier folders found, when, and whether the user
   stopped the update. It holds no paths outside the models folder and no user content; it is
@@ -99,10 +100,11 @@ Maintained macOS subtrees and preferences:
   Cloning from a voice whose audio is not already canonical 24 kHz mono WAV keeps a normalized copy and its mirrored transcript in
   `cache/normalized_clone_refs/<name>_<SHA-256>.wav` and `.txt`; deleting or replacing the voice removes them, unless another
   saved voice still derives the same files (A8-01).
-  A saved voice's prepared clone prompts (`<id>.clone_prompt/`) are deleted with it. Prompts derived
-  from a one-off reference (speaker embedding and codec tokens) are transient: `voices/.qvoice_clone_prompts/`
-  keeps only the 8 most recently used. Moving them out of the backed-up `voices/` tree is ASR-06's
-  backup classification.
+  The 4.0 actor keeps computed clone prompts in a bounded in-memory cache. Saved voice
+  audio, transcript sidecars and normalized copies remain separate private files. Older installs
+  can have `<id>.clone_prompt/` and `voices/.qvoice_clone_prompts/` directories. Treat those
+  files and any [serialized clone artifact](../../Packages/VocelloQwen3Core/CLONE_ARTIFACT_FORMAT.md)
+  as sensitive. A manifest can contain reference text as well as digests.
 - `voice-candidates/` privately stages saved-voice review candidates. Candidates are not listed or usable as saved voices, expire after 24 hours, and are removed on Cancel, Discard, or outside dismissal. When a review surface closes, a discard that cannot take the store at once (the CLI holds it) is finished by the store's next operation, and the next review save removes the review candidates of an app session that has ended (the app was quit or ended mid-review), never those of a copy still running, so a name is normally free at once. The CLI's one-shot enrollment never removes another process's review; a candidate from an earlier build or a CLI run that ended mid-enrollment, and any candidate while a newer build's journal remains, still waits for the 24-hour expiry (F-01). `voice-transactions/` holds short-lived commit/replacement/delete journals; startup reconciliation restores a pre-publication replacement, completes a post-publication commit, and completes a user-confirmed delete without resurrecting it. Reconciliation ignores hidden and non-directory entries (such as `.DS_Store`) moves a journal it cannot interpret, with every asset it holds, to `voice-transactions-quarantine/` instead of deleting it, and leaves a journal from a newer Vocello build in place. The store lock is shared with the CLI: a busy or unreconcilable store never fails engine startup, and Saved Voices report the busy state and retry.
 - Reference-clip **recording** (macOS, 2026-06) uses two short-lived directories inside the recording process's own folder under the system temporary directory, `vocello-reference-recordings/<bundle identifier>_<process identifier>_<start time>/`: `voice-clone-references/` holds the in-progress capture, deleted when the record sheet closes, and `voice-enroll/` holds a stable copy while the private candidate is prepared. The Saved Voices sheet deletes the copies it recorded when it closes, after enrollment or Cancel (once a save still reading one ends); a clip recorded as a one-off Voice Cloning reference stays while the session can use it. The Mac app is unsandboxed, so every running copy (a development build, the installed release, a UI-lane launch) shares the per-user temporary directory. At launch and at quit a copy deletes its own folder and the folder of every process that has ended (no process holds its identifier, or a later process with a different start time does), never a running copy's (MAC-25). The flat `voice-enroll/` and `voice-clone-references/` folders earlier builds shared name no owner and have generic names in a directory every unsandboxed app shares, so only when no other copy of the app is running, and only the clips those builds wrote go: regular files named `<UUID>.wav` or `reference-<time>.wav`, untouched for an hour. A folder goes only once empty, and a link in its place is never followed. Only an explicitly committed candidate moves into `voices/`.
 - `history.sqlite` stores local generation history. Database initialization, migration, read,
@@ -206,8 +208,9 @@ Maintained iPhone subtrees:
 - `models/` stores verified installed model files plus the hidden catalog-v2
   `.qwenvoice-components-v1/` content-addressed store. Model-visible component paths are regular
   hard links; deletion preserves blobs still live in another strict installed manifest and reclaims
-  the rest (see the macOS entry for the protections). The prepared-model overlay lives in
-  `cache/native_mlx/prepared_models/`, which is excluded from backup.
+  the rest (see the macOS entry for the protections). Legacy prepared-model data under
+  `cache/native_mlx/prepared_models/` stays excluded from backup. The Metal 4 decoder uses
+  the backup-excluded `Vocello/DerivedWeights/` folder in the app's Caches directory.
 - `ios_model_delivery_state.json` under `downloads/` is the atomic schema-v2 delivery ledger. It stores only privacy-safe identifiers, relative paths, receipts, retry counts, byte progress, and terminal state.
 - `downloads/staging/` is the only iPhone delivery staging tree; it holds durable delegate files plus per-model verified files, partials, and resume data, and hard links to the shared blobs a delivery reuses.
 - `diagnostics/model-downloads/` stores allowlisted local transfer/failure summaries, capped at 200 records and 5 MB (the same shared store as macOS). It excludes raw URLs, absolute paths, device identity, and user data.
@@ -232,7 +235,8 @@ Maintained iPhone subtrees:
   `leftover-audio-reviewed` file in the same App Support root, so a run on an isolated root never
   ends the offer for the user's own.
 - `voices/` stores committed saved-voice reference assets. Each row can delete only its own audio, transcript, and prepared prompt artifacts after an explicit confirmation, together with the normalized clone copy and transcript derived from its audio under `cache/normalized_clone_refs/` (A8-01); other voice-bank members remain intact.
-  Prompts derived from one-off references follow the same bounded retention as on macOS.
+  The 4.0 in-memory prompt cache has one slot on iOS. Hibernation, unloading or clearing
+  transient caches drops it independently of saved voice files.
 - `voice-candidates/` privately stages review candidates for at most 24 hours. They are invisible to the saved-voice catalog until Keep/Save commits them; Cancel, Discard, and outside dismissal remove them, and the next review save removes one an app session that ended mid-review left behind (F-01). `voice-transactions/` is the bounded recovery journal for commit/replacement/delete operations. `voice-transactions-quarantine/` keeps journals reconciliation could not interpret, with the assets they hold; nothing is deleted from it automatically. Journals written by a newer Vocello build (a newer schema version) stay in `voice-transactions/` untouched.
 - `cache/imported_references/` stores app-owned materializations of WAV, MP3, AIFF, or M4A files
   selected directly from Studio Clone, selected from Voices, or opened through Files (the app's

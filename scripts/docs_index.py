@@ -5,6 +5,9 @@
 `docs/reference`, `docs/audits`, `docs/decisions` and `docs/releases`, grouped by
 folder and sorted by path. Each line carries the document's front-matter
 `summary`, or its first heading when it has no front matter or no summary.
+Active documents and the benchmark guide may also declare `sourceOfTruth`
+paths. Verify these on every run, including when only a source file changed.
+Historical references belong to their original checkout.
 
 The index is derived, never edited: a new, renamed or deleted document, or a
 changed summary, makes the committed file stale, and `render --check` says so.
@@ -98,13 +101,35 @@ def first_heading(body: str) -> str | None:
     return None
 
 
-def describe(path: pathlib.Path) -> str:
+def check_sources(root: pathlib.Path, relative: str, text: str) -> None:
+    """Validate the repository's block list of file and directory references."""
+    in_sources = False
+    for number, line in enumerate(text.splitlines()[1:], start=2):
+        if line.strip() == "---":
+            break
+        key = KEY.match(line)
+        if key:
+            in_sources = key.group(1) == "sourceOfTruth"
+            continue
+        if not in_sources or not line.lstrip().startswith("- "):
+            continue
+        name = unquoted(line.lstrip()[2:])
+        path = pathlib.PurePosixPath(name)
+        if not path.parts or path.is_absolute() or ".." in path.parts:
+            raise DocsIndexError(f"{relative}:{number}: sourceOfTruth needs a repository-relative path")
+        if not (root / path).exists():
+            raise DocsIndexError(f"{relative}:{number}: sourceOfTruth not found: {name}")
+
+
+def describe(path: pathlib.Path, *, root: pathlib.Path) -> str:
     """A document's one-line description: its summary, else its first heading."""
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise DocsIndexError(f"{path}: cannot be read ({error})") from error
     fields, body = front_matter(text)
+    if unquoted(fields.get("status", "")) == "active" and "sourceOfTruth" in fields:
+        check_sources(root, path.relative_to(root).as_posix(), text)
     summary = unquoted(fields.get("summary", ""))
     if summary:
         return summary
@@ -135,6 +160,10 @@ def documents(root: pathlib.Path) -> list[tuple[str, list[str]]]:
 
 
 def render(root: pathlib.Path) -> str:
+    # The benchmark registry owns its own index, but its guide uses the same source list.
+    benchmark_guide = root / "benchmarks/README.md"
+    if benchmark_guide.is_file():
+        describe(benchmark_guide, root=root)
     groups = documents(root)
     total = sum(len(paths) for _, paths in groups)
     lines = [
@@ -150,7 +179,7 @@ def render(root: pathlib.Path) -> str:
         for relative in paths:
             link = pathlib.PurePosixPath(relative).relative_to(DOCS).as_posix()
             name = pathlib.PurePosixPath(relative).name
-            lines.append(f"- [{name}]({link}): {describe(root / relative)}")
+            lines.append(f"- [{name}]({link}): {describe(root / relative, root=root)}")
     return "\n".join(lines) + "\n"
 
 

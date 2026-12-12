@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-25
+reviewed: 2026-12-12
 summary: The standing macOS release-QA checklist — deterministic gates, the per-candidate smoke step, release-notes and performance-surface obligations, packaging and verification.
 sourceOfTruth:
   - scripts/release.sh
@@ -19,8 +19,10 @@ sourceOfTruth:
 ---
 # macOS Release QA — the desktop release gate
 
-> Before starting a release run, confirm the active acceptance state in
-> [`docs/development-progress.md`](../development-progress.md).
+> Start with [Resume now](../development-progress.md#resume-now). The stable desktop release
+> is `v3.2.1`. The 4.0 candidate is unpublished. Local qualification does not grant authority
+> to sign, tag, push, deploy or publish. Run `scripts/dev.sh release-tools` to check the
+> dedicated release CLI and follow [the promotion procedure](quality-promotion.md).
 
 The standing pre-release procedure for a macOS (Vocello.app / DMG) release. Rerun the deterministic
 gates for every release, run the standing release-candidate smoke lane and record its verdict (step
@@ -297,7 +299,7 @@ never a code-side literal; see [`localization.md`](localization.md).
 
 The same `release.sh` invocation builds optimized arm64 `VocelloCLI` without internal diagnostic
 capabilities. It stages the executable with source-bound catalogs, dependency resource bundles,
-MLX metallib, project license, and notices rendered from `third_party_attributions.json`.
+`VocelloMetal4Shaders.bundle/default.metallib`, project license, and notices rendered from `third_party_attributions.json`.
 No model weights or Python are bundled. The entire `Vocello CLI` folder must remain together.
 The executable is signed with hardened runtime and no entitlements (the `macos-cli` entitlement
 role). The sealed folder then ships twice from the same bytes:
@@ -375,25 +377,14 @@ Failure retains raw batch rows alongside the ignored WAVs, never in the privacy-
 The `<tag>.md` file under `docs/releases/` is the single source of truth for user-facing release
 communication, written for both non-technical and technical readers:
 
-- The release workflow validates it **before any build work**
-  (`python3 scripts/check_release_notes.py <tag>`) and sources the GitHub Release body
-  from it verbatim on both draft creation and draft reuse — `--generate-notes` stubs
-  are banned. The gate requires real substance (a What's new/Headline section,
-  Requirements, Install, and a TestFlight What-to-Test section), rejects placeholder
-  tokens (PENDING/TBD/TODO/FIXME), and rejects relative markdown links: the file
-  renders on the release page too, so links must be absolute.
-- The file's `## TestFlight: what to test (build N)` section is the paste source for
-  the build's Test Details in App Store Connect at distribution time
-  (`check_release_notes.py` requires only a level-two heading that starts with "TestFlight",
-  in any case). Automating that
-  through the ASC API after upload is a recorded enhancement; until it lands, the
-  paste is a required step of TestFlight distribution, not an optional nicety.
-- **Frontmatter-free for untagged releases:** `release.yml` passes `docs/releases/<tag>.md` verbatim
-  to `gh release create --notes-file`, so untagged release notes (such as `v3.2.0.md`) must **not**
-  carry YAML frontmatter before tagging (or it would leak into the GitHub Release body).
-- Published notes (`v3.1.0` and earlier) stay frozen as published; a later release writes its own
-  file. (`v3.0.0.md` and `v3.1.0.md` remain frontmatter-free as published; earlier `v1.2.1.md`–`v2.4.0.md`
-  retain their historical post-publication frontmatter.)
+- `python3 scripts/check_release_notes.py v4.0.0` validates the current candidate notes.
+  For later versions substitute the matching public tag. The checker requires at least
+  1,500 bytes and level-two sections for What's New or Headline, Requirements, Install
+  and either iPhone or TestFlight notes. It rejects placeholders and relative Markdown links.
+- The candidate uses the iPhone section. The legacy TestFlight heading remains accepted for
+  historical files. There is no new beta distribution step in the active plan.
+- `release.yml` reads the file verbatim on draft creation or reuse. Keep YAML frontmatter
+  and placeholder content out of candidate notes. Preserve published notes through `v3.2.1`.
 - Write dual-audience: lead each item with the user-visible change in plain language,
   then the technical grounding. The 2.2.0 notes are the reference standard; the
   v2.3.0 auto-generated stub (caught and fixed post-publication 2026-07-31) is the
@@ -412,6 +403,11 @@ change set as the version bump:
   a lineage change or a new build resets the pool, so it never spans builds. The performance
   card's memory span needs a passed, memory-qualified memory-qualification record of the
   release on the same hardware profile; the generator refuses to draw without one.
+- While 4.0 is unpublished, keep its preview separate from the stable Mac chart pool.
+  The generator writes the narrow and wide preview charts, the README table and links to
+  four qualified records. Different comparison keys permit reporting each run independently.
+  Do not infer a percentage gain. Retire the preview section and its markers when changing
+  the public facts to remove the candidate, then regenerate.
 - Update `website/src/sections/Engineering.jsx`: the `MODES` medians and the
   provenance line (the generator prints both), and the aria-label ranges. The
   provenance line mirrors the chart footer: "Record <anchor>" for a pool of one,
@@ -448,16 +444,11 @@ streaming/memory/determinism discipline, and the benchmark rigor as one curated 
 
 ## Publication checklist (the flip to a new release)
 
-While a release is being prepared, every public surface keeps describing the last published one:
-the README, the website and `config/public-product-facts.json` still name it, and the new version
-is only the declared, unpublished candidate. The flip to the new release is **one set of commits on
-the release commit, before the tag**, never spread over the work that precedes it: the tag needs
-`CI required` to pass on its commit, CI's chart check needs the charts of the release's canonical
-record, and the release item's gate asks that the charts, the website and the public facts describe
-the release before the tag. The commits stay local until the maintainer pushes, and the push, the
-tag and the promotion follow one another closely: pushing deploys the website, so from the push
-until promotion the public pages name a download that is not there yet. Work the list in order,
-then run the checks at the end.
+Keep stable links on the published artifact during qualification. Any 4.0 preview must
+identify the unpublished build and the source of its measurements. The following checklist
+is for an explicitly authorized release transition. Coordinate the timing of the facts
+change, push, tag and promotion with the maintainer. A push to `main` can deploy the website.
+Recheck the published links after promotion. The App Store has its own release state.
 
 1. **The public facts file.** In `config/public-product-facts.json`, set `stableMacRelease` to the
    new version and tag, and remove `candidateRelease`. `scripts/public_facts_contract.py` holds the
@@ -478,7 +469,7 @@ then run the checks at the end.
    old tag and every retired product term; do not rely on a list of line numbers.
 4. **The README images.** Every SVG under `docs/readme/` is generated: run
    `python3 scripts/generate_readme_charts.py`, which draws the art (`scripts/lib/readme_art.py`),
-   versions the download, installer and beta buttons from the public facts file, and draws the speed
+   versions the download, installer and store links from the public facts file, and draws the speed
    chart and performance card from the release's records ("Performance surfaces ship current
    numbers", above). Edit the copy in `scripts/lib/readme_art.py` when a feature or a mode's
    description changed. Replace any screenshot under `docs/screenshots/` that shows a retired

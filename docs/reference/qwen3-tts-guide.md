@@ -1,17 +1,15 @@
 ---
 status: active
-owner: backend-mlx
-reviewed: 2026-11-25
-summary: Model reference for the Qwen3-TTS checkpoints Vocello ships — the upstream family, the shipped artifacts and conversion recipe, the architecture, generation semantics as shipped after RF-18 and CONV-21, languages and speakers, the failure catalogue and the parity ledger.
+owner: backend-and-platform
+reviewed: 2026-12-12
+summary: Qwen3-TTS checkpoints, prompt and sampling behavior on Metal 4, with archived 3.x generation, research and parity notes.
 sourceOfTruth:
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSTalker.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCodePredictor.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSConfig.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeakerMelFrontend.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSpeechTokenizer.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioCodecs/Mimi/Transformer.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Generation.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Config.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
+  - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
+  - Sources/QwenVoiceCore/NativeInferenceBackend.swift
   - Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Contracts.swift
   - Sources/QwenVoiceBackendCore/QwenVoiceBackendCore.swift
   - Sources/QwenVoiceCore/UnsafeSpeechGenerationModel.swift
@@ -25,6 +23,82 @@ sourceOfTruth:
 ---
 
 # Qwen3-TTS Reference Guide
+
+## Model and runtime on main
+
+The 4.0 candidate executes Qwen3-TTS on Metal 4. Public 3.2.1 uses the earlier MLX
+implementation. Both read the same three [hybrid artifacts](hybrid-model.md).
+The [product contract](../../Sources/Resources/qwenvoice_contract.json) defines the speaker
+inventory, default speaker (`aiden`), variant IDs and required files. Follow
+[model delivery](model-delivery.md) to check a local install or trace a receipt.
+
+| Product mode | Qwen checkpoint | Conditioning in 4.0 |
+| --- | --- | --- |
+| Built-in Voice (`pro_custom`) | CustomVoice 1.7B | Speaker ID, language and optional instruction, subject to model capability |
+| Voice Design (`pro_design`) | VoiceDesign 1.7B | Voice description with resolved delivery style |
+| Voice Cloning (`pro_clone`) | Base 1.7B | Transcript-backed in-context learning (ICL) or speaker embedding only |
+
+The [host](../ARCHITECTURE.md#44-synthesis-pipeline) resolves a supported request,
+prepares spoken text and selects the [prompt layout](qwen3-tts-prompting-guide.md).
+[`Metal4Qwen3Synthesizer`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift)
+runs the 28-layer Talker and the five-layer Code Predictor. For each audio frame the
+Talker supplies one code and the predictor fills the other 15. [Mimi](mimi-codec-guide.md)
+converts codes to 24 kHz mono PCM. The bridge owns the staged file, marking and Fast QC.
+The host retains the name `MLXTTSEngine`. No MLX package is loaded on this path.
+
+## Sampling and reproducibility
+
+[`Qwen3GenerationConfiguration`](../../Sources/QwenVoiceBackendCore/QwenVoiceBackendCore.swift)
+and [the sampling resolver](../../Sources/QwenVoiceCore/UnsafeSpeechGenerationModel.swift)
+supply the host defaults. Both stages sample at temperature `0.9`, top-k `50`, top-p `1.0`
+and min-p `0`. The bridge applies repetition penalty `1.05` to the Talker and `1.0` to the
+predictor. The product budget is `2,048` new tokens with a two-frame minimum before EOS.
+A certain budget overrun can be rejected during preparation. Reaching the cap during synthesis
+also prevents publication. A refused benchmark take remains a recorded outcome.
+
+Each request uses its supplied seed or a freshly resolved effective UInt64. The
+[bridge](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift) derives a second seed
+for the predictor by wrapping addition of `0x9E37_79B9_7F4A_7C15`. The Metal sampler uses
+Philox4x32-10 on the GPU. A 3.x seed used another generator and cannot establish byte identity
+across releases. Keep benchmark seeds fixed and compare like-for-like runtime identities.
+Record the request kind, sampling receipt, model revision, prompt mode and build alongside
+any reproducibility claim. Keep private inputs local.
+
+## Language handling on main
+
+Speech language and interface language are independent. Trace `GenerationSemantics.qwenLanguageHint`
+with the spoken text, explicit hint and effective reference transcript, then check
+`Metal4Qwen3PromptAssembler.resolvedLanguageIdentifier`. For automatic or Chinese selection,
+a configured dialect speaker can resolve to a dialect token. Plain automatic selection has
+no explicit language ID. The current product inventory lives in the contract and
+`Qwen3TTSRuntimeProfile`. See the [prompting guide](qwen3-tts-prompting-guide.md)
+for the ICL target boundary and user-text handling.
+
+## Batch execution and checks
+
+[`NativeInferenceBackend`](../../Sources/QwenVoiceCore/NativeInferenceBackend.swift) selects
+a maximum width of four for `mid16GBMac` and `highMemoryMac` and one for `floor8GBMac`
+and iOS. The host falls back to sequential generation for different model IDs or a single
+request. Preserve row-local seeds and KV state, request order and the per-row publication
+barrier. The first row can supply live preview. Later rows retain their own decoder schedule.
+
+```sh
+scripts/dev.sh test --metal --only Qwen3SynthesizerMetal4Tests
+scripts/dev.sh test --metal --only TalkerBatchAndHibernationTests
+scripts/dev.sh test --only RequestLocalSamplingPolicyTests
+```
+
+These exercise synthetic and deterministic behavior. For changes that could alter samples,
+follow the [RF-57 evidence rules](tooling-and-evidence.md) before changing behavior.
+
+## Historical model research
+
+<details>
+<summary>3.x research and implementation notes · reviewed November 2026</summary>
+
+> **Historical scope.** Throughout this appendix, “current”, “shipping” and all source line
+> numbers refer to the 3.x implementation. Read those files at Git tag `v3.2.1`. The measurements
+> and diagnostic switches below describe that revision and its predecessors.
 
 The model reference for the Qwen3-TTS checkpoints that power Vocello. It owns the model family, the
 shipped checkpoints and their conversion recipe, the architecture, generation semantics, languages
@@ -916,3 +990,5 @@ in the research report [§6](../audits/2026-10-17-qwen3-tts-model-research.md#6-
   with the old transposed-conv trim and length rule), the Mintlify "documentation site" (no publisher,
   not linked by Qwen), and the community MODEL.md write-up, whose RoPE, tanh, 4,096-codebook and
   25 Hz claims are wrong
+
+</details>

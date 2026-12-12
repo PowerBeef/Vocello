@@ -1,13 +1,13 @@
 ---
 status: active
-owner: backend-mlx
-reviewed: 2026-11-25
-summary: Sourced reference for everything Qwen3-TTS reads as text — the ChatML wire format and prefill layouts, the script, the delivery instruction, the voice description, the presets, and the transcript and reference rules for clones — every claim labeled OFFICIAL/RESEARCH/MEASURED-HERE/COMMUNITY/UNVERIFIED.
+owner: backend-and-platform
+reviewed: 2026-12-12
+summary: How 4.0 prepares spoken text, delivery instructions, design descriptions and clone references, plus the 3.x prompt research and its provenance.
 sourceOfTruth:
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSPromptAssembly.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSVoiceClonePrompt.swift
-  - Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSGenerationProfiles.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
+  - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
+  - Sources/QwenVoiceCore/Metal4TokenizerSupport.swift
   - Sources/QwenVoiceCore/GenerationSemantics.swift
   - Sources/QwenVoiceCore/EmotionPreset.swift
   - Sources/QwenVoiceCore/UnsafeSpeechGenerationModel.swift
@@ -17,6 +17,53 @@ sourceOfTruth:
   - docs/audits/2026-11-11-qwen3-tts-quality-report-review.md
 ---
 # Qwen3-TTS Prompting Guide
+
+## Prompt path on main
+
+Use the following order to trace what the 4.0 candidate sends to the model. Public 3.2.1
+and its research notes use earlier implementation names. Keep scripts, prompts, transcripts,
+reference audio and raw diagnostic payloads local.
+
+1. [`GenerationSemantics`](../../Sources/QwenVoiceCore/GenerationSemantics.swift) validates
+   language, mode and instruction fields. Built-in Voice and Voice Design refuse prohibited
+   imitation requests. The spoken-text planner derives the text to synthesize. Use that same
+   text when resolving speech language and assembling the prompt.
+2. [`Metal4GenerationBridge.prepareItem`](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift)
+   checks the single-take budget, resolves clone conditioning when needed and calls
+   `qwen3PromptAssembly`. It records a resolved prompt-assembly digest for Built-in Voice and
+   Voice Design. Clone identity follows the reference fingerprint and conditioning inputs.
+3. [`Metal4TokenizerLoader`](../../Sources/QwenVoiceCore/Metal4TokenizerSupport.swift) loads
+   the local tokenizer. [`Metal4Qwen3PromptAssembler`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift)
+   builds the text and codec prefix. `Metal4Qwen3ChatTemplateText.preparedForTemplate` applies
+   canonical composition and replaces recognized control tokens with spaces before tokenizing.
+
+| Mode | Input and layout |
+| --- | --- |
+| Built-in Voice | Speaker ID and language, plus delivery instruction when supported. An eligible preset can resolve a language-specific instruction. |
+| Voice Design | The voice description and supported delivery style form one instruction. No speaker ID is sent. |
+| Transcript-backed clone | ICL combines the reference transcript and reference codes with the target. After leading whitespace is removed, a target whose first letter is Han or kana receives no extra space. Other targets get one leading space. |
+| Audio-only clone | A speaker embedding conditions the target with trailing text. The prompt has no delivery instruction or reference transcript. |
+
+For Built-in Voice and Voice Design, production single takes use full text in the prefill.
+Long-form segments use trailing text. This choice is independent of whether preview audio
+streams to the UI. The assembler uses a user turn for the optional instruction and an
+assistant turn for the target. Do not add ChatML wrappers to user-facing input. Keep
+interface locale, output language and speaker metadata distinct.
+
+Use `scripts/dev.sh test --metal --only Qwen3SynthesizerMetal4Tests` for the template,
+conditioning and decoder fixtures. Check the [delivery contract](../../config/delivery-instruction-contract.json),
+[model defaults](qwen3-tts-guide.md#sampling-and-reproducibility) and
+[codec reference path](mimi-codec-guide.md#reference-audio) before changing inputs.
+A sample-affecting change requires the [RF-57 screen](tooling-and-evidence.md).
+
+## Historical prompt research
+
+<details>
+<summary>3.x research and implementation notes · reviewed November 2026</summary>
+
+> **Historical scope.** Throughout this appendix, “current”, “shipping” and all source line
+> numbers refer to the 3.x implementation. Read those files at Git tag `v3.2.1`. The measurements
+> and diagnostic switches below describe that revision and its predecessors.
 
 A sourced reference for what reaches the model as text: the **wire format** (the ChatML strings and
 the prefill layouts), the **script text**, the **delivery instruction**, the **voice description**,
@@ -81,9 +128,9 @@ Reference and target are tokenized separately and concatenated, so no separator 
 (MQ L2178, L2190-2191, L2207).
 
 `MEASURED-HERE`. This checkout builds the same strings
-([`Qwen3TTS.swift`](../../Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift)
+([`Qwen3TTS.swift`](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift)
 L434-438 for the role and instruct turns, L495 and L532 for the target;
-[`Qwen3TTSPromptAssembly.swift`](../../Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSPromptAssembly.swift)
+[`Qwen3TTSPromptAssembly.swift`](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSPromptAssembly.swift)
 L67 and L80 for ICL; the one ICL difference is a leading space, except before Han or kana, §2.3). Before tokenizing, it
 replaces ChatML, `<tts_…>` and think/tool control tokens in the script, instruction and transcript
 with a space (`Qwen3ChatTemplateText`, `Qwen3TTSPromptAssembly.swift` L488-505), so user text
@@ -1279,3 +1326,5 @@ Community, quality varies:
 - The retired `docs/qwen_tone.md` — the earlier app-facing tone guide superseded by this document
 - [`telemetry-and-benchmarking.md`](telemetry-and-benchmarking.md) — how to run the matrix the §10 experiments need
 - [`../ARCHITECTURE.md`](../ARCHITECTURE.md) §4 — engine core and generation semantics
+
+</details>

@@ -1,7 +1,7 @@
 ---
 status: active
 owner: macos
-reviewed: 2026-11-25
+reviewed: 2026-12-12
 summary: macOS test lanes — deterministic development verification, the platform gate, model fixtures, explicit XCUITest smoke/benchmark/perf acceptance with the ui-perf baseline protocol (copy reports out between runs; discard-and-replace on concurrent use), and crash/profile evidence.
 sourceOfTruth:
   - scripts/macos_test.sh
@@ -50,17 +50,15 @@ purpose (originally adopted under Xcode 26.6, which could compile and then wait 
 spawning `xctest` for these hostless bundles through `xcodebuild`, and retained after the 2026-11-20
 `DW-04` cutover to GA Xcode 27.2), so no `.xcresult` is produced for this lane.
 
-Two of the runtime tests compare the watermark port with fixtures minted from the PyTorch
-reference (`AudioSealParityTests`: the whole-buffer parity test and the windowed-path test). The
-fixtures and the exported generator weights are not committed, so both tests skip unless
-`QWENVOICE_AUDIOSEAL_FIXTURES` names a directory that holds `parity-fixtures.safetensors` and
-`audioseal-generator-fused.safetensors`; ordinary CI never sets it, and there is no default path.
-Export the variable before the lane to run them:
-`QWENVOICE_AUDIOSEAL_FIXTURES=<fixtures directory> scripts/macos_test.sh test`. The verdict says
-which happened in its `audioseal_parity=` line (`ran (2 tests against the reference fixtures)`,
-`skipped (2 of 2 tests: QWENVOICE_AUDIOSEAL_FIXTURES is unset)`, or `not run` when the runtime
-tests never reached them); the line reports and never changes the verdict, and a run that skipped
-them is no parity evidence.
+On the 4.0 candidate, `scripts/dev.sh test --all` includes the host tests and the
+`Qwen3RuntimeTests` facade suite. The runner's `audioseal_parity=` line refers to the retired
+3.x fixture tests. A value of `not run` there does not establish current AudioSeal coverage.
+
+For the current implementation run `scripts/dev.sh test --metal --only AudioSealMetal4Tests`.
+[The Metal suite](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/AudioSealMetal4Tests.swift)
+includes synthetic golden comparisons, windowing, error cases and scratch reuse. The
+installed-weight test is separate and excluded by default. See the
+[testing runbook](testing-runbook.md#metal-4-package-tests) before an installed-model run.
 
 `scripts/macos_test.sh test --coverage` is opt-in and non-blocking: it builds the bundles with
 `-enableCodeCoverage YES` (which flips the shared macOS cache and forces a rebuild, so it is never
@@ -139,9 +137,9 @@ scripts/macos_test.sh tsan
 ```
 
 This lane instruments the deterministic `VocelloCoreTests` bundle, the whole subset
-`config/tsan-policy.json` names. It does not execute the MLX/Metal runtime tests, whose
-lazy graph and single-owner behavior remain covered by their owned deterministic suite. Xcode may
-still compile linked MLX targets while building the test host. The driver launches Xcode's resolved
+`config/tsan-policy.json` names. The standalone Metal and Qwen3 package test suites have
+separate runners. A clean TSan result on the host subset supplies no GPU execution proof.
+The driver launches Xcode's resolved
 `xctest` binary directly with the bundle's own embedded TSan runtime preloaded; repository-owned
 Mach-O files remain arm64-only, while only the named Xcode sanitizer dylib may retain its universal
 toolchain slices.
@@ -477,9 +475,8 @@ and calibrated on `floorTiers` — `floor_8gb_mac` and `iphone_pro` — to `500.
 process form one series in absolute-uptime order; they are never summed.
 Critical pressure, app memory warning/exit, `hardTrim`, or `fullUnload` fails publication, and so
 does a marking peak-equality breach (CP-2: within every take, no post-marking footprint sample may
-exceed the pre-marking peak beyond tolerance, and the exact MLX peak, cumulative since the request
-began, may not rise across the marking pass by more than one page; a marked take whose engine row
-lacks those MLX snapshots fails too — `config/marking-peak-equality.json`). Guarded
+exceed the pre-marking peak beyond tolerance, and the observed allocator peak, cumulative since reset, may not rise across the marking pass by more than one page; a marked take whose engine row
+lacks those allocator snapshots fails too — `config/marking-peak-equality.json`). Guarded
 pressure or `softTrim` publishes only as an explicit warning.
 
 The routine per-tier cache clear (a `trim-action` with source `post-generation` and reason
@@ -521,7 +518,7 @@ would legitimately blind its memory sampler (250 ms on the M6). Publication veri
 from the captured trace and still enforces the unobserved-gap gate unmodified. The default 180-second safety
 cap accommodates a cold long take, while target exit ends recording early. The Metal profile
 (`--kind metal`) uses Apple's `Metal System Trace` template plus `os_signpost` across 1 cold + 1
-warm medium take (120-second default cap) to capture MLX GPU command buffers and shader kernels for
+warm medium take (120-second default cap) to capture Metal 4 command buffers and shader kernels for
 Instruments or `axiom_xcprof` analysis while keeping trace size bounded. `scripts/macos_test.sh
 memory` owns the repeated retained-growth qualification.
 
@@ -562,8 +559,8 @@ model per mode since `RF-59`) with three canonically named
 `retained#0...2` takes per mode (plus the CLI's genuine Custom/Design cold takes) in one process.
 Those retained takes still report their actual engine warm state. Policy
 `retained-memory-v1` compares the first and last completed retained-take footprint within each mode;
-the maximum positive growth must stay at or below 5% of physical RAM. `retained-memory-v2` (MLX
-active growth at the end of each take) is calibrated in `config/memory-qualification-policy.json` at
+the maximum positive growth must stay at or below 5% of physical RAM. `retained-memory-v2` (growth in
+end-of-take active allocator bytes) is calibrated in `config/memory-qualification-policy.json` at
 `growthLimitMB = 16.0` across Custom, Design, and Clone for both macOS (2026-11-14,
 `mac-memory-qualification-20261114-174519-39bd0268`) and iOS (2026-11-21,
 `ios-memory-qualification-20261121-182637-c2b75046`) and gates alongside `retained-memory-v1`

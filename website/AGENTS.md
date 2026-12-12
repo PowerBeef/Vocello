@@ -7,19 +7,26 @@ do not run Swift, iOS, macOS, Xcode, or native-app UI workflows for website-only
 ## Commands
 
 ```sh
-npm --prefix website run dev      # localhost:5173 (short command yield in Codex, IsDaemon in Antigravity)
+npm --prefix website run dev -- --host 127.0.0.1 --port 5173 --strictPort
 npm --prefix website run lint     # site contract, ESLint (eslint.config.js), tsc --checkJs (jsconfig.json)
 npm --prefix website test         # Node contract fixtures + rendered contract
 npm --prefix website run build    # client + SSR + prerender -> website/dist/
 npm --prefix website run review:layouts  # after build, capture all routes at four sizes
 npm --prefix website run check    # lint + test + build + Playwright browser tests
-                                  # (needs Chromium and WebKit once: npm --prefix website exec playwright install chromium webkit; Linux CI uses --with-deps)
-npm --prefix website run preview  # serve production build (use port 4174 with --strictPort; 4173 stays free for Playwright)
+npm --prefix website run preview -- --host 127.0.0.1 --port 4174 --strictPort
 ```
 
 Inside `website/`, omit `--prefix website`. `npm run check` is the final deterministic verdict.
 The parent CI uses the Node/npm identities in `../config/toolchain.json`. Client and transient SSR
-build outputs are generated; do not hand-edit them.
+build outputs are generated. Do not hand-edit them. Keep the npm lock in sync with the manifest.
+`@types/react`, `@types/react-dom` and `globals` accept patch updates. Keep Playwright, ESLint,
+its plugins and TypeScript exact. Preserve existing React, Vite and analytics ranges.
+
+Check `scripts/dev.sh doctor --json` first. Browser downloads require explicit approval.
+See [local browser setup](README.md#commands) for Chromium and WebKit. A clean `npm ci` removes
+the checkout-local browser cache. Linux CI uses `--with-deps`.
+Start interactive servers with a short command yield in Codex and stop them after use.
+Keep port 4173 free for Playwright.
 
 ## Tool routing
 
@@ -51,7 +58,7 @@ build outputs are generated; do not hand-edit them.
   `search_vercel_documentation`) and `vercel-plugin` skills/subagents (`deployment-expert`,
   `performance-optimizer`, `ai-architect`) are allowed for diagnostics; any mutating `vercel-plugin_vercel`
   MCP action (deploys, rollbacks, promotions, env/domain/firewall edits, sandboxes) or `vercel` CLI
-  command requires an explicit maintainer request (`force_ask`).
+  command requires an explicit maintainer request. Antigravity uses `force_ask`. Codex notices do not block execution.
 
 ## Architecture
 
@@ -88,7 +95,7 @@ Keep content in the existing boundaries:
 - `src/components/Waveform.jsx`: Listen-row waveform primitive.
 - `src/data/workflows.js`: the three modes the switcher shows, with the app's short tab names.
 - `src/data/samples.js`: samples, delivery labels and groups, and colors. The samples predate 3.0;
-  never present them as 3.0 takes.
+  never present them as samples of a current release.
 - `src/data/whatsnew.js`: the release's What's new entries (`WHATS_NEW_VERSION`, `HIGHLIGHTS`,
   `IPHONE_NOTE`, `UPGRADE_NOTE`, `QUALITY_NOTE`), drawn from `../docs/releases/`.
 - `src/data/cli.js`: the command line section's install, uninstall, and MCP setup commands, quoted
@@ -123,11 +130,13 @@ Four layout tiers are owned by `DESIGN.md` and implemented at the top of `src/si
   children cannot overflow.
 - `tests/layout-matrix.spec.mjs` (widths, devices and pure checks in
   `scripts/browser-smoke-contract.mjs`) checks every page across all tier edges and landscape sizes
-  in Chromium plus real iPhone/iPad descriptors in WebKit.
+  in Chromium plus emulated iPhone and iPad layouts in WebKit. This suite does not run on physical devices.
 
 ## Content accuracy
 
-Existing copy is not evidence. Verify every product claim against the parent repository:
+The public site describes stable 3.2.1. The 4.0.0 Metal 4 code on `main` is an unpublished
+candidate. Keep preview measurements and capabilities separate from stable availability.
+Verify every product claim against the parent repository.
 
 | Claim | Authority |
 | --- | --- |

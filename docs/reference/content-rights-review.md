@@ -1,8 +1,8 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-29
-summary: The maintainer's recorded privacy, region and content-rights decisions for the 3.2 App Store submission, with the evidence behind them for model artifacts, built-in voice previews, marketing audio, product artwork and the App Store Connect declarations.
+reviewed: 2026-12-12
+summary: The maintainer’s 3.x privacy and content-rights decisions, the assets they covered and the limits of the North American model-download evidence.
 sourceOfTruth:
   - config/third-party-attribution-policy.json
   - Sources/Resources/qwenvoice_production_model_catalog.json
@@ -16,13 +16,11 @@ This is a decision packet, not legal advice or an independent status authority. 
 machine-readable contracts, and `config/roadmap.json` remain authoritative. A source-proven fact does
 not become a qualified legal conclusion merely because it is recorded here.
 
-Apple's [upload requirements](https://developer.apple.com/news/upcoming-requirements/) were rechecked
-September 6: iOS uploads require Xcode 26 or later and the iOS 26 SDK or later. CI's pinned
-Xcode 27.2 (`config/toolchain.json`) and the matching local Xcode 27.2 both clear that minimum;
-signed-candidate verification is still separate. Apple's
-[privacy definition](https://developer.apple.com/app-store/app-privacy-details/) still requires
-consideration of third-party partner collection. No disclosure decision is inferred from local
-inference alone.
+The September 6 review recorded the [upload requirements](https://developer.apple.com/news/upcoming-requirements/)
+and [privacy definitions](https://developer.apple.com/app-store/app-privacy-details/) used for
+that submission cycle. Check the candidate against the applicable requirements before
+submitting. `config/toolchain.json` pins Xcode 27.2 for this checkout. The signed build and
+the actual data flows, including third-party practices, require separate review.
 
 ## Maintainer decisions of 2026-10-12
 
@@ -64,22 +62,15 @@ code, an SDK, an account, analytics, or a non-Apple purchase path.
 
 ### ASR-09: model downloads are verified for North America only
 
-Live App Store Connect currently holds **147 territories** (27 EU territories excluded 2026-10-27
-under `BKL-41` and China Mainland `CHN` excluded 2026-11-25 under `RF-73`). On 2026-11-29, EU DSA
-Trader verification was submitted (`En cours de vérification`) and the maintainer decided to wait
-1–3 business days for EU DSA approval and enable the 27 EU territories on both app and export IAP
-before submitting `3.2.0` at **174 territories** (keeping China Mainland `CHN` excluded; live App
-Store Connect state lives in
-[`ios-appstore-submission.md` §1](ios-appstore-submission.md#1-privacy--compliance-app-store-connect)).
-Download verification covers North America only, where App Review runs.
-- **Existing evidence:** the North America proof of 2026-09-01 (full digests of the three largest
-  iOS files) is the evidence class.
-- **Before submission:** one fresh full-artifact North America proof runs within its 24-hour
-  freshness window. It downloads the 3.2 hybrid catalog (about 6.70 GB total across the three modes,
-  about 5.34 GB unique deduplicated bytes with the shared speech tokenizer) and needs the
-  maintainer's go.
-- **Residual risk, accepted:** Europe and East Asia are unverified. Hugging Face serves through a
-  global CDN, and support reports from those regions are the monitor. No paid regional hosts are used.
+`ASR-09` closed with a North American range and full-digest check on 2026-12-04 for
+3.2.0. The 24-hour proof has expired. Europe and East Asia were outside the test scope.
+Enabling the EU-27 for the app and the export purchase on December 9 (`BKL-41`) changed
+availability without extending that evidence. See the [recorded account state](ios-appstore-submission.md#1-privacy--compliance-app-store-connect)
+and [dated checkpoints](../development-progress.md).
+
+For a new submission, check the candidate catalog and the release plan. Schedule any
+required fresh proof within its validity window. Full-artifact downloads require explicit
+authorization. Keep regional gaps visible in the result.
 
 ### ASR-04: per-asset attestations from the maintainer
 
@@ -136,7 +127,9 @@ have the necessary rights or otherwise be legally permitted to use that content.
 
 This matrix records each surface's evidence and decision before closure. ASR-04 closed on
 2026-11-01 with the maintainer's attestation `ASR04-2026-11-01`, which covers every row (see
-below), so a "pending" in this table is history, not open work.
+above). The pending decisions in this table describe the original review. For 4.0,
+[the Metal 4 package](../../Packages/VocelloMetal4Core/README.md) supplies the watermark
+generator. Check the actual code, weights and notices against the recorded scope before reuse.
 
 | Surface | Source-proven evidence | Current decision | Qualified reviewer and closure evidence |
 | --- | --- | --- | --- |
@@ -196,7 +189,7 @@ privacy, financial and regional account fields.
 
 ## Consolidated RF-02 decision checkpoint
 
-This section records the dated basis and owner class for each decision packet; **live App Store
+This section records the dated basis and owner class for each decision packet; **the recorded App Store
 Connect state** (version record, age rating, territories, IAP status, export compliance, and build
 numbers) lives solely in
 [`ios-appstore-submission.md` §1](ios-appstore-submission.md#1-privacy--compliance-app-store-connect)
@@ -204,11 +197,11 @@ and is not duplicated here.
 
 | Decision and authority | Owner class | Recorded basis and closure boundary |
 | --- | --- | --- |
-| Download-provider processing and privacy labels — ASR-02 | Maintainer (decided 2026-10-12 without paid counsel) | **Decided 2026-10-12:** App Privacy is Data Not Collected on the source facts recorded under ASR-02 above (static CDN downloads only, Guideline 5.1.2(i) clarified in `privacy/index.html` under `RF-73`). Live label and URL readback live in [`ios-appstore-submission.md` §1](ios-appstore-submission.md#1-privacy--compliance-app-store-connect). |
+| Download-provider processing and privacy labels — ASR-02 | Maintainer (decided 2026-10-12 without paid counsel) | **Decided 2026-10-12:** App Privacy is Data Not Collected on the source facts recorded under ASR-02 above (static CDN downloads only, Guideline 5.1.2(i) clarified in `privacy/index.html` under `RF-73`). See the dated label and URL readback in [`ios-appstore-submission.md` §1](ios-appstore-submission.md#1-privacy--compliance-app-store-connect). |
 | Model redistribution, notices, previews, marketing audio and artwork — ASR-04 | Maintainer / asset owner | **Done 2026-11-01:** attestation `ASR04-2026-11-01` (above), reflected in `config/third-party-attribution-policy.json` (`RF-73` added `auxiliaryModelWeights` for Meta AudioSeal `MIT`). |
-| Source/account version and build — ASR-08 | Release maintainer | **Done 2026-10-14** (initial version record replaced 1.0 draft). Live version/build state and the pre-archive read-only unused-build check live in [`ios-appstore-submission.md` §1 & §4](ios-appstore-submission.md#1-privacy--compliance-app-store-connect). |
+| Source/account version and build — ASR-08 | Release maintainer | **Done 2026-10-14** (initial version record replaced 1.0 draft). See the release record and pre-archive unused-build check in [`ios-appstore-submission.md` §1 & §4](ios-appstore-submission.md#1-privacy--compliance-app-store-connect). |
 | Distribution profile and entitlements — ASR-10 | Signing / release owner | **Done 2026-10-24:** first verified signed IPA (build 24); every later candidate repeats `verify_ios_release_artifacts.py`. |
-| Age rating, content declaration, encryption, territories, and account agreements — ASR-11 / RF-02 | Account holder / maintainer | `USES_THIRD_PARTY_CONTENT` declared (2026-08-27); `ITSAppUsesNonExemptEncryption=false` declared in source; `RF-62` closed 2026-11-27 (`13+`, `sharedLocation: false`, `datingAndRelationships: false` API-verified); Paid Apps agreement, tax forms, and banking became Active on 2026-11-27 with Apple Small Business Program submitted (private receipts stay off-Git). Live ASC state and remaining `ASR-11` checks live in [`ios-appstore-submission.md` §1](ios-appstore-submission.md#1-privacy--compliance-app-store-connect). |
+| Age rating, content declaration, encryption, territories, and account agreements — ASR-11 / RF-02 | Account holder / maintainer | `USES_THIRD_PARTY_CONTENT` declared (2026-08-27); `ITSAppUsesNonExemptEncryption=false` declared in source; `RF-62` closed 2026-11-27 (`13+`, `sharedLocation: false`, `datingAndRelationships: false` API-verified); Paid Apps agreement, tax forms, and banking became Active on 2026-11-27 with Apple Small Business Program submitted (private receipts stay off-Git). `ASR-11` closed for that release. See candidate checks in [`ios-appstore-submission.md` §1](ios-appstore-submission.md#1-privacy--compliance-app-store-connect). |
 
 Apple's [privacy definitions](https://developer.apple.com/app-store/app-privacy-details/) require
 considering third-party practices and retention beyond real-time request service. Hugging Face's
@@ -229,8 +222,7 @@ Use the decision rows above as one maintainer checkpoint, not repeated account p
 2026-10-12 the maintainer records these decisions directly; no paid reviewer is engaged. The account
 holder supplies pricing, territories, review contact and applicable agreement/regional decisions;
 the signing owner authorizes candidate operations separately. Record only sanitized decision, date,
-scope and evidence digest in the repository; private correspondence stays untracked. A missing
-response keeps its item (ASR-04, ASR-11) blocked, not implicitly approved.
+scope and evidence digest in the repository; private correspondence stays untracked. Reopen any decision affected by a scope change. A missing response cannot authorize that change.
 
 ASR-09 verifies North America only for 3.x (see the 2026-10-12 decisions above). Run its
 full-artifact host proof only near submission: its freshness window is **24 hours**. Do not purchase

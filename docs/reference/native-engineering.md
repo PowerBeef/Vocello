@@ -1,8 +1,21 @@
 ---
 status: active
 owner: backend-and-platform
-summary: Native engineering rule for the Metal 4 engine, macOS app and iOS app; Antigravity loads it on demand through .agents/plugins/vocello/rules/native.md when matching files are touched.
-reviewed: 2026-12-10
+summary: Native engineering rules for the Metal 4 runtime, macOS, iOS, Swift isolation and the separate synthetic and product test lanes.
+reviewed: 2026-12-12
+sourceOfTruth:
+  - project.yml
+  - Packages/VocelloMetal4Core/Package.swift
+  - Packages/VocelloQwen3Core/Package.swift
+  - Sources/QwenVoiceCore/NativeRuntimeFactory.swift
+  - Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift
+  - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
+  - Sources/Services/MacEngineBootstrap.swift
+  - Sources/iOS/IOSAppBootstrap.swift
+  - Sources/iOS/TTSEngineStore.swift
+  - Sources/SharedSupport/Services/GenerationPersistence.swift
+  - config/concurrency-safety.json
+  - config/swift-dependency-update-policy.json
 ---
 # Native rule — engine, macOS app, iOS app
 
@@ -10,7 +23,8 @@ References, read only what the change needs: `docs/reference/performance-guide.m
 `docs/reference/macos-app-guide.md`, `docs/reference/ios-app-guide.md`,
 `docs/reference/localization.md`, `docs/reference/qc.md` (audio QC), `docs/ARCHITECTURE.md`
 (`docs/reference/mlx-guide.md` is historical 3.x MLX reference only).
-Verification: `scripts/dev.sh test` (macOS unit and owned-runtime tests), `scripts/dev.sh ios`
+Verification uses `scripts/dev.sh test --all` (Mac unit and Qwen3 facade tests),
+`scripts/dev.sh test --metal` (synthetic Metal 4 XCTest) and `scripts/dev.sh ios`
 (generic device-SDK compile). Push CI, and `dev.sh check` when UI-test sources or `project.yml`
 change, compile the XCUITest bundles but never run them (routing:
 `docs/reference/development-workflow.md`, Daily loop). Use the smallest relevant
@@ -51,25 +65,25 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
 - **Sampling is request-local.** Every request gets an effective seed and deterministic GPU
   Philox4x32-10 sampling state (`Metal4TalkerEngine` / `Metal4TalkerBatchSession`); never introduce
   process-global RNG state.
-- **Actor-owned surfaces.** Prepared-model loading, metadata, priming and clone-artifact persistence are
-  actor-owned public surfaces; the legacy compatibility SPI is retired. Reserved / generating / aborting
-  ownership is explicit: open fails once abort owns the reservation and duplicate aborts join one
-  finalization. Clone prompt tensors stay actor-owned behind epoch-bound handles.
-- **Relief and unload are the host's, not the actor's.** `MLXTTSEngine` closes its own admission gate,
-  waits for the running model operation, then calls `NativeEngineRuntime.trimMemory` or `unloadModel`.
-  A hard trim clears the host's clone conditioning (its cached handles included), the prewarm marks, the
-  MLX buffer cache and the Qwen3 runtime caches, and keeps the weights. A full unload drops
-  `MLXModelLoadCoordinator`'s reference to the loaded model, and the `VocelloQwen3Engine` actor and its
-  clone handles go with it; every load makes a new actor. A Mac clears the runtime caches for memory
-  relief only (a hard trim, or the full unload a trim asked for) and keeps them across an idle or
-  explicit unload; the iPhone clears them at every unload, failed load and hard trim. After a hard trim
-  the actor still holds its one clone record until the next handle replaces it or the model unloads.
-  The actor's own `observeMemoryPressure`, `relieveMemory`, `unload` and
-  `acknowledgeProductFinalizationAndRelieveMemory` are internal to the package and run in its tests
-  only: do not describe them as the product's mechanism, and route the product through them only as a
-  planned change with its own evidence.
-- **Decoder drift.** `Qwen3TTSSpeechTokenizer` uses input-side overlap-and-discard; do not change the
-  output side.
+- **Production ownership.** `NativeRuntimeFactory.make` installs `Metal4MemoryAllocatorBackend`.
+  The product initializer of `MLXTTSEngine` enables `Metal4SpeechEngineActor`, which owns the
+  runtime, loaded synthesizer, bounded clone-prompt LRU and standalone marker. Route synthesis
+  through `Metal4GenerationBridge`. The compatibility facade retains lifecycle contracts and
+  tests. Its reservation, duplicate-abort and epoch-bound handle rules still apply there.
+  Never treat the injected non-Metal test path as a second shipping engine.
+- **Pressure and idle.** `MLXTTSEngine` controls admission and quiescence. The Metal 4 soft
+  trim clears prefix, primed decoder and clone caches. A hard trim asks the actor to hibernate,
+  drain outstanding submissions, release residency and keep metadata when safe. A poisoned
+  runtime retires. Full unload drops the synthesizer and load key and advances the host unload
+  epoch. Ordinary Mac idle expiry unloads to release the host lease. The iOS phone tier can
+  hibernate at idle. `Metal4MemoryAllocatorBackend.clearCache()` is a no-op. Its reported
+  cache limit is a policy value, and its allocator cache byte count stays zero.
+- **Decoder continuity.** Keep the streaming state, history updates, chunk boundaries and
+  final flush in `Metal4MimiDecoder` and `Metal4Qwen3Synthesizer` consistent. The v2 derived
+  cache holds FP16 matrix data and FP32 auxiliary tensors. It is rebuildable, separate from
+  the verified model and excluded from backup. See the [codec guide](mimi-codec-guide.md).
+  Sample changes require preregistered RF-57 evidence.
+
 - **Convergence authority.** `config/runtime-refactor-contract.json` `phaseStatus` is the only per-phase
   status; do not restate it in prose.
 - **Diagnostics fail closed.** Every production-affecting environment key is registered in
@@ -112,14 +126,10 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
   engine process must not be reintroduced. Views inject the store as `@EnvironmentObject`; the root
   shell subscribes to `snapshotChanges` with `onReceive` and never reads the store in `body`
   (W1-D/W2-A).
-- **Memory relief is in-process.** The engine's own kernel-pressure responder trims caches and never
-  unloads the weights; the store's `MacMemoryBudgetPolicy` gates admission on footprint and Metal working
-  set and fully unloads at its critical band, which also clears the Qwen3 runtime caches; idle unload
-  keeps those caches and follows
-  `NativeMemoryPolicyResolver`; `MacWarmupAdmissionPolicy` defers proactive warms. Every tier, the
-  high-memory Mac included, idle-unloads and answers pressure; warms follow Studio intent, never
-  browsing, and a cancelled warm or prime re-arms idle unload (AUD-10). No hard
-  `Memory.memoryLimit` on macOS.
+- **Memory relief is in-process.** `MacMemoryBudgetPolicy` gates admission on footprint and Metal
+  working set and can require a full unload. `NativeMemoryPolicyResolver` sets idle policies.
+  `MacWarmupAdmissionPolicy` defers proactive warms. Keep pressure handling on every tier,
+  including high-memory Macs. Warm from Studio intent and re-arm idle unload after cancellation.
 - **Liquid Glass is gated.** Every glass surface renders through `GatedGlass` (`Views/Theme/MacGlass.swift`;
   `macGatedGlass` / `macSubtleGlassSurface` wrap the shared `VocelloGlassSurface` body): the
   `generationPerformanceGate` value, Reduce Transparency and the solid fallback live in one place.
@@ -165,8 +175,9 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
   attempt token; stale callbacks, overlapping starts and duplicate cancellations are rejected; a
   cancelled take never lands in History.
 - **One short-form executor** (`IOSSingleTakeGenerationExecutor`) owns timeline, engine, cleanup,
-  playback, persistence and export; long-form projects run sequential streaming takes through
-  `IOSLongFormProjectRunner`, whose platform side effects (waveform seed, diagnostics mirror,
+  playback, persistence and export. `IOSLongFormProjectRunner` executes sequentially on iOS
+  and floor-tier Macs. On larger Macs, it can group up to four consecutive unsaved segments.
+  Its platform side effects (waveform seed, diagnostics mirror,
   export, haptics, presentation copy) go through `IOSLongFormPlatformHooks`
   (`IOSStudioLongFormPlatformHooks` on iOS; macOS compiles the file by path with its own adapter);
   the player and the shared timeline, History and output location go through

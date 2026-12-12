@@ -1,7 +1,7 @@
 ---
 status: active
 owner: ios
-reviewed: 2026-11-27
+reviewed: 2026-12-12
 summary: Consolidated iPhone app map — every screen, element, and option from the user view, and how XCUITest drives each via stable identifiers on the paired physical device.
 sourceOfTruth:
   - Sources/iOS
@@ -15,8 +15,9 @@ sourceOfTruth:
 
 A consolidated map of the Vocello iOS app: what every screen/element/option does (user
 view) and how XCUITest drives it (stable identifier → action → expected). Use this to understand the
-app before touching `Sources/iOS/`. All iOS UI work runs on a paired physical device; MLX cannot
-initialize on the iOS Simulator.
+app before touching `Sources/iOS/`. Run iOS UI validation through the repository's XCUITest lanes on a
+paired physical iPhone. `scripts/dev.sh ios` verifies compilation against the device SDK.
+Simulator routes are unsupported.
 
 > **Where this fits:** this is the canonical "what the app is + how to drive it" reference.
 > The testing strategy lives in [`testing-runbook.md`](testing-runbook.md);

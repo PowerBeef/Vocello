@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-10
+reviewed: 2026-12-12
 summary: Live App Store listing record for Vocello for iPhone 3.2.1 (READY_FOR_DISTRIBUTION across 174 territories including EU-27, 12 locales) plus the unpublished 4.0.0 Metal 4 draft notes ahead of v4.0.0-ios.1 submission. Any update to App Store Connect requires an explicit maintainer request.
 sourceOfTruth:
   - config/public-product-facts.json
@@ -16,7 +16,9 @@ sourceOfTruth:
 # App Store listing: Vocello for iPhone (3.2.1 live; 4.0.0 draft)
 
 **Status: Vocello 3.2.1 (build `36`, `v3.2.1-ios.3`, version ID `f9ab64b0-9ebc-4e65-9579-cb7d3e914d68`) is live on the App Store (`READY_FOR_DISTRIBUTION`, released 2026-12-10) across `174` territories including all 27 EU member states (`CHN` excluded; EU DSA trader contact verified 2026-12-09 under `BKL-41`) and localized across 12 App Store locales, alongside `Design & Clone Export` (`6809878634`, `APPROVED`).**
-Vocello 4.0.0 (`v4.0.0-ios.1`, build `37+`) is unpublished and still in qualification (`R400-09`); its draft updates live below under [Draft updates for upcoming Version 4.0.0](#draft-updates-for-upcoming-version-400-unpublished) and must NOT be uploaded to App Store Connect until exact-tag UI qualification completes and the maintainer explicitly requests submission.
+The [4.0.0 draft](#draft-updates-for-upcoming-version-400) is unpublished. `project.yml`
+currently specifies build `37`. `v4.0.0-ios.1` is a prospective tag. Use exact-tag results
+and obtain explicit authorization before any App Store Connect write.
 Keep this file and [`ios-appstore-submission.md`](ios-appstore-submission.md) in step with live App Store Connect state.
 
 The copy follows `website/PRODUCT.md`:
@@ -112,27 +114,36 @@ names only descriptively.
 Vocello 3.2.1 improves reliability, Voice Cloning prompt reuse, accessibility hit targets across all ten interface languages, and offline export behavior. Your installed 3.2 models stay ready with no new download.
 ```
 
-## Draft updates for upcoming Version 4.0.0 (unpublished, pending `v4.0.0-ios.1` qualification)
+## Draft updates for upcoming Version 4.0.0
 
-Before submitting `v4.0.0-ios.1` to App Store Connect (requires explicit maintainer request after exact-tag UI benchmark and qualification pass):
+Confirm the actual tag and build. A candidate upload starts processing. Validate
+[the promotion manifest](quality-promotion.md) before submitting to App Review.
+Each external action needs explicit authorization.
 
-- **Description updates (Guideline 2.3.1(a)):**
-  - Replace `"running locally on Apple Silicon in Swift and MLX"` with `"running locally on Apple Silicon in Swift and Metal 4"`.
-  - Replace the measured iPhone 17 Pro median real-time factor (`0.59` from 3.2) with the exact-tag `v4.0.0-ios.1` `ios-xcui-benchmark` median RTF once recorded, and note the dramatically lower active memory footprint (`~227-443 MB` in pre-tag `R400-09` qualification) with zero model re-download for existing `3.2.x` users.
-- **What's New draft (4.0.0, en-US, to localize across all 12 App Store locales before submission):**
+- Change the engine description to “running locally on Apple silicon in Swift and Metal 4.”
+- Use the exact candidate's canonical iPhone UI benchmark before quoting a new median
+  real-time factor. The 3.2 result of `0.59` and pre-tag memory runs answer different
+  questions. Omit a number if the matching evidence is missing.
+- Localize the following draft across the 12 store locales after review.
 
 ```text
-Vocello 4.0 moves to a brand-new native Swift and Metal 4 speech engine built specifically for Apple Silicon. Cold model loads and post-take AudioSeal marking are faster, active app memory drops substantially across Built-in Voice, Voice Design and Voice Cloning, and your installed 3.2 models stay ready with no re-download. Note: Vocello 4.0 uses a new deterministic Metal 4 sampler, so seeds pinned in 3.2 or earlier will not reproduce the same takes in 4.0; seeds pinned in 4.0 reproduce reliably in 4.0.
+Vocello 4.0 brings a new local speech engine built with Swift and Metal 4. Keep using the models you installed with 3.1 or 3.2, along with your saved voices, settings and History. The new engine handles sampling differently, so using a seed from an earlier version will produce a different take.
 ```
 
-- **App Review notes updates (4.0.0):**
-  - Replace MLX references with `"the bundled native Swift 6 and Metal 4 runtime (`VocelloMetal4Core` with ahead-of-time compiled `default.metallib`, zero `.metal` sources, zero `_dlopen`)"`.
-  - Update territory scope to `174 territories (all 27 EU member states live; China Mainland excluded)` and attach the fresh `4.0.0` `RF-66` demo video and exact `4.0.0` build number.
+For the review notes, describe the bundled native engine and compiled shaders. Check current
+territory coverage, including both the app and export purchase, and provide the reviewed
+candidate demo and exact build number. Keep the older recording as historical evidence.
 
-## App Review notes (live 3.2.1 / 3.2.0 baseline, <= 4000 UTF-8 bytes)
+## App Review notes
 
-For App Review Information → Notes (limit: **4,000 UTF-8 bytes**). No demo account is needed. The
-download requirement is spelled out so the app is not judged non-functional under Guideline 2.1.
+**Archived 3.2.0 wording. Do not paste this block into a new submission.**
+The December 9 [3.2.1 checkpoint](../development-progress.md) records updated review notes
+(3,894 UTF-8 bytes) and the demo attachment. The older example below predates EU availability
+and the Metal 4 migration. For 4.0, use the actual candidate, current availability, fresh
+attachment and verified catalog sizes. Keep the resulting notes within 4,000 UTF-8 bytes.
+
+<details>
+<summary>Archived App Review example for 3.2.0</summary>
 
 ```text
 Purpose and audience (2.1/4.3): Vocello is a local voice studio for creators, narrators, podcasters, and writers needing offline voiceovers without cloud uploads, accounts, or subscriptions. Unlike cloud TTS readers, it combines Built-in Voices, natural-language Voice Design, consented Voice Cloning, long-form per-segment editing, and seed pinning on local MLX. No weights are bundled; no login is needed.
@@ -148,21 +159,20 @@ Review on iPhone 15 Pro or later, or an eligible Apple silicon/A17 Pro iPad (8 G
 Safeguards, external services (2.5.2/5.1.2(i)), and rights (4.1/5.2). Single-user local tool with no accounts, backend, feed, or third-party AI APIs: Hugging Face serves immutable static safetensor weight data only (never executable code), SHA-256 verified and run solely by the bundled MLX runtime; zero scripts, descriptions, recordings, transcripts, or audio leave the device unless exported or backed up by iOS. Regional scope: 147 territories (China Mainland excluded; EU-27 pending DSA), identical behavior everywhere. Shipping builds compile out internal diagnostics, debug/harness symbols, and QVOICE_*/QWENVOICE_* env reads (2.5.19). Celebrity impersonation prompts are refused across all 10 languages; spoken scripts stay unfiltered as a private local editor. Every generated WAV carries a mandatory inaudible AudioSeal watermark (fixed non-identifying payload) and WAV LIST/INFO provenance inspectable with open-source AudioSeal tools (post-export transcoding may degrade it), disclosed in Settings > Privacy & Permissions with Privacy Policy and Terms (https://vocello.vercel.app/terms/). Settings > About links Help & Support (https://vocello.vercel.app/support/), Report an Issue (https://vocello.vercel.app/support/#report, zero upload), and Open Source & Licenses. Ownership (4.1/5.2): the Apple Developer account holder is sole author/owner of Vocello for Mac (github.com/PowerBeef/Vocello), vocello.vercel.app, and PowerBeef02 Hugging Face repos. Licenses: Qwen3-TTS (Apache-2.0), Meta AudioSeal (MIT), original artwork, generated previews. If revisions are needed, please list all findings together so every item can be resolved in one pass.
 ```
 
-Before pasting, confirm EU-27 is enabled on both app and export IAP (174 territories) once EU DSA
-verification finishes, optionally append an unlisted backup URL beside Attachment if desired
-(keeping the total `<= 4,000` UTF-8 bytes), recheck the three byte counts against the candidate's
-catalog, and close ASR-09's fresh North America download proof (see
-[`ios-appstore-submission.md`](ios-appstore-submission.md) §2 for the storage and region reasoning).
+</details>
+
+Check both the app and export purchase in App Store Connect before using any new wording.
+See the [submission checklist](ios-appstore-submission.md#2-app-review-notes-and-attachment)
+for the storage and download evidence.
 
 ## Export purchase: Design & Clone Export
 
-Entered in App Store Connect on 2026-11-10 at the maintainer's request and read back:
+The product was entered on November 10 and approved with the initial iOS release.
+The December 9 readback confirmed **174 territories** for both app and purchase, including
+the EU-27. China Mainland (`CHN`) remained excluded. `BKL-41` is closed.
 
-- **Availability:** currently **147 territories** on both app and export purchase (`CN` and EU-27
-  excluded, `KR` enabled). Before submitting `3.2.0`, once EU DSA Trader verification completes
-  (`BKL-41`), enable the 27 EU territories on **both** the app and this export purchase (`174`
-  territories, using Apple's automatic EUR/regional pricing schedules).
-- **Review note (4000):** updated for 3.2.0 Share label and one-tap Export Now.
+The following 3.2.0 review text documents the Share label and one-tap Export Now behavior.
+Recheck those steps against the actual candidate before reuse.
 
 ```text
 Design & Clone Export is a one-time, non-consumable purchase. It unlocks exporting audio made with Voice Design and Voice Cloning through the share sheet. Generation, listening, History, Saved Voices and exporting Built-in Voice takes are free and need no purchase.
@@ -183,17 +193,15 @@ on the phone (RF-12), and one account step is RF-02's.
   such as "Vocello runs the open-source Qwen3-TTS models locally in Swift and Metal 4" (for 4.0.0) may be added on request.
 - **Speaker names:** none appear here; ASR-04's confirmation 13 (2026-11-01) covers presenting them
   in the app.
-- **The purchase line:** it describes Design & Clone Export as offered; `RF-02`'s Paid Apps
-  agreement became Active on 2026-11-27, and the product ships once attached to the 3.2.0 version
-  submission with its review screenshot (`RF-12`).
+- **The purchase line** describes the approved Design & Clone Export non-consumable.
+  Verify the actual localized StoreKit display price and current availability before changing it.
 - **The limitations paragraph:** kept short, in line with the release notes' known limitations.
 
 ## Not drafted here
 
-- Screenshots: ASR-05 takes them from the signed candidate on the iPhone 17 Pro, as one 6.3-inch set
-  (1206×2622), the iPhone size Apple's specifications require. Apple's page also still calls the
-  6.5-inch size required when no 6.9-inch set is present, so the media manager settles it at upload.
-  [`ios-appstore-submission.md`](ios-appstore-submission.md) §3 owns the rule.
+- Screenshots come from the signed candidate. Verify the target devices, supported sizes,
+  locales and media in App Store Connect for each submission. Follow
+  [the submission runbook](ios-appstore-submission.md#3-screenshots--metadata).
 - The copyright line (entered during the explicit 3.2.0 App Store Connect metadata update). Category
   (Productivity / Utilities) was set under RF-02 (2026-10-12 / 2026-11-04) and age rating is
   complete at `13+` (`RF-62` closed 2026-11-27 with `Shared Location = No` and `Dating and

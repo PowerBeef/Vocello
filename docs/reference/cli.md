@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-10
+reviewed: 2026-12-12
 summary: The vocello CLI, the user-facing generation surface and deterministic benchmark/test driver over the same in-process engine as the app.
 sourceOfTruth:
   - project.yml
@@ -72,17 +72,17 @@ records; the -Onone `cli` build is for development and functional runs.
 
 `build/vocello` is the public symlink to the real binary under the policy-owned
 `build/cache/xcode/macos/…` (-Onone) or `build/cache/xcode/macos-optimized/…` (`cli-optimized`) product tree.
-MLX and the SwiftPM resource bundles are found beside the executable as it was loaded, which through a
-link is the link's folder, so a `vocello` started through any link (this one, the installer's
-`/usr/local/bin/vocello`, an MCP client's configured path) first execs the real binary, keeping its
-arguments, environment and process id; the adjacent MLX shader bundle (`default.metallib`) then stays
-reachable from any working folder. **Do not copy only the binary**: keep the adjacent resource
+The CLI resolves the real executable and re-execs it when started through a symlink,
+including the installer's `/usr/local/bin/vocello` link. This preserves the process ID,
+arguments and environment and makes the adjacent resources discoverable from other working
+directories. In 4.0 the shader library is `VocelloMetal4Shaders.bundle/default.metallib`.
+**Do not copy only the binary**: keep the adjacent resource
 bundles and catalogs. The release workflow stages a complete `Vocello CLI` folder in a separate
 `<desktop-output-name>-cli.dmg`; copy the whole folder to any user-owned location and invoke the
 quoted executable path. No checkout, Python, privileged install, Homebrew formula, or shell-profile
 edit is needed for that payload. Model weights remain separate, explicitly installed data.
 
-`scripts/cli_package.py` inventories the executable, source-bound catalogs, MLX shader and dependency
+`scripts/cli_package.py` inventories the executable, source-bound catalogs, Metal 4 shader and dependency
 resources, and existing governed license/NOTICE material. It rejects missing/stale resources,
 extra executable code, symlinks, digest drift, or mismatched source/version/build identity. Packaging
 explicitly copies the catalogs because Xcode's tool product does not reliably emit those resource

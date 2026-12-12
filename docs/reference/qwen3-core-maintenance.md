@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-10
+reviewed: 2026-12-12
 summary: Maintaining the owned Qwen3 core package — zero-MLX contract posture alongside VocelloMetal4Core, the authority order of its contracts, and the review checklist guarded by `scripts/qwen3_core_contract.py`.
 sourceOfTruth:
   - Packages/VocelloQwen3Core/Package.swift
@@ -22,10 +22,10 @@ for typed model-bundle, capability, sampling, memory, session, clone-prompt mani
 audio-marking contracts (`scripts/qwen3_core_contract.py`), while `VocelloMetal4Core` executes all
 GPU inference. See the [owned Qwen3 runtime ADR](../decisions/owned-qwen3-runtime-monorepo.md).
 
-What this doc does not cover: MLX semantics, error scopes and the dependency pins are
-[`mlx-guide.md`](mlx-guide.md)'s; the model, its generation semantics and the parity ledger are
-[`qwen3-tts-guide.md`](qwen3-tts-guide.md)'s; the tracked upstreams and their review points are
-[`UPSTREAM.md`](../../Packages/VocelloQwen3Core/UPSTREAM.md)'s.
+See the [model guide](qwen3-tts-guide.md), [performance guide](performance-guide.md),
+[upstream review points](../../Packages/VocelloQwen3Core/UPSTREAM.md) and
+[Swift dependency policy](../../config/swift-dependency-update-policy.json). The
+[MLX guide](mlx-guide.md) describes 3.x only.
 
 ## Authority
 
@@ -38,62 +38,39 @@ Use these sources in order:
 5. `PERFORMANCE.md`, `CLONE_ARTIFACT_FORMAT.md` and the Qwen and codec guides for design narrative.
 6. Dated audits only for research context.
 
-`QwenVoiceCore` owns application engine coordination. The core package owns Qwen3 model loading,
-sampling, streaming, Mimi decoding and clone artifacts. `QwenVoiceBackendCore` is the narrow
-app-owned policy and provenance vocabulary between those layers; it does not re-export MLX or
-MLXAudio.
+`QwenVoiceCore` owns admission, tokenizer loading, host policy and publication.
+`VocelloQwen3Core` defines the typed facade and compatibility contracts. `VocelloMetal4Core`
+owns the mapped weights, kernels, neural stages and synthesis sessions.
+`QwenVoiceBackendCore` is the narrow app-owned policy and provenance vocabulary.
 
 ## Local change policy
 
-Edit the package directly when a change belongs to the Qwen3/MLXAudio implementation rather than
-app coordination. Keep the change focused and:
+Change the package that owns the behavior. Both owned packages use Swift tools 6.2,
+warnings as errors and strict memory safety. `Packages/VocelloQwen3Core/Package.swift`
+retains the `MLXAudio` package name, one library and the `Qwen3RuntimeTests` XCTest target.
+Its only package dependency is the local Metal 4 core, which has no remote dependencies.
 
-- add or update a stable `RUNTIME_CAPABILITIES.json` entry, stating whether the capability is
-  production, diagnostic, internal or retired;
-- name its source files, deterministic tests and current documentation;
-- attach a tracked benchmark record for a measured performance claim, or mark the evidence
-  historical, diagnostic or unmeasured;
-- preserve the immutable origin lineage and record upstream review separately;
-- preserve typed completion, cancellation, output and memory contracts.
-
-Do not mass-format, add a nested `.git`, create a package-local `.build` or replace the snapshot
-with a fresh upstream tree. Direct SwiftPM work uses
-`--scratch-path build/cache/swiftpm/mlx-audio-runtime`. Since `cc305197` (2026-11-20), the package
-uses `swift-tools-version:6.2` with warnings-as-errors enabled on 4 of its 5 targets, and since
-`RF-46` (`76fa18e7`) the Qwen3-TTS model implementation is split across 8 focused files under
-`Sources/MLXAudioTTS/Models/Qwen3TTS/`.
+For a facade change, update capability coverage, named tests, documentation, semantic deltas
+and evidence classification together. Keep the baseline immutable. Avoid nested Git repos,
+wholesale imports and package-local `.build` output. Use the repository runners for native
+work so the host lock and shared scratch paths apply.
 
 ## Production contracts
 
-- Single hybrid model per mode (`RF-55`/`RF-59`): all platforms run the `attn` mixed-precision
-  hybrid checkpoints (4-bit base + 8-bit `text_embedding` and talker `self_attn` projections),
-  verified with `[.noUnusedKeys, .shapeMismatch]` on trusted prepared loads (`RF-68`, `5984499b`).
-- Custom, Design and Clone use the bounded streaming pipeline. Non-final chunk evaluation may
-  overlap token generation; the final chunk is synchronized before terminal completion.
-- Hoisted compiled code predictor (`RF-68`, `4445adcf`, `87d6a4b0`): `CodePredictorCompiledPlan` is
-  hoisted onto `Qwen3TTSModel` and must pass flattened predictor weights via fixed-shape
-  `compile(inputs: [weightInputs])` — never captured inside a Swift closure — so cross-thread
-  `CompiledFunction.deinit` releases 100% of weights on `mlx-swift 0.32.3`'s `thread_local`
-  `CompileCache` (`testCrossThreadPlanDeinitReleasesPredictorWeightsWhileTraceThreadStaysAlive`).
-- Sampling: both the talker and the code predictor (subtalker) sample at the reference's 0.9 /
-  top-k 50 / top-p 1.0 for every take (the take variation is retired, RF-58), talker repetition
-  penalty uses the fixed-shape GPU `seenMask` (`RF-68`, `3852e8c7`), and the talker filters
-  EOS like any token (D2), as the reference does since the RF-18 follow-up screen (2026-10-20). Both
-  stages sample from float32 logits (D3). An explicit internal-diagnostics override can change any
-  of these. Per-step talker introspection scalars are gated behind `captureIntrospection`
-  (`RF-68`, `dc9d6898`/`1513b744`) so non-telemetry product takes skip ~31 GPU-scalar `.item()` reads.
-- `maxTokens` is a quality failure, not a successful truncated result.
-- MLX work runs inside the facade's error scopes and surfaces as typed failures
-  ([`mlx-guide.md` §2.6](mlx-guide.md#26-errors-and-error-scopes)).
-- Clone prompt artifacts are atomically published and fail closed on a file, digest, shape, dtype,
-  mode, runtime-profile or MLX-build mismatch (`CLONE_ARTIFACT_FORMAT.md`).
-- The generation gate has one owner and deterministic FIFO and cancellation-transfer behaviour.
-- Decoder partitioning, reset and timing instrumentation must not change the waveform beyond
-  floating-point tolerance: partition invariance is tested within 1e-5 max absolute and 1e-6 RMS
-  (`Qwen3DecoderPartitionTests`), not bit for bit.
-
-Details and test references live in `PERFORMANCE.md`, `CLONE_ARTIFACT_FORMAT.md` and
-`RUNTIME_CAPABILITIES.json`.
+- For model availability, follow `MLXTTSEngine.ensureMetal4ModelLoaded` into
+  `Metal4SpeechEngineActor`. The actor validates load identity across reuse, wake and reload.
+  For tokenizer and model delivery rules see [model delivery](model-delivery.md).
+- Preserve request-local sampling, memory policy and typed cancellation across single and
+  multi-row takes. A row may publish only after its own output, marking and Fast QC succeed.
+  Trace [the host publication path](../ARCHITECTURE.md#44-synthesis-pipeline) separately
+  from the facade's classified-session tests.
+- The Metal actor's digest-keyed prompt LRU and the facade's
+  [versioned clone serialization](../../Packages/VocelloQwen3Core/CLONE_ARTIFACT_FORMAT.md)
+  are distinct. Keep feature identity, reference preprocessing and the active backend's
+  numerical version aligned. Never put reference data or prompts in committed examples.
+- [The codec](mimi-codec-guide.md) uses unchanged source weights and a purgeable derived
+  decoder cache. Protect precision, partition timing, reference history and stream boundaries
+  with the related tests. See the [performance map](../../Packages/VocelloQwen3Core/PERFORMANCE.md).
 
 ## Selective upstream intake
 
@@ -110,10 +87,10 @@ QwenLM reference ([`UPSTREAM.md`](../../Packages/VocelloQwen3Core/UPSTREAM.md)).
 3. Port only behaviour that preserves Vocello's model, artifact, streaming, cancellation, memory,
    output and telemetry contracts, as isolated commits. Update `RUNTIME_CAPABILITIES.json` and the
    affected `SEMANTIC_DELTAS.json` entries.
-4. A change to how clone conditioning is computed (the speaker frontend, the reference-encode
-   preprocessing, or the MLX build) changes its version token, so stored clone artifacts rebuild
-   fail-closed (`CLONE_ARTIFACT_FORMAT.md`). A dependency move follows
-   [`mlx-guide.md` §9.3](mlx-guide.md#93-upgrade-procedure).
+4. Review the appropriate feature, reference-preprocessing or backend token in
+   `CloneReferenceConditioning.swift` for a conditioning change. Incompatible stored prompts
+   must fail closed. Swift repins require explicit authorization and the evidence in
+   `config/swift-dependency-update-policy.json`.
 5. Run `scripts/dev.sh regen`, which rebuilds the current inventory and the facade API baseline
    (`python3 scripts/qwen3_core_contract.py rebuild-current-inventory` and
    `rebuild-facade-api-baseline`) with the other generated artifacts.
@@ -143,6 +120,6 @@ upstream implementation as equivalent without deterministic and benchmark eviden
 - [ ] Measured claims cite a current record or carry an explicit non-current evidence class.
 - [ ] Immutable lineage and the separate upstream review point are current.
 - [ ] Package products and dependency pins still match `COMPATIBILITY.json`.
-- [ ] A change to clone conditioning or the MLX pin moves the clone-artifact version.
+- [ ] Incompatible clone conditioning changes advance the relevant feature or backend token.
 - [ ] `scripts/dev.sh check` passes without writing `.build` inside the owned package, and CI on
       `main` is green after the push.

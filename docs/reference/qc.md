@@ -1,8 +1,8 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-11-25
-summary: The offline, report-only audio QC v2 harness — its models, detectors, norms, calibration, levels, lanes, labels, data layout, coverage/qualification contract, and the calibrated Gemini 4 Neon multimodal audio QC complement (RF-72).
+reviewed: 2026-12-12
+summary: Offline QC v2 runner locks, coverage, strict gate exits and historical calibration, with the separate RF-72 multimodal advisory protocol.
 sourceOfTruth:
   - scripts/qc.py
   - scripts/qc/lanes.py
@@ -20,14 +20,17 @@ calibration and qualification apply to individual dimensions and exact scoring i
 - a few strong specialist models score every take: two speech recognition (ASR) families, two phone recognizers and a G2P; for clones only, two pitch trackers and a speaker embedder;
 - small detectors turn their outputs into flags with time-localized evidence;
 - some detectors have historical human-read-speech calibration (controls), measuring unusualness rather than request compliance; clone register/identity and accent/local phonation acceptance remain unqualified;
-- the maintainer hears selected flagged takes and blind controls and answers "usable" or "unusable" in chat; those confirmations measure each detector's precision (see [Chat confirmation](#chat-confirmation));
+- the former [chat confirmation](#chat-confirmation) protocol collected human labels. It is
+  closed for the 3.x program. Do not send clips or infer a human judgment from a machine score.
 - once labels accumulate, thresholds can also be fitted on them and evaluated out of fold, once per label set (see [Supervised fit](#supervised-fit-when-labels-accumulate)).
 
 The maintainer cannot label a hundred clips by ear, so on 2026-10-05 the calibration moved from labels to human controls; the supervised fit stays for later.
 
 **Historical evaluation (2026-10-06): report-only diagnostic.** Thirty-nine blind confirmations (confirm-1 to confirm-7, `benchmarks/qc/eval-v1.json`) did not establish useful defect discrimination. Flagged takes were unusable 9 of 29 times (31%, 95% bounds 15-51%): lone flags 4 of 16 and agreeing flags 5 of 13. Unflagged takes shuffled in blind were unusable 2 of 5 times. About a third of the decisive judgments in this enriched heard sample were unusable; this is not population prevalence. What makes a take unusable to the maintainer (a whispered syllable, a false start, over-linking, delivery, a heavy accent) can sit inside the human range, while the detectors mostly catch accent and pacing the maintainer often accepts. Those historical warnings meant "unusual for human read speech", not "defective"; no release decision leans on them. The maintainer closed the confirmation work there, and on 2026-10-13 chose not to listen to 3.x takes at all: 3.x (3.0/3.1/3.2) take quality is screened by machine for gross failures only (RF-14, RF-15), and subtle defects ship as a documented known limitation. The product follow-ups are open roadmap items. The October 10 contract below governs current coverage and qualification.
 
-Everything runs locally on the Mac, one model at a time, and no model weights enter Git.
+QC v2 core processes audio locally on the Mac, one model at a time. The `mlx` Python
+environment serves offline ASR independently of the Metal 4 product runtime. Model weights
+stay out of Git. The [RF-72 protocol](#multimodal-audio-qc-complement-rf-72) is separate.
 
 **October 10 remediation:** `flags/2` separates execution, input coverage, qualification and
 per-dimension decisions. A successful run is not audio-quality acceptance. Strict `gate` exits
@@ -373,6 +376,18 @@ Per language:
 - **Japanese:** espeak-ng reads kana only; a kanji comes out as the English words "Chinese letter". The G2P job therefore first reads Japanese into katakana pronunciation (UniDic `pron`, one space between words) with MeCab and the UniDic-lite dictionary through fugashi. fugashi is MIT, MeCab BSD-3-Clause, and UniDic is used under the BSD-3-Clause option of its GPL/LGPL/BSD license; both are pinned in `config/qc/runtimes/onnx.txt`. The reader's versions key the Japanese G2P records. Without the reader (an onnx venv set up before the pins), the job writes no Japanese result and every Japanese phone feature abstains, instead of scoring against "Chinese letter".
 - **Korean:** espeak-ng's own rules.
 
+The host Python suite can skip the Japanese dictionary test because `fugashi` and
+`unidic-lite` belong to the locked ONNX environment. With that environment already
+installed, run the reader tests from the repository root. This checks the installed
+dictionary and the fallback behavior without loading speech models.
+
+```sh
+scripts/dev.sh qc runtimes verify --runtime onnx
+onnx_python=$(PYTHONPATH=scripts "$(python3 scripts/select_python.py)" -c \
+  'from qc.runtime import runtime_python; from qc.store import Layout; print(runtime_python(Layout(), "onnx"))')
+"$onnx_python" -m unittest -v scripts.tests.test_qc_sound_level.JapaneseReadingTests
+```
+
 **Future work:** tone and pitch-accent checks for Mandarin and Japanese, per syllable. Broad phones drop tones, so a wrong tone or accent is invisible to the sound-level comparison.
 
 ## Per-language norms
@@ -427,7 +442,9 @@ With 150 controls per language, a check half holds about 75 recordings, and a wa
 
 ## Chat confirmation
 
-The maintainer hears only flagged takes, a few at a time, and answers in chat:
+**Historical workflow.** The maintainer closed this exercise in October 2026. The following
+steps explain retained batches and the available commands. They are not part of a Codex QC run.
+Never attach private audio or transcripts to chat. The original procedure used these steps.
 1. `confirm next --run <generated run>` picks up to `--n` (5) takes the run flagged with a detector that has a class (a loudness flag alone never sends a take). It prefers `--languages` (French and English), then the others, and spreads over detectors: round-robin by detector, the highest score first. With `--mix-agreement`, half the batch (rounded up) comes from takes two or more detectors flagged and the rest from takes one detector flagged (either half fills in when the other runs short), in an order shuffled by the batch name; the batch records `params.mixAgreement`. `--unflagged K` adds K takes no detector flagged (drawn at random, seeded by the batch name, the preferred languages first) and shuffles them in: the base rate of unusable takes that a flag must beat. The maintainer cannot tell them apart.
 2. It never sends a human control, a clone take (mode `clone`, or any take with a reference clip: corpus-voice clones are internal-only and are never sent), a take an earlier confirm batch sent (answered or not: an unanswered take stays answerable in its own batch) or a take labelled in any other batch (heard already, so no longer blind), and refuses a controls run.
 3. It writes a `kind: "confirm"` label batch (`build/private/qc/batches/<name>.json`, default name `confirm-<NNN>`), copies each WAV to `build/private/qc/confirm/<name>/<k>.wav`, and prints each take's number, file, language and script.
@@ -438,7 +455,24 @@ The confirmations measure each detector's precision (see [Levels](#levels)). The
 
 ## Levels
 
-`run` takes each flag's level from the evaluation of exactly the thresholds file it scored with. Without one, every flag is report-only, so `gate` passes. The lanes stop only on fail; a warn is unproven (see the status in the introduction). Under human-reference thresholds, a flag of a language without a reference (the provisional rule) stays report-only.
+`run` derives flag levels from the evaluation matching its thresholds. Without a matching
+evaluation the flags are report-only. Absence of a failing flag alone cannot establish coverage.
+
+The default `coverage-v2` [gate](../../scripts/qc/lanes.py) checks the following conditions
+in order. Use an explicit lane and run ID. A missing run or lane mismatch exits `2`.
+
+| First condition met | Exit | Meaning |
+| --- | ---: | --- |
+| Recorded errors or execution failure | 2 | Error |
+| Stale effective assessment | 4 | `NOT_ASSESSED` |
+| A failure-level flag | 1 | Detected failure, including with incomplete coverage |
+| Other incomplete coverage | 4 | `NOT_ASSESSED` |
+| A warning-level flag | 3 | Warning |
+| Complete coverage with no warning or failure | 0 | Assessed pass for this lane |
+
+`--legacy-exit` omits the coverage and staleness checks. Preserve the strict code when
+reporting evidence. Neither a successful report command nor a passed diagnostic lane
+certifies subjective quality.
 
 **A calibration's evaluation.** `eval` on a human-reference file re-measures the check half on the controls runs the file names, and refuses them if their digest changed or they no longer reproduce the recorded rates. It reads the confirm batches' labels (`--batches`, `--rater`) and scores each confirmed take on its newest features (`--runs`, of the file's scoring and model identities). Each detector earns a level per language:
 - **warn:** the check half's human false-alarm rate is at most 2% and its Clopper-Pearson upper bound at most 6% (`levels.humanReference.warnFalseAlarmRate` and `warnFalseAlarmUpper` in `config/qc/detectors.json`).
@@ -678,7 +712,12 @@ Re-labelling appends a new line, and the latest line per rater and token wins; a
 
 ## Multimodal audio QC complement (RF-72)
 
-`qc.py multimodal` (`scripts/qc/multimodal.py`, `scripts/qc/multimodal_audio.py`, `scripts/qc/multimodal_workflow.py`, rubric `config/qc/multimodal-rubric-v1.json`, skill `vocello-audio-qc`) is an offline, report-only multimodal listening complement powered by Gemini 4 Neon through Antigravity's native `read_file` audio modality and `run_workflow`.
+RF-72 is the separate, report-only Gemini 4 Neon protocol. The original run used
+Antigravity's `read_file` audio modality and `run_workflow`. In Codex follow
+[`vocello-audio-qc`](../../.agents/skills/vocello-audio-qc/SKILL.md) to inspect aggregate
+receipts. Do not substitute another listener or model, claim that Codex ran the Gemini
+protocol, or treat the historical calibration as approval to share audio. Keep personal
+audio blocked. The rubric and qualification results below apply to that protocol only.
 
 **Hard boundaries:**
 - **Strictly report-only (`neverGates: true`):** never gates CI, never alters `qc.py gate` exit codes or `SCORING_SOURCES` / `scoring_identity()`, never runs inside the shipped app or CLI, and never replaces QC v2 or `quality_screen.py` quantitative gates.

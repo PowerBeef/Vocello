@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-10
+reviewed: 2026-12-12
 summary: System architecture — pure Swift 6 + Metal 4 engine core, the in-process request lifecycle on macOS and iOS, model management, telemetry layers, and the engine invariants each surface must preserve.
 sourceOfTruth:
   - project.yml
@@ -20,12 +20,10 @@ sourceOfTruth:
 > lifecycle, persistence, model management, and telemetry. When this doc disagrees
 > with the code, **the code wins** — fix this doc.
 >
-> This is static architecture verification; it is not fresh model, device, UI, or performance
-> evidence. The development loop, agents and tool routing live in
-> [`reference/development-workflow.md`](reference/development-workflow.md). The Codex harness was
-> retired on 2026-10-12 and the November 20 Antigravity cutover (`RF-67`) retired Claude Code and
-> `.claude/`; the historical October 2026 Codex, Claude Code takeover, and development-workflow
-> audits and earlier checkpoints remain in Git history.
+> This describes `main`. Device results, performance measurements and outstanding release gates
+> live in the [development checkpoint](development-progress.md) and [roadmap](ROADMAP.md).
+> Codex leads development. For startup, commands and the separate Antigravity integration see
+> [development workflow](reference/development-workflow.md#codex-setup-and-tool-routing).
 
 ## TL;DR
 
@@ -181,11 +179,9 @@ platform-specific and comes from the UI lanes run at coherent checkpoints, never
 The loop around this table is short. `scripts/dev.sh check` runs lint, contracts, the selected
 tests and the native lanes the dirty tree touches, and is advisory. `check --dry-run --json`
 provides the same routing without execution; `doctor` inventories prerequisites and `triage`
-reads retained evidence. Direct repository guards preserve whitespace, privacy, generated-file,
-cache, and Git policy. Antigravity hooks (`.agents/hooks.json` / `scripts/hooks/agy_hook_adapter.py`)
-add bounded startup context and invoke those guards;
-an inactive hook does not prove a check passed. Scoped local commits and agent worktrees are
-allowed; pushes require an explicit request. Push CI on `main` is the gate —
+reads retained evidence. In Codex, follow [the startup and guard checks](../AGENTS.md)
+directly. Antigravity also wires `.agents/hooks.json` to `scripts/hooks/agy_hook_adapter.py`.
+Commit scoped work on local `main` and push only on explicit request. Push CI on `main` is the gate —
 `scripts/ci/classify_changes.py` routes each push into the `contracts`, `python`, `macos-tests`,
 `macos-tsan`, `ios-compile`, `website` and `dependency-submission` jobs and `CI required` is the
 single aggregate — and `scripts/dev.sh ci` reproduces that list serially. The timing lanes
@@ -193,10 +189,9 @@ single aggregate — and `scripts/dev.sh ci` reproduces that list serially. The 
 `scripts/ios_device.sh bench|lang-bench|memory|gate` and the XCUITest benchmark and perf lanes)
 refuse to start on a busy host through `require_quiet_host` (load within twice the cores, no kernel
 memory pressure, no other holder of the host-wide native lock, no active delegated worker;
-`QVOICE_ALLOW_BUSY_HOST=1` records the numbers and continues). `scripts/macos_test.sh qc-takes`
-(audio-QC calibration takes) runs the same check with `agents-allowed`: it measures outputs, not
-timing, so code-only agents may work beside it, while load, memory pressure and a held native lock
-still refuse it. A public promotion is routed separately: `promotionRouting` in
+`QVOICE_ALLOW_BUSY_HOST=1` records the numbers and continues). For model, device or measured work, verify the live agent list,
+`python3 scripts/active_workers.py status` and host availability first, including for QC takes.
+The lead owns these runs. A public promotion is routed separately: `promotionRouting` in
 `config/quality-promotion-contract.json` maps the paths changed since the previous release to the
 capability lanes it must prove, and `python3 scripts/quality_promotion.py classify --base <tag>`
 lists them.
@@ -328,7 +323,7 @@ companion `TTSEngineEventStreaming` protocol (`func events(for generationID: UUI
 
 `MLXTTSEngine` (`MLXTTSEngine.swift`, compatibility class name retained across apps, CLI, and tests)
 is the single concrete implementation. In Vocello 4.0 (`R400-05`–`R400-07`), it routes all model
-loading, prewarm, clone conditioning, single-take and batched synthesis (`B = 2..4` on 16 GB+ Macs),
+loading, prewarm, clone conditioning, single-take and batched synthesis (`B = 2..4` on mid- and high-memory Macs),
 AudioSeal watermarking, hibernation, and unload through `Metal4GenerationBridge` and
 `Metal4SpeechEngineActor` over `VocelloMetal4Core`. It publishes `loadState`,
 `clonePreparationState`, `latestEvent`, and snapshot state. Around it sit several
@@ -337,12 +332,10 @@ actors and coordinators that own the isolated work:
 | Type | File | Role |
 | --- | --- | --- |
 | `Metal4SpeechEngineActor` | `Metal4SpeechEngineActor.swift` | Single-owner Swift 6 actor bound to a dedicated serial `DispatchSerialQueue` (`com.vocello.metal4.speech-engine`) off `MainActor` and off the cooperative pool; owns `Metal4Runtime`, `Metal4Qwen3Synthesizer`, `MTLResidencySet` hibernation/wake, bounded LRU clone-prompt cache, and `Metal4AudioSealGenerator`. |
-| `Metal4GenerationBridge` | `Metal4GenerationBridge.swift` | Coordinates `Metal4SpeechEngineActor` with `PCM16StreamLimiter`, `AtomicPCM16WAVWriter`, `AudioPublicationMarker` (`0x56C0` AudioSeal + `LIST`/`INFO` provenance), Fast QC, typed v8/v9 telemetry, and multi-row `B = 2..4` batch execution. |
-| `NativeEngineRuntime` | `NativeEngineRuntime.swift` | Owns model-load/prewarm + clone/design conditioning coordination; serializes prewarm through `PrewarmSlotGate`. |
-| `MLXModelLoadCoordinator` | `MLXModelLoadCoordinator.swift` | Validates Qwen3-TTS model directories, tokenizer profiles, and prepared-cache trust markers before `Metal4SpeechEngineActor.ensureLoaded` memory-maps safetensors via `MAP_SHARED`. |
-| `VocelloQwen3Engine` | `Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift` | Typed operation-lease, classified-session, and relief state machine retained for contract and choreography verification (`Qwen3RuntimeTests`). |
-| `GenerationOutputAdapter` | `GenerationOutputAdapter.swift` | QwenVoiceCore product output helper for lossless frame drain, limiter, atomic WAV, Fast QC, telemetry, product terminal, and finalization acknowledgment. |
-| `NativePreparedCloneConditioningCache` | `NativeCloneSupport.swift` | Three-level clone cache (normalized 24 kHz audio → ECAPA-TDNN `x_vector` + 12 Hz Mimi reference codes → persisted clone-prompt artifact). |
+| `Metal4GenerationBridge` | `Metal4GenerationBridge.swift` | Prepares requests and clone inputs, drives single and batch synthesis, stages PCM, marks and checks the WAV, publishes atomically and records telemetry. |
+| `Metal4TokenizerLoader` | `Metal4TokenizerSupport.swift` | Loads the local tokenizer for the selected model. |
+| `NativePreparedCloneConditioningCache` | `NativeCloneSupport.swift` | Supplies reference fingerprint, transcript resolution and normalization helpers. The Metal actor owns the live prompt cache. |
+| `VocelloQwen3Engine` | `Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift` | Preserves the typed lease and classified-session contract exercised by `Qwen3RuntimeTests`. |
 | `NativeMemoryPolicyResolver` | `NativeMemoryPolicyResolver.swift` | Per-device-tier memory, clone-slot, idle-unload, and KV policy (see [§4.5](#45-memory-policy)). |
 | `ActiveGenerationCoordinator` | `ActiveGenerationCoordinator.swift` | One active task, typed cancellation reason, and awaited terminal barrier. |
 | `GenerationScopedEventRouter` | `GenerationEventDeliveryProbe.swift` | Per-generation bounded suspending frontend-event routing plus accepted/terminated/unobserved accounting; audio-bearing preview events are never evicted. |
@@ -388,58 +381,56 @@ NativeRuntimeFactory.make
   ├── LocalModelAssetStore(registry, root, seed)       // installed-model inventory
   ├── NativeAudioPreparationService(preparedAudioDir)  // 24 kHz PCM normalization
   ├── LocalDocumentIO(importedReferenceDir)            // user imports
-  └── MLXTTSEngine(...)
-        └── NativeEngineRuntime(modelLoadCoordinator, cloneSupport, ...)
-              └── MLXModelLoadCoordinator(assetStore, hubCacheDirectory)
+  └── MLXTTSEngine (product initializer selects Metal 4)
+        ├── Metal4GenerationBridge (request, PCM, publication)
+        └── Metal4SpeechEngineActor (dedicated serial executor)
+              ├── Metal4TokenizerLoader
+              ├── Metal4Runtime + Metal4Qwen3Synthesizer
+              └── Metal4AudioSealGenerator (on demand)
 ```
 
-`NativeRuntimePaths.rooted(at:)` defines the on-disk layout (`models/`,
-`cache/prepared_audio`, `cache/imported_references`, `cache/native_mlx`,
-`cache/stream_sessions`, …).
+`NativeRuntimePaths.rooted(at:)` defines `models/`, `cache/prepared_audio`,
+`cache/imported_references`, `cache/native_mlx` and `cache/stream_sessions`.
+`native_mlx` survives as a cache directory name. The factory installs
+`Metal4MemoryAllocatorBackend`. The public initializer selects `useMetal4Backend: true`.
+`NativeEngineRuntime` and `MLXModelLoadCoordinator` still exist for compatibility and injection.
+Trace a product load through `ensureMetal4ModelLoaded` and `Metal4SpeechEngineActor.ensureLoaded`.
 
 ### 4.4 Synthesis pipeline
 
-`MLXTTSEngine.generate(_:)` runs this flow (see `GenerationOutputAdapter` in
-`Sources/QwenVoiceCore/GenerationOutputAdapter.swift`):
+[`MLXTTSEngine`](../Sources/QwenVoiceCore/MLXTTSEngine.swift) owns admission and typed
+cancellation. [`Metal4GenerationBridge`](../Sources/QwenVoiceCore/Metal4GenerationBridge.swift)
+prepares each item and coordinates the following work with
+[`Metal4SpeechEngineActor`](../Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift).
+Single takes and batched rows share `finalizeAndPublishStagedWAV`.
 
 ```mermaid
 flowchart TD
-    Req["GenerationRequest"] --> Ensure["1. Ensure model loaded<br/>MLXModelLoadCoordinator.loadModel<br/>(validate Qwen3-TTS profile + prepared-cache trust)"]
-    Ensure --> Cond["2. Prepare conditioning by mode"]
-    Cond -->|"custom"| CW["prewarmCustomVoice(speaker, instruction)"]
-    Cond -->|"design"| DW["warmDesignConditioning(voiceDescription)"]
-    Cond -->|"clone"| CL["NativePreparedCloneConditioningCache.resolveVoiceClonePrompt<br/>(normalize → decode MLXArray → prompt artifact)"]
-    CW --> Reserve
-    DW --> Reserve
-    CL --> Reserve
-    Reserve["3. VocelloQwen3Engine.reserveGeneration<br/>one inert lease + classified session"] --> Bind["4. GenerationOutputAdapter claims<br/>the mandatory audio consumer"]
-    Bind --> Open["5. open(reservation) → Qwen prompt + MLX inference"]
-    Open --> Codec["6. Qwen3 speech-tokenizer decoder → materialized PCM<br/>(owned MLXAudioTTS)"]
-    Codec --> Channel["7. frame-bounded suspending channel<br/>ordered, single consumer, lossless"]
-    Channel --> Lim["8. PCM16StreamLimiter + defect metrics<br/>(peaks, slew, non-finite scrub)"]
-    Lim --> WAV["9. AtomicPCM16WAVWriter"]
-    WAV --> Mark["9b. publication marking (Article 50)<br/>AudioSeal watermark + LIST/INFO provenance chunk<br/>on the staged WAV, then Fast QC"]
-    Mark --> Out["10. product terminal + finalization acknowledgment<br/>GenerationResult"]
-    Open -.->|"bounded suspending events"| Ev["preview/progress/status<br/>after output drain"]
-    Lim --> QC["AudioQCReport → telemetry"]
+    Req["Admit request and check support"] --> Load["Resolve installed descriptor and load profile"]
+    Load --> Actor["Actor reuses, wakes or loads the synthesizer"]
+    Actor --> Prep["Prepare prompt, seed, sampling and memory policy"]
+    Prep --> Mode{"Clone?"}
+    Mode -->|yes| Ref["Resolve conditioning digest and clone prompt"]
+    Mode -->|no| Synth["Talker and Code Predictor"]
+    Ref --> Synth
+    Synth --> Mimi["Mimi decode to 24 kHz mono PCM"]
+    Mimi --> W["Limit and append PCM16 to staged WAV"]
+    W -.-> Prev["Optional preview after append"]
+    W --> Finish["Require EOS, nonempty audio and readable WAV"]
+    Finish --> Mark["Check cancellation, apply AudioSeal and LIST/INFO"]
+    Mark --> QC{"Fast QC"}
+    QC -->|fail| Fail["Reject take"]
+    QC -->|pass or warn| Publish["Check cancellation and publish atomically"]
+    Publish --> Done["Completed result"]
 ```
 
-`UnsafeSpeechGenerationModel` holds no model handle: it pairs the runtime actor with its
-immutable post-load facts, and every lifecycle operation (load, prewarm, priming, clone
-conditioning and artifacts, diagnostics) routes through `VocelloQwen3Engine`'s public surface.
-The legacy compatibility SPI is retired (Phase 14b, 2026-07-23); the previously SPI-gated
-symbols are internal to the package.
-
-Step 9b is the CP-2 publication-marking seam (`AudioPublicationMarker` in
-`Sources/QwenVoiceCore/AudioPublicationMarking.swift`): after the staged WAV is finalized and
-readable, the fixed-payload AudioSeal watermark is embedded through the `VocelloQwen3AudioMarking`
-facade and the machine-readable `LIST`/`INFO` provenance chunk is appended, before QC reads the
-file. Both marks flip together — one byte-identity discontinuity for published audio. The pass
-fails closed (a sample-count change aborts publication), resolves its weights from the generating
-model's own directory, and is disabled only by the registered `QWENVOICE_MARKING` internal knob in
-a capability-bearing diagnostic build under the master gate. Distributed builds cannot disable it.
-Long-form assembly re-marks nothing: segments are marked at segment publication,
-and `LongFormAssembly` appends only the provenance chunk to the stitched product.
+`IncrementalPCM16WAVFileWriter`, defined in `GenerationOutputAdapter.swift`, finishes staging
+before the bridge reopens the WAV. `StreamingExecutionContext.judgePublication` preserves
+unmarked silence measurements. The actor marks PCM with `Metal4AudioSealGenerator` using weights
+from the generating model. `AudioPublicationMarker.markStagedWAV` checks the sample count and
+writes the fixed `0x56C0` mark and `LIST`/`INFO` provenance. A marking error or failing Fast QC
+blocks publication. The diagnostic marking override requires the internal capability and master
+gate. Long-form assembly keeps each segment's watermark and appends provenance to the stitched file.
 
 **Reading the mark (measured 2026-11-11, RF-44).** The mark is embedded at 24 kHz with no
 resampling, on a 320-sample frame counted from the take's first sample
@@ -451,108 +442,52 @@ some offsets below the detector's 0.5 threshold, and with a wrong payload, until
 first sample, and long-form assembly v3 places every segment a whole number of frames from where
 it was marked.
 
-The shipping product-generation path is `VocelloQwen3Engine` plus its classified session and
-QwenVoiceCore's `GenerationOutputAdapter`. Sampling and Qwen generation-memory settings remain
-immutable request-owned values: sampling algorithm v2 gives every request an effective seed and a
-fresh `MLXRandom.RandomState`, while talker/subtalker stages and per-request cache/window policy
-travel with the request instead of mutating process-global generation state.
+**Sampling and validation.** The bridge translates the resolved Qwen sampling configuration
+to separate Talker and Code Predictor parameters, with a request-local effective seed and a
+distinct derived predictor seed. The GPU uses Philox4x32-10. Each batch row has independent
+state. The text layout depends on `fullTextConditioning`, independently of the preview toggle.
+See [Qwen3 generation](reference/qwen3-tts-guide.md) for the current source map.
+`GenerationSemantics` and `Qwen3TTSRuntimeProfile` check Built-in Voice delivery instructions
+and Voice Design conditioning for prohibited imitation intent. `.disallowedVoiceImitation`
+is a typed request refusal.
 
-**Sampling and text layout.** `Qwen3TalkerSamplingOverride.samplingConfiguration`
-(`UnsafeSpeechGenerationModel.swift`) resolves each request's sampling: both stages take the
-reference values, the only sampling since the take variation was retired (RF-58). The
-reference-parity arms (D1 full-text single takes, D2 EOS filtering, D3 float32 sampling) reach the
-runtime only as request-local
-`VocelloQwen3ReferenceParity` values: a long-form segment (`GenerationRequest.longFormSegment`)
-turns D1 off, registered internal-diagnostics knobs turn any arm on or off, and a request that
-departs from production names its arms on the engine row (`reference_parity`). The values, the
-arms and the text layouts per take kind are owned by
-[`qwen3-tts-guide.md` §9](reference/qwen3-tts-guide.md#9-generation-parameters). Before inference,
-`Qwen3TTSRuntimeProfile` and `MLXTTSEngine` enforce a localized 10-language impersonation guardrail
-(`RF-73`) that refuses prohibited voice-imitation prompts with a typed `.disallowedVoiceImitation`
-outcome across `GenerationSemantics`, `GenerationFailureDiagnosticLogger`, `VocelloPresentationText`,
-and `CLIFailure`.
-
-Explicit reserved/generating/aborting ownership prevents an
-abort-owned reservation from reopening generation and makes duplicate aborts join one finalization.
-The actor also has a typed cache-trim/full-unload relief that transfers the generation lease directly
-into critical relief, reopens admission only after the selected release completes, and clears a
-rejected atomic relief claim before querying the session barrier. That relief, its pressure ingress
-and the actor's own unload are internal to the package and run in its tests only. The product does
-not call them: `MLXTTSEngine` closes its own admission gate and waits for the running operation,
-`NativeEngineRuntime` trims or unloads, and a full unload drops the host's reference to the actor
-(`docs/reference/native-engineering.md`, "Relief and unload are the host's").
-Clone prompts remain actor-owned behind epoch-bound handles. The default retained-handle capacity is
-one; larger explicit capacities evict least-recently-used handles. Explicit release makes future
-lookups fail closed without invalidating a prompt already captured by a reservation. A reload or a
-full unload ends the actor and its handles. A hard trim drops the host's cached handles; the actor
-keeps its one record until the next handle replaces it or the model unloads.
-
-`VocelloQwen3Engine` models one actor-owned operation lease; `ClassifiedGenerationSession` provides a single-consumer,
-frame-bounded suspending audio channel and independent prepared/progress/model-terminal/diagnostic
-semantics; QwenVoiceCore's `GenerationOutputAdapter` preserves the existing limiter, telemetry,
-atomic WAV, Fast-QC, and public-result behavior while returning the stale-safe product-finalization
-token. Synthetic tests also prove that cancelling a producer task
-while it is suspended by channel backpressure removes that pending send and wakes it with
-`CancellationError`. The channel backpressures the direct caller-isolated Qwen producer for Custom,
-Design, and Clone.
-`config/runtime-refactor-contract.json` is the machine-readable status
-record, and [`decisions/runtime-streaming-quality-convergence.md`](decisions/runtime-streaming-quality-convergence.md)
-defines the promotion boundaries. The source cutover, focused macOS plus physical-iPhone
-Custom/Design/Clone proof, clean Phase 0 controls, and the canonical matrices all passed:
-`overallPromotion: passed` (2026-07-20). Per-phase status lives solely in the contract's
-`phaseStatus` block — cite it rather than restating phase state here (the human narrative is
-[`decisions/runtime-streaming-quality-convergence.md`](decisions/runtime-streaming-quality-convergence.md)).
+**Compatibility boundary.** The typed lease, reservation, classified channel and finalization
+tests in `VocelloQwen3Core` and `GenerationOutputAdapter` document the earlier contract.
+The [2026 convergence decision](decisions/runtime-streaming-quality-convergence.md) and
+`config/runtime-refactor-contract.json` record that migration. A passing session-contract test
+alone cannot establish correctness of the 4.0 Metal bridge.
 
 ### 4.5 Memory policy
 
-`NativeMemoryPolicyResolver` (`NativeMemoryPolicyResolver.swift`) classifies the
-device into `NativeDeviceMemoryClass` and resolves an `NativeMemoryPolicy` per
-tier + mode + batch. Classification: iPhone → `.iPhonePro`; Mac ≤10 GB →
-`.floor8GBMac`; ≤24 GB → `.mid16GBMac`; else `.highMemoryMac`. Diagnostic override
-`QWENVOICE_FORCE_MEMORY_CLASS` is read in-process through `RuntimeDebugGate` (`NativeDeviceClassGate`),
-so it applies only in an internal diagnostics build with the `QWENVOICE_DEBUG` master gate enabled.
-`QWENVOICE_SIMULATED_PHYSICAL_MEMORY_GB` (`NativeHostMemoryEmulation`, same gate) emulates a smaller
-Mac for the classification, the store's footprint bands (`MacMemoryBudgetPolicy`) and the snapshot's
-Metal working set; it is how the canonical M6 produces exploratory 8 GB floor evidence (policy and
-footprint only).
+[`NativeMemoryPolicyResolver`](../Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift)
+selects the device class. Tier names are labels. The Mac thresholds below are physical RAM,
+and batch eligibility is a separate decision.
 
-| Tier (`NativeDeviceMemoryClass`) | MLX cache | Host clone slots† | Idle-unload | Token clear cadence |
-| --- | --- | --- | --- | --- |
-| `.floor8GBMac` | 256 MB | 1 | 120 s | 50 |
-| `.mid16GBMac` | 512 MB | 8 | 600 s | 50 |
-| `.highMemoryMac` | 1 GB | 16 | 1 800 s | 200 |
-| `.iPhonePro` | 128 MB* | 1 | 120 s | 50 |
+| Tier | Selection | Actor clone slots | Nominal idle delay |
+| --- | --- | ---: | ---: |
+| `floor8GBMac` | Mac up to 10 GiB | 1 | 120 s |
+| `mid16GBMac` | Mac above 10 through 24 GiB | 8 | 600 s |
+| `highMemoryMac` | Mac above 24 GiB | 16 | 1,800 s |
+| `iPhonePro` | iOS | 1 | 120 s |
 
-Every tier idle-unloads and answers kernel pressure (AUD-10). Warms follow intent (entering
-Studio or generating), never browsing. A warm prefetch that ends early (cancelled or failed), a
-cancelled clone prime and a cancelled take settle through the runtime, so the weights they leave
-resident keep an idle unload. A failure that leaves weights resident short of a captured MLX
-failure (a clone prime whose reference cannot be conditioned, a failed load or prewarm, a failed
-take) publishes `.failed`; its weights still unload after the same idle window, and the failure
-stays published until the user's next action replaces it (a take, load, warm or prime) or
-dismisses it (PA-32). The Mac warmup coordinator does not warm from `.failed`. The high-memory window is
-the longest because 2 to 3 GB of idle weights is a small share of 32 GB or more, while an unload
-makes the next take pay a cold load and prewarm; the floor tier and the iPhone, whose window is two
-minutes, shorten it to 30 or 10 seconds under pressure (RF-47).
+For the floor tier and iOS, `adaptiveIdleUnloadDelay` caps the window at 30 s after soft
+pressure and 10 s after hard or full pressure. Admission, activity and the idle token are
+checked again at expiry. On macOS an idle unload advances `unloadEpoch` so the desktop lease can
+be released. On iOS normal idle hibernates. Failed loads retaining weights take the full unload
+path while preserving the visible failure.
 
-† The host's clone-handle LRU (`NativePreparedCloneConditioningCache`). The runtime actor retains
-one clone handle whatever the tier, so only the most recent host slot holds a live handle (see §4.8).
+`Metal4MemoryAllocatorBackend` reads `MTLDevice.currentAllocatedSize`. Its peak is the largest
+observed allocation since reset. The compatibility cache counter is zero, policy limits are
+recorded and `clearCache()` does no reclamation. Use the actor to release resources.
 
-\* iPhone cache default 128 MB, diagnostically overridable with
-`QVOICE_IOS_MLX_CACHE_LIMIT_MB` only behind the internal capability and `QWENVOICE_DEBUG`.
-A hard `Memory.memoryLimit` is **only** set on iPhone **and only** when the debug-gated
-`QVOICE_IOS_MLX_MEMORY_LIMIT_MB` override is present — so **there is no hard memory limit in
-production**, and no Quality→Speed OOM fallback. `apply(_:)` configures only MLX's unavoidable
-process-wide allocator limits at the host boundary. The request-varying clear cadence, chunk clear,
-and optional sliding-window talker KV policy are resolved into
-`VocelloQwen3MemoryConfiguration` and converted to the immutable internal
-`Qwen3RequestMemoryPolicy` before generation. `QVOICE_TALKER_KV_WINDOW` remains debug-gated and is
-resolved before the model is invoked; there is no mutable process-global request-tuning authority.
-Trim levels (`NativeMemoryTrimLevel`): `.softTrim`, `.hardTrim`, `.fullUnload`.
-`NativeMemoryPressureResponseExecutor` records every kernel signal before acting. Warning pressure
-performs the existing non-interrupting `.softTrim`; critical pressure first requests typed
-`.memoryPressure` cancellation, closes admission continuously, and awaits the active generation's
-terminal barrier before the same relief operation may clear runtime state and reopen admission.
+- **Soft trim** clears transient synthesizer caches and the clone LRU.
+- **Hard trim** attempts hibernation. The actor drains submissions, clears prompts and marking
+  state and detaches residency. Safe mappings and parsed state can be reused on wake.
+- **Full unload** drops the synthesizer and load key. A poisoned runtime is retired and kept
+  alive as necessary until outstanding GPU work can release its resources safely.
+
+See the [performance guide](reference/performance-guide.md) for measuring the distinct
+process footprint, resident mappings and Metal allocation series.
 
 ### 4.6 Streaming
 
@@ -562,65 +497,44 @@ suspending router. Capacity is platform-specific (`MLXTTSEngine.swift`):
 - **macOS**: 256 events.
 - **iOS**: 96 events for the memory-tight in-process engine.
 
-`GenerationScopedEventRouter` (`GenerationEventDeliveryProbe.swift`) records accepted, terminated, and unobserved preview/progress/status/
-terminal sends. When capacity is full, the producer suspends until the sole consumer advances;
-audio-bearing events are not evicted. Final PCM is independently drained losslessly from the
-classified session into the incremental WAV before corresponding preview publication.
+The frontend router (`GenerationEventDeliveryProbe.swift`) suspends a send when full and counts
+accepted, terminated and unobserved deliveries. The Metal callback first appends the limited PCM
+to the staged WAV. A separate asynchronous drain forwards chunk events to the router. Its
+`AsyncStream` handoff and the bounded frontend queue are distinct. Do not infer a bound on all
+in-flight PCM from the frontend event count.
 
-`NativeStreamingPreviewDataPolicy` controls whether the output adapter publishes live preview after
-the corresponding frames have been written. Preview uses the suspending frontend-event router, not
-an `AsyncStream.bufferingNewest` policy. The
-`QWENVOICE_STREAMING_PREVIEW_DATA=off` diagnostic override requires the internal diagnostics
-capability and remains inert unless `QWENVOICE_DEBUG` enables the master runtime gate. Output is
-24 kHz mono Int16 PCM WAV.
+`NativeStreamingPreviewDataPolicy`, the stream flag and `suppressStreamingPreview` control
+preview audio. Batch streaming is for the first row. Later rows still write their own audio.
+`QWENVOICE_STREAMING_PREVIEW_DATA=off` requires the internal diagnostics capability and
+`QWENVOICE_DEBUG`. Output is 24 kHz mono Int16 PCM WAV.
 
 ### 4.7 Prewarm
 
-`NativeEngineRuntime` serializes prewarm through a reentrancy gate —
-`acquirePrewarmSlot()` / `releasePrewarmSlot()` over `PrewarmSlotGate`. **Never** pair a throwing
-`try? await acquirePrewarmSlot()` with an unconditional `defer { releasePrewarmSlot() }`
-(on a throw the slot isn't held and the defer releases someone else's slot). A waiter cancelled
-after the slot was handed to it releases the slot before throwing, so a finished caller can never
-leave the gate held.
-Prewarm identity keys are per mode (e.g.
-`custom:<speakerID>:<instruction-hash>`); `NativeCustomPrewarmPolicy` is `.eager`
-on capable Macs and `.skipDedicatedCustomPrewarm` on `.floor8GBMac` and on the iPhone
-(`IOSAppBootstrap`), which is why the first Custom take after an iPhone launch pays about 0.2 s to
-warm the decoder (engine audit D-02). Depth is the owned package's file-private
-`Qwen3CustomVoicePrewarmDepth { .full, .skipDecoderBucket, .skipStreamStep }`, chosen by raw
-value: `NativeEngineRuntime.customPrewarmDepth` passes `skip-decoder-bucket` for a Custom script of
-30 characters or fewer, and anything else resolves to `.full`.
+The host admits a proactive load or prewarm only when the model-operation slot is available.
+It checks support and stop generation around suspension. `ensureMetal4ModelLoaded` resolves
+the installed descriptor, clone-encoder profile and decoder precision. The actor can reuse a
+healthy synthesizer for the same model ID, standardized directory, sliding window, rotary mode
+and weight precision when its encoder capabilities cover the request. A hibernated match wakes.
+
+On a miss, the actor loads the local tokenizer, rechecks its lifecycle epoch and cancellation,
+constructs `Metal4Qwen3Synthesizer` with FP16 KV and calls `warmResidency()` before installing
+the load key. Loading the model, priming clone conditioning and producing the first PCM chunk
+are different boundaries in the startup measurements.
 
 ### 4.8 Voice cloning cache
 
-`NativePreparedCloneConditioningCache` (actor, `NativeCloneSupport.swift`) resolves a Clone take's
-prompt by its identity: the reference fingerprint, the conditioning mode and the transcript, bound to
-the model and runtime identity. It looks in three places, in this order:
+`Metal4GenerationBridge.resolveClonePreparation` fingerprints the reference, resolves the
+effective transcript (including the permitted saved-voice sidecar) and derives a digest from
+the model, audio fingerprint, transcript, conditioning mode and parity options. A hit in the
+actor's LRU returns the prompt and cached audio digests before normalization. A miss normalizes
+to 24 kHz mono, reads canonical samples and calls `extractClonePrompt`.
 
-1. **The prompt artifact on disk.** A saved voice's artifact, or a transient one. If it exists, the
-   runtime adopts it: the digest is verified, the arrays are loaded and evaluated. So every Clone take
-   with an artifact re-adopts the prompt from disk before the in-memory cache is consulted. A prompt
-   that fails adoption is deleted and rebuilt.
-2. **The host's in-memory handle cache.** An LRU of `cloneCacheCapacity(...)` slots per tier (1 on
-   the 8 GB Mac and iPhone, 8 and 16 on larger Macs). The runtime validates each handle before use.
-3. **A fresh build.** The prompt is built from the normalized reference (`makeCloneHandle`), cached,
-   and persisted as the artifact.
-
-The runtime actor retains one clone handle, the package default that production never raises, so a
-host slot beyond the most recent one holds a handle the actor has already invalidated and fails
-validation. Evicting a host slot clears MLX's cache but frees no prompt memory. This is engine audit
-B-16 (PERF-L), owned by ER-06's clone prompt cache redesign.
-
-Transcript-backed mode persists the speaker embedding, reference codes, and transcript identity;
-audio-only mode persists a genuine speaker-embedding-only x-vector prompt. Those modes never share
-cache or artifact identity.
-
-Speaker embeddings use the official Qwen magnitude-mel contract, not the shared Whisper-style mel
-helper. The runtime validates finite canonical `float32 [1, D]` storage against the decoded speaker
-encoder and talker dimensions, then casts only the prefix slot to the talker's compute dtype. The
-prompt identity includes the model repository, pinned revision, artifact version, installed
-integrity-manifest digest, runtime-profile signature, and speaker-feature version. Changed weights
-or an algorithm change therefore cannot reuse an older in-memory or persisted embedding.
+Transcript-backed conditioning uses reference codes from the Mimi encoder. Edge trimming and
+fading apply to this path. Audio-only conditioning needs the speaker embedding and bypasses
+the transcript and reference-code steps. The actor holds the computed prompt in memory. The
+facade's serialized [clone manifest](../Packages/VocelloQwen3Core/CLONE_ARTIFACT_FORMAT.md)
+is a separate contract. Soft trim, hibernation, model replacement and full unload invalidate
+the actor's entries. Saved voices and normalized audio have their own storage lifecycle.
 
 ### 4.9 Cancellation
 
@@ -632,51 +546,18 @@ awaits its terminal barrier before ownership is released or trim/unload begins. 
 a late result after cancellation. Every terminal path restores `loadState` and completes exactly
 once.
 
-The ownership sequence is deliberately split between model termination and product finalization.
-Source authority is [`GenerationOutputAdapter.runReservedTake`](../Sources/QwenVoiceCore/GenerationOutputAdapter.swift),
-[`ActiveGenerationCoordinator`](../Sources/QwenVoiceCore/ActiveGenerationCoordinator.swift), and the owned
-[`VocelloQwen3Engine`](../Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift).
+Follow [`ActiveGenerationCoordinator`](../Sources/QwenVoiceCore/ActiveGenerationCoordinator.swift)
+for the barrier and [`Metal4GenerationBridge`](../Sources/QwenVoiceCore/Metal4GenerationBridge.swift)
+for publication. The single-take path drains its chunk task on success and failure, checks the
+cancellation ingress after synthesis, rejects a non-EOS finish and checks cancellation again
+before marking and immediately before `writer.publish()`. A batch finalizes rows separately.
+An already published row and a still-staged row have different outcomes if a later row fails.
 
-```mermaid
-sequenceDiagram
-    participant H as Host / engine admission
-    participant A as GenerationOutputAdapter
-    participant R as VocelloQwen3Engine actor
-    participant W as WAV / quality / preview
-    H->>A: admitted request + first-reason cancellation ingress
-    A->>R: reserve operation lease
-    A->>R: claim sole audio consumer
-    A->>A: prepare fallible product output
-    A->>R: open reservation
-    R-->>W: lossless frame-bounded audio
-    W->>W: write canonical PCM before matching preview
-    R-->>A: model terminal
-    alt EOS and product output succeeds
-        A->>H: accepted completed(result) event
-        A->>R: acknowledge product published
-    else cancellation or product/model failure
-        A->>R: cancel audio and generation; await terminal
-        A->>R: acknowledge product aborted
-        A-->>H: typed cancellation or failure
-    end
-    R->>R: release operation ownership
-    H->>H: terminal barrier permits trim / unload
-```
-
-Before `open`, an error aborts the inert reservation instead of taking the after-open cancellation
-path. `GenerationOutputAdapterChoreographyTests` exercises this production helper with a scripted
-reservation, including terminal-before-release ordering. It does not execute concrete `run` with
-loaded weights, `EngineReservedTake`, the limiter, file writer, telemetry, and transport together;
-that integration boundary is finding CW-06 of the historical
-October 10, 2026 Codex workflow audit (in Git history),
-parked in `config/roadmap.json`.
-
-**MLX failures.** Every actor entry point that runs MLX work does so inside an MLX error scope, so
-an MLX error ends the operation as a typed `VocelloQwen3RuntimeFailure` (allocation reaches the
-host as memory pressure) instead of mlx-swift's `fatalError`; an evaluation or allocation failure
-marks the loaded model for unload before the next admission. Since mlx-swift 0.32.3 that covers a
-Metal command buffer refused in the background or out of memory. The semantics and the readback
-probes are owned by [`mlx-guide.md` §2.6](reference/mlx-guide.md#26-errors-and-error-scopes).
+**GPU failures.** A failed or timed-out submission can poison the runtime. The actor prevents
+reuse, drains work, retires that runtime and prunes it when safe. Keep the original error and
+the runtime fault epoch available for diagnosis. The next load can construct a fresh runtime
+instead of waking a poisoned one. Consult [`Metal4Runtime`](../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift)
+for submission, completion and timeout handling.
 
 **Leaving the foreground (iOS).** The store holds a foreground permit: when the scene stops being
 active it refuses proactive model work (loads, warms, clone priming, the prompt prebuild) and
@@ -729,20 +610,19 @@ stable IDs and deterministic sub-seeds, a delivery-validated 300-unit runtime to
 the shared `IOSLongFormProjectRunner` (`Sources/iOS/Studio/IOSLongFormProject.swift`, compiled
 by both apps; macOS through `MacStudioLongFormPlatformHooks`; the player and the shared timeline,
 History and output location through `IOSLongFormAudioPlayback` and `IOSLongFormProjectServices`, so
-`VocelloCoreTests` runs it over a fake engine) executes one ordinary sequential
-streaming take per segment with mandatory per-segment engine Fast QC and live preview;
+`VocelloCoreTests` runs it over a fake engine) reads `preferredParallelBatchSize`.
+On iOS and floor-tier Macs the runner generates each segment sequentially. Mid- and high-memory
+Macs can group up to four consecutive unsaved segments, with live preview for the lead segment.
+A saved segment breaks the group and must pass its reuse check. Each new segment retains a
+generation ID, seed, cancellation checks, Fast QC result and persistence outcome.
 `BoundedLongFormAssembler` joins the persisted PCM16
 segments in fixed blocks into one atomic WAV with a privacy-safe frame map; `LongFormManifestV4`
 records plan + execution + assembly + replacement evidence fail-closed, with schema-v3 documents
 readable only as a limited legacy summary. Resume reuses saved takes, single-segment regeneration
 appends revision-≥2 replacement lineage, and migration v5 History project columns group the joined
-output as one accepted row. The macOS line-separated batch (`MacLineBatchRunner`) loops the
-shared single-take executor over the lines instead.
-Long-form v4 ships on both platforms on one runner: the planner-owned
-sequential-streaming design (one ordinary streaming take per segment, never a
-concurrent batch), with single-segment regeneration device-accepted on iOS
-2026-08-01 and the macOS batch sheet driving the same coordinator since CONV-22. See
-[`reference/long-form-generation.md`](reference/long-form-generation.md).
+output as one accepted row. The separate macOS `MacLineBatchRunner` also uses eligible
+parallel groups, but keeps line-level results. CLI `batch` iterates requests independently.
+See [long-form generation](reference/long-form-generation.md).
 
 ---
 
@@ -853,10 +733,8 @@ iOS casts the engine to capability protocols at runtime
 (`TTSEngineRuntimeControlling`, `NativeMemoryReporting`, `ActiveGenerationCancellable`) rather than depending on a
 concrete type. Key iOS behaviors:
 
-- **No batch on iOS** (removed 2026-07-02, maintainer decision): the affordance was
-  dead UI (`onBatch` nil everywhere; native engine unsupported, Jetsam risk).
-  `IOSBatchSheet` + `IOSBatchGenerationCoordinator` deleted; macOS batch unaffected.
-  If batch returns it must be sequential streaming, validated on device.
+- **iOS runs one take at a time.** No line-batch sheet is exposed. The shared long-form
+  runner uses width one, preserving the device-tested sequential path.
 - **Typed cancellation barrier**: user and memory-pressure cancellation flow through
   `cancelActiveGeneration(reason:)`; the active task reaches `.cancelled` before ownership release,
   trim, or unload, and no cancelled result is persisted.
@@ -890,9 +768,8 @@ concrete type. Key iOS behaviors:
   `scripts/verify_ios_release_artifacts.py`); during headless device diagnostics, interruption events
   land in `device-diagnostics-done.json` as `interruptions` so doomed runs self-report
   calls/backgrounding.
-- **Memory posture**: `.iPhonePro` policy; `Qwen3TTSMemoryCaches.clearAll()` on
-  hard-trim/unload/failure. A Mac clears the same caches for memory relief only (a hard trim, or
-  the full unload a pressure band asked for) and keeps them across an idle or explicit unload.
+- **Memory posture** uses the `.iPhonePro` policy. Normal idle can hibernate a healthy
+  synthesizer. Memory pressure and explicit unload use the [host relief paths](#45-memory-policy).
 - **Clone load profile**: `.fullCapabilities` vs `.iOSProductionDefault`
   (`.withoutCloneEncoders`) depending on the entitled memory limit.
 - **Hardware gate**: `IOSDeviceSupport.isSupportedHardware` / `IOSDeviceEligibilityPolicy` (iPhone
@@ -1340,7 +1217,7 @@ values without retaining those values. Likewise,
 substantive removal condition for every exception and caps unreviewed growth of `@unchecked
 Sendable` and `nonisolated(unsafe)` declarations at its `budget`. The CPU-focused
 ThreadSanitizer subset is owned by `config/tsan-policy.json`; it covers the deterministic core
-while MLX/Metal runtime execution stays in its single-owner deterministic suite (the injectable XPC
+while Metal 4 runtime execution stays in its single-owner deterministic suite (the injectable XPC
 transport bundle left with the XPC service on 2026-09-15). Since 2026-09-14 it blocks push CI (`macos-tsan` inside `CI required`) after three
 consecutive clean nightly runs and a recorded maintainer decision; the nightly keeps a cold run.
 
@@ -1369,17 +1246,18 @@ instruction), the resolved language hint, sampling seed evidence, the bench `del
 cell stamp, and — for any instructed take — the delivery-instruction receipt
 (`instructChars`/`instructDigest`) that the delivery bench verifies fail-closed against
 the bench manifest's instruction echo
-([`docs/reference/telemetry-and-benchmarking.md`](reference/telemetry-and-benchmarking.md#46-delivery--prosody-cells) §4.6). The transport layer records request acceptance, first-chunk,
-session/chunk/order/terminal evidence; the backend records typed stages/timings/counters, final barrier,
-atomic output, process-owned memory, and the audio QC report's (algorithm v10; split since v3) separate pre-limiter-instability and
-persisted-WAV written-output verdicts. Schema v8 adds absolute-uptime sample alignment, independent
+([`docs/reference/telemetry-and-benchmarking.md`](reference/telemetry-and-benchmarking.md#46-delivery--prosody-cells) §4.6). Transport metrics describe older out-of-process
+records. For the current bridge, check `notes.inferenceBackend`, the `metal4_*_ms` timing
+fields, codec frame and chunk counts, atomic output and Fast QC (v10). The signal analysis
+distinguishes pre-limiter instability from persisted-WAV output.
+Schema v8 adds absolute-uptime sample alignment, independent
 memory/thread/headroom/Metal capture success and coverage, total-RAM/implied-process-limit context,
 start/end/delta/peak memory fields, aligned extrema snapshots, and explicit app/engine lifecycle
 boundaries. Publishable benchmark-evidence v2 binds exact verbose sidecars under memory contract v2
 and rejects an unobserved sampler gap above the bound in `config/memory-qualification-policy.json`,
 capture failures, critical
 pressure, memory warnings/exits, `hardTrim`, and `fullUnload`; each take publishes its sampled
-peaks' shortfall against the exact MLX (and, when sampled, kernel-ledger) high-water marks. One
+peaks’ deltas against the observed allocator peak and any sampled kernel-ledger high-water mark. One
 process has one memory series: the in-process macOS app and engine samplers merge by uptime and are
 never summed.
 Older telemetry remains decodable but cannot enter memory-qualified trends.
@@ -1392,17 +1270,12 @@ records by `generationID` before accepting a take.
 Logs are budget-capped (`QWENVOICE_DIAGNOSTICS_MAX_MB`, default ~8 MB, pruned
 oldest-first); raw `*.jsonl` is gitignored; committed summaries must be ≤256 KB.
 
-`GenerationStreamingTelemetryV9` is the complete target contract for the convergence program. It
-models plan/policy digests, separate model and product terminals, codec/materialized/written/preview
-frame counts, frame-bounded channel pressure, exact chunk ranges, chunk sequence evidence, and
-first-render observation metadata. Complete v9 documents are now written, validated, and published
-as sidecars by `GenerationStreamingTelemetryV9Publication`
-(`*.streaming-telemetry-v9.json`) where the producer can prove every enumerated observation, and
-shipping schema-v8 rows continue to embed the nested `GenerationStreamingTelemetryTransitionV9`
-projection — the contract's `phaseStatus` records this as complete-sidecar authority with a v8
-envelope (`config/runtime-refactor-contract.json`, `telemetryV9`). Operational guidance and
-publication gates continue to require telemetry v8 and benchmark-evidence v2; the v8 envelope
-remains the record of authority for the merger, validator, summarizer, and benchmark-history
+`GenerationStreamingTelemetryV9` and its sidecars describe the earlier convergence contract.
+`Metal4GenerationBridge` currently passes `nil` for `streamingTelemetryV9` and
+`engineIntrospection` on engine rows. Inspect actual field coverage. The
+[telemetry guide](reference/telemetry-and-benchmarking.md#66-decode-breakdown-timingsms)
+distinguishes Metal timings and chunk arrivals from legacy placeholders. The v8 envelope
+and benchmark-evidence v2 remain the inputs for the validator, merger, summarizer and
 publisher.
 
 Published benchmark records follow one rule set. Generation records publish as benchmark
@@ -1417,7 +1290,7 @@ from a literal.
 Retained-memory qualification is separate from Instruments profiling. The versioned
 `retained-memory-v1` policy runs fixed Custom→Design→Clone Speed/medium sequences and limits
 within-mode first-to-last retained-take physical-footprint growth to 5% of physical RAM; the same run
-reports `retained-memory-v2`, within-mode growth of the end-of-take MLX active memory, which gates only
+reports `retained-memory-v2`, within-mode growth of the end-of-take active allocator bytes, which gates only
 on a platform whose per-mode bounds a consented run has calibrated (the policy records which).
 Successful lanes
 publish `memory-qualification`; `profile --kind memory` records an exact-PID CPU sampler (Time
@@ -1434,6 +1307,7 @@ diagnostics and are never attributed to a benchmark take.
 **macOS** (`Sources/QwenVoice.entitlements`):
 - App sandbox **disabled** (`com.apple.security.app-sandbox = false`), `device.audio-input = true` (microphone).
 - Both legacy hardened-runtime CS exceptions (`allow-unsigned-executable-memory`, `disable-library-validation`) and inert sandbox-only `files.user-selected.read-write` were removed in 3.2.1 (`BKL-92`) after Developer ID hardened-runtime verification across MLX 0.32.3 and Sparkle 2.10.0.
+- The [entitlement policy](../config/macos-entitlement-policy.json) records both MLX dependencies as absent in 4.0. See the [runtime decision](decisions/runtime-hardening-and-trust-boundary.md).
 - Release uses hardened runtime with library validation enabled + Developer ID signing/notarization; local dev auto-signs with an Apple Development identity so TCC grants survive rebuilds.
 
 **iOS** (`Sources/iOS/VocelloiOS.entitlements`):
@@ -1529,10 +1403,10 @@ Most-frequent imports across `Sources/**/*.swift`:
 | `VocelloMetal4Core` | Zero-dependency Swift 6 + Metal 4 Qwen3-TTS package (`Packages/VocelloMetal4Core`) implementing Talker, Code Predictor, Mimi 12 Hz codec, ECAPA-TDNN speaker encoder, and AudioSeal watermarking. |
 | `TTSEngineStore` | Observable engine facade over the in-process engine (`Sources/iOS`, compiled into both apps). |
 | `NativeRuntimeFactory` | Builds the whole core (registry, asset store, audio prep, engine) from a contract + paths root. |
-| `NativeEngineRuntime` | Actor owning the transitional model-load/prewarm + conditioning bridge. |
-| `VocelloQwen3Engine` | Shipping Custom/Design/Clone generation mutation authority; owns the classified session and operation lease. |
-| `GenerationOutputAdapter` | QwenVoiceCore product output/finalization authority (`GenerationOutputAdapter.swift`). |
-| `NativeMemoryPolicyResolver` | Per-device-tier MLX cache/clone/idle/cadence policy. |
+| `NativeEngineRuntime` | Compatibility and injected load, prewarm and conditioning path. |
+| `VocelloQwen3Engine` | Contract actor for the classified session and operation lease. |
+| `GenerationOutputAdapter` | Compatibility choreography. Its source file also contains the incremental WAV writer used by Metal 4. |
+| `NativeMemoryPolicyResolver` | Device tier, clone capacity, idle delay, streaming cadence and allocator snapshots. |
 | `ActiveGenerationCoordinator` | Owns one in-process generation and waits for a typed cancellation terminal barrier before releasing it. |
 | `GenerationScopedEventRouter` | Owns the bounded suspending frontend-event router and measures accepted, terminated, or unobserved sends. |
 | `RuntimeDebugGate` | Requires a repository-owned internal build capability plus `QWENVOICE_DEBUG` for behavior-changing overrides; records privacy-safe override provenance in generation telemetry. |
@@ -1548,11 +1422,11 @@ Most-frequent imports across `Sources/**/*.swift`:
 - [`development-progress.md`](development-progress.md) — active checkpoint: deterministic development status, the completed XCUITest stack, and the agent resume route.
 - [`AGENTS.md`](../AGENTS.md) — repo operating instructions and links to native/tooling safeguards.
 - [`reference/development-workflow.md`](reference/development-workflow.md) — the current local loop, commit lint, CI routing, agents and tool routing.
-- [`audits/2026-10-16-engine-runtime-audit.md`](audits/2026-10-16-engine-runtime-audit.md) — active engine/runtime audit (historical October 2026 Codex, Claude Code takeover, and development-workflow audits remain in Git history).
+- [`audits/2026-10-16-engine-runtime-audit.md`](audits/2026-10-16-engine-runtime-audit.md) — historical 3.x runtime audit.
 - [`README.md`](../README.md) — product overview + install.
 - [`PRODUCT.md`](../PRODUCT.md) — product/brand guidance.
 - Per-subsystem deep-dives in `docs/reference/`:
-  [`mlx-guide.md`](reference/mlx-guide.md),
+  [`mlx-guide.md`](reference/mlx-guide.md) (3.x history),
   [`qwen3-tts-guide.md`](reference/qwen3-tts-guide.md),
   [`mimi-codec-guide.md`](reference/mimi-codec-guide.md),
   [`performance-guide.md`](reference/performance-guide.md) (Swift and Metal),
@@ -1575,12 +1449,11 @@ sequences source/copy contracts, Node tests and rendered-contract checks, a prod
 Playwright browser smoke. Native compilation cannot validate web rendering or audio controls;
 website inputs outside `website/` must still select the web CI lane.
 
-[`scripts/dev.sh`](../scripts/dev.sh) is the local routing interface. Repository instructions,
-`.agents/plugins/vocello/` (domain rules, workspace skills, and read-only review/triage agents), and
-the `.agents/hooks.json` hooks point back to canonical scripts. Optional MCP servers and verified Axiom diagnostic helpers supply discovery, research,
-debugging, and retained-log/trace analysis; they do not define a second source of build provenance,
-native serialization, performance admissibility, or release authority. Scripts remain usable on
-CI and on hosts without personal plugins.
+[`scripts/dev.sh`](../scripts/dev.sh) routes local checks. [Codex setup](reference/development-workflow.md#codex-setup-and-tool-routing)
+covers `.codex/hooks.json`, the review profiles and `.agents/skills/`. Antigravity uses
+`.agents/hooks.json` and the plugin under `.agents/plugins/vocello/`. Both call the same
+repository scripts. Optional tools can inspect retained logs and traces. Repository scripts
+own build provenance, native serialization, measurement checks and release evidence.
 
 Choose verification with [`reference/development-workflow.md`](reference/development-workflow.md)
 and [`reference/testing-runbook.md`](reference/testing-runbook.md): helper-level

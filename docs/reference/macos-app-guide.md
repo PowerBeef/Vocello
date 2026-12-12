@@ -1,7 +1,7 @@
 ---
 status: active
 owner: macos
-reviewed: 2026-11-25
+reviewed: 2026-12-12
 summary: Consolidated macOS app map — screens, elements, and options, and how XCUITest addresses each through the stable accessibility surface — plus macOS permissions (TCC), code signing and the dev loop, the UI test runner's grants, and permissions_doctor.sh diagnosis (§7).
 sourceOfTruth:
   - Sources/Views
@@ -285,15 +285,17 @@ refused as an encoding that cannot be told.
 | Long-form resume | `batch_resumeLongFormButton` (shown when a stopped project has reusable takes) |
 | Delivery summary | `batch_deliverySummary` |
 
-The sheet (`MacBatchGenerationSheet`) only projects two runners owned by `MacAppModel`: a
-line-by-line batch runs on `MacLineBatchRunner`, one ordinary Studio take per line on the shared
-`IOSSingleTakeGenerationExecutor` with `MacStudioSingleTakeGenerationHooks` (timeline, live preview,
-History append, telemetry merge); a long-form project runs on the shared iOS
-`IOSLongFormCoordinator` / `IOSLongFormProjectRunner` with `MacStudioLongFormPlatformHooks`. Both run
-under the mode's `StudioGenerationCoordinator`, so the canvas behind the sheet locks and shows the
-live card exactly as during a single take, and the batch uses the mode's one model.
-Every item — line-separated and long-form — is an ordinary sequential streaming take (mandatory
-engine Fast QC, streaming telemetry, live preview). Long-form additionally plans segments, joins
+The sheet (`MacBatchGenerationSheet`) projects two runners owned by `MacAppModel`.
+`MacLineBatchRunner` owns line results. `IOSLongFormCoordinator` and `IOSLongFormProjectRunner`
+use `MacStudioLongFormPlatformHooks` for long-form projects. Both run under the mode's
+`StudioGenerationCoordinator`, which locks the canvas and shows the live card.
+
+On the 4.0 candidate, the engine width preference allows groups of up to four lines or
+consecutive unsaved segments on mid- and high-memory Macs. The first item can stream a
+preview. Every item retains its own Fast QC, telemetry and completion status. Floor-tier
+Macs and single remaining items use the sequential path. See
+[long-form execution](long-form-generation.md#planning-and-execution-on-main).
+Long-form additionally plans segments, joins
 them into one WAV, and lands a single project row in History. Resume and per-segment regeneration
 follow the iOS semantics — resume after a stopped project, regenerate after a completed one — and
 survive closing the sheet because the coordinator lives on the shell model; a reopened sheet starts

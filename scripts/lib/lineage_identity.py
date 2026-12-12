@@ -107,6 +107,7 @@ MACOS_ENGINE_LANE = (
     "scripts/lib/host_preflight.sh",
     "scripts/publish_benchmark_history.py",
     "Sources/VocelloCLI/BenchCommand.swift",
+    "Sources/VocelloCLI/Core/Generation/CLIBenchmarkRun.swift",
     "Sources/QwenVoiceCore/BenchMatrixSpec.swift",
     *GENERATION_TELEMETRY,
 )
@@ -121,6 +122,7 @@ IOS_ENGINE_LANE = (
 )
 # Delivery and prosody analysis whose outputs engine records publish per take.
 DELIVERY_ANALYSIS = (
+    "Sources/VocelloCLI/Core/Generation/CLIBenchmarkRejection.swift",
     "scripts/analyze_prosody.py",
     "scripts/bench_delivery_prosody.py",
     "scripts/delivery_quality_gate.py",

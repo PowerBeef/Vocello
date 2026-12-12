@@ -143,11 +143,14 @@ final class Metal4SynthesisDiagnostics: Sendable {
     private let captureRequested: Bool
     private let runID: String?
 
-    init(clock: NativeTelemetryClock, captureRequested: Bool, environment: [String: String]? = nil) {
+    init(
+        clock: NativeTelemetryClock, captureRequested: Bool, captureRejectedAudio: Bool = false,
+        environment: [String: String]? = nil
+    ) {
         self.clock = clock
         self.captureRequested = captureRequested
         #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
-        guard captureRequested else {
+        guard captureRequested || captureRejectedAudio else {
             runID = nil
             return
         }
@@ -161,7 +164,7 @@ final class Metal4SynthesisDiagnostics: Sendable {
     }
 
     var observer: Metal4Qwen3Synthesizer.SynthesisObserver {
-        .init(allCodeGroups: runID != nil, onCodeGroup: generated, onDecode: decoded)
+        .init(allCodeGroups: captureRequested && runID != nil, onCodeGroup: generated, onDecode: decoded)
     }
 
     func generated(_ group: [Int32]) {
@@ -176,7 +179,7 @@ final class Metal4SynthesisDiagnostics: Sendable {
                 }
             }
             #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
-            if runID != nil {
+            if captureRequested, runID != nil {
                 if state.frames.count < StartupReliabilityDiagnosticEvidence.maximumCodecFrames {
                     state.frames.append(group)
                 } else {
@@ -198,7 +201,7 @@ final class Metal4SynthesisDiagnostics: Sendable {
             }
             #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
             let start = state.ranges.last?.endExclusive ?? 0
-            if runID != nil, end > start, end <= state.frames.count {
+            if captureRequested, runID != nil, end > start, end <= state.frames.count {
                 state.ranges.append(.init(start: start, endExclusive: end))
             }
             #endif
@@ -251,13 +254,12 @@ final class Metal4SynthesisDiagnostics: Sendable {
     /// Only the terminal gate owner persists the decoded prefix. A cancelled or
     /// capped trace with missing groups can never qualify for complete replay.
     func persist(directory: URL, generationID: UUID) -> [String: String] {
-        guard captureRequested else { return [:] }
-        var notes = ["codecTraceStatus": "unavailable"]
+        var notes = captureRequested ? ["codecTraceStatus": "unavailable"] : [:]
         #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
         guard let runID else { return notes }
         let values = state.withLock { $0 }
         notes.merge(values.rejectionNotes) { _, new in new }
-        guard let end = values.ranges.last?.endExclusive else { return notes }
+        guard captureRequested, let end = values.ranges.last?.endExclusive else { return notes }
         let trace = VocelloQwen3CodecTrace(
             frames: Array(values.frames.prefix(end)),
             droppedFrameCount: values.dropped + values.frames.count - end
@@ -858,7 +860,8 @@ enum Metal4GenerationBridge {
             observations: telemetryRecorder.map {
                 Metal4SynthesisDiagnostics(
                     clock: $0.clock,
-                    captureRequested: request.captureCodecTrace == true && diagnosticAppSupportBox != nil
+                    captureRequested: request.captureCodecTrace == true && diagnosticAppSupportBox != nil,
+                    captureRejectedAudio: request.captureRejectedAudio == true && diagnosticAppSupportBox != nil
                 )
             }
         )

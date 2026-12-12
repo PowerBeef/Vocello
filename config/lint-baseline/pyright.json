@@ -7,8 +7,6 @@
     {"file": "scripts/analyze_playback_capture.py", "code": "reportOptionalMemberAccess", "fingerprint": "906177e23a2459d0", "count": 1},
     {"file": "scripts/attribution_manifest.py", "code": "reportArgumentType", "fingerprint": "125060118b01a00b", "count": 1},
     {"file": "scripts/audio_qc_script_pool.py", "code": "reportArgumentType", "fingerprint": "4aea3f4990f5912a", "count": 1},
-    {"file": "scripts/bench_delivery_prosody.py", "code": "reportArgumentType", "fingerprint": "6e9d675d88c08383", "count": 1},
-    {"file": "scripts/bench_delivery_prosody.py", "code": "reportArgumentType", "fingerprint": "711355e2ea0bf0b1", "count": 1},
     {"file": "scripts/build_cleanup.py", "code": "reportArgumentType", "fingerprint": "021fb596db81e6d0", "count": 1},
     {"file": "scripts/build_cleanup.py", "code": "reportOperatorIssue", "fingerprint": "7386f50e4248e563", "count": 1},
     {"file": "scripts/check_delivery_instructions.py", "code": "reportArgumentType", "fingerprint": "62966ab22e3fce50", "count": 1},

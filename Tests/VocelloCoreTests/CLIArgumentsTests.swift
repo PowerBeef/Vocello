@@ -9,6 +9,86 @@ import VocelloDesktopCore
 /// `generate` option helpers (compiled into this bundle by path), plus where the
 /// CLI finds its trust anchors (SEC-09).
 final class CLIArgumentsTests: XCTestCase {
+    func testBenchRunExcludesOverlappingUseOfTheSameDataDirectory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appendingPathComponent("data")
+        do {
+            let first = try CLIBenchmarkRun(dataDirectory: directory)
+            defer { withExtendedLifetime(first) {} }
+            let alias = root.appendingPathComponent("alias")
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: directory)
+            for path in [directory, alias] {
+                XCTAssertThrowsError(try CLIBenchmarkRun(dataDirectory: path)) { error in
+                    XCTAssertEqual((error as? CLIError)?.code, .engineBusy)
+                }
+            }
+            _ = try CLIBenchmarkRun(dataDirectory: root.appendingPathComponent("other"))
+        }
+        _ = try CLIBenchmarkRun(dataDirectory: directory)
+    }
+
+    func testDeliveryCellIdentityAndCompletedVerdictsSurviveFailure() throws {
+        for invalid in [[], ["happy", "happy.strong"], ["calm", "calm"], [""]] {
+            XCTAssertThrowsError(try CLIBenchmarkRun.resolveDelivery(invalid))
+        }
+        XCTAssertEqual(try CLIBenchmarkRun.resolveDelivery(["calm", "calm.normal"]).map(\.id),
+                       ["calm.strong", "calm.normal"])
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for verdict in ["FAILED", "INCONCLUSIVE", "pass"] {
+            let archive = root.appendingPathComponent(verdict)
+            try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+            let bytes = try JSONEncoder().encode([verdict])
+            func finish(_ data: Data) throws {
+                try CLIBenchmarkRun.finishQualityReport(
+                    data: data, diagnostics: root, archive: archive,
+                    failures: verdict == "FAILED" ? ["take"] : [],
+                    abstentions: verdict == "INCONCLUSIVE" ? ["take"] : []
+                )
+            }
+            if verdict == "pass" {
+                try finish(bytes)
+            } else {
+                XCTAssertThrowsError(try finish(bytes)) { error in
+                    XCTAssertEqual((error as? CLIError)?.code, .qcRejected)
+                    XCTAssertTrue(error.localizedDescription.contains(verdict))
+                }
+            }
+            XCTAssertThrowsError(try finish(Data("other".utf8)))
+            for destination in [archive, root] {
+                let report = destination.appendingPathComponent("bench-quality-composed.json")
+                XCTAssertEqual(try Data(contentsOf: report), bytes)
+            }
+        }
+    }
+
+    @MainActor
+    func testBenchContinuationCannotSwallowAnOperatorOrEngineStop() async throws {
+        let stopped = CLIEngineCancellation(reason: .memoryPressure)
+        XCTAssertThrowsError(try CLIBenchmarkRun.checkForStop(stopped)) {
+            XCTAssertEqual($0 as? CLIEngineCancellation, stopped)
+        }
+        XCTAssertThrowsError(try CLIBenchmarkRun.checkForStop(CancellationError())) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        let rejection = CLIError(.qcRejected, "fixture")
+        XCTAssertNoThrow(try CLIBenchmarkRun.checkForStop(rejection))
+        let task = Task { @MainActor in
+            var started = 0
+            do {
+                for _ in 0 ..< 3 {
+                    started += 1
+                    try CLIBenchmarkRun.checkForStop(rejection)
+                }
+            } catch is CancellationError { return started }
+            return -1
+        }
+        task.cancel()
+        let attempts = try await task.value
+        XCTAssertEqual(attempts, 1)
+    }
+
     func testCloneReferenceExplainsAudioOnlyAndPreservesSavedTranscriptOverride() {
         let raw = GenerateCommand.rawCloneReference(audioPath: "reference.wav", transcript: nil)
         XCTAssertTrue(raw.conditioningMode.isXVectorOnly)

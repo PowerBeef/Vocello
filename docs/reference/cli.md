@@ -779,6 +779,7 @@ CLI is run from a Vocello checkout (skipped when `--telemetry off` or repository
 | `--seed` | deterministic sampling seed applied to every benchmark take |
 | `--no-stream` | accumulate the full result before decoding (old bench behavior) |
 | `--ttfc` | Time CLI submission to the first stream event per warm cell and save `bench-ttfc.json` in diagnostics |
+| `--continue-delivery-failures` | Diagnostic runs with `--delivery --no-summary` only. Keep each failed attempt in the manifest. With internal diagnostics and telemetry, retain verified rejected WAVs for Built-in Voice and Voice Design. |
 | `--no-cold` | Requires `--delivery` and a completed dedicated prewarm. Metal 4 only loads models, so omit this flag. |
 | `--keep` / `--force` | append to existing diagnostics / allow clearing even the real app data dir |
 | `--data-dir` / `--manifest` | override the runtime data dir (default: the debug-isolated folder) / the `qwenvoice_contract.json` path |
@@ -801,6 +802,16 @@ installed (listing the missing ids), and fails if `clone` is in `--modes` but th
 (`--voice`, default `A_warm_elderly_woman`) is absent or `--confirm-consent` is missing.
 Prerequisites: the requested models installed; a saved clone voice and `--confirm-consent` when
 clone is in the matrix.
+
+Only one matrix benchmark at a time can use a given data directory. Delivery cells must be
+unique after expansion, so `happy` and `happy.strong` count as the same choice. An automatic
+delivery summary requires a Custom or Design neutral take at medium length. Operator
+cancellation and engine stops end the run, including in diagnostic continuation mode.
+
+Each delivery run requires a fresh run ID. The CLI checks for a preexisting archive before
+clearing diagnostics. Keep the generated ID or supply 1–96 letters, digits, underscores, dots
+or hyphens, excluding `.`, `..` and `not-bench`. See [delivery evidence](telemetry-and-benchmarking.md#46-delivery--prosody-cells)
+for the rejection receipt and retention rules.
 
 The deterministic `audioQC` gate runs for every benchmark take. `--delivery` additionally runs the
 paired delivery-prosody analysis before aggregation. The standalone

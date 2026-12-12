@@ -592,8 +592,11 @@ refuses as inconclusive, though no gate abstains yet).
   `bench-results.json`; filter on both when collecting.
 - An ordinary run stays fail-fast when mandatory Fast QC rejects a take. The diagnostic-only
   `--continue-delivery-failures` (it requires `--delivery` and `--no-summary`) records one typed
-  success or failure for every attempted cell and preserves rejected WAVs, so a failed take stays
-  in the denominator; such a run is never eligible for history publication.
+  success or failure for every attempted cell. Failed takes stay in the denominator.
+  These runs are ineligible for history publication. With internal diagnostics and telemetry
+  enabled, the engine captures rejected Built-in Voice and Voice Design audio separately from
+  codec tracing. Successful takes incur no codec trace from this option. Clone has no delivery
+  sweep and this option never requests its audio.
 - `--no-cold` requires `--delivery` and a receipt for a completed dedicated prewarm.
   Metal 4 prefetch loads the model only. Omit `--no-cold` for Built-in Voice and Voice Design.
   Missing, unsupported or incomplete preparation stops the sweep before the first warm take.
@@ -641,14 +644,44 @@ takes, not on an independently labelled holdout. A delivery effect shows that pr
 regions, not that they sound like the named delivery. The delivery bench keeps its own analyzers
 (QC-07 declined 2026-10-02: QC v2 measures pitch and identity for clones only).
 
-**Evidence.** Every delivery run keeps a durable copy under
-`QwenVoice-Debug/outputs/bench-archive/<runID>/`: all take WAVs plus
-`bench-results.json` (the immutable manifest), `bench-prosody.json` (the paired-delta sidecar) and
-`bench-quality-composed.json`. Archiving is fail-closed for required files and happens before the
-sidecar analysis, so an analysis-failed run keeps its audio; the archive is unbounded, so prune it
-manually. A successful run's `diagnostics/benchmark-runs/` directory is removed after publication,
-so multi-seed scoring reads from the bench archive. Compact PASS records go to `benchmarks/runs/`
-inside their parent `engine-generation` record.
+**Evidence.** One matrix run at a time holds the data directory lock. Aliased delivery
+cells with the same preset and intensity cannot run twice in the same matrix. A summary
+requires a matching medium neutral reference. Operator cancellation or an engine stop
+ends even a diagnostic sweep. Unstarted takes have no rows.
+
+The CLI requires a fresh `outputs/bench-archive/<runID>/` for each delivery run.
+It refuses an existing archive before clearing diagnostics. Once
+the matrix finishes it copies the current `bench-results.json`, successful WAVs and
+verified rejected WAVs before running sidecar analysis. It adds `bench-prosody.json` and
+`bench-quality-composed.json` as they finish, including a completed failure or abstention.
+The analyzer reads WAVs beside the archived manifest and checks the sampling digest when
+present. It refuses a different archived manifest for the same run ID. A `--no-summary`
+parent owns analysis and may retain its own artifacts. Use a new run ID for a rerun,
+including after failure.
+
+Each failure has a `rejectedOutputStatus`. Only `retained` includes the filename
+`rejected_<generationID>.wav`, byte count and SHA-256 digest. This requires a typed Fast QC
+error and a unique final engine rejection with the same generation, run, cell and take index,
+a matching v1 artifact receipt, duration and bytes. Other outcomes are `not-qc-rejection`,
+`unavailable`, `unverifiable` and `write-failed`. A successful retry supersedes an earlier
+rejection. The delivery analyzer rechecks retained bytes and engine receipts and requires
+verified audio to use a rejected neutral reference. Keep the matching engine diagnostics for
+that analysis. All raw files stay local and untracked. Multi-seed scoring reads the durable
+archive because successful diagnostics may be removed after publication. Prune manually.
+Only compact qualifying records belong in `benchmarks/runs/`.
+
+The opt-in macOS test
+`GenerationTerminalDiagnosticEvidenceTests/testBenchFailureReceiptsWithLocalModelFixture`
+exercises two cold and one warm preparation failure, followed by a warm Fast QC refusal.
+It skips in ordinary suites. On a clean checkpoint with the lead alone, point the test-only
+`VOCELLO_TEST_BENCH_FIXTURE` at a fresh ignored directory. Supply a copy of the local model
+tree as `models/` and a private `fixture.json` with `speaker`, `text`, `requestLanguage`
+and integer `seed` from the registered `hash-merges` replication baseline’s Portuguese
+single-number-sign control refusal. Keep the original seed and inputs. Use
+`QVOICE_LEAD_ONLY=1`, `QWENVOICE_DEBUG=1`, `QWENVOICE_NATIVE_TELEMETRY_MODE=verbose`,
+a fresh `QVOICE_MAC_BENCH_RUN_ID`, `QVOICE_MAC_BENCH_TAKE_INDEX=4` and
+`QVOICE_MAC_BENCH_CELL=custom/speed/medium/warm#0` with `scripts/dev.sh test --only`
+for that test. Keep all fixture files local. This is a diagnostic regression check.
 
 ### 4.6b Fidelity lanes (engine/artifact promotion battery)
 
@@ -2417,7 +2450,7 @@ pool of three, the gate's minimum).
 |------|----------|
 | `QwenVoice-Debug/diagnostics/` | Per-layer telemetry JSONL, merged rows and verbose sample sidecars ([§6.2](#62-output-files)); `engine/generations.jsonl` holds the richest backend rows |
 | `QwenVoice-Debug/outputs/bench/*.wav` | Bench WAV outputs (fixed per-cell filenames — overwritten across seeds) |
-| `QwenVoice-Debug/outputs/bench-archive/<runID>/` | Durable per-run evidence for every `--delivery` run: all take WAVs plus `bench-results.json`, `bench-prosody.json`, `bench-quality-composed.json`. Fail-closed for required files, written before the sidecar analysis; unbounded, prune manually. Successful diagnostics run dirs are cleaned after publication, so multi-run scoring reads from this archive ([§4.6](#46-delivery--prosody-cells)) |
+| `QwenVoice-Debug/outputs/bench-archive/<runID>/` | Per-run `--delivery` WAVs and `bench-results.json` archived before analysis. Adds current sidecars as each succeeds. Requires a fresh run ID. Retain failures, prune manually. Multi-run scoring uses this archive ([§4.6](#46-delivery--prosody-cells)) |
 | `<run-artifact-dir>/benchmark-evidence.json` | Atomic run-scoped validator selection and verdict used for publication |
 | `<run-artifact-dir>/playback-capture/` | Played-audio capture WAVs and sidecars ([§4.10](#410-macos-ui-benchmark-supplementary-integration-net)) |
 | `build/**/*.xcresult`, screenshots | UI evidence retained locally under bounded lane retention |

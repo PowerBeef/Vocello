@@ -33,8 +33,8 @@ enum BenchCommand {
         let delivery: String?
         /// The exact instruction string sent as `deliveryStyle` for a delivery
         /// cell; nil on plain takes. Provenance echo for the harness — the
-        /// downstream prosody sidecar asserts it is non-empty and cross-checks
-        /// the engine row's promptChars against the paired neutral take, so an
+        /// analyzer checks its digest against the engine receipt and checks
+        /// that the paired neutral reference had no instruction, so an
         /// instruction that silently failed to reach the request is detectable
         /// from the evidence alone (2026-08-04 audit, hardening item 2).
         let deliveryInstruction: String?
@@ -69,6 +69,9 @@ enum BenchCommand {
         let qualityFlags: [String]
         let errorDigest: String
         let rejectedOutputFileName: String?
+        let rejectedOutputStatus: String
+        let rejectedOutputSHA256: String?
+        let rejectedOutputByteCount: Int?
     }
 
     /// A plain neutral reference attempt that did not produce product-accepted
@@ -88,6 +91,9 @@ enum BenchCommand {
         let qualityFlags: [String]
         let errorDigest: String
         let rejectedOutputFileName: String?
+        let rejectedOutputStatus: String
+        let rejectedOutputSHA256: String?
+        let rejectedOutputByteCount: Int?
     }
 
     /// Carries the request identity out of `take` without exposing the raw
@@ -95,6 +101,7 @@ enum BenchCommand {
     private struct BenchTakeExecutionFailure: Error, LocalizedError {
         let generationID: String
         let underlyingDescription: String
+        let qcRejected: Bool
 
         var errorDescription: String? { underlyingDescription }
     }
@@ -171,15 +178,12 @@ enum BenchCommand {
     /// presets/intensities and on neutral (which sends no instruction — a plain
     /// warm take already covers it).
     static func resolveDeliveryItems(_ spec: String?) throws -> [DeliveryItem] {
-        let tokens = parseList(spec) ?? defaultDeliverySet
-        return try tokens.map { token in
-            let explicit = token.contains(".") ? token : "\(token).strong"
-            do {
-                return try DeliveryInstructionCell.resolveStrict(explicit)
-            } catch {
-                throw CLIError(.invalidInput, error.localizedDescription)
+        let tokens = spec.map { raw in
+            raw.split(separator: ",", omittingEmptySubsequences: false).map {
+                $0.trimmingCharacters(in: .whitespaces).lowercased()
             }
-        }
+        } ?? defaultDeliverySet
+        return try CLIBenchmarkRun.resolveDelivery(tokens)
     }
 
     @MainActor
@@ -286,10 +290,7 @@ enum BenchCommand {
 
         let runID = args.string("run-id") ?? "macos-engine-\(Self.utcRunTimestamp())-\(UUID().uuidString.lowercased().prefix(8))"
         unsafe setenv("QVOICE_MAC_BENCH_RUN_ID", runID, 1)
-        defer {
-            unsafe unsetenv("QVOICE_MAC_BENCH_RUN_ID")
-            BenchRunContext.clearCurrentTakeFile()
-        }
+        defer { unsafe unsetenv("QVOICE_MAC_BENCH_RUN_ID") }
 
         // --force-class: run constrained-tier code paths on any Mac. Must be set
         // before the device class is first resolved (i.e. before bootstrap).
@@ -336,6 +337,10 @@ enum BenchCommand {
         }
         if warm == 0, !deliveryItems.isEmpty {
             throw CLIError(.usageError, "--warm 0 cannot be used with --delivery because delivery analysis requires a neutral warm cell")
+        }
+        if !deliveryItems.isEmpty, !noSummary, !telemetryOff,
+           !lengths.contains("medium") || modes.allSatisfy({ $0 == "clone" }) {
+            throw CLIError(.usageError, "--delivery requires a medium neutral reference in Custom or Design.")
         }
         let continueDeliveryFailures = args.flag("continue-delivery-failures")
         if continueDeliveryFailures, deliveryItems.isEmpty {
@@ -425,6 +430,25 @@ enum BenchCommand {
                 "unknown --speaker '\(customSpeakerID)' (use `vocello speakers list`)"
             )
         }
+        let benchmarkRun = try CLIBenchmarkRun(dataDirectory: resolvedDataDir)
+        defer {
+            BenchRunContext.clearCurrentTakeFile()
+            withExtendedLifetime(benchmarkRun) {}
+        }
+        let deliveryArchive: URL?
+        if deliveryItems.isEmpty {
+            deliveryArchive = nil
+        } else {
+            guard StartupReliabilityDiagnosticEvidence.isValidRunID(runID) else {
+                throw CLIError(.usageError, "Choose a valid delivery --run-id or omit it for an automatic ID.")
+            }
+            let archive = resolvedDataDir.appendingPathComponent("outputs/bench-archive", isDirectory: true)
+                .appendingPathComponent(runID, isDirectory: true)
+            guard !FileManager.default.fileExists(atPath: archive.path) else {
+                throw CLIError(.usageError, "Delivery evidence already exists. Choose a new --run-id.")
+            }
+            deliveryArchive = archive
+        }
         if !args.flag("keep") {
             try clearDiagnosticsIfSafe(dataDir: resolvedDataDir, force: args.flag("force"))
         }
@@ -495,6 +519,7 @@ enum BenchCommand {
                 throw CLIError(.invalidInput, "invalid --modes value '\(modeStr)'")
             }
             for variantStr in variants {
+                try Task.checkCancellation()
                 let quality = variantStr.lowercased() == "quality"
                 let modelID = try runtime.modelID(mode: mode, quality: quality)
 
@@ -538,6 +563,7 @@ enum BenchCommand {
                 // Cold sample (Custom/Design only — Clone is warm-by-design).
                 if mode != .clone, !noCold, let coldLen {
                     let coldText = try requiredText(for: coldLen)
+                    try Task.checkCancellation()
                     total += 1
                     let cell = "\(mode.rawValue)/\(variantStr.lowercased())/\(coldLen)/cold#0"
                     try BenchRunContext.writeCurrentTakeFile(
@@ -547,19 +573,20 @@ enum BenchCommand {
                         takeResults.append(try await take(
                             runtime, mode: mode, modelID: modelID, payload: payload,
                             len: coldLen, text: coldText, state: "cold", n: 0, outDir: outDir,
-                            takeIndex: total, cell: cell, shouldStream: !noStream, seed: seed
+                            takeIndex: total, cell: cell, shouldStream: !noStream, seed: seed,
+                            captureRejectedAudio: continueDeliveryFailures && !telemetryOff
                         ))
                     } catch {
-                        guard continueDeliveryFailures else { throw error }
+                        try Task.checkCancellation()
+                        guard continueDeliveryFailures, error is BenchTakeExecutionFailure else { throw error }
                         let rejected = preserveRejectedWAV(
-                            dataDir: resolvedDataDir,
-                            outDir: outDir,
-                            fileName: "rejected_reference_cold_attempt\(total).wav"
+                            error: error, runID: runID, takeIndex: total, cell: cell,
+                            dataDir: resolvedDataDir, outDir: outDir
                         )
                         referenceFailures.append(referenceFailure(
                             error: error, takeIndex: total, cell: cell, mode: mode,
                             modelID: modelID, length: coldLen, warmState: "cold",
-                            repetition: 0, rejectedOutputFileName: rejected
+                            repetition: 0, rejection: rejected
                         ))
                     }
                 }
@@ -582,6 +609,7 @@ enum BenchCommand {
                 for len in lengths {
                     let t = try requiredText(for: len)
                     for n in 0..<warm {
+                        try Task.checkCancellation()
                         total += 1
                         let repetition = memoryQualification == nil ? "warm#\(n)" : "retained#\(n)"
                         let cell = "\(mode.rawValue)/\(variantStr.lowercased())/\(len)/\(repetition)"
@@ -599,19 +627,20 @@ enum BenchCommand {
                             takeResults.append(try await take(
                                 runtime, mode: mode, modelID: modelID, payload: payload,
                                 len: len, text: t, state: retainedWarmState, n: n, outDir: outDir,
-                                takeIndex: total, cell: cell, shouldStream: !noStream, seed: seed
+                                takeIndex: total, cell: cell, shouldStream: !noStream, seed: seed,
+                                captureRejectedAudio: continueDeliveryFailures && !telemetryOff && mode != .clone
                             ))
                         } catch {
-                            guard continueDeliveryFailures else { throw error }
+                            try Task.checkCancellation()
+                            guard continueDeliveryFailures, error is BenchTakeExecutionFailure else { throw error }
                             let rejected = preserveRejectedWAV(
-                                dataDir: resolvedDataDir,
-                                outDir: outDir,
-                                fileName: "rejected_reference_warm\(n)_attempt\(total).wav"
+                                error: error, runID: runID, takeIndex: total, cell: cell,
+                                dataDir: resolvedDataDir, outDir: outDir
                             )
                             referenceFailures.append(referenceFailure(
                                 error: error, takeIndex: total, cell: cell, mode: mode,
                                 modelID: modelID, length: len, warmState: retainedWarmState,
-                                repetition: n, rejectedOutputFileName: rejected
+                                repetition: n, rejection: rejected
                             ))
                         }
                     }
@@ -637,6 +666,7 @@ enum BenchCommand {
                             for: mode, customSpeaker: customSpeakerID,
                             designBrief: designBrief, cloneReference: cloneReference,
                             deliveryStyle: item.instruction)
+                        try Task.checkCancellation()
                         total += 1
                         let cell = "\(mode.rawValue)/\(variantStr.lowercased())/medium/warm#delivery-\(item.id)"
                         try BenchRunContext.writeCurrentTakeFile(
@@ -648,14 +678,15 @@ enum BenchCommand {
                                 len: "medium", text: deliveryText, state: "warm", n: 0,
                                 outDir: outDir, takeIndex: total, cell: cell, delivery: item.id,
                                 deliveryInstruction: item.instruction,
-                                shouldStream: !noStream, seed: seed
+                                shouldStream: !noStream, seed: seed,
+                                captureRejectedAudio: continueDeliveryFailures && !telemetryOff
                             ))
                         } catch {
-                            guard continueDeliveryFailures else { throw error }
-                            let rejectedOutputFileName = preserveRejectedWAV(
-                                dataDir: resolvedDataDir,
-                                outDir: outDir,
-                                fileName: "rejected_delivery_\(item.id)_attempt\(total).wav"
+                            try Task.checkCancellation()
+                            guard continueDeliveryFailures, error is BenchTakeExecutionFailure else { throw error }
+                            let rejected = preserveRejectedWAV(
+                                error: error, runID: runID, takeIndex: total, cell: cell,
+                                dataDir: resolvedDataDir, outDir: outDir
                             )
                             let captured = deliveryFailure(
                                 error: error,
@@ -664,7 +695,7 @@ enum BenchCommand {
                                 mode: mode,
                                 modelID: modelID,
                                 delivery: item,
-                                rejectedOutputFileName: rejectedOutputFileName
+                                rejection: rejected
                             )
                             deliveryFailures.append(captured)
                             note("  retained \(item.id) failure: \(captured.reasonCode)")
@@ -697,26 +728,30 @@ enum BenchCommand {
             ),
             artifactDirectory: historyArtifactDir
         )
+        // Preserve the immutable attempt list and WAVs before analysis. Live
+        // paths are reused on the next seed, even when this analysis fails.
+        if let deliveryArchive {
+            try archiveDeliveryEvidence(
+                archive: deliveryArchive, outputs: outDir, artifactDirectory: historyArtifactDir,
+                takes: takeResults, referenceFailures: referenceFailures, deliveryFailures: deliveryFailures
+            )
+        }
         if summarizerScript != nil {
             // Prosody must be generated from this run's immutable results manifest
             // before aggregation so the summary includes it and stale shared WAVs
             // can never enter the current run's evidence.
-            if !deliveryItems.isEmpty {
+            if let deliveryArchive {
                 guard let prosodyScript = locateDeliveryProsodyAnalyzer() else {
                     throw CLIError(.configError, "delivery prosody script not found from \(FileManager.default.currentDirectoryPath)")
                 }
                 try runDeliveryProsodyAnalysis(
                     script: prosodyScript,
                     diagnostics: diagDir,
-                    resultsManifest: historyArtifactDir.appendingPathComponent("bench-results.json"),
+                    resultsManifest: deliveryArchive.appendingPathComponent("bench-results.json"),
                     profilePath: prosodyProfilePath
                 )
-                // Phase 12 close-out: consolidate the persisted-WAV analyses
-                // (Fast QC + the sidecar prosody gate) into one composed
-                // standard-depth registry verdict per delivery take. A missing
-                // analyzer or a fail verdict fails the run (fail-closed).
                 try composeDeliveryCanonicalQuality(
-                    diagnostics: diagDir, outputs: outDir, runID: runID
+                    diagnostics: diagDir, archive: deliveryArchive, runID: runID, takes: takeResults
                 )
             } else {
                 // A --keep run without delivery must not inherit an older sidecar.
@@ -724,19 +759,6 @@ enum BenchCommand {
                     at: diagDir.appendingPathComponent("bench-prosody.json")
                 )
             }
-        }
-        // Evidence retention for delivery runs, independent of publication:
-        // the live outputs directory keeps fixed per-cell filenames (and
-        // therefore overwrite semantics), so without this archive an 18-seed
-        // sweep destroys 17/18ths of its own audio evidence — which is
-        // exactly what happened to DP-10 (2026-08-04 delivery-control audit).
-        if !deliveryItems.isEmpty {
-            try archiveDeliveryEvidence(
-                dataDir: resolvedDataDir, outputs: outDir, diagnostics: diagDir,
-                artifactDirectory: historyArtifactDir, takes: takeResults,
-                referenceFailures: referenceFailures,
-                deliveryFailures: deliveryFailures, runID: runID
-            )
         }
         // Optional engine first-chunk-latency probe. Runs after the main matrix but
         // before final evidence publication. The immutable results manifest selects
@@ -751,6 +773,7 @@ enum BenchCommand {
                     throw CLIError(.invalidInput, "invalid --modes value '\(modeStr)'")
                 }
                 for variantStr in variants {
+                    try Task.checkCancellation()
                     let quality = variantStr.lowercased() == "quality"
                     let modelID = try runtime.modelID(mode: mode, quality: quality)
                     guard let probeLen = coldLen ?? lengths.first else {
@@ -822,7 +845,8 @@ enum BenchCommand {
                              state: String, n: Int, outDir: URL,
                              takeIndex: Int, cell: String, delivery: String? = nil,
                              deliveryInstruction: String? = nil,
-                             shouldStream: Bool = true, seed: UInt64? = nil) async throws -> BenchTakeResult {
+                             shouldStream: Bool = true, seed: UInt64? = nil,
+                             captureRejectedAudio: Bool = false) async throws -> BenchTakeResult {
         // Bucket the char count with the SAME function the summarizer uses, so
         // the filename and the telemetry row agree by construction regardless of
         // the bucket thresholds.
@@ -835,6 +859,7 @@ enum BenchCommand {
         let request = GenerationRequest(
             mode: mode, modelID: modelID, text: text, outputPath: out,
             shouldStream: shouldStream, payload: payload, generationID: generationID, seed: seed,
+            captureRejectedAudio: captureRejectedAudio ? true : nil,
             deliveryInstructionCellID: mode == .custom ? delivery : nil)
         if let delivery { unsafe setenv("QWENVOICE_BENCH_DELIVERY", delivery, 1) }
         defer { if delivery != nil { unsafe unsetenv("QWENVOICE_BENCH_DELIVERY") } }
@@ -857,9 +882,11 @@ enum BenchCommand {
                 result = try await runtime.generate(request)
             }
         } catch {
+            try CLIBenchmarkRun.checkForStop(error)
             throw BenchTakeExecutionFailure(
                 generationID: generationID.uuidString,
-                underlyingDescription: String(describing: error)
+                underlyingDescription: String(describing: error),
+                qcRejected: CLIFailure.rowCode(for: error) == .qcRejected
             )
         }
         let wall = started.elapsedSeconds
@@ -962,7 +989,7 @@ enum BenchCommand {
         mode: GenerationMode,
         modelID: String,
         delivery: DeliveryItem,
-        rejectedOutputFileName: String?
+        rejection: CLIBenchmarkRejection
     ) -> BenchDeliveryFailure {
         let classified = classifyGenerationFailure(error)
         return BenchDeliveryFailure(
@@ -980,7 +1007,10 @@ enum BenchCommand {
             reasonCode: classified.reasonCode,
             qualityFlags: classified.qualityFlags,
             errorDigest: classified.errorDigest,
-            rejectedOutputFileName: rejectedOutputFileName
+            rejectedOutputFileName: rejection.fileName,
+            rejectedOutputStatus: rejection.status,
+            rejectedOutputSHA256: rejection.sha256,
+            rejectedOutputByteCount: rejection.byteCount
         )
     }
 
@@ -993,7 +1023,7 @@ enum BenchCommand {
         length: String,
         warmState: String,
         repetition: Int,
-        rejectedOutputFileName: String?
+        rejection: CLIBenchmarkRejection
     ) -> BenchReferenceFailure {
         let classified = classifyGenerationFailure(error)
         return BenchReferenceFailure(
@@ -1009,7 +1039,10 @@ enum BenchCommand {
             reasonCode: classified.reasonCode,
             qualityFlags: classified.qualityFlags,
             errorDigest: classified.errorDigest,
-            rejectedOutputFileName: rejectedOutputFileName
+            rejectedOutputFileName: rejection.fileName,
+            rejectedOutputStatus: rejection.status,
+            rejectedOutputSHA256: rejection.sha256,
+            rejectedOutputByteCount: rejection.byteCount
         )
     }
 
@@ -1020,12 +1053,10 @@ enum BenchCommand {
         let description = execution?.underlyingDescription ?? String(describing: error)
         let normalized = description.lowercased()
         let reasonCode: String
-        if normalized.contains("dropout:") {
+        if execution?.qcRejected == true && normalized.contains("dropout:") {
             reasonCode = "fast_qc_dropout"
-        } else if normalized.contains("mandatory fast audio qc") {
+        } else if execution?.qcRejected == true {
             reasonCode = "fast_qc_failure"
-        } else if normalized.contains("cancel") {
-            reasonCode = "cancelled"
         } else if normalized.contains("token") && normalized.contains("limit") {
             reasonCode = "generation_token_limit"
         } else {
@@ -1034,7 +1065,7 @@ enum BenchCommand {
         return (
             execution?.generationID ?? "unavailable",
             reasonCode,
-            allowlistedQualityFlags(in: description),
+            execution?.qcRejected == true ? allowlistedQualityFlags(in: description) : [],
             sha256(Data(description.utf8))
         )
     }
@@ -1053,23 +1084,16 @@ enum BenchCommand {
     }
 
     private static func preserveRejectedWAV(
-        dataDir: URL,
-        outDir: URL,
-        fileName: String
-    ) -> String? {
-        let source = dataDir
-            .appendingPathComponent("cache/stream_sessions/failed-audio-qc", isDirectory: true)
-            .appendingPathComponent("failed-qc-latest.wav", isDirectory: false)
-        let destination = outDir.appendingPathComponent(fileName, isDirectory: false)
-        let fileManager = FileManager.default
-        guard fileManager.fileExists(atPath: source.path) else { return nil }
-        do {
-            try? fileManager.removeItem(at: destination)
-            try fileManager.copyItem(at: source, to: destination)
-            return fileName
-        } catch {
-            return nil
-        }
+        error: Error, runID: String, takeIndex: Int, cell: String, dataDir: URL, outDir: URL
+    ) -> CLIBenchmarkRejection {
+        guard let failure = error as? BenchTakeExecutionFailure, failure.qcRejected,
+              let id = UUID(uuidString: failure.generationID) else { return .notApplicable }
+        let captured = CLIBenchmarkRejection.retain(
+            generationID: id, runID: runID, takeIndex: takeIndex, cell: cell,
+            dataDirectory: dataDir, outputs: outDir
+        )
+        note("  rejected audio for attempt \(takeIndex): \(captured.status)")
+        return captured
     }
 
     private static func payload(for mode: GenerationMode, customSpeaker: String, designBrief: String,
@@ -1256,6 +1280,7 @@ enum BenchCommand {
     private struct ComposeEngineRow: Decodable {
         struct AnyObjectElement: Decodable {}
         let generationID: String?
+        let requestReceipt: GenerationRequestReceipt?
         let finishReason: String?
         let usedStreaming: Bool?
         let notes: [String: String]?
@@ -1281,10 +1306,11 @@ enum BenchCommand {
     }
 
     private static func composeDeliveryCanonicalQuality(
-        diagnostics: URL, outputs: URL, runID: String
+        diagnostics: URL, archive: URL, runID: String, takes: [BenchTakeResult]
     ) throws {
         let sidecarURL = diagnostics.appendingPathComponent("bench-prosody.json")
         struct SidecarEntry: Decodable {
+            let runID: String
             let generationID: String
             let deliveryWav: String
             let qualityGate: GenerationQualityComposition.ProsodySidecarGate
@@ -1299,6 +1325,17 @@ enum BenchCommand {
             throw CLIError(.internalError, "composed quality: prosody sidecar has no delivery takes")
         }
 
+        let deliveryTakes = takes.filter { $0.delivery != nil }
+        guard entries.count == deliveryTakes.count, Set(entries.map(\.generationID)).count == entries.count,
+              entries.allSatisfy({ entry in
+                  entry.runID == runID && deliveryTakes.contains {
+                      $0.generationID == entry.generationID && $0.outputFileName == entry.deliveryWav
+                  }
+              }) else {
+            throw CLIError(.internalError, "composed quality: entries do not match the current delivery manifest")
+        }
+        try archiveAnalysis("bench-prosody.json", from: diagnostics, to: archive)
+
         let rowsURL = diagnostics
             .appendingPathComponent("engine", isDirectory: true)
             .appendingPathComponent("generations.jsonl")
@@ -1307,12 +1344,13 @@ enum BenchCommand {
             throw CLIError(.internalError, "composed quality: engine telemetry rows not found at \(rowsURL.path)")
         }
         let decoder = JSONDecoder()
-        var rowsByID: [String: ComposeEngineRow] = [:]
+        let expected = Set(entries.map(\.generationID))
+        var rowsByID: [String: [ComposeEngineRow]] = [:]
         for line in rowText.split(separator: "\n") where !line.isEmpty {
             guard let row = try? decoder.decode(ComposeEngineRow.self, from: Data(line.utf8)),
                   row.notes?["benchRunID"] == runID,
-                  let id = row.generationID else { continue }
-            rowsByID[id] = row
+                  let id = row.generationID, expected.contains(id) else { continue }
+            rowsByID[id, default: []].append(row)
         }
 
         let policy = GenerationQualityReportProducer.canonicalPolicy(requiresLanguageASR: false)
@@ -1320,8 +1358,10 @@ enum BenchCommand {
         var failures: [String] = []
         var abstentions: [String] = []
         for entry in entries {
-            guard let row = rowsByID[entry.generationID] else {
-                throw CLIError(.internalError, "composed quality: no engine row for generation \(entry.generationID)")
+            guard let rows = rowsByID[entry.generationID], let row = CLIBenchmarkRun.terminal(
+                rows, generationID: entry.generationID, receipt: \.requestReceipt
+            ) else {
+                throw CLIError(.internalError, "composed quality: no unique final engine row for generation \(entry.generationID)")
             }
             guard let reasonRaw = row.finishReason,
                   let finishReason = GenerationFinishReason(rawValue: reasonRaw) else {
@@ -1338,11 +1378,14 @@ enum BenchCommand {
                 (key == "generation_end_reason" || key.hasSuffix("_generation_end_reason"))
                     && value == "token_cap"
             }
-            let wavURL = outputs.appendingPathComponent(entry.deliveryWav)
+            let wavURL = archive.appendingPathComponent(entry.deliveryWav)
             guard let wavData = try? Data(contentsOf: wavURL) else {
                 throw CLIError(.internalError, "composed quality: delivery output missing: \(entry.deliveryWav)")
             }
             let wavDigest = sha256(wavData)
+            if let expectedDigest = notes["samplingWAVDigest"], expectedDigest != wavDigest {
+                throw CLIError(.internalError, "composed quality: WAV differs from its engine digest")
+            }
             guard let generationID = UUID(uuidString: entry.generationID) else {
                 throw CLIError(.internalError, "composed quality: invalid generation ID \(entry.generationID)")
             }
@@ -1405,81 +1448,62 @@ enum BenchCommand {
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(payload).write(
-            to: diagnostics.appendingPathComponent("bench-quality-composed.json"),
-            options: .atomic
-        )
         let warned = verdicts.filter { $0.outcome == "warning" }.count
         let uncalibrated = verdicts.filter { $0.outcome == "uncalibrated" }.count
         note(
             "composed canonical quality: \(verdicts.count) delivery take(s), \(warned) warning(s), "
                 + "\(uncalibrated) uncalibrated, \(abstentions.count) abstained → bench-quality-composed.json"
         )
-        if !failures.isEmpty {
-            throw CLIError(.qcRejected, "composed canonical quality FAILED: \(failures.joined(separator: "; "))")
-        }
-        // Composer precedence: fail > unavailable > abstain > warning. An
-        // abstention blocks a claimed pass without naming a defect.
-        if !abstentions.isEmpty {
-            throw CLIError(
-                .qcRejected,
-                "composed canonical quality INCONCLUSIVE: \(abstentions.count) take(s) abstained, "
-                    + "which is not a pass: \(abstentions.joined(separator: "; "))"
-            )
-        }
+        try CLIBenchmarkRun.finishQualityReport(
+            data: encoder.encode(payload), diagnostics: diagnostics, archive: archive,
+            failures: failures, abstentions: abstentions
+        )
     }
 
-    /// Copy this run's WAVs plus the immutable manifest and analysis sidecars
-    /// into an untracked per-run archive under `outputs/bench-archive/<runID>`.
-    /// WAV and manifest copies are fail-closed (evidence retention is part of
-    /// the run's success contract); the analysis sidecars are copied when they
-    /// exist, because `--no-summary` parent lanes own their own artifacts.
+    /// Copy each sidecar only after this run's analysis produced it.
+    private static func archiveAnalysis(_ name: String, from diagnostics: URL, to archive: URL) throws {
+        try FileManager.default.copyItem(
+            at: diagnostics.appendingPathComponent(name), to: archive.appendingPathComponent(name)
+        )
+    }
+
     private static func archiveDeliveryEvidence(
-        dataDir: URL,
+        archive: URL,
         outputs: URL,
-        diagnostics: URL,
         artifactDirectory: URL,
         takes: [BenchTakeResult],
         referenceFailures: [BenchReferenceFailure],
-        deliveryFailures: [BenchDeliveryFailure],
-        runID: String
+        deliveryFailures: [BenchDeliveryFailure]
     ) throws {
-        let archive = dataDir
-            .appendingPathComponent("outputs/bench-archive", isDirectory: true)
-            .appendingPathComponent(runID, isDirectory: true)
         let fileManager = FileManager.default
-        try fileManager.createDirectory(at: archive, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: archive.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: archive, withIntermediateDirectories: false)
 
-        func copy(_ source: URL, required: Bool) throws {
+        func copy(_ source: URL, expectedDigest: String? = nil) throws {
             guard fileManager.fileExists(atPath: source.path) else {
-                if required {
-                    throw CLIError(.internalError, "evidence archive: missing required file \(source.lastPathComponent)")
-                }
-                return
+                throw CLIError(.internalError, "evidence archive: missing required file \(source.lastPathComponent)")
             }
             let destination = archive.appendingPathComponent(source.lastPathComponent)
-            if fileManager.fileExists(atPath: destination.path) {
-                try fileManager.removeItem(at: destination)
-            }
             try fileManager.copyItem(at: source, to: destination)
+            if let expectedDigest, try SamplingTakeEvidence.sha256FileDigest(at: destination) != expectedDigest {
+                throw CLIError(.internalError, "evidence archive: rejected WAV differs from its generation receipt")
+            }
         }
 
         for take in takes {
-            try copy(outputs.appendingPathComponent(take.outputFileName), required: true)
+            try copy(outputs.appendingPathComponent(take.outputFileName))
         }
         for failure in referenceFailures {
             if let fileName = failure.rejectedOutputFileName {
-                try copy(outputs.appendingPathComponent(fileName), required: true)
+                try copy(outputs.appendingPathComponent(fileName), expectedDigest: failure.rejectedOutputSHA256)
             }
         }
         for failure in deliveryFailures {
             if let fileName = failure.rejectedOutputFileName {
-                try copy(outputs.appendingPathComponent(fileName), required: true)
+                try copy(outputs.appendingPathComponent(fileName), expectedDigest: failure.rejectedOutputSHA256)
             }
         }
-        try copy(artifactDirectory.appendingPathComponent("bench-results.json"), required: true)
-        try copy(diagnostics.appendingPathComponent("bench-prosody.json"), required: false)
-        try copy(diagnostics.appendingPathComponent("bench-quality-composed.json"), required: false)
+        try copy(artifactDirectory.appendingPathComponent("bench-results.json"))
         note("delivery evidence archived → \(archive.path)")
     }
 
@@ -1649,6 +1673,7 @@ enum BenchCommand {
                 throw CLIError(.invalidInput, "invalid --modes value '\(modeStr)'")
             }
             for variantStr in variants {
+                try Task.checkCancellation()
                 let quality = variantStr.lowercased() == "quality"
                 let id = try runtime.modelID(mode: mode, quality: quality)
                 if case .available = runtime.registry.availability(forModelID: id, in: modelsDir) { continue }
@@ -1677,11 +1702,6 @@ enum BenchCommand {
         let url = diagnostics.appendingPathComponent("bench-ttfc.json")
         try data.write(to: url, options: .atomic)
         note("wrote \(url.path)")
-    }
-
-    private static func parseList(_ s: String?) -> [String]? {
-        guard let s, !s.isEmpty else { return nil }
-        return s.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
     }
 
     private static func parseMatrixAxis(
@@ -1768,16 +1788,18 @@ enum BenchCommand {
                          neutral take. Only WAVs in the current run manifest are
                          analyzed before aggregation, so results appear in the
                          final delivery table without stale --keep contamination.
-                         Every delivery run's WAVs, manifest, and sidecars are
-                         also archived under outputs/bench-archive/<runID> so a
-                         multi-seed sweep can never overwrite its own evidence.
+                         Use unique cells and include medium in summaries.
+                         Every delivery run needs a fresh ID. The CLI archives
+                         the manifest and WAVs in outputs/bench-archive/<runID>
+                         before analysis and adds each completed sidecar.
           --prosody-profile <path>
                          use a calibrated prosody profile for the delivery analysis
                          (default: built-in profile)
           --continue-delivery-failures
                          with --delivery and --no-summary, retain typed failed
-                         neutral references and delivery cells, then continue;
-                         diagnostic only, never eligible for history publication
+                         neutral references and delivery cells, then continue.
+                         Internal diagnostics with telemetry can keep verified
+                         QC rejections. These runs cannot publish to history.
           --label <id>   opaque 1-96 character run label using letters, digits, ._- only
           --force-class  run a constrained tier on any Mac: 8gb|16gb|high|iphone
           --telemetry    off | lightweight | verbose (default; raw memory sidecars)

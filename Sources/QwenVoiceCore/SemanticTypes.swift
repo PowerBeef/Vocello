@@ -1685,7 +1685,7 @@ public struct GenerationRequest: Hashable, Codable, Sendable {
     /// Optional + synthesized `Codable` keeps the IPC wire back-compatible.
     public let generationID: UUID?
     /// Deterministic-sampling seed. When set, the engine creates a request-local
-    /// MLX random state before decoding, so the same request + sampling-policy
+    /// Philox stream before decoding, so the same request + sampling-policy
     /// version + seed reproduces the same take ("regenerate exactly";
     /// stabilizes batches). Unseeded requests receive a recorded effective seed.
     /// Optional + synthesized `Codable` keeps the IPC wire back-compatible.
@@ -1701,6 +1701,9 @@ public struct GenerationRequest: Hashable, Codable, Sendable {
     /// enables it only behind the existing telemetry/debug gate so identical
     /// sampled code groups can be replayed through both decoder paths.
     public let captureCodecTrace: Bool?
+    /// Internal bench continuation can retain a rejected WAV without tracing
+    /// successful takes. Requires diagnostic telemetry and a valid run identity.
+    public let captureRejectedAudio: Bool?
     /// Optional context proving that `payload.deliveryStyle` came from a
     /// repository-owned preset cell. Missing means custom or legacy verbatim
     /// text. Optional synthesized Codable preserves older IPC payloads.
@@ -1727,6 +1730,7 @@ public struct GenerationRequest: Hashable, Codable, Sendable {
         seed: UInt64? = nil,
         suppressStreamingPreview: Bool? = nil,
         captureCodecTrace: Bool? = nil,
+        captureRejectedAudio: Bool? = nil,
         deliveryInstructionCellID: String? = nil,
         longFormSegment: Bool? = nil
     ) {
@@ -1745,6 +1749,7 @@ public struct GenerationRequest: Hashable, Codable, Sendable {
         self.seed = seed
         self.suppressStreamingPreview = suppressStreamingPreview
         self.captureCodecTrace = captureCodecTrace
+        self.captureRejectedAudio = captureRejectedAudio
         self.deliveryInstructionCellID = deliveryInstructionCellID
         self.longFormSegment = longFormSegment
     }
@@ -1764,6 +1769,7 @@ public struct GenerationRequest: Hashable, Codable, Sendable {
         seed: UInt64? = nil,
         suppressStreamingPreview: Bool? = nil,
         captureCodecTrace: Bool? = nil,
+        captureRejectedAudio: Bool? = nil,
         deliveryInstructionCellID: String? = nil,
         longFormSegment: Bool? = nil
     ) {
@@ -1793,6 +1799,7 @@ public struct GenerationRequest: Hashable, Codable, Sendable {
             seed: seed,
             suppressStreamingPreview: suppressStreamingPreview,
             captureCodecTrace: captureCodecTrace,
+            captureRejectedAudio: captureRejectedAudio,
             deliveryInstructionCellID: deliveryInstructionCellID,
             longFormSegment: longFormSegment
         )
@@ -1823,6 +1830,7 @@ public struct GenerationRequest: Hashable, Codable, Sendable {
             seed: seed,
             suppressStreamingPreview: suppressStreamingPreview,
             captureCodecTrace: captureCodecTrace,
+            captureRejectedAudio: captureRejectedAudio,
             deliveryInstructionCellID: deliveryInstructionCellID,
             longFormSegment: longFormSegment
         )
@@ -1847,6 +1855,7 @@ public struct GenerationRequest: Hashable, Codable, Sendable {
             seed: seed,
             suppressStreamingPreview: suppressStreamingPreview,
             captureCodecTrace: captureCodecTrace,
+            captureRejectedAudio: captureRejectedAudio,
             deliveryInstructionCellID: deliveryInstructionCellID,
             longFormSegment: longFormSegment
         )

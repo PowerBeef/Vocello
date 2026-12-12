@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -124,6 +125,14 @@ class BenchCommandSourceContractTests(unittest.TestCase):
         self.assertIn("try archiveDeliveryEvidence(", self.source)
         self.assertIn("outputs/bench-archive", self.source)
         self.assertIn("evidence archive: missing required file", self.source)
+        archive = self.source.index("try archiveDeliveryEvidence(")
+        analyze = self.source.index("try runDeliveryProsodyAnalysis(")
+        self.assertLess(archive, analyze)
+        self.assertLess(analyze, self.source.index('try archiveAnalysis("bench-prosody.json"'))
+        self.assertIn("createDirectory(at: archive, withIntermediateDirectories: false)", self.source)
+        self.assertNotIn("removeItem(at: destination)", self.source)
+        self.assertIn("expectedDigest: failure.rejectedOutputSHA256", self.source)
+        self.assertIn("captureRejectedAudio: continueDeliveryFailures && !telemetryOff && mode != .clone", self.source)
 
     def test_delivery_cells_echo_their_instruction_and_default_to_strong(self) -> None:
         # Prompt-echo provenance (audit hardening item 2) plus the DP-8
@@ -153,9 +162,20 @@ class BenchCommandSourceContractTests(unittest.TestCase):
         self.assertIn("let referenceFailures: [BenchReferenceFailure]", self.source)
         self.assertIn("deliveryFailures.append(captured)", self.source)
         self.assertIn("referenceFailures.append(referenceFailure(", self.source)
+        self.assertNotIn("failed-qc-latest.wav", self.source)
+        self.assertIn("CLIFailure.rowCode(for: error) == .qcRejected", self.source)
+        self.assertIn("CLIBenchmarkRejection.retain(", self.source)
+        self.assertLess(self.source.index("Delivery evidence already exists"), self.source.index("try clearDiagnosticsIfSafe("))
         self.assertIn("deliveryInstructionDigest", self.source)
         self.assertIn('reasonCode = "fast_qc_dropout"', self.source)
-        self.assertIn("diagnostic only, never eligible for history publication", self.source)
+        self.assertIn("These runs cannot publish to history.", self.source)
+        self.assertEqual(self.source.count("guard continueDeliveryFailures, error is BenchTakeExecutionFailure"), 3)
+        self.assertLess(self.source.index("try CLIBenchmarkRun.checkForStop(error)"),
+                        self.source.index("throw BenchTakeExecutionFailure("))
+        self.assertLess(self.source.index("try CLIBenchmarkRun(dataDirectory:"),
+                        self.source.index("try clearDiagnosticsIfSafe("))
+        self.assertIn('resultsManifest: deliveryArchive.appendingPathComponent("bench-results.json")', self.source)
+        self.assertIn('let wavURL = archive.appendingPathComponent(entry.deliveryWav)', self.source)
 
     def test_shipped_delivery_roster_comes_from_product_tier_policy(self) -> None:
         self.assertIn('args.flag("shipped-only")', self.deliveries_source)
@@ -224,6 +244,19 @@ class BenchDeliveryProsodyTests(unittest.TestCase):
         )
         for take in takes:
             (self.bench_dir / str(take["outputFileName"])).touch()
+
+    def test_engine_counts_and_durations_require_unambiguous_numbers(self) -> None:
+        self.assertEqual(prosody.note_count("0"), 0)
+        self.assertEqual(prosody.note_count(47), 47)
+        self.assertIs(prosody.rejection_duration_matches({"durationSeconds": 1},
+                      {"rejectedAudioDurationSeconds": "1.000000"}), True)
+        for invalid in (True, False, -1, "1.5", "", None, 3.1, [], {}):
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(prosody.note_count(invalid))
+                self.assertFalse(prosody.rejection_duration_matches(
+                    {"durationSeconds": invalid}, {"rejectedAudioDurationSeconds": "1.000000"}))
+                self.assertFalse(prosody.rejection_duration_matches(
+                    {"durationSeconds": 1}, {"rejectedAudioDurationSeconds": invalid}))
 
     def test_unparsable_engine_rows_are_reported_not_swallowed(self) -> None:
         """Audit #104: a truncated telemetry line is counted on stderr."""
@@ -331,6 +364,79 @@ class BenchDeliveryProsodyTests(unittest.TestCase):
             "rate_local_rate_cv": 0.4 if instructed else 0.3,
             "pauses_max_pause_seconds": 0.4,
         }
+
+    def test_archive_uses_its_own_bytes_even_after_a_later_run_reuses_both_names(self) -> None:
+        names = ["custom_pro_custom_speed_medium_warm_0.wav",
+                 "custom_pro_custom_speed_medium_warm_d-happy.strong_0.wav"]
+        takes = [self.take(1, "neutral", names[0], delivery=None),
+                 self.take(2, "delivery", names[1], delivery="happy.strong")]
+        self.write_manifest(takes)
+        self.write_engine_rows(takes)
+        archive = self.data_dir / "outputs" / "bench-archive" / "run-current"
+        archive.mkdir(parents=True)
+        saved = archive / self.manifest.name
+        saved.write_bytes(self.manifest.read_bytes())
+        log = self.diagnostics / "engine/generations.jsonl"
+        rows = [json.loads(line) for line in log.read_text().splitlines()]
+        for row, name in zip(rows, names):
+            content = f"archived {name}".encode()
+            row["notes"]["samplingWAVDigest"] = hashlib.sha256(content).hexdigest()
+            (archive / name).write_bytes(content)
+            (self.bench_dir / name).write_bytes(b"newer seed")
+        log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        for manifest in (saved, self.manifest):
+            with mock.patch.object(prosody, "analyze", side_effect=self.metrics) as analyze:
+                self.assertEqual(len(prosody.analyze_run(self.diagnostics, manifest)), 1)
+                self.assertEqual({Path(call.args[0]).parent.resolve() for call in analyze.call_args_list},
+                                 {archive.resolve()})
+        self.bench_dir.rename(self.bench_dir.with_name("old"))
+        with mock.patch.object(prosody, "analyze", side_effect=self.metrics):
+            self.assertEqual(len(prosody.analyze_run(self.diagnostics, saved)), 1)
+        (archive / names[1]).write_bytes(b"mismatched")
+        with self.assertRaisesRegex(ValueError, "WAV does not match the engine digest"):
+            prosody.analyze_run(self.diagnostics, saved)
+        (archive / names[1]).unlink()
+        with self.assertRaisesRegex(ValueError, "output is missing"):
+            prosody.analyze_run(self.diagnostics, saved)
+        saved.write_text(saved.read_text().replace("run-current", "different"))
+        with self.assertRaisesRegex(ValueError, "archive folder"):
+            prosody.analyze_run(self.diagnostics, saved)
+        with self.assertRaisesRegex(ValueError, "live manifest"):
+            prosody.analyze_run(self.diagnostics, self.manifest)
+
+    def test_missing_prompt_is_allowed_only_outside_the_final_selected_pair(self) -> None:
+        takes = [self.take(1, "neutral", "custom_pro_custom_speed_medium_warm_0.wav", delivery=None),
+                 self.take(2, "delivery", "custom_pro_custom_speed_medium_warm_d-happy.strong_0.wav",
+                           delivery="happy.strong")]
+        self.write_manifest(takes)
+        payload = json.loads(self.manifest.read_text())
+        payload["deliveryFailures"] = [{
+            "takeIndex": 3, "generationID": "unrelated", "delivery": "sad.strong",
+            "reasonCode": "generation_failed", "deliveryInstructionDigest": "c" * 64,
+            "errorDigest": "a" * 64, "rejectedOutputStatus": "not-qc-rejection",
+        }]
+        payload["referenceFailures"] = [{
+            "takeIndex": 4, "generationID": "missing", "mode": "custom", "modelID": "pro_custom_speed",
+            "length": "medium", "warmState": "cold", "repetition": 0, "reasonCode": "fast_qc_failure",
+            "qualityFlags": [], "errorDigest": "b" * 64, "rejectedOutputStatus": "unavailable",
+        }]
+        self.manifest.write_text(json.dumps(payload))
+        self.write_engine_rows(takes)
+        log = self.diagnostics / "engine/generations.jsonl"
+        neutral, delivery = [json.loads(line) for line in log.read_text().splitlines()]
+        delivery["requestReceipt"] = {"retryAttempt": 1}
+        prior = {"generationID": "delivery", "finishReason": "failed", "notes": {"benchRunID": "run-current"}}
+        unrelated = {**prior, "generationID": "unrelated"}
+        with mock.patch.object(prosody, "analyze", side_effect=self.metrics):
+            for rows in ([neutral, prior, delivery, unrelated], [neutral, delivery, prior, unrelated]):
+                log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                self.assertEqual(len(prosody.analyze_run(self.diagnostics, self.manifest)), 1)
+            log.write_text("".join(json.dumps(row) + "\n" for row in [neutral, prior, unrelated]))
+            with self.assertRaisesRegex(ValueError, "promptChars"):
+                prosody.analyze_run(self.diagnostics, self.manifest)
+            log.write_text("".join(json.dumps(row) + "\n" for row in [neutral, delivery, delivery]))
+            with self.assertRaisesRegex(ValueError, "no engine telemetry row"):
+                prosody.analyze_run(self.diagnostics, self.manifest)
 
     def test_analysis_ignores_stale_shared_outputs(self) -> None:
         neutral = "custom_pro_custom_speed_medium_warm_0.wav"
@@ -601,8 +707,9 @@ class BenchDeliveryProsodyTests(unittest.TestCase):
         delivery = "custom_pro_custom_speed_medium_warm_d-happy.strong_0.wav"
         takes = [self.take(2, "delivery-current", delivery, delivery="happy.strong")]
         self.write_manifest(takes)
-        rejected = "rejected_reference_warm0_attempt1.wav"
-        (self.bench_dir / rejected).touch()
+        rejected = "rejected_neutral-rejected.wav"
+        contents = b"test WAV bytes"
+        (self.bench_dir / rejected).write_bytes(contents)
         payload = json.loads(self.manifest.read_text(encoding="utf-8"))
         payload["referenceFailures"] = [{
             "takeIndex": 1,
@@ -615,7 +722,11 @@ class BenchDeliveryProsodyTests(unittest.TestCase):
             "reasonCode": "fast_qc_dropout",
             "qualityFlags": ["dropout:excess2(3/1)"],
             "errorDigest": "b" * 64,
+            "cell": "custom/speed/medium/warm#0",
             "rejectedOutputFileName": rejected,
+            "rejectedOutputStatus": "retained",
+            "rejectedOutputByteCount": len(contents),
+            "rejectedOutputSHA256": hashlib.sha256(contents).hexdigest(),
         }]
         self.manifest.write_text(json.dumps(payload), encoding="utf-8")
         _, outputs = prosody.collect_run_outputs(self.bench_dir, self.manifest)
@@ -624,6 +735,45 @@ class BenchDeliveryProsodyTests(unittest.TestCase):
         self.assertIsNotNone(neutral)
         self.assertTrue(neutral["referenceRejected"])
         self.assertEqual(neutral["referenceQualityFlags"], ["dropout:excess2(3/1)"])
+
+        row = payload["referenceFailures"][0]
+        engine = {
+            "layer": "engine", "finishReason": "failed", "audioQC": {"verdict": "fail", "durationSeconds": 4.80000012},
+            "generationID": row["generationID"],
+            "notes": {"benchRunID": payload["runID"], "benchCell": row["cell"],
+                      "benchTakeIndex": "1", "promptChars": "50",
+                      "rejectedAudioSchemaVersion": "1", "rejectedAudioDurationSeconds": "4.800000",
+                      "rejectedAudioSHA256": row["rejectedOutputSHA256"],
+                      "rejectedAudioByteCount": str(len(contents))},
+        }
+        path = self.diagnostics / "engine/generations.jsonl"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(engine))
+        prosody.check_rejection_receipts(payload, prosody.load_engine_provenance(self.diagnostics, payload["runID"]))
+        later_pass = {**engine, "finishReason": "eos", "requestReceipt": {"retryAttempt": 1}}
+        for rows in ([engine, engine], [later_pass, engine], [engine, later_pass]):
+            path.write_text("\n".join(json.dumps(item) for item in rows))
+            with self.assertRaisesRegex(ValueError, "matching engine rejection evidence"):
+                prosody.check_rejection_receipts(payload, prosody.load_engine_provenance(self.diagnostics, payload["runID"]))
+        for changes in ({"rejectedAudioSchemaVersion": "2"}, {"rejectedAudioDurationSeconds": "4.799999"},
+                        {"rejectedAudioDurationSeconds": "NaN"}, {"benchCell": "mismatch"}, {"benchRunID": "stale"}):
+            path.write_text(json.dumps({**engine, "notes": {**engine["notes"], **changes}}))
+            with self.assertRaisesRegex(ValueError, "matching engine rejection evidence"):
+                prosody.check_rejection_receipts(payload, prosody.load_engine_provenance(self.diagnostics, payload["runID"]))
+        engine["notes"]["benchTakeIndex"] = "2"
+        path.write_text(json.dumps(engine))
+        with self.assertRaisesRegex(ValueError, "matching engine rejection evidence"):
+            prosody.check_rejection_receipts(payload, prosody.load_engine_provenance(self.diagnostics, payload["runID"]))
+        for key, bad in (("generationID", "other"), ("reasonCode", "cancelled"), ("rejectedOutputByteCount", True),
+                         ("rejectedOutputSHA256", None), ("rejectedOutputStatus", "unavailable")):
+            with self.subTest(key=key):
+                self.manifest.write_text(json.dumps({**payload, "referenceFailures": [{**row, key: bad}]}))
+                with self.assertRaisesRegex(ValueError, "rejected WAV"):
+                    prosody.collect_run_outputs(self.bench_dir, self.manifest)
+        self.manifest.write_text(json.dumps(payload))
+        (self.bench_dir / rejected).write_bytes(b"x" * len(contents))
+        with self.assertRaisesRegex(ValueError, "differs from its receipt"):
+            prosody.collect_run_outputs(self.bench_dir, self.manifest)
 
     def test_sidecar_write_replaces_stale_content_atomically(self) -> None:
         self.diagnostics.mkdir(parents=True, exist_ok=True)

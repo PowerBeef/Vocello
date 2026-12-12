@@ -185,6 +185,14 @@ public enum StartupReliabilityDiagnosticEvidence {
         ).classification.rawValue
     }
 
+    public static func isValidRunID(_ value: String) -> Bool {
+        #if os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS
+        false
+        #else
+        value != "not-bench" && isSafeIdentifier(value)
+        #endif
+    }
+
     /// The writer and pullable mirror must use one registered run identity.
     /// UI-only runs need no benchmark metadata. Conflicting or missing identities
     /// cannot fall back to a shared anonymous directory containing unrelated takes.
@@ -201,7 +209,7 @@ public enum StartupReliabilityDiagnosticEvidence {
         for key in ["QVOICE_IOS_DEVICE_RUN_ID", "QVOICE_MAC_BENCH_RUN_ID"] {
             guard let raw = environment[key] else { continue }
             let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard isSafeIdentifier(value), value != "not-bench",
+            guard isValidRunID(value),
                   identity == nil || identity == value else { return nil }
             identity = value
         }

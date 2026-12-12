@@ -2,8 +2,8 @@
 """Analyze only the current ``vocello bench --delivery`` run's WAVs.
 
 The immutable ``bench-results.json`` manifest is mandatory: it selects the exact
-delivery and neutral outputs from the current run, even when ``outputs/bench``
-also contains files from older ``--keep`` runs. The resulting sidecar is written
+delivery and neutral outputs in the run archive, even after the working directory
+has been reused by another seed. The resulting sidecar is written
 before the telemetry summary so the current summary and history record include
 the same prosody evidence.
 
@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -79,6 +80,32 @@ def parse_filename(name: str) -> dict[str, Any] | None:
     }
 
 
+def claims_rejection(failure: dict[str, Any]) -> bool:
+    return (failure.get("rejectedOutputStatus") == "retained"
+            or any(failure.get(key) is not None for key in
+                   ("rejectedOutputFileName", "rejectedOutputSHA256", "rejectedOutputByteCount")))
+
+
+def verified_rejection(bench_dir: Path, failure: dict[str, Any], names: set[str]) -> Path:
+    """Only a matching failed take may contribute rejected audio to diagnostics."""
+    index = failure["takeIndex"]
+    name = failure.get("rejectedOutputFileName")
+    size = failure.get("rejectedOutputByteCount")
+    digest = failure.get("rejectedOutputSHA256")
+    if (failure.get("reasonCode") not in ("fast_qc_dropout", "fast_qc_failure")
+            or failure.get("rejectedOutputStatus") != "retained"
+            or not isinstance(name, str) or name in names or Path(name).name != name
+            or name != f"rejected_{failure['generationID']}.wav"
+            or type(size) is not int or size <= 0
+            or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+        raise ValueError(f"attempt {index} has no verified rejected WAV")
+    output = bench_dir / name
+    if (output.is_symlink() or not output.is_file() or output.stat().st_size != size
+            or hashlib.sha256(output.read_bytes()).hexdigest() != digest):
+        raise ValueError(f"attempt {index} rejected WAV is missing or differs from its receipt")
+    return output
+
+
 def collect_run_outputs(
     bench_dir: Path, results_manifest: Path
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -100,6 +127,23 @@ def collect_run_outputs(
     failures = manifest.get("deliveryFailures", [])
     if not isinstance(run_id, str) or not run_id:
         raise ValueError("results manifest has no runID")
+    # Every matrix uses the same working filenames. An archived manifest
+    # must only resolve its own immutable WAVs. Prefer that copy for a live
+    # manifest too when it exactly matches the retained run.
+    parent = results_manifest.resolve().parent
+    if parent.parent.name == "bench-archive":
+        if parent.name != run_id:
+            raise ValueError("delivery archive folder does not match the run ID")
+        bench_dir = parent
+    elif bench_dir.name == "bench" and run_id not in (".", "..") and Path(run_id).name == run_id:
+        archive = bench_dir.parent / "bench-archive" / run_id
+        if archive.is_dir():
+            archived = archive / "bench-results.json"
+            if not archived.is_file() or archived.read_bytes() != results_manifest.read_bytes():
+                raise ValueError("delivery archive and live manifest do not match")
+            bench_dir = archive
+    if not bench_dir.is_dir():
+        raise ValueError(f"bench outputs dir not found: {bench_dir}")
     if not isinstance(takes, list) or not takes:
         raise ValueError("results manifest has no takes")
     if not isinstance(failures, list):
@@ -146,7 +190,7 @@ def collect_run_outputs(
                 f"take {index} output filename disagrees with manifest fields: {', '.join(mismatches)}"
             )
         output_path = bench_dir / name
-        if not output_path.is_file():
+        if output_path.is_symlink() or not output_path.is_file():
             raise ValueError(f"current run output is missing: {name}")
         parsed["path"] = str(output_path)
         parsed["generationID"] = generation_id
@@ -183,22 +227,17 @@ def collect_run_outputs(
         digest = failure.get("errorDigest")
         if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
             raise ValueError(f"reference failure {index} has an invalid errorDigest")
-        name = failure.get("rejectedOutputFileName")
-        if (
-            not isinstance(name, str)
-            or not name
-            or Path(name).name != name
-            or name in names
-        ):
-            raise ValueError(f"reference failure {index} has no unique rejected WAV")
-        output_path = bench_dir / name
-        if not output_path.is_file():
-            raise ValueError(f"reference failure {index} rejected WAV is missing: {name}")
         quality_flags = failure.get("qualityFlags")
         if not isinstance(quality_flags, list) or any(
             not isinstance(flag, str) or not flag for flag in quality_flags
         ):
             raise ValueError(f"reference failure {index} has invalid qualityFlags")
+        if not claims_rejection(failure):
+            # Keep this failed attempt in the manifest. Only a retained,
+            # verified WAV can supply a neutral reference to the analyzer.
+            continue
+        output_path = verified_rejection(bench_dir, failure, names)
+        name = output_path.name
         parsed_outputs.append({
             "name": name,
             "path": str(output_path),
@@ -232,6 +271,8 @@ def collect_run_outputs(
         generation_ids.add(generation_id)
         if failure.get("reasonCode") not in allowed_reasons:
             raise ValueError(f"delivery failure {index} has an invalid reason code")
+        if claims_rejection(failure):
+            names.add(verified_rejection(bench_dir, failure, names).name)
         if not isinstance(failure.get("delivery"), str) or not failure["delivery"]:
             raise ValueError(f"delivery failure {index} has no delivery id")
         for key in ("deliveryInstructionDigest", "errorDigest"):
@@ -246,10 +287,37 @@ def collect_run_outputs(
     return manifest, parsed_outputs
 
 
-def load_engine_provenance(diagnostics_dir: Path, run_id: str) -> dict[str, dict[str, Any]]:
+def rejection_duration_matches(qc: dict[str, Any], notes: dict[str, Any]) -> bool:
+    measured = qc.get("durationSeconds")
+    if (not isinstance(measured, (int, float)) or isinstance(measured, bool)
+            or not isinstance(notes.get("rejectedAudioDurationSeconds"), str)):
+        return False
+    try:
+        encoded = float(notes["rejectedAudioDurationSeconds"])
+        return (0 < measured < math.inf and 0 < encoded < math.inf
+                and abs(measured - encoded) <= 0.0000005 + math.ulp(measured))
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return False
+
+
+def note_count(value: object) -> int | None:
+    """Telemetry stores counts as decimal strings. Older fixtures may use integers."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    if isinstance(value, str) and re.fullmatch("[0-9]+", value):
+        try:
+            return int(value)
+        except ValueError:
+            return None
+    return None
+
+
+def load_engine_provenance(
+    diagnostics_dir: Path, run_id: str, required: set[str] | None = None,
+) -> dict[str, dict[str, Any]]:
     """Per-generation prompt provenance from the engine's own telemetry rows.
 
-    The engine stamps every row with the character count and digest of the
+    The engine stamps synthesis rows with the character count and digest of the
     input script (``notes.promptChars`` / ``notes.promptDigest`` — the script
     text, which never includes the delivery instruction), the observed
     sampling seed, and — when the request payload carried a delivery
@@ -257,13 +325,14 @@ def load_engine_provenance(diagnostics_dir: Path, run_id: str) -> dict[str, dict
     ``notes.instructDigest``). Joining the receipt back to the bench
     manifest's instruction echo is what lets the sidecar prove, from evidence
     alone, that a delivery cell's instruction actually entered the engine
-    request. Fail-closed: a missing rows file or a row without
-    ``promptChars`` is a provenance gap, not a soft degradation.
+    request. Resolve the unique final attempt first. An earlier attempt or
+    unrelated preparation failure can legitimately have no prompt metadata.
     """
     rows_path = diagnostics_dir / "engine" / "generations.jsonl"
     if not rows_path.is_file():
         raise ValueError(f"engine telemetry rows not found: {rows_path}")
     provenance: dict[str, dict[str, Any]] = {}
+    final: dict[str, tuple[int, dict[str, Any] | None]] = {}
     unparsable = 0
     with rows_path.open("r", encoding="utf-8") as handle:
         for line in handle:
@@ -281,35 +350,69 @@ def load_engine_provenance(diagnostics_dir: Path, run_id: str) -> dict[str, dict
                 unparsable += 1
                 continue
             notes = row.get("notes") or {}
-            if notes.get("benchRunID") != run_id:
+            if not isinstance(notes, dict) or notes.get("benchRunID") != run_id:
                 continue
             generation_id = row.get("generationID")
             if not isinstance(generation_id, str) or not generation_id:
                 continue
-            try:
-                chars = int(notes.get("promptChars"))
-            except (TypeError, ValueError):
-                raise ValueError(
-                    f"engine row {generation_id} carries no promptChars note; "
-                    "prompt provenance cannot be established"
-                ) from None
-            entry: dict[str, Any] = {"promptChars": chars}
-            digest = notes.get("promptDigest")
-            if isinstance(digest, str) and digest:
-                entry["promptDigest"] = digest
-            instruct_digest = notes.get("instructDigest")
-            if isinstance(instruct_digest, str) and instruct_digest:
-                entry["instructDigest"] = instruct_digest
-            try:
-                entry["instructChars"] = int(notes.get("instructChars"))
-            except (TypeError, ValueError):
-                pass
-            seed = notes.get("samplingObservedSeed") or notes.get("samplingSeed")
-            if isinstance(seed, str) and seed.isdigit():
-                entry["seed"] = int(seed)
-            elif isinstance(seed, int) and not isinstance(seed, bool):
-                entry["seed"] = seed
-            provenance[generation_id] = entry
+            if required is not None and generation_id not in required:
+                continue
+            receipt = row.get("requestReceipt")
+            if receipt is None:
+                attempt = 0
+            elif isinstance(receipt, dict):
+                attempt = receipt.get("retryAttempt", 0)
+                if receipt.get("generationID", generation_id) != generation_id:
+                    raise ValueError(f"engine row {generation_id} has a mismatched request receipt")
+            else:
+                raise ValueError(f"engine row {generation_id} has an invalid request receipt")
+            if type(attempt) is not int or attempt < 0:
+                raise ValueError(f"engine row {generation_id} has an invalid retry attempt")
+            previous, _ = final.get(generation_id, (-1, None))
+            if attempt >= previous:
+                # Duplicate terminal records are ambiguous. A unique higher
+                # retry can still replace them, regardless of log order.
+                evidence = {key: row.get(key) for key in ("notes", "layer", "finishReason", "audioQC")}
+                final[generation_id] = (attempt, evidence if attempt > previous else None)
+
+    for generation_id, (_, candidate) in final.items():
+        if candidate is None:
+            continue
+        row = candidate
+        notes = row["notes"]
+        chars = note_count(notes.get("promptChars"))
+        if chars is None:
+            raise ValueError(
+                f"engine row {generation_id} carries no promptChars note; "
+                "prompt provenance cannot be established"
+            )
+        entry: dict[str, Any] = {"promptChars": chars}
+        qc = row.get("audioQC")
+        if (row.get("layer") == "engine" and row.get("finishReason") == "failed"
+                and isinstance(qc, dict) and qc.get("verdict") == "fail"
+                and notes.get("rejectedAudioSchemaVersion") == "1"
+                and rejection_duration_matches(qc, notes)):
+            entry["rejection"] = {
+                key: notes.get(key) for key in
+                ("benchCell", "benchTakeIndex", "rejectedAudioSHA256", "rejectedAudioByteCount")
+            }
+        if "samplingWAVDigest" in notes:
+            entry["wavDigest"] = notes["samplingWAVDigest"]
+        digest = notes.get("promptDigest")
+        if isinstance(digest, str) and digest:
+            entry["promptDigest"] = digest
+        instruct_digest = notes.get("instructDigest")
+        if isinstance(instruct_digest, str) and instruct_digest:
+            entry["instructDigest"] = instruct_digest
+        if "instructChars" in notes:
+            instruction_length = note_count(notes["instructChars"])
+            if instruction_length is None:
+                raise ValueError(f"engine row {generation_id} has an invalid instructChars note")
+            entry["instructChars"] = instruction_length
+        seed = note_count(notes.get("samplingObservedSeed", notes.get("samplingSeed")))
+        if seed is not None:
+            entry["seed"] = seed
+        provenance[generation_id] = entry
     if unparsable:
         print(
             f"warning: {unparsable} engine telemetry row(s) could not be parsed and "
@@ -346,14 +449,27 @@ def find_neutral(parsed: list[dict[str, Any]], target: dict[str, Any]) -> dict[s
     return candidates[0]
 
 
+def check_rejection_receipts(manifest: dict[str, Any], provenance: dict[str, dict[str, Any]]) -> None:
+    for group in ("referenceFailures", "deliveryFailures"):
+        for failure in manifest.get(group, []):
+            if failure.get("rejectedOutputStatus") != "retained":
+                continue
+            row = provenance.get(failure["generationID"], {})
+            expected = {
+                "benchCell": failure.get("cell"), "benchTakeIndex": str(failure["takeIndex"]),
+                "rejectedAudioSHA256": failure["rejectedOutputSHA256"],
+                "rejectedAudioByteCount": str(failure["rejectedOutputByteCount"]),
+            }
+            if not expected["benchCell"] or row.get("rejection") != expected:
+                raise ValueError(f"attempt {failure['takeIndex']} lacks matching engine rejection evidence")
+
+
 def analyze_run(
     diagnostics_dir: Path,
     results_manifest: Path,
     profile: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     bench_dir = diagnostics_dir.parent / "outputs" / "bench"
-    if not bench_dir.is_dir():
-        raise ValueError(f"bench outputs dir not found: {bench_dir}")
     manifest, parsed = collect_run_outputs(bench_dir, results_manifest)
     run_id = manifest["runID"]
     deliveries = [item for item in parsed if item["delivery"]]
@@ -368,7 +484,19 @@ def analyze_run(
             raise ValueError(f"current run has no neutral reference for {delivery['name']}")
         pairs.append((delivery, neutral))
 
-    provenance = load_engine_provenance(diagnostics_dir, run_id)
+    required = {entry["generationID"] for pair in pairs for entry in pair}
+    required.update(
+        failure["generationID"] for key in ("referenceFailures", "deliveryFailures")
+        for failure in manifest.get(key, []) if failure.get("rejectedOutputStatus") == "retained"
+    )
+    provenance = load_engine_provenance(diagnostics_dir, run_id, required)
+    check_rejection_receipts(manifest, provenance)
+    for entry in parsed:
+        evidence = provenance.get(entry["generationID"], {})
+        if "wavDigest" in evidence and not entry.get("referenceRejected"):
+            actual = hashlib.sha256(Path(entry["path"]).read_bytes()).hexdigest()
+            if actual != evidence["wavDigest"]:
+                raise ValueError(f"{entry['name']}: WAV does not match the engine digest")
 
     resolved_profile = profile if profile is not None else builtin_profile()
     profile_digest = hashlib.sha256(

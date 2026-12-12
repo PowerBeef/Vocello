@@ -84,6 +84,13 @@ class LineagePathTests(unittest.TestCase):
         self.assertEqual(set(lineage.LINEAGE_PROJECT_SCOPES), set(lineage.LINEAGE_PATHS))
         self.assertTrue(all(version >= 1 for version in lineage.LINEAGE_MEASUREMENT_VERSIONS.values()))
 
+    def test_engine_delivery_provenance_includes_both_cli_evidence_helpers(self) -> None:
+        paths = lineage.LINEAGE_PATHS[("engine-generation", "macos")]
+        for name in ("CLIBenchmarkRun", "CLIBenchmarkRejection"):
+            helper = f"Sources/VocelloCLI/Core/Generation/{name}.swift"
+            self.assertIn(helper, paths)
+            self.assertNotIn(helper, lineage.LINEAGE_PATHS[("engine-generation", "ios")])
+
     def test_ui_lists_name_their_base_test_case_and_never_the_ceilings(self) -> None:
         mac_perf = lineage.LINEAGE_PATHS[("ui-perf", "macos")]
         ios_perf = lineage.LINEAGE_PATHS[("ui-perf", "ios")]

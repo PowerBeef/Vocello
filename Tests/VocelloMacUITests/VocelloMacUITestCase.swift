@@ -50,6 +50,9 @@ class VocelloMacUITestCase: XCTestCase {
     class var keepsClickAndTypePaths: Bool { keepsSteadyWaitCadence }
 
     func beginSession(additionalArguments: [String] = [], englishInterface: Bool = true) {
+        // A shortcut can be the runner's first event. Set up AppKit's WindowServer
+        // connection before XCTest resolves its display, even with automatic captures off.
+        _ = NSApplication.shared
         continueAfterFailure = false
         VocelloUIWait.resetCadence(steady: Self.keepsSteadyWaitCadence)
         session = VocelloUIApplicationSession()

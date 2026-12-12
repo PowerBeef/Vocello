@@ -428,7 +428,11 @@ or a window query. The app form resolves to its first window. A missing required
 fails the capture. The Mac scheme disables automatic screenshots with
 [`captureScreenshotsAutomatically`](https://github.com/yonaskolb/XcodeGen/blob/2.46.0/Docs/ProjectSpec.md#L990-L993).
 Check for `systemAttachmentLifetime="keepNever"` after regeneration. Explicit test attachments
-remain enabled.
+remain enabled. The Mac test runner initializes
+[AppKit](https://developer.apple.com/documentation/appkit/nsapplication/shared) before
+the first shortcut. Run the line-batch scenario in a new runner when changing this setup.
+On this host, synthesizing the first Command-1 without a display connection aborted the
+runner in `CGS_REQUIRE_INIT` before any generation. The app crash check found no new report.
 
 Wait and action failures retain a bounded Vocello accessibility tree when available and
 a window image when safe. If the launch probe detects an obstruction or a modal blocks the

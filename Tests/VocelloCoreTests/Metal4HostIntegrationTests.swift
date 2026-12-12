@@ -1531,6 +1531,111 @@ for index, row in enumerate(rows):
         }
     }
 
+    func testMetal4TokenizerLoaderKeepsQwenNumberSignMerges() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("QwenTokenIDs-\(UUID().uuidString)", isDirectory: true)
+        let model = root.appendingPathComponent("model", isDirectory: true)
+        let cache = root.appendingPathComponent("cache", isDirectory: true)
+        try fm.createDirectory(at: model, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let vocabJSON = """
+        {"#":2,"##":565,"###":14374,"####":820,"########":1357,"################":2431,
+         "Ġ":220,"h":71,"e":68,"l":75,"o":78,"el":301,"Ġh":305,"lo":385,"ello":4791,"hello":14990,"Ġhello":23811,
+         "č":201,"Ċ":198,"čĊ":319,"#čĊ":41344}
+        """
+        let vocab = Data(vocabJSON.utf8)
+        let config = Data("""
+        {"tokenizer_class":"Qwen2Tokenizer","added_tokens_decoder":{"151644":{"content":"<|im_start|>","special":true}}}
+        """.utf8)
+        let full = "e l\nĠ h\nl o\nč Ċ\n# #\n## ##\n#### ####\n######## ########\nel lo\n## #\nh ello\nĠh ello\n# čĊ\n"
+        try vocab.write(to: model.appendingPathComponent("vocab.json"))
+        try config.write(to: model.appendingPathComponent("tokenizer_config.json"))
+        try Data(full.utf8).write(to: model.appendingPathComponent("merges.txt"))
+
+        let direct = model.appendingPathComponent("tokenizer.json")
+        let old = Self.legacyTokenizer(vocabJSON: vocabJSON)
+        for supplied in [false, true] {
+            if supplied { try old.write(to: direct) }
+            let encoder = try await Metal4TokenizerLoader.load(fromModelDirectory: model, cacheDirectory: cache)
+            XCTAssertEqual(encoder.encode(text: "#"), [2])
+            XCTAssertEqual(encoder.encode(text: "## hello"), [565, 23811])
+            XCTAssertEqual(encoder.encode(text: "###"), [14374])
+            XCTAssertEqual(encoder.encode(text: "################"), [2431])
+            XCTAssertEqual(encoder.encode(text: "hello"), [14990])
+            XCTAssertEqual(encoder.encode(text: "<|im_start|>##"), [151_644, 565])
+            XCTAssertEqual(encoder.encode(text: "#\r\n"), [41_344])
+            XCTAssertEqual(encoder.encode(text: "#\r"), [2, 201])
+            XCTAssertEqual(encoder.encode(text: "#\n"), [2, 198])
+            for count in [899, 900, 901] {
+                let input = "## " + String(repeating: "h", count: count - 3)
+                XCTAssertEqual(SingleTakeScriptBudget.measure(input).exceedsSingleTake, count > 900)
+                XCTAssertEqual(encoder.encode(text: input), [565, 305] + Array(repeating: 71, count: count - 4))
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf: direct), old)
+        let cacheFiles = try fm.contentsOfDirectory(atPath: cache.appendingPathComponent("metal4_tokenizers").path)
+        let entries = cacheFiles.filter { $0.hasSuffix(".json") }
+        XCTAssertEqual(entries.count, 2)
+        XCTAssertTrue(entries.allSatisfy { $0.hasPrefix("v2-") })
+        let obstruction = root.appendingPathComponent("file")
+        try Data([1]).write(to: obstruction)
+        do {
+            _ = try await Metal4TokenizerLoader.load(fromModelDirectory: model, cacheDirectory: obstruction)
+            XCTFail("A failed migration must not fall back to obsolete token IDs")
+        } catch {
+            XCTAssertEqual(try Data(contentsOf: direct), old)
+        }
+        let custom = Self.legacyTokenizer(vocabJSON: vocabJSON, special: false)
+        try custom.write(to: direct)
+        let preserved = try await Metal4TokenizerLoader.load(fromModelDirectory: model, cacheDirectory: cache)
+        XCTAssertEqual(preserved.encode(text: "##"), [2, 2])
+        XCTAssertEqual(try Data(contentsOf: direct), custom)
+
+        try Data("# malformed".utf8).write(to: model.appendingPathComponent("merges.txt"))
+        let directOnly = try await Metal4TokenizerLoader.load(fromModelDirectory: model, cacheDirectory: cache)
+        XCTAssertEqual(directOnly.encode(text: "<|im_start|>##"), [151_644, 2, 2])
+        XCTAssertEqual(try Data(contentsOf: direct), custom)
+        if let path = ProcessInfo.processInfo.environment["VOCELLO_TEST_TOKENIZER_FIXTURE"] {
+            try await checkQwenReferenceIDs(URL(fileURLWithPath: path, isDirectory: true), cache: cache)
+        }
+    }
+
+    // Independent v1 serialization. A builder change must not update both sides of this test.
+    private static func legacyTokenizer(vocabJSON: String, special: Bool = true) -> Data {
+        Data(#"""
+        {"version":"1.0","truncation":null,"padding":null,"normalizer":null,"post_processor":null,
+         "added_tokens":[{"id":151644,"content":"<|im_start|>","single_word":false,"lstrip":false,
+                          "rstrip":false,"normalized":false,"special":\#(special)}],
+         "pre_tokenizer":{"type":"Sequence","pretokenizers":[
+           {"type":"Split","pattern":{
+             "Regex":"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
+           },"behavior":"Isolated","invert":false},
+           {"type":"ByteLevel","add_prefix_space":false,"trim_offsets":true,"use_regex":false}]},
+         "decoder":{"type":"ByteLevel","add_prefix_space":true,"trim_offsets":true,"use_regex":true},
+         "model":{"type":"BPE","dropout":null,"unk_token":null,"continuing_subword_prefix":"","end_of_word_suffix":"",
+                  "fuse_unk":false,"byte_fallback":false,"ignore_merges":false,"vocab":\#(vocabJSON),
+                  "merges":["e l","Ġ h","l o","č Ċ","el lo","h ello","Ġh ello"]}}
+        """#.utf8)
+    }
+
+    // Optional offline RF-57 corpus. No model weights, network or personal input.
+    private func checkQwenReferenceIDs(_ fixture: URL, cache: URL) async throws {
+        struct Vector: Decodable {
+            let text: String
+            let ids: [Int]
+        }
+        let vectors = try JSONDecoder().decode([Vector].self, from: Data(contentsOf: fixture.appendingPathComponent("vectors.json")))
+        XCTAssertEqual(vectors.count, 401)
+        for folder in ["source", "prebuilt", "current"] {
+            let model = fixture.appendingPathComponent(folder, isDirectory: true)
+            let encoder = try await Metal4TokenizerLoader.load(fromModelDirectory: model, cacheDirectory: cache)
+            XCTAssertEqual(encoder.encode(text: "#\r\n"), [41_344])
+            let failures = vectors.indices.filter { encoder.encode(text: vectors[$0].text) != vectors[$0].ids }
+            XCTAssertTrue(failures.isEmpty, "\(folder) mismatch count \(failures.count), first indices \(failures.prefix(5))")
+            print("Qwen reference \(folder) matched \(vectors.count - failures.count)/\(vectors.count)")
+        }
+    }
+
     func testMetal4TokenizerLoaderSynthesizesCacheWithoutTouchingModelDirectory() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("Metal4TokenizerTest-\(UUID().uuidString)", isDirectory: true)

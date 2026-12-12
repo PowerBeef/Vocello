@@ -442,6 +442,39 @@ final class VocelloQwen3FacadeTests: XCTestCase {
         }
     }
 
+    func testTokenizerKeepsRankedNumberSignsAndOnlyUpgradesTheLegacyRecipe() throws {
+        let vocabulary = Data(####"{"a":0,"b":1,"ab":2,"#":3,"##":4,"###":5,"ba":6}"####.utf8)
+        func build(_ merges: String, existing: Data? = nil) throws -> Data? {
+            try VocelloQwen3Runtime.tokenizerJSONIfNeeded(
+                vocabulary: vocabulary, merges: Data(merges.utf8), configuration: nil, prebuilt: existing
+            )
+        }
+        let full = "# #\na b\n## #\nb a\n"
+        let correct = try XCTUnwrap(build(full))
+        XCTAssertEqual(try build("#version: 0.2\r\n# #\r\na b\r\n\r\n## #\r\nb a\r\n"), correct)
+        XCTAssertNil(try build(full, existing: correct))
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: correct) as? [String: Any])
+        let table = try XCTUnwrap(parsed["model"] as? [String: Any])
+        XCTAssertEqual(table["merges"] as? [String], ["# #", "a b", "## #", "b a"])
+
+        let legacy = try XCTUnwrap(build("a b\nb a\n"))
+        XCTAssertEqual(try build(full, existing: legacy), correct)
+        var current = try XCTUnwrap(JSONSerialization.jsonObject(with: legacy) as? [String: Any])
+        var model = try XCTUnwrap(current["model"] as? [String: Any])
+        model["merges"] = [["a", "b"], ["b", "a"]]
+        current["model"] = model
+        XCTAssertEqual(try build(full, existing: JSONSerialization.data(withJSONObject: current)), correct)
+        current["normalizer"] = ["type": "NFC"]
+        XCTAssertNil(try build(full, existing: JSONSerialization.data(withJSONObject: current)))
+        XCTAssertNil(try build(full, existing: build("b a\na b\n")))
+        XCTAssertNil(try build(full, existing: build("a b\n")))
+        for malformed in ["#", "##  #", "# a", "a b\n# comment\n", "a b\n#version: 0.2"] {
+            XCTAssertThrowsError(try build(malformed)) { error in
+                XCTAssertEqual(error as? VocelloQwen3PreparedDirectoryError, .invalidMerges)
+            }
+        }
+    }
+
     func testAudioMarkingConstantsAndImplementationDebugGate() {
         XCTAssertEqual(VocelloQwen3AudioMarking.payload, 0x56C0)
         XCTAssertEqual(VocelloQwen3AudioMarking.frameSampleCount, 320)

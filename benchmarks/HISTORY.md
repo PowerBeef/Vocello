@@ -2013,6 +2013,12 @@ their harness files differ from the baseline's.
 | 2026-11-27 | [`macos-xcui-benchmark-20261127-001032-9759f6b1`](runs/ui-generation/macos-xcui-benchmark-20261127-001032-9759f6b1.json) | canonical | canonical | passed | qualified | 29 | 0.30 | `33e65c15e0cd` | `d8fe962e95df` | vs macos-xcui-benchmark-20261126-154113-ea3610e8: RTF -1.7% (within noise), TTFC -2.0% (within noise), RAM +0.2% (within noise) | macos-xcui-benchmark-20261127-001032-9759f6b1 |
 | 2026-12-09 | [`macos-xcui-benchmark-20261209-165600-375ee3af`](runs/ui-generation/macos-xcui-benchmark-20261209-165600-375ee3af.json) | canonical | canonical | passed | qualified | 29 | 0.30 | `1d0cd995cae3` | `d8fe962e95df` | vs macos-xcui-benchmark-20261127-001032-9759f6b1: RTF +1.2% (within noise), TTFC +0.5% (within noise), RAM -0.4% (within noise), harness changed | macos-xcui-benchmark-20261209-165600-375ee3af |
 
+## ui-generation / macos / mac-mini-m6-16gb / config `eee4057e637c`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-12 | [`macos-xcui-benchmark-20261212-010336-b34627be`](runs/ui-generation/macos-xcui-benchmark-20261212-010336-b34627be.json) | canonical | canonical | passed | qualified | 29 | 0.25 | `549fca6f5f64` | `eee4057e637c` | baseline | macos-xcui-benchmark-20261212-010336-b34627be |
+
 ## ui-perf / ios / iphone-17-pro / config `0aff6a5bd9c4`
 
 | completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |

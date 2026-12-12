@@ -216,10 +216,12 @@ final class NativeEngineRuntimeSeamTests: XCTestCase {
         // A take with the same clip is refused before its load too, as a
         // clone-preparation failure with the reason the apps and the CLI show.
         let takeFixture = RuntimeSeamFixture()
+        var evidence = GenerationAttemptEvidence(warmState: .cold)
         do {
             _ = try await takeFixture.runtime.prepareGeneration(for: GenerationRequest(
                 mode: .clone, modelID: RuntimeSeam.cloneModel, text: "A short line.", outputPath: "",
-                shouldStream: false, payload: .clone(reference: CloneReference(audioPath: silent.path))))
+                shouldStream: false, payload: .clone(reference: CloneReference(audioPath: silent.path))),
+                evidence: &evidence)
             XCTFail("a take from a silent one-off clip must be refused")
         } catch let error as NativeRuntimeError {
             XCTAssertEqual(error.stage, .clonePreparation)
@@ -835,10 +837,45 @@ final class NativeEngineRuntimeSeamTests: XCTestCase {
         )
     }
 
-    /// RF-68 (B1.5b): exercises the real `NativeEngineRuntime.prepareGeneration`
-    /// caller seam (`captureIntrospection: telemetryRecorder != nil`) for BOTH
-    /// nil and non-nil telemetry recorders without MLX. Reverting line 1176 fails
-    /// the non-nil arm deterministically.
+    @concurrent func testDeferredPreparationFailuresRetainResolvedReceiptWithoutARecorder() async throws {
+        let cell = try DeliveryInstructionCell.resolveStrict("angry.normal")
+        let id = UUID()
+        let request = GenerationRequest(
+            mode: .custom, modelID: RuntimeSeam.customModel, text: "这个错误无法接受。",
+            outputPath: "", shouldStream: false, languageHint: "chinese",
+            payload: .custom(speakerID: "vivian", deliveryStyle: cell.instruction),
+            generationID: id, seed: 32_060_828, deliveryInstructionCellID: cell.id
+        )
+        for afterLoad in [false, true] {
+            let fixture = RuntimeSeamFixture(
+                telemetryRecorderFactory: { nil }, speakerNativeLanguages: ["vivian": "chinese"]
+            )
+            if afterLoad {
+                // The prewarm asks for the capabilities again after load.
+                await fixture.coordinator.failCapabilities(onCall: 2, with: VocelloQwen3RuntimeFailure.allocation)
+            } else {
+                await fixture.coordinator.failNextLoad(with: VocelloQwen3RuntimeFailure.allocation)
+            }
+            var evidence = GenerationAttemptEvidence(warmState: .cold)
+            do {
+                _ = try await fixture.runtime.prepareGeneration(
+                    for: request, telemetryTerminalPolicy: .deferRetryableAllocationFailure,
+                    operationGeneration: 7, evidence: &evidence
+                )
+                XCTFail("Expected a deferred allocation failure")
+            } catch {
+                XCTAssertTrue(NativeGenerationTerminalClassifier.isRetryableAllocationFailure(error))
+            }
+            let receipt = try XCTUnwrap(evidence.resolvedReceipt)
+            XCTAssertEqual(receipt.generationID, id.uuidString)
+            XCTAssertEqual(receipt.instructionLanguage, "mandarin")
+            XCTAssertEqual(receipt.instructionDigest, "5d08a1b31bfa30c53741656f259ab0184c36f192b35b647afa78349735e9606d")
+            XCTAssertEqual(receipt.samplingPolicy?.effectiveSeed, 32_060_828)
+            XCTAssertEqual(receipt.modelRuntimeIdentity?.resolvedModelID, afterLoad ? RuntimeSeam.customModel : nil)
+        }
+    }
+
+    /// RF-68 (B1.5b) checks introspection with and without a telemetry recorder.
     @concurrent func testPrepareGenerationCallerSeamWiresCaptureIntrospectionFromTelemetryWorkPlan() async throws {
         let request = GenerationRequest(
             mode: .custom,
@@ -852,12 +889,14 @@ final class NativeEngineRuntimeSeamTests: XCTestCase {
 
         let nilTelemetryFixture = RuntimeSeamFixture(telemetryRecorderFactory: { nil })
         await nilTelemetryFixture.coordinator.answerIsPrewarmed([true])
+        var offEvidence = GenerationAttemptEvidence(warmState: .cold)
         let preparedOff = try await nilTelemetryFixture.runtime.prepareGeneration(
             for: request,
             telemetryTerminalPolicy: .publish,
             retryAttempt: 0,
             operationGeneration: 1,
-            fixedSamplingConfiguration: sampling
+            fixedSamplingConfiguration: sampling,
+            evidence: &offEvidence
         )
         XCTAssertNil(preparedOff.telemetryRecorder)
         XCTAssertFalse(
@@ -869,12 +908,14 @@ final class NativeEngineRuntimeSeamTests: XCTestCase {
             telemetryRecorderFactory: { NativeTelemetryRecorder(clock: NativeTelemetryClock()) }
         )
         await activeTelemetryFixture.coordinator.answerIsPrewarmed([true])
+        var onEvidence = GenerationAttemptEvidence(warmState: .cold)
         let preparedOn = try await activeTelemetryFixture.runtime.prepareGeneration(
             for: request,
             telemetryTerminalPolicy: .publish,
             retryAttempt: 0,
             operationGeneration: 2,
-            fixedSamplingConfiguration: sampling
+            fixedSamplingConfiguration: sampling,
+            evidence: &onEvidence
         )
         XCTAssertNotNil(preparedOn.telemetryRecorder)
         XCTAssertTrue(
@@ -962,7 +1003,10 @@ private struct RuntimeSeamFixture {
     let coordinator: RuntimeSeamCoordinator
     let runtime: NativeEngineRuntime
 
-    init(telemetryRecorderFactory: (@Sendable () -> NativeTelemetryRecorder?)? = nil) {
+    init(
+        telemetryRecorderFactory: (@Sendable () -> NativeTelemetryRecorder?)? = nil,
+        speakerNativeLanguages: [String: String] = [:]
+    ) {
         let log = RuntimeSeamLog()
         let runtimeCacheClears = RuntimeSeamLog()
         let coordinator = RuntimeSeamCoordinator(log: log)
@@ -974,6 +1018,7 @@ private struct RuntimeSeamFixture {
             audioPreparationService: NativeAudioPreparationService(),
             lightweightWarmupText: "Hi.",
             telemetryRecorderFactory: telemetryRecorderFactory,
+            speakerNativeLanguages: speakerNativeLanguages,
             allocatorControl: NativeMLXAllocatorControl(
                 applyPolicy: { log.append("allocator.applyPolicy:\($0.name)") },
                 clearCache: { log.append(RuntimeSeam.clearCache) },

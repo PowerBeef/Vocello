@@ -315,6 +315,48 @@ FAILED = COMPLETE.replace("passed (0.001", "failed (0.001").replace(
     "'Selected tests' passed", "'Selected tests' failed").replace("0 failures", "1 failure")
 
 
+class BenchFailureFixtureTests(unittest.TestCase):
+    only = "GenerationTerminalDiagnosticEvidenceTests/testBenchFailureReceiptsWithLocalModelFixture"
+
+    def lane(self, args, *, lead=1, quiet=0):
+        shell = LaneShell(self, "macos_test.sh")
+        shell.file("fixture.log", COMPLETE)
+        result = shell.run(f"""
+export VOCELLO_TEST_BENCH_FIXTURE="$QV_SANDBOX/local" QVOICE_LEAD_ONLY={lead}
+qv_stub require_build_free_space
+qv_stub require_quiet_host {quiet}
+qv_stub build_mac_test_bundles
+cmd_test() {{ [[ -z "${{VOCELLO_TEST_BENCH_FIXTURE+x}}" ]]; }}
+run_mac_test_bundle() {{
+  [[ "$VOCELLO_TEST_BENCH_FIXTURE" == "$QV_SANDBOX/local" ]] || return 1
+  cp "$QV_SANDBOX/fixture.log" "$2"
+}}
+main {args}
+""")
+        return shell, result
+
+    def test_fixture_needs_an_exclusive_quiet_single_run(self):
+        for args, lead, quiet in [
+            ("core-test", 1, 0), (f"core-test --only {self.only},AnotherTest", 1, 0),
+            (f"core-test --only {self.only} --repeat 2", 1, 0),
+            (f"core-test --only {self.only}", 0, 0), (f"core-test --only {self.only}", 1, 1),
+        ]:
+            with self.subTest(args=args, lead=lead, quiet=quiet):
+                shell, result = self.lane(args, lead=lead, quiet=quiet)
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("build_mac_test_bundles", shell.names())
+        shell, result = self.lane(f"core-test --only {self.only}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(shell.index("require_quiet_host"), shell.index("build_mac_test_bundles"))
+        self.assertIn("isolated local model fixture", result.stderr)
+        self.assertNotIn("(no models)", result.stderr)
+
+    def test_deterministic_lane_cannot_inherit_an_ambient_fixture(self):
+        shell, result = self.lane("test")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("require_quiet_host", shell.names())
+
+
 class CoreTestRepeatTests(unittest.TestCase):
     """`core-test --repeat N` builds once and stops at the first failing iteration."""
 

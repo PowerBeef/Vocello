@@ -1971,6 +1971,7 @@ final class TTSEngineStoreTests: XCTestCase {
         }
         XCTAssertEqual(engine.loadState, .idle, "stopped engine must never flip back to .loaded")
         XCTAssertNil(engine.latestEvent, "stopped engine must not publish a late latestEvent")
+        XCTAssertTrue(GenerationFailureDiagnosticLogger.shared.read(appSupportDirectory: root).isEmpty)
         let delivered = await collector.value
         XCTAssertTrue(
             delivered.contains { event in
@@ -1979,6 +1980,42 @@ final class TTSEngineStoreTests: XCTestCase {
             },
             "event stream must close with .cancelled even when stop() raced generation completion"
         )
+    }
+
+    @MainActor
+    func testClassifiedFailureKeepsItsJournalDestinationAcrossStop() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let coordinator = PrewarmedSessionStubCoordinator()
+        let engine = MLXTTSEngine(
+            modelRegistry: try ContractBackedModelRegistry(manifestURL: contractURL),
+            modelAssetStore: LocalModelAssetStore(rootDirectory: root.appendingPathComponent("models"), descriptors: []),
+            audioPreparationService: NativeAudioPreparationService(),
+            documentIO: LocalDocumentIO(importedReferenceDirectory: root.appendingPathComponent("imported")),
+            streamSessionsDirectory: root.appendingPathComponent("streams"),
+            loadCoordinator: coordinator,
+            streamingSessionFactory: { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ in
+                ClosureGenerationOutputAdapter { _ in throw MLXTTSEngineError.generationFailed("fixture") }
+            },
+            allocatorControl: .inert
+        )
+        defer { engine.stop() }
+        try await engine.initialize(appSupportDirectory: root)
+        await coordinator.onFailureProbe { [weak engine] in engine?.stop() }
+        let id = UUID()
+        do {
+            _ = try await engine.generate(GenerationRequest(
+                mode: .custom, modelID: "pro_custom", text: "Test",
+                outputPath: root.appendingPathComponent("stopped.wav").path, shouldStream: false,
+                payload: .custom(speakerID: "aiden", deliveryStyle: nil), generationID: id
+            ))
+            XCTFail("Expected the classified failure")
+        } catch { XCTAssertFalse(error is CancellationError) }
+        XCTAssertEqual(engine.loadState, .idle)
+        XCTAssertNil(engine.latestEvent)
+        let rows = GenerationFailureDiagnosticLogger.shared.read(appSupportDirectory: root)
+        XCTAssertEqual(rows.map(\.generationID), TelemetryGate.resolvedEnabled ? [id.uuidString] : [])
     }
 
     @MainActor
@@ -2045,7 +2082,10 @@ final class TTSEngineStoreTests: XCTestCase {
         XCTAssertEqual(receipts.map(\.generationID), [cloneID, customID, customID].map(\.uuidString))
         XCTAssertEqual(receipts.map(\.warmState), [.warm, .cold, .cold])
         XCTAssertEqual(receipts.map(\.operationGeneration), [1, 2, 2])
+        XCTAssertEqual(rows.count, 3)
         XCTAssertEqual(receipts.map(\.retryAttempt), [0, 0, 1])
+        XCTAssertTrue(receipts.allSatisfy { $0.samplingPolicy != nil })
+        XCTAssertEqual(receipts.dropFirst().first?.samplingPolicy, receipts.last?.samplingPolicy)
     }
 
     /// RF-69 (B-05): an allocation retry inside `MLXTTSEngine.generate` clears
@@ -2338,7 +2378,12 @@ private actor PrewarmedSessionStubCoordinator: MLXModelCoordinating {
     func markPrewarmed(identityKey: String) async {}
     func clearPrewarmState() async {}
     func setTelemetryRecorder(_ recorder: NativeTelemetryRecorder?) async {}
-    func requiresUnloadAfterRuntimeFailure() async -> Bool { false }
+    private var failureProbe: (@MainActor @Sendable () -> Void)?
+    func onFailureProbe(_ action: @escaping @MainActor @Sendable () -> Void) { failureProbe = action }
+    func requiresUnloadAfterRuntimeFailure() async -> Bool {
+        await failureProbe?()
+        return false
+    }
 
     private static let capabilities = Qwen3TTSModelCapabilities(
         modelSize: .pro1b7,

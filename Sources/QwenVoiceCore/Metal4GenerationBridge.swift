@@ -836,7 +836,7 @@ enum Metal4GenerationBridge {
             normalizedReferenceAudioDigest: normalizedReferenceAudioDigest,
             referenceTranscriptSource: resolvedTranscriptMode?.rawValue,
             modelRuntimeIdentity: modelRuntimeIdentity,
-            samplingPolicy: Self.receiptSamplingPolicy(samplingConfiguration),
+            samplingPolicy: GenerationAttemptEvidence.samplingPolicy(samplingConfiguration),
             samplingEOSSuppressionFrames: samplingConfiguration.eosSuppressionFrames,
             generationID: generationID,
             effectiveSeed: samplingConfiguration.effectiveSeed,
@@ -1055,16 +1055,6 @@ enum Metal4GenerationBridge {
             let isCancelled = NativeGenerationTerminalClassifier.reason(for: error) == .cancelled
                 || cancellationIngress.reason != nil
                 || Task.isCancelled
-            if !isCancelled {
-                GenerationFailureDiagnosticLogger.shared.log(
-                    surfacedMessage: "Metal 4 execution failed",
-                    stage: NativeRuntimeStage.streamFailed.description,
-                    underlyingError: error,
-                    request: item.request,
-                    receipt: item.requestReceipt,
-                    appSupportDirectory: item.telemetry.diagnosticAppSupportBox?.url
-                )
-            }
             await writeFailureTelemetry(
                 for: item,
                 error: error,
@@ -1847,14 +1837,10 @@ enum Metal4GenerationBridge {
         failureNotes["samplingAlgorithmVersion"] = String(samplingConfiguration.algorithmVersion)
         failureNotes["samplingSeed"] = String(samplingConfiguration.effectiveSeed)
         failureNotes["samplingSeedSource"] = request.seed == nil ? "generated" : "requested"
-        let requestReceipt = GenerationRequestReceipt(
+        let requestReceipt = GenerationAttemptEvidence(warmState: warmState).failureReceipt(
             request: request,
-            samplingPolicy: Self.receiptSamplingPolicy(samplingConfiguration),
-            samplingEOSSuppressionFrames: samplingConfiguration.eosSuppressionFrames,
             generationID: generationID,
-            effectiveSeed: samplingConfiguration.effectiveSeed,
-            warmState: warmState,
-            predecessorIdentityDigest: BenchRunContext.telemetryNotes()["startupPredecessorIdentityDigest"],
+            samplingConfiguration: samplingConfiguration,
             retryAttempt: retryAttempt,
             operationGeneration: operationGeneration
         )
@@ -2401,29 +2387,6 @@ enum Metal4GenerationBridge {
             runtimeProfileSignature: "metal4-native",
             nativeLoadCapabilityProfile: capabilityProfile.rawValue,
             fixtureDigest: fixtureDigest
-        )
-    }
-
-    private static func receiptSamplingPolicy(
-        _ configuration: VocelloQwen3SamplingConfiguration
-    ) -> Qwen3SamplingPolicy {
-        Qwen3SamplingPolicy(
-            algorithmVersion: configuration.algorithmVersion,
-            effectiveSeed: configuration.effectiveSeed,
-            talker: SamplingStage(
-                temperature: Double(configuration.talker.temperature),
-                topP: Double(configuration.talker.topP),
-                topK: configuration.talker.topK,
-                minP: Double(configuration.talker.minP)
-            ),
-            subtalker: SamplingStage(
-                temperature: Double(configuration.subtalker.temperature),
-                topP: Double(configuration.subtalker.topP),
-                topK: configuration.subtalker.topK,
-                minP: Double(configuration.subtalker.minP)
-            ),
-            repetitionPenalty: Double(configuration.repetitionPenalty),
-            maximumCodecTokens: configuration.maxNewTokens
         )
     }
 

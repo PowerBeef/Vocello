@@ -348,6 +348,63 @@ enum NativeGenerationTerminalClassifier {
     }
 }
 
+/// Attempt-local so an allocation retry cannot inherit an earlier receipt.
+/// A prepared take already owns the exact policy and runtime identity. For
+/// earlier failures use only what was observed up to the failed boundary.
+struct GenerationAttemptEvidence: Sendable {
+    var warmState: EngineWarmState
+    var resolvedReceipt: GenerationRequestReceipt?
+    var observedModelIdentity: ModelRuntimeIdentity?
+
+    func failureReceipt(
+        request: GenerationRequest,
+        generationID: UUID,
+        samplingConfiguration: VocelloQwen3SamplingConfiguration,
+        retryAttempt: Int,
+        operationGeneration: UInt64,
+        resolvedInstruction: String? = nil,
+        instructionLanguage: DeliveryInstructionLanguage? = nil
+    ) -> GenerationRequestReceipt {
+        resolvedReceipt ?? GenerationRequestReceipt(
+            request: request,
+            resolvedInstruction: resolvedInstruction,
+            instructionLanguage: instructionLanguage,
+            modelRuntimeIdentity: observedModelIdentity,
+            samplingPolicy: Self.samplingPolicy(samplingConfiguration),
+            samplingEOSSuppressionFrames: samplingConfiguration.eosSuppressionFrames,
+            generationID: generationID,
+            effectiveSeed: samplingConfiguration.effectiveSeed,
+            warmState: warmState,
+            predecessorIdentityDigest: BenchRunContext.telemetryNotes()["startupPredecessorIdentityDigest"],
+            retryAttempt: retryAttempt,
+            operationGeneration: operationGeneration
+        )
+    }
+
+    static func samplingPolicy(
+        _ configuration: VocelloQwen3SamplingConfiguration
+    ) -> Qwen3SamplingPolicy {
+        Qwen3SamplingPolicy(
+            algorithmVersion: configuration.algorithmVersion,
+            effectiveSeed: configuration.effectiveSeed,
+            talker: SamplingStage(
+                temperature: Double(configuration.talker.temperature),
+                topP: Double(configuration.talker.topP),
+                topK: configuration.talker.topK,
+                minP: Double(configuration.talker.minP)
+            ),
+            subtalker: SamplingStage(
+                temperature: Double(configuration.subtalker.temperature),
+                topP: Double(configuration.subtalker.topP),
+                topK: configuration.subtalker.topK,
+                minP: Double(configuration.subtalker.minP)
+            ),
+            repetitionPenalty: Double(configuration.repetitionPenalty),
+            maximumCodecTokens: configuration.maxNewTokens
+        )
+    }
+}
+
 struct NativePreparedGeneration: Sendable {
     let generationID: UUID
     let requestID: Int
@@ -882,7 +939,8 @@ actor NativeEngineRuntime {
         telemetryTerminalPolicy: NativeTelemetryTerminalPolicy = .publish,
         retryAttempt: Int = 0,
         operationGeneration: UInt64 = 0,
-        fixedSamplingConfiguration: VocelloQwen3SamplingConfiguration? = nil
+        fixedSamplingConfiguration: VocelloQwen3SamplingConfiguration? = nil,
+        evidence: inout GenerationAttemptEvidence
     ) async throws -> NativePreparedGeneration {
         try GenerationSemantics.validateQwenPromptContract(for: request)
         let generationID = request.generationID ?? UUID()
@@ -900,7 +958,7 @@ actor NativeEngineRuntime {
         ) {
             throw NativeRuntimeError.scriptTooLongForTake()
         }
-        let receiptWarmState: EngineWarmState = activeModelID == request.modelID ? .warm : .cold
+        evidence.warmState = activeModelID == request.modelID ? .warm : .cold
         // Fresh per-generation stage recorder, started at prepare entry (before model
         // load / prewarm) so the full backend timeline is measured from one origin.
         // Propagate to the load coordinator so its cache/tokenizer/model-load marks
@@ -1008,6 +1066,8 @@ actor NativeEngineRuntime {
             preserveActiveClonePrimeToken: false,
             signpostGenerationID: generationID
         )
+        evidence.warmState = loadResult.didLoad ? .cold : .warm
+        evidence.observedModelIdentity = loadResult.modelRuntimeIdentity
         await telemetryRecorder?.mark(stage: GenerationStartupBoundary.modelLoaded.telemetryStage)
         await telemetrySampler?.captureBoundary("after_model_load")
         mlxMemorySnapshots["after_load"] = NativeMemoryPolicyResolver.stageSnapshot()
@@ -1288,7 +1348,7 @@ actor NativeEngineRuntime {
             normalizedReferenceAudioDigest: normalizedReferenceAudioDigest,
             referenceTranscriptSource: cloneConditioning?.transcriptMode.rawValue,
             modelRuntimeIdentity: loadResult.modelRuntimeIdentity,
-            samplingPolicy: Self.receiptSamplingPolicy(samplingConfiguration),
+            samplingPolicy: GenerationAttemptEvidence.samplingPolicy(samplingConfiguration),
             samplingEOSSuppressionFrames: samplingConfiguration.eosSuppressionFrames,
             generationID: generationID,
             effectiveSeed: samplingConfiguration.effectiveSeed,
@@ -1378,6 +1438,21 @@ actor NativeEngineRuntime {
             requestReceipt: requestReceipt
         )
         } catch {
+            // The failure journal also covers attempts with deferred or absent
+            // telemetry. Keep the resolved instruction even on those paths.
+            evidence.resolvedReceipt = evidence.failureReceipt(
+                request: request,
+                generationID: generationID,
+                samplingConfiguration: samplingConfiguration,
+                retryAttempt: retryAttempt,
+                operationGeneration: operationGeneration,
+                resolvedInstruction: receiptCapabilities.flatMap {
+                    resolvedInstruction(for: request, capabilities: $0)
+                },
+                instructionLanguage: receiptCapabilities.flatMap {
+                    resolvedInstructionLanguage(for: request, capabilities: $0)
+                }
+            )
             await telemetrySampler?.captureBoundary("preparation_failed")
             await telemetryRecorder?.mark(
                 metadata: StreamFailureMessageMetadata(message: error.localizedDescription)
@@ -1410,28 +1485,13 @@ actor NativeEngineRuntime {
                     recordedAt: ISO8601DateFormatter().string(from: Date()),
                     mode: request.modeIdentifier,
                     modelID: request.modelID,
+                    warmState: evidence.warmState,
                     finishReason: NativeGenerationTerminalClassifier.reason(for: error).rawValue,
                     stageMarks: stageMarks,
                     summary: summary,
                     thermalState: summary.thermalState,
                     notes: failureNotes,
-                    requestReceipt: GenerationRequestReceipt(
-                        request: request,
-                        resolvedInstruction: receiptCapabilities.flatMap {
-                            resolvedInstruction(for: request, capabilities: $0)
-                        },
-                        instructionLanguage: receiptCapabilities.flatMap {
-                            resolvedInstructionLanguage(for: request, capabilities: $0)
-                        },
-                        generationID: generationID,
-                        effectiveSeed: samplingConfiguration.effectiveSeed,
-                        warmState: receiptWarmState,
-                        predecessorIdentityDigest: BenchRunContext.telemetryNotes()[
-                            "startupPredecessorIdentityDigest"
-                        ],
-                        retryAttempt: retryAttempt,
-                        operationGeneration: operationGeneration
-                    )
+                    requestReceipt: evidence.resolvedReceipt
                 )
                 await GenerationTelemetryJSONLSink.shared.write(
                     record: record,
@@ -2573,29 +2633,6 @@ actor NativeEngineRuntime {
         return nextRequestID
     }
 
-    private static func receiptSamplingPolicy(
-        _ configuration: VocelloQwen3SamplingConfiguration
-    ) -> Qwen3SamplingPolicy {
-        Qwen3SamplingPolicy(
-            algorithmVersion: configuration.algorithmVersion,
-            effectiveSeed: configuration.effectiveSeed,
-            talker: SamplingStage(
-                temperature: Double(configuration.talker.temperature),
-                topP: Double(configuration.talker.topP),
-                topK: configuration.talker.topK,
-                minP: Double(configuration.talker.minP)
-            ),
-            subtalker: SamplingStage(
-                temperature: Double(configuration.subtalker.temperature),
-                topP: Double(configuration.subtalker.topP),
-                topK: configuration.subtalker.topK,
-                minP: Double(configuration.subtalker.minP)
-            ),
-            repetitionPenalty: Double(configuration.repetitionPenalty),
-            maximumCodecTokens: configuration.maxNewTokens
-        )
-    }
-
     /// Build the immutable generation plan in shadow mode from values already
     /// resolved by the shipping path. Failure is diagnostic-only: it never
     /// starts model work and cannot reject an otherwise valid generation.
@@ -2633,7 +2670,7 @@ actor NativeEngineRuntime {
                 for: request.mode,
                 effectiveStreamingInterval: effectiveInterval
             )
-            let samplingPolicy = receiptSamplingPolicy(samplingConfiguration)
+            let samplingPolicy = GenerationAttemptEvidence.samplingPolicy(samplingConfiguration)
             let outputPolicy = ProductOutputPlan(
                 destinationPath: request.outputPath,
                 shouldStream: request.shouldStream,

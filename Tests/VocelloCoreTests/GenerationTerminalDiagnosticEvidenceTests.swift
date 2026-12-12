@@ -204,7 +204,12 @@ final class GenerationTerminalDiagnosticEvidenceTests: XCTestCase {
         let rows = try Data(contentsOf: log).split(separator: 10).map {
             try JSONDecoder().decode(GenerationTelemetryRecord.self, from: Data($0))
         }
-        let receipts = GenerationFailureDiagnosticLogger.shared.read(appSupportDirectory: root).compactMap(\.requestReceipt)
+        let journal = GenerationFailureDiagnosticLogger.shared.read(appSupportDirectory: root)
+        let receipts = journal.compactMap(\.requestReceipt)
+        XCTAssertEqual(journal.count, rows.count)
+        XCTAssertTrue(rows.compactMap(\.requestReceipt) == receipts, "Engine and journal must bind the same complete receipts")
+        XCTAssertTrue(receipts.allSatisfy { $0.samplingPolicy != nil })
+        XCTAssertNotNil(receipts.last?.modelRuntimeIdentity)
         let states: [EngineWarmState] = [.cold, .cold, .warm, .warm]
         XCTAssertEqual(rows.map(\.generationID), ids.map(\.uuidString))
         XCTAssertEqual(receipts.map(\.generationID), ids.map(\.uuidString))

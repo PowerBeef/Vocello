@@ -2135,13 +2135,6 @@ struct StreamingExecutionContext: Sendable {
                 isTaskCancelled: Task.isCancelled
             )
             signpostTimingsMS["native_generation_stream_ms"] = generationStreamStartedAt.elapsedMilliseconds
-            GenerationFailureDiagnosticLogger.shared.log(
-                surfacedMessage: "Streaming execution failed",
-                stage: NativeRuntimeStage.streamFailed.description,
-                underlyingError: error,
-                request: request,
-                appSupportDirectory: diagnosticAppSupportBox?.url
-            )
             await writeFailureTelemetry(
                 error: error,
                 usedStreaming: request.shouldStream,

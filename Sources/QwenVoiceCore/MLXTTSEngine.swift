@@ -1871,14 +1871,17 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         // would silently change an unpinned seed while claiming to retry the
         // same take.
         let samplingConfiguration = Qwen3TalkerSamplingOverride.samplingConfiguration(for: request)
-        var observedWarmState = await initialGenerationWarmState(modelID: request.modelID)
+        var evidence = GenerationAttemptEvidence(warmState: await initialGenerationWarmState(modelID: request.modelID))
         guard !wasStopped(since: startedIn) else { throw CancellationError() }
+        // This scope owns the single-take journal for preparation and execution.
+        // Keep its destination if stop() races cleanup after failure classification.
+        let journalDirectory = diagnosticAppSupportBox.url
         eventRouter.beginGeneration(deliveryGenerationID)
 
         do {
             let result = try await runGenerationAttempt(
                 request,
-                observedWarmState: &observedWarmState,
+                evidence: &evidence,
                 telemetryTerminalPolicy: .deferRetryableAllocationFailure,
                 cancellationIngress: cancellationIngress,
                 retryAttempt: 0,
@@ -1940,15 +1943,14 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                     stage: NativeRuntimeStage.streamStartup.description,
                     underlyingError: error,
                     request: request,
-                    receipt: Self.failureReceipt(
+                    receipt: evidence.failureReceipt(
                         request: request,
                         generationID: deliveryGenerationID,
-                        effectiveSeed: samplingConfiguration.effectiveSeed,
-                        warmState: observedWarmState,
+                        samplingConfiguration: samplingConfiguration,
                         retryAttempt: 0,
                         operationGeneration: operationGeneration
                     ),
-                    appSupportDirectory: diagnosticAppSupportBox.url
+                    appSupportDirectory: journalDirectory
                 )
                 if wasStopped(since: startedIn) {
                     await settleCancelledGeneration(
@@ -1983,10 +1985,10 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 let cleanupMS = cleanupStartedAt.elapsedMilliseconds
                 do {
                     // The retry follows the explicit unload above.
-                    observedWarmState = .cold
+                    evidence = GenerationAttemptEvidence(warmState: .cold)
                     let retryResult = try await runGenerationAttempt(
                         request,
-                        observedWarmState: &observedWarmState,
+                        evidence: &evidence,
                         telemetryTerminalPolicy: .publish,
                         cancellationIngress: cancellationIngress,
                         retryAttempt: 1,
@@ -2040,15 +2042,14 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                         stage: surfacedError.stage.description,
                         underlyingError: error,
                         request: request,
-                        receipt: Self.failureReceipt(
+                        receipt: evidence.failureReceipt(
                             request: request,
                             generationID: deliveryGenerationID,
-                            effectiveSeed: samplingConfiguration.effectiveSeed,
-                            warmState: observedWarmState,
+                            samplingConfiguration: samplingConfiguration,
                             retryAttempt: 1,
                             operationGeneration: operationGeneration
                         ),
-                        appSupportDirectory: diagnosticAppSupportBox.url
+                        appSupportDirectory: journalDirectory
                     )
                     await handleGenerationFailure(
                         surfacedError,
@@ -2079,15 +2080,14 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 stage: surfacedError.stage.description,
                 underlyingError: error,
                 request: request,
-                receipt: Self.failureReceipt(
+                receipt: evidence.failureReceipt(
                     request: request,
                     generationID: deliveryGenerationID,
-                    effectiveSeed: samplingConfiguration.effectiveSeed,
-                    warmState: observedWarmState,
+                    samplingConfiguration: samplingConfiguration,
                     retryAttempt: 0,
                     operationGeneration: operationGeneration
                 ),
-                appSupportDirectory: diagnosticAppSupportBox.url
+                appSupportDirectory: journalDirectory
             )
             await handleGenerationFailure(
                 surfacedError,
@@ -2133,7 +2133,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
 
     private func runGenerationAttempt(
         _ request: GenerationRequest,
-        observedWarmState: inout EngineWarmState,
+        evidence: inout GenerationAttemptEvidence,
         telemetryTerminalPolicy: NativeTelemetryTerminalPolicy,
         cancellationIngress: GenerationCancellationIngress,
         retryAttempt: Int,
@@ -2153,7 +2153,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             return try await runMetal4GenerationAttempt(
                 request,
                 actor: metal4Engine,
-                observedWarmState: &observedWarmState,
+                evidence: &evidence,
                 telemetryTerminalPolicy: telemetryTerminalPolicy,
                 cancellationIngress: cancellationIngress,
                 retryAttempt: retryAttempt,
@@ -2167,9 +2167,10 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             telemetryTerminalPolicy: telemetryTerminalPolicy,
             retryAttempt: retryAttempt,
             operationGeneration: operationGeneration,
-            fixedSamplingConfiguration: samplingConfiguration
+            fixedSamplingConfiguration: samplingConfiguration,
+            evidence: &evidence
         )
-        observedWarmState = prepared.warmState
+        evidence.resolvedReceipt = prepared.requestReceipt
         let session = streamingSessionFactory(
             prepared.generationID,
             prepared.requestID,
@@ -2201,27 +2202,6 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             await self?.yieldEvent(event, generationID: deliveryGenerationID)
             self?.latestEventCoalescer.push(event.withoutPreviewAudioPayload())
         }
-    }
-
-    nonisolated private static func failureReceipt(
-        request: GenerationRequest,
-        generationID: UUID,
-        effectiveSeed: UInt64,
-        warmState: EngineWarmState,
-        retryAttempt: Int,
-        operationGeneration: UInt64
-    ) -> GenerationRequestReceipt {
-        return GenerationRequestReceipt(
-            request: request,
-            generationID: generationID,
-            effectiveSeed: effectiveSeed,
-            warmState: warmState,
-            predecessorIdentityDigest: BenchRunContext.telemetryNotes()[
-                "startupPredecessorIdentityDigest"
-            ],
-            retryAttempt: retryAttempt,
-            operationGeneration: operationGeneration
-        )
     }
 
     /// Typed cancellation, raw or wrapped by the runtime: a model load that an
@@ -3572,7 +3552,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     private func runMetal4GenerationAttempt(
         _ request: GenerationRequest,
         actor: Metal4SpeechEngineActor,
-        observedWarmState: inout EngineWarmState,
+        evidence: inout GenerationAttemptEvidence,
         telemetryTerminalPolicy: NativeTelemetryTerminalPolicy,
         cancellationIngress: GenerationCancellationIngress,
         retryAttempt: Int,
@@ -3634,7 +3614,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modelLoaded.telemetryStage)
             await genTelemetrySampler?.captureBoundary("after_model_load")
             let warmState: EngineWarmState = didColdLoad ? .cold : .warm
-            observedWarmState = warmState
+            evidence.warmState = warmState
             let parity = Metal4GenerationBridge.ReferenceParityOptions.resolved()
             await genTelemetrySampler?.captureBoundary("before_mode_preparation")
             await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modePreparationStarted.telemetryStage)
@@ -3679,7 +3659,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 request: request,
                 generationID: resolvedGenerationID,
                 samplingConfiguration: samplingConfiguration,
-                warmState: observedWarmState,
+                warmState: evidence.warmState,
                 retryAttempt: retryAttempt,
                 operationGeneration: operationGeneration,
                 telemetryRecorder: genTelemetryRecorder,
@@ -3691,6 +3671,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             )
             throw error
         }
+        evidence.resolvedReceipt = item.requestReceipt
         return try await Metal4GenerationBridge.runSingle(
             item: item,
             actor: actor,
@@ -3960,11 +3941,10 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                     stage: surfacedError.stage.description,
                     underlyingError: error,
                     request: requests[failedIndex],
-                    receipt: Self.failureReceipt(
+                    receipt: GenerationAttemptEvidence(warmState: batchWasCold ? .cold : .warm).failureReceipt(
                         request: requests[failedIndex],
                         generationID: sessions[failedIndex].generationID,
-                        effectiveSeed: sampling[failedIndex].effectiveSeed,
-                        warmState: batchWasCold ? .cold : .warm,
+                        samplingConfiguration: sampling[failedIndex],
                         retryAttempt: 0,
                         operationGeneration: sessions[failedIndex].operationGeneration
                     ),

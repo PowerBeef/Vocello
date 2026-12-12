@@ -681,7 +681,9 @@ single-number-sign control refusal. Keep the original seed and inputs. Use
 `QVOICE_LEAD_ONLY=1`, `QWENVOICE_DEBUG=1`, `QWENVOICE_NATIVE_TELEMETRY_MODE=verbose`,
 a fresh `QVOICE_MAC_BENCH_RUN_ID`, `QVOICE_MAC_BENCH_TAKE_INDEX=4` and
 `QVOICE_MAC_BENCH_CELL=custom/speed/medium/warm#0` with `scripts/dev.sh test --only`
-for that test. Keep all fixture files local. This is a diagnostic regression check.
+for that test alone. The runner checks host availability and refuses a mixed filter or repeat.
+The test checks one matching journal row per attempt, complete receipt equality with the engine
+and the retained rejection digest. Keep all fixture files local. This is a diagnostic regression check.
 
 ### 4.6b Fidelity lanes (engine/artifact promotion battery)
 
@@ -1718,7 +1720,7 @@ Under `~/Library/Application Support/QwenVoice[-Debug]/diagnostics/` (the `-Debu
 | `generations-merged.jsonl` | merged | Layers joined per `generationID`, with explicit `requiredLayers`, `missingLayers`, and `complete`. |
 | `engine/samples-*.jsonl` | backend (verbose only) | Raw per-sample memory/timing series, one file per `generationID`. |
 | `*/native-events.jsonl` | engine/app | Chunk-sequence gaps + encode drops; the **app** file also carries `mac_warm_admission_observed` / `mac_warm_blocked` (warm-admission gate) events. **Written only when telemetry is enabled** (`TelemetryGate.resolvedEnabled` / app-process intended mode). |
-| `<documents>/generation-failures.jsonl` | debug | Append-only failure log when telemetry is on (see `GenerationFailureDiagnosticLogger`). |
+| `<appSupport>/diagnostics/engine/generation-failures.jsonl` | debug | Bounded, privacy-reduced failure journal when telemetry is on (see `GenerationFailureDiagnosticLogger`). |
 
 One JSON object per line; the reading order is in [§7.1](#71-summarizer-invocation). These logs are
 size-capped and auto-pruned, so no manual clearing is needed ([§9](#9-artifact-map)).

@@ -10,7 +10,7 @@
 #   scripts/macos_test.sh metal-test [--only Class[/test]] [--installed] | [--ci | --record-receipt]
 #                                                    # Metal 4 XCTest, synthetic by default, no downloads
 #   scripts/macos_test.sh core-test [--only A,B] [--repeat N]
-#                                                    # VocelloCoreTests (core + host-runnable iOS policy, no models)
+#                                                    # VocelloCoreTests (no models by default)
 #                                                    # --repeat N: build once, run up to N times, stop at the first
 #                                                    #   failure (flaky hunting; the log is the failing iteration's)
 #                                                    # opt-in: QWENVOICE_ENABLE_TSAN=1
@@ -1069,7 +1069,7 @@ for name, target in (
 PYTHON
 }
 
-# core-test: VocelloCoreTests (core semantics + host-runnable iOS policy, no models).
+# core-test: VocelloCoreTests (core semantics + host-runnable iOS policy).
 cmd_core_test() {
   local test_filter="" repeat=1
   while [[ $# -gt 0 ]]; do
@@ -1084,7 +1084,14 @@ cmd_core_test() {
   [[ "$repeat" =~ ^[1-9][0-9]{0,3}$ ]] || die "core-test --repeat must be a count from 1 to 9999"
   [[ -z "$test_filter" || "$test_filter" =~ ^[A-Za-z_][A-Za-z0-9_.]*(/[A-Za-z_][A-Za-z0-9_]*)?(,[A-Za-z_][A-Za-z0-9_.]*(/[A-Za-z_][A-Za-z0-9_]*)?)*$ ]] \
     || die "core-test --only must contain comma-separated TestClass or TestClass/testMethod identifiers"
-  if [[ -n "$test_filter" ]]; then
+  if [[ -n "${VOCELLO_TEST_BENCH_FIXTURE:-}" ]]; then
+    local fixture_test="GenerationTerminalDiagnosticEvidenceTests/testBenchFailureReceiptsWithLocalModelFixture"
+    [[ "$test_filter" == "$fixture_test" && "$repeat" == 1 ]] \
+      || die "VOCELLO_TEST_BENCH_FIXTURE requires --only $fixture_test and one run per fresh fixture"
+    [[ "${QVOICE_LEAD_ONLY:-0}" == 1 ]] || die "benchmark fixture requires a lead-only run"
+    require_quiet_host macos-bench-rejection || die "benchmark fixture needs a quiet host"
+    note "core-test: isolated local model fixture for benchmark failure receipts"
+  elif [[ -n "$test_filter" ]]; then
     note "core-test: focused VocelloCoreTests selection $test_filter (no models)"
   else
     note "core-test: VocelloCoreTests (QwenVoiceCore + iOS policy semantics, no models)"
@@ -2145,6 +2152,8 @@ main() {
     shift
   fi
   local sub="${1:-help}"; shift || true
+  # Keep the model fixture out of deterministic, sanitizer and composite lanes.
+  [[ "$sub" == core-test && -n "${VOCELLO_TEST_BENCH_FIXTURE:-}" ]] || unset VOCELLO_TEST_BENCH_FIXTURE
   case "$sub" in
     help|-h|--help) ;;
     *) vocello_use_selected_python "$ROOT_DIR" ;;

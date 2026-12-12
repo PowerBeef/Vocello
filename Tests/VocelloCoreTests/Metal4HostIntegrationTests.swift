@@ -519,6 +519,11 @@ for index, row in enumerate(rows):
             try JSONDecoder().decode(GenerationTelemetryRecord.self, from: Data($0))
         }
         let count = engine.preferredParallelBatchSize > 1 ? 4 : 3
+        // Only the owner journals a shared model-load failure.
+        let journal = GenerationFailureDiagnosticLogger.shared.read(appSupportDirectory: root)
+        XCTAssertEqual(journal.count, 3)
+        XCTAssertTrue(journal.map(\.requestReceipt) == rows.prefix(3).map(\.requestReceipt))
+        XCTAssertTrue(journal.allSatisfy { $0.requestReceipt?.samplingPolicy != nil })
         XCTAssertEqual(rows.map(\.generationID), requests.prefix(count).compactMap { $0.generationID?.uuidString })
         XCTAssertEqual(rows.compactMap { $0.requestReceipt?.operationGeneration }, (1 ... count).map { UInt64($0) })
         for (index, row) in rows.enumerated() {

@@ -539,7 +539,11 @@ only an allowlisted error code and classification, known lifecycle stage and mod
 generation mode, text length, streaming flag, timestamp, and privacy-safe request/attempt receipt
 identities. It never stores prompts, transcripts, delivery copy, voice descriptions, paths, URLs,
 reflected/localized errors, stack symbols, credentials, email addresses, or arbitrary metadata.
-The logger exposes a local clear operation; it never uploads the file.
+For single takes the engine journals each failed attempt once, including a retryable allocation
+failure. Execution uses the prepared request receipt. Earlier failures record the sampling policy
+and observed model state without inventing a runtime identity. A shared batch load failure has one
+journal owner even when multiple admitted slots have telemetry. Cancellation is excluded.
+The logger supports local clearing and never uploads the file.
 
 ## Repository build output
 

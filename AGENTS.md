@@ -185,7 +185,7 @@ Lane notes:
   even when using supplementary visual inspection.
 - **Wireless iPhone first.** Use `scripts/ios_device.sh connection` to confirm the paired iPhone
   answers over the local network. Leave USB unplugged for normal builds, XCUITest, engine,
-  language, memory and UI benchmarks. Keep the phone unlocked and Mirroring closed.
+  language, memory and UI benchmarks. Keep the phone unlocked. Do not use iPhone Mirroring.
   Use `scripts/ios_device.sh --lead-only bench --no-publish` for a local one-take check.
 - **Only iPhone Instruments (`xctrace`) needs wired USB after pairing** (`scripts/ios_device.sh profile --kind
   cpu|memory|metal|witness`; Wi-Fi drops Instruments). For local UI benchmark and perf probes use
@@ -230,8 +230,8 @@ Lane notes:
   [Check the inventory](docs/reference/ios-device-testing.md#host-toolchain-prerequisite)
   before diagnosing a missing component. Ask before any download.
 - **Every Vocello UI check is an XCUITest lane** via `scripts/ui_test.sh` (2026-11-17): genuine
-  controls, no hidden test UI/coordinates, never `cua-driver` for Vocello UI checks, quit iPhone
-  Mirroring before phone lanes, review `<run>/screenshots/index.json`; system
+  controls, no hidden test UI/coordinates, never `cua-driver` for Vocello UI checks. Never operate
+  iPhone Mirroring. Review `<run>/screenshots/index.json`; system
   prompts/settings/purchases stay maintainer-by-hand (`docs/reference/development-workflow.md`).
 - **Runtime:** Metal 4 native only (`Packages/VocelloMetal4Core` + AOT
   `VocelloMetal4Shaders.bundle/default.metallib`, zero MLX/Core ML), in-process, actor-owned

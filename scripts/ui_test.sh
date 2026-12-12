@@ -988,7 +988,7 @@ ios_mirroring_running() {
 ios_ui_preflight() {
   local probe verdict
   if ios_mirroring_running; then
-    warn "ui-preflight: iPhone Mirroring is open on this Mac; XCUITest fails under it even when the iPhone reports unlocked; quit it (scripts/ios_device.sh mirroring stop) and unlock the iPhone"
+    warn "ui-preflight: iPhone Mirroring is open and interferes with direct XCUITest on the iPhone"
     return 1
   fi
   probe="$(ios_probe)" || { warn "ui-preflight: the CoreDevice probe failed"; return 1; }

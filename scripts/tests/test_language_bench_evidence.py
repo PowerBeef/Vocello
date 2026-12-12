@@ -163,7 +163,7 @@ class IOSLanguageBenchLaneTests(unittest.TestCase):
             shell.helper(helper, "exit 0")
         body = (
             "qv_stub require_team\nqv_stub cmd_build\nqv_stub cmd_install\nqv_stub capture_benchmark_source\n"
-            "qv_stub cmd_pull\n"
+            "qv_stub cmd_pull\nqv_stub pull_app_crash_reports\n"
             "require_qc_python() { QC_PYTHON=python3; }\n"
             'cmd_launch() { qv_record cmd_launch "$@" "telemetry=${QWENVOICE_NATIVE_TELEMETRY_MODE:-}"; }\n'
             + SENTINEL_STAND_IN.replace("FAILED_TAKE", str(failed_take))

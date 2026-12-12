@@ -56,8 +56,6 @@
 #   scripts/ios_device.sh preflight                # paired-device, signing, build, and dSYM readiness
 #   scripts/ios_device.sh device-state [--json|--json-v2] [watch [--interval N] [--count N]]
 #                                                 # paired-device reachability and lock state
-#   scripts/ios_device.sh mirroring status|stop    # iPhone Mirroring state, and quit it before a phone
-#                                                 # lane (XCUITest breaks under it)
 #   scripts/ios_device.sh gate                 # explicit device gate: preflight → generation → crashes → verdict
 #                                              # (generation needs Speed on device; QVOICE_GATE_SKIP_GENERATION=1 to skip)
 #
@@ -138,20 +136,31 @@ redact_device_id() {
   fi
 }
 
-# Canonical history/telemetry cell for every one-take physical-device diagnostic.
-# The publisher reconstructs this same identity from the successful sentinel.
+# Pull only the crash reports. On a paired phone the rest of diagnostics can
+# contain months of unrelated telemetry. Only the precise missing-node error
+# is an empty snapshot. A transport failure must never count as a clean run.
+pull_app_crash_reports() {
+  local dest="$1" dev
+  local log="$dest/pull.log"
+  local source="Library/Caches/Vocello/diagnostics/crashes"
+  dev="$(resolve_device)" || return 1
+  mkdir -p "$dest/crashes" || return 1
+  if ! xcrun devicectl device copy from --device "$dev" \
+      --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" \
+      --source "$source" --destination "$dest/crashes" --timeout 30 --quiet >"$log" 2>&1; then
+    if grep -Fq "Failed to retrieve the file node for $source" "$log" \
+        && grep -Fq 'CoreDeviceError error 7000' "$log"; then
+      return 0
+    fi
+    warn "could not collect iOS crash reports (see $log)"
+    return 1
+  fi
+}
 
 capture_benchmark_source() {
   local artifacts="$1"
   local crash_before="$artifacts/crash-before"
-  local dev
-  dev="$(resolve_device)"
-  mkdir -p "$crash_before"
-  xcrun devicectl device copy from --device "$dev" \
-    --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" \
-    --source "Library/Caches/Vocello/diagnostics" --destination "$crash_before" \
-    >"$artifacts/crash-before-pull.log" 2>&1 \
-    || die "could not establish the pre-run iOS crash baseline (see $artifacts/crash-before-pull.log)"
+  pull_app_crash_reports "$crash_before" || die "could not establish the pre-run iOS crash baseline"
   python3 "$ROOT_DIR/scripts/publish_benchmark_history.py" snapshot \
     --output "$artifacts/benchmark-source.json" --crash-scope ios \
     --crash-diagnostics "$crash_before" >/dev/null \
@@ -1321,22 +1330,7 @@ wait_startup_reliability_result() {
 snapshot_startup_reliability_crashes() {
   local destination="$1"
   local pulled="$destination/pull"
-  local log="$destination/pull.log"
-  local dev; dev="$(resolve_device)"
-  mkdir -p "$pulled"
-  if ! xcrun devicectl device copy from --device "$dev" \
-    --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" \
-    --source "Library/Caches/Vocello/diagnostics/crashes" \
-    --destination "$pulled" --timeout 30 --quiet >"$log" 2>&1; then
-    if grep -Fq 'Failed to retrieve the file node for Library/Caches/Vocello/diagnostics/crashes' "$log" \
-      && grep -Fq 'CoreDeviceError error 7000' "$log"; then
-      : >"$destination/hashes.txt"
-      rm -rf "$pulled"
-      return 0
-    fi
-    warn "could not collect startup-reliability crash snapshot"
-    return 1
-  fi
+  pull_app_crash_reports "$pulled" || return 1
   while IFS= read -r -d '' crash; do
     local hash
     hash="$(shasum -a 256 "$crash" | awk '{print $1}')"
@@ -1735,9 +1729,10 @@ PY
   # in-app pass was skipped, the QC v2 families alone publish the record.
   local output_gate="pass"
   [[ "${QVOICE_LANG_BENCH_SKIP_OUTPUT:-0}" == "1" ]] && output_gate="independent"
+  pull_app_crash_reports "$artifacts/crash-after" || return 1
   python3 "$ROOT_DIR/scripts/publish_benchmark_history.py" language \
     --artifact-dir "$artifacts" --snapshot "$artifacts/benchmark-source.json" \
-    --platform ios --run-id "$run_id" --diagnostics "$diag" --crash-diagnostics "$dest" \
+    --platform ios --run-id "$run_id" --diagnostics "$diag" --crash-diagnostics "$artifacts/crash-after" \
     --matrix "$matrix" --corpus "$corpus" --subset "$subset" \
     --plan "$plan" --recognitions "$recognitions" \
     --output-gate "$output_gate" --started-at "$started_at" --defer-record \
@@ -2278,9 +2273,10 @@ PY
   note "── telemetry summary (engine decode / RTF / audioQC / RAM) ──"
   require_uninterrupted_success_sentinel "$sentinel" \
     || die "device benchmark generation failed or was interrupted"
+  pull_app_crash_reports "$artifacts/crash-after" || return 1
   python3 "$ROOT_DIR/scripts/publish_benchmark_history.py" ios-engine \
     --artifact-dir "$artifacts" --snapshot "$artifacts/benchmark-source.json" \
-    --run-id "$run_id" --sentinel "$sentinel" --diagnostics "$diag" --crash-diagnostics "$dest" \
+    --run-id "$run_id" --sentinel "$sentinel" --diagnostics "$diag" --crash-diagnostics "$artifacts/crash-after" \
     --defer-record ${label:+--label "$label"} \
     || die "device benchmark passed but evidence validation failed; artifacts are preserved in $artifacts"
   python3 "$ROOT_DIR/scripts/summarize_generation_telemetry.py" "$diag" \
@@ -2325,8 +2321,8 @@ cmd_crashes() {
 
   local dest="$QVOICE_ARTIFACTS_DIAGNOSTICS/ios/device-diagnostics"
   rm -rf "$dest"
-  cmd_pull "$dest" >/dev/null || die "could not pull diagnostics (run device diagnostics first, or use --test)"
-  local crash_dir; crash_dir="$(find "$dest" -type d -name crashes 2>/dev/null | head -1)"
+  pull_app_crash_reports "$dest" || die "could not pull crash reports"
+  local crash_dir="$dest/crashes"
   local new_app_crashes=0
   if [[ -n "$crash_dir" ]]; then
     local f base_crash_dir=""
@@ -2753,9 +2749,10 @@ PY
     || die "profiled generation failed or was interrupted"
   local diag; diag="$(run_diagnostics_dir "$dest" "$sentinel")"
   PROFILE_TRACE_PHASE="evidence-validation"
+  pull_app_crash_reports "$artifacts/crash-after" || return 1
   python3 "$ROOT_DIR/scripts/publish_benchmark_history.py" ios-profile \
     --artifact-dir "$artifacts" --snapshot "$artifacts/benchmark-source.json" \
-    --run-id "$run_id" --sentinel "$sentinel" --diagnostics "$diag" --crash-diagnostics "$dest" \
+    --run-id "$run_id" --sentinel "$sentinel" --diagnostics "$diag" --crash-diagnostics "$artifacts/crash-after" \
     --trace "$trace" --toc "$toc" --template "$capture_instruments" --duration "$duration" \
     --target-process Vocello --target-pid "$target_pid" --profile-kind "$kind" --defer-record \
     --retention-policy "$retention_policy" --summary-artifact "$profile_summary" \
@@ -3175,14 +3172,9 @@ cmd_preflight() {
     warn "  xcode-ios-platform: ✗ selected Xcode lacks matching iOS platform support"; rc=1
   fi
 
-  local mirroring_json mirroring_running="false"
-  if mirroring_json="$(python3 "$ROOT_DIR/scripts/lib/iphone_mirroring.py" status --json 2>/dev/null)"; then
-    mirroring_running="$(python3 -c 'import json,sys; print("true" if json.load(sys.stdin).get("mirroringRunning") else "false")' <<<"$mirroring_json" 2>/dev/null || echo false)"
-  fi
-  if [[ "$mirroring_running" == "true" ]]; then
-    warn "  iphone-mirroring: ✗ running (quit iPhone Mirroring before running iPhone lanes)"; rc=1
-  else
-    printf '  iphone-mirroring: OK (not running)\n' >&2
+  if pgrep -xq "iPhone Mirroring"; then
+    warn "iPhone Mirroring is open and interferes with direct device testing"
+    rc=1
   fi
 
   python3 "$ROOT_DIR/scripts/lib/ios_coredevice_probe.py" status >&2 || rc=1
@@ -3276,10 +3268,11 @@ PY
       || warn "gate: could not pull the engine and app telemetry"
   fi
   local diag; diag="$(run_diagnostics_dir "$dest" "$sentinel")"
+  pull_app_crash_reports "$artifacts/crash-after" || return 1
   python3 "$ROOT_DIR/scripts/publish_benchmark_history.py" ios-engine \
     --artifact-dir "$artifacts" --snapshot "$artifacts/benchmark-source.json" \
     --run-id "$run_id" --sentinel "$sentinel" --diagnostics "$diag" \
-    --crash-diagnostics "$dest" --label "ios-gate-bench" --defer-record || return 1
+    --crash-diagnostics "$artifacts/crash-after" --label "ios-gate-bench" --defer-record || return 1
   python3 "$ROOT_DIR/scripts/summarize_generation_telemetry.py" "$diag" \
     --run-id "$run_id" --evidence-manifest "$artifacts/benchmark-evidence.json" \
     --engine-only --label "ios-gate-bench" || return 1
@@ -3362,7 +3355,6 @@ main() {
     launch)  cmd_launch "$@" ;;
     console) cmd_console "$@" ;;
     device-state) cmd_device_state "$@" ;;
-    mirroring) python3 "$ROOT_DIR/scripts/lib/iphone_mirroring.py" "$@" ;;
     pull)    cmd_pull "$@" ;;
     bench)
       require_build_free_space memory-qualification || die "iOS benchmark storage preflight failed"
@@ -3413,7 +3405,7 @@ main() {
       ;;
     help|-h|--help)
       sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' >&2 ;;
-    *) die "unknown subcommand '$sub' (try: connection|doctor|build|install|launch|console|device-state|mirroring|pull|bench|lang-bench|delivery-reliability|voice-reliability|voice-reliability-export|speech-assets|enroll-clone-fixture|crashes|debug|logs|profile|memory|clone-conditioning|memory-field-report|preflight|gate|help)" ;;
+    *) die "unknown subcommand '$sub' (try: connection|doctor|build|install|launch|console|device-state|pull|bench|lang-bench|delivery-reliability|voice-reliability|voice-reliability-export|speech-assets|enroll-clone-fixture|crashes|debug|logs|profile|memory|clone-conditioning|memory-field-report|preflight|gate|help)" ;;
   esac
 }
 

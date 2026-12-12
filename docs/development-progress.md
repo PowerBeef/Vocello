@@ -38,7 +38,8 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 - **December 12 remediation.** The maintainer requested wireless iPhone development followed by
   fixes from the review of `8bb7345b`. Use [wireless testing](reference/ios-device-testing.md#wireless-testing-and-benchmarking)
   after pairing. Check `scripts/ios_device.sh connection` before a lane. Instruments remains
-  wired. Prioritize CLI replay integrity and unique Mac batch destinations before qualification.
+  wired. `95124cc2` passed a local engine benchmark over Wi-Fi. Never use or operate
+  iPhone Mirroring. Prioritize CLI replay integrity and unique Mac batch destinations before qualification.
 - **QC continuity.** `scripts/dev.sh qc runtimes verify` checks the installed environments.
   The new runner and G2P identities invalidate previous cache hits. The synthetic feature checks
   matched across environments. They establish no full model, quality or threshold equivalence.
@@ -300,7 +301,7 @@ business days for EU DSA approval so `3.2.0` submits at **174 territories**, `BK
 
 **Next — resume here on the next session to finish Phase 5 (`RF-16` App Store submission):**
 1. **Create & sign in 1 US Sandbox Tester (~1 min) → run clean 8/8 `RF-15` smoke & auto-curate screenshots on TestFlight `3.2.0 (34)`:**
-   - In **App Store Connect → Users and Access → Sandbox → `+`**, create 1 **United States** Sandbox Tester (`USD 19.99`), sign into **iPhone Settings → Developer → Sandbox Apple Account**, quit iPhone Mirroring (`⌘Q`), and unlock the iPhone (Auto-Lock `Never` during run).
+   - In **App Store Connect → Users and Access → Sandbox → `+`**, create 1 **United States** Sandbox Tester (`USD 19.99`), sign into **iPhone Settings → Developer → Sandbox Apple Account**, and unlock the iPhone (Auto-Lock `Never` during run).
    - Re-run `scripts/ui_test.sh --lead-only ios smoke --preinstalled-candidate build/artifacts/ios/release-candidate-v3.2.0-ios.4 --scenario all --candidate-origin-attestation "..." --retain-result` for a clean **8/8 PASS** + `0` crashes + automated **`1206x2622` `ASR-05` App Store screenshots** and **`RF-02` live `USD 19.99` IAP review screenshot**!
 2. **Finish short hands-on phone checks + `ASR-06` storage/backup proof + `RF-66` demo video on TestFlight `3.2.0 (34)`:**
    - Hand spot-checks (~5 min): VoiceOver (Studio/Settings/Purchase sheet), `AUD-01` Files app "Open in Vocello" while player/recorder is open, `AUD-02` Music/Silent-switch/Control Center/Siri interruptions, `RF-51`/`RF-52` `<10s` live Speech enrollment, `RF-35` Wi-Fi OFF cellular download completion, and Sandbox/Airplane Mode offline export check.

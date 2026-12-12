@@ -842,8 +842,7 @@ Never install or change global configuration simply to satisfy a routing table.
   `scripts/ui_test.sh`; a check no lane covers gets its own scenario. Never use `cua-driver` for
   Vocello UI verification (`cua-driver` is allowed on the lead checkout only for
   maintainer-requested host GUI tasks, 2026-11-26). The iOS `ui-preflight` refuses a lane while
-  iPhone Mirroring is open (`scripts/ios_device.sh mirroring stop`, then the maintainer unlocks the
-  phone). What XCUITest cannot drive stays the maintainer's, by hand (iPhone system settings,
+  iPhone Mirroring is open. Project tools never use or control that app. What XCUITest cannot drive stays the maintainer's, by hand (iPhone system settings,
   permission prompts, passcode/Face ID, audio routing, VoiceOver, app deletion, purchase confirmations,
   TestFlight installs, macOS privacy grants in [`macos-app-guide.md` §7](macos-app-guide.md#7-macos-permissions-tcc)).
   Review `<run>/screenshots/index.json` after every lane (report-only).

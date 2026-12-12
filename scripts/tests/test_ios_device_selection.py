@@ -180,6 +180,37 @@ class ResolveDeviceTests(unittest.TestCase):
 
 
 class WirelessBenchmarkTests(unittest.TestCase):
+    def test_mirroring_is_not_a_device_command(self) -> None:
+        shell = LaneShell(self, "ios_device.sh")
+        result = shell.run("main mirroring stop")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown subcommand", result.stderr)
+        self.assertNotIn("osascript", shell.names())
+
+    def test_crash_transfer_is_scoped_and_distinguishes_missing_from_unreachable(self) -> None:
+        source = "Library/Caches/Vocello/diagnostics/crashes"
+        missing = f"Failed to retrieve the file node for {source}"
+        code = "CoreDeviceError error 7000"
+        for reason, ok in (("", True), (f"{missing} ({code})", True),
+                           ("timeout", False), (missing, False), (code, False)):
+            with self.subTest(reason=reason):
+                shell = LaneShell(self, "ios_device.sh")
+                shell.tool("xcrun", r'''
+while (( $# )); do
+  case "$1" in --destination) out="$2"; shift 2 ;; *) shift ;; esac
+done
+if [[ -n "$REASON" ]]; then echo "$REASON" >&2; exit 1; fi
+printf 'report\n' >"$out/report.json"
+''')
+                result = shell.run(
+                    'resolve_device() { echo test-phone; }\npull_app_crash_reports "$QV_SANDBOX/snapshot"',
+                    env={"REASON": reason},
+                )
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+                [args] = shell.calls_to("xcrun")
+                self.assertEqual(args[args.index("--source") + 1], source)
+                self.assertEqual((shell.path / "snapshot/crashes/report.json").exists(), not reason)
+
     def test_local_mode_keeps_validation_but_does_not_record_history(self) -> None:
         for args, publish in (("--no-publish", False), ("", True)):
             with self.subTest(args=args):
@@ -190,7 +221,7 @@ class WirelessBenchmarkTests(unittest.TestCase):
                 sentinel = shell.file("take/done.json", '{"status":"ok"}')
                 shell.file("take/engine/generations.jsonl", "{}\n")
                 result = shell.run(r"""
-for step in require_team cmd_build cmd_install capture_benchmark_source \
+for step in require_team cmd_build cmd_install capture_benchmark_source pull_app_crash_reports \
         snapshot_device_process_exit_baseline report_clone_consent_advice record_benchmark_history
 do qv_stub "$step"; done
 resolve_device() { echo 'test-phone'; }

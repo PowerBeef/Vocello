@@ -1,5 +1,6 @@
 import AVFoundation
 import CryptoKit
+import Dispatch
 import Foundation
 import os
 import Synchronization
@@ -40,6 +41,78 @@ enum Metal4RuntimeSignposts {
                 takeIndex: takeIndex,
                 cell: cell
             )
+        }
+    }
+}
+
+/// The synthesizer calls back synchronously on the dedicated Metal dispatch queue.
+/// Only that one producer can wait here. The router and consumer remain suspending.
+/// A slot covers the in-flight send as well as queued PCM, even for a stalled UI.
+final class Metal4PreviewDelivery: Sendable {
+    private let available: DispatchSemaphore
+    private let continuation: AsyncStream<GenerationEvent>.Continuation
+    private let drain: Task<Void, Never>
+
+    init(
+        capacity: Int = 4,
+        emit: @escaping @Sendable @concurrent (GenerationEvent, Bool) async -> Void
+    ) {
+        precondition(capacity > 0)
+        // Start at zero because cancellation can retire the queue with unused PCM
+        // still buffered. Those slots never need to be returned to a new producer.
+        let slots = DispatchSemaphore(value: 0)
+        for _ in 0 ..< capacity { slots.signal() }
+        let (stream, continuation) = AsyncStream<GenerationEvent>.makeStream(
+            bufferingPolicy: .bufferingOldest(capacity)
+        )
+        self.available = slots
+        self.continuation = continuation
+        drain = Task { @concurrent in
+            var first = true
+            for await event in stream {
+                guard !Task.isCancelled else { break }
+                await emit(event, first)
+                first = false
+                slots.signal()
+            }
+        }
+    }
+
+    @available(*, noasync, message: "Only call from the synchronous Metal producer")
+    func send(_ event: GenerationEvent) throws {
+        guard !drain.isCancelled, !Task.isCancelled else { throw CancellationError() }
+        available.wait()
+        guard !drain.isCancelled, !Task.isCancelled else { throw CancellationError() }
+        // A permit is returned only after delivery, so a healthy send always fits.
+        guard case .enqueued = continuation.yield(event) else { throw CancellationError() }
+    }
+
+    private func cancel() {
+        drain.cancel()
+        continuation.finish()
+        available.signal()
+    }
+
+    @concurrent func run<Result: Sendable>(
+        ingress: GenerationCancellationIngress,
+        _ synthesize: @Sendable @concurrent () async throws -> Result
+    ) async throws -> Result {
+        ingress.install { [weak self] _ in self?.cancel() }
+        return try await withTaskCancellationHandler {
+            do {
+                try ingress.checkCancellation()
+                let result = try await synthesize()
+                continuation.finish()
+                await drain.value
+                try ingress.checkCancellation()
+                return result
+            } catch {
+                cancel()
+                await drain.value
+                throw error
+            }
+        } onCancel: {
+            self.cancel()
         }
     }
 }
@@ -139,7 +212,13 @@ enum Metal4GenerationBridge {
         let telemetry: TelemetryContext
     }
 
+    struct PrimedClone: Sendable, Equatable {
+        let uiIdentityKey: String
+        let promptIdentity: Metal4SpeechEngineActor.ClonePromptIdentity
+    }
+
     private struct ResolvedClonePreparation: Sendable {
+        let promptIdentity: Metal4SpeechEngineActor.ClonePromptIdentity
         let prompt: Metal4Qwen3VoiceClonePrompt
         let resolvedTranscript: String?
         let transcriptMode: ResolvedCloneTranscriptMode
@@ -214,29 +293,34 @@ enum Metal4GenerationBridge {
         normalizedCloneReferenceDirectory: URL,
         voicesDirectory: URL?,
         parityOptions: ReferenceParityOptions,
-        skipOneOffValidation: Bool = false
-    ) async throws -> String {
+        skipOneOffValidation: Bool = false,
+        admission: ProactiveModelAdmission? = nil
+    ) async throws -> PrimedClone {
+        try admission?.check()
         _ = voicesDirectory
         if !skipOneOffValidation {
             try await validateOneOffCloneReferenceIfNeeded(reference)
         }
-        _ = try await resolveClonePreparation(
+        let resolved = try await resolveClonePreparation(
             modelID: modelID,
             reference: reference,
             actor: actor,
             audioPreparationService: audioPreparationService,
             normalizedCloneReferenceDirectory: normalizedCloneReferenceDirectory,
-            parityOptions: parityOptions
+            parityOptions: parityOptions,
+            admission: admission
         )
+        try admission?.check()
         let requestedTranscript = NativePreparedCloneConditioningCache.normalizedTranscript(
             reference.transcript
         )
-        return GenerationSemantics.cloneReferenceIdentityKey(
+        let key = GenerationSemantics.cloneReferenceIdentityKey(
             modelID: modelID,
             refAudio: reference.audioPath,
             refText: requestedTranscript,
             storedTranscriptBypassed: reference.bypassesStoredTranscript
         )
+        return PrimedClone(uiIdentityKey: key, promptIdentity: resolved.promptIdentity)
     }
 
     @concurrent private static func resolveClonePreparation(
@@ -245,8 +329,11 @@ enum Metal4GenerationBridge {
         actor: Metal4SpeechEngineActor,
         audioPreparationService: any AudioPreparationService,
         normalizedCloneReferenceDirectory: URL,
-        parityOptions: ReferenceParityOptions
+        parityOptions: ReferenceParityOptions,
+        admission: ProactiveModelAdmission? = nil
     ) async throws -> ResolvedClonePreparation {
+        try Task.checkCancellation()
+        try admission?.check()
         let sourceURL = reference.audioURL
         let referenceFingerprint = try NativePreparedCloneConditioningCache.stableCloneReferenceFingerprint(
             for: sourceURL
@@ -275,6 +362,7 @@ enum Metal4GenerationBridge {
         // re-hashing the files, or decoding PCM from disk.
         if let cached = await actor.cachedClonePrompt(for: digest) {
             return ResolvedClonePreparation(
+                promptIdentity: cached.identity,
                 prompt: cached.prompt,
                 resolvedTranscript: effectiveTranscript,
                 transcriptMode: transcriptResolution.mode,
@@ -300,13 +388,15 @@ enum Metal4GenerationBridge {
             )
         }
         let normResult = try await audioPreparationService.normalizeAudio(normRequest)
+        try Task.checkCancellation()
+        try admission?.check()
         let referenceAudioDigest = try? SamplingTakeEvidence.sha256FileDigest(at: normResult.sourceURL)
         let normalizedReferenceAudioDigest = try? SamplingTakeEvidence.sha256FileDigest(
             at: normResult.normalizedURL
         )
 
         let samples = try loadCanonicalMono24kHzSamples(from: normResult.normalizedURL)
-        let prompt = try await actor.extractClonePrompt(
+        let entry = try await actor.extractClonePrompt(
             referenceAudio24kHz: samples,
             refText: effectiveTranscript,
             iclMode: iclMode,
@@ -314,10 +404,12 @@ enum Metal4GenerationBridge {
             trimAndFadeEdges: parityOptions.trimReferenceEdges,
             trailingSilenceSamples: parityOptions.referenceTrailingSilenceSamples,
             referenceAudioDigest: referenceAudioDigest,
-            normalizedReferenceAudioDigest: normalizedReferenceAudioDigest
+            normalizedReferenceAudioDigest: normalizedReferenceAudioDigest,
+            admission: admission
         )
         return ResolvedClonePreparation(
-            prompt: prompt,
+            promptIdentity: entry.identity,
+            prompt: entry.prompt,
             resolvedTranscript: effectiveTranscript,
             transcriptMode: transcriptResolution.mode,
             referenceAudioDigest: referenceAudioDigest,
@@ -676,22 +768,14 @@ enum Metal4GenerationBridge {
                 }
             }
 
-            // Strict FIFO async bridge: synchronous GPU audio callbacks enqueue
-            // chunks without blocking Metal, and every chunk finishes draining to
-            // `eventRouter` before any terminal event is yielded.
-            let (chunkStream, chunkContinuation) = AsyncStream<GenerationEvent>.makeStream()
-            let chunkDrainTask = Task { @concurrent in
-                var markedFirstChunk = false
-                for await event in chunkStream {
-                    await emitEvent(item.generationID, event)
-                    if !markedFirstChunk {
-                        markedFirstChunk = true
-                        await item.telemetry.telemetryRecorder?.mark(
-                            stage: GenerationStartupBoundary.firstPublishedStreamChunk.telemetryStage
-                        )
-                        await item.telemetry.telemetrySampler?.captureBoundary("first_chunk")
-                        allocatorStages.record("first_chunk")
-                    }
+            let preview = Metal4PreviewDelivery { @concurrent event, first in
+                await emitEvent(item.generationID, event)
+                if first {
+                    await item.telemetry.telemetryRecorder?.mark(
+                        stage: GenerationStartupBoundary.firstPublishedStreamChunk.telemetryStage
+                    )
+                    await item.telemetry.telemetrySampler?.captureBoundary("first_chunk")
+                    allocatorStages.record("first_chunk")
                 }
             }
 
@@ -703,9 +787,8 @@ enum Metal4GenerationBridge {
             )
             let telemetryActive = item.telemetry.workPlan.computesDerivedDiagnostics
             let telemetryClock = telemetryActive ? item.telemetry.telemetryRecorder?.clock : nil
-            let synthResult: Metal4Qwen3Synthesizer.SynthesisResult
-            do {
-                synthResult = try await actor.synthesizeSingle(
+            let synthResult = try await preview.run(ingress: cancellationIngress) { @concurrent in
+                try await actor.synthesizeSingle(
                     item.synthesisRequest,
                     onAudioChunk: { rawChunk in
                         guard !rawChunk.isEmpty else { return }
@@ -758,20 +841,13 @@ enum Metal4GenerationBridge {
                             return chunk
                         }
                         if let emittedChunk {
-                            chunkContinuation.yield(.chunk(emittedChunk))
+                            try preview.send(.chunk(emittedChunk))
                         }
                     },
                     isCancelled: { cancellationIngress.reason != nil || Task.isCancelled }
                 )
-                chunkContinuation.finish()
-                await chunkDrainTask.value
-            } catch {
-                chunkContinuation.finish()
-                await chunkDrainTask.value
-                throw error
             }
 
-            try cancellationIngress.checkCancellation()
             if synthResult.finishReason == .cancelled {
                 throw CancellationError()
             }
@@ -938,19 +1014,14 @@ enum Metal4GenerationBridge {
                 }
             }
 
-            let (seg0ChunkStream, seg0ChunkContinuation) = AsyncStream<GenerationEvent>.makeStream()
-            let seg0DrainTask = Task { @concurrent in
-                var markedFirstChunk = false
-                for await event in seg0ChunkStream {
-                    await emitEvent(seg0Item.generationID, event)
-                    if !markedFirstChunk {
-                        markedFirstChunk = true
-                        await seg0Item.telemetry.telemetryRecorder?.mark(
-                            stage: GenerationStartupBoundary.firstPublishedStreamChunk.telemetryStage
-                        )
-                        await seg0Item.telemetry.telemetrySampler?.captureBoundary("first_chunk")
-                        allocatorStageTrackers[0].record("first_chunk")
-                    }
+            let preview = Metal4PreviewDelivery { @concurrent event, first in
+                await emitEvent(seg0Item.generationID, event)
+                if first {
+                    await seg0Item.telemetry.telemetryRecorder?.mark(
+                        stage: GenerationStartupBoundary.firstPublishedStreamChunk.telemetryStage
+                    )
+                    await seg0Item.telemetry.telemetrySampler?.captureBoundary("first_chunk")
+                    allocatorStageTrackers[0].record("first_chunk")
                 }
             }
 
@@ -967,7 +1038,6 @@ enum Metal4GenerationBridge {
                 ? seg0Item.telemetry.telemetryRecorder?.clock
                 : nil
             let synthRequests = items.map(\.synthesisRequest)
-            let synthResults: [Metal4Qwen3Synthesizer.SynthesisResult]
             let onSeg0Chunk: @Sendable ([Float]) throws -> Void = { rawChunk in
                 guard !rawChunk.isEmpty else { return }
                 let emittedChunk: GenerationChunk? = try seg0Lock.withLock { state in
@@ -1022,20 +1092,20 @@ enum Metal4GenerationBridge {
                     return chunk
                 }
                 if let emittedChunk {
-                    seg0ChunkContinuation.yield(.chunk(emittedChunk))
+                    try preview.send(.chunk(emittedChunk))
                 }
             }
             let isBatchCancelled: @Sendable () -> Bool = { cancellationIngress.reason != nil || Task.isCancelled }
-            do {
+            let synthResults = try await preview.run(ingress: cancellationIngress) { @concurrent in
                 if let synthesizeBatchOverride {
-                    synthResults = try await synthesizeBatchOverride(
+                    return try await synthesizeBatchOverride(
                         synthRequests,
                         batchSize,
                         onSeg0Chunk,
                         isBatchCancelled
                     )
                 } else {
-                    synthResults = try await actor.synthesizeBatch(
+                    return try await actor.synthesizeBatch(
                         synthRequests,
                         batchSize: batchSize,
                         onSegment0AudioChunk: onSeg0Chunk,
@@ -1043,15 +1113,8 @@ enum Metal4GenerationBridge {
                         isCancelled: isBatchCancelled
                     )
                 }
-                seg0ChunkContinuation.finish()
-                await seg0DrainTask.value
-            } catch {
-                seg0ChunkContinuation.finish()
-                await seg0DrainTask.value
-                throw error
             }
 
-            try cancellationIngress.checkCancellation()
             guard synthResults.count == items.count else {
                 throw MLXTTSEngineError.generationFailed(
                     "Metal 4 batch produced \(synthResults.count) results for \(items.count) requests."

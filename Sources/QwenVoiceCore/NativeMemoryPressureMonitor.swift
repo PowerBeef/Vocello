@@ -93,6 +93,7 @@ actor NativeMemoryPressureResponseExecutor {
     private let closeAdmissionForCriticalRelief: ReliefBarrierHandler
     private let awaitModelOperationsQuiesced: ReliefBarrierHandler
     private let publishCriticalReliefCompletion: ReliefBarrierHandler
+    private var pendingSoftTrim: Task<Void, Never>?
     private var responseInFlight = false
     private var responseWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -143,6 +144,21 @@ actor NativeMemoryPressureResponseExecutor {
             await awaitModelOperationsQuiesced()
         }
 
+        if level == .softTrim {
+            // The Metal queue can be backpressured by a paused preview. Keep
+            // reading pressure events so a later critical cancellation can
+            // release it. Coalesce warnings until this single trim completes.
+            if pendingSoftTrim == nil {
+                pendingSoftTrim = Task {
+                    await trim(level, reason)
+                    pendingSoftTrim = nil
+                }
+            }
+            return
+        }
+
+        // Join only after cancellation, before exclusive trim and publication.
+        await finishPendingSoftTrim()
         await trim(level, reason)
 
         if requiresExclusiveRelief {
@@ -150,6 +166,10 @@ actor NativeMemoryPressureResponseExecutor {
             // of admitting new model work against partially released state.
             await publishCriticalReliefCompletion()
         }
+    }
+
+    func finishPendingSoftTrim() async {
+        await pendingSoftTrim?.value
     }
 
     private func acquireResponseSlot() async {

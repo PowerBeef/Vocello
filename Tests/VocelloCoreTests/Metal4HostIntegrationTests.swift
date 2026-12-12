@@ -1589,9 +1589,15 @@ final class Metal4HostIntegrationTests: XCTestCase {
 
     private actor SpyAudioPreparationService: AudioPreparationService {
         private(set) var callCount = 0
+        private let afterNormalization: @Sendable () -> Void
+
+        init(afterNormalization: @escaping @Sendable () -> Void = {}) {
+            self.afterNormalization = afterNormalization
+        }
 
         func normalizeAudio(_ request: AudioPreparationRequest) async throws -> AudioNormalizationResult {
             callCount += 1
+            afterNormalization()
             return AudioNormalizationResult(
                 sourcePath: request.inputURL.path,
                 normalizedPath: request.inputURL.path,
@@ -1679,6 +1685,73 @@ final class Metal4HostIntegrationTests: XCTestCase {
         } catch is CancellationError {
             // Expected
         }
+    }
+
+    func testProactiveRevocationSurvivesNormalizationAndIsCheckedOnTheMetalActor() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let audio = directory.appendingPathComponent("synthetic.wav")
+        try AtomicPCM16WAVWriter.write(
+            pcmSamples: Array(repeating: 100, count: 24_000), sampleRate: 24_000, outputURL: audio
+        )
+        let admission = ProactiveModelAdmission()
+        let spy = SpyAudioPreparationService { admission.cancel() }
+        let actor = Metal4SpeechEngineActor()
+        do {
+            _ = try await Metal4GenerationBridge.primeCloneReference(
+                modelID: "pro_clone", reference: CloneReference(audioPath: audio.path, transcript: nil),
+                actor: actor, audioPreparationService: spy, normalizedCloneReferenceDirectory: directory,
+                voicesDirectory: nil, parityOptions: .production, skipOneOffValidation: true, admission: admission
+            )
+            XCTFail("Revocation during normalization must stop priming")
+        } catch is CancellationError {}
+        let calls = await spy.callCount
+        XCTAssertEqual(calls, 1)
+        XCTAssertFalse(Task.isCancelled)
+        do {
+            _ = try await actor.extractClonePrompt(
+                referenceAudio24kHz: [0.1], refText: nil, iclMode: false,
+                conditioningDigest: "blocked", trimAndFadeEdges: false,
+                trailingSilenceSamples: 0, admission: admission
+            )
+            XCTFail("The actor must check admission before touching the model")
+        } catch is CancellationError {}
+        do {
+            _ = try await actor.ensureLoaded(
+                modelID: "pro_clone", modelDirectory: directory, loadsCloneEncoders: true,
+                hubCacheDirectory: directory, slidingWindow: nil, splitHalfRotary: true, admission: admission
+            )
+            XCTFail("Revocation must also cover model admission")
+        } catch is CancellationError {}
+        XCTAssertNoThrow(try ProactiveModelAdmission().check())
+        XCTAssertThrowsError(try admission.check())
+    }
+
+    func testPromptReadinessRequiresExactEntryAndEpochWithoutPromotingIt() {
+        func makeEntry(_ digest: String) -> Metal4SpeechEngineActor.CachedClonePromptEntry {
+            .init(
+                identity: .init(conditioningDigest: digest, epoch: 2),
+                prompt: .init(speakerEmbedding: [1], iclMode: false),
+                referenceAudioDigest: nil, normalizedReferenceAudioDigest: nil
+            )
+        }
+        var cache = Metal4SpeechEngineActor.ClonePromptCache(capacity: 2)
+        let a = makeEntry("a")
+        let b = makeEntry("b")
+        cache.store(a)
+        cache.store(b)
+        XCTAssertFalse(cache.contains(a.identity, epoch: 3))
+        XCTAssertTrue(cache.contains(a.identity, epoch: 2))
+        cache.store(makeEntry("c"))
+        XCTAssertFalse(cache.contains(a.identity, epoch: 2))
+        XCTAssertEqual(cache.use("b")?.identity, b.identity)
+        cache.store(makeEntry("a"))
+        XCTAssertTrue(cache.contains(b.identity, epoch: 2))
+        XCTAssertFalse(cache.contains(a.identity, epoch: 2))
+        cache.clear()
+        XCTAssertFalse(cache.contains(b.identity, epoch: 2))
+        XCTAssertNil(cache.use("b"))
     }
 
     func testMetal4PrimeCloneReferencePropagatesUnreadableSidecarTranscriptError() async throws {

@@ -6,6 +6,20 @@ import Synchronization
 internal import VocelloMetal4Core
 import VocelloQwen3Core
 
+/// One-way revocation travels with the admitted operation across suspensions.
+/// A later foreground transition must never revive work that already lost admission.
+final class ProactiveModelAdmission: Sendable {
+    private let revoked = Mutex(false)
+
+    func cancel() {
+        revoked.withLock { $0 = true }
+    }
+
+    func check() throws {
+        if revoked.withLock({ $0 }) || Task.isCancelled { throw CancellationError() }
+    }
+}
+
 /// Batch offsets refer to the submitted array. A consumer can stop the
 /// remaining publications independently of failures already seen on earlier
 /// slots. Neither stop nor failure invalidates a successful sibling.
@@ -391,7 +405,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 // On failure (PA-32), drop resident weights completely.
                 await metal4Engine.unload()
                 if !wasStopped(since: startedIn) {
-                    metal4PrimedCloneUIIdentityKey = nil
+                    metal4PrimedClone = nil
                     setMetal4IdleHibernated(false)
                     unloadEpoch &+= 1
                     if retainsFailure {
@@ -410,7 +424,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 // residency while keeping metadata ready for ~22 ms wake.
                 let didHibernate = await metal4Engine.hibernate()
                 if !wasStopped(since: startedIn) {
-                    metal4PrimedCloneUIIdentityKey = nil
+                    metal4PrimedClone = nil
                     setMetal4IdleHibernated(didHibernate)
                     clonePreparationState = .idle
                     visibleErrorMessage = nil
@@ -448,8 +462,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     /// A model published `.loaded` with no operation in flight idle-unloads.
     /// A primed reference is a cache, not ownership (U18): a successful prime
     /// arms the idle unload, which must be able to run, and the unload drops
-    /// the prime with the weights. A prime in progress owns the model, and a
-    /// failed preparation keeps the failure's own path (PA-32).
+    /// the prime with the weights. Only an in-progress preparation owns the
+    /// model. PA-32 retains errors separately while the load state is failed.
     nonisolated static func idleUnloadAllowed(
         loadState: EngineLoadState,
         modelID: String,
@@ -462,9 +476,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             return false
         }
         switch clonePreparationPhase {
-        case .idle, .primed:
+        case .idle, .primed, .failed:
             return true
-        case .preparing, .failed:
+        case .preparing:
             return false
         }
     }
@@ -475,12 +489,20 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     /// the next take skips its on-demand prime (U18). Re-derived after the
     /// operations that can load another model.
     private func reconcilePrimedClonePreparationWithRuntime() async {
+        // A new resident load supersedes the previous failed preparation. Its
+        // visible error has its own lifetime (PA-32) and need not retain weights.
+        if case .loaded = loadState, clonePreparationState.phase == .failed {
+            clonePreparationState = .idle
+            metal4PrimedClone = nil
+            return
+        }
         guard clonePreparationState.phase == .primed,
               let key = clonePreparationState.identityKey else { return }
+        let prior = metal4PrimedClone
         let stillPrimed: Bool
         if let metal4Engine {
-            if metal4PrimedCloneUIIdentityKey == key {
-                stillPrimed = (await metal4Engine.loadedModelID()) != nil
+            if let prior, prior.uiIdentityKey == key {
+                stillPrimed = await metal4Engine.hasClonePrompt(prior.promptIdentity)
             } else {
                 stillPrimed = false
             }
@@ -488,9 +510,10 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             stillPrimed = await runtime.isClonePrimed(uiIdentityKey: key)
         }
         // Re-read after the hop: a newer prime may have replaced the state.
-        guard !stillPrimed,
+        guard !stillPrimed, metal4PrimedClone == prior,
               clonePreparationState.phase == .primed,
               clonePreparationState.identityKey == key else { return }
+        metal4PrimedClone = nil
         clonePreparationState = .idle
     }
 
@@ -505,6 +528,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     /// (`clearVisibleError`). A captured MLX failure has already unloaded
     /// the model, so the runtime reports nothing resident and nothing is armed.
     private func scheduleIdleUnloadAfterFailure() async {
+        await reconcilePrimedClonePreparationWithRuntime()
         guard isInitialized, let modelID = await activeLoadedModelID() else { return }
         // Re-checked after the runtime hop: `stop()` may have reset the engine,
         // relief may hold admission (its reopening re-arms this), or a newer
@@ -595,13 +619,14 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     }
 
     private func beginProactiveModelOperation(_ kind: ModelOperationKind) -> UUID? {
-        guard criticalMemoryReliefAdmission.allowsProactiveOperation,
+        guard allowsProactiveWarmOperations,
+              criticalMemoryReliefAdmission.allowsProactiveOperation,
               activeModelOperation == nil else {
             return nil
         }
         let id = UUID()
         objectWillChange.send()
-        activeModelOperation = ActiveModelOperation(id: id, kind: kind)
+        activeModelOperation = ActiveModelOperation(id: id, kind: kind, admission: ProactiveModelAdmission())
         return id
     }
 
@@ -646,9 +671,11 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         guard criticalMemoryReliefAdmission.isClosed else { return }
         objectWillChange.send()
         criticalMemoryReliefAdmission.reopen()
-        rescheduleIdleUnloadAfterRelief()
+        rearmIdleUnloadIfResident()
     }
 
+    /// A saved-voice deletion, prebuild or relief temporarily cancels the
+    /// timer even if a previous failure left resident weights behind.
     /// Closing admission cancels a pending idle unload, and a relief that keeps
     /// the model resident (a hard trim, or a full unload that a later load
     /// superseded) would otherwise leave it loaded for good: `generate` schedules
@@ -657,7 +684,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     /// idle gets its idle unload back. So do weights a failure left resident
     /// behind `.failed`, or behind the `.idle` its dismissal published (PA-32);
     /// the runtime says whether any are.
-    private func rescheduleIdleUnloadAfterRelief() {
+    private func rearmIdleUnloadIfResident() {
         guard !criticalMemoryReliefAdmission.isClosed, idleUnloadToken == nil else { return }
         // B-01: only iOS skips idle-unload after fast hibernation. On macOS,
         // mapped weight files still hold `EngineHostLease` until full unload,
@@ -697,9 +724,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     private let runtime: NativeEngineRuntime
     private let metal4Engine: Metal4SpeechEngineActor?
     private let speakerNativeLanguages: [String: String]
-    private var metal4PrimedCloneUIIdentityKey: String?
+    private var metal4PrimedClone: Metal4GenerationBridge.PrimedClone?
     private var metal4IsIdleHibernated = false
-    private var metal4ClonePrimeToken: UUID?
     private var nextMetal4RequestID = 1
     private let streamingSessionFactory: StreamingSessionFactory
     private let idleUnloadDelayOverride: Double?
@@ -769,6 +795,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     private struct ActiveModelOperation {
         let id: UUID
         let kind: ModelOperationKind
+        var admission: ProactiveModelAdmission?
     }
 
     /// Kernel memory-pressure monitor. On every Mac tier this subscribes to
@@ -1033,15 +1060,16 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             // If a critical response was already in progress, let it finish
             // its fail-closed trim and reopen publication before this engine
             // instance can be initialized again.
-            await previousMemoryPressureTask?.value
+            // A pending trim may itself be queued behind a full Metal preview.
             await activeGenerationCoordinator.cancelCurrent(reason: .shutdown)
+            await previousMemoryPressureTask?.value
             await runtime.configure(normalizedCloneReferenceDirectory: nil, voicesDirectory: nil)
             await runtime.stop()
             await metal4Engine?.unload()
         }
-        metal4PrimedCloneUIIdentityKey = nil
+        metal4PrimedClone = nil
         setMetal4IdleHibernated(false)
-        metal4ClonePrimeToken = nil
+        activeModelOperation?.admission?.cancel()
         isInitialized = false
         stopGeneration &+= 1
         unloadEpoch &+= 1
@@ -1097,6 +1125,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                     reason: "\(reasonPrefix)_\(level.rawValue)"
                 )
             }
+            await responseExecutor.finishPendingSoftTrim()
         }
     }
 
@@ -1304,7 +1333,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         cancelIdleUnload()
         if let metal4Engine {
             await metal4Engine.unload()
-            metal4PrimedCloneUIIdentityKey = nil
+            metal4PrimedClone = nil
             setMetal4IdleHibernated(false)
         } else {
             await runtime.unloadModel()
@@ -1329,7 +1358,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         }
         let didHibernate = await metal4Engine.hibernate()
         if !wasStopped(since: startedIn) {
-            metal4PrimedCloneUIIdentityKey = nil
+            metal4PrimedClone = nil
             setMetal4IdleHibernated(didHibernate)
             clonePreparationState = .idle
         }
@@ -1538,25 +1567,15 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         do {
             let resolvedIdentityKey: String
             if let metal4Engine {
-                let primeToken = UUID()
-                metal4ClonePrimeToken = primeToken
-                defer {
-                    if metal4ClonePrimeToken == primeToken {
-                        metal4ClonePrimeToken = nil
-                    }
-                }
+                guard let admission = activeModelOperation?.admission else { throw CancellationError() }
                 try await Metal4GenerationBridge.validateOneOffCloneReferenceIfNeeded(reference)
-                guard metal4ClonePrimeToken == primeToken, !Task.isCancelled else {
-                    throw CancellationError()
-                }
+                try admission.check()
                 _ = try await ensureMetal4ModelLoaded(id: modelID, capabilityProfile: .cloneOnly)
-                guard metal4ClonePrimeToken == primeToken, !Task.isCancelled else {
-                    throw CancellationError()
-                }
+                try admission.check()
                 guard let appSupportDirectoryURL else {
                     throw MLXTTSEngineError.notInitialized
                 }
-                resolvedIdentityKey = try await Metal4GenerationBridge.primeCloneReference(
+                let primed = try await Metal4GenerationBridge.primeCloneReference(
                     modelID: modelID,
                     reference: reference,
                     actor: metal4Engine,
@@ -1564,12 +1583,12 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                     normalizedCloneReferenceDirectory: Self.normalizedCloneReferenceDirectory(in: appSupportDirectoryURL),
                     voicesDirectory: voicesDirectory,
                     parityOptions: Metal4GenerationBridge.ReferenceParityOptions.resolved(),
-                    skipOneOffValidation: true
+                    skipOneOffValidation: true,
+                    admission: admission
                 )
-                guard metal4ClonePrimeToken == primeToken, !Task.isCancelled else {
-                    throw CancellationError()
-                }
-                metal4PrimedCloneUIIdentityKey = resolvedIdentityKey
+                try admission.check()
+                metal4PrimedClone = primed
+                resolvedIdentityKey = primed.uiIdentityKey
             } else {
                 let result = try await runtime.primeCloneReference(
                     modelID: modelID,
@@ -1585,6 +1604,10 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             )
             loadState = .loaded(modelID: modelID)
             visibleErrorMessage = nil
+            if metal4Engine != nil {
+                await reconcilePrimedClonePreparationWithRuntime()
+                guard !wasStopped(since: startedIn) else { throw CancellationError() }
+            }
             scheduleIdleUnloadIfNeeded(modelID: modelID, mode: .clone, isBatch: false)
         } catch let error where Self.isModelOperationCancellation(error) {
             // A raw cancellation, or one the runtime wrapped (a model load
@@ -1635,10 +1658,16 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     }
 
     public func cancelClonePreparationIfNeeded() async {
-        metal4ClonePrimeToken = nil
+        if activeModelOperation?.kind == .clonePriming {
+            activeModelOperation?.admission?.cancel()
+        }
+        let operationID = activeModelOperation?.id
         await runtime.cancelClonePreparation()
+        guard activeModelOperation?.id == operationID else { return }
+        metal4PrimedClone = nil
         clonePreparationState = .idle
-        if case .running(let modelID, _, _) = loadState {
+        if activeModelOperation?.kind == .clonePriming,
+           case .running(let modelID, _, _) = loadState {
             loadState = modelID.map { .loaded(modelID: $0) } ?? .idle
         }
     }
@@ -1647,10 +1676,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     /// to stop submitting it when they deactivate. Stops the commit-time prompt
     /// prebuilds and a proactive clone prime; each settles its own published
     /// state at its next cancellation point, so nothing here rewrites a running
-    /// take's state. A proactive model load already running finishes (CONC-1,
-    /// ER-02).
+    /// take's state. The admission check also runs on the Metal executor.
     public func cancelProactiveModelWork() async {
-        metal4ClonePrimeToken = nil
+        activeModelOperation?.admission?.cancel()
         clonePromptPrebuilds.cancelAll()
         await runtime.cancelClonePreparation()
     }
@@ -1986,7 +2014,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 allocatorControl.clearCache()
                 if let metal4Engine {
                     await metal4Engine.unload()
-                    metal4PrimedCloneUIIdentityKey = nil
+                    metal4PrimedClone = nil
                     setMetal4IdleHibernated(false)
                 } else {
                     await runtime.unloadModel(forMemoryRelief: true)
@@ -2346,7 +2374,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 return false
             }
             await metal4Engine.unload()
-            metal4PrimedCloneUIIdentityKey = nil
+            metal4PrimedClone = nil
             setMetal4IdleHibernated(false)
             unloadEpoch &+= 1
             clonePreparationState = .idle
@@ -2817,7 +2845,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         }
         if let metal4Engine {
             await metal4Engine.clearTransientCaches()
-            metal4PrimedCloneUIIdentityKey = nil
+            metal4PrimedClone = nil
         } else {
             await runtime.invalidatePreparedVoiceCaches()
         }
@@ -2832,21 +2860,6 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         } catch {
             throw Self.preparedVoiceEngineError(error)
         }
-    }
-
-    /// A model operation that does not publish a model (a saved-voice
-    /// deletion, the commit-time prebuild) cancels the pending idle unload so
-    /// it cannot fire mid-operation and decline without re-arming (P04-05);
-    /// once the operation has finished, the resident model gets it back.
-    private func rearmIdleUnloadIfResident() {
-        if metal4IsIdleHibernated, NativeMemoryPolicyResolver.deviceClass() == .iPhonePro {
-            return
-        }
-        guard idleUnloadToken == nil,
-              !criticalMemoryReliefAdmission.isClosed,
-              case .loaded(let modelID) = loadState,
-              canIdleUnload(modelID: modelID) else { return }
-        scheduleIdleUnloadIfNeeded(modelID: modelID, isBatch: false)
     }
 
     nonisolated fileprivate static func preparedVoice(from record: PreparedVoiceStorageRecord) -> PreparedVoice {
@@ -2928,7 +2941,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 self.rearmIdleUnloadIfResident()
             }
             if let metal4Engine = self.metal4Engine {
-                guard let appSupportDirectoryURL = self.appSupportDirectoryURL else { return }
+                guard let appSupportDirectoryURL = self.appSupportDirectoryURL,
+                      let admission = self.activeModelOperation?.admission else { return }
                 guard (try? await self.ensureMetal4ModelLoaded(
                     id: activeCloneModelID,
                     capabilityProfile: .cloneOnly
@@ -2942,8 +2956,10 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                         in: appSupportDirectoryURL
                     ),
                     voicesDirectory: self.voicesDirectory,
-                    parityOptions: Metal4GenerationBridge.ReferenceParityOptions.resolved()
+                    parityOptions: Metal4GenerationBridge.ReferenceParityOptions.resolved(),
+                    admission: admission
                 )
+                await self.reconcilePrimedClonePreparationWithRuntime()
             } else {
                 await self.runtime.prebuildSavedVoiceClonePrompt(
                     modelID: activeCloneModelID,
@@ -2993,6 +3009,10 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
 
     public func setAllowsProactiveWarmOperations(_ allow: Bool) {
         allowsProactiveWarmOperations = allow
+        if !allow {
+            activeModelOperation?.admission?.cancel()
+            clonePromptPrebuilds.cancelAll()
+        }
     }
 
     public func captureMemorySnapshot(role: IOSMemoryProcessRole) async -> IOSMemorySnapshot? {
@@ -3051,6 +3071,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             case .softTrim:
                 await metal4Engine.clearTransientCaches()
                 guard !wasStopped(since: startedIn) else { return }
+                await reconcilePrimedClonePreparationWithRuntime()
+                guard !wasStopped(since: startedIn) else { return }
                 if idleUnloadToken != nil, case .loaded(let modelID) = loadState,
                    canIdleUnload(modelID: modelID),
                    let mode = modelRegistry.model(id: modelID)?.mode {
@@ -3063,13 +3085,13 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             case .hardTrim:
                 let didHibernate = await metal4Engine.hibernate()
                 guard !wasStopped(since: startedIn) else { return }
-                metal4PrimedCloneUIIdentityKey = nil
+                metal4PrimedClone = nil
                 setMetal4IdleHibernated(didHibernate)
                 clonePreparationState = .idle
             case .fullUnload:
                 await metal4Engine.unload()
                 guard !wasStopped(since: startedIn) else { return }
-                metal4PrimedCloneUIIdentityKey = nil
+                metal4PrimedClone = nil
                 setMetal4IdleHibernated(false)
                 unloadEpoch &+= 1
                 loadState = .idle
@@ -3440,6 +3462,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         let mimiWeightPrecision: Metal4MimiDecoder.WeightPrecision = parity.mimiDecoderDerivedFP16Cache
             ? .derivedFP16Cache(directoryURL: Metal4SpeechEngineActor.defaultDerivedWeightsCacheDirectory())
             : .fp32
+        let admission = activeModelOperation?.admission
+        try admission?.check()
         let didColdLoad = try await metal4Engine.ensureLoaded(
             modelID: id,
             modelDirectory: modelDirectory,
@@ -3447,15 +3471,17 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             hubCacheDirectory: hubCacheDirectory,
             slidingWindow: parity.mimiDecoderSlidingWindow,
             splitHalfRotary: parity.mimiEncoderSplitHalfRotary,
-            mimiDecoderWeightPrecision: mimiWeightPrecision
+            mimiDecoderWeightPrecision: mimiWeightPrecision,
+            admission: admission
         )
         guard !wasStopped(since: startedIn) else {
             throw CancellationError()
         }
         setMetal4IdleHibernated(false)
         if didColdLoad {
-            metal4PrimedCloneUIIdentityKey = nil
+            metal4PrimedClone = nil
         }
+        try admission?.check()
         return (descriptor, modelDirectory, didColdLoad)
     }
 

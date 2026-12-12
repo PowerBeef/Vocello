@@ -589,6 +589,7 @@ final class ActiveGenerationCoordinatorTests: XCTestCase {
             level: .softTrim,
             reason: "test_kernel_pressure_softTrim"
         )
+        await executor.finishPendingSoftTrim()
 
         let recorded = await actions.snapshot()
         XCTAssertEqual(

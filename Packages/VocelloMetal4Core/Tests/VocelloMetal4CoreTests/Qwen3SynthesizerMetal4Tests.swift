@@ -596,6 +596,19 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
 
         // 1. Voice clone conditioning extraction + ICL cold vs A-26 cached priming + non-streaming ref trim!
         let refPCM: [Float] = (0 ..< 2_400).map { sin(Float($0) * 0.04) * 0.3 }
+        // Revoke either just before speaker submission, or just before the
+        // second (Mimi) submission after speaker extraction has completed.
+        for revokeAt in 1 ... 2 {
+            var encountered = 0
+            XCTAssertThrowsError(try synth.extractVoiceClonePrompt(
+                referenceAudio24kHz: refPCM, refText: "Hello", iclMode: true, trimAndFadeEdges: false,
+                beforeSubmit: {
+                    encountered += 1
+                    if encountered == revokeAt { throw CancellationError() }
+                }
+            )) { XCTAssertTrue($0 is CancellationError) }
+            XCTAssertEqual(encountered, revokeAt)
+        }
         let iclPrompt = try synth.extractVoiceClonePrompt(
             referenceAudio24kHz: refPCM,
             refText: "Hello",
@@ -617,6 +630,27 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             laterChunkFrames: 3,
             applyWatermark: true
         )
+        // Cancel after the first 25 reference frames have committed but before
+        // the next priming step. No later take may be needed to release that state.
+        let longPrompt = Metal4Qwen3VoiceClonePrompt(
+            speakerEmbedding: iclPrompt.speakerEmbedding,
+            refCodes: Array(repeating: 1, count: 30 * talker.configuration.numCodeGroups),
+            refFrameCount: 30, refText: "Hello", iclMode: true
+        )
+        let interrupted = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: "Clone test", language: "english", mode: .voiceClone(longPrompt),
+            talkerSampling: .greedy(), subtalkerSampling: .greedy(), maxNewTokens: 6,
+            streaming: true, applyWatermark: false
+        )
+        var sawPartialReference = false
+        XCTAssertThrowsError(try synth.synthesize(interrupted, isCancelled: {
+            if mimiDec.snapshotStreamingState() != nil { sawPartialReference = true }
+            return sawPartialReference
+        })) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertTrue(sawPartialReference)
+        XCTAssertNil(mimiDec.snapshotStreamingState())
+        XCTAssertEqual(synth.primedDecoderCacheEntryCount, 0)
+
         let iclCold = try synth.synthesize(iclReq)
         XCTAssertEqual(synth.primedDecoderCacheHitCount, 0)
         XCTAssertEqual(synth.primedDecoderCacheEntryCount, 1)

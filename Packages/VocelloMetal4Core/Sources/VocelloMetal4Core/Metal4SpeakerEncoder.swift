@@ -444,14 +444,16 @@ public final class Metal4SpeakerEncoder {
 
     /// End-to-end speaker embedding extraction from mono 24 kHz reference audio.
     /// Returns `[embeddingDimension]` strict FP32 embedding (2048 for 1.7B, 1024 for 0.6B).
-    public func extractEmbedding(monoPCM audio: [Float]) throws -> [Float] {
+    public func extractEmbedding(monoPCM audio: [Float], beforeSubmit: () throws -> Void = {}) throws -> [Float] {
         let (mels, frames) = try melFrontend.extract(monoPCM: audio)
-        return try encode(melFeatures: mels, frameCount: frames)
+        return try encode(melFeatures: mels, frameCount: frames, beforeSubmit: beforeSubmit)
     }
 
     /// Runs the ECAPA-TDNN GPU graph on precomputed `[frameCount, melDim]` natural-log mel features
     /// inside a single Metal 4 command buffer.
-    public func encode(melFeatures: [Float], frameCount: Int) throws -> [Float] {
+    public func encode(
+        melFeatures: [Float], frameCount: Int, beforeSubmit: () throws -> Void = {}
+    ) throws -> [Float] {
         let melDim = configuration.melDim
         let (expectedElems, elemOverflow) = frameCount.multipliedReportingOverflow(by: melDim)
         guard frameCount > 0, !elemOverflow, melFeatures.count == expectedElems else {
@@ -695,6 +697,7 @@ public final class Metal4SpeakerEncoder {
             )
         }
 
+        try beforeSubmit()
         try runtime.submitAndWait(
             temporaryBuffers: temps,
             retainedBuffers: persistentBuffers

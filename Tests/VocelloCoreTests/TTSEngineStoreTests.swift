@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 @testable import QwenVoiceCore
+import VocelloDesktopCore
 import VocelloQwen3Core
 import VocelloSharedPolicies
 import XCTest
@@ -1229,6 +1230,7 @@ final class TTSEngineStoreTests: XCTestCase {
     /// loads keep an unloaded runtime actor resident and whose warm, prewarm
     /// and prime requests end where the test says, before MLX (TSan lane).
     private struct ResidentWeights {
+        let voicesDirectory: URL
         let engine: MLXTTSEngine
         let store: TTSEngineStore
         let loads: ResidentLoadCoordinator
@@ -1277,7 +1279,10 @@ final class TTSEngineStoreTests: XCTestCase {
         try await store.initialize(appSupportDirectory: root)
         try await store.loadModel(id: resident)
         XCTAssertEqual(store.loadState, .loaded(modelID: resident))
-        try await body(ResidentWeights(engine: engine, store: store, loads: loads, reported: reported))
+        try await body(ResidentWeights(
+            voicesDirectory: root.appendingPathComponent("voices", isDirectory: true),
+            engine: engine, store: store, loads: loads, reported: reported
+        ))
     }
 
     /// Returns once `loads` holds the operation's load; fails, rather than
@@ -1365,6 +1370,74 @@ final class TTSEngineStoreTests: XCTestCase {
         XCTAssertEqual(weights.store.loadState, failedState, "The failure outlives the unload", file: file, line: line)
         XCTAssertEqual(weights.store.visibleErrorMessage, message, file: file, line: line)
         return message
+    }
+
+    func testRecoveredCloneFailureReleasesTheResidentModelAndHostLease() async throws {
+        try skipIfThermalGateBlocksProactiveWarm()
+        try await withResidentWeights("pro_clone", warmRequests: .proceed) { weights in
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let host = MacEngineHostCoordinator(
+                folder: directory, deviceClass: .floor8GBMac, tierIsDiagnostic: false, failureWindow: .seconds(60)
+            )
+            defer { host.releaseLease() }
+            host.attach(weights.store)
+            do {
+                try await weights.store.ensureCloneReferencePrimed(
+                    modelID: "pro_clone",
+                    reference: CloneReference(audioPath: directory.appendingPathComponent("missing.wav").path, transcript: nil)
+                )
+                XCTFail("A missing reference must fail")
+            } catch let error as NativeRuntimeError {
+                XCTAssertEqual(error.stage, .clonePreparation)
+            }
+            XCTAssertEqual(weights.store.clonePreparationState.phase, .failed)
+            await weights.store.ensureModelLoadedIfNeeded(id: "pro_custom")
+            XCTAssertEqual(weights.store.loadState, .loaded(modelID: "pro_custom"))
+            XCTAssertEqual(weights.store.clonePreparationState.phase, .idle)
+            XCTAssertTrue(host.holdsLease)
+            let events = await weights.loads.events
+            try await waitForIdleUnload(weights, after: events)
+            XCTAssertEqual(weights.store.loadState, .idle)
+            XCTAssertFalse(host.holdsLease)
+            XCTAssertTrue(EngineHostLease.liveHosts(in: directory).isEmpty)
+        }
+    }
+
+    func testDeletingASavedVoiceRearmsFailureIdleUnloadAndReleasesHostLease() async throws {
+        try skipIfThermalGateBlocksProactiveWarm()
+        try await withResidentWeights("pro_clone", warmRequests: .proceed) { weights in
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let host = MacEngineHostCoordinator(
+                folder: folder, deviceClass: .floor8GBMac, tierIsDiagnostic: false, failureWindow: .seconds(60)
+            )
+            defer { host.releaseLease() }
+            host.attach(weights.store)
+            do {
+                try await weights.store.ensureCloneReferencePrimed(
+                    modelID: "pro_clone",
+                    reference: CloneReference(audioPath: folder.appendingPathComponent("missing.wav").path, transcript: nil)
+                )
+                XCTFail("A missing reference must fail")
+            } catch let error as NativeRuntimeError {
+                XCTAssertEqual(error.stage, .clonePreparation)
+            }
+            XCTAssertTrue(host.holdsLease)
+            // Use the actual repository and the normal operation fence.
+            let voice = weights.voicesDirectory.appendingPathComponent("other.wav")
+            try AtomicPCM16WAVWriter.write(
+                pcmSamples: Array(repeating: 100, count: 24_000), sampleRate: 24_000, outputURL: voice
+            )
+            try await weights.store.deletePreparedVoice(id: "other")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: voice.path))
+            let events = await weights.loads.events
+            try await waitForIdleUnload(weights, after: events)
+            XCTAssertFalse(host.holdsLease)
+            XCTAssertTrue(EngineHostLease.liveHosts(in: folder).isEmpty)
+        }
     }
 
     /// A clone prime whose reference cannot be conditioned publishes a failed

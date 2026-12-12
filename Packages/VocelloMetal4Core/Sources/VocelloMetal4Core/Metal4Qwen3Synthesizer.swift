@@ -404,7 +404,8 @@ public final class Metal4Qwen3Synthesizer {
         refText: String? = nil,
         iclMode: Bool = true,
         trimAndFadeEdges: Bool = true,
-        trailingSilenceSamples: Int = Metal4Qwen3ReferenceAudio.defaultCodecEncodeTrailingSilenceSamples
+        trailingSilenceSamples: Int = Metal4Qwen3ReferenceAudio.defaultCodecEncodeTrailingSilenceSamples,
+        beforeSubmit: () throws -> Void = {}
     ) throws -> Metal4Qwen3VoiceClonePrompt {
         guard !referenceAudio24kHz.isEmpty, referenceAudio24kHz.allSatisfy(\.isFinite) else {
             throw Metal4Error.invalidInput("Reference audio must be non-empty finite 24 kHz mono PCM.")
@@ -434,7 +435,7 @@ public final class Metal4Qwen3Synthesizer {
 
         let speakerEmbedding: [Float]?
         if let speakerEncoder {
-            speakerEmbedding = try speakerEncoder.extractEmbedding(monoPCM: conditioned)
+            speakerEmbedding = try speakerEncoder.extractEmbedding(monoPCM: conditioned, beforeSubmit: beforeSubmit)
         } else {
             speakerEmbedding = nil
         }
@@ -444,7 +445,7 @@ public final class Metal4Qwen3Synthesizer {
                 conditioned,
                 trailingSilenceSamples: trailingSilenceSamples
             )
-            let encoded = try mimiEncoder.encode(monoPCM: encInput)
+            let encoded = try mimiEncoder.encode(monoPCM: encInput, beforeSubmit: beforeSubmit)
             return Metal4Qwen3VoiceClonePrompt(
                 speakerEmbedding: speakerEmbedding,
                 refCodes: encoded.codes,
@@ -490,6 +491,18 @@ public final class Metal4Qwen3Synthesizer {
         talker.resetState()
         defer { talker.resetState() }
 
+        // Priming can throw after a partial reference. Dispose pending GPU
+        // work before resetting the streaming state on every exit.
+        var pendingMimi: Metal4MimiDecoder.PendingStreamingStep?
+        defer {
+            if let pending = pendingMimi {
+                mimiDecoder.discardPendingStreamingStep(pending)
+                pendingMimi = nil
+            }
+            if request.streaming {
+                mimiDecoder.resetStreamingState()
+            }
+        }
         var mimiDuration = Duration.zero
         if request.streaming {
             mimiDecoder.resetStreamingState()
@@ -503,16 +516,6 @@ public final class Metal4Qwen3Synthesizer {
                     )
                 }
                 mimiDuration += mimiStart.elapsed
-            }
-        }
-        var pendingMimi: Metal4MimiDecoder.PendingStreamingStep?
-        defer {
-            if let pending = pendingMimi {
-                mimiDecoder.discardPendingStreamingStep(pending)
-                pendingMimi = nil
-            }
-            if request.streaming {
-                mimiDecoder.resetStreamingState()
             }
         }
 

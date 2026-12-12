@@ -37,7 +37,14 @@ actor Metal4SpeechEngineActor {
         unsafe gpuQueue.asUnownedSerialExecutor()
     }
 
+    struct ClonePromptIdentity: Sendable, Equatable {
+        let conditioningDigest: String
+        let epoch: UInt64
+        let instance = UUID()
+    }
+
     struct CachedClonePromptEntry: Sendable {
+        let identity: ClonePromptIdentity
         let prompt: Metal4Qwen3VoiceClonePrompt
         let referenceAudioDigest: String?
         let normalizedReferenceAudioDigest: String?
@@ -56,16 +63,48 @@ actor Metal4SpeechEngineActor {
     private var synthesizer: Metal4Qwen3Synthesizer?
     private var loadedKey: LoadKey?
     private var standaloneAudioSeal: (url: URL, generator: Metal4AudioSealGenerator)?
-    private var clonePromptCache: [String: CachedClonePromptEntry] = [:]
-    private var clonePromptLRUOrder: [String] = []
-    private let cloneCacheCapacity: Int
+    /// A few device-policy slots, oldest first. A UI check never promotes a slot
+    /// and never retains its prompt past eviction or a trim.
+    struct ClonePromptCache {
+        private var slots: [CachedClonePromptEntry] = []
+        private let capacity: Int
+
+        init(capacity: Int) {
+            self.capacity = max(1, capacity)
+        }
+
+        func contains(_ identity: ClonePromptIdentity, epoch: UInt64) -> Bool {
+            identity.epoch == epoch && slots.contains { $0.identity == identity }
+        }
+
+        mutating func use(_ digest: String) -> CachedClonePromptEntry? {
+            guard let index = slots.firstIndex(where: { $0.identity.conditioningDigest == digest }) else {
+                return nil
+            }
+            let hit = slots.remove(at: index)
+            slots.append(hit)
+            return hit
+        }
+
+        mutating func store(_ entry: CachedClonePromptEntry) {
+            slots.removeAll { $0.identity.conditioningDigest == entry.identity.conditioningDigest }
+            slots.append(entry)
+            if slots.count > capacity { slots.removeFirst() }
+        }
+
+        mutating func clear() {
+            slots.removeAll()
+        }
+    }
+
+    private var clonePromptCache: ClonePromptCache
     /// Monotonic lifecycle epoch incremented on every cold load, hibernate, and
     /// unload so an `ensureLoaded` suspended across `Metal4TokenizerLoader.load`
     /// never publishes a synthesizer onto a stopped or superseded actor.
     private var lifecycleEpoch: UInt64 = 0
 
     init(cloneCacheCapacity: Int = NativeMemoryPolicyResolver.cloneCacheCapacity()) {
-        self.cloneCacheCapacity = max(1, cloneCacheCapacity)
+        self.clonePromptCache = ClonePromptCache(capacity: cloneCacheCapacity)
     }
 
     func loadedModelID() -> String? {
@@ -103,8 +142,7 @@ actor Metal4SpeechEngineActor {
         synthesizer?.hibernate()
         synthesizer = nil
         loadedKey = nil
-        clonePromptCache.removeAll(keepingCapacity: false)
-        clonePromptLRUOrder.removeAll(keepingCapacity: false)
+        clonePromptCache.clear()
         if !drained {
             retiringRuntimes.append(rt)
         }
@@ -132,8 +170,11 @@ actor Metal4SpeechEngineActor {
         hubCacheDirectory: URL,
         slidingWindow: Int?,
         splitHalfRotary: Bool,
-        mimiDecoderWeightPrecision: Metal4MimiDecoder.WeightPrecision = .fp32
+        mimiDecoderWeightPrecision: Metal4MimiDecoder.WeightPrecision = .fp32,
+        admission: ProactiveModelAdmission? = nil
     ) async throws -> Bool {
+        try Task.checkCancellation()
+        try admission?.check()
         pruneRetiringRuntimes()
         let desired = LoadKey(
             modelID: modelID,
@@ -153,6 +194,7 @@ actor Metal4SpeechEngineActor {
            current.mimiDecoderWeightPrecision == desired.mimiDecoderWeightPrecision,
            (!desired.loadsCloneEncoders || current.loadsCloneEncoders) {
             if synth.isHibernated {
+                try admission?.check()
                 synth.wake()
             }
             return false
@@ -168,8 +210,7 @@ actor Metal4SpeechEngineActor {
             synthesizer?.hibernate()
             synthesizer = nil
             loadedKey = nil
-            clonePromptCache.removeAll(keepingCapacity: false)
-            clonePromptLRUOrder.removeAll(keepingCapacity: false)
+            clonePromptCache.clear()
         }
 
         let rt: Metal4Runtime
@@ -190,6 +231,7 @@ actor Metal4SpeechEngineActor {
             throw CancellationError()
         }
 
+        try admission?.check()
         let options = Metal4Qwen3Synthesizer.LoadOptions(
             kvCachePrecision: .fp16,
             mimiDecoderSlidingWindow: slidingWindow,
@@ -206,6 +248,8 @@ actor Metal4SpeechEngineActor {
             options: options
         )
         do {
+            try Task.checkCancellation()
+            try admission?.check()
             try loaded.warmResidency()
         } catch {
             loaded.hibernate()
@@ -236,8 +280,7 @@ actor Metal4SpeechEngineActor {
         }
         standaloneAudioSeal?.generator.hibernate()
         standaloneAudioSeal = nil
-        clonePromptCache.removeAll(keepingCapacity: false)
-        clonePromptLRUOrder.removeAll(keepingCapacity: false)
+        clonePromptCache.clear()
         guard let synth = synthesizer else { return false }
         synth.hibernate()
         return true
@@ -261,24 +304,24 @@ actor Metal4SpeechEngineActor {
         synthesizer?.hibernate()
         synthesizer = nil
         loadedKey = nil
-        clonePromptCache.removeAll(keepingCapacity: false)
-        clonePromptLRUOrder.removeAll(keepingCapacity: false)
+        clonePromptCache.clear()
     }
 
     /// Clears only transient clone caches while keeping weights mapped.
     func clearTransientCaches() {
         synthesizer?.promptAssembler.clearPrefixCache()
         synthesizer?.clearPrimedDecoderCache()
-        clonePromptCache.removeAll(keepingCapacity: false)
-        clonePromptLRUOrder.removeAll(keepingCapacity: false)
+        clonePromptCache.clear()
     }
 
     /// Returns a cached voice-clone prompt and its precomputed source/normalized
     /// file digests without normalizing, hashing, or decoding the WAV again (`S-04`).
     func cachedClonePrompt(for conditioningDigest: String) -> CachedClonePromptEntry? {
-        guard let cached = clonePromptCache[conditioningDigest] else { return nil }
-        touchClonePromptKey(conditioningDigest)
-        return cached
+        clonePromptCache.use(conditioningDigest)
+    }
+
+    func hasClonePrompt(_ identity: ClonePromptIdentity) -> Bool {
+        loadedKey != nil && clonePromptCache.contains(identity, epoch: lifecycleEpoch)
     }
 
     func extractClonePrompt(
@@ -289,13 +332,12 @@ actor Metal4SpeechEngineActor {
         trimAndFadeEdges: Bool,
         trailingSilenceSamples: Int,
         referenceAudioDigest: String? = nil,
-        normalizedReferenceAudioDigest: String? = nil
-    ) throws -> Metal4Qwen3VoiceClonePrompt {
-        if let cached = clonePromptCache[conditioningDigest] {
-            touchClonePromptKey(conditioningDigest)
-            return cached.prompt
-        }
+        normalizedReferenceAudioDigest: String? = nil,
+        admission: ProactiveModelAdmission? = nil
+    ) throws -> CachedClonePromptEntry {
         try Task.checkCancellation()
+        try admission?.check()
+        if let cached = cachedClonePrompt(for: conditioningDigest) { return cached }
         guard let synth = synthesizer else {
             throw MLXTTSEngineError.notInitialized
         }
@@ -303,23 +345,29 @@ actor Metal4SpeechEngineActor {
             synth.wake()
         }
         try Task.checkCancellation()
+        try admission?.check()
         defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
         let prompt = try synth.extractVoiceClonePrompt(
             referenceAudio24kHz: referenceAudio24kHz,
             refText: refText,
             iclMode: iclMode,
             trimAndFadeEdges: trimAndFadeEdges,
-            trailingSilenceSamples: trailingSilenceSamples
+            trailingSilenceSamples: trailingSilenceSamples,
+            beforeSubmit: {
+                try Task.checkCancellation()
+                try admission?.check()
+            }
         )
-        storeClonePrompt(
-            CachedClonePromptEntry(
-                prompt: prompt,
-                referenceAudioDigest: referenceAudioDigest,
-                normalizedReferenceAudioDigest: normalizedReferenceAudioDigest
-            ),
-            for: conditioningDigest
+        try Task.checkCancellation()
+        try admission?.check()
+        let entry = CachedClonePromptEntry(
+            identity: ClonePromptIdentity(conditioningDigest: conditioningDigest, epoch: lifecycleEpoch),
+            prompt: prompt,
+            referenceAudioDigest: referenceAudioDigest,
+            normalizedReferenceAudioDigest: normalizedReferenceAudioDigest
         )
-        return prompt
+        clonePromptCache.store(entry)
+        return entry
     }
 
     func synthesizeSingle(
@@ -576,17 +624,4 @@ actor Metal4SpeechEngineActor {
     }
     #endif
 
-    private func touchClonePromptKey(_ key: String) {
-        clonePromptLRUOrder.removeAll { $0 == key }
-        clonePromptLRUOrder.append(key)
-    }
-
-    private func storeClonePrompt(_ entry: CachedClonePromptEntry, for key: String) {
-        clonePromptCache[key] = entry
-        touchClonePromptKey(key)
-        while clonePromptLRUOrder.count > cloneCacheCapacity {
-            let evicted = clonePromptLRUOrder.removeFirst()
-            clonePromptCache.removeValue(forKey: evicted)
-        }
-    }
 }

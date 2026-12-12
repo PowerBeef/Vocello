@@ -506,7 +506,7 @@ public final class Metal4MimiEncoder {
 
     /// Encodes 24 kHz mono PCM into 12.5 Hz Split-RVQ codec tokens (`[frameCount, validNumQuantizers]`).
     /// Allocates and immediately releases all transient activation and KV buffers per call (A-08).
-    public func encode(monoPCM: [Float]) throws -> EncodedCodes {
+    public func encode(monoPCM: [Float], beforeSubmit: () throws -> Void = {}) throws -> EncodedCodes {
         guard !monoPCM.isEmpty else {
             throw Metal4Error.invalidInput("Mimi encoder requires non-empty mono PCM input.")
         }
@@ -810,6 +810,7 @@ public final class Metal4MimiEncoder {
 
         var latent12HzBuf: any MTLBuffer = bufA
 
+        try beforeSubmit()
         try runtime.submitAndWait(temporaryBuffers: tempBuffers, retainedBuffers: [mapped.buffer]) { encoder, args in
             // --- Stage 1: SEANet causal encoder ---
             encConv(encoder, args, inBuf: pcmBuf, w: initConv, outBuf: bufA, outLen: monoPCM.count, pIdx: pInitConv)

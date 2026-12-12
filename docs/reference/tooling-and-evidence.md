@@ -237,9 +237,9 @@ rules they enforce:
   blocking decision; push CI and the nightly run it; never weaken deterministic or MLX runtime coverage
   to make it pass, and never relax the status without a new dated decision.
 - **Assistant state stays external.** Sessions, memory, credentials and personal settings never enter
-  Git, CI or evidence. Track only shared instructions, reviewed hooks, rules, skills and subagents.
-  Antigravity hooks, skill and subagent metadata and rule front matter are executable
-  configuration: their changes route to the existing Python tests (`test_agent_hooks.py`).
+  Git, CI or evidence. Track only shared instructions, project configuration, reviewed hooks,
+  rules, skills and subagents. Changes to Codex and Antigravity configuration route to the
+  existing Python tests (`test_agent_hooks.py`).
 
 ## Common mistakes
 

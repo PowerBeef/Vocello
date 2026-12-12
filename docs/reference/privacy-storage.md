@@ -341,9 +341,9 @@ diagnostics build never stands in for the candidate. So the proof uses what the 
 | Step | Proves | Who |
 |---|---|---|
 | 1. Baseline storage | The starting size, to measure deletion against | The maintainer, in iPhone Settings |
-| 2. Backup read | Which governed paths are in the backup and which are left out, and the protection class of every backed-up file | The maintainer makes the backup; Antigravity reads it |
+| 2. Backup read | Which governed paths are in the backup and which are left out, and the protection class of every backed-up file | The maintainer makes the backup and authorizes the local metadata check |
 | 3. Locked delivery | Downloads keep writing while the phone is locked, which the chosen class allows and `NSFileProtectionComplete` would not | The maintainer locks and unlocks the phone |
-| 4. Deletion | Deleting a model, a take and a saved voice frees and removes their files | Antigravity, with a second backup read |
+| 4. Deletion | Deleting a model, a take and a saved voice frees and removes their files | The maintainer controls deletion, followed by a second authorized metadata check |
 | 5. Relaunch and restart | Startup's protection pass succeeds again and nothing is lost after a relaunch and a restart | The maintainer restarts and enters the passcode |
 
 **Before starting:**
@@ -357,8 +357,9 @@ diagnostics build never stands in for the candidate. So the proof uses what the 
 **1. Baseline.** In Settings → General → iPhone Storage → Vocello, record App Size and Documents &
 Data.
 
-**2. Backup read.** The maintainer chooses Back Up Now for the iPhone in Finder. Antigravity then reads
-the backup's `Manifest.plist` and `Manifest.db` read-only. The read takes only these rows:
+**2. Backup read.** The maintainer chooses Back Up Now for the iPhone in Finder. For an
+authorized local check, open the backup's `Manifest.plist` and `Manifest.db` read-only.
+Limit the check to these rows:
 - domain `AppDomainGroup-group.com.patricedery.vocello.shared`, which holds the data root `Vocello/`;
 - domain `AppDomain-com.patricedery.vocello`, which holds the Studio drafts in preferences (SEC-4).
 
@@ -377,7 +378,7 @@ If something blocks the read:
   approval to install), or the step falls back to the weaker check below.
 - **Shell can't read the backup folder:** if the shell is refused without Full Disk Access, the
   maintainer copies `Manifest.plist` and `Manifest.db` from the backup folder in Finder to a folder
-  Antigravity can read, rather than granting access.
+  available for the authorized local check outside the repository. Keep both files private.
 - **Weaker fallback:** with iCloud Backup on, Settings → Apple Account → iCloud → Manage Account
   Storage → Backups shows Vocello's backup size, which must be far below the size of the
   installed models: the three 3.2 hybrid models are about 6.70 GB in the catalog and about 5.34 GB on
@@ -536,11 +537,11 @@ unowned root or a tracked command that bypasses the contract.
 
 Assistant transcripts, memory, credentials and personal settings are user-scoped developer-tool
 data, not Vocello app data or repository build output. Repository workflows never read, edit,
-track or prune them. Antigravity keeps personal state and external agent worktrees outside the
-tracked project configuration. Only shared instructions (`AGENTS.md`, `website/AGENTS.md`) and the
-reviewed `.agents/**` definitions (`.agents/hooks.json`, `.agents/plugins/vocello/`,
-`.agents/workflows/`) are tracked; the retired Claude Code (`.claude/`) and Codex (`.codex/`)
-configurations are absent from Git.
+track or prune them. Shared instructions live in `AGENTS.md` and `website/AGENTS.md`.
+Reviewed `.agents/` definitions include hooks, plugin rules, skills and workflows.
+The shared Codex files are `.codex/config.toml`, `.codex/hooks.json` and the two read-only
+profiles in `.codex/agents/`. The harness tests enforce this allowlist. Keep personal
+state and external agent worktrees outside tracked configuration.
 
 The table below is rendered from the manifest by
 `python3 scripts/build_output_policy.py status --markdown`. Policy validation compares the marked

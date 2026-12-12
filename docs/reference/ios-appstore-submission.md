@@ -382,8 +382,8 @@ For a TestFlight candidate, push `main`, wait for its `CI required` check, then 
 already has, then signs the next `v<version>-ios.N` tag with the configured SSH key, verifies it and
 pushes only that tag. That push runs the iPhone path of `release.yml` alone (source authority, the
 signed archive, IPA verification and evidence, and the TestFlight upload; no Mac packages) once the
-`release` environment is approved. Antigravity may run the script on the maintainer's request
-(AGENTS.md: Main is the only published branch); any other release tag stays maintainer-run.
+`release` environment is approved. Follow the active release plan and the explicit request
+requirements in AGENTS.md for all tag operations. This procedure alone authorizes no release.
 
 To rebuild an existing tag instead, run the **Release** workflow from the Actions tab, choosing the version tag itself under
 "Use workflow from" and entering the same `tag`, with `archive_ios = true`, `package_macos = false`
@@ -427,7 +427,7 @@ rejects a reused build number at the altool upload, so a missed check fails the 
 replace an existing build.
 
 **Distributing a processed candidate.** Each step is an App Store Connect or GitHub write, done by
-the maintainer or by Antigravity on the maintainer's request for that candidate.
+the maintainer or on the maintainer's explicit request for that candidate.
 
 1. The run pauses for the `release` environment. Approve it in the Actions tab or with
    `gh api -X POST repos/PowerBeef/Vocello/actions/runs/<run>/pending_deployments

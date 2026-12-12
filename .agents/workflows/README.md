@@ -1,4 +1,11 @@
-# Vocello Antigravity Workflows (`.agents/workflows/`)
+# Vocello workflows
+
+In Codex invoke `$vocello-workflows` with the workflow name and scope below or open the
+[Codex procedures](../skills/vocello-workflows/SKILL.md). The lead performs the steps
+directly, using the repository scripts and read-only review profiles. The Python files
+below require the Antigravity host and cannot run with a standalone Python interpreter.
+
+## Antigravity invocation
 
 Reusable Python orchestration scripts executed through Antigravity's `run_workflow` tool
 (`run_workflow(ScriptPath="/abs/path/to/repo/.agents/workflows/<script>.py", Args={...}, Description="...")`).

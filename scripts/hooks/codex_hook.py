@@ -76,6 +76,12 @@ def pre_tool(payload: dict) -> dict:
     server, separator, name = tool.removeprefix("mcp__").rpartition("__")
     if not separator or not server or not name or not tool.startswith("mcp__"):
         raise ValueError("unknown tool")
+    # Desktop also exposes app tools as mcp__codex_apps__<provider>_<action>.
+    if server == "codex_apps":
+        for provider in ("github", "hugging_face", "vercel"):
+            if name.startswith(provider + "_"):
+                server, name = provider, name[len(provider) + 1:]
+                break
     server = server.removeprefix("codex_apps__")
     server = {"hugging_face": "huggingface", "cua_repl": "cua-driver"}.get(server, server)
     if server == "axiom" and name in {"axiom_xcprof_record", "axiom_xclog_launch"}:
@@ -88,6 +94,9 @@ def handle(payload: dict) -> dict:
     event = payload["hook_event_name"]
     if event == "PreToolUse":
         return pre_tool(payload)
+    if event == "PostToolUse" and payload.get("tool_name") == "apply_patch":
+        result = guards.handle_post_invocation({"cwd": payload["cwd"]}, ROOT)
+        return context(event, result["injectSteps"][0]["systemMessage"]["systemMessage"]) if result else {}
     if event == "Stop":
         if payload.get("stop_hook_active"):
             return {}

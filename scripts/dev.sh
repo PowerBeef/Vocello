@@ -6,6 +6,16 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# Desktop can put its bundled tools ahead of the maintainer's selected pins.
+# Only reorder an existing PATH entry, for this invocation and its children.
+if [[ -n "${HOME:-}" ]]; then
+  pinned_bin="$HOME/.qwenvoice-pinned-tools/bin"
+  case ":$PATH:" in
+    ":$pinned_bin:"*) ;;
+    *":$pinned_bin:"*) export PATH="$pinned_bin:$PATH" ;;
+  esac
+fi
+
 # Read-only discovery prefers an already-installed interpreter with the pinned
 # test packages. An explicit override never silently falls back to another Python.
 # shellcheck source=lib/python.sh
@@ -56,7 +66,7 @@ usage: scripts/dev.sh <command>
   ci                       every gate push CI runs, serially
   status                   branch, dirty paths, lanes, primary plan
   doctor [--json]          read-only prerequisites and optional capabilities
-  triage RUN [--json]      summarize retained evidence without rerunning
+  triage RUN [--json]      summarize retained evidence, or add --screenshots for frame positions only
 EOF
     exit 2
     ;;

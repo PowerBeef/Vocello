@@ -7,10 +7,11 @@ do not run Swift, iOS, macOS, Xcode, or native-app UI workflows for website-only
 ## Commands
 
 ```sh
-npm --prefix website run dev      # localhost:5173 (background with IsDaemon: true for browser inspection)
+npm --prefix website run dev      # localhost:5173 (short command yield in Codex, IsDaemon in Antigravity)
 npm --prefix website run lint     # site contract, ESLint (eslint.config.js), tsc --checkJs (jsconfig.json)
 npm --prefix website test         # Node contract fixtures + rendered contract
 npm --prefix website run build    # client + SSR + prerender -> website/dist/
+npm --prefix website run review:layouts  # after build, capture all routes at four sizes
 npm --prefix website run check    # lint + test + build + Playwright browser tests
                                   # (needs Chromium and WebKit once: npm --prefix website exec playwright install chromium webkit; Linux CI uses --with-deps)
 npm --prefix website run preview  # serve production build (use port 4174 with --strictPort; 4173 stays free for Playwright)
@@ -27,7 +28,15 @@ build outputs are generated; do not hand-edit them.
 - For HTML/CSS, client-side JS and UI craft, load `modern-web-guidance`, `react-best-practices` or
   `impeccable` skills as advisory assistance (never overriding `DESIGN.md`, `PRODUCT.md` or site
   contracts); Context7 (`context7_context7`) may assist for React/Vite/library documentation when callable.
-- For visual, responsive, interactive and accessibility inspection, start the local dev or preview
+- In Codex use the installed Playwright suite. After building, narrow failures with
+  `npm --prefix website run test:browser -- layout-matrix.spec.mjs --project=chromium`.
+  Playwright owns port 4173. For visual review run `npm --prefix website run review:layouts`
+  after building. Add `-- --grep 'review /cli/'` to focus on one route. Inspect PNGs under
+  `website/.review/layouts/` locally. Use a fresh `--output` when preserving a previous review.
+  Inspect local traces and failure images in `website/test-results/`
+  before rerunning. Use the full check for WebKit and the final verdict. No browser agent is required.
+  For React and design guidance prefer the available Vercel React best practices and Impeccable skills.
+- In Antigravity, for visual, responsive, interactive and accessibility inspection, start the local dev or preview
   server (`--host 127.0.0.1 --port 5173 --strictPort`, or `4174` for preview) and delegate inspection
   to Antigravity's `browser` subagent (or `chrome-devtools-plugin` skills — `chrome-devtools`,
   `a11y-debugging`, `debug-optimize-lcp`, `cookie-debugging`, `memory-leak-debugging` — when connected);
@@ -184,9 +193,9 @@ not directly from unrelated JSX.
 
 1. Cross-check changed claims against authoritative parent-repository sources.
 2. Run `npm --prefix website run check`.
-3. For visual or interaction changes, run the local server and inspect a phone (390 px), a phone
-   on its side (844 x 390), a tablet (1024 px) and a desktop (1440 px) using the `browser` subagent
-   or `chrome-devtools` when callable; the layout matrix covers every tier edge.
+3. For visual or interaction changes, inspect a phone (390 px), a phone on its side (844 x 390),
+   a tablet (1024 px) and a desktop (1440 px). Use local Playwright captures in Codex and the
+   `browser` subagent or `chrome-devtools` when available in Antigravity. Keep the tier-edge matrix.
 4. Confirm reduced motion, keyboard navigation, anchors, audio mutual exclusion, and external-link
    safety when those surfaces changed.
 5. Refresh repository documentation/generated artifacts only when their registered inputs changed.

@@ -578,11 +578,15 @@ def run_commands(commands: list[list[str]], *, extra_env: dict[str, str] | None 
                 raise WorkflowError("selected Python test dependencies: " + "; ".join(problems)
                                     + ". Select an installed environment with VOCELLO_PYTHON; no packages were installed")
         if command == WEBSITE_CHECK:
-            browsers = _load("scripts/workflow_diagnostics.py").playwright_browsers(ROOT)
+            browsers = _load("scripts/workflow_diagnostics.py").playwright_browsers(ROOT, env)
+            if not browsers["manifestReady"]:
+                raise WorkflowError("Playwright revision manifest missing or invalid. Check website dependencies "
+                                    "before browser installation. Nothing was installed.")
             if browsers["missing"]:
+                required = ", ".join(browsers["requiredBuilds"][name] for name in browsers["missing"])
                 raise WorkflowError(
                     f"the website check's browser tests need Playwright's {', '.join(browsers['present'])} "
-                    f"builds; missing from {browsers['cache']}: {', '.join(browsers['missing'])}. Install them "
+                    f"builds; missing from {browsers['cache']}: {', '.join(browsers['missing'])}. Required {required}. Install them "
                     f"with `{browsers['installCommand']}` ({browsers['installNote']}); the step was not run "
                     "and nothing was installed")
         completed = subprocess.run(command, cwd=ROOT, env=env, check=False)
@@ -699,6 +703,8 @@ def main(argv: list[str] | None = None) -> int:
     doctor_parser.add_argument("--json", action="store_true")
     triage_parser = sub.add_parser("triage", help="read retained run evidence without rerunning or rewriting it")
     triage_parser.add_argument("run_directory", type=Path)
+    triage_parser.add_argument("--screenshots", action="store_true",
+                               help="only inventory one-based screenshot positions, without labels or paths")
     triage_parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "check" and args.json and not args.dry_run:
@@ -708,6 +714,15 @@ def main(argv: list[str] | None = None) -> int:
         command = args.command
         if command in {"doctor", "triage"}:
             diagnostics = _load("scripts/workflow_diagnostics.py")
+            if command == "triage" and args.screenshots:
+                inventory = diagnostics.screenshot_inventory(args.run_directory)
+                if args.json:
+                    print(json.dumps(inventory))
+                else:
+                    print(f"Indexed screenshots: {inventory['indexed']} (one-based positions)")
+                    for group, positions in inventory["positions"].items():
+                        print(f"{group}: {positions}")
+                return 0 if inventory["indexed"] and not inventory["positions"]["unavailable"] else 1
             report = diagnostics.doctor(ROOT) if command == "doctor" else diagnostics.triage(args.run_directory)
             if args.json:
                 print(json.dumps(report, indent=2))

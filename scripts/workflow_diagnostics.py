@@ -7,6 +7,7 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import platform
 import plistlib
 import re
 import shutil
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = {"python3": ["--version"], "git": ["--version"], "xcodegen": ["--version"],
          "rg": ["--version"], "shellcheck": ["--version"], "xcbeautify": ["--version"],
          "swiftlint": ["version"], "node": ["--version"], "npm": ["--version"],
+         "ruff": ["--version"], "pyright": ["--version"], "periphery": ["version"],
          "gh": ["--version"], "agy": ["--version"], "codex": ["--version"]}
 
 
@@ -60,19 +62,19 @@ def python_dependency_problems(root: Path = ROOT) -> list[str]:
 
 # The website's browser tests (website/playwright.config.mjs) drive headless Chromium and
 # WebKit. `playwright install chromium webkit` leaves one directory per build in the
-# browser cache; the values below are the prefixes of those directories.
-PLAYWRIGHT_BROWSERS = {"chromium": "chromium-", "chromium headless shell": "chromium_headless_shell-",
-                       "webkit": "webkit-"}
+# browser cache.
+PLAYWRIGHT_BROWSERS = ("chromium", "chromium headless shell", "webkit")
 PLAYWRIGHT_INSTALL = "npm --prefix website exec playwright install chromium webkit"
 
 
 def playwright_browser_cache(root: Path = ROOT, environ: Mapping[str, str] | None = None,
                              home: Path | None = None) -> Path:
-    """Where Playwright keeps its browser builds: PLAYWRIGHT_BROWSERS_PATH, else the platform cache."""
+    """Mirror website/scripts/playwright.mjs before falling back to the platform cache."""
     environ = os.environ if environ is None else environ
     override = environ.get("PLAYWRIGHT_BROWSERS_PATH")
-    if override == "0":  # Playwright's hermetic install, inside the package
-        return root / "website/node_modules/playwright-core/.local-browsers"
+    local = root / "website/node_modules/playwright-core/.local-browsers"
+    if override == "0" or (not override and local.is_dir()):
+        return local
     if override:
         return Path(override).expanduser()
     home = Path.home() if home is None else home
@@ -83,22 +85,43 @@ def playwright_browser_cache(root: Path = ROOT, environ: Mapping[str, str] | Non
     return Path(environ.get("XDG_CACHE_HOME") or home / ".cache") / "ms-playwright"
 
 
+def playwright_builds(root: Path, environ: Mapping[str, str]) -> dict[str, str]:
+    """Read installed Playwright metadata without invoking npm, launching or downloading."""
+    manifest = root / "website/node_modules/playwright-core/browsers.json"
+    host = environ.get("PLAYWRIGHT_HOST_PLATFORM_OVERRIDE")
+    if not host and sys.platform == "darwin":
+        host = "mac" + platform.mac_ver()[0].split(".")[0]
+        if platform.machine() == "arm64":
+            host += "-arm64"
+    builds = {}
+    try:
+        for entry in json.loads(manifest.read_text(encoding="utf-8"))["browsers"]:
+            name = entry["name"].replace("-", " ")
+            if name not in PLAYWRIGHT_BROWSERS:
+                continue
+            override = entry.get("revisionOverrides", {}).get(host)
+            revision = override or entry["revision"]
+            prefix = entry["name"] + (f"_{host}_special" if override else "")
+            if re.fullmatch(r"[a-zA-Z0-9_-]+", prefix) and re.fullmatch(r"[0-9]+", revision):
+                builds[name] = prefix.replace("-", "_") + "-" + revision
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+    return builds
+
+
 def playwright_browsers(root: Path = ROOT, environ: Mapping[str, str] | None = None,
                         home: Path | None = None) -> dict:
-    """Whether the browser builds `npm --prefix website run check` needs are installed.
-
-    Lists one directory and starts nothing. Presence only: a build left behind by another
-    Playwright version still counts, and Playwright names the revision it wants in that case."""
+    """Match exact revisions and completed installations when website dependencies are present."""
+    environ = os.environ if environ is None else environ
     cache = playwright_browser_cache(root, environ, home)
-    try:
-        entries = sorted(entry.name for entry in cache.iterdir() if entry.is_dir())
-    except OSError:
-        entries = []
-    present = {name: any(entry.startswith(prefix) for entry in entries)
-               for name, prefix in PLAYWRIGHT_BROWSERS.items()}
+    builds = playwright_builds(root, environ)
+    present = {name: name in builds and (cache / builds[name] / "INSTALLATION_COMPLETE").is_file()
+               for name in PLAYWRIGHT_BROWSERS}
     missing = [name for name, found in present.items() if not found]
+    local = cache == root / "website/node_modules/playwright-core/.local-browsers"
     return {"cache": os.fspath(cache), "present": present, "missing": missing, "available": not missing,
-            "installCommand": PLAYWRIGHT_INSTALL,
+            "requiredBuilds": builds, "manifestReady": len(builds) == len(PLAYWRIGHT_BROWSERS),
+            "installCommand": ("PLAYWRIGHT_BROWSERS_PATH=0 " if local else "") + PLAYWRIGHT_INSTALL,
             "installNote": "a download: it needs the maintainer's word"}
 
 
@@ -160,8 +183,9 @@ def codex_inventory(root: Path) -> dict:
                     events.append(event)
         except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
             error = type(exc).__name__
-    required = {"PreToolUse", "SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "Stop"}
+    required = {"PreToolUse", "PostToolUse", "SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "Stop"}
     return {"instructionsPresent": (root / "AGENTS.md").is_file(),
+            "projectConfigPresent": (directory / "config.toml").is_file(),
             "skills": sorted(p.parent.name for p in (root / ".agents/skills").glob("*/SKILL.md") if p.is_file()),
             "agentDefinitions": sorted(p.name for p in (directory / "agents").glob("*.toml")),
             "hooksFilePresent": path.is_file(), "hooksError": error, "hookEvents": sorted(events),
@@ -181,8 +205,8 @@ def doctor(root: Path = ROOT) -> dict:
                  if tool == "python3" else _probe([executable, *flags]) if executable
                  else {"exitCode": None, "version": None})
         major_pin = tool in {"node", "npm"}
-        pin = (manifest.get("website", {}) if major_pin else manifest.get("artifactPins", {})).get(
-            "ripgrep" if tool == "rg" else tool, {}).get("version")
+        section = "website" if major_pin else "npmPins" if tool == "pyright" else "artifactPins"
+        pin = manifest.get(section, {}).get("ripgrep" if tool == "rg" else tool, {}).get("version")
         version = re.search(r"(?<![\d.])(\d+\.\d+(?:\.\d+)?)(?![\d.])", probe["version"] or "")
         matches = ((version[1].split(".")[0] if major_pin else version[1]) == pin) if pin and version else None
         tools[tool] = {"available": executable is not None, "path": executable, **probe,
@@ -246,6 +270,41 @@ def _digest(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def screenshot_inventory(run_directory: Path) -> dict:
+    """Plan local review by one-based index. Never emit labels, paths or image contents."""
+    directory = run_directory / "screenshots"
+    index = directory / "index.json"
+    if directory.is_symlink() or index.is_symlink() or not index.is_file():
+        raise ValueError("missing or linked screenshots/index.json")
+    try:
+        if index.stat().st_size > 4 * 1024 * 1024:
+            raise ValueError
+        data = json.loads(index.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("schemaVersion") != 1 or not isinstance(data.get("screenshots"), list):
+            raise ValueError
+    except (OSError, ValueError, RecursionError):
+        raise ValueError("unreadable, oversized or unsupported screenshot index") from None
+
+    groups: dict[str, list[int]] = {"failure": [], "named": [], "automatic": [], "unavailable": []}
+    seen: set[str] = set()
+    for position, item in enumerate(data["screenshots"], start=1):
+        name = item.get("file") if isinstance(item, dict) else None
+        if (not isinstance(name, str) or not name or "\x00" in name or Path(name).name != name
+                or Path(name).suffix.lower() not in {".png", ".jpg", ".jpeg"} or name in seen
+                or item.get("source") not in ("named", "automatic") or type(item.get("failure")) is not bool):
+            groups["unavailable"].append(position)
+            continue
+        seen.add(name)
+        path = directory / name
+        try:
+            present = not path.is_symlink() and path.is_file() and path.stat().st_size > 0
+        except OSError:
+            present = False
+        group = "failure" if item["failure"] else item["source"]
+        groups[group if present else "unavailable"].append(position)
+    return {"readOnly": True, "indexed": len(data["screenshots"]), "positions": groups}
 
 
 def triage(run_directory: Path) -> dict:
@@ -509,10 +568,13 @@ def print_report(report: dict) -> None:
             pin = f" (pin: {entry['pinnedVersion']})" if entry["pinnedVersion"] else ""
             print(f"Python {name}: {detail}{pin}")
         browsers = report["websiteBrowsers"]
-        if browsers["available"]:
+        if not browsers["manifestReady"]:
+            print("Playwright browsers: unavailable revision manifest. Check website dependencies first.")
+        elif browsers["available"]:
             print(f"Playwright browsers: {', '.join(browsers['present'])} present (npm --prefix website run check)")
         else:
-            print(f"Playwright browsers: missing {', '.join(browsers['missing'])} in {browsers['cache']}; "
+            required = ', '.join(browsers['requiredBuilds'][name] for name in browsers['missing'])
+            print(f"Playwright browsers: missing {', '.join(browsers['missing'])} ({required}) in {browsers['cache']}; "
                   f"npm --prefix website run check cannot run its browser tests. Install: "
                   f"{browsers['installCommand']} ({browsers['installNote']})")
         codex = report["codex"]
@@ -520,6 +582,6 @@ def print_report(report: dict) -> None:
         print(f"Codex project skills: {len(codex['skills'])}; agent profiles: {len(codex['agentDefinitions'])}")
         print(f"Antigravity hooks: {'configured' if report['antigravity']['hooksConfigured'] else 'missing'}; activation unconfirmed")
         print(report["antigravity"]["hookActivationNote"])
-        print(f"MCP availability: {report['antigravity']['mcpAvailability']}")
+        print(f"MCP availability: {codex['mcpAvailability']} (inspect live tools in the current client)")
         for note in report["notes"]:
             print(note)

@@ -90,6 +90,17 @@ COLAB_READ_TOOLS = frozenset({
     "list_runtimes",
     "list_runtime_specs",
 })
+HF_REMOTE_ACTIONS = frozenset({
+    "dynamic_space", "hf_space_invoke", "hf_job_cancel", "hf_job_run", "hf_job_schedule", "hf_job_update",
+    "hf_repo_create", "hf_repo_write_files", "hf_sandbox_create", "hf_sandbox_exec",
+    "hf_sandbox_fs_write", "hf_sandbox_kill", "hf_sandbox_terminate",
+})
+# Desktop names are provider-scoped. Generic tools such as create_file are
+# also used by unrelated connectors, so don't match these verbs globally.
+GITHUB_WRITE_PREFIXES = (
+    "add_", "convert_", "create_", "delete_", "dismiss_", "enable_", "label_", "lock_", "mark_",
+    "merge_", "remove_", "reply_", "request_", "rerun_", "resolve_", "unlock_", "unresolve_", "update_",
+)
 HF_ASK_SUBCOMMANDS = frozenset({"download"})
 HF_FORCE_ASK_SUBCOMMANDS = frozenset({
     "upload", "repos", "cp", "sync", "buckets", "jobs", "sandbox",
@@ -647,8 +658,8 @@ def handle_pre_mcp(payload: dict, root: Path) -> dict:
             "reason": f"`{server}:{tool}` creates, mutates or runs remote Colab compute; confirm before running (AGENTS.md: Specific authorization).",
         }
 
-    # 5. Hugging Face Space/generation tools force_ask (never cached by Always Allow).
-    if server_lower == "huggingface" and (tool_lower == "dynamic_space" or tool_lower.startswith("gr")):
+    # 5. Hugging Face writes and remote compute force_ask (never cached by Always Allow).
+    if server_lower == "huggingface" and (tool_lower in HF_REMOTE_ACTIONS or tool_lower.startswith("gr")):
         if in_worktree:
             return {
                 "decision": "deny",
@@ -656,11 +667,13 @@ def handle_pre_mcp(payload: dict, root: Path) -> dict:
             }
         return {
             "decision": "force_ask",
-            "reason": f"`{server}:{tool}` runs a remote Hugging Face Space; confirm before running (AGENTS.md: Specific authorization).",
+            "reason": f"`{server}:{tool}` changes remote Hugging Face resources or runs compute. Confirm before running (AGENTS.md).",
         }
 
     # 6. GitHub connector writes force_ask under any server name (and deny in worktrees).
     gh_write = connector_write_guard.github_write(canonical)
+    if server_lower == "github" and tool_lower.startswith(GITHUB_WRITE_PREFIXES):
+        gh_write = tool_lower
     if gh_write:
         if in_worktree:
             return {

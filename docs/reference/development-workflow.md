@@ -116,18 +116,22 @@ integration; `vercel link --repo` is needed only to use the Vercel CLI.
 
 `npm ci` does not download Playwright's browser builds, and the check's last part, the browser
 tests, needs chromium, the chromium headless shell and webkit. `scripts/dev.sh doctor` reports
-whether they are in the Playwright cache (`PLAYWRIGHT_BROWSERS_PATH`, else the platform cache) in
+whether the revisions from the installed `playwright-core/browsers.json` have completion markers
+in the selected cache (explicit `PLAYWRIGHT_BROWSERS_PATH`, then an existing project-local
+`.local-browsers` directory, then the shared platform cache) in
 one line and as `websiteBrowsers` in `--json`. When `scripts/dev.sh check` or `ci` reaches the
 website check on a host without them, it stops before the step, names the missing builds and the
 install command (`npm --prefix website exec playwright install chromium webkit`) and installs
-nothing: the download needs the maintainer's word. The probe is presence only, so a build left by
-another Playwright version counts and Playwright itself names the revision it wants.
+nothing. A download needs maintainer approval. For an approved project-local installation use
+`PLAYWRIGHT_BROWSERS_PATH=0 node website/node_modules/playwright/cli.js install chromium webkit`.
+The website scripts recognize this cache automatically. It lives under ignored `node_modules`
+and a clean `npm ci` removes it. Only the browser suite proves launch and page behavior.
 
 ### 5. Git
 
 Set a global identity (`git config --global user.name …` and `user.email …`) and do not add a
 repository-local override. HTTPS credentials come from `gh auth login` or the macOS keychain. There
-are no Git hooks, submodules or LFS files; the guards are supplementary Antigravity hooks. Release tags must be
+are no Git hooks, submodules or LFS files. Codex and Antigravity supply supplementary hooks. Release tags must be
 signed and GitHub-verified (`git tag -s`), so configure a signing key only if you cut releases
 ([`macos-release-qa.md`](macos-release-qa.md)).
 
@@ -179,7 +183,7 @@ read-only subagents). Verify hooks and discovery in a fresh session following th
 
 `scripts/dev.sh doctor --json` inventories prerequisites without installing anything, downloading
 models or touching devices: tools and their pins, the selected Python and its test packages,
-Playwright's browser builds for the website check and the repository's Antigravity harness files.
+Playwright's browser builds for the website check and both clients' harness files.
 Detect MCP tools in the live session.
 
 The maintainer's global Antigravity toolset (optional MCP servers, plugins, `browser` subagent,
@@ -526,7 +530,11 @@ active including the lead, inheriting the selected model for editing work (read-
 may use a lighter model). Run one full Python suite and one browser acceptance run at a time on the
 16 GB development host. Subagents stay code-only; the lead owns native builds and every measured lane.
 
-**Subagents and swarms.** Create editing subagents with `invoke_subagent(..., Workspace: "share")` (or
+**Codex.** The lead performs edits on local main. Keep shared-checkout review read-only.
+Use the [Codex workflows](#codex-setup-and-tool-routing) for scope and worker checks.
+The linked-worktree instructions in the remainder of this section apply to Antigravity.
+
+**Antigravity subagents and swarms.** Create editing subagents with `invoke_subagent(..., Workspace: "share")` (or
 `swarm(..., workspace: "share")`). Antigravity creates a registered linked worktree under
 `~/.gemini/antigravity/worktrees/<conversation-id>/subagent-*` on a `subagent-*` (or `swarm-*`) branch
 from local HEAD, so commit the lead checkpoint first: dirty files do not carry over. Inspect Git
@@ -568,8 +576,11 @@ are in [`tooling-and-evidence.md`](tooling-and-evidence.md), Host preflight.
 
 Use `AGENTS.md` and the applicable domain rules before editing. Read the native rule for packages,
 Swift, Metal or project settings, and the tooling rule for harnesses, contracts and evidence.
-Codex discovers seven [project skills](https://developers.openai.com/codex/skills/) through
-`.agents/skills/`. Each link points to one original procedure in `.agents/plugins/vocello/skills/`.
+Codex discovers eight [project skills](https://developers.openai.com/codex/skills/) through
+`.agents/skills/`. Seven links share the original procedures in `.agents/plugins/vocello/skills/`.
+The eighth, [vocello-workflows](../../.agents/skills/vocello-workflows/SKILL.md), supplies
+the four orchestration procedures below. The [project configuration](https://learn.chatgpt.com/docs/config-file/config-reference)
+limits spawned threads to three in addition to the lead. It grants no delegation or write authority.
 When discovery is unavailable, read the corresponding `SKILL.md` directly. Keep global settings,
 accounts, session files, models and toolchain pins outside this setup.
 
@@ -583,12 +594,17 @@ accounts, session files, models and toolchain pins outside this setup.
    to the configured handlers without executing the actions in the fixtures.
 2. Local [Codex hooks](https://learn.chatgpt.com/docs/hooks) in `.codex/hooks.json` call
    `scripts/hooks/codex_hook.py` from the Git root. They share the Git, generated-file, MCP and
-   commit checks below. The patch adapter checks every file and both sides of moves. Stop checks
+   commit checks below. The patch adapter checks every file and both sides of moves. PostToolUse
+   checks for project and roadmap drift after `apply_patch`. Shell edits still need manual
+   regeneration checks. Stop checks
    staged whitespace once. Codex PreToolUse supports denial but cannot enforce Antigravity
    `force_ask`. Approval-sensitive actions emit notices only. Check explicit authorization
    **before** calling a tool. Never rely on a notice to pause an action. Keep all existing
    maintainer approval and protected-action requirements. When hooks are unavailable run
    `scripts/hooks/commit_lint.sh --staged` before committing.
+   The connector adapter recognizes both provider-qualified and flattened Desktop names.
+   Treat GitHub writes and reruns, Hugging Face writes, jobs and Space invocations, and
+   Vercel mutations as explicit-request operations in either client.
 3. Use the live agent list and `python3 scripts/active_workers.py status`. Session and subagent
    hooks pair hashed identifiers with a native host PID and start time. When present,
    `CODEX_THREAD_ID` identifies the current session unless `QVOICE_WORKER_SESSION` is supplied.
@@ -597,6 +613,18 @@ accounts, session files, models and toolchain pins outside this setup.
    ownership blocks measurements. Use a short initial command yield and poll the same session
    through completion. Preserve the real exit status and never edit a running lane.
 
+### Run the four workflows in Codex
+
+Invoke `$vocello-workflows` followed by the task and scope. The skill runs through Codex
+and local commands. No Antigravity Python runner or remote model is required for these steps.
+
+| Antigravity entry point | Codex request | Required evidence |
+| --- | --- | --- |
+| `swift_adversarial_review.py` | Swift review with a base or working diff and optional files | Three review passes, cited findings and test gaps, including untracked sources |
+| `xcuitest_visual_qa.py` | Visual QA with a finished XCUITest run directory | Runner verdict plus separate frame coverage and defects |
+| `debt_burndown_pipeline.py` | Debt burndown with approved files, goals and checks | Serial lead edits, scoped checks and integrated gate on main |
+| `qc_experiment_synthesizer.py` | QC synthesis with hypothesis, lane, run IDs and optional retained trace | Coverage, baseline compatibility, RF-57 evidence and limits of inference |
+
 ### Select the smallest useful check
 
 | Change or question | Start here | What it establishes |
@@ -604,6 +632,8 @@ accounts, session files, models and toolchain pins outside this setup.
 | Ordinary edits | `scripts/dev.sh check --dry-run --json` then `scripts/dev.sh check` | Exact commands and consuming test modules. Use `--since` for committed changes. |
 | Metal kernel or codec | `scripts/dev.sh test --metal --only MimiCodecMetal4Tests` | Synthetic XCTest with the native lock and owned cache. Local check adds the full synthetic lane for Metal package source, shader or test changes. |
 | Finished native lane | `scripts/dev.sh triage RUN_DIRECTORY --json` | Recorded verdict, incomplete evidence and failing tests. Keep raw reports local. |
+| Retained UI coverage | `scripts/dev.sh triage RUN_DIRECTORY --screenshots --json` | One-based index positions, failures first. Exit 1 for missing, empty or unusable inventory. File presence alone cannot establish visual quality. |
+| Website layouts | `npm --prefix website run build` then `npm --prefix website run review:layouts` | Local Chromium captures at four sizes in ignored `website/.review/layouts/`. Keep the separate Chromium and WebKit acceptance suite. |
 | Historical benchmark | `scripts/dev.sh compare RUN --json` | Compatible baseline, build identity, cell counts and median changes. No publication. |
 | Audio investigation | `scripts/dev.sh qc report --run RUN --summary` | Effective aggregate coverage. Use the strict gate separately and preserve its exit code. |
 
@@ -619,6 +649,11 @@ MobileBuildMCP is limited to discovery and coverage. Use Context7 for library re
 GitHub for authorized CI inspection. The website uses Playwright. No optional connector owns a
 verdict, receives private audio or grants publication authority. Gemini RF-72 calibration stays
 specific to that protocol. Never substitute a Codex judgment for a missing listening receipt.
+
+The developer router gives the maintainer's pinned bin directory priority when it is already
+on PATH. This affects only that invocation. Check `doctor` for version drift, including Ruff,
+Pyright and Periphery. An unavailable `agy` is optional for Codex. Verify the host inventory
+outside a restricted shell before treating an inaccessible SDK or worker lease as missing.
 
 ## Antigravity setup and tool routing
 

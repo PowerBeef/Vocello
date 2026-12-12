@@ -33,7 +33,9 @@ justified rerun gets a new ID and explanation. No Simulator, third-party UI-auto
 `cua-driver`, computer use or iPhone Mirroring session: every UI check is an XCUITest lane
 (maintainer decision 2026-11-17), a check no lane covers gets its own scenario, and what XCUITest
 cannot drive (system settings, permission prompts, the passcode, TestFlight installs) is the
-maintainer's, by hand. After the lane, review `<run>/screenshots/index.json` (or in Antigravity run
+maintainer's, by hand. In Codex use `vocello-workflows` for visual QA and start with
+`scripts/dev.sh triage <run> --screenshots --json` for frame positions and gaps.
+After the lane, review `<run>/screenshots/index.json` (or in Antigravity run
 `.agents/workflows/xcuitest_visual_qa.py`): each failure frame and each named state the row asserts,
 checking clipping, Dynamic Island / safe-area / tab-dock overlap, keyboard occlusion, AX-XXXL
 reflow, wrong state, untranslated text or unexpected dialogs; report-only, each finding classified

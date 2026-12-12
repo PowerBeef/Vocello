@@ -50,7 +50,7 @@ host after joining workers. `require_quiet_host` rejects excessive load, memory 
 native-lock holder or validated active-worker leases. Unknown ownership blocks measurement; if
 tracking is unavailable declare `QVOICE_LEAD_ONLY=1` only after joining workers.
 `QVOICE_ALLOW_BUSY_HOST=1` preserves explicitly exploratory classification. No new large download,
-release or external write is implied. The Antigravity workspace skills `vocello-ios-validation` and
+release or external write is implied. The shared project skills `vocello-ios-validation` and
 `vocello-device-diagnostics` call the scripts; `vocello-xcresult-triage` reads finished artifacts.
 
 ### Host toolchain prerequisite
@@ -520,9 +520,10 @@ The iOS `ui-preflight` refuses a lane while iPhone Mirroring is open, because XC
 even while CoreDevice reports the phone unlocked; `scripts/ios_device.sh mirroring stop` quits it, and
 the maintainer then unlocks the phone, which Mirroring keeps locked.
 
-After every XCUITest lane, Antigravity reviews `<run>/screenshots/` (readable names, `index.json` with the
+After every XCUITest lane, review `<run>/screenshots/` (readable names, `index.json` with the
 test, time and failure flag), report-only: each failure frame and each named state the row asserts,
 for clipping, overlap, a wrong state, untranslated text or an unexpected dialog.
+In Codex use `$vocello-workflows` for visual QA and report uncovered frames separately.
 
 ### Control audit
 

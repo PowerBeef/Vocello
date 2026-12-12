@@ -13,11 +13,18 @@ npm --prefix website run dev
 npm --prefix website run lint
 npm --prefix website test
 npm --prefix website run build
+npm --prefix website run review:layouts   # optional Chromium captures after build
 npm --prefix website run check
 npm --prefix website run preview
 ```
 
 When working from this directory, the same commands can be run without `--prefix website`.
+
+To keep browser builds local to this checkout, use
+`PLAYWRIGHT_BROWSERS_PATH=0 node website/node_modules/playwright/cli.js install chromium webkit`
+from the root instead of the shared install above. The test and layout scripts honor an explicit
+cache override first, then a project-local cache, then the shared cache. A clean `npm ci` removes
+the project-local builds. Check the required revisions with `scripts/dev.sh doctor`.
 
 ## Deployment
 

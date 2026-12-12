@@ -1,0 +1,3 @@
+# The lead owns this checkout. AGENTS.md allows at most three additional agents.
+[agents]
+max_concurrent_threads_per_session = 3

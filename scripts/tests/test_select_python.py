@@ -81,6 +81,22 @@ class PythonSelectionTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("VOCELLO_PYTHON", result.stderr)
 
+    def test_dev_prioritizes_only_preselected_pinned_tools(self):
+        ambient = self.root / "ambient"
+        pins = self.root / ".qwenvoice-pinned-tools/bin"
+        for folder, version in ((ambient, "16.0.0"), (pins, "15.2.0")):
+            folder.mkdir(parents=True)
+            binary = folder / "rg"
+            binary.write_text(f"#!/bin/sh\necho ripgrep {version}\n")
+            binary.chmod(0o755)
+        for include, expected in ((True, pins), (False, ambient)):
+            path = [str(ambient), "/usr/bin", "/bin"] + ([str(pins)] if include else [])
+            environment = {**os.environ, "HOME": str(self.root), "PATH": os.pathsep.join(path),
+                           "VOCELLO_PYTHON": sys.executable}
+            result = subprocess.run([str(ROOT / "scripts/dev.sh"), "doctor", "--json"], env=environment,
+                                    text=True, capture_output=True, check=True)
+            self.assertEqual(json.loads(result.stdout)["tools"]["rg"]["path"], str(expected / "rg"))
+
     def test_relative_override_and_relative_path_survive_child_directory_change(self):
         executable = self.root.resolve() / "bin/python3"
         executable.parent.mkdir()

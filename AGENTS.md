@@ -8,6 +8,8 @@ Preserve unrelated edits and prior commits; stage explicit paths, never stash or
 ## Start here
 
 For Codex, read [Codex setup and tool routing](docs/reference/development-workflow.md#codex-setup-and-tool-routing).
+Use `$vocello-workflows` for Swift review, XCUITest visual QA, debt burndown or QC synthesis.
+If discovery is unavailable, read `.agents/skills/vocello-workflows/SKILL.md`.
 Use the live agent list plus `python3 scripts/active_workers.py status` for worker checks.
 Shared-checkout Codex reviewers are read-only. All authorization and isolation rules below
 remain in force, including when local hooks or Antigravity tools are unavailable.
@@ -17,7 +19,8 @@ remain in force, including when local hooks or Antigravity tools are unavailable
    `git rev-parse HEAD`, `python3 scripts/roadmap.py status` and read **Resume now**.
 2. Domain rules load via `.agents/plugins/vocello/rules/`: `native.md` →
    `docs/reference/native-engineering.md`; `tooling.md` → `docs/reference/tooling-and-evidence.md`.
-   `website/AGENTS.md` loads for website work. Loop, CI, agents, hooks and routing:
+   Read `website/AGENTS.md` for website work. Codex must open applicable rules explicitly.
+   Loop, CI, agents, hooks and routing:
    `docs/reference/development-workflow.md`.
 3. Inspect source/tests; load only applicable Axiom skills (`axiom` MCP),
    `docs/reference/performance-guide.md`, or `docs/ARCHITECTURE.md` (`docs/reference/mlx-guide.md`
@@ -105,6 +108,7 @@ scripts/dev.sh build | run               # warm incremental macOS dev build / la
 scripts/dev.sh ios [--fast] [--ui]       # generic device-SDK compile (no phone; --fast -Onone)
 scripts/dev.sh regen                     # derived artifacts (+ Xcode project when inputs changed)
 scripts/dev.sh triage <run-dir> --json   # summarize retained evidence
+scripts/dev.sh triage <run-dir> --screenshots --json  # one-based image positions and gaps
 ```
 
 More commands (lint, CLI, website, commit lint): `docs/reference/development-workflow.md` ("Daily
@@ -117,10 +121,12 @@ Measured lanes need `QVOICE_LEAD_ONLY=1` or `--lead-only` (before the subcommand
 
 Lane notes:
 - **UI lanes take over the Mac** (`scripts/ui_test.sh macos smoke|perf|benchmark`): announced window
-  only, backgrounded (`WaitMsBeforeAsync: 500`, never `&`); run UI benchmark first in a sitting.
+  only, backgrounded (short command yield in Codex, `WaitMsBeforeAsync: 500` in Antigravity,
+  never `&`). Poll through completion. Run UI benchmark first in a sitting.
 - **Refused benchmark takes stand** as product outcomes; seeds never move (2026-11-15).
 - **Website checks need Playwright browsers** (`npm --prefix website exec playwright install chromium
-  webkit`; download: ask). The `browser` subagent supplements, never replaces, `npm run check`.
+  webkit`; download: ask). Codex uses the site's Playwright matrix. Antigravity's `browser`
+  subagent supplements, never replaces, `npm run check`.
 - **iPhone Instruments (`xctrace`) needs wired USB** (`scripts/ios_device.sh profile --kind
   cpu|memory|metal|witness`; Wi-Fi drops Instruments). Multi-run `ui_test.sh --no-publish` needs
   `--retain-result`. Read `--help` before passing lane flags.
@@ -145,7 +151,8 @@ Lane notes:
   `python3 scripts/ios_candidate_tag.py` (`v<x.y.z>-ios.<n>`) on explicit maintainer request after
   `main` is pushed and CI passes (both `force_ask`-gated).
 - **Subagents and worktrees:** max 4 active including lead; editing workers inherit lead's model
-  (read-only research may use a lighter tier). Lead stays on main checkout. Editing workers
+  (read-only research may use a lighter tier). Lead stays on main checkout. In Codex the lead
+  edits serially and shared reviewers stay read-only. Antigravity editing workers
   (`Workspace: "share"` / `swarm(..., workspace: "share")`) use registered `subagent-*`/`swarm-*`
   worktrees from a committed checkpoint on disjoint files, commit only on their branch, and never
   push, edit roadmap/checkpoint, or run builds/devices/models/measured lanes (`agent_guard.py`

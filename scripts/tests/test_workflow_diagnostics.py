@@ -49,6 +49,48 @@ class TriageTests(unittest.TestCase):
     def snapshot(self):
         return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
 
+    def screenshot_report(self, expected_exit):
+        with mock.patch.object(WORKFLOW, "_load", return_value=MODULE), redirect_stdout(io.StringIO()) as stream:
+            self.assertEqual(WORKFLOW.main(["triage", str(self.root), "--screenshots", "--json"]), expected_exit)
+        self.assertNotIn("private", stream.getvalue())
+        self.assertNotIn(str(self.root), stream.getvalue())
+        return json.loads(stream.getvalue())
+
+    def test_screenshot_positions_include_late_failures_without_labels(self):
+        frames = []
+        for position in range(1, 20):
+            name = f"{position}-private.png"
+            self.write("screenshots/" + name, "private contents")
+            frames.append({"file": name, "source": "named" if position < 18 else "automatic",
+                           "failure": position == 19, "test": "private label"})
+        self.write("screenshots/index.json", {"schemaVersion": 1, "screenshots": frames})
+        before = self.snapshot()
+        report = self.screenshot_report(0)
+        self.assertEqual(report["indexed"], 19)
+        self.assertEqual(report["positions"], {"named": list(range(1, 18)), "failure": [19],
+                                               "automatic": [18], "unavailable": []})
+        self.assertEqual(before, self.snapshot())
+
+    def test_screenshot_gaps_and_untrusted_paths_never_count_as_reviewable(self):
+        outside = self.write("private.png", "private contents")
+        index = self.write("screenshots/index.json", {"schemaVersion": 1, "screenshots": []})
+        self.assertEqual(self.screenshot_report(1)["indexed"], 0)
+        (index.parent / "linked.png").symlink_to(outside)
+        self.write("screenshots/empty.png", "")
+        self.write("screenshots/frame.jpg", "image")
+        entries = [{"file": name, "source": "named", "failure": False} for name in
+                   ("frame.jpg", "frame.jpg", "../private.png", str(outside), "linked.png", "missing.png", "empty.png")]
+        self.write("screenshots/index.json", {"schemaVersion": 1, "screenshots": entries + [None]})
+        self.assertEqual(self.screenshot_report(1)["positions"]["unavailable"], list(range(2, 9)))
+        for invalid in ("bad json", {}, {"schemaVersion": 2, "screenshots": entries}):
+            self.write("screenshots/index.json", invalid)
+            with self.assertRaises(ValueError):
+                MODULE.screenshot_inventory(self.root)
+        index.unlink()
+        index.symlink_to(outside)
+        with self.assertRaises(ValueError):
+            MODULE.screenshot_inventory(self.root)
+
     def test_metal_requires_both_terminal_codes_and_a_complete_summary(self):
         self.write("verdict.txt", "metal=0\nmetal_summary=0\n")
         self.assertEqual(MODULE.triage(self.root)["verdict"], "incomplete")
@@ -269,6 +311,9 @@ class DoctorTests(unittest.TestCase):
     def test_codex_inventory_distinguishes_configuration_from_activation(self):
         configured = MODULE.codex_inventory(ROOT)
         self.assertTrue(configured["hooksConfigured"])
+        self.assertTrue(configured["projectConfigPresent"])
+        self.assertIn("PostToolUse", configured["hookEvents"])
+        self.assertIn("vocello-workflows", configured["skills"])
         self.assertEqual(configured["hookActivation"], "unconfirmed")
         self.assertIn("vocello-audio-qc", configured["skills"])
         self.assertIn("vocello-swift-review.toml", configured["agentDefinitions"])
@@ -297,6 +342,7 @@ class DoctorTests(unittest.TestCase):
                     mock.patch.object(MODULE.Path, "home", return_value=root):
                 report = MODULE.doctor(root)
             self.assertTrue(report["readOnly"])
+            self.assertTrue({"ruff", "periphery", "pyright"} <= report["tools"].keys())
             self.assertTrue(report["antigravity"]["hooksConfigured"])
             self.assertEqual(report["antigravity"]["hookActivation"], "unconfirmed")
             self.assertIn("session-only", report["antigravity"]["mcpAvailability"])
@@ -378,8 +424,38 @@ class DoctorTests(unittest.TestCase):
             with self.subTest(platform=platform, environ=environ), mock.patch.object(MODULE.sys, "platform", platform):
                 self.assertEqual(MODULE.playwright_browser_cache(root, environ, home), expected)
 
+    def playwright_manifest(self, root):
+        path = root / "website/node_modules/playwright-core/browsers.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"browsers": [
+            {"name": "chromium", "revision": "1217"},
+            {"name": "chromium-headless-shell", "revision": "1217"},
+            {"name": "webkit", "revision": "2227", "revisionOverrides": {"fixture-arm64": "2200"}},
+        ]}))
+        return path
+
+    def test_playwright_prefers_explicit_then_local_and_rejects_incomplete_or_stale_builds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = self.playwright_manifest(root)
+            local = manifest.parent / ".local-browsers"
+            for name in ("chromium-1218", "chromium_headless_shell-1217", "webkit_fixture_arm64_special-2200"):
+                (local / name).mkdir(parents=True)
+                if "headless" not in name:
+                    (local / name / "INSTALLATION_COMPLETE").touch()
+            report = MODULE.playwright_browsers(root, {"PLAYWRIGHT_HOST_PLATFORM_OVERRIDE": "fixture-arm64"})
+            self.assertEqual(report["cache"], str(local))
+            self.assertTrue(report["installCommand"].startswith("PLAYWRIGHT_BROWSERS_PATH=0 "))
+            self.assertEqual(report["missing"], ["chromium", "chromium headless shell"])
+            self.assertEqual(MODULE.playwright_browser_cache(root, {"PLAYWRIGHT_BROWSERS_PATH": "/other"}), Path("/other"))
+            manifest.write_text("invalid")
+            self.assertFalse(MODULE.playwright_browsers(root, {})["manifestReady"])
+            manifest.unlink()
+            self.assertFalse(MODULE.playwright_browsers(root, {})["available"])
+
     def test_playwright_browsers_are_found_by_their_cache_directories(self):
         with tempfile.TemporaryDirectory(prefix="vocello playwright ") as directory:
+            self.playwright_manifest(Path(directory))
             cache = Path(directory) / "ms-playwright"
             environ = {"PLAYWRIGHT_BROWSERS_PATH": str(cache)}
             report = MODULE.playwright_browsers(Path(directory), environ)
@@ -390,6 +466,7 @@ class DoctorTests(unittest.TestCase):
             self.assertIn("maintainer's word", report["installNote"])
             # The headless shell is its own build, a file is not a build, other tools do not count.
             (cache / "chromium_headless_shell-1217").mkdir(parents=True)
+            (cache / "chromium_headless_shell-1217/INSTALLATION_COMPLETE").touch()
             (cache / "ffmpeg-1011").mkdir()
             (cache / "webkit-2227").write_text("")
             report = MODULE.playwright_browsers(Path(directory), environ)
@@ -397,6 +474,7 @@ class DoctorTests(unittest.TestCase):
             (cache / "webkit-2227").unlink()
             for name in ("chromium-1217", "webkit-2227"):
                 (cache / name).mkdir()
+                (cache / name / "INSTALLATION_COMPLETE").touch()
             report = MODULE.playwright_browsers(Path(directory), environ)
             self.assertEqual(report["missing"], [])
             self.assertTrue(report["available"])
@@ -404,8 +482,10 @@ class DoctorTests(unittest.TestCase):
     def test_doctor_reports_the_website_browsers_as_a_capability_line(self):
         with tempfile.TemporaryDirectory(prefix="vocello doctor ") as directory:
             root = Path(directory)
+            self.playwright_manifest(root)
             cache = root / "ms-playwright"
             (cache / "chromium-1217").mkdir(parents=True)
+            (cache / "chromium-1217/INSTALLATION_COMPLETE").touch()
 
             def lines():
                 with mock.patch.object(MODULE.shutil, "which", return_value=None), \
@@ -424,6 +504,7 @@ class DoctorTests(unittest.TestCase):
             self.assertIn("maintainer's word", printed[0])
             for name in ("chromium_headless_shell-1217", "webkit-2227"):
                 (cache / name).mkdir()
+                (cache / name / "INSTALLATION_COMPLETE").touch()
             report, printed = lines()
             self.assertTrue(report["websiteBrowsers"]["available"])
             self.assertEqual(printed, ["Playwright browsers: chromium, chromium headless shell, webkit present "

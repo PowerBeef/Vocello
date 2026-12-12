@@ -794,9 +794,10 @@ class AntigravityPolicyTests(unittest.TestCase):
             with self.subTest(write=command):
                 self.assertEqual(self.cmd(command), "force_ask")
         self.assertEqual(self.cmd("hf auth token"), "deny")
-        for tool in ("hf_fs", "hub_repo_search", "hub_repo_details", "hf_whoami"):
+        for tool in ("hf_fs", "hub_repo_search", "hub_repo_details", "hf_whoami", "hf_job_get", "hf_sandbox_status"):
             self.assertEqual(self.mcp("huggingface", tool), "allow")
-        for tool in ("dynamic_space", "gr1_z_image_turbo_generate"):
+        for tool in ("dynamic_space", "gr1_z_image_turbo_generate", "hf_repo_write_files", "hf_job_run",
+                     "hf_sandbox_exec", "hf_sandbox_fs_write", "hf_space_invoke"):
             self.assertEqual(self.mcp("huggingface", tool), "force_ask")
 
     def test_mcp_guard_denies_simulators_worktree_cua_driver_and_mobilebuild_writes(self):
@@ -2081,9 +2082,30 @@ class CodexHooksTests(unittest.TestCase):
             self.assertEqual(result["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertEqual(self.run_hook("mcp__axiom__axiom_xcprof_analyze", {}), {})
         self.assertEqual(self.run_hook("mcp__mobilebuildmcp__get_coverage_report", {}), {})
-        message = self.run_hook("mcp__codex_apps__github__create_issue", {})
-        self.assertIn("authorization", message["systemMessage"])
-        self.assertNotIn("permissionDecision", message["hookSpecificOutput"])
+        for tool in ("github__create_issue", "github_create_issue", "github_add_comment_to_issue",
+                     "github_update_ref", "github_rerun_workflow_job", "vercel_create_deployment",
+                     "hugging_face_dynamic_space", "hugging_face_hf_job_run", "hugging_face_hf_repo_write_files"):
+            message = self.run_hook("mcp__codex_apps__" + tool, {})
+            self.assertIn("authorization", message["systemMessage"])
+            self.assertNotIn("permissionDecision", message["hookSpecificOutput"])
+        for tool in ("github_get_issue", "vercel_list_deployments", "hugging_face_hf_models_search",
+                     "hugging_face_hf_repo_info", "hugging_face_hf_job_get"):
+            self.assertEqual(self.run_hook("mcp__codex_apps__" + tool, {}), {})
+
+    def test_post_patch_reports_membership_drift_without_echoing_input(self):
+        self.assertNotIn("decision", self.run_hook("apply_patch", {}, "PostToolUse"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            initialize_repo(root)
+            (root / "Sources").mkdir()
+            (root / "Sources/Private.swift").write_text("private text")
+            result = invoke("codex_hook.py", {"command": "private text"}, tool_name="apply_patch",
+                            root=root, event="PostToolUse")
+            output = json.loads(result.stdout)
+            self.assertEqual(set(output), {"hookSpecificOutput"})
+            self.assertEqual(output["hookSpecificOutput"]["hookEventName"], "PostToolUse")
+            self.assertIn("regenerate_project.sh", output["hookSpecificOutput"]["additionalContext"])
+            self.assertNotIn("private", result.stdout.lower())
 
     def test_codex_patch_checks_every_destination_relative_to_cwd(self):
         patch = "*** Begin Patch\n*** Add File: ordinary file.md\n+text\n"
@@ -2127,9 +2149,12 @@ class ProjectSkillTests(unittest.TestCase):
               "vocello-benchmark", "vocello-debug", "vocello-release-readiness",
               "vocello-audio-qc"}
 
-    def test_codex_discovers_the_same_skills(self):
+    def test_codex_discovers_shared_skills_and_native_workflow(self):
         skills = ROOT / ".agents/skills"
-        self.assertEqual({path.name for path in skills.iterdir() if path.is_dir()}, self.SKILLS)
+        self.assertEqual({path.name for path in skills.iterdir() if path.is_dir()}, self.SKILLS | {"vocello-workflows"})
+        workflow = frontmatter(skills / "vocello-workflows/SKILL.md")
+        self.assertEqual(workflow["name"], "vocello-workflows")
+        self.assertTrue(workflow["description"])
         for name in self.SKILLS:
             self.assertTrue((skills / name / "SKILL.md").samefile(PLUGIN / "skills" / name / "SKILL.md"))
 
@@ -2200,12 +2225,24 @@ class RuleTests(unittest.TestCase):
         self.assertIn("../AGENTS.md", website)
         self.assertLess(len(website.encode("utf-8")), 24000)
 
+    @unittest.skipIf(sys.version_info < (3, 11), "tomllib requires Python 3.11")
+    def test_codex_project_scope_and_review_profiles(self):
+        import tomllib
+
+        config = tomllib.loads((ROOT / ".codex/config.toml").read_text())
+        self.assertEqual(config, {"agents": {"max_concurrent_threads_per_session": 3}})
+        for path in (ROOT / ".codex/agents").glob("*.toml"):
+            profile = tomllib.loads(path.read_text())
+            self.assertEqual(profile["name"], path.stem)
+            self.assertTrue(profile["description"] and profile["developer_instructions"])
+            self.assertTrue((PLUGIN / "agents" / (path.stem + ".md")).is_file())
+
     def test_only_shared_harness_files_are_tracked(self):
         tracked = subprocess.run(
             ["git", "ls-files", "--", ".claude", ".codex", "CLAUDE.md", "website/CLAUDE.md"],
             cwd=ROOT, capture_output=True, text=True, check=True,
         ).stdout.splitlines()
-        shared = {".codex/hooks.json", ".codex/agents/vocello-swift-review.toml",
+        shared = {".codex/config.toml", ".codex/hooks.json", ".codex/agents/vocello-swift-review.toml",
                   ".codex/agents/vocello-xcresult-triage.toml"}
         self.assertFalse({name for name in tracked if (ROOT / name).exists()} - shared)
         for name in shared:

@@ -286,7 +286,8 @@ class PythonSelectionTests(unittest.TestCase):
                      ".agents/plugins/vocello/agents/vocello-xcresult-triage.md",
                      ".agents/plugins/vocello/rules/native.md",
                      "docs/reference/tooling-and-evidence.md", ".agents/removed.yaml",
-                     ".claude/settings.json", ".codex/hooks.json", "AGENTS.md",
+                     ".claude/settings.json", ".codex/hooks.json", ".codex/config.toml", "AGENTS.md",
+                     ".agents/skills/vocello-workflows/SKILL.md",
                      ".agents/skills/vocello-debug", ".codex/agents/vocello-swift-review.toml"):
             with self.subTest(path=path):
                 selection = MODULE.python_test_selection([path])
@@ -546,9 +547,15 @@ class CommandRunnerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="vocello playwright ") as directory:
             cache = Path(directory) / "ms-playwright"
+            diagnostics = MODULE._load("scripts/workflow_diagnostics.py")
+            builds = {"chromium": "chromium-1217", "chromium headless shell": "chromium_headless_shell-1217",
+                      "webkit": "webkit-2227"}
             for name in ("chromium-1217", "ffmpeg-1011"):
                 (cache / name).mkdir(parents=True)
+                (cache / name / "INSTALLATION_COMPLETE").touch()
             with mock.patch.dict(MODULE.os.environ, {"PLAYWRIGHT_BROWSERS_PATH": str(cache)}), \
+                    mock.patch.object(MODULE, "_load", return_value=diagnostics), \
+                    mock.patch.object(diagnostics, "playwright_builds", return_value=builds), \
                     mock.patch.object(MODULE.subprocess, "run", side_effect=fake_run), redirect_stdout(io.StringIO()):
                 with self.assertRaises(MODULE.WorkflowError) as raised:
                     MODULE.run_commands([["true"], list(MODULE.WEBSITE_CHECK), ["true"]])
@@ -561,6 +568,7 @@ class CommandRunnerTests(unittest.TestCase):
 
                 for name in ("chromium_headless_shell-1217", "webkit-2227"):
                     (cache / name).mkdir()
+                    (cache / name / "INSTALLATION_COMPLETE").touch()
                 calls.clear()
                 MODULE.run_commands([list(MODULE.WEBSITE_CHECK), ["true"]])
                 self.assertEqual(calls, [["npm", "--prefix", "website", "run", "check"], ["true"]])

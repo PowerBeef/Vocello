@@ -21,7 +21,9 @@ Poll the same command to completion. Never use shell `&`.
 Every UI check is a repository XCUITest lane (maintainer decision 2026-11-17); never use `cua-driver`
 or computer use. Use genuine controls and stable identifiers, and give a check no lane covers its own
 scenario. What XCUITest cannot drive (the macOS privacy grants, a Sparkle install) is the
-maintainer's, by hand. After the lane, review `<run>/screenshots/index.json` (or in Antigravity run
+maintainer's, by hand. In Codex use `vocello-workflows` for visual QA and start with
+`scripts/dev.sh triage <run> --screenshots --json` for frame positions and gaps.
+After the lane, review `<run>/screenshots/index.json` (or in Antigravity run
 `.agents/workflows/xcuitest_visual_qa.py` for automated parallel screenshot QA alongside
 `vocello-xcresult-triage`): each failure frame and
 each named state the row asserts, for clipping, overlap, a wrong state, untranslated text or an

@@ -331,9 +331,6 @@ def score_run(layout: Layout, config: dict[str, Any], rows: list[dict[str, Any]]
             if control or detector["id"] not in gated:
                 level = "report-only"
             relevant = detector["id"] in gated
-            # Clone dimensions also belong in descriptive voice-reliability reports.
-            if lane == "voice-reliability" and detector["id"] in ("prosody.pitch", "identity.drift"):
-                relevant = True
             qualified = bool(fitted and outcome.get("cut") is not None and level != "report-only"
                              and outcome.get("scope") not in (None, "provisional", "uncalibrated"))
             assessment = assessment_lib.dimension(detector, row["features"], outcome,
@@ -344,16 +341,17 @@ def score_run(layout: Layout, config: dict[str, Any], rows: list[dict[str, Any]]
                     errors.append({"token": row["token"], "detector": detector["id"], "reason": "missing-inputs"})
                 continue
             if outcome["cut"] is not None and outcome["score"] >= outcome["cut"]:
-                if (fitted or {}).get("method") == detector_lib.HUMAN_REFERENCE \
-                        and outcome["scope"] != detector_lib.HUMAN_REFERENCE:
-                    level = "report-only"  # no human reference in this language: the provisional rule
+                if not qualified:
+                    level = "report-only"  # provisional or unevaluated evidence cannot qualify
                 flag = {"detector": detector["id"], "class": detector["class"], "level": level,
                         "score": round(outcome["score"], 6), "cut": outcome["cut"], "scope": outcome["scope"],
                         "evidence": outcome.get("evidence") or detector_lib.evidence(detector, row["features"])}
                 if outcome.get("rule"):
                     flag["rule"] = outcome["rule"]
                 flags.append(flag)
-                if assessment["decision"] == "pass":
+                if level != "report-only":
+                    # A qualified hit still matters if some inputs are missing.
+                    # summarize keeps partial coverage separate from detection.
                     assessment["decision"] = level
         if flags:
             summary[max((flag["level"] for flag in flags), key=LEVEL_RANK.__getitem__)] += 1
@@ -394,15 +392,108 @@ def lane_runs(layout: Layout, lane: str | None = None) -> list[Path]:
     return sorted(runs, key=lambda path: path.stat().st_mtime)
 
 
+def _indexed_takes(document: dict) -> dict[str, dict]:
+    rows = document.get("takes")
+    # A screen may have no takes eligible for QC. Matching empty lists
+    # remain readable, with no required dimensions and no assessed pass.
+    if not isinstance(rows, list):
+        raise ValueError("missing take rows")
+    indexed = {}
+    for row in rows:
+        token = row.get("token")
+        if not isinstance(token, str) or not token.strip() or token in indexed:
+            raise ValueError("invalid or duplicate take token")
+        indexed[token] = row
+    return indexed
+
+
+def _validate_current(layout: Layout, flags: dict, rows: dict[str, dict]) -> None:
+    config = detector_lib.load_config(layout)
+    detectors = {item["id"]: item for item in config["detectors"]}
+    gated = detector_lib.gated_detectors(config, flags["lane"])
+    summary = dict.fromkeys(LEVEL_RANK, 0)
+    for take in flags["takes"]:
+        assessment_lib.validate_take(take, rows[take["token"]], detectors, gated)
+        levels = [flag["level"] for flag in take["flags"]]
+        if levels:
+            summary[max(levels, key=LEVEL_RANK.__getitem__)] += 1
+    recorded = flags["assessment"]
+    computed = assessment_lib.summarize(flags["takes"], flags["errors"], flags.get("models"))
+    if (store.canonical_json(flags.get("summary")) != store.canonical_json(summary)
+            or store.canonical_json(recorded) != store.canonical_json(computed)):
+        raise ValueError("inconsistent assessment or flag summary")
+
+
+def _load_run(layout: Layout, run_id: str, lane: str | None = None, *, legacy_exit: bool = False
+              ) -> tuple[dict, dict, dict[str, dict], bool, dict]:
+    """Read one matching set of retained documents. Never infer missing coverage from a different run."""
+    if not run_id or run_id in (".", "..") or Path(run_id).name != run_id:
+        raise ValueError("run must be an existing run id")
+    directory = layout.runs / run_id
+    flags = store.read_json(directory / "flags.json")
+    features = store.read_json(directory / "features.json")
+    manifest = store.read_json(directory / "takes.json")
+    if manifest.get("schema") != store.TAKES_SCHEMA:
+        raise ValueError("unsupported manifest schema")
+    legacy = flags.get("schema") == "vocello.qc.flags/1"
+    if (not legacy and flags.get("schema") != FLAGS_SCHEMA) or features.get("schema") != FEATURES_SCHEMA:
+        raise ValueError("unsupported evidence schema")
+    if (flags.get("run") != run_id or features.get("run") != run_id
+            or not LANE_RE.fullmatch(flags.get("lane", "")) or features.get("lane") != flags["lane"]
+            or (lane is not None and flags["lane"] != lane)):
+        raise ValueError("run or lane mismatch")
+    if not isinstance(flags.get("errors"), list) or not isinstance(flags.get("models", {}), dict):
+        raise ValueError("invalid runner status")
+    rows = _indexed_takes(features)
+    sources = _indexed_takes(manifest)
+    scored = _indexed_takes(flags)
+    if rows.keys() != sources.keys() or rows.keys() != scored.keys():
+        raise ValueError("take sets differ")
+    for token, take in scored.items():
+        row, source = rows[token], sources[token]
+        if (not isinstance(row.get("features"), dict) or not isinstance(take.get("flags"), list)
+                or not isinstance(source.get("control", False), bool)
+                or take.get("control", False) is not source.get("control", False)
+                or ("control" in row and row["control"] is not source.get("control", False))
+                or any(not (row.get(key) == take.get(key) == source.get(key)) for key in ("language", "takeID"))
+                or any(flag.get("level") not in LEVEL_RANK for flag in take["flags"])):
+            raise ValueError("take metadata or flag mismatch")
+    scoring = detector_lib.scoring_identity(layout)
+    current = (not legacy and features.get("scoringSHA256") == flags.get("scoringSHA256") == scoring["sha256"])
+    if not legacy:
+        if (not isinstance(flags.get("modelIdentities"), dict)
+                or flags["modelIdentities"] != features.get("models")):
+            raise ValueError("model identities differ")
+        if current and (features.get("scoring") != {"files": scoring["files"], "norms": scoring["norms"]}
+                        or features.get("detectorsSHA256") != scoring["files"]["config/qc/detectors.json"]):
+            raise ValueError("feature scoring receipts differ")
+        if current and not legacy_exit:
+            _validate_current(layout, flags, rows)
+    effective = effective_assessment(layout, flags, scoring_sha=scoring["sha256"])
+    if not current and not legacy and effective.get("reason") != "stale-scoring-identity":
+        effective.update(coverage="not-assessed", decision="not-assessed", reason="stale-or-inconsistent-scoring-identity")
+    return flags, features, rows, current, effective
+
+
 def gate(layout: Layout, lane: str, run_id: str | None = None, *, legacy_exit: bool = False,
          json_output: bool = False) -> int:
-    runs = [layout.runs / run_id] if run_id else lane_runs(layout, lane)[-1:]
-    if not runs or not (runs[0] / "flags.json").is_file():
-        print(f"qc gate: no run of lane {lane}", file=sys.stderr)
-        return EXIT_ERROR
-    flags = store.read_json(runs[0] / "flags.json")
-    if flags.get("lane") != lane:
-        print(f"qc gate: run {runs[0].name} belongs to lane {flags.get('lane')}", file=sys.stderr)
+    try:
+        if run_id is None:
+            runs = lane_runs(layout, lane)
+            if not runs:
+                raise ValueError("no run")
+            run_id = runs[-1].name
+        flags, _, _, _, assessment = _load_run(layout, run_id, lane, legacy_exit=legacy_exit)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        # Malformed retained data may carry private paths or free-form take text.
+        if json_output:
+            import json
+            print(json.dumps({"schema": "vocello.qc.gate/2", "exitCode": EXIT_ERROR, "errors": 1,
+                              "exitPolicy": "legacy-v1" if legacy_exit else "coverage-v2",
+                              "assessment": {"execution": "error", "coverage": "not-assessed",
+                                             "decision": "not-assessed", "reason": "invalid-evidence"}}))
+        else:
+            print("qc gate: ERROR reading retained evidence", file=sys.stderr)
         return EXIT_ERROR
     worst = "pass"
     for take in flags["takes"]:
@@ -411,14 +502,14 @@ def gate(layout: Layout, lane: str, run_id: str | None = None, *, legacy_exit: b
                 worst = "fail"
             elif flag["level"] == "warn" and worst == "pass":
                 worst = "warn"
-    assessment = effective_assessment(layout, flags)
     errors = flags.get("errors") or []
     legacy_code = EXIT_ERROR if errors else {"fail": EXIT_FAIL, "warn": EXIT_WARN}.get(worst, EXIT_PASS)
     code = legacy_code
     if not legacy_exit:
         if errors or assessment.get("execution") == "error":
             code = EXIT_ERROR
-        elif str(assessment.get("reason", "")).startswith("stale"):
+        elif (str(assessment.get("reason", "")).startswith("stale")
+              or assessment.get("reason") == "legacy-report"):
             code = EXIT_NOT_ASSESSED
         elif worst == "fail":
             code = EXIT_FAIL
@@ -511,13 +602,14 @@ def parse_roles(value: str | None, config: dict[str, Any]) -> list[str] | None:
 
 
 
-def effective_assessment(layout: Layout, flags: dict[str, Any]) -> dict[str, Any]:
+def effective_assessment(layout: Layout, flags: dict[str, Any], *,
+                         scoring_sha: str | None = None) -> dict[str, Any]:
     recorded = flags.get("assessment") or {}
-    if recorded.get("schema") != assessment_lib.SCHEMA:
+    if flags.get("schema") != FLAGS_SCHEMA or recorded.get("schema") != assessment_lib.SCHEMA:
         return {"execution": "unknown", "coverage": "not-assessed", "decision": "not-assessed",
                 "reason": "legacy-report"}
     current = assessment_lib.summarize(flags["takes"], flags.get("errors") or [], flags.get("models"))
-    if flags.get("scoringSHA256") != detector_lib.scoring_identity(layout)["sha256"]:
+    if flags.get("scoringSHA256") != (scoring_sha or detector_lib.scoring_identity(layout)["sha256"]):
         current.update(coverage="not-assessed", decision="not-assessed", reason="stale-scoring-identity")
     else:
         required = {name for take in flags["takes"] for name, value in take.get("assessment", {}).items()
@@ -547,16 +639,7 @@ def effective_assessment(layout: Layout, flags: dict[str, Any]) -> dict[str, Any
 
 def report(layout: Layout, run_id: str) -> dict[str, Any]:
     """Read existing evidence only. No models, downloads, waveform mutation or re-scoring."""
-    if not run_id or Path(run_id).name != run_id:
-        raise ValueError("run must be an existing run id")
-    directory = layout.runs / run_id
-    flags = store.read_json(directory / "flags.json")
-    features = store.read_json(directory / "features.json")
-    rows = {row["token"]: row for row in features["takes"]}
-    current = features.get("scoringSHA256") == flags.get("scoringSHA256") == detector_lib.scoring_identity(layout)["sha256"]
-    effective = effective_assessment(layout, flags)
-    if not current:
-        effective.update(coverage="not-assessed", decision="not-assessed", reason="stale-or-inconsistent-scoring-identity")
+    flags, features, rows, current, effective = _load_run(layout, run_id)
     stale = not current or str(effective.get("reason", "")).startswith("stale")
     takes = []
     for take in flags["takes"]:

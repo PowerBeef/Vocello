@@ -151,12 +151,14 @@ def lane_roles(config: dict[str, Any], lane: str | None) -> list[str]:
 def gated_detectors(config: dict[str, Any], lane: str | None) -> set[str]:
     """The detectors a lane's gate reads: those with a feature the lane can measure, from the WAV
     and the take alone or from roles the lane runs, and, for a detector with `gateLanes`, only in
-    those lanes. The others stay report-only in that lane, so a model it never runs cannot turn a
-    gate into an error."""
+    those lanes. Advisory dimensions always stay descriptive, even if an evaluation
+    mistakenly gives one a gate level."""
 
     roles = set(lane_roles(config, lane))
     gated = set()
     for detector in config["detectors"]:
+        if detector.get("advisory"):
+            continue
         if "gateLanes" in detector and lane not in detector["gateLanes"]:
             continue
         families = {item["name"].split(".", 1)[0] for item in detector["features"]}

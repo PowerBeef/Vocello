@@ -137,6 +137,12 @@ class ControlAndLaneGatingTests(unittest.TestCase):
         thresholds = {"schema": "vocello.qc.thresholds/2", "version": 1, "models": {}, "normalization": {},
                       "scoringSHA256": detectors.scoring_identity(self.layout)["sha256"],
                       "detectors": {detector["id"]: {"reportOnly": True} for detector in self.config["detectors"]}}
+        # Use an actual fitted boundary. A provisional report-only rule cannot
+        # become a qualified negative solely because an evaluation names it.
+        for item in self.config["detectors"]:
+            if item["id"] in ("pause.anomalous", "content.phoneme"):
+                thresholds["detectors"][item["id"]] = {"models": {
+                    "french": {"weights": [0] * len(item["features"]), "intercept": 2, "cut": .5}}}
         path = self.layout.config / "thresholds-v1.json"
         store.write_json_atomic(path, thresholds)
         store.write_json_atomic(self.root / "benchmarks/qc/eval-v1.json", {

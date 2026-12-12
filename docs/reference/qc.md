@@ -458,19 +458,34 @@ The confirmations measure each detector's precision (see [Levels](#levels)). The
 `run` derives flag levels from the evaluation matching its thresholds. Without a matching
 evaluation the flags are report-only. Absence of a failing flag alone cannot establish coverage.
 
+Both `gate` and `report` read the matching `takes.json`, `features.json` and `flags.json`
+in the same run directory. They check the run and lane, unique take tokens, take identities,
+control membership and model identities. For a current scoring identity they check the
+detector inventory, feature coverage, qualification, flag levels, per-take decisions and
+aggregate counts. A missing row, mismatched run, invalid decision or contradiction is an
+evidence error. A complete set of empty lists is unassessed, as is an older scoring identity.
+No retained document is rewritten.
+
+The required set comes from the current detector and lane configuration. Advisory loudness
+and detectors outside a lane's gate remain visible in the report. They never add required
+decisions. Controls have no required dimensions. A provisional boundary cannot be promoted
+by an evaluation entry alone. A qualified failure still counts if another required input is
+missing. An incomplete warning stays visible as a detection while the gate remains unassessed.
+
 The default `coverage-v2` [gate](../../scripts/qc/lanes.py) checks the following conditions
 in order. Use an explicit lane and run ID. A missing run or lane mismatch exits `2`.
 
 | First condition met | Exit | Meaning |
 | --- | ---: | --- |
-| Recorded errors or execution failure | 2 | Error |
+| Missing or contradictory evidence, recorded errors or execution failure | 2 | Error |
 | Stale effective assessment | 4 | `NOT_ASSESSED` |
 | A failure-level flag | 1 | Detected failure, including with incomplete coverage |
 | Other incomplete coverage | 4 | `NOT_ASSESSED` |
 | A warning-level flag | 3 | Warning |
 | Complete coverage with no warning or failure | 0 | Assessed pass for this lane |
 
-`--legacy-exit` omits the coverage and staleness checks. Preserve the strict code when
+The historical `--legacy-exit` flag policy omits decision, coverage and staleness checks
+while still requiring readable paired documents. Preserve the strict code when
 reporting evidence. Neither a successful report command nor a passed diagnostic lane
 certifies subjective quality.
 

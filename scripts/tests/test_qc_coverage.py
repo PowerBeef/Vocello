@@ -30,15 +30,67 @@ class CoverageTests(unittest.TestCase):
                 if item["name"].split(".")[0] in ("signal", "pause", "engine", "level")}
 
     def score(self, values):
-        return lanes.score_run(self.layout, self.config,
-                    [{"token": "one", "language": "french", "features": values},
-                     {"token": "two", "language": "french", "features": self.baseline()}], {}, lane="clone-lane")
+        self.rows = [{"token": "one", "language": "french", "features": values},
+                     {"token": "two", "language": "french", "features": self.baseline()}]
+        return lanes.score_run(self.layout, self.config, self.rows, {}, lane="clone-lane")
 
-    def gate(self, flags, **options):
-        flags.update(run="clone-test", lane="clone-lane")
-        store.write_json_atomic(self.layout.runs / "clone-test/flags.json", flags)
+    def qualified(self, decision="pass", lane="clone-lane", missing=False):
+        # Real scoring against deterministic local fits. The advisory detector
+        # deliberately crosses a warning threshold on both takes.
+        values = self.baseline()
+        for detector in self.config["detectors"]:
+            for item in detector["features"]:
+                values.setdefault(item["name"], features.feature(0))
+        values.update({"pitch.agreeing_seconds": features.feature(2),
+                       "pitch.reference_agreeing_seconds": features.feature(2)})
+        self.rows = [{"token": token, "language": "french", "features": dict(values)} for token in ("one", "two")]
+        if missing:
+            self.rows[1]["features"].pop("pause.longest_gap_seconds")
+        models = {role: {"id": name, "runnerSHA256": "test-runner"} for role, name in self.config["models"].items()}
+        fits, evaluated = {}, {}
+        for detector in self.config["detectors"]:
+            name = detector["id"]
+            hit = name == "level.loudness" or (decision != "pass" and name == "signal.artifacts")
+            model = {"weights": [0] * len(detector["features"]), "intercept": 2 if hit else -2, "cut": .5}
+            fits[name] = {"models": {"french": model}}
+            level = decision if name == "signal.artifacts" and decision != "pass" else "warn"
+            evaluated[name] = {"languages": {"french": {"level": level}}}
+        path = self.layout.config / "thresholds-v1.json"
+        store.write_json_atomic(path, {"schema": "vocello.qc.thresholds/2", "version": 1, "models": models,
+                                       "scoringSHA256": detectors.scoring_identity(self.layout)["sha256"],
+                                       "normalization": {}, "detectors": fits})
+        store.write_json_atomic(self.layout.root / "benchmarks/qc/eval-v1.json",
+                                {"version": 1, "thresholdsSHA256": store.sha256_file(path), "detectors": evaluated})
+        return lanes.score_run(self.layout, self.config, self.rows, models, lane=lane)
+
+    def write(self, flags, lane="clone-lane"):
+        flags.update(run="clone-test", lane=lane)
+        directory = self.layout.runs / "clone-test"
+        scoring = detectors.scoring_identity(self.layout)
+        rows = getattr(self, "rows", [{"token": "one", "language": "french", "features": self.baseline()}])
+        controls = {take["token"] for take in flags["takes"] if take.get("control")}
+        store.write_json_atomic(directory / "flags.json", flags)
+        store.write_json_atomic(directory / "features.json", {
+            "schema": lanes.FEATURES_SCHEMA, "run": flags["run"], "lane": lane, "takes": rows,
+            "scoringSHA256": flags["scoringSHA256"], "models": flags.get("modelIdentities", {}),
+            "scoring": {"files": scoring["files"], "norms": scoring["norms"]},
+            "detectorsSHA256": detectors.config_digest(self.layout)})
+        store.write_json_atomic(directory / "takes.json", {"schema": store.TAKES_SCHEMA, "takes": [
+            {"token": row["token"], "language": row["language"], "control": row["token"] in controls}
+            for row in rows]})
+        return directory
+
+    @contextlib.contextmanager
+    def runners(self, identity="test-runner"):
+        with patch.object(lanes.models, "load_registry", return_value=[
+                {"id": name} for name in self.config["models"].values()]), \
+             patch.object(lanes.runtime, "runner_identity", return_value=identity):
+            yield
+
+    def gate(self, flags, lane="clone-lane", **options):
+        self.write(flags, lane)
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            code = lanes.gate(self.layout, "clone-lane", "clone-test", **options)
+            code = lanes.gate(self.layout, lane, "clone-test", **options)
         return code, output.getvalue()
 
     def test_summary_uses_effective_coverage_and_drops_private_take_data(self):
@@ -49,9 +101,9 @@ class CoverageTests(unittest.TestCase):
         flags = self.score(self.baseline())
         self.gate(flags)
         directory = self.layout.runs / "clone-test"
-        features_doc = {"scoringSHA256": flags["scoringSHA256"],
-                        "takes": [{"token": take["token"], "phoneticEvidence": "private-fixture"}
-                                  for take in flags["takes"]]}
+        features_doc = store.read_json(directory / "features.json")
+        for row in features_doc["takes"]:
+            row["phoneticEvidence"] = "private-fixture"
         for stale in (False, True):
             if stale:
                 features_doc["scoringSHA256"] = "different"
@@ -131,12 +183,117 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(self.gate(flags, legacy_exit=True)[0], 0)
 
     def test_explicit_complete_assessed_decisions_keep_pass_warn_fail_exits(self):
-        for decision, level, expected in (("pass", None, 0), ("warn", "warn", 3), ("fail", "fail", 1)):
-            flags = self.score(self.baseline())
-            flags["takes"] = [{"assessment": {"synthetic": {"required": True, "decision": decision}},
-                               "flags": [] if level is None else [{"level": level}]}]
-            flags["assessment"] = assessment.summarize(flags["takes"], [])
-            self.assertEqual(self.gate(flags)[0], expected)
+        with self.runners():
+            for decision, expected in (("pass", 0), ("warn", 3), ("fail", 1)):
+                flags = self.qualified(decision)
+                self.assertEqual(self.gate(flags)[0], expected)
+                status, output = self.gate(flags, json_output=True)
+                self.assertEqual((status, json.loads(output)["assessment"]["decision"]), (expected, decision))
+
+    def test_advisory_loudness_is_visible_but_never_needed_in_any_lane(self):
+        with self.runners():
+            for lane in self.config["lanes"]:
+                with self.subTest(lane=lane):
+                    flags = self.qualified(lane=lane)
+                    for take in flags["takes"]:
+                        self.assertFalse(take["assessment"]["level.loudness"]["required"])
+                        self.assertIsNotNone(take["scores"]["level.loudness"])
+                        self.assertIn(("level.loudness", "report-only"),
+                                      [(flag["detector"], flag["level"]) for flag in take["flags"]])
+                    self.assertEqual(self.gate(flags, lane)[0], lanes.EXIT_PASS)
+                    self.assertEqual(self.gate(self.qualified(lane=lane, missing=True), lane)[0],
+                                     lanes.EXIT_NOT_ASSESSED)
+
+    def test_qualified_failure_precedes_incomplete_coverage_and_warning_waits(self):
+        with self.runners():
+            for level, expected in (("fail", 1), ("warn", 4)):
+                flags = self.qualified(level, missing=True)
+                code, output = self.gate(flags, json_output=True)
+                self.assertEqual(code, expected)
+                summary = json.loads(output)["assessment"]
+                self.assertEqual(summary["decision"], "fail" if level == "fail" else "not-assessed")
+                self.assertEqual(summary["coverage"], "incomplete")
+                self.assertEqual(summary, lanes.report(self.layout, "clone-test")["assessment"])
+
+    def test_contradictory_assessments_fail_as_evidence_errors(self):
+        with self.runners():
+            for level, decision in (("fail", "pass"), ("pass", "warn"), ("pass", "fail"),
+                                    ("warn", "fail"), ("fail", "warn"), ("pass", "unknown")):
+                with self.subTest(flag=level, decision=decision):
+                    flags = self.qualified(level)
+                    flags["takes"][0]["assessment"]["signal.artifacts"]["decision"] = decision
+                    flags["assessment"] = assessment.summarize(flags["takes"], [])
+                    code, output = self.gate(flags, json_output=True)
+                    self.assertEqual(code, lanes.EXIT_ERROR)
+                    self.assertEqual(json.loads(output)["assessment"]["execution"], "error")
+                    with self.assertRaises(ValueError):
+                        lanes.report(self.layout, "clone-test")
+            flags = self.qualified()
+            flags["assessment"]["decision"] = "fail"
+            self.assertEqual(self.gate(flags, json_output=True)[0], 2)
+            self.assertEqual(self.gate(flags, legacy_exit=True)[0], 0)
+            flags = self.qualified()
+            flags["takes"][0]["flags"][0]["level"] = "loud"
+            self.assertEqual(self.gate(flags, json_output=True)[0], 2)
+
+    def test_run_loader_requires_the_same_takes_and_current_coverage(self):
+        with self.runners():
+            for filename in ("features.json", "flags.json", "takes.json"):
+                for mutation in ("missing", "truncate", "duplicate", "unrelated", "swap-control"):
+                    with self.subTest(file=filename, mutation=mutation):
+                        folder = self.write(self.qualified())
+                        path = folder / filename
+                        document = store.read_json(path)
+                        rows = document["takes"]
+                        if mutation == "missing":
+                            path.unlink()
+                        else:
+                            if mutation == "truncate":
+                                rows.pop()
+                            elif mutation == "duplicate":
+                                rows.append(rows[0])
+                            elif mutation == "swap-control":
+                                rows[0]["control"] = True
+                            else:
+                                rows[0]["token"] = "other"
+                            store.write_json_atomic(path, document)
+                        self.assertEqual(lanes.gate(self.layout, "clone-lane", folder.name, json_output=True), 2)
+                        with self.assertRaises((ValueError, OSError)):
+                            lanes.report(self.layout, folder.name)
+            for filename, key in (("features.json", "run"), ("features.json", "lane"),
+                                  ("flags.json", "run"), ("features.json", "detectorsSHA256"),
+                                  ("features.json", "models")):
+                with self.subTest(file=filename, key=key):
+                    folder = self.write(self.qualified())
+                    doc = store.read_json(folder / filename)
+                    doc[key] = "wrong"
+                    store.write_json_atomic(folder / filename, doc)
+                    self.assertEqual(lanes.gate(self.layout, "clone-lane", folder.name, json_output=True), 2)
+                    with self.assertRaises(ValueError):
+                        lanes.report(self.layout, folder.name)
+            for key in ("delete", "unrequire", "empty"):
+                flags = self.qualified()
+                entry = flags["takes"][1]["assessment"]
+                if key == "delete":
+                    del entry["signal.artifacts"]
+                elif key == "unrequire":
+                    entry["signal.artifacts"]["required"] = False
+                else:
+                    entry.clear()
+                flags["assessment"] = assessment.summarize(flags["takes"], [])
+                self.assertEqual(self.gate(flags, json_output=True)[0], 2)
+            folder = self.write(self.qualified())
+            doc = store.read_json(folder / "features.json")
+            doc["scoringSHA256"] = "different"
+            store.write_json_atomic(folder / "features.json", doc)
+            self.assertEqual(lanes.gate(self.layout, "clone-lane", folder.name, json_output=True), 4)
+            self.assertEqual(lanes.report(self.layout, folder.name)["assessment"]["decision"], "not-assessed")
+
+    def test_empty_but_consistent_screen_has_no_assessed_result(self):
+        self.rows = []
+        flags = lanes.score_run(self.layout, self.config, [], {}, lane="clone-lane")
+        self.assertEqual(self.gate(flags)[0], 4)
+        self.assertEqual(lanes.report(self.layout, "clone-test")["assessment"]["requiredDimensions"], 0)
 
     def test_control_take_does_not_create_required_quality_dimensions(self):
         flags = lanes.score_run(self.layout, self.config,
@@ -146,28 +303,17 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(self.gate(flags)[0], 4)  # a control-only run cannot accept a clone
 
     def test_previously_qualified_decision_abstains_after_runner_change(self):
-        flags = self.score(self.baseline())
-        flags["takes"] = [{"assessment": {"identity.drift": {"required": True, "decision": "pass"}}, "flags": []}]
-        flags["assessment"] = assessment.summarize(flags["takes"], [])
-        flags["modelIdentities"] = {"speaker": {"id": self.config["models"]["speaker"], "runnerSHA256": "old"}}
-        with patch.object(lanes.models, "load_registry", return_value=[{"id": self.config["models"]["speaker"]}]), \
-             patch.object(lanes.runtime, "runner_identity", return_value="old"):
+        flags = self.qualified()
+        with self.runners():
             self.assertEqual(self.gate(flags)[0], 0)
-        with patch.object(lanes.models, "load_registry", return_value=[{"id": self.config["models"]["speaker"]}]), \
-             patch.object(lanes.runtime, "runner_identity", return_value="new"):
+        with self.runners(identity="new"):
             code, text = self.gate(flags, json_output=True)
             self.assertEqual(code, 4)
             self.assertIn("stale-or-missing-runner-identity", text)
-            flags["takes"][0]["flags"] = [{"level": "fail"}]
-            self.assertEqual(self.gate(flags)[0], 4)
-            flags["takes"][0]["token"] = "one"
-            store.write_json_atomic(self.layout.runs / "clone-test/flags.json", flags)
-            store.write_json_atomic(self.layout.runs / "clone-test/features.json", {
-                "scoringSHA256": flags["scoringSHA256"], "takes": [{"token": "one"}]})
+            self.assertEqual(self.gate(self.qualified("fail"))[0], 4)
             report = lanes.report(self.layout, "clone-test")
             self.assertEqual(report["takes"][0]["assessment"]["identity.drift"]["qualification"], "stale")
             self.assertEqual(report["takes"][0]["recordedAssessment"]["identity.drift"]["decision"], "pass")
-
 
 class EvidenceTests(unittest.TestCase):
     def track(self, value, n=100):

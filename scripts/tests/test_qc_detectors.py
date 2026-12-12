@@ -553,6 +553,12 @@ class LaneTests(unittest.TestCase):
         thresholds = {"schema": "vocello.qc.thresholds/2", "version": 1, "models": {}, "normalization": {},
                       "scoringSHA256": detectors.scoring_identity(self.layout)["sha256"],
                       "detectors": {detector["id"]: {"reportOnly": True} for detector in config()["detectors"]}}
+        # Use an actual fitted boundary. A provisional report-only rule cannot
+        # become a qualified negative solely because an evaluation names it.
+        for item in config()["detectors"]:
+            if item["id"] in levels:
+                thresholds["detectors"][item["id"]] = {"models": {
+                    "french": {"weights": [0] * len(item["features"]), "intercept": 2, "cut": .5}}}
         path = self.layout.config / "thresholds-v1.json"
         store.write_json_atomic(path, thresholds)
         evaluation = {"version": 1, "thresholdsSHA256": store.sha256_file(path), "detectors": {
@@ -572,6 +578,9 @@ class LaneTests(unittest.TestCase):
         self.run_lane("clone")
         self.assertEqual(lanes.gate(self.layout, "clone"), lanes.EXIT_FAIL)
         self.write_evaluated_thresholds({"pause.anomalous": "report-only", "level.loudness": "warn"})
+        self.run_lane("clone")
+        self.assertEqual(lanes.gate(self.layout, "clone", legacy_exit=True), lanes.EXIT_PASS)
+        self.write_evaluated_thresholds({"pause.anomalous": "warn"})
         self.run_lane("clone")
         self.assertEqual(lanes.gate(self.layout, "clone", legacy_exit=True), lanes.EXIT_WARN)
         self.assertEqual(lanes.gate(self.layout, "no-such-lane"), lanes.EXIT_ERROR)

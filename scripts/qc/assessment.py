@@ -43,6 +43,36 @@ def dimension(detector: dict, features: dict, outcome: dict, *, qualified: bool,
             "reasons": sorted(set(reasons))}
 
 
+def validate_take(take: dict, row: dict, detectors: dict[str, dict], gated: set[str]) -> None:
+    """Cross-check current per-dimension evidence without invoking any scorer or opening audio."""
+    control = take.get("control", False)
+    dimensions = take.get("assessment")
+    if not isinstance(dimensions, dict) or set(dimensions) != detectors.keys():
+        raise ValueError("incomplete detector set")
+    flags = {}
+    for flag in take["flags"]:
+        name, level = flag["detector"], flag["level"]
+        if name not in detectors or name in flags or level not in ("warn", "fail", "report-only"):
+            raise ValueError("invalid or duplicate flag")
+        flags[name] = level
+    for name, detector in detectors.items():
+        item = dimensions[name]
+        qualified = item["qualification"] == "qualified"
+        if qualified and (control or name not in gated):
+            raise ValueError("unqualified dimension cannot gate")
+        expected = dimension(detector, row["features"], {}, qualified=qualified,
+                             relevant=name in gated, control=control)
+        if flags.get(name) in ("warn", "fail"):
+            if not qualified or not expected["required"] or expected["inputStatus"] == "unavailable":
+                raise ValueError("ineligible decision flag")
+            expected["decision"] = flags[name]
+        if flags.get(name) == "report-only" and qualified:
+            raise ValueError("qualified hit marked report-only")
+        if item.get("required") is not expected["required"] or any(
+                item.get(key) != expected[key] for key in ("qualification", "inputStatus", "decision")):
+            raise ValueError("inconsistent detector decision, flag or coverage")
+
+
 def summarize(takes: list[dict], errors: list[dict], models: dict | None = None) -> dict:
     failures = []
     for role, item in (models or {}).items():
@@ -50,11 +80,12 @@ def summarize(takes: list[dict], errors: list[dict], models: dict | None = None)
             failures.append({"role": role, "reason": "runner-failed"})
     required = [assessment for take in takes for assessment in take.get("assessment", {}).values()
                 if assessment.get("required")]
-    incomplete = sum(item["decision"] in ("uncertain", "not-assessed") for item in required)
+    incomplete = sum(item["decision"] not in ("pass", "warn", "fail")
+                     or item.get("inputStatus", "complete") != "complete" for item in required)
     coverage = "not-assessed" if not required else "incomplete" if incomplete else "complete"
     decisions = {item["decision"] for item in required}
-    decision = "fail" if "fail" in decisions else "warn" if "warn" in decisions else \
-        "not-assessed" if coverage != "complete" else "pass"
+    decision = "fail" if "fail" in decisions else "not-assessed" if coverage != "complete" else \
+        "warn" if "warn" in decisions else "pass"
     return {"schema": SCHEMA, "execution": "error" if errors or failures else "complete",
             "runnerFailures": failures, "coverage": coverage, "requiredDimensions": len(required),
             "incompleteDimensions": incomplete, "decision": decision,

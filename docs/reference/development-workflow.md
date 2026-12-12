@@ -602,8 +602,16 @@ are in [`tooling-and-evidence.md`](tooling-and-evidence.md), Host preflight.
 
 ## Codex setup and tool routing
 
-Use `AGENTS.md` and the applicable domain rules before editing. Read the native rule for packages,
-Swift, Metal or project settings, and the tooling rule for harnesses, contracts and evidence.
+Codex reads [project instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+from the repository root through the session's starting directory. From the root, open
+[website/AGENTS.md](../../website/AGENTS.md) explicitly for site work. When starting inside
+`website/`, both instruction files share the default 32 KiB limit. The `RuleTests` in
+`scripts/tests/test_agent_hooks.py` check their combined byte count. Keep detailed references
+in the domain guides. Start a fresh session after changing instructions.
+
+Read the native rule for packages, Swift, Metal or project settings, and the tooling rule for
+harnesses, contracts and evidence.
+
 Codex discovers eight [project skills](https://developers.openai.com/codex/skills/) through
 `.agents/skills/`. Seven links share the original procedures in `.agents/plugins/vocello/skills/`.
 The eighth, [vocello-workflows](../../.agents/skills/vocello-workflows/SKILL.md), supplies

@@ -2225,6 +2225,14 @@ class RuleTests(unittest.TestCase):
         self.assertIn("../AGENTS.md", website)
         self.assertLess(len(website.encode("utf-8")), 24000)
 
+    def test_codex_can_load_the_full_website_instruction_chain(self):
+        # Codex shares project_doc_max_bytes across the root and nested AGENTS.md files.
+        chain = (ROOT / "AGENTS.md", ROOT / "website/AGENTS.md")
+        self.assertLessEqual(
+            sum(path.stat().st_size for path in chain), 32 * 1024,
+            "Move implementation details into the linked guides so website instructions fit in Codex.",
+        )
+
     @unittest.skipIf(sys.version_info < (3, 11), "tomllib requires Python 3.11")
     def test_codex_project_scope_and_review_profiles(self):
         import tomllib

@@ -31,6 +31,10 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   `74e35d27` and `b728c80c` added the project hooks, skills, review profiles, focused
   Metal tests and retained evidence commands. `7c47b750` isolated the release CLI, locked
   Pyright and the three QC environments, and added read-only coordinated action proposals.
+  The [documentation index](INDEX.md) and [workflow guide](reference/development-workflow.md)
+  cover the current procedures. The [README preview](../README.md#whats-next-for-vocello)
+  derives the figures from four separate optimized runs. Their comparison keys differ, so
+  the results do not support a controlled 3.2.1 to 4.0 speedup claim.
 - **QC continuity.** `scripts/dev.sh qc runtimes verify` checks the installed environments.
   The new runner and G2P identities invalidate previous cache hits. The synthetic feature checks
   matched across environments. They establish no full model, quality or threshold equivalence.
@@ -47,27 +51,55 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   - **Phases 0-2 (`7159273d`, `Reviewed-by: vocello-swift-review`):** Mimi 96->1 output conv, precomputed SnakeBeta LUT + fused `postSnake`, unified `4/8, 5/10, 7/14` chunking, `warmResidency()`, 256-thread AudioSeal SkipLSTM, 128-bit `packed_uint4`/`packed_float4` Talker GEMVs, XOR-swizzled `xNorm4`, Code Predictor Pass 0 `r2` fusions, and 2-out/sg zero-TG-SRAM GEMVs.
   - **Phase 3 (`7d0977ca`, `Reviewed-by: vocello-swift-review`):** fused `vocello_talker_cp_fused_qk_rope_kv_sdpa_f32` (-75 dispatches/barriers/frame), `vocello_talker_cp_sample_and_embed_f32` (-14 dispatches/barriers/frame), and zero-blit split-history Mimi streaming (`histLen` + direct `hist` binding + concurrent `saveTailOnly`).
   - **Phase 4 (`72a5bad2`, `Reviewed-by: vocello-swift-review`):** Apple10+ strict-FP32 NAX Mimi kernels (`mpp::tensor_ops::matmul2d`, `relaxed_precision = false`), bounded 3-slot `MTL4CommandAllocator` ring (`maxInFlightSubmissions = 2`) with sequence-aware `CommitFeedbackTracker`, and async Mimi/Talker streaming overlap.
-  - **Phase 5A & 5B + Self-Contained Cache v2 (`2b4fb179`, `de9dede3`, `27df688e`, `Reviewed-by: vocello-swift-review`):** purgable, iCloud-Backup-excluded (`2.23`) read-only `MAP_SHARED` self-contained v2 derived weight cache (`233.7 MB`, `0 B` added dirty RAM) packing pre-transposed FP16 Mimi decoder matrices alongside verbatim FP32 auxiliary tensors (RVQ codebooks/usage, biases, norms, layer-scales, `dwConv`, `outputConv`) with Apple7-9 SIMD and Apple10+ NAX `float x half -> float` kernels (`*_w16`), allowing `Metal4MimiDecoder` to release the `682.3 MB` `speech_tokenizer/model.safetensors` `MTLBuffer` immediately after init. Pre-registered `RF-57` single quality screen (`mimi-derived-fp16-cache-single`, `144` takes/arm across 6 strata, seedSet 20 vs 21) returned **`ADOPT`** (144/144 identical durations, 0 gross failures, self-test noise-floor shares `0.404` / `0.212`, paired deltas `-0.000248` WER and `+0.000063` speaker spread), promoting the derived FP16 Mimi cache to default on macOS and iOS (`QWENVOICE_MIMI_DECODER_WEIGHTS=fp32` opt-out on macOS debug only). `PowerBeef02/*-hybrid-attn` weights remain untouched (`0 B` model re-download).
-- **Mac qualification on `27df688e` (`QVOICE_LEAD_ONLY=1`):**
-  - Full macOS gate + benchmark (`mac-gate-20261211-071031`, record `mac-gate-bench-20261211-121238-79535b18`): **`GATE: PASS`** (`bench preflight`, `check_project_inputs`, `build_foundation macos`, `test`, `crashes`, `bench`, `history` all PASS). Against Build 37 baseline (`49674435`): warm medium **`RTF = 0.2297`** (`4.35x RT`, **`-18.02%`** vs `0.2802`), first chunk **`146 ms`** (**`-9.32%`** vs `161 ms`), peak GPU **`1,847.8 MB`** (**`-17.99%` / `-405.4 MB`** vs `2,253.2 MB`, `gpuWS = 0.15`), `phys_footprint = 312.7 MB`, `trims = 0`, `QC = pass`.
-  - `VocelloMetal4Core` tests PASS (including 11/11 `MimiCodecMetal4Tests`), `scripts/dev.sh ios --fast` PASS (`iOS executable scan: PASS`), `scripts/macos_test.sh tsan` PASS, `scripts/runtime_security_contract.py --check` PASS, and 3-mode retained-memory qualification (`mac-memory-qualification-20261211-100306-f2a59e3d`) 11/11 PASS (`0.226 / 0.225 / 0.248` warm RTF, `316 / 327 / 346 MB` peak kernel footprint).
-  - macOS XCUITest windows on `549fca6f` / `bb98d93b`:
-    - `macos benchmark` (`macos-xcui-benchmark-20261212-010336-b34627be`): **29/29 PASS** (`0` refused, stall gate median `56 ms`, max `248 ms <= 600 ms`, `3/3` screenshots clean; warm RTF `0.300/0.242/0.231` Custom, `0.373/0.242/0.234` Design, `0.366/0.285/0.243` Clone, peak kernel RAM `368/397/509 MB`, `7.2x-10.4x` lower than `3.2.1` MLX).
+  - **Phase 5A & 5B + Self-Contained Cache v2 (`2b4fb179`, `de9dede3`, `27df688e`, `Reviewed-by: vocello-swift-review`):** purgable, iCloud-Backup-excluded (`2.23`) read-only `MAP_SHARED` self-contained v2 derived weight cache (`233.7 MB`, `0 B` added dirty RAM) packing pre-transposed FP16 Mimi decoder matrices alongside verbatim FP32 auxiliary tensors (RVQ codebooks/usage, biases, norms, layer-scales, `dwConv`, `outputConv`) with Apple7-9 SIMD and Apple10+ NAX `float x half -> float` kernels (`*_w16`), allowing `Metal4MimiDecoder` to release the `682.3 MB` `speech_tokenizer/model.safetensors` `MTLBuffer` immediately after init. Pre-registered `RF-57` single quality screen (`mimi-derived-fp16-cache-single`, `144` takes/arm across 6 strata, seedSet 20 vs 21) returned **`ADOPT`** (144/144 identical durations, 0 gross failures, self-test noise-floor shares `0.404` / `0.212`, paired deltas `-0.000248` WER and `+0.000063` speaker spread), promoting the derived FP16 Mimi cache to default on macOS and iOS (`QWENVOICE_MIMI_DECODER_WEIGHTS=fp32` via the internal runtime diagnostics gate on macOS). `PowerBeef02/*-hybrid-attn` weights remain untouched (`0 B` model re-download).
+
+The source IDs below come from the run records. RTF is wall time divided by audio
+duration. Memory results use maximum kernel footprint across takes. Warm results use
+medians. A later documentation or benchmark commit does not inherit release qualification.
+
+- **Mac development evidence** (`QVOICE_LEAD_ONLY=1`)
+  - The full macOS gate `mac-gate-20261211-071031` on `27df688e` passed preflight, project
+    checks, build, tests, crashes, benchmark and history. The
+    [engine record](../benchmarks/runs/engine-generation/mac-gate-bench-20261211-121238-79535b18.json)
+    has five warm medium takes with median RTF `0.2297` and first chunk `146.8 ms`.
+  - The [three-mode retained-memory run](../benchmarks/runs/memory-qualification/mac-memory-qualification-20261211-100306-f2a59e3d.json)
+    was on `de9dede3`. All 11 takes passed. In Built-in Voice, Design and Clone order, warm
+    RTF was `0.226 / 0.225 / 0.248` and peak footprint was `316 / 329 / 346 MiB`.
+  - The checkpoint also recorded passing `VocelloMetal4Core` tests (including 11 Mimi tests),
+    `scripts/dev.sh ios --fast`, the executable scan, `scripts/macos_test.sh tsan` and
+    `scripts/runtime_security_contract.py --check`.
+  - Mac XCUITest used `549fca6f` for benchmark and `bb98d93b` for perf and localization.
+    - [Mac UI benchmark](../benchmarks/runs/ui-generation/macos-xcui-benchmark-20261212-010336-b34627be.json)
+      passed 29/29 with no refusals. The stall gate recorded median 56 ms and maximum
+      248 ms against a 600 ms limit. Review covered 3 screenshots. In short, medium and
+      long order, warm RTF was `0.309 / 0.242 / 0.231` for Built-in Voice,
+      `0.372 / 0.242 / 0.234` for Design and `0.366 / 0.285 / 0.243` for Clone.
+      Peak footprint by mode was `368 / 397 / 522 MiB`.
     - `macos perf` (`macos-xcui-perf-20261212-013146-c1e2a145`): **12/12 PASS** (`idle-baseline = 0.0 ms/s`, `settings-scroll = 0.003 ms/s`, `composer-typing = 9.53 ms/s`, `generation-active maxGap = 197.36 ms`, `97%-100%` coverage, `0` warnings).
     - `macos localization` (`macos-xcui-localization-20261212-014447-aa3dc5fb`): **PASS** (`107` screenshots captured across pseudolocalized + all 10 locales, spot-checked clean).
-- **Physical iPhone 17 Pro qualification on `07b1e85d` (`QVOICE_LEAD_ONLY=1`):**
-  - Headless engine bench (`ios-engine-20261211-212631-cc7eb5a2`): PASS (`cold RTF = 0.59`, `physFoot = 229 MB`, `headMin = 5,915 MB`, `stream/peak GPU = 1,675 / 1,801 MB`, `-587 MB` vs Build 37).
-  - 3-mode retained-memory qualification (`ios-memory-qualification-20261211-213016-cfe68b41`): **9/9 PASS** (`0.475 / 0.464 / 0.531` warm RTF across Custom/Design/Clone = **8% to 9% faster than `3.2.1` MLX** and **14% to 15% faster than Build 37**; peak kernel RAM `341 / 341 / 385 MB`, **6.8x to 9.4x lower than `3.2.1`**; `5,819-5,869 MB` headroom; `0.11-0.14 s` warm CPU, **13x less CPU**).
+- **Physical iPhone 17 Pro development evidence** (`QVOICE_LEAD_ONLY=1`)
+  - On `07b1e85d` the [headless engine bench](../benchmarks/runs/engine-generation/ios-engine-20261211-212631-cc7eb5a2.json)
+    passed with cold RTF `0.592`, peak footprint `229 MiB` and minimum headroom `5,915 MiB`.
+  - The [three-mode retained-memory run](../benchmarks/runs/memory-qualification/ios-memory-qualification-20261211-213016-cfe68b41.json)
+    on `07b1e85d` passed all 9 takes. In Built-in Voice, Design and Clone order, warm RTF was
+    `0.469 / 0.463 / 0.528` and peak footprint was `341 / 341 / 385 MiB`.
   - Speech asset bootstrap (`ios-speech-assets-20261211-213234-00d131b8`): PASS (`de-DE`, `es-ES`, `ja-JP`, `zh-CN` all installed with `legacy_on_device = true`). Full 10-language bench (`ios-lang-bench-20261211-213452-f8c60ffc`): **`23/23` `spoken_content = PASS`** (`20/23` at `0.000` WER/CER on both `qwen3-asr` and `whisper`, `0` crashes, `ES`/`JA` now pass `output_gate`; only `RU`/`PT`/`IT`/`KO` lack Apple's optional on-device `SFSpeechRecognizer` assets while all 4 scored `0.000` WER/CER in QC v2).
-  - iPhone UI benchmark (`ios-xcui-benchmark-20261211-214709-3bb2a78a`): **29/29 PASS** (`0` refused, `4/4` screenshots clean; warm medium/long RTF `0.488/0.479` Custom, `0.484/0.478` Design, `0.560/0.524` Clone, peak kernel RAM `281/288/376 MB`).
-  - iPhone UI perf (`ios-xcui-perf-20261211-220340-e5ba1eb8`): **12/12 PASS** (`ios-idle-baseline = 0.038 ms/s`, `100%` coverage, screenshot clean).
-  - iPhone UI localization (`ios-xcui-localization-20261212-025523-d0730370`): **PASS** (`524.6s`, `35` screenshots across all locales + `Pseudo AX-XXXL` Dynamic Type, spot-checked clean).
-  - iPhone UI smoke (`ios-xcui-smoke-20261212-030459-af929a7e`): **4/4 PASS** (`testPhysicalDeviceSmokeJourney` incl. forced critical-memory cancel + full unload + post-pressure recovery, `testRecordThenPlayReviewsTheClip`, `testStudioModesKeepTheirDockLayout`, `testZLongFormProjectJourney` `2:17` 3-segment project, `28` screenshots spot-checked clean).
+  - On `07b1e85d` the [iPhone UI benchmark](../benchmarks/runs/ui-generation/ios-xcui-benchmark-20261211-214709-3bb2a78a.json)
+    passed 29/29 with no refusals and four screenshots reviewed. Medium and long warm RTF
+    was `0.488 / 0.479` for Built-in Voice, `0.484 / 0.478` for Design and `0.560 / 0.524`
+    for Clone. Peak footprint by mode was `280 / 288 / 376 MiB`.
+  - iPhone UI perf on `07b1e85d` (`ios-xcui-perf-20261211-220340-e5ba1eb8`): **12/12 PASS** (`ios-idle-baseline = 0.038 ms/s`, `100%` coverage, screenshot clean).
+  - iPhone UI localization on `a285c887` (`ios-xcui-localization-20261212-025523-d0730370`): **PASS** (`524.6s`, `35` screenshots across all locales + `Pseudo AX-XXXL` Dynamic Type, spot-checked clean).
+  - iPhone UI smoke on `a285c887` (`ios-xcui-smoke-20261212-030459-af929a7e`): **4/4 PASS** (`testPhysicalDeviceSmokeJourney` incl. forced critical-memory cancel + full unload + post-pressure recovery, `testRecordThenPlayReviewsTheClip`, `testStudioModesKeepTheirDockLayout`, `testZLongFormProjectJourney` `2:17` 3-segment project, `28` screenshots spot-checked clean).
   - On-device crash/MetricKit check (`scripts/ios_device.sh crashes`): **PASS** (`0` crash payloads).
-  - Note: `ios purchase` (`ios-xcui-purchase-20261212-025423-6dae2a8d`) stopped on its intentional safety guard (`preexistingLocalTransactions`) because the phone already has a leftover local `StoreKitTest` transaction; clear local StoreKit test transactions in Xcode before rerunning `ios purchase`.
+  - The iOS purchase run `ios-xcui-purchase-20261212-025423-6dae2a8d` at `a285c887`
+    stopped on `preexistingLocalTransactions`. Keep the failed result. The maintainer
+    decides whether to clear the local StoreKit test state.
 - **Follow-up recorded December 11 (`R400-09`)**
-  1. Clear local StoreKitTest transactions on device in Xcode and rerun `scripts/ui_test.sh --lead-only ios purchase` (optional before exact-tag qualification).
-  2. Optional: run 3-run `QWENVOICE_GATE_BENCH_SEED=1 scripts/macos_test.sh --lead-only gate` when the Mac is quiet to re-seed `benchmarks/baselines/mac-gate-bench.json`.
+  1. After maintainer cleanup and a fresh preflight, the optional local fixture command is
+     `scripts/ui_test.sh --lead-only ios purchase --retain-result`.
+  2. If refreshing the Mac baseline, follow the [three-run procedure](reference/macos-testing.md)
+     from one committed source on a quiet host. Keep seeds fixed.
   3. Push `main` and cut `v4.0.0` / `v4.0.0-ios.1` only on explicit maintainer request.
 
 ### December 10 (`v3.2.1` live across macOS, CLI, and iOS App Store; `v4.0` Metal 4 merged to local `main` and bumped to `4.0.0` build `37`)

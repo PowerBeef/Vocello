@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-11-25
+reviewed: 2026-12-12
 summary: The shared model downloader — chunked-transfer defaults, iOS background session and restoration ledger, retry/cancel, verification, diagnostics, and the isolated live proof lane.
 sourceOfTruth:
   - Sources/QwenVoiceCore/HuggingFaceDownloader.swift
@@ -14,7 +14,11 @@ sourceOfTruth:
 # Model delivery
 
 Vocello uses one shared native downloader, `HuggingFaceDownloader`, for pinned Hugging Face model
-artifacts. macOS and the CLI use foreground `URLSession` instances. iPhone uses one bundle-aware
+artifacts. The 4.0 engine reuses the [verified hybrid downloads](hybrid-model.md) from 3.1 and
+3.2.x. Its [derived Mimi weights](mimi-codec-guide.md#source-precision-and-derived-weights)
+are local, rebuildable cache files outside the downloaded model.
+
+macOS and the CLI use foreground `URLSession` instances. iPhone uses one bundle-aware
 background session for the app lifetime. There is no second downloader, cloud synthesis path, or
 ordinary-CI model fetch.
 
@@ -78,7 +82,11 @@ requests only byte zero, and requires an anonymous `206` response, an allowliste
 redirect, and a `Content-Range` total exactly matching the catalog. Regional closure additionally
 requires a bounded-memory full stream whose byte count and SHA-256 match the catalog. Retained JSON
 contains model IDs, content-verification booleans, byte totals, governed region labels, execution
-provenance digests, and timing only—never the source URL or account/device data.
+provenance digests and timing. Keep raw URLs and account or device data out of the record.
+
+`validate` is local. The two `probe` examples contact the model host and `full-digest`
+streams gigabytes. Run them only for authorized availability checks, using a fresh output
+path for each receipt.
 
 ```sh
 python3 scripts/model_host_availability.py validate
@@ -92,15 +100,14 @@ python3 scripts/model_host_availability.py probe \
   --output build/artifacts/app-store/model-host-north-america-east-full-digest.json
 ```
 
-On 2026-09-01 North America passed both the three one-byte checks and full SHA-256 verification of
-the three largest pinned iOS files (4,024,541,635 bytes total) with no retry/rate-limit header.
-`compose` requires fresh full-digest inputs from every declared region with a qualified external
-execution-authority and identity digest for multi-region closure; by the maintainer's 2026-10-12
-ASR-09 decision, however, a fresh full-artifact North America proof (within its 24-hour freshness
-window) suffices for 3.x while Europe and East Asia are accepted as residual risk
-([`content-rights-review.md`](content-rights-review.md#asr-09-model-downloads-are-verified-for-north-america-only)). An outage never authorizes
-automatic host fallback or artifact substitution. The pinned artifact must recover unchanged, or
-reviewer guidance directs a retry/support path while the release remains blocked.
+The [archived `ASR-09` decision](content-rights-review.md#asr-09-model-downloads-are-verified-for-north-america-only)
+accepted North American evidence for 3.x with residual regional risk. The December 4 range
+and full-digest proof expired December 5, 2026. It predates EU availability and cannot
+qualify 4.0. Use the candidate's actual catalog and verify the required scope before
+submission. `compose` needs a qualified execution identity and fresh full digests from
+every declared region for multi-region closure. The policy sets a 24-hour freshness window.
+Never switch hosts or artifacts automatically. If the pinned object is unavailable, follow
+the retry and support guidance and keep the failure visible.
 
 Initial artifact requests remain restricted to the catalog's exact host. URLSession redirects are
 also policy-checked: only HTTPS destinations without credentials or IP/local hosts are accepted,
@@ -469,7 +476,15 @@ observations, 15 visual samples, no finding, maximum fill error of 1.06 percenta
 contrast of 8.80:1, and unchanged canonical state. The complete raw evidence remains an untracked
 build artifact as required by repository policy.
 
-Deterministic tests are model-free and Simulator-free. Live delivery is an explicit diagnostic:
+For the December 9 stable tags the [release checkpoint](../development-progress.md) records
+an isolated Mac install and physical-iPhone lifecycle acceptance
+(`ios-xcui-model-download-20261209-062741-c1663ebf`). Neither receipt covers later commits.
+For 4.0, follow [managed capture](quality-promotion.md#capture-after-the-candidate-is-frozen)
+on the exact release source. A bare diagnostic run does not produce that managed receipt.
+
+Deterministic tests run without model downloads. For an explicitly authorized diagnostic,
+use a clean isolated directory for Mac or a paired physical iPhone for the UI journey.
+Follow the [testing runbook](testing-runbook.md) and verify lead-only execution first.
 
 ```sh
 # isolated macOS/CLI data root
@@ -608,6 +623,5 @@ without more retries, duplicate bytes, thermal regression, or restoration failur
 Background Assets was evaluated and not adopted in this change. See
 [`../decisions/model-delivery-background-assets.md`](../decisions/model-delivery-background-assets.md).
 
-Changed-path evidence expectations for a public promotion are routed by
-[`quality-promotion.md`](quality-promotion.md). Live model downloads remain explicit quality
-evidence, not ordinary commit, merge, or release-packaging blockers.
+The [promotion contract](quality-promotion.md) selects required model lifecycle evidence from
+the changed paths. Ordinary commit checks and release packaging do not run live downloads.

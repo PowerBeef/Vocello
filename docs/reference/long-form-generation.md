@@ -169,17 +169,21 @@ streamed them sequentially (55.0 s + 45.4 s + 26.6 s), joined 127.2 s of audio t
 per-segment and joined QC gates, and grouped as a History project with a working per-segment
 disclosure. Full iOS smoke runs the long-form journey; `--scenario long-form` runs it alone.
 
+The 4.0 development smoke run `ios-xcui-smoke-20261212-030459-af929a7e` on `a285c887`
+also passed `testZLongFormProjectJourney` on the physical iPhone. The
+[checkpoint](../development-progress.md) records three segments and 2 minutes 17 seconds of
+joined audio. This does not exercise the thermal hold or establish signed-candidate coverage.
+
+Single-take speech already uses the shared entry point for spoken-text normalization.
+
 ## Remaining work
 
 - **Segment-count scaling evidence at audiobook scale** — the 12-segment run above proves flat
   steady-state memory through ~10 minutes of joined audio; a ~100-segment (multi-hour) proof
   remains open, and the scaled smoke journey currently caps at 12 segments per run.
-- **Candidate acceptance.** Historical 3.0 proofs — RF-15's long-form row on TestFlight build 24
-  (`ios-xcui-candidate-smoke-20261024-200402-db93f093`) and the 3.0.0 Mac smoke including recovery
-  Discard (`macos-xcui-smoke-20261024-205357-0952e758`, RF-10) — were superseded by the 3.1.0 Mac/CLI
-  release (`RF-61`) and subsequent 3.2.0 (`RF-71`/`RF-73`) verification. Interruption, recovery
-  export and retained-output deletion have no recorded candidate run yet. Older measured runs above
-  are historical, not evidence for changed source.
-
-Single-take spoken-text normalization is already implemented at the shared generation entry;
-it is not an outstanding long-form task.
+- **Candidate acceptance.** Use [current promotion requirements](quality-promotion.md) and
+  the [signed iPhone checklist](ios-device-testing.md#already-installed-distribution-candidate).
+  Verify interruption, recovery export and deletion of retained outputs on the source under
+  review. Keep earlier results such as the RF-15 long-form row on build 24
+  (`ios-xcui-candidate-smoke-20261024-200402-db93f093`) and the Mac recovery Discard journey
+  (`macos-xcui-smoke-20261024-205357-0952e758`) with their own versions.

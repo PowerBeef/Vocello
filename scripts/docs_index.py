@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The index of the documentation: one line per document, generated.
 
-`docs/INDEX.md` lists `docs/ARCHITECTURE.md` and every Markdown document under
-`docs/reference`, `docs/audits`, `docs/decisions` and `docs/releases`, grouped by
+`docs/INDEX.md` lists the architecture, the current development checkpoint and every
+Markdown document under `docs/reference`, `docs/audits`, `docs/decisions` and `docs/releases`, grouped by
 folder and sorted by path. Each line carries the document's front-matter
 `summary`, or its first heading when it has no front matter or no summary.
 Active documents and the benchmark guide may also declare `sourceOfTruth`
@@ -11,10 +11,9 @@ Historical references belong to their original checkout.
 
 The index is derived, never edited: a new, renamed or deleted document, or a
 changed summary, makes the committed file stale, and `render --check` says so.
-The contract gate runs that check (`scripts/lib/contract_gate.py`, whose inputs
-name the folders below), `scripts/dev.sh regen` rewrites a stale index
-(`scripts/refresh_derived_artifacts.py`), and the generated-file guard refuses a
-hand edit.
+The contract gate always runs that check because a source can move without
+changing the guides. `scripts/dev.sh regen` rewrites a stale index through
+`scripts/refresh_derived_artifacts.py`. The generated-file guard refuses hand edits.
 
 Usage:
     python3 scripts/docs_index.py render [--check] [--root <repository>]
@@ -35,7 +34,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = pathlib.PurePosixPath("docs")
 RENDER_PATH = "docs/INDEX.md"
 # Single documents first, then each folder, walked recursively.
-SINGLE_DOCUMENTS = ("docs/ARCHITECTURE.md",)
+SINGLE_DOCUMENTS = ("docs/ARCHITECTURE.md", "docs/development-progress.md")
 FOLDERS = ("docs/reference", "docs/audits", "docs/decisions", "docs/releases")
 
 HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")

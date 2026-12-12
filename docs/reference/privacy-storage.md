@@ -324,17 +324,18 @@ window: that failure is always fatal, so startup shows it with Retry instead of 
 model component writable.
 
 The deterministic policy validator rejects a missing path class, a protection mismatch, or an
-unclassified maintained subtree. ASR-06 remains open until an exact signed candidate proves the
-effective file attributes, backup exclusions, deletion behavior, and locked/relaunch behavior on a
-physical iPhone.
+unclassified maintained subtree. The [roadmap archive](../../config/roadmap-archive.json)
+marks `ASR-06` done on December 4, 2026. The December 3 entry reports validation and physical
+iPhone iCloud Backup exclusion on 3.2.0 build 34. That entry does not certify every file's
+protection class, the 4.0 derived cache or a future signed build.
 
 ### Device proof on the signed candidate (ASR-06)
 
-Written on 2026-11-07 for the phone session on the processed candidate (originally build 30 on
-2026-11-10; apply to the current processed 3.2 TestFlight candidate — no more 3.1 TestFlight builds
-since 2026-11-21). Candidate runs never pull a distribution app's private data container
-([ios-device-testing.md](ios-device-testing.md)), and a development or
-diagnostics build never stands in for the candidate. So the proof uses what the candidate exposes:
+Use this checklist for an authorized storage check on the exact signed candidate. Record
+the version, build and source. Follow the [preinstalled candidate procedure](ios-device-testing.md#already-installed-distribution-candidate).
+Keep any device backup with the maintainer. Never pull a distribution app's private container
+or substitute a development build. The available evidence comes from the following sources.
+
 - an iPhone backup made on the Mac, whose `Manifest.db` lists every backed-up file with its data
   protection class;
 - the app's own screens;
@@ -351,12 +352,13 @@ diagnostics build never stands in for the candidate. So the proof uses what the 
 | 5. Relaunch and restart | Startup's protection pass succeeds again and nothing is lost after a relaunch and a restart | The maintainer restarts and enters the passcode |
 
 **Before starting:**
-- The processed candidate is installed from TestFlight over the existing data, and the App
-  Language is English.
-- Three models are Ready, History has at least one take, and the benchmark clone voice is saved.
-- The phone is unlocked, with Do Not Disturb on, and connected to the Mac by cable.
-- The Mac has free space for a full device backup; none had been made on this Mac as of
-  2026-11-07, so the first one is a full backup that can take half an hour or more.
+- The maintainer installs the verified distribution candidate over the existing data and
+  sets App Language to English. Do not initiate a new beta distribution.
+- Three models are Ready, History has at least one take and the benchmark clone voice is saved.
+- The phone is unlocked, connected by cable and in Do Not Disturb. The Mac needs enough free
+  space for a full device backup.
+- Confirm authority with the maintainer before any backup access, deletion, large download
+  or use of cellular data. The maintainer handles device settings, prompts and the passcode.
 
 **1. Baseline.** In Settings → General → iPhone Storage → Vocello, record App Size and Documents &
 Data.
@@ -383,12 +385,12 @@ If something blocks the read:
 - **Shell can't read the backup folder:** if the shell is refused without Full Disk Access, the
   maintainer copies `Manifest.plist` and `Manifest.db` from the backup folder in Finder to a folder
   available for the authorized local check outside the repository. Keep both files private.
-- **Weaker fallback:** with iCloud Backup on, Settings → Apple Account → iCloud → Manage Account
-  Storage → Backups shows Vocello's backup size, which must be far below the size of the
-  installed models: the three 3.2 hybrid models are about 6.70 GB in the catalog and about 5.34 GB on
-  disk, because the 682 MB speech tokenizer is stored once via hard links
-  ([`model-delivery.md`](model-delivery.md#shared-component-store)). That proves the models are
-  left out, and nothing about protection classes.
+- **Weaker fallback.** With iCloud Backup on, the maintainer can compare Vocello's backup
+  size in Settings → Apple Account → iCloud → Manage Account Storage → Backups with the
+  installed models. The three hybrid models shared by 3.2.x and 4.0 total about 6.70 GB in
+  the catalog and about 5.34 GB on disk because [hard links](model-delivery.md#shared-component-store)
+  share the 682 MB speech tokenizer. A small backup provides indirect evidence. It cannot
+  identify individual exclusions or establish protection classes.
 
 **3. Locked delivery.** In Settings → Models & Files → Voice Models:
 1. Delete Voice Design. iPhone Storage should drop by about 1.54 GB, which is part of step 4. The
@@ -421,8 +423,8 @@ cellular on, so one download proves both.
 - the iPhone Storage values;
 - one line per step.
 
-ASR-06's roadmap notes get only that summary, with no file names, paths of user content or
-personal data.
+Report only an aggregate summary against the applicable release item. Keep file names,
+user paths and personal data out of the report. Preserve the archived `ASR-06` result.
 
 **Limit:** the excluded paths' own protection class can't be read on the candidate, because they
 aren't in the backup. For them the evidence is step 3's locked delivery, the deterministic policy

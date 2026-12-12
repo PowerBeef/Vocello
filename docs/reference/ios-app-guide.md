@@ -350,10 +350,9 @@ defaulting to System Default, then native-name choices from complete bundled tra
 English, French, Spanish, German, Italian, Brazilian Portuguese, Simplified Chinese, Japanese,
 Korean and Russian; RF-36 completed the last strings in builds 25 and 26). It does not select the
 language of generated speech. The observable app-lifetime owner updates typed display copy without
-replacing runtime dependencies; system dialogs may retain the OS language. The localization lane's
-ten-language walk and AX-XXXL/pseudo layout ran and passed on the physical iPhone on 2026-11-25
-(`ios-xcui-localization-20261125-180114-8f09bdd2`); signed-candidate device acceptance (`ASR-12`)
-and broader accessibility/VoiceOver qualification (`ISU-4`) remain tracked in `config/roadmap.json`.
+replacing runtime dependencies; system dialogs may retain the OS language. The [localization evidence](localization.md#evidence)
+records the ten-language and pseudo-AX-XXXL walk on the physical iPhone at `a285c887`.
+It does not establish signed-candidate acceptance or spoken VoiceOver coverage.
 
 Audio retains `iosSettings_autoPlayToggle` (default on); the Take variation menu
 (`iosSettings_variationRow`) is retired with the setting (RF-58). Models & Files owns `iosSettings_voiceModelsRow` and
@@ -770,12 +769,15 @@ cannot drive is the maintainer's, by hand (`AGENTS.md`).
 
 Generation, listening, internal History and voice enrollment remain free. One iOS non-consumable
 unlocks outward Design/Clone audio export. Built-in exports remain free; macOS and CLI are unchanged.
-The product exists in App Store Connect with its USD 19.99 US base and automatic regional prices,
-and its en-US, fr-CA and fr-FR names and descriptions (RF-02, 2026-10-12). The local StoreKit
-acceptance passed (RF-13, closed 2026-10-16). Paid Apps agreement, tax forms, and banking became
-**Active** on 2026-11-27 (RF-02, with Apple Small Business Program enrollment submitted); the IAP
-review screenshot, processed-build purchase checks (RF-12), and App Review submission (RF-16)
-remain, so this is not yet a live reviewed purchase.
+Apple approved **Design & Clone Export** with the 3.2.0 launch on December 6, 2026.
+The [December release record](../development-progress.md) shows the app and purchase enabled
+in 174 territories, including the EU-27, with 12 metadata locales for 3.2.1. The app displays
+the price returned by StoreKit. Verify changing account fields in the
+[submission runbook](ios-appstore-submission.md#availability-and-purchase).
+
+The local StoreKit fixture passed its historical exports check in October. The 4.0 development
+probe at `a285c887` stopped on `preexistingLocalTransactions`. Keep that result separate from
+App Store purchase availability. Any transaction cleanup belongs to the maintainer.
 
 This is the official iOS app's export purchase, not a restriction on the MIT-licensed source.
 Self-built forks may change the checks; they do not acquire an official Apple entitlement by doing
@@ -840,7 +842,7 @@ No App Intent, Shortcut, URL scheme, drag, pasteboard, Quick Look or document-br
 iOS. Long-form projects export only through their joined History row and the folder copy above.
 
 The stateful control audit reaches and dismisses the purchase sheet but never buys or restores.
-The local StoreKit lane (`scripts/ui_test.sh ios purchase`) drives the real sheet against a
+The local StoreKit lane (`scripts/ui_test.sh ios purchase --retain-result`) drives the real sheet against a
 UI-test-only fixture; the [device-testing guide](ios-device-testing.md#local-storekit-purchase-lane)
 describes it, and the [submission procedure](ios-appstore-submission.md#1-privacy--compliance-app-store-connect)
 owns the processed-build purchase checks and the account work.

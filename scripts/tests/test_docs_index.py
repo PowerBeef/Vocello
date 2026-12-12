@@ -98,6 +98,17 @@ class DocsIndexTests(unittest.TestCase):
         write(self.root, "docs/reference/alpha.md", "---\nsummary: Alpha, reworded.\n---\n# Alpha\n")
         self.assertEqual(run("--check", "--root", str(self.root))[0], 1)
 
+    def test_current_checkpoint_is_listed_and_its_sources_are_checked(self) -> None:
+        write(self.root, "config/roadmap.json", "{}")
+        write(self.root, "docs/development-progress.md",
+              "---\nstatus: active\nsummary: Current checkpoint.\nsourceOfTruth:\n  - config/roadmap.json\n---\n# Resume\n")
+        self.assertIn("- [development-progress.md](development-progress.md): Current checkpoint.",
+                      docs_index.render(self.root))
+        (self.root / "config/roadmap.json").unlink()
+        status, _, err = run("--check", "--root", str(self.root))
+        self.assertEqual(status, 2)
+        self.assertIn("docs/development-progress.md:5: sourceOfTruth not found: config/roadmap.json", err)
+
     def test_active_source_rename_fails_even_when_the_index_is_fresh(self) -> None:
         write(self.root, "Sources/Engine/Host.swift", "")
         write(self.root, "docs/reference/engine.md",

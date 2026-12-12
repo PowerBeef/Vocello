@@ -1,7 +1,7 @@
 ---
 status: active
 owner: ios
-reviewed: 2026-11-25
+reviewed: 2026-12-12
 summary: Vocello localization architecture, String Catalog ownership, typed presentation vocabulary, literal-growth guard, and pseudo-localization acceptance.
 sourceOfTruth:
   - project.yml
@@ -159,13 +159,15 @@ maps it through `VocelloPresentationText`, `MacInterfaceText` or `IOSInterfaceTe
 
 ## Acceptance scope and routes
 
-Both apps carry all ten UI catalogs (the eight added on September 21, plus RF-36's last strings in
-builds 25 and 26, and RF-73's safeguard and impersonation-guardrail copy on November 25), proven by
-macOS UI validation, phone-free iOS compilation, and the physical-iPhone ten-language walk (passed
-2026-11-22 and 2026-11-25). Website and App Store metadata are separate work. Catalog completeness
-and local device runs do not by themselves qualify a signed-candidate release or prove
-native-speaker review. `config/roadmap.json` remains the work authority: ASR-12 owns signed-candidate
-device acceptance; ISU-4 owns the remaining Settings/accessibility and purchase qualification.
+Both apps support ten interface languages. Website and App Store copy have separate locale
+sets. Validate the catalog and rendered UI independently. The [release plan](../ROADMAP.md)
+puts the 4.0 qualification under `R400-09`. The broader signed-device matrix (`ASR-12`)
+and the full Settings and purchase checks (`ISU-4`) remain parked. These include French
+accessibility sizes and spoken VoiceOver.
+
+Follow the [testing runbook](testing-runbook.md) before using a UI lane. Mac UI tests take
+over the desktop. iOS uses a paired physical iPhone. Verify worker ownership and the
+lead-only declaration first.
 
 - `scripts/localization_contract.py validate` requires every locale in every entry, matching format
   arguments and locale-specific plurals. Its Python fixtures reject missing locales/categories,
@@ -187,10 +189,21 @@ device acceptance; ISU-4 owns the remaining Settings/accessibility and purchase 
 - `scripts/ui_test.sh ios localization` prepares all ten explicit language selections in its
   Default arm, checking Settings copy, persisted choice and unchanged Studio text. The existing
   French, AX-L, AX-XXXL and pseudo-AX-XXXL arms remain. Every run observes and restores the original
-  interface preference through genuine controls. This expanded ten-language journey ran on the
-  physical iPhone on 2026-11-22 and passed cleanly on 2026-11-25 (below).
+  interface preference through genuine controls.
 
 ## Evidence
+
+The [December checkpoint](../development-progress.md) records the following 4.0 development
+runs. Both passed, with source identities recorded before and after execution.
+
+| Platform | Source | XCUITest run | Screenshot inventory |
+| --- | --- | --- | --- |
+| Mac | `bb98d93b` | `macos-xcui-localization-20261212-014447-aa3dc5fb` | 107 across the ten languages and pseudo-localization |
+| iPhone | `a285c887` | `ios-xcui-localization-20261212-025523-d0730370` | 35 including pseudo-AX-XXXL |
+
+The checkpoint reports spot checks. An image count alone cannot establish a full visual
+review, native-speaker review, spoken VoiceOver coverage or signed-candidate acceptance.
+Keep the earlier results below attached to their own builds.
 
 `macos-xcui-localization-20260922-004619-79391bc0` passed the complete ten-language Mac journey on
 source `25f27b62` (September 22) in 1,807 seconds, with every required step, crash delta and
@@ -201,7 +214,4 @@ iPhone, the expanded ten-language and AX-XXXL/pseudo walk ran on 2026-11-22
 (`ios-xcui-localization-20261125-180114-8f09bdd2`, 500.4 s, covering all ten UI locales plus
 `RF-73` Settings rows and screenshot visual QA), superseding the earlier pre-10-language EN/FR walk
 (`ios-xcui-localization-20260921-054309-966a91d7`) and accessibility control audit
-(`ios-xcui-control-audit-20260921-064147-ef16ae49`). Full French accessibility-size coverage, spoken
-VoiceOver, and broader signed-candidate scenarios remain open under ISU-4 and ASR-12. Local UI
-evidence is not signed-candidate, VoiceOver or native-speaker acceptance. Earlier failed attempts
-and their corrections are in the repository history.
+(`ios-xcui-control-audit-20260921-064147-ef16ae49`). Earlier failures and fixes are preserved in Git.

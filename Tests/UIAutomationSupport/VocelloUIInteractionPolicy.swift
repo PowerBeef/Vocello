@@ -1,6 +1,29 @@
 import CoreGraphics
 import Foundation
 
+#if os(macOS)
+/// One launch owns one capture decision. An interruption while the probe
+/// is waiting must survive a later successful hit test in the same launch.
+struct VocelloWindowCapturePolicy {
+    private enum State { case awaitingProbe, allowed, blocked }
+    private var state = State.awaitingProbe
+
+    mutating func recordProbe(unobstructed: Bool) {
+        if !unobstructed {
+            state = .blocked
+        } else if state == .awaitingProbe {
+            state = .allowed
+        }
+    }
+
+    var isAllowed: Bool { state == .allowed }
+
+    func permitsCapture(foreground: Bool, window: Bool) -> Bool {
+        isAllowed && foreground && window
+    }
+}
+#endif
+
 /// Visibility and actionability are different claims. Layout checks always require
 /// the whole frame. An explicitly selected navigation control may be activated only
 /// when its central 44-point band is safely inside the viewport (plus XCUI hittability).

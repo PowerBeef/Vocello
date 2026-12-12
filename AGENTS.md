@@ -235,8 +235,10 @@ Lane notes:
   before diagnosing a missing component. Ask before any download.
 - **Every Vocello UI check is an XCUITest lane** via `scripts/ui_test.sh` (2026-11-17): genuine
   controls, no hidden test UI/coordinates, never `cua-driver` for Vocello UI checks. Never operate
-  iPhone Mirroring. Review `<run>/screenshots/index.json`; system
-  prompts/settings/purchases stay maintainer-by-hand (`docs/reference/development-workflow.md`).
+  iPhone Mirroring. Review `<run>/screenshots/index.json`. Keep Mac screenshots scoped to
+  [foreground Vocello windows](docs/reference/macos-testing.md#window-captures-and-failure-evidence).
+  Treat older captures as potentially containing the desktop. System prompts, settings and
+  purchases stay with the maintainer ([workflow](docs/reference/development-workflow.md)).
 - **Runtime:** Metal 4 native only (`Packages/VocelloMetal4Core` + AOT
   `VocelloMetal4Shaders.bundle/default.metallib`, zero MLX/Core ML), in-process, actor-owned
   lifecycle on a dedicated serial GPU queue (`Metal4SpeechEngineActor`), zero-copy `MAP_SHARED`

@@ -390,7 +390,7 @@ owns each lane's journeys, flags and evidence:
 | Lane | Purpose |
 |------|---------|
 | `scripts/macos_test.sh test` | Core and runtime tests; no UI driving |
-| `scripts/ui_test.sh macos smoke` | Sixteen journeys, `test00`–`test15` in `VocelloMacSmokeUITests` and its `+Acceptance` extension, with named screenshots and on-failure desktop and element-tree evidence; `--scenario` runs one |
+| `scripts/ui_test.sh macos smoke` | Sixteen journeys, `test00`–`test15` in `VocelloMacSmokeUITests` and its `+Acceptance` extension, with named window captures and failure evidence from the app; `--scenario` runs one |
 | `scripts/ui_test.sh macos localization` | `test01` with the ten-language walk |
 | `scripts/ui_test.sh macos benchmark` | UI-driven generation matrix plus merged telemetry proof |
 | `scripts/ui_test.sh macos perf` | Twelve frame-health scenarios (`VocelloMacPerfUITests`) against ceilings that warn unless `config/ui-perf-thresholds.json` enforces the scenario |
@@ -406,8 +406,9 @@ owns each lane's journeys, flags and evidence:
 - **Keyboard shortcuts** — Cmd+1..6 for sidebar (Cmd+6 is the Navigate menu's Settings item; the Navigate commands wait while a line batch or long-form project runs, since leaving its Studio screen would close its sheet); Cmd+F opens History with its search field focused; Cmd+. cancels a running take (single take, line batch or long-form project) and otherwise stops playback; Cmd+, for the Settings window.
 - **File pickers** — reference import uses NSOpenPanel. Import is product functionality but is not
   part of the minimal smoke or benchmark lane.
-- **Screenshots** — attach named screenshots at important states and on failures; do not use
-  coordinates as a control-selection fallback.
+- **Screenshots** — use [window captures](macos-testing.md#window-captures-and-failure-evidence) for
+  important states and failures. Leave system prompts to the maintainer. Report blocked
+  captures as gaps. Never select a control by coordinates.
 
 ### Canonical flow
 

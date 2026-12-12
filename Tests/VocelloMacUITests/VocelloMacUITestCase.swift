@@ -164,17 +164,11 @@ class VocelloMacUITestCase: XCTestCase {
             environment: environment,
             arguments: Self.englishLaunchArguments + ["-ApplePersistenceIgnoreState", "YES"] + additionalArguments
         )
-        XCTAssertTrue(
-            VocelloUIWait.exists(app.windows.firstMatch, timeout: 30),
-            "Vocello must expose one host-app window after launch"
-        )
-        // Fail fast, with a desktop screenshot, when a system permission
+        guard VocelloUIWait.exists(app.windows.firstMatch, timeout: 30) else { return }
+        // Stop without a window capture when a system permission
         // dialog or foreign window is covering the app — otherwise every
         // later interaction times out with a cryptic "not hittable" error.
-        VocelloUIWait.assertForegroundUnobstructed(
-            app,
-            probe: button("sidebar_studio")
-        )
+        guard VocelloUIWait.assertForegroundUnobstructed(app, probe: button("sidebar_studio")) else { return }
         navigate(to: .customVoice)
     }
 
@@ -1125,8 +1119,9 @@ class VocelloMacUITestCase: XCTestCase {
     /// (stop-on-failure leaves the app untouched until teardown), for review.
     func attachFailureScreenshotIfFailed() {
         guard let run = testRun, run.failureCount + run.unexpectedExceptionCount > 0,
-              let window = session?.app.windows.firstMatch, window.exists else { return }
-        let attachment = XCTAttachment(screenshot: window.screenshot())
+              let window = session?.app.windows.firstMatch,
+              let screenshot = VocelloUIScreenshot.windowCapture(window) else { return }
+        let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = "failure-\(name)"
         attachment.lifetime = .keepAlways
         add(attachment)

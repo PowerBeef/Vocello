@@ -29,6 +29,11 @@ After the lane, review `<run>/screenshots/index.json` (or in Antigravity run
 each named state the row asserts, for clipping, overlap, a wrong state, untranslated text or an
 unexpected dialog; report-only, each finding classified as a release blocker or a backlog line.
 
+Use foreground window captures as described in `docs/reference/macos-testing.md`
+under “Window captures and failure evidence”. The launch probe must succeed before the first frame. Treat older
+attachments as possible full-desktop captures. Review only known non-sensitive Vocello
+images and report gaps when the window was obscured or the scope is uncertain.
+
 Keep the run ID, raw log, result bundle, ledgers and failed evidence. Triage the finished directory
 with `scripts/dev.sh triage <run-directory> --json` or the read-only `vocello-xcresult-triage`
 subagent; report limits. Reruns require a reason and new ID.

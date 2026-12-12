@@ -4,6 +4,30 @@ import XCTest
 final class UIInteractionPolicyTests: XCTestCase {
     private let viewport = CGRect(x: 0, y: 60, width: 400, height: 640)
 
+    func testMacWindowCaptureRequiresTheLaunchProbeAndForegroundWindow() {
+        var capture = VocelloWindowCapturePolicy()
+        XCTAssertFalse(capture.permitsCapture(foreground: true, window: true))
+        capture.recordProbe(unobstructed: true)
+        XCTAssertFalse(capture.permitsCapture(foreground: false, window: true))
+        XCTAssertFalse(capture.permitsCapture(foreground: true, window: false))
+        XCTAssertTrue(capture.permitsCapture(foreground: true, window: true))
+    }
+
+    func testMacObstructionBlocksFailureAndTeardownImagesUntilANewLaunch() {
+        for interruptedDuringLaunch in [true, false] {
+            var capture = VocelloWindowCapturePolicy()
+            if !interruptedDuringLaunch { capture.recordProbe(unobstructed: true) }
+            capture.recordProbe(unobstructed: false)
+            XCTAssertFalse(capture.permitsCapture(foreground: true, window: true))
+            capture.recordProbe(unobstructed: true)
+            XCTAssertFalse(capture.permitsCapture(foreground: true, window: true))
+            capture = VocelloWindowCapturePolicy()
+            XCTAssertFalse(capture.permitsCapture(foreground: true, window: true))
+            capture.recordProbe(unobstructed: true)
+            XCTAssertTrue(capture.permitsCapture(foreground: true, window: true))
+        }
+    }
+
     func testWholeTwoRowDockRejectsContentAboveSettingsButtonButBehindUpperRow() throws {
         let window = CGRect(x: 0, y: 0, width: 400, height: 900)
         let dock = CGRect(x: 0, y: 650, width: 400, height: 250)

@@ -173,10 +173,7 @@ final class VocelloMacMarketingCaptureUITests: VocelloMacUITestCase {
     }
 
     private func captureRefresh(_ name: String) {
-        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
-        shot.name = "refresh-\(name)"
-        shot.lifetime = .keepAlways
-        add(shot)
+        VocelloUIScreenshot.attach(app.windows.firstMatch, named: "refresh-\(name)")
     }
 
     func test01_CustomVoiceCapture() throws {
@@ -191,24 +188,12 @@ final class VocelloMacMarketingCaptureUITests: VocelloMacUITestCase {
         let window = app.windows.firstMatch
 
         // Delivery menu open for the presets asset, captured while Neutral is
-        // still selected so the menu drops fully inside the window. The
-        // floating menu renders in its own window, so capture the full screen
-        // and print the app window frame (points; multiply by backing scale
-        // for pixels) for lane-side cropping. The uncropped capture stays in
-        // the untracked result bundle.
+        // still selected so the menu drops fully inside the Vocello window.
         let tone = element("delivery_tonePicker")
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: tone, timeout: 20))
         let calm = app.menuItems["Calm"].firstMatch
         XCTAssertTrue(VocelloUIWait.exists(calm, timeout: 10))
-        let frame = window.frame
-        print(
-            "MARKETING_WINDOW_FRAME="
-                + "\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))"
-        )
-        let fullShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        fullShot.name = "marketing-delivery-presets-fullscreen"
-        fullShot.lifetime = .keepAlways
-        add(fullShot)
+        VocelloUIScreenshot.attach(window, named: "marketing-delivery-presets")
 
         // Then select Calm from the open menu. The intensity control was retired
         // 2026-08-02 and every preset now ships its strong copy, so the capture
@@ -218,10 +203,7 @@ final class VocelloMacMarketingCaptureUITests: VocelloMacUITestCase {
         assertReadyToGenerate(mode: .custom)
 
         // Window capture for the hero asset.
-        let windowShot = XCTAttachment(screenshot: window.screenshot())
-        windowShot.name = "marketing-custom-voice"
-        windowShot.lifetime = .keepAlways
-        add(windowShot)
+        VocelloUIScreenshot.attach(window, named: "marketing-custom-voice")
     }
 
     /// Voice Cloning and History captures with authored content.
@@ -262,10 +244,7 @@ final class VocelloMacMarketingCaptureUITests: VocelloMacUITestCase {
         assertReadyToGenerate(mode: .clone)
 
         let window = app.windows.firstMatch
-        let cloneShot = XCTAttachment(screenshot: window.screenshot())
-        cloneShot.name = "marketing-voice-cloning"
-        cloneShot.lifetime = .keepAlways
-        add(cloneShot)
+        VocelloUIScreenshot.attach(window, named: "marketing-voice-cloning")
 
         // Three genuine takes give History authored rows across all modes.
         generateAndWaitForCompletion(mode: .clone, timeout: 360)
@@ -294,10 +273,7 @@ final class VocelloMacMarketingCaptureUITests: VocelloMacUITestCase {
             newestRow.waitForExistence(timeout: 30),
             "the newest authored take must be visible in the unfiltered History list"
         )
-        let historyShot = XCTAttachment(screenshot: window.screenshot())
-        historyShot.name = "marketing-history"
-        historyShot.lifetime = .keepAlways
-        add(historyShot)
+        VocelloUIScreenshot.attach(window, named: "marketing-history")
 
         // Verification after the capture; these drive the search field.
         assertHistoryRows(matching: "Welcome to Vocello", expected: 1)
@@ -326,19 +302,13 @@ final class VocelloMacMarketingCaptureUITests: VocelloMacUITestCase {
         replaceScript(with: designScript)
         assertReadyToGenerate(mode: .design)
         let window = app.windows.firstMatch
-        let designShot = XCTAttachment(screenshot: window.screenshot())
-        designShot.name = "marketing-voice-design"
-        designShot.lifetime = .keepAlways
-        add(designShot)
+        VocelloUIScreenshot.attach(window, named: "marketing-voice-design")
 
         openSettingsCategory("modelsFiles")
         XCTAssertTrue(
             VocelloUIWait.exists(element("settings_packageStatus_pro_custom_speed"), timeout: 20)
         )
-        let settingsShot = XCTAttachment(screenshot: window.screenshot())
-        settingsShot.name = "marketing-model-downloads"
-        settingsShot.lifetime = .keepAlways
-        add(settingsShot)
+        VocelloUIScreenshot.attach(window, named: "marketing-model-downloads")
     }
 
     // MARK: - Layout survey (design review evidence)

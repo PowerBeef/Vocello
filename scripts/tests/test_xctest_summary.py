@@ -13,6 +13,7 @@ import sys
 import tempfile
 from typing import Any
 import unittest
+import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
 
@@ -230,6 +231,14 @@ class ExpectedLaneTests(unittest.TestCase):
                 status = summary.main([str(log), str(out), "--quiet", "--require-complete", *arguments])
             payload = json.loads(out.read_text(encoding="utf-8")) if out.is_file() else None
             return status, payload, stderr.getvalue()
+
+    def test_mac_ui_scheme_discards_automatic_desktop_frames_and_keeps_test_attachments(self):
+        scheme = ROOT / "QwenVoice.xcodeproj/xcshareddata/xcschemes/VocelloMacUI.xcscheme"
+        action = ET.parse(scheme).getroot().find("TestAction")
+        assert action is not None
+        self.assertEqual(action.get("systemAttachmentLifetime"), "keepNever")
+        self.assertEqual(action.get("preferredScreenCaptureFormat"), "screenshots")
+        self.assertNotEqual(action.get("userAttachmentLifetime"), "keepNever")
 
     def test_the_config_lists_exactly_the_test_methods_in_the_swift_sources(self):
         """A renamed, added or deleted journey must change config/ui-lane-tests.json with it."""

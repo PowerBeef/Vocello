@@ -289,6 +289,9 @@ public final class VocelloUIApplicationSession {
         #else
         app.launchArguments = arguments
         #endif
+        #if os(macOS)
+        VocelloUIFailureEvidence.resetWindowCapture()
+        #endif
         app.launch()
         VocelloUIFailureEvidence.observedApp = app
     }
@@ -298,24 +301,42 @@ public final class VocelloUIApplicationSession {
     }
 }
 
-/// On-failure diagnostics shared by every wait/action helper: a full-desktop
-/// screenshot (unlike `app.screenshot()`, `XCUIScreen` captures foreign windows
-/// and system permission dialogs that may be obscuring the app) plus a bounded
-/// dump of the app's accessibility tree. Turns "element not hittable" timeouts
-/// into one-glance diagnoses inside the xcresult.
+/// Preserve the observed app's accessibility tree and any safe failure frame.
+/// On Mac the application itself can span the desktop. Only capture a window.
 @MainActor
 public enum VocelloUIFailureEvidence {
     /// The app under observation; set by `VocelloUIApplicationSession.launch`.
     public static var observedApp: XCUIApplication?
 
+    #if os(macOS)
+    /// A known obstruction rules out pixels until a new session launches.
+    /// The tree still belongs to Vocello. Do not inspect the blocking dialog.
+    static var windowPolicy = VocelloWindowCapturePolicy()
+
+    static func resetWindowCapture() {
+        observedApp = nil
+        windowPolicy = VocelloWindowCapturePolicy()
+    }
+    #endif
+
     private static let maxTreeDumpBytes = 48_000
 
     public static func capture(reason: String) {
         XCTContext.runActivity(named: "Failure evidence: \(reason)") { activity in
+            #if os(macOS)
+            if let window = observedApp?.windows.firstMatch,
+               let shot = VocelloUIScreenshot.windowCapture(window) {
+                let attachment = XCTAttachment(screenshot: shot)
+                attachment.name = "window-at-failure"
+                attachment.lifetime = .keepAlways
+                activity.add(attachment)
+            }
+            #else
             let desktop = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             desktop.name = "desktop-at-failure"
             desktop.lifetime = .keepAlways
             activity.add(desktop)
+            #endif
 
             if let app = observedApp {
                 var tree = app.debugDescription
@@ -331,20 +352,22 @@ public enum VocelloUIFailureEvidence {
     }
 }
 
-/// Registers a sentinel that fires only when an UNRELATED modal blocks the
-/// test's interaction (Apple, "Handling UI Interruptions"): it never dismisses
-/// anything — TCC dialogs stay human-answered — but it captures desktop
-/// evidence and names the blocker, so the pending action fails with a
-/// diagnosis instead of a bare timeout.
+/// Leave unrelated modals to the maintainer. On Mac, also stop window capture
+/// before reporting an obstruction so neither the dialog nor its text is attached.
 @MainActor
 public enum VocelloUIInterruptionSentinel {
     public static func install(on testCase: XCTestCase) {
         testCase.addUIInterruptionMonitor(withDescription: "unrelated modal UI sentinel") { element in
+            #if os(macOS)
+            VocelloUIFailureEvidence.windowPolicy.recordProbe(unobstructed: false)
+            VocelloUIFailureEvidence.capture(reason: "blocked by unrelated modal UI")
+            #else
             var summary = element.debugDescription
             if summary.count > 300 {
                 summary = String(summary.prefix(300)) + "…"
             }
             VocelloUIFailureEvidence.capture(reason: "blocked by unrelated modal UI: \(summary)")
+            #endif
             return false
         }
     }
@@ -416,8 +439,7 @@ public enum VocelloUIWait {
     /// Asserts the app's window is frontmost and actually receiving hit-tests
     /// by probing a control that is always present on the platform's root
     /// screen. A failure almost always means a foreign window or a system
-    /// permission dialog is covering the app; the attached desktop screenshot
-    /// shows exactly what.
+    /// permission dialog is covering the app.
     @discardableResult
     public static func assertForegroundUnobstructed(
         _ app: XCUIApplication,
@@ -427,11 +449,16 @@ public enum VocelloUIWait {
         line: UInt = #line
     ) -> Bool {
         let unobstructed = poll(timeout: timeout) { probe.exists && probe.isHittable }
+        #if os(macOS)
+        VocelloUIFailureEvidence.windowPolicy.recordProbe(
+            unobstructed: unobstructed && app === VocelloUIFailureEvidence.observedApp
+        )
+        #endif
         if !unobstructed {
             VocelloUIFailureEvidence.capture(reason: "app window obscured or not frontmost")
             XCTFail(
                 "App window is obscured or not receiving hit-tests — a system permission dialog "
-                    + "or foreign window is likely covering it (see desktop-at-failure attachment)",
+                    + "or foreign window may be covering it.",
                 file: file,
                 line: line
             )
@@ -1037,17 +1064,40 @@ public enum VocelloUILayoutAssert {
 /// Screenshots are retained in the xcresult; no out-of-band coordinate metadata is used.
 @MainActor
 public enum VocelloUIScreenshot {
+    #if os(macOS)
+    /// An application screenshot can cover the entire Mac display. Even when
+    /// a caller erases the query type, capture only a real foreground window.
+    static func windowCapture(_ window: XCUIElement) -> XCUIScreenshot? {
+        guard let app = VocelloUIFailureEvidence.observedApp else { return nil }
+        func eligible() -> Bool {
+            guard VocelloUIFailureEvidence.windowPolicy.isAllowed else { return false }
+            // An accessibility query can synchronously fire the interruption monitor.
+            let isWindow = window.exists && window.elementType == .window
+            let foreground = app.state == .runningForeground
+            return VocelloUIFailureEvidence.windowPolicy.permitsCapture(foreground: foreground, window: isWindow)
+        }
+        guard eligible() else { return nil }
+        let screenshot = window.screenshot()
+        guard eligible() else { return nil }
+        return screenshot
+    }
+    #endif
+
     public static func attach(
         _ app: XCUIApplication,
         named name: String,
         lifetime: XCTAttachment.Lifetime = .keepAlways
     ) {
+        #if os(macOS)
+        attach(app.windows.firstMatch, named: name, lifetime: lifetime)
+        #else
         XCTContext.runActivity(named: "Screenshot: \(name)") { activity in
             let attachment = XCTAttachment(screenshot: app.screenshot())
             attachment.name = name
             attachment.lifetime = lifetime
             activity.add(attachment)
         }
+        #endif
     }
 
     public static func attach(
@@ -1055,9 +1105,17 @@ public enum VocelloUIScreenshot {
         named name: String,
         lifetime: XCTAttachment.Lifetime = .keepAlways
     ) {
+        #if os(macOS)
+        guard let screenshot = windowCapture(element) else {
+            XCTFail("No unobstructed Vocello window for \(name)")
+            return
+        }
+        #else
         guard element.exists else { return }
+        let screenshot = element.screenshot()
+        #endif
         XCTContext.runActivity(named: "Screenshot: \(name)") { activity in
-            let attachment = XCTAttachment(screenshot: element.screenshot())
+            let attachment = XCTAttachment(screenshot: screenshot)
             attachment.name = name
             attachment.lifetime = lifetime
             activity.add(attachment)

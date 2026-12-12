@@ -132,10 +132,10 @@ schemes:
       config: Release
     test:
       config: Release
-      # Screenshots-only: Xcode's default automatic screen RECORDING spawns a
-      # replayd/VTEncoder pipeline that video-encodes the display for the whole
-      # run. On the 8 GB floor Mac that observer effect throttled engine RTF
-      # from ~1.2 to 0.70-0.93 in every pre-2026-07-23 UI benchmark record.
+      # Capture only explicit Vocello windows. Automatic captures can include
+      # unrelated desktop content on failure. Keep video encoding out of the
+      # benchmark even when the runner falls back to the preferred format.
+      captureScreenshotsAutomatically: false
       preferredScreenCaptureFormat: screenshots
       targets:
         - VocelloMacUITests

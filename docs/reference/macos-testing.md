@@ -6,6 +6,8 @@ summary: macOS test lanes — deterministic development verification, the platfo
 sourceOfTruth:
   - scripts/macos_test.sh
   - scripts/ui_test.sh
+  - Tests/UIAutomationSupport/VocelloUIAutomationSupport.swift
+  - project.yml
   - scripts/lib/xctest_summary.py
   - scripts/lib/mac_lane_data.py
   - scripts/lib/host_preflight.sh
@@ -417,11 +419,27 @@ enables the persistent Clone consent preference for acceptance, restores tempora
 changes, and records failures as XCTest activities and attachments. It never retries through a
 display name or alternate app path.
 
-Every wait/action failure automatically attaches a full-desktop screenshot (which captures foreign
-system dialogs the app screenshot cannot see) plus a bounded accessibility-tree dump; each launch
-fails fast with the same evidence when the app window is obscured, and an interruption-monitor
-sentinel names any unrelated modal that blocks an interaction (it never answers TCC dialogs —
-those stay human-answered). The macOS lanes run a `ui-preflight` step that refuses a locked session
+### Window captures and failure evidence
+
+Mac tests attach the foreground Vocello window for each named state. Capture starts only
+after the launch probe finds a hittable control. A screenshot of the entire application
+can include other windows on the desktop. Use `VocelloUIScreenshot.attach` with the app
+or a window query. The app form resolves to its first window. A missing required window
+fails the capture. The Mac scheme disables automatic screenshots with
+[`captureScreenshotsAutomatically`](https://github.com/yonaskolb/XcodeGen/blob/2.46.0/Docs/ProjectSpec.md#L990-L993).
+Check for `systemAttachmentLifetime="keepNever"` after regeneration. Explicit test attachments
+remain enabled.
+
+Wait and action failures retain a bounded Vocello accessibility tree when available and
+a window image when safe. If the launch probe detects an obstruction or a modal blocks the
+test, no further window images are taken until the next launch. The interruption monitor
+leaves prompts to the maintainer. Check the failure entry and report any missing frame as a
+coverage gap. Treat the result bundle and images as private local evidence. Older Mac
+captures can include the entire desktop. Check the scope before viewing, and never share
+raw captures or unreviewed exports. The scheme change starts a new comparison group for
+Mac UI generation and performance. The timed steps, probes and metrics are unchanged.
+
+The macOS lanes run a `ui-preflight` step that refuses a locked session
 or an Automation Mode that needs a password, and only warns when the app's microphone or
 speech-recognition TCC grant is undecided; they execute in two phases
 (a skippable `build-for-testing` keyed to the build inputs' content fingerprint,

@@ -32,11 +32,19 @@ updates:
         dependency-type: "development"
         patterns: ["*"]
 
-  # The independently governed Qwen runtime is the repository's SwiftPM package root.
-  # Exact Swift pins move only in lockstep with project.yml/COMPATIBILITY.json and benchmark review
-  # (monitored weekly by .github/workflows/swift-dependency-watch.yml), so keep automated PRs off.
+  # Pyright changes require the npmPins entry to move with this independent lock.
+  - package-ecosystem: "npm"
+    directory: "/config/pyright"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+
+  # Both owned SwiftPM roots currently have no external pins. The read-only
+  # weekly watcher covers the four XcodeGen pins and proposes coordinated action updates.
   - package-ecosystem: "swift"
-    directory: "/Packages/VocelloQwen3Core"
+    directories:
+      - "/Packages/VocelloQwen3Core"
+      - "/Packages/VocelloMetal4Core"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -44,6 +52,3 @@ updates:
       timezone: "America/Toronto"
     labels: ["dependencies", "backend"]
     open-pull-requests-limit: 0
-    groups:
-      mlx-runtime:
-        patterns: ["mlx-*"]

@@ -13,8 +13,8 @@ shellcheck runs as `shellcheck -x -S warning` (the severity `scripts/dev.sh lint
 the repository's ruff.toml and SwiftLint with .swiftlint.yml's rules over the tracked Swift files its
 `included` and `excluded` lists select; all three use the versions pinned in config/toolchain.json
 `artifactPins` (`scripts/install_pinned_tools.sh shellcheck ruff swiftlint` installs them). Pyright
-runs with pyrightconfig.json at the npm version pinned in `npmPins` (`npm install --global
-pyright@<version>`), against a fresh interpreter with no packages installed, so its findings never
+runs with pyrightconfig.json at the npm version pinned in `npmPins` (`npm --prefix config/pyright ci
+--ignore-scripts`), against a fresh interpreter with no packages installed, so its findings never
 depend on what the host has installed; for the same reason import resolution is not judged. The
 baselines live in config/lint-baseline/<tool>.json.
 
@@ -359,7 +359,7 @@ def check_version(root: Path, tool: str) -> None:
     installed = match.group(0) if match else None
     if installed == pinned:
         return
-    installer = (f"npm install --global pyright@{pinned}" if tool == "pyright"
+    installer = ("npm --prefix config/pyright ci --ignore-scripts" if tool == "pyright"
                  else f"scripts/install_pinned_tools.sh {tool}")
     message = (f"{tool} {installed or 'of unknown version'} is not the pinned {pinned}; its findings can "
                f"differ from the baseline ({installer} installs the pin)")
@@ -401,7 +401,7 @@ def _invoke(root: Path, tool: str, command: tuple[str, ...], batch: list[str]) -
             [*command, *batch], cwd=root, capture_output=True, text=True, check=False,
         )
     except OSError as error:
-        installer = "npm install --global pyright@<npmPins version>" if tool == "pyright" else (
+        installer = "npm --prefix config/pyright ci --ignore-scripts" if tool == "pyright" else (
             f"scripts/install_pinned_tools.sh {tool}")
         raise LintBaselineError(f"{tool} is not runnable ({error}); {installer} installs the pin") from error
     if completed.returncode not in spec.accepted_exit_codes:

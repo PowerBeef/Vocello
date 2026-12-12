@@ -1,7 +1,7 @@
 # Vocello QC v2 runtime "mlx": MLX runners (Qwen3-ASR, Whisper large-v3).
-# One requirement per line, each pinned with == (or an https direct reference).
+# Direct requirements use ==. Refresh the matching hashed .lock alongside changes.
 # Installed by: python3 scripts/qc.py runtimes setup --runtime mlx
-# into build/cache/qc/runtimes/mlx; a change here makes the venv stale until setup re-runs.
+# into a separate build/cache/qc/runtimes/locked/ directory for each environment.
 
 # --- agent B ---
 # qc.runners.qwen3_asr: Qwen3-ASR through mlx-audio (mlx_audio.stt.models.qwen3_asr; 0.5.7 changed

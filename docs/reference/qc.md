@@ -209,7 +209,7 @@ All commands go through `python3 scripts/qc.py`.
 | `models fetch --model ID … \| --all [--role primary\|fallback\|alternate\|any] [--seed-dir DIR …]` | Downloads the pinned files over HTTPS and verifies their size and SHA-256. `--seed-dir` first hard-links (or copies) any local file with the same digest. |
 | `models verify [--model ID …]` | Re-hashes the fetched files. Reports missing, mismatched or unextracted ones. |
 | `models prune --dry-run\|--yes` | Lists (`--dry-run`) or removes (`--yes`) `models/<id>/` and `results/<id>/` under `build/cache/qc` for every id the registry no longer lists, and the retired llama.cpp runtime, with each path's bytes and the bytes its removal frees. It keeps the registered models, the G2P text cache (`results/g2p`), `work/` and the kept runtimes. It refuses while a run holds `run.lock`, and refuses a symbolic link or a path outside its directory, removing nothing. |
-| `runtimes setup --runtime mlx\|onnx\|torch` | Builds a runner venv from `config/qc/runtimes/<name>.txt`. |
+| `runtimes setup --runtime mlx\|onnx\|torch` | Builds a runner venv from `config/qc/runtimes/<name>.lock` and checks the direct pins. |
 | `runtimes verify [--runtime …]` | Checks the venvs against their pins. |
 | `label sample --runs <qc-takes runs…> --batch NAME` | Draws a listening batch. Defaults: `--size 96 --languages french,english --blind 0.1`, plus `--enrich-file`. |
 | `label serve --batch NAME [--port 8765] [--rater ID]` | Serves the listening page on 127.0.0.1. `--acoustic-only-languages zh,ja,ko,ru` hides the script and the linguistic classes for those languages. `--rater` defaults to the protocol's rater; each rater keeps their own labels. |
@@ -279,11 +279,30 @@ The host:
 
 Only one `qc.py` run holds `build/cache/qc/run.lock` at a time.
 
-The venvs are built from v2's own copy of the pinned standalone CPython (`cpython-3.14.4+20260414`), taken from the v1 cache on first setup. When no pinned copy exists, they use the current `python3`.
+The QC venvs use the standalone CPython copy (`cpython-3.14.4+20260414`), copied from the v1
+cache on first setup if available. A fallback interpreter must match the same target.
+The target is macOS arm64, CPython 3.14.4, pip 26.0.1 and libsndfile 1.2.2. Direct inputs in
+`config/qc/runtimes/<name>.txt` must agree with the full hash-locked `<name>.lock`.
+Only the UniDic dictionary needs a source build. Setup installs its locked build tools first,
+then builds without fetching an isolated backend. Keep librosa explicit so FCPE uses the same mel filters.
+
+`scripts/dev.sh qc runtimes setup --runtime onnx` creates a separate environment per lock and target.
+Repeat for `mlx` and `torch`. Run `scripts/dev.sh qc runtimes verify` for the receipt, full inventory,
+dependency checks and audio library. Setup leaves previous environments alone. A new runner invocation
+checks its environment before scoring uncached takes. Cached reports can be read offline.
+A changed environment invalidates previous runner and G2P cache hits. Requalify the controls and
+pool before relying on any previous thresholds. Historical evidence stays in its run directory.
+
+For an authorized update, use the target interpreter and direct inputs to create a local pip report
+(`pip install --dry-run --ignore-installed --report FILE -r INPUT`). Add `-c CONSTRAINTS` to hold
+unrelated versions fixed, using a separate reviewed list of `name==version` pairs. Keep reports local.
+Render with `python3 scripts/qc/runtime_lock.py FILE` and review the proposed rows before replacing
+the lock. Rebuild, verify, check the relevant runners and compare controls. A lock refresh by
+itself provides no evidence of equivalent scores.
 
 Results are content-addressed: `results/<model-id>/<audioSHA256>[.<variantKey>].json`.
 - **Variant key:** G2P and speaker results also depend on the take's text, language and reference clip. `qc.store.variant_key` hashes those three into the variant key, and the job hands it to the runner as `variantKey`.
-- **Runner identity:** `runnerSHA256` digests the runner file and the `qc` modules it imports (transitively, helpers such as `runners/_kit.py` and `runners/speech_common.py` included), the registry `version` and every pin. Changing any of them re-scores that model's takes, and only that model's: a `qc/phones.py` edit re-runs the phone recognizers and the G2P only. A package name (`from qc import phones`) adds no file, so editing the command line, features, detectors or lanes re-scores nothing.
+- **Runner identity:** `runnerSHA256` digests the runner file and the `qc` modules it imports (transitively, helpers such as `runners/_kit.py` and `runners/speech_common.py` included), the registry `version`, every pin and the target and lock digest (`environmentSHA256`). Changing any of them re-scores that model's takes, and only that model's: a `qc/phones.py` edit re-runs the phone recognizers and the G2P only. A package name (`from qc import phones`) adds no file, so editing the command line, features, detectors or lanes re-scores nothing.
 - **Scoring identity:** `qc.detectors.scoring_identity` digests `config/qc/detectors.json`, the source files in `qc.detectors.SCORING_SOURCES` (including coverage, narrow phonetics, pronunciation, local acoustics, fidelity and orchestration) and the newest norms file. The human-reference score (its percentile rank and quantile grid) lives in `qc/detectors.py`, so it is scoring code too. Runs record the identity in `features.json`; thresholds apply only to features scored by the same code, configuration and norms, and `run` otherwise stays report-only and says why. A change to any of them is a new identity: rerun `run` on the controls and the pool (their model results come from the cache) before the next `calibrate`.
 
 ## Detectors
@@ -640,7 +659,7 @@ Re-labelling appends a new line, and the latest line per rater and token wins; a
 | Path | Holds |
 |---|---|
 | `build/cache/qc/models/<id>/` | Fetched model files, plus `deps/<name>/` and `code/`. |
-| `build/cache/qc/runtimes/{mlx,onnx,torch}/` | The runner venvs. |
+| `build/cache/qc/runtimes/locked/<name>-<digest>/` | The runner venvs. |
 | `build/cache/qc/runtimes/python/` | The pinned interpreter copy. |
 | `build/cache/qc/results/<id>/` | Runner results and `runs.jsonl`; `results/g2p/` is the G2P text cache. |
 | `build/private/qc/batches/<name>.json` | Label batches (`kind` `sample`, `queue` or `confirm`): token to take, split, order and inclusion probability. |

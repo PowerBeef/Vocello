@@ -6,7 +6,7 @@
     "config/toolchain.json",
     "config/quality-promotion-contract.json",
     "config/macos-entitlement-policy.json",
-    "docs/reference/mlx-guide.md"
+    "docs/reference/native-engineering.md"
   ],
   "packages": [
     {

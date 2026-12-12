@@ -199,7 +199,7 @@ VALIDATORS: tuple[Validator, ...] = (
 
     # Release evidence, supply chain and benchmark history.
     _reads(PYTHON, "scripts/supply_chain_contract.py", inputs=(
-        "scripts/supply_chain_contract.py", "config/toolchain.json",
+        "scripts/supply_chain_contract.py", "config/toolchain.json", "config/pyright/",
         "config/ci-python-requirements.txt", ".github/workflows/", ".github/actions/",
         ".github/dependabot.yml", "website/package.json",
         # artifactPins.sparkle moves with the app's sparkle package pin.

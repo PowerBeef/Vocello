@@ -83,6 +83,20 @@ SwiftLint and ruff are optional locally and pinned the same way (installed only 
 version, and `python3 scripts/lint_baseline.py <shellcheck|ruff|swiftlint|pyright>` runs the gate CI's
 `contracts` job runs against `config/lint-baseline/`. `gh` is the CI and release interface (`gh run watch`).
 
+Keep the release CLI separate from the ordinary `gh` used for CI reads. Install the reviewed
+release version once and check it without changing the shell profile.
+
+```sh
+scripts/install_pinned_tools.sh --prefix "$HOME/.qwenvoice-pinned-tools/release/bin" gh
+scripts/dev.sh release-tools
+```
+
+For an explicitly authorized release command, put that directory first on its process PATH.
+Daily commands continue to use the existing PATH. Install the optional local Pyright with
+`npm --prefix config/pyright ci --ignore-scripts`. The dev router discovers it automatically.
+For a direct invocation, put `config/pyright/node_modules/.bin` first on PATH. The tool manifest,
+npm lock with integrity hashes and `config/toolchain.json` version must agree.
+
 ### 3. Python
 
 The tooling needs Python 3.11 or newer as `python3`, ahead of Apple's `/usr/bin/python3` on `PATH`;
@@ -111,7 +125,9 @@ npm --prefix website run check
 Node and npm pin only their major version (`config/toolchain.json` `website.node` 24, `website.npm`
 11): CI's `setup-node` takes the latest 24.x with its bundled npm, and Homebrew's `node@24` follows the
 same line, so `scripts/dev.sh ci` and `supply_chain_contract.py --installed website` pass on it. The
-dependencies themselves stay exact through `website/package-lock.json`. Vercel deploys through its Git
+website lock fixes every installed version. `@types/react`, `@types/react-dom` and `globals` admit
+patch updates on a lock refresh. ESLint, its plugins, TypeScript and Playwright remain exact.
+The React, Vite and analytics packages retain their existing compatible ranges. Vercel deploys through its Git
 integration; `vercel link --repo` is needed only to use the Vercel CLI.
 
 `npm ci` does not download Playwright's browser builds, and the check's last part, the browser
@@ -363,7 +379,7 @@ CI's `contracts` job lints the whole tree through `scripts/lint_baseline.py`: sh
 (`-x -S warning`) over every tracked shell script, ruff over every tracked Python file with only
 defect rules selected in `ruff.toml`: syntax errors (`E9`), pyflakes (`F`), invalid escapes (`W6`),
 pylint's errors (`PLE`), mutable defaults (`B006`) and debugger calls (`T10`); the file records why
-the style families stay out (Python 3.10; 3.9 for the hooks and `scripts/select_python.py`), and
+the style families stay out (Python 3.11; 3.9 for the hooks and `scripts/select_python.py`), and
 SwiftLint's `.swiftlint.yml` rules over every tracked Swift file its
 `excluded` list leaves in (`Sources/`, `Tests/`, `scripts/`, and `Packages/VocelloQwen3Core/` except
 the upstream-identical `Mimi/Conv.swift`; includes custom rule `no_if_debug`). All three are
@@ -425,12 +441,12 @@ contributors. It is `pull_request`, never `pull_request_target`: the PR's code r
 workflow's read-only token and no secrets, routed on its diff against the base, and only the Linux
 jobs (`contracts`, `python`, `website`) can run; every macOS job and the dependency submission skip
 by event, so `CI required` on a PR aggregates the Linux lanes and the push to `main` after merging
-runs the Mac lanes. Pull-request runs never count as a lane's green base. A Dependabot action bump
-moves the workflow SHAs but not `config/toolchain.json`, so its PR fails the first `contracts` step
-with the fix: on the Dependabot branch run `python3 scripts/supply_chain_contract.py --sync-actions`
-(it copies each action's SHA and `# vX.Y.Z` comment into the manifest) and push the result there. CI
-never writes back: a write-token job on PR code, or a sync commit pushed with the workflow token (which
-triggers no new run), would cost more than the one command. Concurrency is keyed on the event name
+runs the Mac lanes. Pull-request runs never count as a lane's green base. The weekly watch proposes
+action SHAs and version comments together with `config/toolchain.json`. Dependabot version PRs stay
+off for actions, both owned Swift packages and Pyright. The website keeps its grouped npm updates.
+For a reviewed manual action update, align every occurrence, run
+`python3 scripts/supply_chain_contract.py --sync-actions` and include the manifest in the same commit.
+CI never writes back. Concurrency is keyed on the event name
 and the ref, so a newer push cancels the previous push run, a PR update cancels only that PR's run,
 and a manual measurement dispatch never cancels the gate run for a commit. `scripts/dev.sh ci` replays that job
 graph serially: project regeneration, the complete `check_project_inputs.sh` (the Linux `contracts`
@@ -470,7 +486,10 @@ inside `release.yml` on the tagged commit. `xcode-preview.yml` (manual `workflow
 runs the deterministic suites on GitHub's `xcode-27` preview image, so a difference between the two
 toolchains shows before a push meets it; it blocks nothing and files no issue.
 `swift-dependency-watch.yml` (weekly, read-only) compares the exact Swift pins with upstream releases
-and open Dependabot alerts ([`mlx-guide.md` §9.4](mlx-guide.md#94-scheduled-release-and-advisory-watch)).
+and open Dependabot alerts under the [native pin policy](../../config/swift-dependency-update-policy.json).
+It separately checks the 100 most recent releases per action for stable `vX.Y.Z` tags and retains
+a coordinated patch after `git apply --check`. Run `python3 scripts/supply_chain_contract.py --propose-actions`
+to print that patch locally using public GitHub reads. Review the changes and release notes before adoption.
 Jobs on the pinned toolchain install it through `.github/actions/native-toolchain`; the preview
 selects its image's newest Xcode 27 instead.
 
@@ -827,8 +846,8 @@ When the development host runs a newer Xcode than the exact CI/release pin (`con
 `doctor` reports the mismatch without changing the selected developer directory, and local success does
 not establish pinned-compiler acceptance (New Mac setup, section 1; since `DW-04`, CI and the
 development Mac both pin Xcode 27.2 / Swift 6.4.2 until local Xcode moves ahead again). Release
-checks consume exact tools from `config/toolchain.json`; select the existing pinned-tool bin
-directory when available and verify with `scripts/supply_chain_contract.py --installed release`.
+checks consume exact tools from `config/toolchain.json`. Run `scripts/dev.sh release-tools`
+to verify the dedicated release CLI without changing the normal PATH.
 An ambient newer `gh` is fine for ordinary read-only inspection but cannot qualify a pinned release.
 Missing pinned tools require the existing authorized installation workflow before a release;
 do not repin dependencies or change global settings to make the inventory green.

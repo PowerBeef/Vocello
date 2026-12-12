@@ -2,7 +2,7 @@
 """Select an existing repository Python without installing or changing host settings.
 
 This bootstrap is compatible with the macOS system Python 3.9. Workflow execution
-requires Python 3.10 or newer. VOCELLO_PYTHON is an explicit executable override.
+requires Python 3.11 or newer. VOCELLO_PYTHON is an explicit executable override.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def inspect_python(executable):
         version = report.get("version") if isinstance(report, dict) else None
         if (isinstance(version, list) and len(version) == 2
                 and all(isinstance(part, int) and not isinstance(part, bool) for part in version)
-                and tuple(version) >= (3, 10) and isinstance(report.get("packages"), dict)):
+                and tuple(version) >= (3, 11) and isinstance(report.get("packages"), dict)):
             return report
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
@@ -54,7 +54,7 @@ def select_python(root=ROOT):
     if explicit is not None:
         executable = shutil.which(explicit) if explicit else None
         if not executable or not inspect_python(executable):
-            raise ValueError("VOCELLO_PYTHON must name an executable Python 3.10 or newer; no fallback was used")
+            raise ValueError("VOCELLO_PYTHON must name an executable Python 3.11 or newer; no fallback was used")
         return os.path.abspath(executable)
     manifest = json.loads((root / "config/toolchain.json").read_text(encoding="utf-8"))
     pins = {name: manifest["native"][name]["version"] for name in PACKAGES}
@@ -67,7 +67,7 @@ def select_python(root=ROOT):
                 return os.path.abspath(executable)
     if compatible:
         return os.path.abspath(compatible[0])  # Preserve venv symlinks and child cwd independence.
-    raise ValueError("No executable Python 3.10 or newer found; set VOCELLO_PYTHON to an installed interpreter")
+    raise ValueError("No executable Python 3.11 or newer found; set VOCELLO_PYTHON to an installed interpreter")
 
 
 if __name__ == "__main__":

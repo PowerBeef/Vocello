@@ -23,6 +23,11 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
   with zero runtime shader source compilation in shipping builds. Exact SwiftPM pins in `project.yml`
   (`GRDB`, `Sparkle`, `swift-transformers`, `swift-huggingface`) move only with maintainer
   authorization and evidence (`config/swift-dependency-update-policy.json`).
+  The root `swift-huggingface` 1.0.0 pin constrains Hub in `swift-transformers` 1.3.5, which
+  accepts 0.8.1 up to 2.0.0 exclusive. Neither owned package imports HuggingFace. After qualification,
+  trial removing the root declaration only with a policy that still requires the exact reviewed
+  version and revision in the workspace lock. Regenerate, compare the entire resolved graph and
+  run the policy's native, tokenizer and isolated download checks before adopting that change.
 - **Owned-package & isolation boundaries.** `Packages/VocelloMetal4Core` has zero external dependencies;
   `Packages/VocelloQwen3Core` owns typed contracts, capabilities, clone-prompt manifests, and lineage
   (`scripts/qwen3_core_contract.py`). `Metal4SpeechEngineActor` binds a dedicated serial

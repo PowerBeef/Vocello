@@ -45,6 +45,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from qc import runtime_lock
 from qc.phones import (ESPEAK_VOICES, G2P_MODEL_ID, LANGUAGE_SWITCH, REPO_ROOT, VOWELS, G2PCacheMiss,
                        G2PUnavailable, normalize_phone, segment_ipa)
 from qc.runners import speech_common as common
@@ -180,12 +181,13 @@ def default_engine() -> EspeakLibrary | EspeakBinary:
 
 
 def g2p_key(text: str, language: str) -> str:
-    """The cache file stem: SHA-256 of the G2P model, version, language and text (and, for
+    """The cache file stem: SHA-256 of the environment, G2P model, version, language and text (and, for
     Japanese, the reader)."""
 
     fields = {"language": language, "model": G2P_MODEL_ID, "text": text, "version": G2P_VERSION}
     if language == "japanese":
         fields["reader"] = JAPANESE_READER
+    fields["environmentSHA256"] = runtime_lock.fingerprint(runtime_lock.read(REPO_ROOT / "config/qc/runtimes", "onnx"))
     payload = common.canonical_json(fields)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

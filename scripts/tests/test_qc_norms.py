@@ -93,6 +93,7 @@ class PoolFixture(unittest.TestCase):
         self.layout.config.mkdir(parents=True)
         for name in ("detectors.json", "protocol.json"):
             shutil.copyfile(ROOT / "config/qc" / name, self.layout.config / name)
+        shutil.copytree(ROOT / "config/qc/runtimes", self.layout.runtime_requirements)
         runner = self.root / "scripts/qc/runners/stub_g2p.py"
         runner.parent.mkdir(parents=True)
         runner.write_text("# stub\n")

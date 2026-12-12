@@ -151,7 +151,8 @@ def run(layout: Layout, takes_path: str, lane: str, *, roles: list[str] | None =
                     result = store.read_result(layout, model["id"], reference["audioSHA256"], None, identity)
                     if result is not None:
                         reference_results[reference["audioSHA256"]][role] = result
-            identities[role] = {"id": model["id"], "runnerSHA256": identity, "available": found > 0, "results": found}
+            identities[role] = {"id": model["id"], "runnerSHA256": identity, "available": found > 0,
+                                "environmentSHA256": runtime.environment_identity(layout, model["runtime"]), "results": found}
 
         # A second G2P pass, after the ASR roles ran (or were read from the cache): the transcripts'
         # phones for asr.phonetic_error_*. The cache is keyed by text, so only new transcripts run.

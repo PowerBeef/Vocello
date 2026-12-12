@@ -56,6 +56,12 @@ class PythonSelectionTests(unittest.TestCase):
             with self.subTest(code=code, output=output), mock.patch.object(MODULE.subprocess, "run", return_value=subprocess.CompletedProcess([], code, output)):
                 self.assertIsNone(MODULE.inspect_python("fake"))
 
+    def test_full_tooling_requires_at_least_python_311(self):
+        for minor in (10, 11):
+            probe = json.dumps({"version": [3, minor], "packages": {}})
+            with mock.patch.object(MODULE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, probe)):
+                self.assertEqual(MODULE.inspect_python("fake") is not None, minor >= 11)
+
     def test_path_candidate_can_be_probed_without_importing_test_packages(self):
         fake = self.root / "bin/python3"
         fake.parent.mkdir()
@@ -80,6 +86,22 @@ class PythonSelectionTests(unittest.TestCase):
         result = subprocess.run([str(ROOT / "scripts/dev.sh"), "doctor", "--json"], env={**environment, "VOCELLO_PYTHON": "/missing/python3"}, text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("VOCELLO_PYTHON", result.stderr)
+
+    def test_release_tool_check_does_not_change_the_daily_gh(self):
+        version = json.loads((ROOT / "config/toolchain.json").read_text())["release"]["gh"]["version"]
+        ambient = self.root / "ambient"
+        dedicated = self.root / ".qwenvoice-pinned-tools/release/bin"
+        for folder, value in ((ambient, "0.0.0"), (dedicated, version)):
+            folder.mkdir(parents=True)
+            binary = folder / "gh"
+            binary.write_text(f"#!/bin/sh\necho gh version {value}\n")
+            binary.chmod(0o755)
+        environment = {**os.environ, "HOME": str(self.root), "VOCELLO_PYTHON": sys.executable,
+                       "PATH": os.pathsep.join([str(ambient), "/usr/bin", "/bin"])}
+        dev = str(ROOT / "scripts/dev.sh")
+        subprocess.run([dev, "release-tools"], capture_output=True, env=environment, check=True)
+        report = subprocess.check_output([dev, "doctor", "--json"], env=environment)
+        self.assertEqual(json.loads(report)["tools"]["gh"]["path"], str(ambient / "gh"))
 
     def test_dev_prioritizes_only_preselected_pinned_tools(self):
         ambient = self.root / "ambient"

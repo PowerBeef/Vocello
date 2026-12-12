@@ -78,8 +78,8 @@ packages:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: "2.10.0"
   # No product target links the HuggingFace product (owned sources import no
-  # HuggingFace module). The owned package depends on it; this exact pin moves in
-  # lockstep with Packages/VocelloQwen3Core/Package.swift.
+  # HuggingFace module). swift-transformers uses it through Hub. Keep this
+  # transitive version fixed alongside swift-transformers through qualification.
   SwiftHuggingFace:
     url: https://github.com/huggingface/swift-huggingface.git
     exactVersion: "1.0.0"

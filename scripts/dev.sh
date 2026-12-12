@@ -16,6 +16,11 @@ if [[ -n "${HOME:-}" ]]; then
   esac
 fi
 
+# Select only the locked Pyright for local lint and doctor when installed.
+if [[ -x "$ROOT_DIR/config/pyright/node_modules/.bin/pyright" ]]; then
+  export PATH="$ROOT_DIR/config/pyright/node_modules/.bin:$PATH"
+fi
+
 # Read-only discovery prefers an already-installed interpreter with the pinned
 # test packages. An explicit override never silently falls back to another Python.
 # shellcheck source=lib/python.sh
@@ -33,6 +38,14 @@ case "${1:-}" in
   status|doctor|triage)
     # Read-only and run by the SessionStart hook: no build-path policy subprocess.
     exec python3 "$ROOT_DIR/scripts/development_workflow.py" "$@"
+    ;;
+  release-tools)
+    if [[ $# -ne 1 ]]; then
+      echo "usage: scripts/dev.sh release-tools" >&2
+      exit 2
+    fi
+    export PATH="$HOME/.qwenvoice-pinned-tools/release/bin:$PATH"
+    exec python3 "$ROOT_DIR/scripts/supply_chain_contract.py" --installed release
     ;;
   compare)
     shift
@@ -65,6 +78,7 @@ usage: scripts/dev.sh <command>
   regen                    regenerate derived artifacts
   ci                       every gate push CI runs, serially
   status                   branch, dirty paths, lanes, primary plan
+  release-tools            check the release CLI with the dedicated pins first
   doctor [--json]          read-only prerequisites and optional capabilities
   triage RUN [--json]      summarize retained evidence, or add --screenshots for frame positions only
 EOF

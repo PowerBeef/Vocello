@@ -12,17 +12,19 @@ verifies, so it moves with the `sparkle` package pin in the app's Package.resolv
 versions must match, and the artifact URL must name that release's tarball.
 
 `--sync-actions` copies the workflows' action SHAs and their `# vX.Y.Z` comments into
-`config/toolchain.json`. A Dependabot action bump changes only the workflows, so the
-contract fails on its pull request until the manifest moves in the same PR: run this on
-the Dependabot branch and push the result there (pull-request CI has a read-only token
-and never writes back).
+`config/toolchain.json`. Use --propose-actions to print a coordinated review patch
+from stable upstream releases. This mode never edits the checkout.
 """
 
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import re
+import sys
+import urllib.request
+from typing import Any
 import subprocess
 from pathlib import Path
 
@@ -217,6 +219,27 @@ def python_requirements_errors(root: Path, manifest: dict) -> list[str]:
     return errors
 
 
+def pyright_lock_errors(root: Path, manifest: dict) -> list[str]:
+    directory = root / "config/pyright"
+    if not directory.exists() and "npmPins" not in manifest:
+        return []
+    try:
+        version = manifest["npmPins"]["pyright"]["version"]
+        package = json.loads((directory / "package.json").read_text(encoding="utf-8"))
+        lock = json.loads((directory / "package-lock.json").read_text(encoding="utf-8"))
+        entries = lock["packages"]
+        if (not re.fullmatch(r"\d+\.\d+\.\d+", version) or package["dependencies"] != {"pyright": version}
+                or entries[""]["dependencies"] != package["dependencies"]
+                or entries["node_modules/pyright"]["version"] != version or lock["lockfileVersion"] != 3):
+            return ["config/pyright: package and lock must match npmPins.pyright exactly"]
+        for name, item in entries.items():
+            if name and not re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==", item.get("integrity", "")):
+                return [f"config/pyright: {name} needs SHA-512 integrity"]
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        return ["config/pyright: missing or invalid tool pin or npm lock"]
+    return []
+
+
 def validate(root: Path, installed: str | None = None) -> list[str]:
     errors: list[str] = []
     manifest_path = root / "config/toolchain.json"
@@ -253,14 +276,17 @@ def validate(root: Path, installed: str | None = None) -> list[str]:
         errors.append(f"config/toolchain.json: configured action is unused: {repository}")
     errors.extend(sparkle_pin_errors(root, manifest))
     errors.extend(python_requirements_errors(root, manifest))
+    errors.extend(pyright_lock_errors(root, manifest))
 
     dependabot_path = root / ".github/dependabot.yml"
     dependabot = dependabot_path.read_text(encoding="utf-8") if dependabot_path.is_file() else ""
     for ecosystem in ("github-actions", "npm", "swift"):
         if f'package-ecosystem: "{ecosystem}"' not in dependabot:
             errors.append(f"Dependabot does not cover {ecosystem}")
-    if 'directory: "/Packages/VocelloQwen3Core"' not in dependabot:
-        errors.append("Dependabot's swift ecosystem must watch the owned package at /Packages/VocelloQwen3Core")
+    swift = dependabot.partition('package-ecosystem: "swift"')[2].partition("package-ecosystem:")[0]
+    for package in ("VocelloQwen3Core", "VocelloMetal4Core"):
+        if not re.search(rf'^[ \t]+(?:directory:|-) "/Packages/{package}"$', swift, re.MULTILINE):
+            errors.append(f"Dependabot must watch the owned Swift package /Packages/{package}")
 
     package_path = root / "website/package.json"
     if package_path.is_file():
@@ -346,11 +372,74 @@ def sync_actions(root: Path) -> tuple[list[str], list[str]]:
     return changes, errors
 
 
+def _public_github(path: str) -> Any:
+    request = urllib.request.Request("https://api.github.com/repos/" + path,
+                                     headers={"Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.load(response)
+
+
+def _version_parts(tag: str) -> tuple[int, ...]:
+    return tuple(map(int, tag.removeprefix("v").split(".")))
+
+
+def action_proposal(root: Path) -> str:
+    """Generate a single diff in memory. No checkout writes, tag moves or automatic downgrades."""
+    manifest_path = root / "config/toolchain.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    updates: dict[str, tuple[str, str]] = {}
+    for repo, pin in sorted(manifest["actions"].items()):
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+            raise ValueError("invalid action repository")
+        # CodeQL publishes bundles alongside multiple action majors, so /latest
+        # can identify a bundle or an older maintenance line.
+        releases = _public_github(f"{repo}/releases?per_page=100")
+        stable = [row["tag_name"] for row in releases if not row["draft"] and not row["prerelease"]
+                  and re.fullmatch(r"v\d+\.\d+\.\d+", row["tag_name"])]
+        if not stable:
+            raise ValueError(f"{repo}: no stable action release found")
+        tag = max(stable, key=_version_parts)
+        if _version_parts(tag) <= _version_parts(pin["version"]):
+            continue
+        sha = _public_github(f"{repo}/commits/{tag}")["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError(f"{repo}: expected a full release SHA")
+        updates[repo] = (tag, sha)
+
+    def replace(match: re.Match[str]) -> str:
+        repo, previous, version = match.groups()
+        if repo not in updates:
+            return match[0]
+        pin = manifest["actions"][repo]
+        if previous != pin["sha"] or version != pin["version"]:
+            raise ValueError(f"{repo}: inconsistent version comment or SHA")
+        tag, sha = updates[repo]
+        return match[0][:match.start(2) - match.start()] + f"{sha} # {tag}"
+
+    patch: list[str] = []
+
+    def append_diff(path: Path, before: str, after: str) -> None:
+        name = path.relative_to(root).as_posix()
+        for line in difflib.unified_diff(before.splitlines(True), after.splitlines(True), "a/" + name, "b/" + name):
+            patch.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
+
+    if updates:
+        for path in _github_yaml_files(root):
+            before = path.read_text(encoding="utf-8")
+            append_diff(path, before, ACTION_WITH_VERSION.sub(replace, before))
+        for repo, (tag, sha) in updates.items():
+            manifest["actions"][repo].update(version=tag, sha=sha)
+        append_diff(manifest_path, manifest_path.read_text(encoding="utf-8"), json.dumps(manifest, indent=2) + "\n")
+    return "".join(patch)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--installed", choices=("native", "codeql", "release", "website", "all"))
-    parser.add_argument(
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--propose-actions", action="store_true", help="print a read-only stable release patch")
+    actions.add_argument(
         "--sync-actions", action="store_true",
         help="copy the workflows' action SHAs and version comments into config/toolchain.json, then validate",
     )
@@ -368,8 +457,15 @@ def main() -> int:
     errors = validate(args.root.resolve(), args.installed)
     if errors:
         for error in errors:
-            print(f"error: {error}")
+            print(f"error: {error}", file=sys.stderr if args.propose_actions else sys.stdout)
         return 1
+    if args.propose_actions:
+        try:
+            sys.stdout.write(action_proposal(args.root.resolve()))
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            print(f"action proposal failed: {error}", file=sys.stderr)
+            return 1
+        return 0
     print("Supply-chain contract: PASS")
     return 0
 

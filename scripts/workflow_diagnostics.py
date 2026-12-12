@@ -247,7 +247,7 @@ def doctor(root: Path = ROOT) -> dict:
             "pythonModules": {name: entry["available"] for name, entry in python_module_inventory(manifest).items()},
             "pythonModuleDetails": python_module_inventory(manifest),
             "pythonSelection": {"executable": sys.executable, "override": os.environ.get("VOCELLO_PYTHON"),
-                                "minimumVersion": "3.10", "meetsMinimum": sys.version_info >= (3, 10)},
+                                "minimumVersion": "3.11", "meetsMinimum": sys.version_info >= (3, 11)},
             "codex": codex_inventory(root),
             "antigravity": {"instructionsPresent": (root / "AGENTS.md").is_file(),
                             "websiteInstructionsPresent": (root / "website/AGENTS.md").is_file(),

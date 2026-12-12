@@ -1,7 +1,7 @@
 # Vocello QC v2 runtime "onnx": ONNX runners (ZIPA, SwiftF0) and the espeak-ng G2P job.
-# One requirement per line, each pinned with == (or an https direct reference).
+# Direct requirements use ==. Refresh the matching hashed .lock alongside changes.
 # Installed by: python3 scripts/qc.py runtimes setup --runtime onnx
-# into build/cache/qc/runtimes/onnx; a change here makes the venv stale until setup re-runs.
+# into a separate build/cache/qc/runtimes/locked/ directory for each environment.
 
 # --- agent C ---
 # SwiftF0 pitch. Wheels exist for CPython 3.14 on macOS arm64. swift-f0 0.3 bundles its model.onnx; soxr (LGPL) is not needed, as
@@ -29,3 +29,6 @@ espeakng-loader==0.2.4
 # its GPL/LGPL/BSD tri-license. Their versions key the Japanese G2P records (JAPANESE_READER).
 fugashi==1.5.2
 unidic-lite==1.0.8
+# Build the dictionary sdist without fetching an unpinned build backend.
+setuptools==84.0.0
+packaging==26.3

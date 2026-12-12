@@ -210,6 +210,7 @@ class TranscriptLaneTests(unittest.TestCase):
         self.layout.config.mkdir(parents=True)
         for name in ("detectors.json", "protocol.json"):
             shutil.copyfile(ROOT / "config/qc" / name, self.layout.config / name)
+        shutil.copytree(ROOT / "config/qc/runtimes", self.layout.runtime_requirements)
         runners = self.root / "scripts/qc/runners"
         runners.mkdir(parents=True)
         source = {"host": "huggingface", "repo": "a/b", "revision": "0" * 40,

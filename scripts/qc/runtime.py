@@ -1,7 +1,7 @@
 """Runtimes and the runner host: pinned venvs, one model subprocess at a time.
 
-`setup_runtime` builds `build/cache/qc/runtimes/<name>` (mlx, onnx, torch) as a
-venv of the pinned interpreter and installs `config/qc/runtimes/<name>.txt`.
+`setup_runtime` builds `build/cache/qc/runtimes/locked/<name>-<digest>` (mlx, onnx, torch) as a
+venv of the pinned interpreter and installs `config/qc/runtimes/<name>.lock`.
 
 `run_runner` sends the takes a model has not scored yet to its runner:
 
@@ -20,7 +20,6 @@ import fcntl
 import hashlib
 import json
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -33,24 +32,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from qc import store
+from qc import runtime_lock, store
 from qc.models import RUNTIMES, code_extracted, model_files, pins_digest, runner_source
 from qc.store import Layout
 
 RECEIPT = "qc-runtime.json"
-RECEIPT_SCHEMA = "vocello.qc.runtime/1"
+RECEIPT_SCHEMA = "vocello.qc.runtime/2"
 # The standalone CPython the v1 harness pinned (cpython-3.14.4+20260414). Setup
 # copies it under build/cache/qc/runtimes/python, so the v2 venvs never depend on
 # the v1 cache that the cleanup removes.
 LEGACY_INTERPRETER = "build/cache/delivery-analysis/external-models/audio-qc-python-3.14.4"
 SAMPLE_SECONDS = 0.5
-
-# name[extras]==version, an https direct reference, or a git URL pinned to a full commit.
-REQUIREMENT_RE = re.compile(
-    r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?"
-    r"(==[A-Za-z0-9.+!_-]+| @ https://\S+| @ git\+https://\S+@[0-9a-f]{40})(\s*;.*)?$"
-)
-ALLOWED_OPTIONS = ("--index-url", "--extra-index-url", "--find-links", "--only-binary", "--no-binary", "--pre")
 
 
 class RuntimeSetupError(RuntimeError):
@@ -101,101 +93,131 @@ def find_base_python(layout: Layout, *, copy_legacy: bool = True) -> tuple[Path,
     return Path(sys.executable), f"system-python-{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
 
 
-def parse_requirements(text: str) -> list[str]:
-    """The requirement lines of a runtime file; every package must be pinned."""
-
-    lines = []
-    for number, raw in enumerate(text.splitlines(), start=1):
-        line = raw.split(" #", 1)[0].strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("-"):
-            if not line.split("=", 1)[0].split(" ", 1)[0] in ALLOWED_OPTIONS:
-                raise RuntimeSetupError(f"line {number}: option not allowed: {line}")
-        elif not REQUIREMENT_RE.fullmatch(line):
-            raise RuntimeSetupError(f"line {number}: not pinned with == or an https direct reference: {line}")
-        lines.append(line)
-    return lines
+def runtime_lock_text(layout: Layout, runtime: str) -> str:
+    if runtime not in RUNTIMES:
+        raise RuntimeSetupError(f"unknown runtime: {runtime}")
+    try:
+        return runtime_lock.read(layout.runtime_requirements, runtime)
+    except (OSError, ValueError) as error:
+        raise RuntimeSetupError(f"{runtime}: invalid runtime lock ({error})") from error
 
 
-def pinned_versions(lines: list[str]) -> dict[str, str]:
-    pins = {}
-    for line in lines:
-        if line.startswith("-") or "==" not in line:
-            continue
-        name, version = line.split(";", 1)[0].split("==", 1)
-        name = re.sub(r"\[.*\]", "", name)
-        pins[canonical_package(name)] = version.strip()
-    return pins
-
-
-def canonical_package(name: str) -> str:
-    return re.sub(r"[-_.]+", "-", name).lower().strip()
+def environment_identity(layout: Layout, runtime: str) -> str:
+    return runtime_lock.fingerprint(runtime_lock_text(layout, runtime))
 
 
 def runtime_dir(layout: Layout, runtime: str) -> Path:
-    return layout.runtimes / runtime
+    return layout.runtimes / "locked" / f"{runtime}-{environment_identity(layout, runtime)[:16]}"
 
 
 def runtime_python(layout: Layout, runtime: str) -> Path:
-    """The python a runtime's runners use: its venv's."""
-
     return runtime_dir(layout, runtime) / "bin/python3"
 
 
-# --- setup and verify -------------------------------------------------------
-
 Runner = Callable[..., subprocess.CompletedProcess]
+PROBE = """
+import importlib.metadata as md, json, platform, sys
+target = dict(python=platform.python_version(), implementation=sys.implementation.name,
+              machine=platform.machine(), platform=sys.platform)
+if sys.argv[1] == "base":
+    import ensurepip
+    target["pip"] = ensurepip.version()
+else:
+    target["pip"] = md.version('pip')
+packages = []
+if sys.argv[1] == "installed":
+    import soundfile
+    target["libsndfile"] = soundfile.__libsndfile_version__
+    packages = [(d.metadata["Name"], d.version) for d in md.distributions()]
+print(json.dumps([target, packages]))
+"""
+
+
+def _inspect(python: Path, lock: str, run: Runner, *, stage: str) -> list[str]:
+    installed = stage == "installed"
+    probe = run([str(python), "-I", "-B", "-c", PROBE, stage],
+                check=False, capture_output=True, text=True)
+    if probe.returncode:
+        return ["cannot inspect the QC interpreter or its audio library"]
+    target, packages = json.loads(probe.stdout)
+    issues = [f"{key} is {target.get(key)}, pinned {value}" for key, value in runtime_lock.TARGET.items()
+              if (installed or key != "libsndfile") and target.get(key) != value]
+    if installed:
+        expected = {**runtime_lock.versions(lock), "pip": runtime_lock.TARGET["pip"]}
+        actual = {runtime_lock.canonical(k): v for k, v in packages}
+        if len(actual) != len(packages):
+            issues.append("duplicate installed distribution")
+        for name in sorted(expected.keys() | actual.keys()):
+            if actual.get(name) != expected.get(name):
+                issues.append(f"{name} is {actual.get(name, 'missing')}, pinned {expected.get(name, 'absent')}")
+        if run([str(python), "-I", "-m", "pip", "--isolated", "check"], check=False,
+               capture_output=True).returncode:
+            issues.append("pip check failed")
+    return issues
+
+
+def _receipt_fields(runtime: str, lock: str) -> dict[str, Any]:
+    return {"schema": RECEIPT_SCHEMA, "runtime": runtime, "target": runtime_lock.TARGET,
+            "lockSHA256": runtime_lock.digest(lock), "environmentSHA256": runtime_lock.fingerprint(lock)}
 
 
 def setup_runtime(layout: Layout, runtime: str, *, run: Runner = subprocess.run,
                   log: Callable[[str], None] = lambda message: print(message, file=sys.stderr)) -> dict[str, Any]:
-    if runtime not in RUNTIMES:
-        raise RuntimeSetupError(f"unknown runtime: {runtime}")
-    requirements = layout.runtime_requirements / f"{runtime}.txt"
-    text = requirements.read_text(encoding="utf-8")
-    lines = parse_requirements(text)
-    if not lines:
-        raise RuntimeSetupError(f"config/qc/runtimes/{runtime}.txt pins no package yet")
-    base, identity = find_base_python(layout)
+    lock = runtime_lock_text(layout, runtime)
     venv = runtime_dir(layout, runtime)
-    if not (venv / "bin/python3").is_file():
-        log(f"qc runtimes: creating the {runtime} venv from {identity}")
-        run([str(base), "-m", "venv", str(venv)], check=True)
-    log(f"qc runtimes: installing {len(lines)} pinned requirements into {runtime}")
-    run([str(venv / "bin/python3"), "-m", "pip", "install", "--disable-pip-version-check", "--no-input",
-         "-r", str(requirements)], check=True)
-    receipt = {"schema": RECEIPT_SCHEMA, "runtime": runtime, "interpreter": identity,
-               "requirementsSHA256": store.sha256_text(text), "createdAt": utc_now()}
-    store.write_json_atomic(venv / RECEIPT, receipt)
-    return receipt
+    python = venv / "bin/python3"
+    with run_lock(layout):
+        if (venv / RECEIPT).exists():
+            problems = verify_runtime(layout, runtime, run=run)
+            if problems:
+                raise RuntimeSetupError("; ".join(problems))
+            return store.read_json(venv / RECEIPT)
+        base, identity = find_base_python(layout)
+        if not python.is_file():
+            issues = _inspect(base, lock, run, stage="base")
+            if issues:
+                raise RuntimeSetupError("; ".join(issues))
+            log(f"qc runtimes: creating the {runtime} venv from {identity}")
+            run([str(base), "-I", "-m", "venv", str(venv)], check=True)
+        issues = _inspect(python, lock, run, stage="bootstrap")
+        if issues:
+            raise RuntimeSetupError("; ".join(issues))
+        install = [str(python), "-I", "-m", "pip", "--isolated", "install", "--disable-pip-version-check",
+                   "--no-input", "--require-hashes", "--no-build-isolation", "--only-binary=:all:"]
+        if "unidic-lite" in runtime_lock.versions(lock):
+            backend = venv / "build-requirements.lock"
+            backend.write_text("".join(row for row in lock.splitlines(keepends=True)
+                                       if row.partition("==")[0] in runtime_lock.BUILD_TOOLS), encoding="utf-8")
+            run([*install, "-r", str(backend)], check=True)
+            install.append("--no-binary=unidic-lite")
+        log(f"qc runtimes: installing the hashed {runtime} dependency graph")
+        manifest = venv / "requirements.lock"
+        manifest.write_text(lock, encoding="utf-8")
+        run([*install, "-r", str(manifest)], check=True)
+        issues = _inspect(python, lock, run, stage="installed")
+        if issues:
+            raise RuntimeSetupError("; ".join(issues))
+        receipt = {**_receipt_fields(runtime, lock), "interpreter": identity, "createdAt": utc_now()}
+        store.write_json_atomic(venv / RECEIPT, receipt)
+        return receipt
 
 
 def verify_runtime(layout: Layout, runtime: str, *, run: Runner = subprocess.run) -> list[str]:
-    """Problems with a runtime, empty when it matches its pins."""
-
-    venv = runtime_dir(layout, runtime)
-    python = venv / "bin/python3"
+    """Verify the recorded target, all packages, dependency consistency and libsndfile."""
+    try:
+        lock = runtime_lock_text(layout, runtime)
+    except RuntimeSetupError as error:
+        return [str(error)]
+    python = runtime_python(layout, runtime)
     if not python.is_file():
         return [f"{runtime}: no venv (run qc.py runtimes setup --runtime {runtime})"]
-    requirements = layout.runtime_requirements / f"{runtime}.txt"
-    text = requirements.read_text(encoding="utf-8")
-    problems = []
     try:
-        receipt = store.read_json(venv / RECEIPT)
+        receipt = store.read_json(runtime_dir(layout, runtime) / RECEIPT)
     except (OSError, ValueError):
         return [f"{runtime}: no setup receipt (re-run setup)"]
-    if receipt.get("requirementsSHA256") != store.sha256_text(text):
-        problems.append(f"{runtime}: the requirements changed since setup (re-run setup)")
-    listing = run([str(python), "-m", "pip", "list", "--format=json", "--disable-pip-version-check"],
-                  check=False, capture_output=True, text=True)
-    if listing.returncode != 0:
-        return problems + [f"{runtime}: pip list failed"]
-    installed = {canonical_package(item["name"]): item["version"] for item in json.loads(listing.stdout)}
-    for name, version in sorted(pinned_versions(parse_requirements(text)).items()):
-        if installed.get(name) != version:
-            problems.append(f"{runtime}: {name} is {installed.get(name, 'missing')}, pinned {version}")
-    return problems
+    if not isinstance(receipt, dict) or any(receipt.get(k) != v for k, v in _receipt_fields(runtime, lock).items()):
+        return [f"{runtime}: setup receipt does not match the lock"]
+    return [f"{runtime}: {issue}" for issue in _inspect(python, lock, run, stage="installed")]
 
 
 # --- the run lock -----------------------------------------------------------
@@ -268,7 +290,7 @@ def utc_now() -> str:
 
 
 def runner_identity(layout: Layout, model: dict[str, Any]) -> str:
-    """`runnerSHA256`: the digest of the runner sources, the model version and every pin.
+    """`runnerSHA256`: the digest of the runner sources, the environment, model version and every pin.
 
     The sources are the runner file, every `qc.*` module it imports (the phone
     and G2P runners reach `qc/phones.py` that way) and the shared runner helpers
@@ -278,7 +300,12 @@ def runner_identity(layout: Layout, model: dict[str, Any]) -> str:
     results, belongs to the scoring identity (`qc.detectors.scoring_identity`).
     """
 
+    try:
+        environment = environment_identity(layout, model["runtime"])
+    except RuntimeSetupError as error:
+        raise RunnerError(str(error)) from error
     payload = store.canonical_json({
+        "environmentSHA256": environment,
         "pins": pins_digest(model),
         "sources": {path.relative_to(layout.scripts).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                     for path in runner_sources(layout, model)},
@@ -380,7 +407,6 @@ def run_runner(
     options: dict[str, Any] | None = None,
     *,
     layout: Layout = Layout(),
-    python: Path | str | None = None,
     timeout: float | None = None,
     echo: Callable[[str], None] | None = None,
 ) -> RunnerReport:
@@ -406,10 +432,10 @@ def run_runner(
     if not pending:
         return report
 
-    python = Path(python) if python else runtime_python(layout, model["runtime"])
-    if not python.is_file():
-        raise RunnerError(f"{model['id']}: runtime {model['runtime']} is not set up "
-                          f"(run qc.py runtimes setup --runtime {model['runtime']})")
+    problems = verify_runtime(layout, model["runtime"])
+    if problems:
+        raise RunnerError("; ".join(problems))
+    python = runtime_python(layout, model["runtime"])
     model_dir = layout.model_dir(model["id"])
     for item in model_files(layout, model):
         if not item.destination.is_file() or item.destination.stat().st_size != item.pin["bytes"]:
@@ -471,6 +497,7 @@ def run_runner(
             report.ran += 1
         report.results[take["token"]] = result
     store.append_jsonl(output_dir / "runs.jsonl", {
+        "environmentSHA256": environment_identity(layout, model["runtime"]),
         "model": model["id"], "runnerSHA256": runner_sha, "takes": len(pending), "scored": report.ran,
         "peakRSSBytes": report.peak_rss_bytes, "memoryGB": model.get("memoryGB"), "seconds": report.seconds,
         "exitCode": report.exit_code, "timedOut": report.timed_out, "at": utc_now(),

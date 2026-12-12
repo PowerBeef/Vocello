@@ -955,7 +955,8 @@ def validate(repo_root: Path) -> list[str]:
     if "Packages/VocelloQwen3Core" not in project_file:
         errors.append("generated Xcode project does not route the owned runtime package")
     dependabot = (repo_root / ".github/dependabot.yml").read_text(encoding="utf-8")
-    if 'directory: "/Packages/VocelloQwen3Core"' not in dependabot:
+    swift_watch = dependabot.partition('package-ecosystem: "swift"')[2].partition("package-ecosystem:")[0]
+    if not re.search(r'^[ \t]+(?:directory:|-) "/Packages/VocelloQwen3Core"$', swift_watch, re.MULTILINE):
         errors.append("Dependabot does not cover the owned runtime package root")
     codeowners = (repo_root / ".github/CODEOWNERS").read_text(encoding="utf-8")
     if "/Packages/VocelloQwen3Core/" not in codeowners:

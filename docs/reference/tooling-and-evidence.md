@@ -66,10 +66,10 @@ rules they enforce:
   artifacts (gh, swiftlint, ruff, periphery and Sparkle's `sign_update` on demand, the last only
   in the `sparkle-feed` jobs of the release and rehearsal workflows; the Linux contracts job installs the
   `-linux-x86_64` shellcheck, ruff and swiftlint entries); numpy, pytest and pytest-xdist pip-pin to
-  the manifest and Pyright npm-pins to its `npmPins` entry; the website's Node and npm pin only their
-  major version (24 / 11). Dependabot proposes, the manifest and comment change together: on a
-  Dependabot action PR run `python3 scripts/supply_chain_contract.py --sync-actions` and push the
-  manifest to its branch; CI never writes back.
+  the manifest. Pyright uses its own integrity lock in `config/pyright` and must match `npmPins`.
+  Website Node and npm pin their major versions (24 / 11). The weekly dependency watch proposes
+  action SHAs, version comments and manifest changes in one review patch. CI never writes back.
+  Offline QC has separate target-specific [runtime locks](qc.md#models-and-runtimes).
 - **Exact-source releases.** `release_source_authority.py` proves a GitHub-verified annotated `v*` tag on
   the checked-out commit, containment in `origin/main` and a successful latest `CI required` run of a
   push to main. The tag's signer must also be listed: `releaseTagSigners` in

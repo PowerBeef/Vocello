@@ -194,8 +194,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
-          PYRIGHT_PIN="$(python3 -c "import json; print(json.load(open('config/toolchain.json'))['npmPins']['pyright']['version'])")"
-          npm install --global --no-audit --no-fund "pyright@${PYRIGHT_PIN}"
+          npm --prefix config/pyright ci --ignore-scripts --no-audit --no-fund
+          echo "$GITHUB_WORKSPACE/config/pyright/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Pyright fails on new findings
         if: ${{ !cancelled() && steps.pyright.outcome == 'success' }}

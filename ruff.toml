@@ -17,8 +17,8 @@
 # shebang and the executable bit disagree), RUF100 (219: noqa comments for rules not selected) and
 # flake8-pie PIE (5). They are style or bookkeeping, and each would add baseline entries.
 
-# Workflow scripts need Python 3.10 (scripts/select_python.py enforces it).
-target-version = "py310"
+# Workflow scripts need Python 3.11 (scripts/select_python.py enforces it).
+target-version = "py311"
 # Hooks and the interpreter bootstrap run under the host's bare python3, often the macOS
 # system Python 3.9 (pyrightconfig.json declares the same split).
 per-file-target-version = { "scripts/hooks/**/*.py" = "py39", "scripts/select_python.py" = "py39" }

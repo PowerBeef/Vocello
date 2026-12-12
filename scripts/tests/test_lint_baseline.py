@@ -400,7 +400,7 @@ class LintBaselineTests(unittest.TestCase):
         drifted = subprocess.CompletedProcess([], 0, stdout="pyright 1.1.400\n", stderr="")
         with mock.patch.object(MODULE.subprocess, "run", return_value=drifted), \
                 mock.patch.dict("os.environ", {"CI": "true"}):
-            with self.assertRaisesRegex(MODULE.LintBaselineError, "npm install --global pyright@1.1.414"):
+            with self.assertRaisesRegex(MODULE.LintBaselineError, "npm --prefix config/pyright ci --ignore-scripts"):
                 MODULE.check_version(self.root, "pyright")
 
     def test_committed_baselines_are_valid(self) -> None:

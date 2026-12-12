@@ -346,6 +346,7 @@ class RunnerHostTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
         self.layout = Layout(self.root)
+        shutil.copytree(ROOT / "config/qc/runtimes", self.layout.runtime_requirements)
         package = self.root / "scripts/qc"
         (package / "runners").mkdir(parents=True)
         (package / "__init__.py").write_text("")
@@ -368,8 +369,10 @@ class RunnerHostTests(unittest.TestCase):
         self.directory.cleanup()
 
     def run_model(self, model=None, takes=None, options=None, **kwargs):
-        return runtime.run_runner(model or model_entry(), takes or self.takes, options, layout=self.layout,
-                                  python=sys.executable, echo=self.lines.append, **kwargs)
+        with mock.patch.object(runtime, "runtime_python", return_value=Path(sys.executable)), \
+                mock.patch.object(runtime, "verify_runtime", return_value=[]):
+            return runtime.run_runner(model or model_entry(), takes or self.takes, options, layout=self.layout,
+                                      echo=self.lines.append, **kwargs)
 
     def runs_logged(self, model_id="asr.fixture"):
         return store.read_jsonl(self.layout.results_dir(model_id) / "runs.jsonl")
@@ -388,6 +391,7 @@ class RunnerHostTests(unittest.TestCase):
         logged = self.runs_logged()
         self.assertEqual(len(logged), 1)
         self.assertEqual(logged[0]["peakRSSBytes"], report.peak_rss_bytes)
+        self.assertEqual(logged[0]["environmentSHA256"], runtime.environment_identity(self.layout, "onnx"))
 
         again = self.run_model()
         self.assertEqual((again.ran, again.cached), (0, 3))
@@ -479,6 +483,14 @@ class RunnerHostTests(unittest.TestCase):
         report = self.run_model(model_entry(languages=["french", "english"]))
         self.assertEqual((report.ran, report.skipped), (2, 1))
 
+    def test_environment_change_invalidates_runner_cache_and_selects_a_new_venv(self):
+        identity = runtime.runner_identity(self.layout, model_entry())
+        path = runtime.runtime_dir(self.layout, "onnx")
+        lock = self.layout.runtime_requirements / "onnx.lock"
+        lock.write_text(lock.read_text() + "new-dependency==1 --hash=sha256:" + "a" * 64 + "\n")
+        self.assertNotEqual(runtime.runner_identity(self.layout, model_entry()), identity)
+        self.assertNotEqual(runtime.runtime_dir(self.layout, "onnx"), path)
+
     def test_missing_results_and_failures_are_reported(self):
         report = self.run_model(options={"skipToken": self.takes[1]["token"], "exitCode": 1})
         self.assertEqual(report.exit_code, 1)
@@ -499,6 +511,17 @@ class RunnerHostTests(unittest.TestCase):
             with self.assertRaises(runtime.LockBusy):
                 self.run_model()
         self.assertEqual(self.run_model().ran, 3)
+
+    def test_drift_blocks_uncached_work_but_does_not_require_an_install_for_cache_hits(self):
+        self.run_model(takes=self.takes[:1])
+        with mock.patch.object(runtime, "verify_runtime", return_value=["package drift"]) as verify:
+            cached = runtime.run_runner(model_entry(), self.takes[:1], layout=self.layout)
+            self.assertEqual(cached.cached, 1)
+            verify.assert_not_called()
+            with self.assertRaisesRegex(runtime.RunnerError, "package drift"):
+                runtime.run_runner(model_entry(), self.takes, layout=self.layout)
+            verify.assert_called_once_with(self.layout, "onnx")
+        self.assertEqual(len(self.runs_logged()), 1)
 
     def test_missing_model_files_or_runtime_refuse_to_start(self):
         shutil.rmtree(self.layout.models)
@@ -629,15 +652,19 @@ class RuntimeTests(unittest.TestCase):
     def tearDown(self):
         self.directory.cleanup()
 
-    def test_requirements_must_be_pinned(self):
-        lines = runtime.parse_requirements("# header\nnumpy==2.4.6\nonnxruntime==1.23.0  # inline\n"
-                                           "--extra-index-url https://download.example/whl\n"
-                                           f"examplepkg @ git+https://github.com/example/examplepkg@{REVISION}\n")
-        self.assertEqual(runtime.pinned_versions(lines), {"numpy": "2.4.6", "onnxruntime": "1.23.0"})
-        for bad in ("numpy\n", "numpy>=2\n", "-e .\n", "--trusted-host example.com\n",
-                    "examplepkg @ git+https://github.com/example/examplepkg@main\n"):
-            with self.subTest(bad), self.assertRaises(runtime.RuntimeSetupError):
-                runtime.parse_requirements(bad)
+    def test_requirements_must_match_hashed_entries(self):
+        folder = self.layout.runtime_requirements
+        row = "numpy==2.4.6 --hash=sha256:" + "a" * 64 + "\n"
+        (folder / "onnx.lock").write_text(row)
+        for bad in ("numpy", "numpy>=2", "--extra-index-url https://example.org", "numpy==2.4.7", "-e ."):
+            (folder / "onnx.txt").write_text(bad)
+            with self.subTest(bad=bad), self.assertRaises(runtime.RuntimeSetupError):
+                runtime.runtime_lock_text(self.layout, "onnx")
+        (folder / "onnx.txt").write_text("numpy==2.4.6")
+        for bad in ("", row + row, row.rstrip()[:-1], "numpy==2.4.6"):
+            (folder / "onnx.lock").write_text(bad)
+            with self.subTest(bad=bad), self.assertRaises(runtime.RuntimeSetupError):
+                runtime.runtime_lock_text(self.layout, "onnx")
 
     def test_base_python_copies_the_pinned_interpreter_once(self):
         legacy = self.root / runtime.LEGACY_INTERPRETER
@@ -657,26 +684,60 @@ class RuntimeTests(unittest.TestCase):
 
     def test_setup_and_verify_with_a_stubbed_pip(self):
         requirements = self.layout.runtime_requirements / "onnx.txt"
-        requirements.write_text("# onnx\nnumpy==2.4.6\n")
+        requirements.write_text("numpy==2.4.6\n")
+        lock = "numpy==2.4.6 --hash=sha256:" + "a" * 64 + "\n"
+        requirements.with_suffix(".lock").write_text(lock)
         calls = []
+        target = dict(runtime.runtime_lock.TARGET)
+        packages = [["NumPy", "2.4.6"], ["pip", target["pip"]]]
 
         def fake_run(command, **kwargs):
             calls.append(command)
-            if command[1:3] == ["-m", "venv"]:
-                (Path(command[3]) / "bin").mkdir(parents=True)
-                (Path(command[3]) / "bin/python3").write_text("")
-            if "list" in command:
-                return subprocess.CompletedProcess(command, 0, json.dumps([{"name": "NumPy", "version": "2.4.6"}]), "")
-            return subprocess.CompletedProcess(command, 0, "", "")
+            if "venv" in command:
+                (Path(command[-1]) / "bin").mkdir(parents=True)
+                (Path(command[-1]) / "bin/python3").write_text("")
+            return subprocess.CompletedProcess(command, 0, json.dumps([target, packages]), "")
 
         receipt = runtime.setup_runtime(self.layout, "onnx", run=fake_run, log=lambda message: None)
-        self.assertEqual(receipt["requirementsSHA256"], store.sha256_text(requirements.read_text()))
-        self.assertIn("-r", calls[-1])
+        self.assertEqual(receipt["lockSHA256"], store.sha256_text(lock))
+        self.assertIn("--require-hashes", next(cmd for cmd in calls if "install" in cmd))
         self.assertEqual(runtime.verify_runtime(self.layout, "onnx", run=fake_run), [])
-        requirements.write_text("# onnx\nnumpy==2.4.7\n")
+        self.assertEqual(runtime.setup_runtime(self.layout, "onnx", run=fake_run), receipt)
+        self.assertEqual(sum("install" in cmd for cmd in calls), 1)
+        packages.append(["stray", "1"])
+        target["libsndfile"] = "1.2.1"
         problems = runtime.verify_runtime(self.layout, "onnx", run=fake_run)
-        self.assertTrue(any("requirements changed" in problem for problem in problems))
-        self.assertTrue(any("pinned 2.4.7" in problem for problem in problems))
+        self.assertTrue(any("stray" in problem for problem in problems))
+        self.assertTrue(any("libsndfile" in problem for problem in problems))
+        requirements.write_text("numpy==2.4.7\n")
+        self.assertIn("does not match", runtime.verify_runtime(self.layout, "onnx", run=fake_run)[0])
+
+    def test_report_renderer_rejects_unreviewable_sources_and_target_drift(self):
+        target = runtime.runtime_lock.TARGET
+        env = {"sys_platform": target["platform"], "platform_machine": target["machine"],
+               "implementation_name": target["implementation"], "python_full_version": target["python"]}
+        url = "https://files.pythonhosted.org/test.whl"
+        download = {"archive_info": {"hashes": {"sha256": "a" * 64}}, "url": url}
+        report = {"version": "1", "pip_version": target["pip"], "environment": env, "install": [
+            {"metadata": {"name": "Example_Pkg", "version": "1"}, "download_info": download}]}
+        self.assertEqual(runtime.runtime_lock.render(report), "example-pkg==1 --hash=sha256:" + "a" * 64 + "\n")
+        for bad in ("file:///local.whl", url + ".tar.gz", "https://example.org/test.whl"):
+            download["url"] = bad
+            with self.assertRaises(ValueError):
+                runtime.runtime_lock.render(report)
+        download["url"] = url
+        env["platform_machine"] = "x86_64"
+        with self.assertRaises(ValueError):
+            runtime.runtime_lock.render(report)
+
+    def test_setup_refuses_wrong_interpreter_before_creating_venv(self):
+        shutil.copytree(ROOT / "config/qc/runtimes", self.layout.runtime_requirements, dirs_exist_ok=True)
+        target = {**runtime.runtime_lock.TARGET, "python": "3.11.0"}
+        fake = mock.Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps([target, []]), ""))
+        with self.assertRaisesRegex(runtime.RuntimeSetupError, "python is 3.11.0"):
+            runtime.setup_runtime(self.layout, "mlx", run=fake)
+        fake.assert_called_once()
+        self.assertFalse(runtime.runtime_dir(self.layout, "mlx").exists())
 
     def test_setup_refuses_an_unknown_runtime(self):
         with self.assertRaisesRegex(runtime.RuntimeSetupError, "unknown runtime"):
@@ -684,7 +745,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_setup_refuses_an_empty_requirements_file(self):
         (self.layout.runtime_requirements / "torch.txt").write_text("# header only\n")
-        with self.assertRaisesRegex(runtime.RuntimeSetupError, "pins no package"):
+        with self.assertRaisesRegex(runtime.RuntimeSetupError, "invalid runtime lock"):
             runtime.setup_runtime(self.layout, "torch", run=mock.Mock(), log=lambda message: None)
 
 
@@ -798,7 +859,7 @@ class RepositoryTests(unittest.TestCase):
     def test_runtime_requirement_files_parse(self):
         for name in runtime.RUNTIMES:
             with self.subTest(name):
-                runtime.parse_requirements((ROOT / f"config/qc/runtimes/{name}.txt").read_text())
+                runtime.runtime_lock_text(Layout(ROOT), name)
 
     def test_private_store_is_git_ignored(self):
         if shutil.which("git") is None or not (ROOT / ".git").exists():

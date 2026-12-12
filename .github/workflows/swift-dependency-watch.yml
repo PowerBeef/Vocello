@@ -55,3 +55,23 @@ jobs:
             ${{ runner.temp }}/swift-dependency-watch.md
           if-no-files-found: error
           retention-days: 14
+
+      - name: Propose coordinated GitHub Action updates
+        run: |
+          set -euo pipefail
+          patch="$RUNNER_TEMP/action-updates.patch"
+          python3 scripts/supply_chain_contract.py --propose-actions > "$patch"
+          if [[ -s "$patch" ]]; then
+            git apply --check "$patch"
+            echo "Review the coordinated action patch before updating any pin." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No newer stable action releases found." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Retain action patch
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: action-proposal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/action-updates.patch
+          if-no-files-found: error
+          retention-days: 14

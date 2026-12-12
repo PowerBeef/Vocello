@@ -52,6 +52,7 @@ def temporary_layout(root: Path) -> Layout:
     layout.config.mkdir(parents=True)
     for name in ("detectors.json", "protocol.json"):
         shutil.copyfile(ROOT / "config/qc" / name, layout.config / name)
+    shutil.copytree(ROOT / "config/qc/runtimes", layout.runtime_requirements)
     registry = store.read_json(ROOT / "config/qc/models.json")
     registry["models"] = [model for model in registry["models"] if model["runner"] in RUNNERS
                           and model.get("role", "primary") == "primary"]

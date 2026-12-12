@@ -11,6 +11,7 @@ import textwrap
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "supply_chain_contract.py"
@@ -39,7 +40,7 @@ class SupplyChainContractTests(unittest.TestCase):
         )
         (self.root / ".github/dependabot.yml").write_text(
             "\n".join(f'  - package-ecosystem: "{eco}"' for eco in ("github-actions", "npm", "swift"))
-            + '\n    directory: "/Packages/VocelloQwen3Core"\n',
+            + '\n    directories:\n      - "/Packages/VocelloQwen3Core"\n      - "/Packages/VocelloMetal4Core"\n',
             encoding="utf-8",
         )
         (self.root / "website/package.json").write_text(json.dumps({
@@ -55,6 +56,52 @@ class SupplyChainContractTests(unittest.TestCase):
             "native": native or {}, "release": {}, "website": {},
             "actions": actions,
         }), encoding="utf-8")
+
+    def test_action_proposal_is_read_only_coordinated_and_applicable(self) -> None:
+        workflow = self.root / ".github/workflows/ci.yml"
+        original = workflow.read_text()
+        composite = self.root / ".github/actions/test/action.yml"
+        composite.parent.mkdir(parents=True)
+        composite.write_text(f"  - uses: actions/checkout/subpath@{self.sha} # v4\n")
+        releases = [{"tag_name": tag, "draft": False, "prerelease": tag == "v8.0.0"}
+                    for tag in ("codeql-bundle-v9.0.0", "v4.9.0", "v4.10.0", "v8.0.0", "v6.0.0-rc.1")]
+
+        def public(path):
+            if "commits/" in path:
+                self.assertEqual(path, "actions/checkout/commits/v4.10.0")
+                return {"sha": "b" * 40}
+            return releases if "checkout" in path else [{"tag_name": "v3.1.0", "draft": False, "prerelease": False}]
+
+        with mock.patch.object(module, "_public_github", side_effect=public):
+            patch = module.action_proposal(self.root)
+            self.assertEqual(workflow.read_text(), original)
+            self.assertEqual(module.validate(self.root), [])
+            subprocess.run(["git", "apply", "-"], input=patch, text=True, cwd=self.root, check=True)
+            self.assertEqual(module.validate(self.root), [])
+            self.assertIn("b" * 40 + " # v4.10.0", composite.read_text())
+            self.assertIn("b" * 40 + " # v4.10.0", workflow.read_text())
+            self.assertEqual(module.action_proposal(self.root), "")
+
+    def test_action_proposal_refuses_invalid_commit(self) -> None:
+        release = {"tag_name": "v5.0.0", "prerelease": False, "draft": False}
+        with mock.patch.object(module, "_public_github", side_effect=[[release], {"sha": "main"}]):
+            with self.assertRaisesRegex(ValueError, "full release SHA"):
+                module.action_proposal(self.root)
+
+    def test_pyright_lock_requires_matching_pin_and_integrity(self) -> None:
+        directory = self.root / "config/pyright"
+        directory.mkdir()
+        pins = {"npmPins": {"pyright": {"version": "1.2.3"}}}
+        package = {"dependencies": {"pyright": "1.2.3"}}
+        entry = {"version": "1.2.3", "integrity": "sha512-" + "a" * 86 + "=="}
+        lock = {"lockfileVersion": 3, "packages": {"": package, "node_modules/pyright": entry}}
+        (directory / "package.json").write_text(json.dumps(package))
+        (directory / "package-lock.json").write_text(json.dumps(lock))
+        self.assertEqual(module.pyright_lock_errors(self.root, pins), [])
+        self.assertTrue(module.pyright_lock_errors(self.root, {}))
+        for field, invalid in (("version", "1.2.4"), ("integrity", "wrong")):
+            (directory / "package-lock.json").write_text(json.dumps(lock).replace(entry[field], invalid))
+            self.assertTrue(module.pyright_lock_errors(self.root, pins))
 
     def test_valid_fixture_passes(self) -> None:
         self.assertEqual(module.validate(self.root), [])

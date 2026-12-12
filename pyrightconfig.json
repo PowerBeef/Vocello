@@ -16,8 +16,12 @@
       "extraPaths": ["scripts/hooks", "scripts"]
     },
     {
+      "root": "scripts/select_python.py",
+      "pythonVersion": "3.9"
+    },
+    {
       "root": "scripts",
-      "pythonVersion": "3.10",
+      "pythonVersion": "3.11",
       "extraPaths": ["scripts"]
     }
   ]

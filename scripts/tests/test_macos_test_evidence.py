@@ -9,8 +9,12 @@ import os
 import shlex
 import sys
 import unittest
+from pathlib import Path
 
 from shell_stubs import LaneShell
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lib import metal_test_evidence as metal, xctest_summary  # noqa: E402
 
 COMPLETE = """Test Suite 'Selected tests' started at now.
 Test Case '-[ExampleTests testExample]' passed (0.001 seconds).
@@ -47,6 +51,45 @@ cmd_metal_test {args}
         self.assertNotIn("require_quiet_host", shell.names())
         [verdict] = shell.build.rglob("verdict.txt")
         self.assertIn("metal_summary=0", verdict.read_text())
+
+    def test_ci_cannot_select_installed_models_or_record_a_filtered_receipt(self):
+        for args in ("--installed --ci", "--record-receipt --only Test", "--record-receipt --ci"):
+            shell, result = self.lane(args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("swift", shell.names())
+
+    def test_gpu_result_requires_both_dispatches_and_an_identical_fallback(self):
+        def summary(*verdicts):
+            names = (*metal.GPU_TESTS, metal.NAX_TEST, "MetalTests/testCPU")
+            return xctest_summary.summarize(
+                runtime_log(*[(name.replace("/", " "), result) for name, result in zip(names, verdicts)]),
+                require_complete=True,
+            )
+
+        source = {"packageSHA256": "1" * 64, "xcode": "27.2", "swift": "6.4.2"}
+        receipt, direct = metal.validate(summary(*(["passed"] * 4)), source)
+        self.assertTrue(direct)
+        self.assertEqual(receipt["passed"], 4)
+        for unavailable in (summary("skipped", "skipped", "skipped", "passed"),
+                            summary("passed", "passed", "skipped", "passed")):
+            self.assertFalse(metal.validate(unavailable, source, fallback=receipt)[1])
+            for invalid in (None, {}, dict(receipt, passed=3), dict(receipt, skipped=False),
+                            dict(receipt, packageSHA256="2" * 64), dict(receipt, testsSHA256="3" * 64),
+                            dict(receipt, xcode="27.1"), dict(receipt, swift="6.4.1")):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    metal.validate(unavailable, source, fallback=invalid)
+        for partial in (summary("passed", "skipped", "passed", "passed"),
+                        summary("failed", "skipped", "skipped", "passed"),
+                        summary("skipped", "skipped", "skipped", "failed"),
+                        summary("passed", "passed", "skipped", "failed"),
+                        summary("skipped", "skipped", "skipped", "skipped"),
+                        summary("passed"), summary("skipped", "skipped", "passed")):
+            with self.assertRaises(ValueError):
+                metal.validate(partial, source, fallback=receipt)
+        shell, result = self.lane("--ci", log=COMPLETE)
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("missing required Metal", result.stderr)
+        self.assertNotIn("--installed", shell.calls_to("swift")[0])
 
     def test_installed_requires_host_and_selection_is_literal(self):
         for args in ("--installed", "--only '.*'"):

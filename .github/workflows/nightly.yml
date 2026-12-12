@@ -3,7 +3,7 @@ name: Nightly
 # The cold and complete passes behind push CI: a cold run of the Thread
 # Sanitizer subset (push CI's macos-tsan job runs it on its warm cache and has
 # blocked every Swift push since 2026-09-14, config/tsan-policy.json), the
-# complete Python suite including quarantined tests, and cold foundation
+# synthetic Metal 4 package, Python suite including quarantined tests, and cold foundation
 # compiles of both platforms. Failure opens (or refreshes) one issue labelled
 # `nightly`; this workflow itself blocks no commit or push, and no retry is
 # automatic. The report-only jobs file no issue: coverage (line coverage of the
@@ -51,6 +51,30 @@ jobs:
           path: build/artifacts/macos/tests/tsan-*/
           if-no-files-found: warn
           retention-days: 14
+
+  metal-tests:
+    name: Synthetic Metal 4 package
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Native toolchain
+        uses: ./.github/actions/native-toolchain
+        with:
+          metal: "true"
+      - name: Run the standalone synthetic Metal 4 suite
+        run: scripts/macos_test.sh metal-test --ci
+      - name: Retain Metal test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/artifacts/macos/tests/mac-metal-*/
+          if-no-files-found: warn
+          retention-days: 7
 
   python-full:
     name: Python suite (complete)
@@ -277,9 +301,9 @@ jobs:
 
   report:
     name: Open or refresh the nightly issue
-    needs: [tsan, python-full, foundation-cold]
+    needs: [tsan, metal-tests, python-full, foundation-cold]
     # BKL-90: failure() alone skips report when a runner abandons a job without emitting failure.
-    if: ${{ always() && !cancelled() && (needs.tsan.result != 'success' || needs.python-full.result != 'success' || needs.foundation-cold.result != 'success') }}
+    if: ${{ always() && !cancelled() && (needs.tsan.result != 'success' || needs.metal-tests.result != 'success' || needs.python-full.result != 'success' || needs.foundation-cold.result != 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

@@ -178,6 +178,9 @@ Lane notes:
 - **UI lanes take over the Mac** (`scripts/ui_test.sh macos smoke|perf|benchmark`): announced window
   only, backgrounded (short command yield in Codex, `WaitMsBeforeAsync: 500` in Antigravity,
   never `&`). Poll through completion. Run UI benchmark first in a sitting.
+- **For CI without full GPU support**, refresh `config/metal4-synthetic-receipt.json` after Metal
+  package changes with `scripts/macos_test.sh metal-test --record-receipt` on an Apple10+ Mac
+  using the pinned toolchain. See [Metal 4 tests](docs/reference/testing-runbook.md#metal-4-package-tests).
 - **Refused benchmark takes stand** as product outcomes; seeds never move (2026-11-15).
 - **Website checks** run `npm --prefix website run check` with Chromium and WebKit. Inspect
   `doctor` first. Browser downloads need approval. Follow the [project-local setup](website/README.md#commands).

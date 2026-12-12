@@ -55,6 +55,22 @@ The lane keeps stdout, diagnostic stderr, a parsed XCTest summary and terminal c
 all-skipped and incomplete selections fail. Check the skip count for hardware or fixture gaps
 before claiming specific coverage. These tests cannot qualify performance or memory.
 
+The full local synthetic lane requires every test to pass. Run
+`scripts/macos_test.sh metal-test --record-receipt` on an Apple10+ Mac with the pinned Xcode
+and Swift after changing the package. Review and stage `config/metal4-synthetic-receipt.json`
+with the change. The receipt binds package sources, shaders, tests, manifest, toolchain,
+test names and counts. The command checks for input drift during the run. Focused and
+installed-model runs cannot update it.
+
+The required Mac push job and the nightly Metal job run `metal-test --ci`. They compile and
+run the synthetic package on the runner. A complete execution needs no fallback. When both
+hardware checks (shader compilation and Philox dispatch) skip, or only the Apple10 NAX
+case skips, CI requires the matching reviewed Mac receipt and reports the skipped count.
+The run keeps the actual runner counts and execution route in `metal-execution.json`.
+An absent receipt on that route, a failed case, a missing hardware check or a changed
+test set blocks it. The receipt is a source-bound local result reviewed with the code.
+It cannot establish that the hosted runner executed the skipped tests. CI cannot write it.
+
 ## Agent QA shortcuts
 
 Use [Codex setup](development-workflow.md#codex-setup-and-tool-routing) and the eight entries

@@ -258,8 +258,10 @@ Stage explicit assigned paths, check the staged diff, run the commit lint and co
 
 `scripts/ci/classify_changes.py` supplies shared routing. The local router adds a synthetic
 `metal-test` for changes to `.swift`, `.metal` or `.h` under `Packages/VocelloMetal4Core/`.
-This extra package test is separate from the deterministic Mac bundles and the static
-`scripts/dev.sh ci` sequence. `scripts/dev.sh check` compiles the affected XCUITest bundles through
+The static `scripts/dev.sh ci` sequence and the required Mac push job also run it. After
+package changes run `scripts/macos_test.sh metal-test --record-receipt` on an Apple10+ Mac
+using the pinned Xcode. Include the [source-bound receipt](testing-runbook.md#metal-4-package-tests)
+with the change so CI can account for an unavailable GPU. `scripts/dev.sh check` compiles the affected XCUITest bundles through
 `scripts/build_ui_test_bundles.sh` when UI-test sources or `project.yml` change; it never runs them.
 It also builds the `vocello` executable (`./scripts/build.sh cli --version`, CI's command) when a
 source the CLI links changes (`Sources/VocelloCLI`, the cores, `Packages/`) or `project.yml` does:
@@ -439,7 +441,7 @@ tests; a test that outgrows its lane moves, it does not slow every push. `pytest
 | `changes` | ubuntu | always | seconds |
 | `contracts` | ubuntu | always | about 1 min: the action-pin check (`supply_chain_contract.py`) first, then the complete deterministic contract gate (`check_project_inputs.sh --python none`: product contracts, invariants, privacy scan, work authority, benchmark history), then the shellcheck, ruff, SwiftLint and Pyright gates, each failing on findings absent from `config/lint-baseline/` (`scripts/lint_baseline.py`) |
 | `python` | ubuntu | Python paths, contracts, workflow files | 3 to 4 min: product and tooling tests; research tests when routed |
-| `macos-tests` | xcode-27 | never on a pull request; Swift compile inputs, build configs, the lane's own scripts and the `scripts/` modules their Python imports; also macOS XCUITest sources (`macos_ui`), which run only the bundle compile | cached DerivedData; macOS bundles, CLI identity (`-Onone`, same settings as the bundles, about 30 s), then `build_ui_test_bundles.sh macos --gate` compiles the macOS XCUITest bundle in the same arena (build only) |
+| `macos-tests` | xcode-27 | never on a pull request; Swift compile inputs, build configs, the lane's own scripts and the `scripts/` modules their Python imports; also macOS XCUITest sources (`macos_ui`), which run only the bundle compile | cached DerivedData, macOS bundles, standalone synthetic Metal tests on the Swift route, CLI identity (`-Onone`, same settings as the bundles, about 30 s), then `build_ui_test_bundles.sh macos --gate` compiles the macOS XCUITest bundle in the same arena (build only) |
 | `macos-tsan` | xcode-27 | never on a pull request; the `swift` lane only (never `macos_ui`) | cached `macos-tsan` DerivedData; `scripts/macos_test.sh tsan`, the deterministic core bundles under ThreadSanitizer, blocking since 2026-09-14 (`config/tsan-policy.json`); 5 to 11 min on a second runner |
 | `ios-compile` | xcode-27 | never on a pull request; iOS compile inputs (`ios`) or iOS XCUITest-only sources (`ios_ui`) | cached DerivedData; `ios` runs `build_foundation_targets.sh ios --incremental` at `-Onone` (`QVOICE_FOUNDATION_SWIFT_OPTIMIZATION`) then `build_ui_test_bundles.sh ios --gate` unsigned in the same arena; `ios_ui` skips foundation targets and compiles only the iOS XCUITest bundles (build only) |
 | `website` | ubuntu | `website/` | about 1 min |
@@ -478,7 +480,8 @@ new dependency graph or broad recompile) refreshes the store while keeping gener
 shared package checkout has its own cache keyed on the two
 `Package.resolved` digests. `scripts/ci/restore_mtimes.py` gives tracked files their commit mtimes
 so Xcode's task signatures hit. Dispatch with `cold: true` to skip the restore. `nightly.yml` (04:00
-UTC and on dispatch) runs a cold pass of the TSan subset (`tsan`), the complete Python suite
+UTC and on dispatch) runs a cold pass of the TSan subset (`tsan`), the synthetic Metal suite
+(`metal-tests`), the complete Python suite
 (`python-full`) and cold compiles of both platforms (`foundation-cold`, which compiles both the
 macOS and iOS apps plus policy tests optimized `-O wholemodule` with warnings as errors); a failure keeps one open issue labelled `nightly`,
 titled "Nightly lane failing", commenting on it rather than filing a second

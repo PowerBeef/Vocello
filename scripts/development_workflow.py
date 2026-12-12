@@ -509,7 +509,8 @@ def check_plan(paths: list[str], *, scoped: bool = False) -> dict:
     if lanes["swift"]:
         # A swift lane that schedules nothing verifies nothing: fall back to the whole lane.
         commands.extend(swift_test_commands(paths) or [[*MACOS_TESTS]])
-    if any(p.startswith("Packages/VocelloMetal4Core/") and p.endswith((".swift", ".metal", ".h"))
+    if any((p.startswith("Packages/VocelloMetal4Core/") and p.endswith((".swift", ".metal", ".h")))
+           or p in {"scripts/lib/metal_test_evidence.py", "config/metal4-synthetic-receipt.json"}
            for p in paths):
         commands.append(["scripts/macos_test.sh", "metal-test"])
     if builds_cli(paths):
@@ -541,6 +542,7 @@ CI_COMMANDS: list[list[str]] = [
     ["python3", "scripts/lint_baseline.py", "swiftlint"],
     ["python3", "scripts/lint_baseline.py", "pyright"],
     ["scripts/macos_test.sh", "test"],
+    ["scripts/macos_test.sh", "metal-test"],
     ["scripts/macos_test.sh", "tsan"],
     CLI_BUILD,
     ["./scripts/build_foundation_targets.sh", "ios", "--incremental"],

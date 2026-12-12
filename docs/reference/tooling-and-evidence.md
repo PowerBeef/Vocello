@@ -48,7 +48,9 @@ rules they enforce:
   report-only jobs and `xcode-preview.yml` gate nothing and file no issue.
 - Ordinary CI never executes XCUITest, a model or a device. It compiles `VocelloiOS`, the policy-test
   bundle and all four XCUITest bundles (`VocelloMacUI`, `VocelloiOSUI`, `VocelloiOSPurchaseUI`,
-  `VocelloiOSCandidateUI`) and runs the macOS deterministic bundles; `repo_invariants.sh`
+  `VocelloiOSCandidateUI`) and runs the macOS deterministic bundles and standalone synthetic
+  Metal suite. The [Metal test runbook](testing-runbook.md#metal-4-package-tests) defines
+  the source-bound local receipt for GPU capability skips on CI. `repo_invariants.sh`
   check 2 forbids execution in any workflow (`test-without-building`, `scripts/ui_test.sh`, an
   `xcodebuild`/`xcb_run` `test` action), not compilation.
 - Generated files (`docs/ROADMAP.md`, the documentation index `docs/INDEX.md`, the production model

@@ -34,6 +34,17 @@ def ui_run(root: Path, name: str, *, passed: bool, log: str = "") -> Path:
     return run
 
 
+def passing_mac_run(run: Path) -> None:
+    run.mkdir(parents=True)
+    (run / "verdict.txt").write_text("test_build=0\ncore=0\nruntime=0\ncore_summary=0\nruntime_summary=0\n")
+    for suite in ("core", "runtime"):
+        (run / f"{suite}.test-results.json").write_text(json.dumps({
+            "schemaVersion": 1, "complete": True, "consistent": True,
+            "counts": {"total": 1, "passed": 1, "failed": 0, "skipped": 0},
+            "tests": [{"suite": suite, "test": "testReady", "verdict": "passed"}],
+        }))
+
+
 class LaneLedgerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -61,19 +72,23 @@ class LaneLedgerTests(unittest.TestCase):
 
     def test_a_deterministic_run_is_named_from_its_directory(self) -> None:
         run = self.root / "build/artifacts/macos/tests/mac-test-20261018-112808"
-        run.mkdir(parents=True)
-        (run / "verdict.txt").write_text("test_build=0\ncore=0\nruntime=0\ncore_summary=0\nruntime_summary=0\n")
+        passing_mac_run(run)
         entry = LEDGER.entry_for(run)
         self.assertEqual(entry["lane"], "macos-deterministic")
         self.assertEqual(entry["verdict"], "PASS")
+
+    def test_missing_claimed_summary_cannot_count_as_a_pass(self) -> None:
+        run = self.root / "build/artifacts/macos/tests/mac-test-20261018-112808"
+        passing_mac_run(run)
+        (run / "runtime.test-results.json").unlink()
+        self.assertEqual(LEDGER.entry_for(run)["verdict"], "incomplete")
 
     def test_metal_runs_are_separate_from_deterministic_and_shipped_runs(self) -> None:
         self.assertEqual(LEDGER.lane_name(Path("mac-metal-20261211-190000-abcdefgh"), None), "macos-metal")
 
     def test_a_shipped_configuration_run_is_its_own_lane(self) -> None:
         run = self.root / "build/artifacts/macos/tests/mac-shipped-20261019-020000"
-        run.mkdir(parents=True)
-        (run / "verdict.txt").write_text("test_build=0\ncore=0\nruntime=0\ncore_summary=0\nruntime_summary=0\n")
+        passing_mac_run(run)
         entry = LEDGER.entry_for(run)
         self.assertEqual(entry["lane"], "macos-shipped-config")
         self.assertEqual(entry["verdict"], "PASS")

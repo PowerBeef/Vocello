@@ -35,6 +35,10 @@ class CheckPlanTests(unittest.TestCase):
         joined = commands(MODULE.check_plan([prefix + "Sources/X.swift", prefix + "Sources/K.metal"]))
         self.assertEqual(joined.count("scripts/macos_test.sh metal-test"), 1)
         self.assertIn("scripts/macos_test.sh test", joined)
+        for path in (prefix + "Sources/K.metal", prefix + "Tests/XCTest.swift",
+                     "config/metal4-synthetic-receipt.json", "scripts/lib/metal_test_evidence.py"):
+            with self.subTest(path=path):
+                self.assertEqual(commands(MODULE.check_plan([path])).count("scripts/macos_test.sh metal-test"), 1)
         self.assertNotIn("scripts/macos_test.sh metal-test", commands(MODULE.check_plan([prefix + "README.md"])))
         with mock.patch.object(MODULE, "run_commands") as run:
             self.assertEqual(MODULE.main(["test", "--metal", "--only", "MimiCodecMetal4Tests"]), 0)
@@ -585,6 +589,7 @@ class CommandRunnerTests(unittest.TestCase):
             "python3 scripts/supply_chain_contract.py --installed website",
             "./scripts/check_project_inputs.sh",
             "scripts/macos_test.sh test",
+            "scripts/macos_test.sh metal-test",
             "scripts/macos_test.sh tsan",
             "./scripts/build_foundation_targets.sh ios --incremental",
             "./scripts/build_ui_test_bundles.sh all --gate",

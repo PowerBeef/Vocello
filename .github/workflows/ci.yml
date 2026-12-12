@@ -253,6 +253,8 @@ jobs:
 
       - name: Native toolchain
         uses: ./.github/actions/native-toolchain
+        with:
+          metal: "true"
 
       - name: Compute cache key
         id: key
@@ -310,6 +312,10 @@ jobs:
         run: |
           set -o pipefail
           scripts/macos_test.sh test 2>&1 | tee "$RUNNER_TEMP/deterministic.log"
+
+      - name: Verify the standalone synthetic Metal 4 suite
+        if: needs.changes.outputs.swift == 'true'
+        run: scripts/macos_test.sh metal-test --ci
 
       - name: Report Main Thread Checker findings
         if: always() && needs.changes.outputs.swift == 'true'

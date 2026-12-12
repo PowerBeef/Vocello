@@ -43,6 +43,13 @@ class RoutingTests(unittest.TestCase):
         lanes = MODULE.classify(["scripts/project_generation.py"])
         self.assertTrue(lanes["swift"] and lanes["ios"] and lanes["python"])
 
+    def test_standalone_metal_inputs_require_the_swift_job(self) -> None:
+        for path in ("Packages/VocelloMetal4Core/Sources/Test/Shaders/K.metal",
+                     "Packages/VocelloMetal4Core/Tests/Test/GPUTests.swift",
+                     "scripts/lib/metal_test_evidence.py", "config/metal4-synthetic-receipt.json"):
+            with self.subTest(path=path):
+                self.assertTrue(MODULE.classify([path])["swift"])
+
     def test_tsan_policy_routes_to_swift_lane(self) -> None:
         lanes = MODULE.classify(["config/tsan-policy.json"])
         self.assertTrue(lanes["swift"])

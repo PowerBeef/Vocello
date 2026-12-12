@@ -7,7 +7,7 @@
 #
 # usage:
 #   scripts/macos_test.sh preflight [--strict-models]  # Xcode + app + dSYMs + model status
-#   scripts/macos_test.sh metal-test [--only Class[/test]] [--installed]
+#   scripts/macos_test.sh metal-test [--only Class[/test]] [--installed] | [--ci | --record-receipt]
 #                                                    # Metal 4 XCTest, synthetic by default, no downloads
 #   scripts/macos_test.sh core-test [--only A,B] [--repeat N]
 #                                                    # VocelloCoreTests (core + host-runnable iOS policy, no models)
@@ -944,7 +944,8 @@ EOF
 cmd_metal_test() {
   local package="$ROOT_DIR/Packages/VocelloMetal4Core" cache="$QVOICE_SWIFTPM_METAL4_CACHE"
   local only="" installed=0 status=0 summary=0 out
-  local -a flags=(--build-system native --configuration release -Xswiftc -enable-testing)
+  local action=require before="" verifier="$SCRIPT_DIR/lib/metal_test_evidence.py"
+  local -a flags=(--configuration release -Xswiftc -enable-testing)
   while (( $# )); do
     case "$1" in
       --only)
@@ -952,9 +953,16 @@ cmd_metal_test() {
           || die "metal-test --only expects Class or Class/testMethod"
         only="$2"; shift 2 ;;
       --installed) installed=1; shift ;;
+      --ci|--record-receipt)
+        [[ "$action" == require ]] || die "choose one Metal evidence mode"
+        if [[ "$1" == --ci ]]; then action=ci; else action=record; fi
+        shift ;;
       *) die "unknown metal-test argument '$1'" ;;
     esac
   done
+  if [[ "$action" != require ]] && [[ -n "$only" || "$installed" == 1 ]]; then
+    die "Metal CI checks and receipts require a full synthetic run"
+  fi
   if (( installed )); then
     require_quiet_host macos-metal-tests || die "installed Metal tests need a quiet host"
   else
@@ -970,6 +978,9 @@ cmd_metal_test() {
   mkdir -p "$QVOICE_ARTIFACTS_MACOS/tests"
   out="$(mktemp -d "$QVOICE_ARTIFACTS_MACOS/tests/mac-metal-$(date +%Y%m%d-%H%M%S)-XXXXXXXX")"
   note "metal-test: ${only:-all} (installed=$installed) · ${out##*/}"
+  if [[ -z "$only" && "$installed" == 0 ]]; then
+    before="$(python3 "$verifier" fingerprint)" || return 3
+  fi
   acquire_native_lock "macos-test:swiftpm-metal4" || return 1
   if ensure_swiftpm_scratch_location "$package" "$cache"; then
     run_with_deadline "$(mac_test_deadline_seconds)" "$out/metal.log" \
@@ -990,6 +1001,9 @@ counts = json.loads(Path(sys.argv[1]).read_text())["counts"]
 print("metal-test:", counts["passed"], "passed,", counts["failed"], "failed,", counts["skipped"], "skipped")
 sys.exit(3 if not counts["passed"] or counts["failed"] else 0)
 PYTHON
+  fi
+  if [[ -n "$before" ]] && (( status == 0 && summary == 0 )); then
+    python3 "$verifier" "$action" --before "$before" --summary "$out/metal.test-results.json" || summary=$?
   fi
   printf 'metal=%s\nmetal_summary=%s\ninstalled=%s\nselection=%s\n' \
     "$status" "$summary" "$installed" "${only:-all}" > "$out/verdict.txt"

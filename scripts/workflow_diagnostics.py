@@ -307,7 +307,7 @@ def screenshot_inventory(run_directory: Path) -> dict:
     return {"readOnly": True, "indexed": len(data["screenshots"]), "positions": groups}
 
 
-def _valid_test_summary(summary: dict) -> bool:
+def valid_test_summary(summary: dict) -> bool:
     """Check the recorded rows, totals and optional runner trailers together."""
     tests, counts = summary.get("tests"), summary.get("counts")
     if (summary.get("complete") is not True or summary.get("consistent") is not True
@@ -519,7 +519,7 @@ def triage(run_directory: Path) -> dict:
     valid_summaries: set[str] = set()
     for path in test_files:
         summary = read_json(path.name)
-        if summary is None or not _valid_test_summary(summary):
+        if summary is None or not valid_test_summary(summary):
             issues.append(f"incomplete or inconsistent test summary: {path.name}")
         else:
             valid_summaries.add(path.name)

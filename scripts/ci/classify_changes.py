@@ -130,6 +130,7 @@ MACOS_LANE_SCRIPTS = ("scripts/project_generation.py", "scripts/macos_test.sh", 
                       "scripts/generate_cli_scheme.py", "scripts/generate_ios_logic_scheme.py",
                       "scripts/build_output_policy.py", "scripts/cli_version_contract.py",
                       "scripts/ci/restore_mtimes.py", "scripts/lib/xctest_summary.py",
+                      "scripts/lib/metal_test_evidence.py", "config/metal4-synthetic-receipt.json",
                       "scripts/lib/storage_preflight.py", "scripts/build_ui_test_bundles.sh")
 # Inputs of the iOS generic compile (and its UI-test bundle) besides the sources themselves.
 IOS_BUILD_SCRIPTS = ("scripts/project_generation.py", "scripts/build_foundation_targets.sh", "scripts/regenerate_project.sh",

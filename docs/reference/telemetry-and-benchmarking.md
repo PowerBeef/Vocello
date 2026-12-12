@@ -408,6 +408,12 @@ All `--label` values are opaque privacy-safe identifiers matching
 `[A-Za-z0-9][A-Za-z0-9._-]{0,95}`. Use a short slug such as `release-QA`; never put a prompt,
 voice description, username, path, or free-form note in a label.
 
+In a checkout, direct CLI runs resolve one installed interpreter through `scripts/select_python.py`
+for summary, delivery and history helpers. `--delivery` checks that its analyzer and NumPy load
+before clearing diagnostics or generating. An invalid `VOCELLO_PYTHON` stops the run. Use
+`scripts/dev.sh doctor --json` to check the installed tools. `--no-summary` and `--telemetry off`
+skip those helpers. Without checkout scripts the CLI retains local results.
+
 ### 4.1 Release QA engine net (macOS)
 
 From [`macos-release-qa.md`](macos-release-qa.md) step 3 — run when `Sources/` engine code changed:

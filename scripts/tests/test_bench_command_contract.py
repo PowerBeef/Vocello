@@ -40,6 +40,15 @@ class BenchCommandSourceContractTests(unittest.TestCase):
         self.assertIn("duplicate values are not allowed", validator)
         self.assertNotIn("skip unknown mode", self.source)
 
+    def test_analysis_preflight_precedes_diagnostic_cleanup_and_runtime(self) -> None:
+        selection = self.source.index("try CLIBenchmarkRun.analysisPython(")
+        self.assertLess(selection, self.source.index("try clearDiagnosticsIfSafe("))
+        self.assertLess(selection, self.source.index("let runtime = try await CLIRuntime.bootstrap("))
+        self.assertEqual(self.source.count("python: python,"), 5)
+        self.assertNotIn('"python3", script.path', self.source)
+        self.assertNotIn('"python3", publisher.path', self.source)
+        self.assertNotIn('"python3", historyScript.path', self.source)
+
     def test_current_run_prosody_precedes_summary_and_receives_manifest(self) -> None:
         manifest = self.source.index("try writeResultsManifest(")
         prosody_call = self.source.index("try runDeliveryProsodyAnalysis(", manifest)

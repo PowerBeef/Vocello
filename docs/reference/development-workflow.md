@@ -427,10 +427,13 @@ repository shim (`scripts/lib/python-bin`) first on `PATH`, so every `python3` o
 validators and of the Python suite runs on the selected interpreter. The release preflight, the
 lanes and a direct call therefore reach the gate with the right interpreter without going through
 `scripts/dev.sh`, even when the shell's bare `python3` has no pytest.
-Use `VOCELLO_PYTHON=/absolute/path/to/python3 scripts/dev.sh ...` for an explicit interpreter;
-this changes only that invocation, with no global PATH or package installation, and an explicit
-interpreter never falls back to another. `doctor --json`
-reports the selected executable, installed test-package versions and their pin compatibility.
+Direct `vocello bench` runs in this checkout also resolve `scripts/select_python.py` once
+for the summary, delivery and history helpers. They check delivery analysis before clearing
+diagnostics. `--no-summary` and `--telemetry off` skip those Python helpers.
+To choose an interpreter for a single invocation, use
+`VOCELLO_PYTHON=/absolute/path/to/python3 scripts/dev.sh ...`. An unavailable override stops
+the command. Selection leaves the host PATH and installed packages unchanged.
+`scripts/dev.sh doctor --json` reports the executable, package versions and pin compatibility.
 Keep CI's declared Python environment; a missing local package is a prerequisite failure, not a
 reason to skip tests. Other standalone `python3` commands still use the caller's shell environment.
 

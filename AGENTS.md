@@ -158,7 +158,8 @@ scripts/dev.sh triage RUN_DIR --screenshots --json    # one-based positions and 
 
 Full tooling requires Python 3.11+. `scripts/select_python.py` and hooks retain 3.9 bootstrap
 compatibility. `scripts/dev.sh` selects an installed interpreter and prefers project-local
-Pyright when present. QC runners use separate hash-locked environments in
+Pyright when present. In a checkout, direct `vocello bench` also selects one interpreter
+for its summary, delivery and history helpers. QC runners use separate hash-locked environments in
 `build/cache/qc/runtimes/locked/`. A lock or target change invalidates matching cache hits.
 Read [the refresh procedure](docs/reference/qc.md#models-and-runtimes) before a dependency change.
 

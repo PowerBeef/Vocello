@@ -28,6 +28,44 @@ public final class CLIBenchmarkRun {
 
     deinit { try? directory.close() }
 
+    /// All analysis helpers for one bench use the same installed interpreter.
+    /// With no checkout selector, keep standalone tools on the caller's PATH.
+    public static func analysisPython(for script: URL, deliveryAnalyzer: URL?) throws -> String {
+        let selector = script.resolvingSymlinksInPath().deletingLastPathComponent()
+            .appendingPathComponent("select_python.py")
+        var python = "python3"
+        if FileManager.default.fileExists(atPath: selector.path) {
+            let select = Process()
+            select.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            select.arguments = ["python3", selector.path]
+            let output = Pipe()
+            select.standardOutput = output
+            try select.run()
+            let bytes = output.fileHandleForReading.readDataToEndOfFile()
+            select.waitUntilExit()
+            guard select.terminationStatus == 0,
+                  let path = String(data: bytes, encoding: .utf8)?.trimmingCharacters(in: .newlines),
+                  path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else {
+                throw CLIError(.configError, "Benchmark Python selection failed. Check scripts/dev.sh doctor --json.")
+            }
+            python = path
+        }
+        if let deliveryAnalyzer {
+            // Load the analyzer and its NumPy dependency without touching a take.
+            let probe = Process()
+            probe.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            probe.arguments = [python, deliveryAnalyzer.path, "--help"]
+            probe.standardOutput = FileHandle.nullDevice
+            probe.standardError = FileHandle.nullDevice
+            try probe.run()
+            probe.waitUntilExit()
+            guard probe.terminationStatus == 0 else {
+                throw CLIError(.configError, "Delivery analysis could not start. Check the project Python and NumPy.")
+            }
+        }
+        return python
+    }
+
     public static func resolveDelivery(_ tokens: [String]) throws -> [DeliveryInstructionCell] {
         guard !tokens.isEmpty else { throw CLIError(.usageError, "Specify at least one delivery cell.") }
         var seen: Set<String> = []

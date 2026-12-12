@@ -9,6 +9,48 @@ import VocelloDesktopCore
 /// `generate` option helpers (compiled into this bundle by path), plus where the
 /// CLI finds its trust anchors (SEC-09).
 final class CLIArgumentsTests: XCTestCase {
+    func testBenchPythonUsesOneSelectedPathAndRefusesUnavailableAnalysis() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("bench tools " + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let summarizer = root.appendingPathComponent("summary.py")
+        let analyzer = root.appendingPathComponent("delivery analyzer.py")
+        let selector = root.appendingPathComponent("select_python.py")
+        XCTAssertEqual(try CLIBenchmarkRun.analysisPython(for: summarizer, deliveryAnalyzer: nil), "python3")
+        try "pass".write(to: summarizer, atomically: true, encoding: .utf8)
+        let alias = root.appendingPathComponent("nested/alias.py")
+        try FileManager.default.createDirectory(at: alias.deletingLastPathComponent(), withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: summarizer)
+        // The selected wrapper adds an argument that ambient python3 never
+        // supplies, even when both names resolve to the same interpreter.
+        let wrapper = root.appendingPathComponent("python fixture")
+        try """
+        #!/bin/sh
+        exec /usr/bin/env python3 "$@" --selected-fixture
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
+        try """
+        from pathlib import Path
+        print(Path(__file__).with_name("python fixture"))
+        """.write(to: selector, atomically: true, encoding: .utf8)
+        try """
+        import sys
+        if sys.argv[1:] != ["--help", "--selected-fixture"]:
+            raise SystemExit(1)
+        """.write(to: analyzer, atomically: true, encoding: .utf8)
+        let python = try CLIBenchmarkRun.analysisPython(for: alias, deliveryAnalyzer: analyzer)
+        XCTAssertTrue(python.hasSuffix("/python fixture"))
+        try "raise SystemExit(1)".write(to: selector, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try CLIBenchmarkRun.analysisPython(for: summarizer, deliveryAnalyzer: nil)) { error in
+            XCTAssertEqual((error as? CLIError)?.code, .configError)
+        }
+        try "import sys\nprint(sys.executable)".write(to: selector, atomically: true, encoding: .utf8)
+        try "raise SystemExit(2)".write(to: analyzer, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try CLIBenchmarkRun.analysisPython(for: summarizer, deliveryAnalyzer: analyzer)) { error in
+            XCTAssertEqual((error as? CLIError)?.code, .configError)
+        }
+    }
+
     func testBenchRunExcludesOverlappingUseOfTheSameDataDirectory() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

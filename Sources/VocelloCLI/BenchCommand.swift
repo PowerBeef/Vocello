@@ -449,6 +449,23 @@ enum BenchCommand {
             }
             deliveryArchive = archive
         }
+        let historyPublisher = (!noSummary && !telemetryOff) ? locateHistoryPublisher() : nil
+        let summarizerScript = (!noSummary && !telemetryOff) ? locateSummarizer() : nil
+        guard historyPublisher == nil || summarizerScript != nil else {
+            throw CLIError(.configError, "benchmark publisher is available but the telemetry summarizer is missing")
+        }
+        let prosodyScript: URL?
+        if deliveryArchive != nil, summarizerScript != nil {
+            guard let script = locateDeliveryProsodyAnalyzer() else {
+                throw CLIError(.configError, "delivery prosody script not found")
+            }
+            prosodyScript = script
+        } else {
+            prosodyScript = nil
+        }
+        let python = try summarizerScript.map {
+            try CLIBenchmarkRun.analysisPython(for: $0, deliveryAnalyzer: prosodyScript)
+        } ?? "python3"
         if !args.flag("keep") {
             try clearDiagnosticsIfSafe(dataDir: resolvedDataDir, force: args.flag("force"))
         }
@@ -462,10 +479,8 @@ enum BenchCommand {
             : diagDir
                 .appendingPathComponent("benchmark-runs", isDirectory: true)
                 .appendingPathComponent(runID, isDirectory: true)
-        let historyPublisher = (!noSummary && !telemetryOff) ? locateHistoryPublisher() : nil
-        let summarizerScript = (!noSummary && !telemetryOff) ? locateSummarizer() : nil
         if let historyPublisher {
-            try captureHistorySourceSnapshot(publisher: historyPublisher, artifactDirectory: historyArtifactDir)
+            try captureHistorySourceSnapshot(python: python, publisher: historyPublisher, artifactDirectory: historyArtifactDir)
         } else if !noSummary, !telemetryOff {
             note("benchmark registry unavailable outside a Vocello checkout; local results will be retained")
         }
@@ -740,11 +755,9 @@ enum BenchCommand {
             // Prosody must be generated from this run's immutable results manifest
             // before aggregation so the summary includes it and stale shared WAVs
             // can never enter the current run's evidence.
-            if let deliveryArchive {
-                guard let prosodyScript = locateDeliveryProsodyAnalyzer() else {
-                    throw CLIError(.configError, "delivery prosody script not found from \(FileManager.default.currentDirectoryPath)")
-                }
+            if let deliveryArchive, let prosodyScript {
                 try runDeliveryProsodyAnalysis(
+                    python: python,
                     script: prosodyScript,
                     diagnostics: diagDir,
                     resultsManifest: deliveryArchive.appendingPathComponent("bench-results.json"),
@@ -800,11 +813,9 @@ enum BenchCommand {
         // Publication is deliberately last: an optional TTFC probe is still part
         // of this command's success contract, so it must not be able to fail after
         // a tracked PASS record has already been created.
-        if let historyPublisher {
-            guard let summarizerScript else {
-                throw CLIError(.configError, "benchmark publisher is available but the telemetry summarizer is missing")
-            }
+        if let historyPublisher, let summarizerScript {
             try prepareEngineHistoryEvidence(
+                python: python,
                 publisher: historyPublisher,
                 artifactDirectory: historyArtifactDir,
                 diagnostics: diagDir,
@@ -816,6 +827,7 @@ enum BenchCommand {
                     : "memory-qualification"
             )
             try runSummarizer(
+                python: python,
                 script: summarizerScript,
                 diagnostics: diagDir,
                 evidenceManifest: historyArtifactDir.appendingPathComponent("benchmark-evidence.json"),
@@ -823,6 +835,7 @@ enum BenchCommand {
                 label: label
             )
             try recordEngineHistory(
+                python: python,
                 historyScript: historyPublisher.deletingLastPathComponent()
                     .appendingPathComponent("benchmark_history.py"),
                 artifactDirectory: historyArtifactDir
@@ -1119,6 +1132,7 @@ enum BenchCommand {
     }
 
     private static func runSummarizer(
+        python: String,
         script: URL,
         diagnostics: URL,
         evidenceManifest: URL,
@@ -1129,7 +1143,7 @@ enum BenchCommand {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         var pargs = [
-            "python3", script.path, diagnostics.path,
+            python, script.path, diagnostics.path,
             "--run-id", runID,
             "--evidence-manifest", evidenceManifest.path,
             "--engine-only",
@@ -1163,13 +1177,13 @@ enum BenchCommand {
         return CLIRuntime.findUpwards(relativePath: rel, from: cwd)
     }
 
-    private static func captureHistorySourceSnapshot(publisher: URL, artifactDirectory: URL) throws {
+    private static func captureHistorySourceSnapshot(python: String, publisher: URL, artifactDirectory: URL) throws {
         try FileManager.default.createDirectory(at: artifactDirectory, withIntermediateDirectories: true)
         let snapshot = artifactDirectory.appendingPathComponent("benchmark-source.json")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = [
-            "python3", publisher.path, "snapshot", "--output", snapshot.path,
+            python, publisher.path, "snapshot", "--output", snapshot.path,
             "--crash-scope", "macos",
         ]
         let errorPipe = Pipe()
@@ -1186,6 +1200,7 @@ enum BenchCommand {
     }
 
     private static func prepareEngineHistoryEvidence(
+        python: String,
         publisher: URL,
         artifactDirectory: URL,
         diagnostics: URL,
@@ -1197,7 +1212,7 @@ enum BenchCommand {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         var arguments = [
-            "python3", publisher.path, publisherSubcommand,
+            python, publisher.path, publisherSubcommand,
             "--artifact-dir", artifactDirectory.path,
             "--snapshot", artifactDirectory.appendingPathComponent("benchmark-source.json").path,
             "--platform", "macos",
@@ -1232,6 +1247,7 @@ enum BenchCommand {
     }
 
     private static func recordEngineHistory(
+        python: String,
         historyScript: URL,
         artifactDirectory: URL
     ) throws {
@@ -1241,7 +1257,7 @@ enum BenchCommand {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = [
-            "python3", historyScript.path, "record",
+            python, historyScript.path, "record",
             "--artifact-dir", artifactDirectory.path,
         ]
         let outputPipe = Pipe()
@@ -1498,6 +1514,7 @@ enum BenchCommand {
     }
 
     private static func runDeliveryProsodyAnalysis(
+        python: String,
         script: URL,
         diagnostics: URL,
         resultsManifest: URL,
@@ -1507,7 +1524,7 @@ enum BenchCommand {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         var pargs = [
-            "python3", script.path, diagnostics.path,
+            python, script.path, diagnostics.path,
             "--results-manifest", resultsManifest.path,
         ]
         if let profilePath, !profilePath.isEmpty {
@@ -1728,8 +1745,9 @@ enum BenchCommand {
         WAV runs without instrumentation.
         Raw telemetry lands in <data>/diagnostics; each run's immutable manifest
         and publication evidence land in diagnostics/benchmark-runs/<runID>.
-        Repository summary/history tools run unless telemetry is off or the CLI is
-        outside a Vocello checkout; local WAVs and bench-results.json are retained.
+        In a checkout, summary and history use the project Python selector.
+        Delivery analysis needs NumPy. With --no-summary or telemetry off, the
+        CLI skips those helpers and keeps local WAVs and bench-results.json.
 
         Bench measures RTF, decode time, memory and audio QC. The --ttfc probe
         times CLI submission to the first stream event with preview PCM disabled.

@@ -293,7 +293,9 @@ use `MacStudioLongFormPlatformHooks` for long-form projects. Both run under the 
 On the 4.0 candidate, the engine width preference allows groups of up to four lines or
 consecutive unsaved segments on mid- and high-memory Macs. The first item can stream a
 preview. Every item retains its own Fast QC, telemetry and completion status. Floor-tier
-Macs and single remaining items use the sequential path. See
+Macs and single remaining items use the sequential path. Retry Failed and Retry Remaining
+keep the entire script and reuse the original row positions. Failed takes advance their
+own seeds. Pending takes keep their seeds, and retries leave saved audio alone. See
 [long-form execution](long-form-generation.md#planning-and-execution-on-main).
 Long-form additionally plans segments, joins
 them into one WAV, and lands a single project row in History. Resume and per-segment regeneration

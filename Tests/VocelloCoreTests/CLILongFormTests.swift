@@ -152,11 +152,11 @@ final class CLILongFormTests: XCTestCase {
     // MARK: - The apps' runner's outcome
 
     private func segment(
-        _ index: Int, _ status: DesktopLongFormSegment.Status, qcPassed: Bool? = true, finish: String? = "eos"
+        _ index: Int, _ status: DesktopLongFormSegment.Status, qcPassed: Bool? = true, finish: String? = "eos", id: UUID? = UUID()
     ) -> DesktopLongFormSegment {
         DesktopLongFormSegment(
             index: index, segmentID: "s\(index)", boundary: "sentence", intendedPauseMilliseconds: 300,
-            seed: UInt64.max - UInt64(index), status: status, generationID: UUID(),
+            seed: UInt64.max - UInt64(index), status: status, generationID: id,
             audioPath: status == .saved ? "/takes/\(index).wav" : nil, durationSeconds: status == .saved ? 2 : nil,
             finishReason: status == .saved ? finish : nil, qcPassed: status == .pending ? nil : qcPassed,
             qcRequiredFailures: qcPassed == false ? ["pause_budget"] : [], qcWarnings: [],
@@ -201,7 +201,7 @@ final class CLILongFormTests: XCTestCase {
         let start = CLILongFormProject.Outcome(baseSeed: 7, planDigest: "digest")
         let completed = CLILongFormProject.report(
             outcome(.completed, [segment(0, .saved, finish: "max_tokens"), segment(1, .saved)]),
-            into: start, lastSubmitted: nil, signalled: false
+            into: start, signalled: false
         )
         XCTAssertTrue(completed.completed)
         XCTAssertEqual(completed.segments.map(\.effectiveSeed), [String(UInt64.max), String(UInt64.max - 1)])
@@ -216,7 +216,7 @@ final class CLILongFormTests: XCTestCase {
         let rejected = CLILongFormProject.report(
             outcome(.failed, [segment(0, .saved), segment(1, .failed, qcPassed: false), segment(2, .pending)],
                     failure: .segmentQCRejected(index: 1)),
-            into: start, lastSubmitted: nil, signalled: false
+            into: start, signalled: false
         )
         guard case .failed(let error, let code, let signalled)? = rejected.stop else { return XCTFail("failed") }
         XCTAssertEqual(code, .qcRejected)
@@ -224,20 +224,60 @@ final class CLILongFormTests: XCTestCase {
         XCTAssertEqual((error as? CLIError)?.detail?["segment"], .integer(1))
         XCTAssertEqual(rejected.segments.count, 1, "the kept take stays reported")
         XCTAssertNotNil(rejected.generationID, "the rejected take is named")
+        let missing = CLILongFormProject.report(
+            outcome(.failed, [segment(0, .failed, id: nil), segment(1, .saved)], failure: .segmentQCRejected(index: 0)),
+            into: start, signalled: false
+        )
+        XCTAssertNil(missing.generationID)
+        let refused = segment(1, .failed, qcPassed: false)
+        let mixed = CLILongFormProject.report(
+            outcome(.failed, [segment(0, .failed), refused], failure: .segmentQCRejected(index: 1)),
+            into: start, signalled: false
+        )
+        XCTAssertEqual(mixed.generationID, refused.generationID)
+        guard case .failed(let mixedError, .qcRejected, _)? = mixed.stop else { return XCTFail() }
+        XCTAssertEqual((mixedError as? CLIError)?.detail?["segment"], .integer(1))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recovered = CLILongFormProject.report(
+            outcome(.failed, [segment(2, .saved), segment(1, .failed), segment(0, .saved)],
+                    failure: .segmentQCRejected(index: 1)),
+            into: start, signalled: false
+        )
+        let manifest = try CLILongFormProject.writeRecoveryIndex(recovered, in: directory)
+        let data = try JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any]
+        let retainedRows = try XCTUnwrap(data?["segments"] as? [[String: Any]])
+        XCTAssertEqual(retainedRows.compactMap { $0["index"] as? Int }, [0, 2])
+        XCTAssertTrue(retainedRows.allSatisfy { $0["text"] == nil })
+        let existing = try Data(contentsOf: manifest)
+        XCTAssertThrowsError(try CLILongFormProject.writeRecoveryIndex(missing, in: directory))
+        XCTAssertEqual(try Data(contentsOf: manifest), existing)
+        let extra = directory.appendingPathComponent("changed.wav")
+        try Data([3, 2, 1]).write(to: extra)
+        CLILongFormProject.discardEmptyFolder(directory)
+        XCTAssertEqual(try Data(contentsOf: extra), Data([3, 2, 1]))
+        XCTAssertEqual(try Data(contentsOf: manifest), existing)
+        try FileManager.default.removeItem(at: manifest)
+        CLILongFormProject.discardEmptyFolder(directory)
+        XCTAssertEqual(try Data(contentsOf: extra), Data([3, 2, 1]))
+        try FileManager.default.removeItem(at: extra)
+        CLILongFormProject.discardEmptyFolder(directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
 
         let joined = CLILongFormProject.report(
-            outcome(.failed, [segment(0, .saved)], failure: .joinedQCRejected), into: start, lastSubmitted: UUID(),
+            outcome(.failed, [segment(0, .saved)], failure: .joinedQCRejected), into: start,
             signalled: false
         )
         guard case .failed(_, .qcRejected, _)? = joined.stop else { return XCTFail("the join's QC") }
         XCTAssertNil(joined.generationID, "the join, not a take, failed")
 
         let interrupted = CLILongFormProject.report(
-            outcome(.cancelled, [segment(0, .cancelled)]), into: start, lastSubmitted: nil, signalled: true
+            outcome(.cancelled, [segment(0, .cancelled)]), into: start, signalled: true
         )
         guard case .cancelled? = interrupted.stop else { return XCTFail("a signal is an interrupt") }
         let engineStop = CLILongFormProject.report(
-            outcome(.cancelled, [segment(0, .cancelled)]), into: start, lastSubmitted: nil, signalled: false
+            outcome(.cancelled, [segment(0, .cancelled)]), into: start, signalled: false
         )
         guard case .engine(let stopped)? = engineStop.stop else { return XCTFail("no signal: the engine stopped it") }
         XCTAssertEqual(stopped, CLIEngineCancellation(reason: .memoryPressure))

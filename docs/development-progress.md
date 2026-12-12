@@ -40,9 +40,10 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   after pairing. Check `scripts/ios_device.sh connection` before a lane. Instruments remains
   wired. On `2e3278a7` the physical iPhone passed the local engine and short cold/warm
   XCUITest benchmarks over Wi-Fi, with all three captures reviewed and history unchanged.
-  Never use or operate iPhone Mirroring. The first remediation covers unique batch
-  destinations, CLI output identity and verified replay. Next, retain partial batch results
-  through failures and retries before proceeding to lifecycle and evidence checks.
+  Never use or operate iPhone Mirroring. `543f4261` protects batch output ownership and
+  CLI replay. A local offline CLI rerun rejected changed audio in all three replay cases
+  and accepted both path identity controls. The next fixes preserve partial batch results,
+  source indices, verified segment bytes and retries. Lifecycle and recovery checks follow.
 - **QC continuity.** `scripts/dev.sh qc runtimes verify` checks the installed environments.
   The new runner and G2P identities invalidate previous cache hits. The synthetic feature checks
   matched across environments. They establish no full model, quality or threshold equivalence.

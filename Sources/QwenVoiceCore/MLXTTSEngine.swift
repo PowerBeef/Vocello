@@ -6,6 +6,53 @@ import Synchronization
 internal import VocelloMetal4Core
 import VocelloQwen3Core
 
+/// Batch offsets refer to the submitted array. A consumer can stop the
+/// remaining publications independently of failures already seen on earlier
+/// slots. Neither stop nor failure invalidates a successful sibling.
+public struct GenerationBatchFailure: LocalizedError {
+    public let failures: [Int: any Error]
+    public let consumerError: (any Error)?
+    public let consumerIndex: Int?
+    public let stopped: Bool
+    public let fatalIndex: Int?
+
+    public init(
+        failures: [Int: any Error],
+        consumerError: (any Error)? = nil,
+        consumerIndex: Int? = nil,
+        stopped: Bool = false,
+        fatalIndex: Int? = nil
+    ) {
+        self.failures = failures
+        self.consumerError = consumerError
+        self.consumerIndex = consumerIndex
+        self.stopped = stopped
+        self.fatalIndex = fatalIndex
+    }
+
+    public var primary: (any Error)? {
+        consumerError ?? fatalIndex.flatMap { failures[$0] } ?? failures.keys.min().flatMap { failures[$0] }
+    }
+
+    public var errorDescription: String? { primary?.localizedDescription }
+
+    /// A later stop cannot change a refusal already recorded for another take.
+    func reason(at index: Int, cancelled: Bool) -> GenerationTerminalReason {
+        if failures[index] != nil { return .failed }
+        return cancelled || stopped ? .cancelled : .superseded
+    }
+
+    func terminal(
+        at index: Int, id: UUID, cancelled: Bool, cancellationReason: GenerationCancellationReason?
+    ) -> GenerationEvent {
+        if let failure = failures[index] { return .failed(failure.localizedDescription) }
+        let reason = reason(at: index, cancelled: cancelled)
+        return .cancelled(GenerationCancellationSummary(
+            generationID: id, reason: reason == .superseded ? .superseded : (cancellationReason ?? .user)
+        ))
+    }
+}
+
 /// Engine-protocol-level error type. Adopted by every conformer of
 /// `TTSEngine` and by every throwing function on that protocol once the
 /// typed-throws sweep is complete. Conformers catch downstream typed
@@ -2293,9 +2340,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     /// failure, so the runtime actor's record of one on the loaded model is
     /// consulted as well.
     @discardableResult
-    private func unloadAfterCapturedRuntimeFailureIfNeeded(_ error: Error) async -> Bool {
+    private func unloadAfterCapturedRuntimeFailureIfNeeded(_ error: Error, fatalBatchFault: Bool = false) async -> Bool {
         if let metal4Engine {
-            guard Self.requiresUnloadAfterFailure(error) || Self.isFatalMetal4Error(error) else {
+            guard fatalBatchFault || Self.requiresUnloadAfterFailure(error) || Self.isFatalMetal4Error(error) else {
                 return false
             }
             await metal4Engine.unload()
@@ -3282,20 +3329,26 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             for (index, deliveryID) in deliveryIDs.enumerated() {
                 var delivery = eventRouter.snapshot(for: deliveryID)
                 if delivery.terminalYielded == 0 {
-                    let terminal: GenerationEvent = isCancelled
-                        ? .cancelled(
-                            GenerationCancellationSummary(
-                                generationID: deliveryID,
-                                reason: cancellationReason ?? .user
-                            )
+                    let terminal: GenerationEvent
+                    if let batch = error as? GenerationBatchFailure {
+                        terminal = batch.terminal(
+                            at: index, id: deliveryID, cancelled: isCancelled, cancellationReason: cancellationReason
                         )
-                        : .failed(error.localizedDescription)
+                    } else if isCancelled {
+                        terminal = .cancelled(GenerationCancellationSummary(
+                            generationID: deliveryID, reason: cancellationReason ?? .user
+                        ))
+                    } else {
+                        terminal = .failed(error.localizedDescription)
+                    }
                     await yieldEvent(terminal, generationID: deliveryID)
                     delivery = eventRouter.snapshot(for: deliveryID)
                     await recordEventDeliveryLossIfNeeded(delivery, request: normalizedRequests[index])
                 }
                 _ = eventRouter.snapshot(for: deliveryID, consuming: true)
             }
+            if let batch = error as? GenerationBatchFailure,
+               batch.failures.isEmpty, let consumer = batch.consumerError { throw consumer }
             throw error
         }
     }
@@ -3751,6 +3804,21 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 cancellationReason: cancellationIngress.reason,
                 isTaskCancelled: Task.isCancelled
             )
+            // A consumer stop (e.g. queued History persistence) and per-slot
+            // refusals are not startup failures. The bridge has already sealed
+            // their individual receipts and handled fatal runtime errors.
+            let batch = error as? GenerationBatchFailure
+            if let batch, batch.fatalIndex == nil {
+                if !wasStopped(since: startedIn) {
+                    loadState = .loaded(modelID: sharedModelID)
+                    visibleErrorMessage = nil
+                    await reconcilePrimedClonePreparationWithRuntime()
+                    if !wasStopped(since: startedIn) {
+                        scheduleIdleUnloadIfNeeded(modelID: sharedModelID, mode: firstRequest.mode, isBatch: true)
+                    }
+                }
+                throw batch
+            }
             // Stop and publish terminal telemetry for any already-prepared items if preparation failed before runBatch.
             for item in preparedItems {
                 await Metal4GenerationBridge.writePreparationFailureTelemetry(
@@ -3766,7 +3834,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                     isCancelled: isCancelled
                 )
             }
-            if isCancelled {
+            if isCancelled, batch?.fatalIndex == nil {
                 let unloaded = await unloadAfterCapturedRuntimeFailureIfNeeded(error)
                 let residentModelID: String? = unloaded ? nil : await activeLoadedModelID()
                 if !wasStopped(since: startedIn) {
@@ -3783,9 +3851,12 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 }
                 throw CancellationError()
             }
-            let unloadedAfterFailure = await unloadAfterCapturedRuntimeFailureIfNeeded(error)
+            let runtimeFailure = batch?.primary ?? error
+            let unloadedAfterFailure = await unloadAfterCapturedRuntimeFailureIfNeeded(
+                runtimeFailure, fatalBatchFault: batch?.fatalIndex != nil
+            )
             let surfacedError = Self.surfacedGenerationError(
-                error,
+                runtimeFailure,
                 allocationRetryAttempted: false
             )
             if !enteredRunBatch {
@@ -3815,6 +3886,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 latestEvent = .failed(surfacedError.localizedDescription)
                 await scheduleIdleUnloadAfterFailure()
             }
+            if let batch { throw batch }
             throw surfacedError
         }
     }

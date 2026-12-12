@@ -140,8 +140,8 @@ protocol IOSLongFormAudioPlayback: AnyObject, Sendable {
 @MainActor
 protocol IOSLongFormProjectServices: AnyObject, Sendable {
     var shouldAutoPlay: Bool { get }
-    func segmentOutputPath(subfolder: String) -> String
-    func recordSubmitted(id: UUID, mode: String) async
+    func segmentOutputPath(subfolder: String, index: Int) -> String
+    func recordSubmitted(id: UUID, mode: String, index: Int) async
     func recordCompleted(
         id: UUID,
         mode: String,
@@ -170,6 +170,10 @@ struct IOSLongFormSegmentState: Identifiable, Equatable {
     let line: String
     var status: Status
     var historyRecord: Generation?
+    /// Bound at publication. A saved row from an older producer may instead
+    /// carry its proof in the original completion receipt.
+    var publishedDigest: String?
+    var expectedDigest: String? { historyRecord?.completionReceipt?.outputWAVDigest ?? publishedDigest }
     var qualityReport: AudioQualityGate.Report?
     var generationID: UUID?
     /// The seed of this segment's take when it is not the plan's sub-seed: a
@@ -949,7 +953,7 @@ final class IOSLongFormProjectRunner {
         }
 
         func markCancelled(startingAt index: Int) {
-            for i in index..<segments.count where !segments[i].isSaved {
+            for i in index..<segments.count where !segments[i].isSaved && !segments[i].isFailed {
                 segments[i].status = .cancelled
             }
             onSegmentsUpdated(segments)
@@ -969,6 +973,14 @@ final class IOSLongFormProjectRunner {
             }
 
             if segments[index].isSaved, let reusedPath = segments[index].audioPath {
+                guard await Self.matchesPublication(path: reusedPath, digest: segments[index].expectedDigest) else {
+                    // Leave the file untouched. Resume can retake this source
+                    // on its original seed, without claiming the old QC.
+                    let message = hooks.presentation.oldSegmentQC
+                    segments[index].status = .failed(message: message)
+                    onSegmentsUpdated(segments)
+                    return .failed(segments: segments, message: message)
+                }
                 // Resume: re-verify the retained take instead of regenerating.
                 let report = await evaluateQC(
                     path: reusedPath,
@@ -1033,7 +1045,7 @@ final class IOSLongFormProjectRunner {
                     let segGenerationID = UUID()
                     let segOutputPath = LongFormHistoryAcceptance.uniqueAudioURL(
                         basedOn: URL(fileURLWithPath: services.segmentOutputPath(
-                            subfolder: request.model.outputSubfolder
+                            subfolder: request.model.outputSubfolder, index: segIndex
                         ))
                     ).path
                     waveSeeds.append(segSeed)
@@ -1068,8 +1080,10 @@ final class IOSLongFormProjectRunner {
                     estimatedAudioDuration: LivePreviewEstimate(text: leadLine)?.estimatedAudioDuration ?? 0
                 ), attempt: studioAttempt)
 
-                for genID in waveGenerationIDs {
-                    await services.recordSubmitted(id: genID, mode: request.mode.rawValue)
+                for (offset, genID) in waveGenerationIDs.enumerated() {
+                    let sourceIndex = waveIndices[offset]
+                    segments[sourceIndex].generationID = genID
+                    await services.recordSubmitted(id: genID, mode: request.mode.rawValue, index: sourceIndex)
                 }
 
                 let capturedWaveIndices = waveIndices
@@ -1115,6 +1129,9 @@ final class IOSLongFormProjectRunner {
                             throw WaveSegmentRejection(message: message)
                         }
 
+                        segments[segIndex].publishedDigest = await Self.publicationDigest(
+                            path: result.audioPath, receipt: result.completionReceipt?.outputWAVDigest
+                        )
                         let cancellationRequestedAfterQC = await cancellationState.wasRequested()
                         if Task.isCancelled || cancellationRequestedAfterQC {
                             try? FileManager.default.removeItem(atPath: result.audioPath)
@@ -1151,43 +1168,47 @@ final class IOSLongFormProjectRunner {
                             message: hooks.presentation.generatedSegmentPending(segIndex + 1, total: total)
                         )
                     }
-                } catch let rejection as WaveSegmentRejection {
-                    audioPlayer.abortLivePreviewIfNeeded()
-                    for offset in 0 ..< waveIndices.count where !finalizedOffsets.contains(offset) {
-                        let genID = waveGenerationIDs[offset]
-                        await services.recordFailed(id: genID, finishReason: .failed)
-                        hooks.segmentTelemetryFinalized(generationID: genID, publishedAudioURL: nil)
-                    }
-                    for segIndex in waveIndices where segments[segIndex].status == .running {
-                        segments[segIndex].status = .pending
-                    }
-                    onSegmentsUpdated(segments)
-                    return .failed(segments: segments, message: rejection.message)
                 } catch {
                     audioPlayer.abortLivePreviewIfNeeded()
-                    let cancellationRequested = await cancellationState.wasRequested()
-                    let isCancelled = error is CancellationError
-                        || Task.isCancelled
-                        || cancellationRequested
-                    for offset in 0 ..< waveIndices.count where !finalizedOffsets.contains(offset) {
-                        let genID = waveGenerationIDs[offset]
-                        await services.recordFailed(
-                            id: genID,
-                            finishReason: isCancelled ? .cancelled : .failed
-                        )
-                        hooks.segmentTelemetryFinalized(generationID: genID, publishedAudioURL: nil)
+                    let batch = error as? GenerationBatchFailure
+                    let cause = batch?.primary ?? error
+                    let rejection = cause as? WaveSegmentRejection
+                    let cancelled = await cancellationState.wasRequested()
+                    let isCancelled = cause is CancellationError || batch?.stopped == true
+                        || Task.isCancelled || cancelled
+                    var failures = batch?.failures ?? [:]
+                    if !isCancelled, rejection == nil {
+                        let firstRunning = waveIndices.firstIndex { segments[$0].status == .running }
+                        if let offset = batch?.consumerIndex ?? (batch == nil ? firstRunning : nil) {
+                            failures[offset] = cause
+                        }
+                    }
+                    for (offset, segIndex) in waveIndices.enumerated() {
+                        let failure = failures[offset]
+                        if !finalizedOffsets.contains(offset) {
+                            let genID = waveGenerationIDs[offset]
+                            let reason: GenerationTerminalReason = failure != nil ? .failed
+                                : (isCancelled ? .cancelled : .superseded)
+                            await services.recordFailed(id: genID, finishReason: reason)
+                            hooks.segmentTelemetryFinalized(generationID: genID, publishedAudioURL: nil)
+                        }
+                        // The consumer may already have saved a queued History take,
+                        // or assigned a local QC failure with its own explanation.
+                        guard segments[segIndex].status == .running else { continue }
+                        if let failure {
+                            segments[segIndex].status = .failed(
+                                message: failureMessage(for: failure, afterGeneration: false)
+                            )
+                        } else {
+                            segments[segIndex].status = isCancelled ? .cancelled : .pending
+                        }
                     }
                     if isCancelled {
                         markCancelled(startingAt: index)
                         return .cancelled(segments: segments)
                     }
-                    let message = failureMessage(for: error, afterGeneration: false)
-                    let failedSegIndex = waveIndices.first { !segments[$0].isSaved } ?? index
-                    segments[failedSegIndex].status = .failed(message: message)
-                    for segIndex in waveIndices where segments[segIndex].status == .running {
-                        segments[segIndex].status = .pending
-                    }
                     onSegmentsUpdated(segments)
+                    let message = rejection?.message ?? failureMessage(for: cause, afterGeneration: false)
                     return .failed(segments: segments, message: message)
                 }
 
@@ -1217,7 +1238,7 @@ final class IOSLongFormProjectRunner {
             let generationID = UUID()
             var generationCompleted = false
             let outputPath = LongFormHistoryAcceptance.uniqueAudioURL(basedOn: URL(fileURLWithPath: services.segmentOutputPath(
-                subfolder: request.model.outputSubfolder
+                subfolder: request.model.outputSubfolder, index: index
             ))).path
             do {
                 // Live narration per segment (playback gated by the user's
@@ -1236,10 +1257,8 @@ final class IOSLongFormProjectRunner {
                     waveformSeed: hooks.waveformSeed(for: line),
                     estimatedAudioDuration: LivePreviewEstimate(text: line)?.estimatedAudioDuration ?? 0
                 ), attempt: studioAttempt)
-                await services.recordSubmitted(
-                    id: generationID,
-                    mode: request.mode.rawValue
-                )
+                segments[index].generationID = generationID
+                await services.recordSubmitted(id: generationID, mode: request.mode.rawValue, index: index)
                 let result = try await ttsEngine.generate(
                     request.makeGenerationRequest(
                         segmentIndex: index,
@@ -1282,6 +1301,9 @@ final class IOSLongFormProjectRunner {
                 // A Stop accepted while QC ran wins: nothing is queued for
                 // History yet, so the take is discarded like one that finished
                 // after the request, and Resume generates it again (U24).
+                segments[index].publishedDigest = await Self.publicationDigest(
+                    path: result.audioPath, receipt: result.completionReceipt?.outputWAVDigest
+                )
                 let cancellationRequestedAfterQC = await cancellationState.wasRequested()
                 if Task.isCancelled || cancellationRequestedAfterQC {
                     try? FileManager.default.removeItem(atPath: result.audioPath)
@@ -1389,6 +1411,10 @@ final class IOSLongFormProjectRunner {
                 joinedDurationSeconds: saved.duration
                     ?? Double(joined.evidence.outputFrameCount) / Double(joined.evidence.sampleRate)
             )
+        } catch RunError.changedSegment(let index, let text) {
+            if segments.indices.contains(index) { segments[index].status = .failed(message: text.oldSegmentQC) }
+            onSegmentsUpdated(segments)
+            return .failed(segments: segments, message: text.oldSegmentQC)
         } catch {
             let acceptanceError = error as? LongFormAcceptanceError
             // Recovery keeps, or completes after resume, what it owns (PA-30).
@@ -1483,7 +1509,7 @@ final class IOSLongFormProjectRunner {
 
         let generationID = UUID()
         let outputPath = LongFormHistoryAcceptance.uniqueAudioURL(basedOn: URL(fileURLWithPath: services.segmentOutputPath(
-            subfolder: request.model.outputSubfolder
+            subfolder: request.model.outputSubfolder, index: segmentIndex
         ))).path
         var candidateAudioURLs: [URL] = []
         var generationCompleted = false
@@ -1503,10 +1529,7 @@ final class IOSLongFormProjectRunner {
                 waveformSeed: hooks.waveformSeed(for: line),
                 estimatedAudioDuration: LivePreviewEstimate(text: line)?.estimatedAudioDuration ?? 0
             ), attempt: studioAttempt)
-            await services.recordSubmitted(
-                id: generationID,
-                mode: request.mode.rawValue
-            )
+            await services.recordSubmitted(id: generationID, mode: request.mode.rawValue, index: segmentIndex)
             let result = try await ttsEngine.generate(
                 request.makeGenerationRequest(
                     segmentIndex: segmentIndex,
@@ -1555,6 +1578,9 @@ final class IOSLongFormProjectRunner {
             )
             record.seed = Int64(bitPattern: replacementSeed)
             record.completionReceipt = result.completionReceipt
+            segments[segmentIndex].publishedDigest = await Self.publicationDigest(
+                path: result.audioPath, receipt: result.completionReceipt?.outputWAVDigest
+            )
             segments[segmentIndex].historyRecord = record
             segments[segmentIndex].qualityReport = report
             segments[segmentIndex].generationID = generationID
@@ -1644,12 +1670,41 @@ final class IOSLongFormProjectRunner {
 
     private enum RunError: LocalizedError {
         case missingSegmentAudio(index: Int, text: VocelloPresentationText)
+        case changedSegment(index: Int, text: VocelloPresentationText)
 
         var errorDescription: String? {
             switch self {
             case .missingSegmentAudio(let index, let text):
                 return text.segmentMissing(index + 1)
+            case .changedSegment(_, let text):
+                return text.oldSegmentQC
             }
+        }
+    }
+
+    /// A receiptless producer can bind the bytes of a *new* take here.
+    /// Never infer a missing proof from a file at resume time.
+    /// Missing proof leaves the take eligible for History, but never for a
+    /// verified join. Complete this operation before admitting the History write.
+    @concurrent static func publicationDigest(path: String, receipt: String?) async -> String? {
+        if let receipt { return receipt }
+        return try? SamplingTakeEvidence.sha256FileDigest(at: URL(fileURLWithPath: path))
+    }
+
+    @concurrent static func matchesPublication(path: String, digest: String?) async -> Bool {
+        guard let digest else { return false }
+        let url = URL(fileURLWithPath: path, isDirectory: false)
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true else { return false }
+        return (try? SamplingTakeEvidence.sha256FileDigest(at: url)) == digest
+    }
+
+    private func verifySources(_ segments: [IOSLongFormSegmentState]) async throws {
+        for segment in segments {
+            try Task.checkCancellation()
+            guard let path = segment.audioPath,
+                  await Self.matchesPublication(path: path, digest: segment.expectedDigest)
+            else { throw RunError.changedSegment(index: segment.index, text: hooks.presentation) }
         }
     }
 
@@ -1657,6 +1712,7 @@ final class IOSLongFormProjectRunner {
         request: IOSLongFormProjectRequest,
         segments: [IOSLongFormSegmentState]
     ) async throws -> (evidence: LongFormAssemblyEvidence, outputURL: URL) {
+        try await verifySources(segments)
         var sources: [LongFormAssemblySegmentSource] = []
         for (index, segment) in request.plan.segments.enumerated() {
             guard index < segments.count, let path = segments[index].audioPath else {
@@ -1682,13 +1738,16 @@ final class IOSLongFormProjectRunner {
                 isDirectory: false
             )
         do {
-        let evidence = try await BoundedLongFormAssembler.assemble(
-            segments: sources,
-            outputURL: outputURL,
-            provenanceModelID: request.model.id,
-            provenanceMode: request.model.mode.rawValue
-        )
-        return (evidence, outputURL)
+            let evidence = try await BoundedLongFormAssembler.assemble(
+                segments: sources,
+                outputURL: outputURL,
+                provenanceModelID: request.model.id,
+                provenanceMode: request.model.mode.rawValue
+            )
+            // The bounded assembler reads in passes. Reject the candidate if
+            // a source changed between the verification and the last read.
+            try await verifySources(segments)
+            return (evidence, outputURL)
         } catch {
             try? FileManager.default.removeItem(at: outputURL)
             throw error

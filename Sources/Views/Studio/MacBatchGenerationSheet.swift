@@ -445,12 +445,7 @@ struct MacBatchGenerationSheet: View {
 
     // MARK: - Actions
 
-    /// A retry of some of the last line batch's lines, with each line's seed.
-    private struct LineBatchRetry {
-        let previous: MacLineBatchRequest
-        let lines: [String]
-        let seeds: [UInt64]
-    }
+    private typealias LineBatchRetry = MacLineBatchRetry
 
     /// A batch takes the pinned seed, if any (U11). A retry keeps the earlier
     /// batch's resolved language and each line's seed, except that failed
@@ -475,7 +470,7 @@ struct MacBatchGenerationSheet: View {
             ignoresStoredTranscript: configuration.ignoresStoredTranscript,
             displayVoiceName: displayVoiceName,
             batchSeed: retry?.previous.batchSeed ?? configuration.pinnedSeed,
-            lineSeeds: retry.flatMap { $0.lines == lines ? $0.seeds : nil }
+            lineSeeds: retry?.seeds
         )
     }
 
@@ -509,7 +504,7 @@ struct MacBatchGenerationSheet: View {
         defer {
             if !started { admission.end() }
         }
-        let lines = MacLineBatchRunner.lines(from: batchText)
+        let lines = retry?.previous.lines ?? MacLineBatchRunner.lines(from: batchText)
         guard !lines.isEmpty else { return }
         guard lines.count <= MacLineBatchRunner.maxLines else {
             validationMessage = MacInterfaceText.batchTooLarge(String(lines.count), String(MacLineBatchRunner.maxLines))
@@ -525,6 +520,7 @@ struct MacBatchGenerationSheet: View {
         }
         started = lineBatch.start(
             request: request,
+            retry: retry,
             ttsEngine: ttsEngineStore,
             audioPlayer: audioPlayer,
             studioCoordinator: coordinator
@@ -660,19 +656,9 @@ struct MacBatchGenerationSheet: View {
     }
 
     private func retryBatch(failedLines: Bool) {
-        guard let outcome = lineBatch.outcome else { return }
-        let items = failedLines ? outcome.retryFailedItems : outcome.retryRemainingItems
-        guard !items.isEmpty else { return }
-        let lines = items.map(\.line)
-        batchText = lines.joined(separator: "\n")
-        segmentationMode = .lineSeparated
-        let retry = lineBatch.lastRequest.map { previous in
-            LineBatchRetry(
-                previous: previous,
-                lines: lines,
-                seeds: previous.retrySeeds(forLinesAt: items.map(\.index), failedLines: failedLines)
-            )
-        }
+        guard let outcome = lineBatch.outcome, let previous = lineBatch.lastRequest,
+              let retry = MacLineBatchRetry(previous: previous, outcome: outcome, failedLines: failedLines)
+        else { return }
         startBatch(retrying: retry)
     }
 
@@ -815,7 +801,7 @@ private struct MacBatchItemRow: View {
 /// rows and the follow-up actions (retry lines only exist for line batches;
 /// long-form resume and regeneration come from the coordinator's state).
 private struct MacBatchOutcomePresentation {
-    enum Kind { case completed, cancelled, failed }
+    enum Kind { case completed, remaining, cancelled, failed }
 
     let kind: Kind
     let title: String
@@ -835,6 +821,9 @@ private struct MacBatchOutcomePresentation {
         switch outcome {
         case .completed:
             kind = .completed
+            message = Self.completedMessage(savedCount: savedCount)
+        case .remaining:
+            kind = .remaining
             message = Self.completedMessage(savedCount: savedCount)
         case .cancelled(_, let restartFailedMessage):
             kind = .cancelled
@@ -873,6 +862,7 @@ private struct MacBatchOutcomePresentation {
     var iconName: String {
         switch kind {
         case .completed: return "checkmark.circle.fill"
+        case .remaining: return "clock"
         case .cancelled: return "exclamationmark.circle.fill"
         case .failed: return "xmark.octagon.fill"
         }
@@ -880,7 +870,7 @@ private struct MacBatchOutcomePresentation {
 
     var iconColor: Color {
         switch kind {
-        case .completed: return MacTheme.accent
+        case .completed, .remaining: return MacTheme.accent
         case .cancelled: return MacTheme.Status.guarded
         case .failed: return MacTheme.Status.critical
         }
@@ -889,6 +879,7 @@ private struct MacBatchOutcomePresentation {
     private static func title(for kind: Kind) -> String {
         switch kind {
         case .completed: return MacInterfaceText.batchComplete
+        case .remaining: return MacInterfaceText.batchStatusPending
         case .cancelled: return MacInterfaceText.batchCancelledTitle
         case .failed: return MacInterfaceText.batchStoppedTitle
         }

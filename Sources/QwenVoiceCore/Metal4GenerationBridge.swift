@@ -180,6 +180,7 @@ enum Metal4GenerationBridge {
         let writer: IncrementalPCM16WAVFileWriter
         let scratchBuffer: PCM16ScratchBuffer
         var runawaySilence = RunawaySilenceTracker()
+        var previewRejection: NativeRuntimeError?
         var totalFramesWritten: Int64 = 0
         var chunkSequence: UInt64 = 0
         var seamFrameOffsets: [Int] = []
@@ -900,6 +901,7 @@ enum Metal4GenerationBridge {
             AllocatorStageTracker(enabled: $0.telemetry.workPlan.writesSink)
         }
         var handledIndices: Set<Int> = []
+        var slotErrors: [Int: any Error] = [:]
 
         do {
             for item in items {
@@ -969,15 +971,18 @@ enum Metal4GenerationBridge {
             let onSeg0Chunk: @Sendable ([Float]) throws -> Void = { rawChunk in
                 guard !rawChunk.isEmpty else { return }
                 let emittedChunk: GenerationChunk? = try seg0Lock.withLock { state in
-                    guard var current = state else { return nil }
+                    guard var current = state, current.previewRejection == nil else { return nil }
                     current.scratchBuffer.convertLimited(rawChunk, into: &current.pcmScratch)
                     if let runaway = current.runawaySilence.observeChunk(
                         current.pcmScratch,
                         streaming: true,
                         sampleRate: sampleRate
                     ) {
+                        // Reject just the preview lead. Other requests share the
+                        // decode call and must still get their own terminal result.
+                        current.previewRejection = runaway
                         state = current
-                        throw runaway
+                        return nil
                     }
                     guard !current.pcmScratch.isEmpty else {
                         state = current
@@ -1057,10 +1062,9 @@ enum Metal4GenerationBridge {
             // exact same AudioSeal + Fast QC + atomic publish pipeline.
             // Isolate slot-scoped failures (such as one slot hitting maxNewTokens
             // or failing Fast QC) so completed sibling segments still publish
-            // cleanly before reporting the first slot error (F-03).
+            // cleanly before reporting the indexed slot errors.
             var publishedResults: [GenerationResult] = []
             publishedResults.reserveCapacity(items.count)
-            var firstSlotError: (any Error)?
             let initialRuntimeFaultEpoch = await actor.runtimeFaultEpochValue()
 
             for idx in 0 ..< items.count {
@@ -1076,6 +1080,9 @@ enum Metal4GenerationBridge {
 
                 let publishedResult: GenerationResult
                 do {
+                    if idx == 0, let rejection = seg0Lock.withLock({ $0?.previewRejection }) {
+                        throw rejection
+                    }
                     guard synthResult.finishReason == .endOfSequence else {
                         throw NativeRuntimeError.maximumTokenLimit()
                     }
@@ -1172,16 +1179,11 @@ enum Metal4GenerationBridge {
                             state = nil
                         }
                     }
-                    let slotCancelled = NativeGenerationTerminalClassifier.reason(for: error) == .cancelled
-                        || cancellationIngress.reason != nil
-                        || Task.isCancelled
-                    if slotCancelled {
-                        throw CancellationError()
-                    }
-                    let runtimePoisonedDuringSlot = await actor.runtimeFaultEpochValue() != initialRuntimeFaultEpoch
-                    if Self.isFatalBatchError(error) || runtimePoisonedDuringSlot {
-                        throw error
-                    }
+                    let runtimeFaulted = await actor.runtimeFaultEpochValue() != initialRuntimeFaultEpoch
+                    try Self.recordSlotFailure(
+                        error, at: idx, failures: &slotErrors, runtimeFaulted: runtimeFaulted,
+                        cancelled: cancellationIngress.reason != nil || Task.isCancelled
+                    )
                     closeBatchStreamSignpost(at: idx)
                     GenerationFailureDiagnosticLogger.shared.log(
                         surfacedMessage: "Metal 4 batch segment failed",
@@ -1201,9 +1203,6 @@ enum Metal4GenerationBridge {
                         allocatorStages: allocatorStageTrackers[idx]
                     )
                     handledIndices.insert(idx)
-                    if firstSlotError == nil {
-                        firstSlotError = error
-                    }
                     continue
                 }
 
@@ -1212,12 +1211,20 @@ enum Metal4GenerationBridge {
                 publishedResults.append(publishedResult)
                 handledIndices.insert(idx)
                 if let onSegmentPublished {
-                    try await onSegmentPublished(idx, publishedResult)
+                    do {
+                        try await onSegmentPublished(idx, publishedResult)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        throw GenerationBatchFailure(
+                            failures: slotErrors, consumerError: error, consumerIndex: idx
+                        )
+                    }
                 }
             }
 
-            if let firstSlotError {
-                throw firstSlotError
+            if !slotErrors.isEmpty {
+                throw GenerationBatchFailure(failures: slotErrors)
             }
 
             return publishedResults
@@ -1225,13 +1232,16 @@ enum Metal4GenerationBridge {
             let isCancelled = NativeGenerationTerminalClassifier.reason(for: error) == .cancelled
                 || cancellationIngress.reason != nil
                 || Task.isCancelled
+            let batch = error as? GenerationBatchFailure
             for idx in 0 ..< items.count where !handledIndices.contains(idx) {
                 let item = items[idx]
-                if !isCancelled {
+                let reason = batch?.reason(at: idx, cancelled: isCancelled) ?? (isCancelled ? .cancelled : .failed)
+                let cause = batch?.failures[idx] ?? error
+                if reason == .failed {
                     GenerationFailureDiagnosticLogger.shared.log(
                         surfacedMessage: "Metal 4 batch execution failed",
                         stage: NativeRuntimeStage.streamFailed.description,
-                        underlyingError: error,
+                        underlyingError: cause,
                         request: item.request,
                         receipt: item.requestReceipt,
                         appSupportDirectory: item.telemetry.diagnosticAppSupportBox?.url
@@ -1239,19 +1249,39 @@ enum Metal4GenerationBridge {
                 }
                 await writeFailureTelemetry(
                     for: item,
-                    error: error,
-                    isCancelled: isCancelled,
+                    error: cause,
+                    isCancelled: reason == .cancelled,
+                    superseded: reason == .superseded,
                     usedStreaming: item.synthesisRequest.streaming,
                     counters: [:],
                     terminalGate: terminalGates[idx],
                     allocatorStages: allocatorStageTrackers[idx]
                 )
             }
-            if isCancelled {
+            if isCancelled, batch?.fatalIndex == nil, !Self.isFatalBatchError(error) {
+                if !slotErrors.isEmpty {
+                    throw GenerationBatchFailure(failures: slotErrors, stopped: true)
+                }
                 throw CancellationError()
             }
             throw error
         }
+    }
+
+    /// The actor may retire a poisoned runtime during a marking call that
+    /// also observes cancellation. The engine must still unload its host state.
+    static func recordSlotFailure(
+        _ error: any Error, at index: Int, failures: inout [Int: any Error],
+        runtimeFaulted: Bool, cancelled: Bool
+    ) throws {
+        if runtimeFaulted || isFatalBatchError(error) {
+            failures[index] = error
+            throw GenerationBatchFailure(failures: failures, fatalIndex: index)
+        }
+        if cancelled || NativeGenerationTerminalClassifier.reason(for: error) == .cancelled {
+            throw CancellationError()
+        }
+        failures[index] = error
     }
 
     /// Fatal Metal 4 hardware/runtime failures must abort the entire batch immediately
@@ -1770,14 +1800,14 @@ enum Metal4GenerationBridge {
         for item: PreparedSynthesisItem,
         error: Error,
         isCancelled: Bool = false,
+        superseded: Bool = false,
         usedStreaming: Bool,
         counters: [String: Int],
         terminalGate: NativeTelemetryTerminalGate,
         allocatorStages: AllocatorStageTracker
     ) async {
-        let reason: GenerationTerminalReason = isCancelled
-            ? .cancelled
-            : NativeGenerationTerminalClassifier.reason(for: error)
+        let reason: GenerationTerminalReason = superseded ? .superseded
+            : (isCancelled ? .cancelled : NativeGenerationTerminalClassifier.reason(for: error))
         await item.telemetry.telemetrySampler?.captureBoundary(
             NativeTelemetryTerminalBoundary.name(for: reason)
         )
@@ -1791,11 +1821,11 @@ enum Metal4GenerationBridge {
             error: effectiveError,
             policy: item.telemetry.telemetryTerminalPolicy
         ) else { return }
-        var failureNotes = item.telemetry.workPlan.writesSink
+        var failureNotes = item.telemetry.workPlan.writesSink && reason == .failed
             ? GenerationTelemetryPrivacy.failureNotes(message: error.localizedDescription)
             : [:]
         failureNotes["inferenceBackend"] = NativeInferenceBackend.metal4.rawValue
-        if let runtimeError = error as? NativeRuntimeError {
+        if reason == .failed, let runtimeError = error as? NativeRuntimeError {
             failureNotes.merge(runtimeError.telemetryNotes) { current, _ in current }
         }
         await writeEngineTelemetryRecord(

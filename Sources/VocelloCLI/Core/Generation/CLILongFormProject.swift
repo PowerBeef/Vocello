@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import QwenVoiceCore
 import System
@@ -54,8 +55,7 @@ public enum CLILongFormProject {
         public internal(set) var manifestPath: String?
         public internal(set) var durationSeconds: Double?
         public internal(set) var finishReason: String?
-        /// The segment take that failed (or the last submitted); nil when the join, not a take,
-        /// stopped it or nothing was submitted.
+        /// The failed or interrupted segment, or the final take on success.
         public internal(set) var generationID: UUID?
         public internal(set) var stop: Stop?
 
@@ -221,7 +221,6 @@ public enum CLILongFormProject {
         ) { event in
             switch event {
             case .segmentStarted(let index, let total, let generationID):
-                submissions.last = generationID
                 noteVerbose("project \(projectIndex + 1)/\(projectCount), segment \(index + 1)/\(total)")
                 CLIPresenter.event(.generationStarted, generationID: generationID, data: [
                     "index": .integer(projectIndex), "segment": .integer(index), "segments": .integer(total),
@@ -242,6 +241,10 @@ public enum CLILongFormProject {
                     "index": .integer(projectIndex), "segment": .integer(index),
                     "code": qcRejected ? .string(VocelloErrorCode.qcRejected.rawValue) : .null,
                 ])
+            case .segmentDeferred(let index, let generationID):
+                CLIPresenter.event(.generationCancelled, generationID: generationID, data: [
+                    "index": .integer(projectIndex), "segment": .integer(index), "reason": "pending",
+                ])
             case .segmentCancelled(let index, let generationID):
                 // Only a signal cancels this task; otherwise the engine stopped the
                 // take on its own (memory pressure), a failure as for a single take.
@@ -257,13 +260,12 @@ public enum CLILongFormProject {
                 }
             }
         }
-        return report(result, into: outcome, lastSubmitted: submissions.last, signalled: Task.isCancelled)
+        return report(result, into: outcome, signalled: Task.isCancelled)
     }
 
-    /// The take the runner submitted last, and how many it kept.
+    /// The number of takes retained by the runner.
     @MainActor
     private final class Submissions {
-        var last: UUID?
         var saved = 0
     }
 
@@ -271,7 +273,7 @@ public enum CLILongFormProject {
     /// cancelled the command, the one thing that tells an interrupt from the
     /// engine's own stop (the runner ends both as cancelled).
     static func report(
-        _ result: DesktopLongFormOutcome, into outcome: Outcome, lastSubmitted: UUID?, signalled: Bool
+        _ result: DesktopLongFormOutcome, into outcome: Outcome, signalled: Bool
     ) -> Outcome {
         var outcome = outcome
         outcome.language = result.languageHint
@@ -287,8 +289,19 @@ public enum CLILongFormProject {
                 qcWarnings: segment.qcWarnings
             )
         }
-        let failing = result.segments.first { $0.status == .failed }
-        outcome.generationID = failing?.generationID ?? lastSubmitted
+        let failing: DesktopLongFormSegment?
+        if case .segmentQCRejected(let index)? = result.failure {
+            failing = result.segments.first { $0.index == index && $0.status == .failed }
+        } else {
+            failing = result.segments.first { $0.status == .failed }
+        }
+        // An interrupted segment owns its own attempt. The final submission
+        // in a parallel group can be a successful, unrelated sibling.
+        outcome.generationID = switch result.status {
+        case .failed: failing?.generationID
+        case .cancelled: result.segments.first { $0.status == .cancelled }?.generationID
+        case .completed: result.segments.last?.generationID
+        }
         switch result.status {
         case .completed:
             // A truncated middle segment is the project's finish reason, never hidden behind the last one's eos.
@@ -312,6 +325,30 @@ public enum CLILongFormProject {
             )
         }
         return outcome
+    }
+
+    /// The folder can outlive a failed attempt or contain a changed take.
+    /// POSIX rmdir atomically refuses nonempty directories.
+    static func discardEmptyFolder(_ folder: URL) {
+        _ = unsafe folder.withUnsafeFileSystemRepresentation { path in
+            unsafe path.map { unsafe Darwin.rmdir($0) }
+        }
+    }
+
+    /// A recovery index contains only kept takes. Never include script text.
+    /// A unique project directory belongs to this attempt.
+    static func writeRecoveryIndex(_ outcome: Outcome, in directory: URL) throws -> URL {
+        struct Recovery: Encodable {
+            let schemaVersion = 1
+            let planDigest: String
+            let segments: [Segment]
+        }
+        let index = Recovery(planDigest: outcome.planDigest, segments: outcome.segments.sorted { $0.index < $1.index })
+        let url = directory.appendingPathComponent("retained-segments.json")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        try encoder.encode(index).write(to: url, options: .withoutOverwriting)
+        return url
     }
 
     /// The contract code and detail of a failed project.

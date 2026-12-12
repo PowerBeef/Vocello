@@ -281,7 +281,7 @@ enum NativeGenerationErrorDisposition: Sendable, Equatable {
 /// retry.
 enum NativeGenerationTerminalClassifier {
     static func disposition(of error: Error) -> NativeGenerationErrorDisposition {
-        if error is CancellationError {
+        if error is CancellationError || (error as? GenerationBatchFailure)?.stopped == true {
             return .cancellation
         }
         if let runtimeError = error as? NativeRuntimeError {

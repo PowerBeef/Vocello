@@ -344,7 +344,11 @@ names the file in `detail.joinedPath`; a `batch --long-form` row keeps it there 
 pause, seed, generation ID, path, available `outputWAVDigest`, duration, finish reason and QC warnings) and `longFormAssembly`;
 `finishReason` is `max_tokens` when any segment was truncated. A rejected segment or join fails with
 `qc_rejected` (`detail.segment` names the segment); a stopped project keeps its completed segments and
-says where (warning `long_form_segments_kept`). A project sent as Korean — whether resolved from
+says where (warning `long_form_segments_kept`). A stopped project with retained takes also
+writes `retained-segments.json` in that folder. The index lists each saved segment in source
+order, including its zero-based position, recording ID, path, seed and available WAV digest.
+The warning includes `segmentsManifest` when the index was written. A failed row names only
+its own recording. A project sent as Korean — whether resolved from
 Auto or explicitly requested with `--language korean` (`RF-69`, `b1a560e2`,
 `CLILongFormProject.swift:84-106`) — adds the warning `long_form_korean` before any model work, as
 the apps warn before such a project starts: Korean

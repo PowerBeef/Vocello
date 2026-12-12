@@ -13,11 +13,11 @@ final class IOSLongFormProductionServices: IOSLongFormProjectServices {
 
     var shouldAutoPlay: Bool { AudioService.shouldAutoPlay }
 
-    func segmentOutputPath(subfolder: String) -> String {
+    func segmentOutputPath(subfolder: String, index: Int) -> String {
         AudioService.makeOutputPath(subfolder: subfolder)
     }
 
-    func recordSubmitted(id: UUID, mode: String) async {
+    func recordSubmitted(id: UUID, mode: String, index: Int) async {
         await AppGenerationTimeline.shared.recordSubmitted(id: id, mode: mode)
     }
 

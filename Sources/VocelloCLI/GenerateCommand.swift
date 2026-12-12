@@ -815,19 +815,25 @@ public enum GenerateCommand {
         )
         func keepOrDiscardSegments() {
             guard !outcome.segments.isEmpty else {
-                // This attempt created the folder, and nothing in it is worth keeping.
-                try? FileManager.default.removeItem(at: projectFolder)
+                CLILongFormProject.discardEmptyFolder(projectFolder)
                 return
+            }
+            var detail: [String: CLIJSONValue] = [
+                "completedSegments": .integer(outcome.segments.count),
+                "plannedSegments": .integer(plan.segments.count),
+                "segmentsFolder": .string(projectFolder.path),
+            ]
+            do {
+                let index = try CLILongFormProject.writeRecoveryIndex(outcome, in: projectFolder)
+                detail["segmentsManifest"] = .string(index.path)
+            } catch {
+                CLIPresenter.warn("long_form_manifest_failed", "could not write the retained segment index")
             }
             CLIPresenter.warn(
                 "long_form_segments_kept",
                 "the project stopped after \(outcome.segments.count) of \(plan.segments.count) segments; "
                     + "their takes are kept in \(projectFolder.path)",
-                detail: [
-                    "completedSegments": .integer(outcome.segments.count),
-                    "plannedSegments": .integer(plan.segments.count),
-                    "segmentsFolder": .string(projectFolder.path),
-                ]
+                detail: detail
             )
         }
         if let stop = outcome.stop {

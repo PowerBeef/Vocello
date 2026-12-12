@@ -138,6 +138,7 @@ final class CLIEngineHostingTests: XCTestCase {
             case .segmentSaved(let index, _, _): log.lines.append("saved \(index)")
             case .segmentFailed(let index, _, let qcRejected): log.lines.append("failed \(index) qc=\(qcRejected)")
             case .segmentCancelled(let index, _): log.lines.append("cancelled \(index)")
+            case .segmentDeferred(let index, _): log.lines.append("pending \(index)")
             }
         }
         XCTAssertEqual(outcome.status, .failed)
@@ -1548,6 +1549,7 @@ private final class EventLog {
         case .segmentSaved(let index, _, _): lines.append("saved \(index)")
         case .segmentFailed(let index, _, let qcRejected): lines.append("failed \(index) qc=\(qcRejected)")
         case .segmentCancelled(let index, _): lines.append("cancelled \(index)")
+        case .segmentDeferred(let index, _): lines.append("pending \(index)")
         }
     }
 }

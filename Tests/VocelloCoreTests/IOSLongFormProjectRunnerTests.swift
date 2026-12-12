@@ -211,14 +211,14 @@ private final class LongFormFixtureServices: IOSLongFormProjectServices {
         self.outputsRoot = outputsRoot
     }
 
-    func segmentOutputPath(subfolder: String) -> String {
+    func segmentOutputPath(subfolder: String, index: Int) -> String {
         let directory = outputsRoot.appendingPathComponent(subfolder, isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         outputCount += 1
         return directory.appendingPathComponent("take-\(outputCount).wav").path
     }
 
-    func recordSubmitted(id: UUID, mode: String) async {
+    func recordSubmitted(id: UUID, mode: String, index: Int) async {
         timeline.append(.submitted(id))
     }
 
@@ -1149,6 +1149,39 @@ final class IOSLongFormProjectRunnerTests: XCTestCase {
         XCTAssertEqual(takes.count, 4)
         XCTAssertEqual(takes[2].text, f.request.lines[1])
         XCTAssertEqual(takes[2].seed, f.plan.segments[1].evidence.effectiveSubseed)
+    }
+
+    func testResumeRefusesChangedBytesAndRetainsTheOriginalSeedForRegeneration() async throws {
+        let f = try makeFixture()
+        let coordinator = f.makeCoordinator()
+        f.services.persistOutcomes = [1: .queuedForRecovery]
+        coordinator.start(request: f.request, ttsEngine: f.store, audioPlayer: f.player, studioCoordinator: f.studio)
+        await waitUntil("the history queue to stop generation") { !coordinator.isProcessing }
+        guard case .failed(let rows, _) = coordinator.outcome else { return XCTFail() }
+        let file = URL(fileURLWithPath: try XCTUnwrap(rows[0].audioPath))
+        var bytes = try Data(contentsOf: file)
+        bytes.append(contentsOf: [0, 0])
+        try bytes.write(to: file, options: .atomic)
+        let missing = await IOSLongFormProjectRunner.publicationDigest(path: file.path + ".missing", receipt: nil)
+        XCTAssertNil(missing)
+        let lacksProof = await IOSLongFormProjectRunner.matchesPublication(path: file.path, digest: nil)
+        XCTAssertFalse(lacksProof)
+
+        coordinator.resume(ttsEngine: f.store, audioPlayer: f.player, studioCoordinator: f.studio)
+        await waitUntil("the changed take to be rejected") { !coordinator.isProcessing }
+        guard case .failed(let stopped, let message) = coordinator.outcome else { return XCTFail() }
+        XCTAssertEqual(message, f.hooks.presentation.oldSegmentQC)
+        XCTAssertTrue(stopped[0].isFailed)
+        XCTAssertTrue(stopped[1].isSaved)
+        XCTAssertEqual(f.engine.takeRequests.count, 2)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+        f.services.persistOutcomes = [:]
+        coordinator.resume(ttsEngine: f.store, audioPlayer: f.player, studioCoordinator: f.studio)
+        await waitUntil("the replacement to finish") { !coordinator.isProcessing }
+        guard case .completed = coordinator.outcome else { return XCTFail() }
+        XCTAssertEqual(f.engine.takeRequests.count, 4)
+        XCTAssertEqual(f.engine.takeRequests[0].seed, f.engine.takeRequests[2].seed)
+        XCTAssertNotEqual(f.engine.takeRequests[0].outputPath, f.engine.takeRequests[2].outputPath)
     }
 
     /// A segment History write that lands only in the durable outbox keeps the

@@ -45,6 +45,7 @@ public enum DesktopLongFormEvent: Sendable {
     /// The take failed, or the apps' QC rejected it.
     case segmentFailed(index: Int, generationID: UUID, qcRejected: Bool)
     case segmentCancelled(index: Int, generationID: UUID)
+    case segmentDeferred(index: Int, generationID: UUID)
 }
 
 public struct DesktopLongFormSegment: Sendable {
@@ -331,12 +332,11 @@ private final class HeadlessLongFormServices: IOSLongFormProjectServices {
     var shouldAutoPlay: Bool { false }
 
     /// The runner asks once per take, in segment order, and adds a unique suffix.
-    func segmentOutputPath(subfolder: String) -> String {
-        directory.appendingPathComponent(unsafe String(format: "segment_%03d.wav", submitted.count)).path
+    func segmentOutputPath(subfolder: String, index: Int) -> String {
+        directory.appendingPathComponent(unsafe String(format: "segment_%03d.wav", index)).path
     }
 
-    func recordSubmitted(id: UUID, mode: String) async {
-        let index = submitted.count
+    func recordSubmitted(id: UUID, mode: String, index: Int) async {
         submitted[id] = index
         events(.segmentStarted(index: index, total: total, generationID: id))
     }
@@ -347,6 +347,10 @@ private final class HeadlessLongFormServices: IOSLongFormProjectServices {
 
     func recordFailed(id: UUID, finishReason: GenerationTerminalReason) async {
         guard let index = submitted[id], reported.insert(id).inserted else { return }
+        if finishReason == .superseded {
+            events(.segmentDeferred(index: index, generationID: id))
+            return
+        }
         events(finishReason == .cancelled
             ? .segmentCancelled(index: index, generationID: id)
             : .segmentFailed(index: index, generationID: id, qcRejected: false))

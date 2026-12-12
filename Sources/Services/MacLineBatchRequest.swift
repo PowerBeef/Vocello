@@ -100,6 +100,54 @@ struct MacLineBatchItem: Identifiable, Equatable {
     }
 }
 
+/// A retry keeps the entire source array. Its selected offsets can be disjoint
+/// and identical text can occur at multiple offsets.
+struct MacLineBatchRetry {
+    let previous: MacLineBatchRequest
+    let items: [MacLineBatchItem]
+    let indices: Set<Int>
+    let seeds: [UInt64]
+
+    init?(previous: MacLineBatchRequest, outcome: MacLineBatchOutcome, failedLines: Bool) {
+        var rows = outcome.items
+        guard rows.map(\.line) == previous.lines,
+              rows.indices.allSatisfy({ rows[$0].index == $0 }) else { return nil }
+        let selected = failedLines ? outcome.retryFailedItems : outcome.retryRemainingItems
+        guard !selected.isEmpty else { return nil }
+        let offsets = selected.map(\.index)
+        var seeds = rows.indices.map { previous.seed(forLineAt: $0) }
+        for (index, seed) in zip(offsets, previous.retrySeeds(forLinesAt: offsets, failedLines: failedLines)) {
+            rows[index].status = .pending
+            rows[index].generationID = nil
+            seeds[index] = seed
+        }
+        self.previous = previous
+        self.items = rows
+        self.indices = Set(offsets)
+        self.seeds = seeds
+    }
+
+    @MainActor
+    static func admitPublication(
+        at index: Int,
+        selected: Set<Int>,
+        coordinator: StudioGenerationCoordinator,
+        attempt: StudioGenerationAttemptToken
+    ) -> Bool {
+        guard selected.contains(index) else { return false }
+        if index == selected.max() { return coordinator.beginFinalization(attempt: attempt) }
+        return !coordinator.isCancellationRequested(for: attempt)
+    }
+
+    /// Skip holes between selected rows. Parallel submission uses a continuous
+    /// range so a saved sibling can never be submitted a second time.
+    static func endOfWave(from index: Int, limit: Int, width: Int, selected: Set<Int>) -> Int {
+        var end = index
+        while end < limit, end - index < width, selected.contains(end) { end += 1 }
+        return end
+    }
+}
+
 struct MacLineBatchProgress: Equatable {
     var completedCount = 0
     var totalCount = 0
@@ -114,12 +162,20 @@ struct MacLineBatchProgress: Equatable {
 
 enum MacLineBatchOutcome: Equatable {
     case completed(items: [MacLineBatchItem])
+    case remaining(items: [MacLineBatchItem])
     case cancelled(items: [MacLineBatchItem], restartFailedMessage: String?)
     case failed(items: [MacLineBatchItem], message: String)
 
+    static func afterSuccessfulSelection(_ items: [MacLineBatchItem]) -> Self {
+        for row in items {
+            if case .failed(let message) = row.status { return .failed(items: items, message: message) }
+        }
+        return items.allSatisfy(\.isSaved) ? .completed(items: items) : .remaining(items: items)
+    }
+
     var items: [MacLineBatchItem] {
         switch self {
-        case .completed(let items), .cancelled(let items, _), .failed(let items, _):
+        case .completed(let items), .remaining(let items), .cancelled(let items, _), .failed(let items, _):
             return items
         }
     }
@@ -165,7 +221,7 @@ enum MacLineBatchOutcome: Equatable {
         lastSaved: IOSStudioInlinePlayerItem?
     ) {
         switch self {
-        case .completed:
+        case .completed, .remaining:
             if let lastSaved {
                 coordinator.complete(lastSaved, attempt: attempt)
             } else {

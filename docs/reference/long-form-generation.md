@@ -45,8 +45,13 @@ check and `vocello generate` use the same predicate:
    narration when preview is enabled. Each segment has its own seed, generation ID, output
    and telemetry. [The bridge](../ARCHITECTURE.md#44-synthesis-pipeline) preserves unmarked
    silence metrics, applies the watermark and judges the staged file before publication.
-   The runner checks cancellation and the segment QC result before saving. On interruption,
-   account for each completed or unfinished row separately. Resume rechecks retained takes.
+   The runner checks cancellation and segment QC before saving. Every failed slot keeps
+   its own reason. An outbox-only save stops publication but keeps the segment. A local
+   preview refusal does not discard other valid takes. Fatal runtime errors stop the group.
+   Resume verifies each saved WAV against its publication SHA-256 before reusing it. The
+   join checks all original digests before and after reading the sources. Changed files and
+   older takes with no original digest cannot supply the joined output. The file stays on
+   disk and the user can resume to regenerate the missing take.
 3. **Bounded assembly.** `BoundedLongFormAssembler` joins the persisted PCM16 segment WAVs in fixed
    blocks (bounded gain, edge trim/fade over verified non-speech, declared pauses, atomic publish)
    and the joined output passes its own duration-aware Fast QC with the plan's pause budget.

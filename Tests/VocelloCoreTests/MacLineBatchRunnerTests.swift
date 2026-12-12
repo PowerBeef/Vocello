@@ -398,6 +398,56 @@ final class MacLineBatchRunnerTests: XCTestCase {
         }
     }
 
+    func testMixedRetriesKeepAllOriginalRowsAndOnlyAdvanceTheFailedSeeds() throws {
+        let lines = ["Repeat.", "Saved.", "Repeat.", "Unattempted."]
+        let original = makeRequest(mode: .custom, lines: lines, batchSeed: 7)
+        let rows = lines.enumerated().map { index, line in
+            MacLineBatchItem(index: index, line: line, status: .pending)
+        }
+        var first = rows
+        first[0].status = .failed(message: "first")
+        first[1].status = .saved(audioPath: "saved.wav")
+        first[2].status = .failed(message: "second")
+        let retry = try XCTUnwrap(MacLineBatchRetry(
+            previous: original, outcome: .failed(items: first, message: "failure"), failedLines: true
+        ))
+        XCTAssertEqual(retry.indices, [0, 2])
+        XCTAssertEqual(retry.items.map(\.id), rows.map(\.id))
+        XCTAssertEqual(retry.items[1], first[1])
+        XCTAssertEqual(retry.items[3], first[3])
+        XCTAssertEqual(MacLineBatchRetry.endOfWave(from: 0, limit: 4, width: 4, selected: retry.indices), 1)
+        XCTAssertEqual(MacLineBatchRetry.endOfWave(from: 2, limit: 4, width: 4, selected: retry.indices), 3)
+        XCTAssertNotEqual(retry.seeds[0], retry.seeds[2])
+        XCTAssertEqual(retry.seeds[3], original.seed(forLineAt: 3))
+        var second = retry.items
+        second[0].status = .saved(audioPath: "new.wav")
+        second[2].status = .failed(message: "still failed")
+        let retried = makeRequest(mode: .custom, lines: lines, batchSeed: 7, lineSeeds: retry.seeds)
+        let keepGoing = try XCTUnwrap(MacLineBatchRetry(
+            previous: retried, outcome: .failed(items: second, message: "failure"), failedLines: false
+        ))
+        XCTAssertEqual(keepGoing.indices, [3])
+        XCTAssertEqual(keepGoing.seeds, retry.seeds)
+        XCTAssertEqual(keepGoing.items, second)
+        let again = try XCTUnwrap(MacLineBatchRetry(
+            previous: retried, outcome: .failed(items: second, message: "failure"), failedLines: true
+        ))
+        XCTAssertEqual(again.indices, [2])
+        XCTAssertNotEqual(again.seeds[2], retry.seeds[2])
+        XCTAssertEqual(again.items.map(\.id), rows.map(\.id))
+        second[2].status = .saved(audioPath: "retry.wav")
+        let partial = MacLineBatchOutcome.afterSuccessfulSelection(second)
+        guard case .remaining = partial else { return XCTFail("A successful subset is not a cancellation") }
+        XCTAssertEqual(partial.retryRemainingItems.map(\.index), [3])
+        second[3].status = .saved(audioPath: "remaining.wav")
+        guard case .completed = MacLineBatchOutcome.afterSuccessfulSelection(second) else { return XCTFail() }
+        var reversed = first
+        reversed[3].status = .saved(audioPath: "remaining.wav")
+        let remainingFirst = MacLineBatchOutcome.afterSuccessfulSelection(reversed)
+        XCTAssertEqual(remainingFirst.retryFailedItems.map(\.index), [0, 2])
+        XCTAssertTrue(remainingFirst.retryRemainingItems.isEmpty)
+    }
+
     func testOutcomeRetryItemsKeepTheirBatchPositions() {
         let items = [
             MacLineBatchItem(index: 0, line: "Saved", status: .saved(audioPath: "/tmp/saved.wav")),
@@ -460,6 +510,28 @@ final class MacLineBatchRunnerTests: XCTestCase {
     }
 
     // MARK: - Terminal transition (A14-01)
+
+    func testSparseRetryProtectsTheLastSelectedSaveAndFinishesItsAttemptOnce() async throws {
+        let coordinator = StudioGenerationCoordinator(mode: .custom)
+        let attempt = try XCTUnwrap(coordinator.start(live: nil))
+        let rows = [
+            MacLineBatchItem(index: 0, line: "first", status: .pending),
+            MacLineBatchItem(index: 1, line: "second", status: .saved(audioPath: "existing.wav"))
+        ]
+        XCTAssertFalse(MacLineBatchRetry.admitPublication(at: 1, selected: [0], coordinator: coordinator, attempt: attempt))
+        XCTAssertTrue(MacLineBatchRetry.admitPublication(at: 0, selected: [0], coordinator: coordinator, attempt: attempt))
+        await Task.yield()
+        XCTAssertNil(coordinator.requestCancellation(), "an in-flight save is already final")
+        var saved = rows
+        saved[0].status = .saved(audioPath: "retry.wav")
+        let outcome = MacLineBatchOutcome.afterSuccessfulSelection(saved)
+        XCTAssertEqual(outcome.savedAudioPaths, ["retry.wav", "existing.wav"])
+        outcome.closeAttempt(attempt, on: coordinator, lastSaved: nil)
+        XCTAssertNil(coordinator.activeAttempt)
+        let next = try XCTUnwrap(coordinator.start(live: nil))
+        outcome.closeAttempt(attempt, on: coordinator, lastSaved: nil)
+        XCTAssertEqual(coordinator.activeAttempt, next)
+    }
 
     /// A batch the engine cancelled itself (memory pressure) never went
     /// through the runner's cancel, so no barrier will close its attempt: the

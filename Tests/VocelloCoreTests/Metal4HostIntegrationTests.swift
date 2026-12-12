@@ -261,20 +261,23 @@ final class Metal4HostIntegrationTests: XCTestCase {
         private(set) var completedIDs: [UUID] = []
         private(set) var failedRecords: [(UUID, GenerationTerminalReason)] = []
         private var counter = 0
+        var queueOnCompletedCount: Int?
+        private(set) var allocatedIndices: [Int] = []
 
         init(database: DatabaseService, outputsRoot: URL) {
             self.database = database
             self.outputsRoot = outputsRoot
         }
 
-        func segmentOutputPath(subfolder: String) -> String {
+        func segmentOutputPath(subfolder: String, index: Int) -> String {
             let dir = outputsRoot.appendingPathComponent(subfolder, isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             counter += 1
+            allocatedIndices.append(index)
             return dir.appendingPathComponent("wave-\(counter).wav").path
         }
 
-        func recordSubmitted(id: UUID, mode: String) async { submittedIDs.append(id) }
+        func recordSubmitted(id: UUID, mode: String, index: Int) async { submittedIDs.append(id) }
         func recordCompleted(
             id: UUID,
             mode: String,
@@ -288,6 +291,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
             failedRecords.append((id, finishReason))
         }
         func persistSegment(_ record: Generation, caller: String) async -> GenerationHistoryPersistenceOutcome {
+            if completedIDs.count == queueOnCompletedCount { return .queuedForRecovery }
             do {
                 _ = try await database.saveGenerationAsync(record)
                 return .saved
@@ -1193,6 +1197,48 @@ final class Metal4HostIntegrationTests: XCTestCase {
             XCTAssertEqual(Set(hooks.finalizedIDs).count, hooks.finalizedIDs.count)
         }
 
+        for count in 1 ... 3 {
+            let (_, services, hooks, runner, _, request, studio, attempt) = try makeHarness()
+            services.queueOnCompletedCount = count
+            let initial = request.lines.enumerated().map {
+                IOSLongFormSegmentState(index: $0.offset, line: $0.element, status: .pending)
+            }
+            let outcome = await runner.run(
+                request: request, initialSegments: initial, priorReplacements: [],
+                onProgress: { _ in }, onSegmentsUpdated: { _ in },
+                studioCoordinator: studio, studioAttempt: attempt
+            )
+            guard case .failed(let rows, let message) = outcome else { return XCTFail() }
+            XCTAssertEqual(message, hooks.presentation.longFormSegmentHistoryQueued)
+            XCTAssertEqual(rows.filter(\.isSaved).map(\.index), Array(0 ..< count))
+            XCTAssertTrue(rows.dropFirst(count).allSatisfy { $0.status == .pending })
+            XCTAssertEqual(services.allocatedIndices, [0, 1, 2])
+            XCTAssertTrue(services.failedRecords.allSatisfy { $0.1 == .superseded })
+            XCTAssertEqual(rows.compactMap(\.generationID), services.submittedIDs)
+        }
+
+        do {
+            let (engine, services, hooks, runner, _, request, studio, attempt) = try makeHarness()
+            engine.skippedFailedOffsetsInBatch = [0, 2]
+            engine.partialBatchTrailingError = GenerationBatchFailure(failures: [
+                0: NativeRuntimeError.maximumTokenLimit(), 2: NativeRuntimeError.maximumTokenLimit()
+            ])
+            let initial = request.lines.enumerated().map {
+                IOSLongFormSegmentState(index: $0.offset, line: $0.element, status: .pending)
+            }
+            let outcome = await runner.run(
+                request: request, initialSegments: initial, priorReplacements: [],
+                onProgress: { _ in }, onSegmentsUpdated: { _ in },
+                studioCoordinator: studio, studioAttempt: attempt
+            )
+            guard case .failed(let rows, _) = outcome else { return XCTFail() }
+            XCTAssertEqual(rows.filter(\.isFailed).map(\.index), [0, 2])
+            XCTAssertTrue(rows[1].isSaved)
+            XCTAssertEqual(rows.compactMap(\.generationID), services.submittedIDs)
+            XCTAssertEqual(services.failedRecords.map(\.0), [services.submittedIDs[0], services.submittedIDs[2]])
+            XCTAssertEqual(Set(hooks.finalizedIDs).count, 3)
+        }
+
         // Case 4 (F-03): middle slot (offset 1) hits maximumTokenLimit while sibling slots 0 and 2
         // publish normally; slots 0 and 2 stay saved and only slot 1 fails (so Resume skips 0 & 2).
         do {
@@ -1963,6 +2009,32 @@ final class Metal4HostIntegrationTests: XCTestCase {
         }
     }
 
+    func testAFatalSlotRetainsEarlierFailuresAndDefersUntouchedSiblings() throws {
+        var failures: [Int: any Error] = [:]
+        try Metal4GenerationBridge.recordSlotFailure(
+            NativeRuntimeError.maximumTokenLimit(), at: 0, failures: &failures,
+            runtimeFaulted: false, cancelled: false
+        )
+        do {
+            try Metal4GenerationBridge.recordSlotFailure(
+                TTSEngineError.generationFailed("runtime"), at: 1, failures: &failures,
+                runtimeFaulted: true, cancelled: true
+            )
+            XCTFail("A simultaneous cancellation must not hide a poisoned runtime")
+        } catch let batch as GenerationBatchFailure {
+            XCTAssertEqual(batch.fatalIndex, 1)
+            XCTAssertEqual(batch.primary as? TTSEngineError, .generationFailed("runtime"))
+            XCTAssertEqual((0 ..< 3).map { batch.reason(at: $0, cancelled: false) }, [.failed, .failed, .superseded])
+            XCTAssertEqual((0 ..< 3).map { batch.reason(at: $0, cancelled: true) }, [.failed, .failed, .cancelled])
+        }
+        XCTAssertThrowsError(try Metal4GenerationBridge.recordSlotFailure(
+            Metal4Error.gpuExecutionTimeout(eventValue: 42), at: 2, failures: &failures,
+            runtimeFaulted: false, cancelled: true
+        )) { error in
+            XCTAssertEqual((error as? GenerationBatchFailure)?.fatalIndex, 2)
+        }
+    }
+
     func testMetal4GenerationBridgeRunBatchIsolatesSlotMaxTokensAndPublishesSiblings() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("Metal4RunBatchIsolation-\(UUID().uuidString)", isDirectory: true)
@@ -2130,7 +2202,9 @@ final class Metal4HostIntegrationTests: XCTestCase {
                     }
                 )
                 XCTFail("Expected NativeRuntimeError.maximumTokenLimit() after publishing sibling slots")
-            } catch let error as NativeRuntimeError {
+            } catch let failure as GenerationBatchFailure {
+                XCTAssertEqual(failure.failures.count, 1)
+                let error = try XCTUnwrap(failure.primary as? NativeRuntimeError)
                 XCTAssertEqual(error.stage, expectedMaxTokens.stage)
                 XCTAssertEqual(error.message, expectedMaxTokens.message)
             }
@@ -2170,7 +2244,9 @@ final class Metal4HostIntegrationTests: XCTestCase {
                     }
                 )
                 XCTFail("Expected NativeRuntimeError.maximumTokenLimit() for truncated slot 0")
-            } catch let error as NativeRuntimeError {
+            } catch let failure as GenerationBatchFailure {
+                XCTAssertEqual(failure.failures.count, 1)
+                let error = try XCTUnwrap(failure.primary as? NativeRuntimeError)
                 XCTAssertEqual(error.stage, expectedMaxTokens.stage)
                 XCTAssertEqual(error.message, expectedMaxTokens.message)
             }
@@ -2183,6 +2259,106 @@ final class Metal4HostIntegrationTests: XCTestCase {
                 rootEntries.contains(where: { $0.hasPrefix(".") || $0.hasSuffix(".tmp") }),
                 "Failed streaming seg0 must not leak staged temp files: \(rootEntries)"
             )
+        }
+
+        // The live lead's runaway tail must not unwind the shared decode.
+        // Another refusal remains independently identifiable after slot 2 succeeds.
+        do {
+            let items = (0 ..< 3).map { index in
+                makePreparedItem(index: 40 + index, text: "Test line.", streaming: index == 0)
+            }
+            let published = Mutex<[Int]>([])
+            let silence = [Float](repeating: 0, count: sampleRate * 4)
+            do {
+                _ = try await Metal4GenerationBridge.runBatch(
+                    items: items, batchSize: 3, actor: Metal4SpeechEngineActor(),
+                    cancellationIngress: GenerationCancellationIngress(),
+                    emitEvent: { @concurrent _, _ in },
+                    onSegmentPublished: { @concurrent index, _ in
+                        published.withLock { $0.append(index) }
+                    },
+                    synthesizeBatchOverride: { _, _, lead, _ in
+                        try lead?(tone)
+                        try lead?(silence)
+                        try lead?(tone)
+                        return [
+                            makeSynthResult(tone + silence, .endOfSequence),
+                            makeSynthResult(tone, .maximumTokens),
+                            makeSynthResult(tone, .endOfSequence),
+                        ]
+                    }
+                )
+                XCTFail("Expected two independently rejected slots")
+            } catch let batch as GenerationBatchFailure {
+                XCTAssertEqual(batch.failures.keys.sorted(), [0, 1])
+                XCTAssertEqual((batch.failures[0] as? NativeRuntimeError)?.failureCode, .audioQualityRejected)
+                XCTAssertEqual((batch.failures[1] as? NativeRuntimeError)?.message, expectedMaxTokens.message)
+            }
+            XCTAssertEqual(published.withLock { $0 }, [2])
+            XCTAssertEqual(items.map { FileManager.default.fileExists(atPath: $0.request.outputPath) }, [false, false, true])
+        }
+
+        // A consumer stop preserves the successful publication, with no invented audio failure.
+        do {
+            enum Consumer: Error { case queued }
+            let items = (0 ..< 2).map { index in
+                makePreparedItem(index: 50 + index, text: "Test line.", streaming: index == 0)
+            }
+            do {
+                _ = try await Metal4GenerationBridge.runBatch(
+                    items: items, batchSize: 2, actor: Metal4SpeechEngineActor(),
+                    cancellationIngress: GenerationCancellationIngress(),
+                    emitEvent: { @concurrent _, _ in },
+                    onSegmentPublished: { @concurrent _, _ in throw Consumer.queued },
+                    synthesizeBatchOverride: { _, _, lead, _ in
+                        try lead?(tone)
+                        return [makeSynthResult(tone, .endOfSequence), makeSynthResult(tone, .endOfSequence)]
+                    }
+                )
+                XCTFail("Expected the consumer stop")
+            } catch let failure as GenerationBatchFailure {
+                XCTAssertTrue(failure.failures.isEmpty)
+                XCTAssertTrue(failure.consumerError is Consumer)
+                XCTAssertEqual(failure.consumerIndex, 0)
+                XCTAssertEqual(failure.reason(at: 1, cancelled: false), .superseded)
+                let deferred = failure.terminal(at: 1, id: items[1].generationID, cancelled: false, cancellationReason: nil)
+                XCTAssertEqual(deferred, .cancelled(.init(generationID: items[1].generationID, reason: .superseded)))
+            }
+            XCTAssertEqual(items.map { FileManager.default.fileExists(atPath: $0.request.outputPath) }, [true, false])
+        }
+
+        // Slot 0 has already failed when the consumer cancels on slot 1.
+        // Its previous error cannot be inherited by the untouched third row.
+        do {
+            let items = (0 ..< 3).map { index in
+                makePreparedItem(index: 60 + index, text: "Test line.", streaming: index == 0)
+            }
+            do {
+                _ = try await Metal4GenerationBridge.runBatch(
+                    items: items, batchSize: 3, actor: Metal4SpeechEngineActor(),
+                    cancellationIngress: GenerationCancellationIngress(),
+                    emitEvent: { @concurrent _, _ in },
+                    onSegmentPublished: { @concurrent _, _ in throw CancellationError() },
+                    synthesizeBatchOverride: { _, _, lead, _ in
+                        try lead?(tone)
+                        return [
+                            makeSynthResult(tone, .maximumTokens),
+                            makeSynthResult(tone, .endOfSequence),
+                            makeSynthResult(tone, .endOfSequence),
+                        ]
+                    }
+                )
+                XCTFail("Expected a mixed stop")
+            } catch let failure as GenerationBatchFailure {
+                XCTAssertTrue(failure.stopped)
+                XCTAssertEqual(NativeGenerationTerminalClassifier.reason(for: failure), .cancelled)
+                XCTAssertEqual(failure.reason(at: 0, cancelled: true), .failed)
+                XCTAssertEqual(failure.reason(at: 2, cancelled: false), .cancelled)
+                let original = failure.terminal(at: 0, id: items[0].generationID, cancelled: true, cancellationReason: .user)
+                guard case .failed = original else { return XCTFail("a failure was lost") }
+                let stopped = failure.terminal(at: 2, id: items[2].generationID, cancelled: false, cancellationReason: nil)
+                XCTAssertEqual(stopped, .cancelled(.init(generationID: items[2].generationID, reason: .user)))
+            }
         }
 
         // Case C: mid-slot cancellation takes priority over slot errors and stops publishing remaining slots.

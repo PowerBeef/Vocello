@@ -317,8 +317,7 @@ public enum BatchCommand {
             // A stopped project keeps the segment takes it completed.
             if !outcome.segments.isEmpty { rows[index].longFormSegments = outcome.segments }
             if outcome.stop != nil, outcome.segments.isEmpty {
-                // Nothing this attempt made is worth keeping.
-                try? FileManager.default.removeItem(at: projectFolder)
+                CLILongFormProject.discardEmptyFolder(projectFolder)
             }
             switch outcome.stop {
             case .failed(_, let code, let cancellationRequested)?:

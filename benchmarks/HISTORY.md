@@ -2237,3 +2237,9 @@ their harness files differ from the baseline's.
 | 2026-11-16 | [`macos-xcui-perf-20261116-001436-4d575c18`](runs/ui-perf/macos-xcui-perf-20261116-001436-4d575c18.json) | canonical | canonical | passed | not-applicable | 12 | — | `a443c49b30c1` | `bfddc9ec378c` | vs macos-xcui-perf-20261116-000214-b26d443d: compatible | macos-xcui-perf-20261116-001436-4d575c18 |
 | 2026-11-16 | [`macos-xcui-perf-20261116-040404-5f7cf75d`](runs/ui-perf/macos-xcui-perf-20261116-040404-5f7cf75d.json) | canonical | canonical | passed | not-applicable | 12 | — | `a14dd079d540` | `bfddc9ec378c` | vs macos-xcui-perf-20261116-001436-4d575c18: compatible | macos-xcui-perf-20261116-040404-5f7cf75d |
 | 2026-11-16 | [`macos-xcui-perf-20261116-221550-845d6880`](runs/ui-perf/macos-xcui-perf-20261116-221550-845d6880.json) | canonical | canonical | passed | not-applicable | 12 | — | `693f13d164da` | `bfddc9ec378c` | vs macos-xcui-perf-20261116-040404-5f7cf75d: harness changed | macos-xcui-perf-20261116-221550-845d6880 |
+
+## ui-perf / macos / mac-mini-m6-16gb / config `e292e60fde8a`
+
+| completed (UTC) | run | scope | classification | status | memory | takes | RTF | source | comparison | trend | label |
+|---|---|---|---|---|---|---:|---:|---|---|---|---|
+| 2026-12-12 | [`macos-xcui-perf-20261212-013146-c1e2a145`](runs/ui-perf/macos-xcui-perf-20261212-013146-c1e2a145.json) | canonical | canonical | passed | not-applicable | 12 | — | `bb98d93be9d0` | `e292e60fde8a` | baseline | macos-xcui-perf-20261212-013146-c1e2a145 |

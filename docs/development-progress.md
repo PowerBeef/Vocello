@@ -28,6 +28,10 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 - **Mac qualification on `27df688e` (`QVOICE_LEAD_ONLY=1`):**
   - Full macOS gate + benchmark (`mac-gate-20261211-071031`, record `mac-gate-bench-20261211-121238-79535b18`): **`GATE: PASS`** (`bench preflight`, `check_project_inputs`, `build_foundation macos`, `test`, `crashes`, `bench`, `history` all PASS). Against Build 37 baseline (`49674435`): warm medium **`RTF = 0.2297`** (`4.35x RT`, **`-18.02%`** vs `0.2802`), first chunk **`146 ms`** (**`-9.32%`** vs `161 ms`), peak GPU **`1,847.8 MB`** (**`-17.99%` / `-405.4 MB`** vs `2,253.2 MB`, `gpuWS = 0.15`), `phys_footprint = 312.7 MB`, `trims = 0`, `QC = pass`.
   - `VocelloMetal4Core` tests PASS (including 11/11 `MimiCodecMetal4Tests`), `scripts/dev.sh ios --fast` PASS (`iOS executable scan: PASS`), `scripts/macos_test.sh tsan` PASS, `scripts/runtime_security_contract.py --check` PASS, and 3-mode retained-memory qualification (`mac-memory-qualification-20261211-100306-f2a59e3d`) 11/11 PASS (`0.226 / 0.225 / 0.248` warm RTF, `316 / 327 / 346 MB` peak kernel footprint).
+  - macOS XCUITest windows on `549fca6f` / `bb98d93b`:
+    - `macos benchmark` (`macos-xcui-benchmark-20261212-010336-b34627be`): **29/29 PASS** (`0` refused, stall gate median `56 ms`, max `248 ms <= 600 ms`, `3/3` screenshots clean; warm RTF `0.300/0.242/0.231` Custom, `0.373/0.242/0.234` Design, `0.366/0.285/0.243` Clone, peak kernel RAM `368/397/509 MB`, `7.2x-10.4x` lower than `3.2.1` MLX).
+    - `macos perf` (`macos-xcui-perf-20261212-013146-c1e2a145`): **12/12 PASS** (`idle-baseline = 0.0 ms/s`, `settings-scroll = 0.003 ms/s`, `composer-typing = 9.53 ms/s`, `generation-active maxGap = 197.36 ms`, `97%-100%` coverage, `0` warnings).
+    - `macos localization` (`macos-xcui-localization-20261212-014447-aa3dc5fb`): **PASS** (`107` screenshots captured across pseudolocalized + all 10 locales, spot-checked clean).
 - **Physical iPhone 17 Pro qualification on `07b1e85d` (`QVOICE_LEAD_ONLY=1`):**
   - Headless engine bench (`ios-engine-20261211-212631-cc7eb5a2`): PASS (`cold RTF = 0.59`, `physFoot = 229 MB`, `headMin = 5,915 MB`, `stream/peak GPU = 1,675 / 1,801 MB`, `-587 MB` vs Build 37).
   - 3-mode retained-memory qualification (`ios-memory-qualification-20261211-213016-cfe68b41`): **9/9 PASS** (`0.475 / 0.464 / 0.531` warm RTF across Custom/Design/Clone = **8% to 9% faster than `3.2.1` MLX** and **14% to 15% faster than Build 37**; peak kernel RAM `341 / 341 / 385 MB`, **6.8x to 9.4x lower than `3.2.1`**; `5,819-5,869 MB` headroom; `0.11-0.14 s` warm CPU, **13x less CPU**).
@@ -35,8 +39,8 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   - iPhone UI benchmark (`ios-xcui-benchmark-20261211-214709-3bb2a78a`): **29/29 PASS** (`0` refused, `4/4` screenshots clean; warm medium/long RTF `0.488/0.479` Custom, `0.484/0.478` Design, `0.560/0.524` Clone, peak kernel RAM `281/288/376 MB`).
   - iPhone UI perf (`ios-xcui-perf-20261211-220340-e5ba1eb8`): **12/12 PASS** (`ios-idle-baseline = 0.038 ms/s`, `100%` coverage, screenshot clean).
 - **Next (`R400-09`):**
-  1. Optional: run 3-run `QWENVOICE_GATE_BENCH_SEED=1 scripts/macos_test.sh --lead-only gate` to re-seed `benchmarks/baselines/mac-gate-bench.json` to `0.23` warm RTF / `1,848 MB` peak GPU, and run Mac XCUITest windows (`macos benchmark`, `macos perf`, `macos localization`).
-  2. Next iPhone sitting: run `ios purchase` and `ios localization` XCUITest lanes (plus `ios smoke` / background hibernation stress test if desired) ahead of exact-tag qualification.
+  1. Optional: run 3-run `QWENVOICE_GATE_BENCH_SEED=1 scripts/macos_test.sh --lead-only gate` to re-seed `benchmarks/baselines/mac-gate-bench.json` to `0.23` warm RTF / `1,848 MB` peak GPU.
+  2. Next iPhone sitting: run `ios purchase` and `ios localization` XCUITest lanes ahead of exact-tag qualification.
   3. Push `main` and cut `v4.0.0` / `v4.0.0-ios.1` only on explicit maintainer request.
 
 ### December 10 (`v3.2.1` live across macOS, CLI, and iOS App Store; `v4.0` Metal 4 merged to local `main` and bumped to `4.0.0` build `37`)

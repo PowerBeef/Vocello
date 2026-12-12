@@ -253,6 +253,15 @@ class ChartPoolTests(unittest.TestCase):
         write_record(self.records, "macos-xcui-benchmark-20260930-000000-laterm2", "mac-mini-m2-8gb",
                      "2026-09-30T00:00:00Z")
         self.assertEqual(self.pool(), [first_m6])
+        # An unpublished candidateRelease record stays out of the released README pool.
+        write_record(self.records, "macos-xcui-benchmark-20261212-000000-cand400", "mac-mini-m6-16gb",
+                     "2026-12-12T00:00:00Z", app_version="4.0.0", app_build="37")
+        facts_file = self.records / "facts.json"
+        facts_file.write_text(json.dumps({
+            "stableMacRelease": {"version": "3.0.0"},
+            "candidateRelease": {"version": "4.0.0", "distributionStatus": "unpublished"},
+        }), encoding="utf-8")
+        self.assertEqual(MODULE.chart_pool(self.records, facts_path=facts_file), [first_m6])
         memory = self.records / "memory"
         memory.mkdir()
         (memory / "mac-memory-qualification-x.json").write_text(json.dumps({

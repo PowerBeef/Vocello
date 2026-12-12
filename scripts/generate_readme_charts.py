@@ -262,13 +262,29 @@ def canonical_records(records_dir: Path | None = None) -> dict[str, list[tuple[s
     return {profile: sorted(rows) for profile, rows in by_profile.items()}
 
 
-def chart_pool(records_dir: Path | None = None, profiles_path: Path | None = None) -> list[str]:
+def _unpublished_candidate_version(facts_path: Path | None = None) -> str | None:
+    path = facts_path or FACTS_PATH
+    if not path.is_file():
+        return None
+    facts = json.loads(path.read_text(encoding="utf-8"))
+    candidate = facts.get("candidateRelease")
+    if isinstance(candidate, dict) and candidate.get("distributionStatus") == "unpublished":
+        version = str(candidate.get("version") or "").strip()
+        return version or None
+    return None
+
+
+def chart_pool(records_dir: Path | None = None, profiles_path: Path | None = None,
+               facts_path: Path | None = None) -> list[str]:
     """Run ids the chart pools, anchor (newest) first.
 
     The anchor is the newest canonical record on the canonical macOS profile or,
-    until that profile has one, the newest canonical record on any profile. The
-    pool walks back from it through the same profile's canonical records while
-    they share its comparison key, app version and build, and dependency lock,
+    until that profile has one, the newest canonical record on any profile. While
+    config/public-product-facts.json names an unpublished candidateRelease, main
+    README charts stay on released builds so public figures match stableMacRelease
+    (the v4-preview comparison charts track the unpublished candidate separately).
+    The pool walks back from the anchor through the same profile's canonical records
+    while they share its comparison key, app version and build, and dependency lock,
     so a lineage change or a new build resets it: the published medians always
     describe the anchor's build. Profiles are never mixed."""
     by_profile = canonical_records(records_dir)
@@ -278,6 +294,11 @@ def chart_pool(records_dir: Path | None = None, profiles_path: Path | None = Non
             raise SystemExit("error: no canonical macOS ui-generation record found")
         profile = max(by_profile, key=lambda name: by_profile[name][-1])
     rows = by_profile[profile]
+    candidate_ver = _unpublished_candidate_version(facts_path) if (facts_path is not None or records_dir is None) else None
+    if candidate_ver:
+        released_rows = [row for row in rows if row[2][1] != candidate_ver]
+        if released_rows:
+            rows = released_rows
     anchor_identity = rows[-1][2]
     pool: list[str] = []
     for _, run_id, identity in reversed(rows):

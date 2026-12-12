@@ -604,6 +604,21 @@ PY="$(python3 scripts/select_python.py)"
   Use `compare --run <seed-1-dir> --a base --b candidate --rule hash-bpe-parity --repeat repeat
   --floor <seed-1-dir>/compare-base-vs-noise.json`. Leave the current recipe in place unless
   both the screen and token parity checks support adoption.
+- **Pilot outcome (2026-12-12, `52ba991a`).** All 280 takes reproduced with identical PCM.
+  The alternate seeds had one refusal. The 223 affected pairs yielded a better-family
+  95% interval of [−0.01757, +0.03992] versus a floor limit of 0.030. The individual
+  Qwen and Whisper bounds were 0.03419 and 0.03539 against 0.0375. The pilot is
+  **INCONCLUSIVE**. No candidate was tested on that screen.
+- **Fixed replication.** Use the same steps with `hash-merges-replicated`, rule
+  `hash-bpe-replicated`, and fresh run directories. The two plans pair the original
+  seeds 1/2 with three more pairs 3/4, 5/6 and 7/8. Each plan has 1,120 takes. The
+  baseline and noise arms must reproduce all pilot PCM digests and the same refusal.
+  The bootstrap samples each script and its four readings together. The 896 affected
+  takes represent 224 script clusters. All 224 controls must match. The pooled
+  decision retains the original margins, 75% floor share, at most four extra gross
+  failures and zero extra refusals. Report every panel. Stop after this fixed screen
+  even if the result is inconclusive. Keep the engine logs for each panel under its
+  arm's private diagnostics directory to prevent loss when the active log rotates.
 - **The clone screen (version 1)** is 48 saved voices enrolled from licensed human clips (six
   languages, eight speakers each), each asked for three scripts in its language and one in
   another: 192 takes, about six minutes to generate and fifteen to score on the M6.

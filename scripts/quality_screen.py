@@ -106,6 +106,11 @@ def load_screen(name: str, config: dict | None = None) -> dict:
     screen = (loaded.get("screens") or {}).get(name)
     if not screen:
         raise ScreenError(f"no screen named '{name}' in {CONFIG.name}")
+    if parent := screen.get("replicateScreen"):
+        source = loaded["screens"].get(parent) or {}
+        if source.get("kind") != "custom" or source.get("replicateScreen"):
+            raise ScreenError("a replicated screen needs an original custom screen")
+        screen = {**source, **screen}
     return dict(screen, name=name)
 
 
@@ -426,10 +431,34 @@ def short_sentences(language: str, maximum_words: int) -> list[tuple[str, str]]:
     return short_sentence_candidates(lines, language, maximum_words)
 
 
+def replicated_plan(screen: dict, seed_set: int, languages: list[str] | None) -> dict:
+    """Repeat each original script at registered seeds without changing its bootstrap cluster."""
+    pairs = screen["seedPairs"]
+    if (seed_set not in (1, 2) or not pairs or any(len(pair) != 2 for pair in pairs)
+            or any(type(n) is not int or n < 1 for pair in pairs for n in pair)
+            or len({n for pair in pairs for n in pair}) != 2 * len(pairs)):
+        raise ScreenError("replication requires seed set 1 or 2 and disjoint seed pairs")
+    original = load_screen(screen["replicateScreen"])
+    source = build_custom_plan(original, pairs[0][seed_set - 1], languages)
+    takes = []
+    for panel, pair in enumerate(pairs, 1):
+        # The source take ID is the cluster key (voice). Only the output ID
+        # varies. Repeated readings of a script are not independent scripts.
+        for take in source["takes"]:
+            seed = take_seed(original, pair[seed_set - 1], take["takeID"])
+            takes.append(dict(take, replicate=panel, takeID=f"r{panel}-{take['takeID']}", seed=seed))
+    plan: dict = dict(source, screen=screen["name"], screenVersion=screen["version"], seedSet=seed_set, takes=takes)
+    del plan["planSHA256"]
+    plan["planSHA256"] = sha256_text(json.dumps(plan, sort_keys=True, ensure_ascii=False))
+    return plan
+
+
 def build_custom_plan(screen: dict, seed_set: int, languages: list[str] | None = None) -> dict:
     """Single Built-in Voice takes. D6 uses short sentences. The punctuation
     screen uses a pinned subset of the existing calibration pool, with the
     hash count recorded on each take. Each script is one cluster."""
+    if screen.get("replicateScreen"):
+        return replicated_plan(screen, seed_set, languages)
     order = list(screen["languages"])
     selected = languages or order
     unknown = [language for language in selected if language not in order]
@@ -747,7 +776,16 @@ def run_custom_arm(args: argparse.Namespace, plan: dict, arm: dict, arm_dir: Pat
     """One Built-in Voice take per planned script, each in its own process,
     sent with the plan's request language."""
     rows = []
+    telemetry = arm_dir / "data/diagnostics/engine/generations.jsonl"
     for index, take in enumerate(plan["takes"], start=1):
+        # The engine trims its log at 8 MiB. Preserve completed panels
+        # between processes in the arm's private diagnostics directory.
+        if index > 1 and take.get("replicate") != plan["takes"][index - 2].get("replicate"):
+            prior = plan["takes"][index - 2]["replicate"]
+            archived = telemetry.with_name(f"generations-panel-{prior}.jsonl")
+            if not telemetry.is_file() or archived.exists():
+                raise ScreenError("unable to preserve each panel's engine log")
+            telemetry.rename(archived)
         wav = arm_dir / "wav" / f"{take['takeID']}.wav"
         code, document = invoke([
             str(vocello), "generate", "--mode", "custom", "--variant", plan["variant"], "--speaker", take["speaker"],
@@ -770,7 +808,11 @@ def run_custom_arm(args: argparse.Namespace, plan: dict, arm: dict, arm_dir: Pat
         rows.append(row)
         if index % 20 == 0 or index == len(plan["takes"]):
             write_json(arm_dir / "takes.json", {"schemaVersion": SCHEMA_VERSION, "arm": args.arm, "takes": rows})
-    evidence = arm_evidence(arm_dir / "data/diagnostics/engine/generations.jsonl", rows)
+    evidence = arm_evidence(telemetry, rows)
+    if arm.get("optimization") and any(
+        row["outcome"] == "generated" and not row.get("finalModelLanguage") for row in rows
+    ):
+        raise ScreenError("incomplete engine receipts for the optimized screen")
     write_json(arm_dir / "takes.json", {"schemaVersion": SCHEMA_VERSION, "arm": args.arm, "takes": rows})
     counts = {kind: sum(row["outcome"] == kind for row in rows) for kind in ("generated", "refused", "failed")}
     unread = unread_overrides(arm["environment"], evidence["activeOverrideKeys"])
@@ -812,8 +854,11 @@ def arm_evidence(telemetry: Path, rows: list[dict]) -> dict:
     # carries it in uppercase.
     by_generation = {row["generationID"].lower(): row for row in rows if row.get("generationID")}
     active: set[str] = set()
+    files = sorted(telemetry.parent.glob(f"{telemetry.stem}-panel-*.jsonl"))
     if telemetry.is_file():
-        for line in telemetry.read_text(encoding="utf-8").splitlines():
+        files.append(telemetry)
+    for log in files:
+        for line in log.read_text(encoding="utf-8").splitlines():
             try:
                 record = json.loads(line)
             except json.JSONDecodeError:
@@ -1298,6 +1343,17 @@ def require_clean_screen(identity: dict, summary: dict) -> None:
         raise ScreenError("operational failures invalidate the screen")
 
 
+def require_pilot_outcomes(screen: dict, plan: dict, view: dict) -> None:
+    """A larger self-test keeps every original seed, PCM digest and refusal."""
+    if not screen.get("replicateScreen"):
+        return
+    original = [view["rows"][take["takeID"]] for take in plan["takes"] if take["replicate"] == 1]
+    outcomes = [[row["seed"], row["outcome"], row.get("pcmSHA256") or row.get("reason")] for row in original]
+    expected = screen["pilotOutcomesSHA256"][plan["seedSet"] - 1]
+    if not original or sha256_text(json.dumps(outcomes, separators=(",", ":"))) != expected:
+        raise ScreenError("baseline failed to reproduce the original seed panel")
+
+
 def compare_arms(args: argparse.Namespace) -> int:
     run_dir = Path(args.run)
     plan = checked_plan(run_dir / "plan.json")
@@ -1344,6 +1400,9 @@ def compare_arms(args: argparse.Namespace) -> int:
     if strict:
         require_clean_screen(left, summary)
         require_clean_screen(right, summary)
+        require_pilot_outcomes(screen, plan, a)
+        if args.expect == "noise":
+            require_pilot_outcomes(screen, other_plan, b)
         summary["strata"] = {language: summarize(plan, a, b, [take for take in plan["takes"]
                                                               if take["language"] == language])
                              for language in screen["languages"]}
@@ -1359,6 +1418,11 @@ def compare_arms(args: argparse.Namespace) -> int:
         report["wholePlan"] = summary
         summary = summarize(plan, a, b, members)
         summary["controlsIdentical"] = matching_outcomes(controls, a, b)
+        if screen.get("replicateScreen"):
+            summary["clusters"] = len({take["voice"] for take in members})
+            summary["panels"] = {str(panel): summarize(plan, a, b, [take for take in members
+                                                                   if take["replicate"] == panel])
+                                 for panel in range(1, len(screen["seedPairs"]) + 1)}
         report["summary"] = summary
         report["population"] = {"name": population_name, "takes": len(members), "outside": len(controls),
                                 "outsidePaired": outside["paired"], "outsideIdenticalPCM": outside["identicalPCM"]}

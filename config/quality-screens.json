@@ -3536,6 +3536,71 @@
             }
           },
           "expected": "Ordinary speech should be unchanged. For affected headings, punctuation is excluded from the lexical reference. The two recognizers measure omissions, insertions and substitutions separately. Allow up to 4 extra gross failures in 224 affected scripts, below two percentage points, and no increase in Fast QC refusals.",
+          "decision": "ADOPT only if all requirements hold and no harmful 95% interval extends past its margin. REJECT if a whole interval exceeds a margin, controls change, or gross failures or refusals exceed their allowances. Missing or noisy evidence is INCONCLUSIVE. Identical affected takes are INERT. Only ADOPT plus exact token parity permits changing the production recipe. The screen cannot establish listener preference.",
+          "result": {
+            "date": "2026-12-12",
+            "baseline": "52ba991a",
+            "verdict": "INCONCLUSIVE",
+            "reason": "All 280 baseline takes reproduced exactly. The alternate seeds gave one refusal and 223 affected pairs. The better-family 95% interval was [-0.01757, 0.03992], beyond the 0.03 floor limit. No candidate ran on this screen."
+          }
+        }
+      }
+    },
+    "hash-merges-replicated": {
+      "version": 1,
+      "replicateScreen": "hash-merges",
+      "seedPairs": [
+        [
+          1,
+          2
+        ],
+        [
+          3,
+          4
+        ],
+        [
+          5,
+          6
+        ],
+        [
+          7,
+          8
+        ]
+      ],
+      "pilotOutcomesSHA256": [
+        "819db4c0b469df79b31180bdc02e741888379ec7857191ed572602f3e2257f0b",
+        "91ecb01efd5896521b76835fbe529daf1e5724ab3fda322ac724c0c32488dc8e"
+      ],
+      "description": "One fixed follow-up after the original floor was too high. Retain all pilot scripts, speakers, headline lengths, seeds and outcomes. Add three disjoint seed pairs and resample entire scripts together. No further panels or stopping on interim estimates.",
+      "rules": {
+        "hash-bpe-replicated": {
+          "recorded": "2026-12-12",
+          "question": "Does preserving the Qwen BPE merges that start with a number sign protect spoken content and leave unaffected scripts unchanged?",
+          "arms": "Use the same optimized CLI, shipped CustomVoice hybrid, original 280 scripts and no overrides. Set 1 combines original seed sets 1, 3, 5 and 7. Repeat it in full. Set 2 combines 2, 4, 6 and 8. Reproduce the old baseline outcomes on sets 1 and 2 before testing the candidate on all of set 1. Each complete arm has 1120 takes.",
+          "population": "hash-affected",
+          "requires": "Require exact Swift token parity. Preserve every pilot recording digest or refusal. Measure the floor and candidate on 896 affected takes grouped into 224 script clusters. Require the full repeat, identical outcomes and PCM on all 224 controls, an affected change, both ASR families on all pairs and zero CLI failures. Keep all refusals in the counts.",
+          "seedSet": 1,
+          "noiseSeedSet": 2,
+          "requiresSelfTest": true,
+          "requiresIdenticalControls": true,
+          "maximumFloorShareOfMargin": 0.75,
+          "maximumExtraGrossFailures": 4,
+          "maximumExtraRefusals": 0,
+          "guards": {
+            "errorRateBetterFamily": {
+              "higherIsBetter": false,
+              "margin": 0.04
+            },
+            "errorRate:asr.qwen3-asr-1.7b": {
+              "higherIsBetter": false,
+              "margin": 0.05
+            },
+            "errorRate:asr.whisper-large-v3": {
+              "higherIsBetter": false,
+              "margin": 0.05
+            }
+          },
+          "expected": "The pooled limits stay at four extra gross failures and zero extra refusals across four times the observations. Keep all three margins, the maximum floor share and the two-sided 95% intervals unchanged.",
           "decision": "ADOPT only if all requirements hold and no harmful 95% interval extends past its margin. REJECT if a whole interval exceeds a margin, controls change, or gross failures or refusals exceed their allowances. Missing or noisy evidence is INCONCLUSIVE. Identical affected takes are INERT. Only ADOPT plus exact token parity permits changing the production recipe. The screen cannot establish listener preference."
         }
       }

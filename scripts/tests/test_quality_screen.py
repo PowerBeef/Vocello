@@ -245,6 +245,44 @@ class PlanTests(unittest.TestCase):
         with self.assertRaises(screen.ScreenError):
             screen.build_plan(dict(definition, hashRunLengths=[2, 3]), 1)
 
+    def test_replicated_screen_preserves_all_original_inputs_and_resamples_whole_scripts(self):
+        original = screen.load_screen("hash-merges")
+        definition = screen.load_screen("hash-merges-replicated")
+        rule = definition["rules"]["hash-bpe-replicated"]
+        for key in ("maximumExtraGrossFailures", "maximumExtraRefusals", "maximumFloorShareOfMargin", "guards",
+                    "requiresSelfTest", "requiresIdenticalControls"):
+            self.assertEqual(rule[key], original["rules"]["hash-bpe-parity"][key])
+        base, noise = (screen.build_plan(definition, seed) for seed in (1, 2))
+        self.assertTrue(screen.same_takes_other_seeds(base, noise))
+        self.assertEqual(len({take["seed"] for p in [base, noise] for take in p["takes"]}), 2240)
+        for plan in (base, noise):
+            self.assertEqual(len({take["takeID"] for take in plan["takes"]}), 1120)
+            members = screen.population_takes(plan, {}, {}, "hash-affected")
+            self.assertEqual(len(members), 896)
+            self.assertEqual(len({take["voice"] for take in members}), 224)
+            for index in range(4):
+                expected = screen.build_plan(original, 2 * index + plan["seedSet"])
+                for actual, take in zip(plan["takes"][280 * index:280 * (index + 1)], expected["takes"], strict=True):
+                    self.assertEqual(actual, dict(take, replicate=index + 1, takeID=f"r{index + 1}-{take['takeID']}"))
+        for pairs in ([], [[1, 2], [3, 2]], [[1, 2, 3]], [[1, 0]]):
+            with self.assertRaises(screen.ScreenError):
+                screen.build_plan(dict(definition, seedPairs=pairs), 1)
+        with self.assertRaises(screen.ScreenError):
+            screen.build_plan(definition, 3)
+
+    def test_replicated_screen_cannot_replace_a_refusal_or_a_recording(self):
+        proof = [[1, "generated", "pcm"], [2, "refused", "silence"]]
+        digest = screen.sha256_text(json.dumps(proof, separators=(",", ":")))
+        config = {"replicateScreen": "original", "pilotOutcomesSHA256": ["different", digest]}
+        plan = {"seedSet": 2, "takes": [{"replicate": 1, "takeID": k} for k in ("a", "b")]}
+        rows = {"a": {"seed": 1, "outcome": "generated", "pcmSHA256": "pcm"},
+                "b": {"seed": 2, "outcome": "refused", "reason": "silence"}}
+        screen.require_pilot_outcomes(config, plan, {"rows": rows})
+        for name, change in [("a", {"pcmSHA256": "other"}), ("b", {"reason": "other"}), ("b", {"seed": 3}),
+                             ("b", {"outcome": "generated", "pcmSHA256": "pcm"})]:
+            with self.assertRaises(screen.ScreenError):
+                screen.require_pilot_outcomes(config, plan, {"rows": {**rows, name: {**rows[name], **change}}})
+
     def test_the_undetected_language_population_reads_either_arms_receipt(self):
         plan = {"takes": [{"takeID": name} for name in ("detected", "undetected-a", "undetected-b", "no-evidence")]}
         a = {"rows": {"detected": {"finalModelLanguage": "french", "detectedTargetLanguage": "french"},
@@ -422,6 +460,47 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(evidence["activeOverrideKeys"], ["QWENVOICE_X"])
             self.assertEqual([row.get("referenceAudioDigest") for row in rows], ["aa", "bb", None])
             self.assertEqual(screen.arm_evidence(Path(temp) / "absent.jsonl", rows)["activeOverrideKeys"], [])
+
+    def test_replicated_run_archives_each_private_log_before_the_next_panel(self):
+        definition = screen.load_screen("hash-merges-replicated")
+        plan = screen.build_plan(definition, 1)
+        plan["takes"] = plan["takes"][::280]
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(screen, "pcm_digest", return_value="pcm"), \
+                mock.patch.object(screen, "git_value", side_effect=["commit", ""]), mock.patch("builtins.print"):
+            root = Path(temp)
+            cli = root / "vocello"
+            cli.write_bytes(b"fixture")
+            log = root / "data/diagnostics/engine/generations.jsonl"
+            log.parent.mkdir(parents=True)
+            (root / "wav").mkdir()
+
+            def invoke(command, _environment):
+                self.assertFalse(log.exists())
+                wav = Path(command[command.index("--out") + 1])
+                wav.touch()
+                log.write_text(json.dumps({"generationID": wav.stem, "requestReceipt": {"finalModelLanguage": "en"}}))
+                return 0, {"ok": True, "result": {"generationID": wav.stem}}
+
+            arm = {"optimization": "-O", "commit": "commit", "executableSHA256": screen.sha256_file(cli),
+                   "environment": {}}
+            with mock.patch.object(screen, "invoke", side_effect=invoke):
+                screen.run_custom_arm(mock.Mock(arm="base"), plan, arm, root, cli, {}, [])
+            self.assertEqual(len(list(log.parent.glob("*.jsonl"))), 4)
+            self.assertEqual([r["finalModelLanguage"] for r in screen.read_json(root / "takes.json")["takes"]],
+                             ["en"] * 4)
+
+    def test_custom_evidence_includes_engine_logs_preserved_before_rotation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            rows = [{"generationID": name} for name in ("a", "b")]
+            for name, file in (("a", "generations-panel-1.jsonl"), ("b", "generations.jsonl")):
+                (root / file).write_text(json.dumps({
+                    "generationID": name, "requestReceipt": {"finalModelLanguage": name},
+                    "summary": {"runEnvironment": {"runtimeDebugProvenance": {"activeOverrideKeys": [name]}}},
+                }))
+            evidence = screen.arm_evidence(root / "generations.jsonl", rows)
+            self.assertEqual(evidence["activeOverrideKeys"], ["a", "b"])
+            self.assertEqual([item["finalModelLanguage"] for item in rows], ["a", "b"])
 
     def test_a_key_the_engine_never_read_makes_the_arm_unusable(self):
         overrides = {"QWENVOICE_X": "on", "QWENVOICE_TYPO": "on", "MLX_MAX_OPS_PER_BUFFER": "40"}

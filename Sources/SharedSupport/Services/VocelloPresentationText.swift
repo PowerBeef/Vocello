@@ -1070,6 +1070,12 @@ struct VocelloPresentationText: Sendable {
         }
     }
 
+    var modelDeliveryPersistenceFailed: String {
+        localization.string(localized: "vocello.models.delivery_persistence_failed",
+            defaultValue: "Vocello couldn’t save the model download status. Check the available storage.",
+            comment: "Model download status shown when saving the final transfer state to disk fails.")
+    }
+
     var modelCancelPersistenceFailed: String {
         localization.string(localized: "vocello.models.cancel_persistence_failed",
             defaultValue: "Vocello couldn't save the cancellation state. The download and staged files were preserved. Retry Cancel after checking available storage.",

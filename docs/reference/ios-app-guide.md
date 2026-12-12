@@ -500,6 +500,10 @@ ledger, reclaim and removal work holds a background-time grant (`IOSBackgroundTi
 models ready (`iosModelUpdateBanner`), then notes the space the earlier models freed
 (`iosModelUpdateBanner_done`, dismissed with a tap). Studio's install button reads "Update [mode]".
 
+A storage error while recording a completed install or removal leaves the installed files or
+their deletion intact. Voice Models shows a separate notice until the user acknowledges it
+with `iosModelDeliveryWarningDismiss`. A failed transfer keeps its verified work for Retry.
+
 Cancel opens a confirmation dialog: `iosModelCancelDownloadConfirmButton` (cancel, deletes staged
 data). There is no paused state or Resume control. Waiting for connectivity comes from URLSession.
 Downloads use Wi-Fi unless the Voice Models switch Download over cellular
@@ -797,6 +801,9 @@ through the governed test route, never a shipping unlock or production credentia
   cancelled restore, not an App Store failure (A4-02). `exportPurchase_close` dismisses without export;
   after unlocking from a take, one-tap `exportPurchase_exportNow` re-verifies StoreKit entitlement and
   opens the share sheet (`RF-73`), and the sheet never silently shares without user action.
+- Restore and export merge verified StoreKit updates by transaction ID while an entitlement
+  scan runs. A refund overrides an older grant for that purchase. A different valid purchase
+  in the same scan still unlocks export. An unverified transaction cannot unlock export.
 - Automatic folder copying never starts a purchase or changes the folder. Without verified access,
   paid-mode clips remain in History for manual export afterward. The folder explanation states this
   behavior. A paid-mode clip that finishes during startup checking waits for that entitlement scan

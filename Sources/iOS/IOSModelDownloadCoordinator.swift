@@ -29,8 +29,10 @@ private struct IOSLegacyInFlightDownloadsDocument: Codable, Sendable {
 @MainActor
 final class IOSModelDownloadCoordinator {
     struct InFlightDownload {
-        let modelID: String
-        let logicalRequestID: String
+        let operation: HuggingFaceDownloader.RepositoryOperation
+        var modelID: String { operation.request.modelID }
+        var logicalRequestID: String { operation.request.logicalRequestID }
+        var operationGeneration: UInt64 { operation.generation }
         let task: Task<Void, Never>
         let targetDir: URL
         let stagingRoot: URL
@@ -41,7 +43,6 @@ final class IOSModelDownloadCoordinator {
         var lastPublishedPhase: IOSModelDeliverySnapshot.Phase
         var lastReportedBytes: Int64
         var lastReportedTotalBytes: Int64
-        let operationGeneration: UInt64
         let targetWasAvailableAtStart: Bool
     }
 
@@ -80,10 +81,6 @@ final class IOSModelDownloadCoordinator {
     /// `beginDownload` → `runDownload` handoff, terminal ledger writes, and Model 2 task
     /// submission so iOS never suspends the app before durable postprocessing settles (RB-08).
     private var backgroundCompletionCoordinator = IOSBackgroundSessionCompletionCoordinator()
-    /// Exact-once generation-and-request tokens for active runs whose initial task-submission
-    /// hold is still held (released either when `backgroundTasksSubmittedHandler` fires for that
-    /// exact `logicalRequestID` or when `runDownload` settles).
-    private var activeRunSubmissionHolds: [UInt64: String] = [:]
     /// Waiters awaiting a `.preparing` or `.starting` admission window to finish unwinding so
     /// `stopDownloadBeforeDeletion` never races `install`/`beginDownload` (RB-10).
     private var admissionSettlementWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -147,40 +144,11 @@ final class IOSModelDownloadCoordinator {
         }
     }
 
-    private func claimRunSubmissionHold(generation: UInt64, logicalRequestID: String) {
-        if activeRunSubmissionHolds[generation] == nil {
-            activeRunSubmissionHolds[generation] = logicalRequestID
-            backgroundCompletionCoordinator.beginPostprocessing()
-        }
-    }
-
-    private func releaseRunSubmissionHoldIfNeeded(generation: UInt64) {
-        guard activeRunSubmissionHolds.removeValue(forKey: generation) != nil else { return }
-        endCoordinatorPostprocessing()
-    }
-
-    private func handleBackgroundTasksSubmitted(logicalRequestID: String?) {
-        // Ignore stale callbacks from an already-completed or superseded run so Model 1's late
-        // callback can never release Model 2's submission hold (RB-08).
-        guard let logicalRequestID,
-              inflight.values.contains(where: { $0.logicalRequestID == logicalRequestID }) else {
-            return
-        }
-        let matchingGenerations = activeRunSubmissionHolds.compactMap { generation, requestID in
-            requestID == logicalRequestID ? generation : nil
-        }
-        var shouldComplete = false
-        if !matchingGenerations.isEmpty {
-            for generation in matchingGenerations {
-                activeRunSubmissionHolds.removeValue(forKey: generation)
-                if backgroundCompletionCoordinator.endPostprocessing() {
-                    shouldComplete = true
-                }
-            }
-        } else if backgroundCompletionCoordinator.flushIfReadyAfterTaskSubmission() {
-            shouldComplete = true
-        }
-        if shouldComplete {
+    private func handleBackgroundTasksSubmitted(_ operation: HuggingFaceDownloader.RepositoryOperation?) {
+        guard let operation else { return }
+        if backgroundCompletionCoordinator.tasksSubmitted(
+            for: operation, active: inflight[operation.request.modelID]?.operation
+        ) {
             IOSModelDeliveryBackgroundEventRelay.complete(
                 forOwnedSessionIdentifier: configuration.backgroundSessionIdentifier
             )
@@ -409,8 +377,11 @@ final class IOSModelDownloadCoordinator {
         } else {
             ledger.requests.append(queuedRequest)
         }
-        try ledgerStore.save(ledger)
-        return queuedRequest
+        try ledgerStore.saveQueuedRequests(&ledger)
+        guard let saved = ledgerRequest(model.id, in: ledger) else {
+            throw IOSModelDownloadLedgerError.invalidDocument
+        }
+        return saved
     }
 
     /// Cancels only after the intent is durable. Returning `false` means the
@@ -631,8 +602,8 @@ final class IOSModelDownloadCoordinator {
                 reclamation: .background
             )
         }
-        markLedgerTerminal(modelID: model.id, status: .deleted)
-        publishTerminal(modelID: model.id, phase: .deleted)
+        let warning = saveTerminalStatus(modelID: model.id, status: .deleted)
+        publishTerminal(modelID: model.id, phase: .deleted, message: warning)
         traceCurrentState(layer: "filesystem", event: "delete-completed", modelID: model.id, outcome: "target-absent")
         return true
     }
@@ -693,7 +664,7 @@ final class IOSModelDownloadCoordinator {
                     restored.append((model: currentDescriptor, receivedBytes: request.receivedBytes))
                 }
             }
-            try ledgerStore.save(ledger)
+            try ledgerStore.saveQueuedRequests(&ledger)
             pending = restored.map(\.model)
             // RB-06: publish `.queued` snapshots for every restored request before starting
             // downloads so Models 2 & 3 render Cancel controls, `startModelUpdateIfNeeded` sees
@@ -795,7 +766,8 @@ final class IOSModelDownloadCoordinator {
             let targetDir = model.installDirectory(in: AppPaths.modelsDir)
 
             var ledger = try ledgerStore.load()
-            guard let request = ledgerRequest(model.id, in: ledger) else {
+            guard let request = ledgerRequest(model.id, in: ledger),
+                  request.status == .queued, request.resumePermitID != nil else {
                 throw IOSModelDownloadLedgerError.invalidDocument
             }
             // RF-69 (E-03/ER-10): key staging by (modelID, sanitizedArtifactVersion)
@@ -836,7 +808,15 @@ final class IOSModelDownloadCoordinator {
 
             // RB-08 (Race B): synchronously claim `runDownload`'s submission hold BEFORE spawning
             // the unstructured Task so `postprocessingDepth` never drops to 0 across the handoff.
-            claimRunSubmissionHold(generation: generation, logicalRequestID: request.logicalRequestID)
+            let operation = HuggingFaceDownloader.RepositoryOperation(
+                request: ModelDownloadRequestIdentity(
+                    logicalRequestID: request.logicalRequestID,
+                    modelID: request.modelID,
+                    artifactVersion: request.artifactVersion
+                ),
+                generation: generation
+            )
+            backgroundCompletionCoordinator.beginSubmission(operation)
             let task = Task { @MainActor [weak self] in
                 guard let self else { return }
                 await self.runDownload(
@@ -845,7 +825,7 @@ final class IOSModelDownloadCoordinator {
                     files: files,
                     targetDir: targetDir,
                     stagingRoot: stagingRoot,
-                    generation: generation,
+                    operation: operation,
                     totalBytes: totalBytes,
                     installedFiles: installedFiles,
                     sharedComponentPlan: delivery.sharedComponentPlan
@@ -858,8 +838,7 @@ final class IOSModelDownloadCoordinator {
                 requestAllowsCellular: requestAllowsCellular
             )
             inflight[model.id] = InFlightDownload(
-                modelID: model.id,
-                logicalRequestID: request.logicalRequestID,
+                operation: operation,
                 task: task,
                 targetDir: targetDir,
                 stagingRoot: stagingRoot,
@@ -870,7 +849,6 @@ final class IOSModelDownloadCoordinator {
                 lastPublishedPhase: initialPhase,
                 lastReportedBytes: request.receivedBytes,
                 lastReportedTotalBytes: totalBytes,
-                operationGeneration: generation,
                 targetWasAvailableAtStart: model.isAvailable(
                     in: AppPaths.modelsDir,
                     fileManager: fileManager
@@ -895,11 +873,11 @@ final class IOSModelDownloadCoordinator {
             startDiagnosticsHeartbeat(modelID: model.id, generation: generation)
         } catch {
             if await finalizeCancelledStartIfNeeded(for: model) { return }
-            markLedgerTerminal(modelID: model.id, status: .failed)
+            let warning = saveTerminalStatus(modelID: model.id, status: .failed)
             let failureClass = ModelUpdateFailure.classify(error)
             publishFailed(
                 modelID: model.id,
-                message: IOSAppLanguage.shared.presentation.modelDeliveryErrorMessage(
+                message: warning ?? IOSAppLanguage.shared.presentation.modelDeliveryErrorMessage(
                     error,
                     failureClass: failureClass
                 ),
@@ -914,7 +892,7 @@ final class IOSModelDownloadCoordinator {
         files: [HuggingFaceDownloader.RepoFile],
         targetDir: URL,
         stagingRoot: URL,
-        generation: UInt64,
+        operation: HuggingFaceDownloader.RepositoryOperation,
         totalBytes: Int64,
         installedFiles: [HuggingFaceDownloader.RepoFile],
         sharedComponentPlan: SharedComponentMigrationPlan?
@@ -923,6 +901,7 @@ final class IOSModelDownloadCoordinator {
         // spawning this Task (RB-08). That hold releases either once live tasks are handed off
         // to `nsurlsessiond` (`handleBackgroundTasksSubmitted`) or right after `downloadFiles`
         // settles below.
+        let generation = operation.generation
         let downloadOutcome: Result<HuggingFaceDownloader.RepositoryTransferAccounting, any Error>
         do {
             let transferAccounting = try await downloader.downloadFiles(
@@ -930,11 +909,8 @@ final class IOSModelDownloadCoordinator {
                 repo: request.repo,
                 revision: request.revision,
                 to: targetDir,
-                requestIdentity: ModelDownloadRequestIdentity(
-                    logicalRequestID: request.logicalRequestID,
-                    modelID: request.modelID,
-                    artifactVersion: request.artifactVersion
-                ),
+                requestIdentity: operation.request,
+                operationGeneration: operation.generation,
                 stagingRoot: stagingRoot,
                 installedFiles: installedFiles,
                 sharedComponentPlan: sharedComponentPlan
@@ -947,7 +923,8 @@ final class IOSModelDownloadCoordinator {
         // Hold postprocessing across terminal ledger write + Model 2 handoff (`startPendingDownloads`)
         // before releasing any remaining submission hold so depth stays >= 1 across the transition.
         beginCoordinatorPostprocessing()
-        releaseRunSubmissionHoldIfNeeded(generation: generation)
+        // The coordinator hold above prevents a flush until the terminal write settles.
+        _ = backgroundCompletionCoordinator.finishSubmission(operation)
         defer { endCoordinatorPostprocessing() }
 
         switch downloadOutcome {
@@ -957,7 +934,7 @@ final class IOSModelDownloadCoordinator {
             inflight.removeValue(forKey: model.id)
             // Clean up any stale version subdirectories or empty model staging container on activation.
             discardStaging(modelID: model.id)
-            markLedgerTerminal(modelID: model.id, status: .installed, receivedBytes: totalBytes)
+            let warning = saveTerminalStatus(modelID: model.id, status: .installed, receivedBytes: totalBytes)
             traceCurrentState(
                 layer: "filesystem",
                 event: "atomic-publication-completed",
@@ -974,7 +951,7 @@ final class IOSModelDownloadCoordinator {
                 phase: .installed,
                 downloadedBytes: totalBytes,
                 totalBytes: totalBytes,
-                message: nil,
+                message: warning,
                 generation: generation
             )
             stopDiagnosticsHeartbeat(for: model.id)
@@ -1002,7 +979,7 @@ final class IOSModelDownloadCoordinator {
             let isTransferFailure = isCancellation || error is HuggingFaceDownloader.DownloadError
             let classification = isTransferFailure ? "transfer" : "filesystem"
             inflight.removeValue(forKey: model.id)
-            markLedgerTerminal(modelID: model.id, status: .failed)
+            let warning = saveTerminalStatus(modelID: model.id, status: .failed)
             diagnosticsStore.recordFailure(classification: classification, error: error)
             diagnosticsStore.recordEvent(
                 layer: isTransferFailure ? "downloader" : "filesystem",
@@ -1020,12 +997,12 @@ final class IOSModelDownloadCoordinator {
             let failureClass: ModelUpdateFailure = isCancellation ? .other : ModelUpdateFailure.classify(error)
             publishFailed(
                 modelID: model.id,
-                message: isCancellation
+                message: warning ?? (isCancellation
                     ? nil
                     : IOSAppLanguage.shared.presentation.modelDeliveryErrorMessage(
                         error,
                         failureClass: failureClass
-                    ),
+                    )),
                 failureClass: failureClass
             )
             stopDiagnosticsHeartbeat(for: model.id)
@@ -1097,8 +1074,8 @@ final class IOSModelDownloadCoordinator {
             transferMetricsHandler: { [diagnosticsStore] metrics in
                 diagnosticsStore.record(metrics: metrics)
             },
-            verifiedArtifactHandler: { @concurrent [weak self] (receipt: VerifiedArtifactReceipt) async in
-                await MainActor.run { [weak self] in self?.recordVerifiedFile(receipt) }
+            verifiedArtifactHandler: { @concurrent [weak self] receipt, operation in
+                await self?.recordVerifiedFile(receipt, operation: operation)
             },
             lifecycleEventHandler: { [diagnosticsStore] event in
                 diagnosticsStore.recordEvent(
@@ -1121,9 +1098,9 @@ final class IOSModelDownloadCoordinator {
                     self?.handleBackgroundSessionDidFinishEvents(identifier: identifier)
                 }
             },
-            backgroundTasksSubmittedHandler: { [weak self] logicalRequestID in
+            backgroundTasksSubmittedHandler: { [weak self] operation in
                 Task { @MainActor [weak self] in
-                    self?.handleBackgroundTasksSubmitted(logicalRequestID: logicalRequestID)
+                    self?.handleBackgroundTasksSubmitted(operation)
                 }
             },
             artifactURLPolicy: ModelArtifactURLPolicy(
@@ -1133,17 +1110,28 @@ final class IOSModelDownloadCoordinator {
         )
     }
 
+    private func currentDownload(
+        for operation: HuggingFaceDownloader.RepositoryOperation?
+    ) -> InFlightDownload? {
+        guard let operation, let active = inflight[operation.request.modelID],
+              IOSModelDownloadProgressMapping.accepts(
+                  operation, active: active.operation, userCancelIntent: cancellationBarriers.contains(active.modelID)
+              ) else { return nil }
+        return active
+    }
+
     private func handleProgress(_ progress: HuggingFaceDownloader.RepositoryProgress) {
-        diagnosticsStore.record(progress: progress)
         // E-02: a `.cancelling` the downloader reports while a failed file stops its
         // siblings maps to no update, so it can neither freeze the row at Cancelling nor
         // record `cancelRequested`; while the user's Cancel runs, nothing here does.
-        guard let active = inflight.values.first,
+        guard let active = currentDownload(for: progress.operation),
               let descriptor = modelAssetStore.descriptor(id: active.modelID)?.model,
+              descriptor.artifactVersion == active.operation.request.artifactVersion,
               let update = IOSModelDownloadProgressMapping.update(
                   for: progress.phase,
                   userCancelIntent: cancellationBarriers.contains(active.modelID)
               ) else { return }
+        diagnosticsStore.record(progress: progress)
         let reportedPhase = update.displayPhase
         let phase = IOSModelDownloadConnectivityPolicy.effectiveDisplayPhase(
             reportedPhase: reportedPhase,
@@ -1202,7 +1190,7 @@ final class IOSModelDownloadCoordinator {
             )
         }
         guard persistProgressIfNeeded(
-            modelID: active.modelID,
+            operation: active.operation,
             status: update.ledgerStatus,
             bytes: visibleBytes,
             retryCount: progress.retryCount,
@@ -1414,16 +1402,19 @@ final class IOSModelDownloadCoordinator {
 
     @discardableResult
     private func persistProgressIfNeeded(
-        modelID: String,
+        operation: HuggingFaceDownloader.RepositoryOperation,
         status: IOSModelDownloadLedger.Status,
         bytes: Int64,
         retryCount: Int,
         allowByteRegression: Bool = false
     ) -> Bool {
-        guard !cancellationBarriers.contains(modelID) else { return false }
+        let modelID = operation.request.modelID
+        guard currentDownload(for: operation) != nil else { return false }
         do {
             var ledger = try ledgerStore.load()
-            guard let index = ledger.requests.firstIndex(where: { $0.modelID == modelID }) else {
+            guard let index = ledger.requests.firstIndex(where: { $0.modelID == modelID }),
+                  ledger.requests[index].logicalRequestID == operation.request.logicalRequestID,
+                  ledger.requests[index].artifactVersion == operation.request.artifactVersion else {
                 return false
             }
             let durableStatus = ledger.requests[index].status
@@ -1432,6 +1423,7 @@ final class IOSModelDownloadCoordinator {
                 return false
             }
 
+            guard durableStatus != .failed, durableStatus != .installed else { return false }
             let now = ProcessInfo.processInfo.systemUptime
             let last = lastLedgerProgressWrite[modelID] ?? 0
             guard now - last >= 0.5 || status != .downloading else { return true }
@@ -1464,26 +1456,27 @@ final class IOSModelDownloadCoordinator {
         }
     }
 
-    private func recordVerifiedFile(_ receipt: VerifiedArtifactReceipt) {
-        guard let modelID = inflight.values.first?.modelID else { return }
-        updateLedger(modelID: modelID) { request in
-            request.verifiedFiles.removeAll { $0.relativePath == receipt.relativePath }
-            request.verifiedFiles.append(.init(
-                relativePath: receipt.relativePath,
-                expectedSize: receipt.expectedSize,
-                sha256: receipt.expectedSHA256
-            ))
-            request.verifiedFiles.sort { $0.relativePath < $1.relativePath }
-        }
-        traceCurrentState(layer: "verification", event: "file-verified", modelID: modelID)
-    }
-
-    private func updateLedger(
-        modelID: String,
-        mutate: (inout IOSModelDownloadLedger.Request) -> Void
+    private func recordVerifiedFile(
+        _ receipt: VerifiedArtifactReceipt,
+        operation: HuggingFaceDownloader.RepositoryOperation?
     ) {
+        guard let active = currentDownload(for: operation),
+              receipt.artifactVersion == active.operation.request.artifactVersion else { return }
+        let modelID = active.modelID
         do {
-            try persistLedgerUpdate(modelID: modelID, mutate: mutate)
+            try persistLedgerUpdate(modelID: modelID) { request in
+                guard request.logicalRequestID == active.logicalRequestID,
+                      request.artifactVersion == receipt.artifactVersion,
+                      request.restoreAction(artifactIsCurrent: true, targetIsInstalled: false) == .requeue else { return }
+                request.verifiedFiles.removeAll { $0.relativePath == receipt.relativePath }
+                request.verifiedFiles.append(.init(
+                    relativePath: receipt.relativePath,
+                    expectedSize: receipt.expectedSize,
+                    sha256: receipt.expectedSHA256
+                ))
+                request.verifiedFiles.sort { $0.relativePath < $1.relativePath }
+            }
+            traceCurrentState(layer: "verification", event: "file-verified", modelID: modelID)
         } catch {
             diagnosticsStore.recordFailure(classification: "ledger-write", error: error)
         }
@@ -1664,14 +1657,20 @@ final class IOSModelDownloadCoordinator {
         (try? ledgerStore.load().requests.first(where: { $0.modelID == modelID })?.receivedBytes) ?? 0
     }
 
-    private func markLedgerTerminal(
+    /// Surface storage failures without undoing a completed install or deletion.
+    private func saveTerminalStatus(
         modelID: String,
         status: IOSModelDownloadLedger.Status,
         receivedBytes: Int64? = nil
-    ) {
-        updateLedger(modelID: modelID) {
-            $0.status = status
-            if let receivedBytes { $0.receivedBytes = receivedBytes }
+    ) -> String? {
+        do {
+            try ledgerStore.saveTerminal(modelID: modelID, status: status, receivedBytes: receivedBytes)
+            return nil
+        } catch {
+            let classification = error is IOSModelDownloadLedgerStore.TerminalError
+                ? "terminal-ledger-and-resume-permit" : "terminal-ledger-write"
+            diagnosticsStore.recordFailure(classification: classification, error: error)
+            return IOSAppLanguage.shared.presentation.modelDeliveryPersistenceFailed
         }
     }
 
@@ -1831,13 +1830,17 @@ final class IOSModelDownloadCoordinator {
         return (count, bytes)
     }
 
-    private func publishTerminal(modelID: String, phase: IOSModelDeliverySnapshot.Phase) {
+    private func publishTerminal(
+        modelID: String,
+        phase: IOSModelDeliverySnapshot.Phase,
+        message: String? = nil
+    ) {
         publishSnapshot(
             modelID: modelID,
             phase: phase,
             downloadedBytes: 0,
             totalBytes: nil,
-            message: nil,
+            message: message,
             generation: beginOperation()
         )
     }

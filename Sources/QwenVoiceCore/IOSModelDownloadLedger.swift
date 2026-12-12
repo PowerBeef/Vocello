@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public struct IOSModelDownloadLedger: Codable, Equatable, Sendable {
@@ -67,6 +68,8 @@ public struct IOSModelDownloadLedger: Codable, Equatable, Sendable {
         /// Cellular opt-in active when this request's background tasks were created
         /// (R321-07 / BKL-39). Optional for backwards-compatible decode of older ledgers.
         public var allowsCellular: Bool?
+        /// Legacy v2 rows acquire a permit before any resumed transfer starts.
+        public internal(set) var resumePermitID: UUID?
 
         /// Whether `other` requests the exact same artifact delivery. A request
         /// whose identity differs (an artifact update) must be replaced whole,
@@ -99,6 +102,7 @@ public struct IOSModelDownloadLedger: Codable, Equatable, Sendable {
             resumed.totalBytes = replacement.totalBytes
             if status == .failed {
                 resumed.allowsCellular = replacement.allowsCellular
+                resumed.resumePermitID = nil
             }
             return resumed
         }
@@ -276,17 +280,141 @@ public struct IOSModelDownloadLedgerStore {
     public let fileURL: URL
     public let fileManager: FileManager
 
+    private let writeDocument: @Sendable (Data, URL) throws -> Void
+
     public init(fileURL: URL, fileManager: FileManager = .default) {
+        self.init(fileURL: fileURL, fileManager: fileManager) { data, url in
+            try data.write(to: url, options: .atomic)
+        }
+    }
+
+    init(
+        fileURL: URL,
+        fileManager: FileManager = .default,
+        writeDocument: @escaping @Sendable (Data, URL) throws -> Void
+    ) {
+        self.writeDocument = writeDocument
         self.fileURL = fileURL
         self.fileManager = fileManager
     }
 
-    public func load() throws -> IOSModelDownloadLedger {
-        guard fileManager.fileExists(atPath: fileURL.path) else {
-            return IOSModelDownloadLedger()
-        }
-        let data = try Data(contentsOf: fileURL)
+    private func readDocument() throws -> IOSModelDownloadLedger {
+        guard let data = try readIfPresent(fileURL) else { return IOSModelDownloadLedger() }
         return try JSONDecoder().decode(IOSModelDownloadLedger.self, from: data).validated()
+    }
+
+    public func load() throws -> IOSModelDownloadLedger {
+        var ledger = try readDocument()
+        for index in ledger.requests.indices {
+            let row = ledger.requests[index]
+            guard let permit = row.resumePermitID,
+                  row.restoreAction(artifactIsCurrent: true, targetIsInstalled: false) == .requeue else { continue }
+            if try readIfPresent(permitURL(for: row.modelID)) != Data(permit.uuidString.utf8) {
+                ledger.requests[index].status = .failed
+            }
+        }
+        return ledger
+    }
+
+    private func readIfPresent(_ url: URL) throws -> Data? {
+        do {
+            return try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    /// A bounded, single permit per model. A fresh nonce on Retry prevents an
+    /// interrupted Retry write from reviving the previous failed attempt.
+    private func permitURL(for modelID: String) -> URL {
+        let key = Data(SHA256.hash(data: Data(modelID.utf8))).base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_")
+        return fileURL.appendingPathExtension(key + ".resume")
+    }
+
+    /// Called by the sole, serialized coordinator before admitting work. Legacy
+    /// v2 requests remain readable and are upgraded before automatic resumption.
+    public func saveQueuedRequests(_ ledger: inout IOSModelDownloadLedger) throws {
+        var next = try ledger.validated()
+        try prepareDirectory()
+        for index in next.requests.indices {
+            let request = next.requests[index]
+            guard request.status == .queued, request.resumePermitID == nil else { continue }
+            let permit = UUID()
+            try Data(permit.uuidString.utf8).write(to: permitURL(for: request.modelID), options: .atomic)
+            next.requests[index].resumePermitID = permit
+        }
+        try save(next)
+        ledger = next
+    }
+
+    public enum TerminalError: Error, Equatable, Sendable {
+        case resumeSuppressionUnavailable
+    }
+
+    private func revokeResumePermit(for modelID: String) throws {
+        let url = permitURL(for: modelID)
+        do {
+            let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard info.isRegularFile == true, info.isSymbolicLink != true else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try fileManager.removeItem(at: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        } catch CocoaError.fileNoSuchFile {
+            return
+        }
+    }
+
+    /// Terminal writes must surface errors. Disarm auto-resume before replacing
+    /// the ledger so a full disk cannot leave a live-looking request on disk.
+    /// The old JSON still carries the verified work and logical ID for Retry.
+    public func saveTerminal(
+        modelID: String,
+        status: IOSModelDownloadLedger.Status,
+        receivedBytes: Int64? = nil
+    ) throws {
+        guard [.failed, .installed, .deleted].contains(status) else {
+            throw IOSModelDownloadLedgerError.invalidDocument
+        }
+        // The coordinator owns this model until the synchronous transition
+        // finishes. Revoke even if the document itself has become unreadable.
+        let permitRevoked: Bool
+        do {
+            try revokeResumePermit(for: modelID)
+            permitRevoked = true
+        } catch {
+            // A durable terminal document also stops recovery. Try it even
+            // when this volume refuses to unlink the permit.
+            permitRevoked = false
+        }
+        do {
+            try replaceTerminalRow(modelID: modelID, status: status, receivedBytes: receivedBytes)
+        } catch {
+            guard permitRevoked else { throw TerminalError.resumeSuppressionUnavailable }
+            throw error
+        }
+    }
+
+    private func replaceTerminalRow(
+        modelID: String,
+        status: IOSModelDownloadLedger.Status,
+        receivedBytes: Int64?
+    ) throws {
+        // Terminal writes never need to read or trust the outgoing permit.
+        var ledger = try readDocument()
+        guard let index = ledger.requests.firstIndex(where: { $0.modelID == modelID }) else {
+            if status == .deleted { return } // Older installations may have no row.
+            throw IOSModelDownloadLedgerError.invalidDocument
+        }
+        if status != .deleted, [.cancelRequested, .deleted].contains(ledger.requests[index].status) {
+            throw IOSModelDownloadLedgerError.invalidDocument
+        }
+        ledger.requests[index].status = status
+        ledger.requests[index].resumePermitID = nil
+        if let receivedBytes { ledger.requests[index].receivedBytes = receivedBytes }
+        try save(ledger)
     }
 
     /// The outcome of `loadRecoveringUnusableDocument()`: the ledger to use, and the
@@ -321,14 +449,18 @@ public struct IOSModelDownloadLedgerStore {
         fileURL.deletingPathExtension().appendingPathExtension("unusable.json")
     }
 
-    public func save(_ ledger: IOSModelDownloadLedger) throws {
-        let validated = try ledger.validated()
+    private func prepareDirectory() throws {
         try fileManager.createDirectory(
             at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
+    }
+
+    public func save(_ ledger: IOSModelDownloadLedger) throws {
+        let validated = try ledger.validated()
+        try prepareDirectory()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(validated).write(to: fileURL, options: [.atomic])
+        try writeDocument(encoder.encode(validated), fileURL)
     }
 }

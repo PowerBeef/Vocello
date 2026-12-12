@@ -373,6 +373,13 @@ presentation contract alone did not close MD-3: authenticated publication still 
 Ready. The physical-device closure evidence below proves that boundary; the same rule remains a
 standing regression invariant.
 
+Manual Install and Delete wait for the launch inventory and ledger restoration. iOS stamps
+progress, verification receipts and background submission callbacks with the request, model,
+artifact version and attempt generation before delivery to the main actor. A Retry retains
+the logical request ID and gets a new generation. Late callbacks from earlier attempts cannot
+change its row, ledger or background submission hold. Only live or adopted task IDs can change
+the downloader's connectivity phase.
+
 Explicit **Cancel** is a discard operation. The coordinator first persists `cancelRequested`, stops
 new task registration, awaits all resume-data cancellation callbacks and terminal tasks, persists
 the final deleted tombstone, and only then removes staging or reports deletion. If either critical
@@ -387,6 +394,16 @@ is reported the same way. **Retry** preserves already verified files and reconst
 partials, and adopted task byte counts. An explicit install after a terminal `deleted`,
 `cancelRequested`, or target-missing `installed` ledger starts a new logical request at zero bytes;
 terminal counters remain available for diagnosis but can never seed the next progress bar.
+
+On iPhone the coordinator issues a small per-model resume permit before first admission.
+Legacy v2 rows gain one before a restored transfer starts. Failure revokes that permit before
+writing the terminal JSON. If the JSON write fails, an absent or mismatched permit makes
+the previous live row read as failed, preserving verified work for explicit Retry. A new permit
+also protects against a crash during Retry. A verified installation already on disk still wins.
+If both permit revocation and ledger replacement fail, the prior live state may survive. The
+diagnostic classification distinguishes this double failure. A localized storage warning remains
+visible on the Voice Models screen after a successful installation or deletion until dismissed.
+A failed transfer shows the storage warning on its Retry row.
 
 Transient connection failures and HTTP 408, 429, and 5xx responses retry up to three times. Since
 RF-19 (NET-3) that includes a failed TLS handshake (`-1200`, what a connection reset or a Wi-Fi

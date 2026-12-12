@@ -81095,6 +81095,71 @@
         }
       }
     },
+    "vocello.models.delivery_persistence_failed": {
+      "comment": "Model download status shown when saving the final transfer state to disk fails.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello couldn’t save the model download status. Check the available storage."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello n’a pas pu enregistrer l’état du téléchargement du modèle. Vérifiez l’espace de stockage disponible."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello no pudo guardar el estado de la descarga del modelo. Comprueba el espacio de almacenamiento disponible."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello konnte den Status des Modelldownloads nicht sichern. Prüfe den verfügbaren Speicherplatz."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello non ha potuto salvare lo stato del download del modello. Controlla lo spazio di archiviazione disponibile."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Vocello não conseguiu salvar o status do download do modelo. Verifique o espaço de armazenamento disponível."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello 无法保存模型下载状态。请检查可用存储空间。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello はモデルのダウンロード状況を保存できませんでした。ストレージの空き容量を確認してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello에서 모델 다운로드 상태를 저장할 수 없습니다. 사용 가능한 저장 공간을 확인하세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocello не удалось сохранить статус загрузки модели. Проверьте свободное место на устройстве."
+          }
+        }
+      }
+    },
     "vocello.models.cancel_reconciliation_failed": {
       "comment": "Model download status shown when reconciling a model that finished installing during cancellation fails.",
       "localizations": {

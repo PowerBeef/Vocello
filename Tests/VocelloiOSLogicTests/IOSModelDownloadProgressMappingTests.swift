@@ -13,6 +13,72 @@ final class IOSModelDownloadProgressMappingTests: XCTestCase {
         .queued, .waitingForConnectivity, .downloading, .retrying, .verifying, .installing, .cancelling,
     ]
 
+    func testRetryRejectsOldProgressAndSubmissionEvenForTheSameLogicalRequest() {
+        let request = ModelDownloadRequestIdentity(logicalRequestID: "id", modelID: "a", artifactVersion: "v1")
+        let first = HuggingFaceDownloader.RepositoryOperation(request: request, generation: 11)
+        let retry = HuggingFaceDownloader.RepositoryOperation(request: request, generation: 12)
+        let other = HuggingFaceDownloader.RepositoryOperation(
+            request: .init(logicalRequestID: "id", modelID: "a", artifactVersion: "v2"), generation: 12
+        )
+        XCTAssertFalse(Mapping.accepts(first, active: retry, userCancelIntent: false))
+        XCTAssertFalse(Mapping.accepts(other, active: retry, userCancelIntent: false))
+        XCTAssertFalse(Mapping.accepts(nil, active: nil, userCancelIntent: false))
+        XCTAssertFalse(Mapping.accepts(retry, active: retry, userCancelIntent: true))
+        XCTAssertTrue(Mapping.accepts(retry, active: retry, userCancelIntent: false))
+        var coordinator = IOSBackgroundSessionCompletionCoordinator()
+        coordinator.beginPostprocessing()
+        XCTAssertFalse(coordinator.endInitialRestore(hasWork: true))
+        coordinator.beginSubmission(first)
+        XCTAssertFalse(coordinator.finishSubmission(first))
+        coordinator.beginSubmission(retry)
+        coordinator.beginSubmission(retry)
+        XCTAssertFalse(coordinator.sessionDidFinishEvents(hasPendingOrInFlightWork: true))
+        XCTAssertFalse(coordinator.tasksSubmitted(for: first, active: retry))
+        XCTAssertFalse(coordinator.tasksSubmitted(for: other, active: retry))
+        XCTAssertEqual(coordinator.postprocessingDepth, 1)
+        XCTAssertTrue(coordinator.tasksSubmitted(for: retry, active: retry))
+        XCTAssertFalse(coordinator.finishSubmission(retry))
+        XCTAssertFalse(coordinator.tasksSubmitted(for: retry, active: retry))
+        XCTAssertEqual(coordinator.postprocessingDepth, 0)
+    }
+
+    func testRepeatedLocalPreflightFailuresCannotSuppressNextDownload() {
+        var order = IOSModelDeliveryOrder()
+        func snapshot(_ phase: IOSModelDeliverySnapshot.Phase, _ generation: UInt64) -> IOSModelDeliverySnapshot {
+            .init(modelID: "m", phase: phase, downloadedBytes: 0, totalBytes: nil, estimatedBytes: nil,
+                  message: nil, operationGeneration: generation)
+        }
+        for _ in 0..<3 {
+            let failure = snapshot(.failed, order.current(for: "m"))
+            XCTAssertTrue(order.accept(failure))
+        }
+        XCTAssertTrue(order.accept(snapshot(.queued, 1)))
+        XCTAssertTrue(order.accept(snapshot(.downloading, 2)))
+        XCTAssertTrue(order.accept(snapshot(.installed, 2)))
+        XCTAssertFalse(order.accept(snapshot(.queued, 1)))
+        XCTAssertTrue(order.accept(snapshot(.deleted, 3)))
+        XCTAssertFalse(order.accept(snapshot(.installed, 2)))
+        XCTAssertTrue(order.accept(snapshot(.queued, 4)))
+    }
+
+    func testTerminalStorageWarningsSurviveRowRefreshUntilDismissed() {
+        func snapshot(_ phase: IOSModelDeliverySnapshot.Phase, _ message: String?) -> IOSModelDeliverySnapshot {
+            .init(modelID: "m", phase: phase, downloadedBytes: 0, totalBytes: nil, estimatedBytes: nil,
+                  message: message, operationGeneration: 1)
+        }
+        var warning = IOSModelDeliveryWarning()
+        warning.accept(snapshot(.failed, "ordinary failure"))
+        XCTAssertNil(warning.message)
+        for phase in [IOSModelDeliverySnapshot.Phase.installed, .deleted] {
+            warning.accept(snapshot(phase, "storage warning"))
+            warning.accept(snapshot(.installed, nil))
+            warning.accept(snapshot(.downloading, "progress"))
+            XCTAssertEqual(warning.message, "storage warning")
+            warning.dismiss()
+            XCTAssertNil(warning.message)
+        }
+    }
+
     /// Without a user's Cancel every live phase shows and records itself.
     func testLivePhasesShowAndRecordThemselves() {
         let table: [(DownloaderPhase, IOSModelDeliverySnapshot.Phase, IOSModelDownloadLedger.Status)] = [

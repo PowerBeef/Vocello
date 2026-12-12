@@ -60,6 +60,9 @@ final class IOSModelInstallerViewModel {
     /// A model whose removal the engine refused because it was busy; the Voice
     /// Models screen explains it in the localized busy alert (A5-01).
     private(set) var blockedDeletionModelID: String?
+    private var deliveryWarning = IOSModelDeliveryWarning()
+    var deliveryWarningMessage: String? { deliveryWarning.message }
+    @ObservationIgnored private var initialRestore: Task<Void, Never>?
 
     private static let productionCatalog: ProductionModelCatalog? = {
         guard let url = Bundle.main.url(
@@ -76,7 +79,7 @@ final class IOSModelInstallerViewModel {
     private let backgroundSessionIdentifier: String
     private let diagnosticsStore: ModelDownloadDiagnosticsStore
     @ObservationIgnored private var coordinator: IOSModelDownloadCoordinator?
-    @ObservationIgnored private var lastAcceptedGeneration: [String: UInt64] = [:]
+    @ObservationIgnored private var deliveryOrder = IOSModelDeliveryOrder()
     @ObservationIgnored private var lastDiagnosticSnapshotTrace:
         [String: (uptime: TimeInterval, phase: IOSModelDeliverySnapshot.Phase, bytes: Int64)] = [:]
 
@@ -112,10 +115,14 @@ final class IOSModelInstallerViewModel {
         updatePlan = modelAssetStore.modelUpdatePlan()
         sessionHadModelUpdate = !updatePlan.isEmpty
         sessionUpdateModeCount = updatePlan.modes.count
-        Task {
+        initialRestore = Task {
             await reconcileLaunchUpdatePlanAndReclaim()
             await refreshModelInventory(modelID: nil, event: "initial-refresh")
             await coordinator.restoreInFlightDownloadsIfNeeded()
+        }
+        Task {
+            await initialRestore?.value
+            initialRestore = nil
             // RF-59: strictly after the restore, so a resumed request is seen as running.
             await startModelUpdateIfNeeded()
         }
@@ -511,14 +518,17 @@ final class IOSModelInstallerViewModel {
             return
         }
 
+        guard await IOSModelDownloadAdmission.permitsInstall(
+            after: initialRestore, isActiveOrPending: { coordinator.isActiveOrPending(model.id) }
+        ) else { return }
         do {
             if let change = updatePlan.changeBeforeUpdating(model.mode) {
                 await changeModelUpdatePlan(change)
             }
             try await coordinator.install(model: model)
         } catch {
-            let generation = (lastAcceptedGeneration[model.id] ?? 0) + 1
-            lastAcceptedGeneration[model.id] = generation
+            guard !coordinator.isActiveOrPending(model.id) else { return }
+            let generation = deliveryOrder.current(for: model.id)
             let failureClass = ModelUpdateFailure.classify(error)
             apply(
                 IOSModelDeliverySnapshot(
@@ -565,6 +575,7 @@ final class IOSModelInstallerViewModel {
         }
 
         Task {
+            await initialRestore?.value
             var removalError: (any Error)?
             let outcome = await ModelDeletionSequence.run(
                 modelID: model.id,
@@ -603,8 +614,8 @@ final class IOSModelInstallerViewModel {
                 // Without an error the files were kept for a download that started
                 // meanwhile, which the row shows.
                 guard let removalError else { return }
-                let generation = (lastAcceptedGeneration[model.id] ?? 0) + 1
-                lastAcceptedGeneration[model.id] = generation
+                guard !coordinator.isActiveOrPending(model.id) else { return }
+                let generation = deliveryOrder.current(for: model.id)
                 let failureClass = ModelUpdateFailure.classify(removalError)
                 apply(
                     IOSModelDeliverySnapshot(
@@ -621,6 +632,8 @@ final class IOSModelInstallerViewModel {
             }
         }
     }
+
+    func dismissDeliveryWarning() { deliveryWarning.dismiss() }
 
     func dismissBlockedDeletion() {
         blockedDeletionModelID = nil
@@ -651,8 +664,7 @@ final class IOSModelInstallerViewModel {
     }
 
     private func apply(_ snapshot: IOSModelDeliverySnapshot) {
-        let previousGeneration = lastAcceptedGeneration[snapshot.modelID] ?? 0
-        guard snapshot.operationGeneration >= previousGeneration else {
+        guard deliveryOrder.accept(snapshot) else {
             diagnosticsStore.recordEvent(
                 layer: "view-model",
                 event: "stale-snapshot-rejected",
@@ -665,7 +677,9 @@ final class IOSModelInstallerViewModel {
             )
             return
         }
-        lastAcceptedGeneration[snapshot.modelID] = snapshot.operationGeneration
+        if snapshot.message != nil, snapshot.phase == .installed || snapshot.phase == .deleted {
+            deliveryWarning.accept(snapshot)
+        }
 
         switch snapshot.phase {
         case .queued:
@@ -735,7 +749,6 @@ final class IOSModelInstallerViewModel {
             }
         case .deleted:
             states.removeValue(forKey: snapshot.modelID)
-            lastAcceptedGeneration.removeValue(forKey: snapshot.modelID)
             Task {
                 await refreshModelInventory(modelID: snapshot.modelID, event: "deleted-refresh")
                 releaseModelUpdatePinsIfUnused()

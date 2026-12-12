@@ -225,6 +225,46 @@ final class IOSExportPurchaseTests: XCTestCase {
         XCTAssertEqual(store.access, .locked)
     }
 
+    func testRestoreKeepsAnUnseenPurchaseWhenAnotherIDIsRefundedDuringScan() async {
+        let client = FakeExportClient()
+        let store = IOSExportPurchaseState(client: client)
+        let entered = expectation(description: "restore snapshot started")
+        client.suspendScan = true
+        client.scanEntered = { entered.fulfill() }
+        let restore = Task { await store.restore() }
+        await fulfillment(of: [entered], timeout: 2)
+        await client.emit(transaction(revoked: true))
+        let second = IOSExportTransaction(
+            id: 2, productID: IOSExportAccessPolicy.productID, verified: true, nonConsumable: true, revoked: false
+        )
+        client.resumeScan(with: [transaction(), second])
+        await restore.value
+        XCTAssertEqual(store.access, .unlocked)
+        XCTAssertEqual(store.notice, .restored)
+        await client.emit(IOSExportTransaction(
+            id: 2, productID: IOSExportAccessPolicy.productID, verified: true, nonConsumable: true, revoked: true
+        ))
+        XCTAssertEqual(store.access, .locked, "An older refunded identity must stay revoked")
+    }
+
+    func testNewGrantSurvivesAnEmptyOlderScanButNotALaterAuthoritativeScan() async {
+        let client = FakeExportClient()
+        let store = IOSExportPurchaseState(client: client)
+        let entered = expectation(description: "older scan started")
+        client.suspendScan = true
+        client.scanEntered = { entered.fulfill() }
+        let refresh = Task { await store.refresh() }
+        await fulfillment(of: [entered], timeout: 2)
+        await client.emit(transaction())
+        client.resumeScan(with: [])
+        await refresh.value
+        XCTAssertEqual(store.access, .unlocked)
+        client.scanEntered = nil
+        client.suspendScan = false
+        await store.refresh()
+        XCTAssertEqual(store.access, .locked)
+    }
+
     /// IOS-19: a refresh that overlaps a running scan joins it instead of
     /// superseding it, and no caller returns before a scan that began after
     /// its call settled access. A superseded caller used to return while

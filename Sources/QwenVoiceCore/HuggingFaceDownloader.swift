@@ -28,6 +28,18 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         case cancelling
     }
 
+    /// A Retry may share the logical request and staging with an earlier run.
+    /// Capture this value before crossing from the registry to the UI actor.
+    public struct RepositoryOperation: Hashable, Sendable {
+        public let request: ModelDownloadRequestIdentity
+        public let generation: UInt64
+
+        public init(request: ModelDownloadRequestIdentity, generation: UInt64) {
+            self.request = request
+            self.generation = generation
+        }
+    }
+
     public struct RepositoryProgress: Equatable, Sendable {
         public let downloadedBytes: Int64
         public let totalBytes: Int64
@@ -44,6 +56,7 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         /// Actual shared-component bytes pinned and preverified for this download run
         /// (after `pinReusedSharedComponents` resolves any fallback, R321-07 / BKL-39).
         public var preverifiedBytes: Int64 = 0
+        public var operation: RepositoryOperation?
     }
 
     public struct TransferMetrics: Codable, Equatable, Sendable {
@@ -298,9 +311,9 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
     }
 
     final class VerifiedArtifactHandlerBox: Sendable {
-        let handler: @Sendable @concurrent (VerifiedArtifactReceipt) async -> Void
+        let handler: @Sendable @concurrent (VerifiedArtifactReceipt, RepositoryOperation?) async -> Void
 
-        init(_ handler: @escaping @Sendable @concurrent (VerifiedArtifactReceipt) async -> Void) {
+        init(_ handler: @escaping @Sendable @concurrent (VerifiedArtifactReceipt, RepositoryOperation?) async -> Void) {
             self.handler = handler
         }
     }
@@ -511,7 +524,7 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         private var backgroundCompletionGate = ModelDownloadBackgroundCompletionGate()
         private var pendingInitialBackgroundSlots = 0
         private var pendingBackgroundSubmissionFlush = false
-        private var currentLogicalRequestID: String?
+        private var currentOperation: RepositoryOperation?
         private var verifiedReceiptsByPath: [String: VerifiedArtifactReceipt] = [:]
         /// The run's first file failure seen while nothing had asked for cancellation: what
         /// the run reports, so the `.cancelled` its stopped siblings end with cannot hide it
@@ -582,7 +595,7 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
             backgroundCompletionGate.resetForRequest()
             pendingInitialBackgroundSlots = 0
             pendingBackgroundSubmissionFlush = false
-            currentLogicalRequestID = nil
+            currentOperation = nil
             verifiedReceiptsByPath.removeAll()
             heartbeatTask?.cancel()
             heartbeatTask = nil
@@ -593,8 +606,10 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
             totalFiles: Int,
             preverifiedBytes: Int64 = 0,
             preverifiedFiles: Int = 0,
-            phase: DownloadPhase = .downloading
+            phase: DownloadPhase = .downloading,
+            operation: RepositoryOperation? = nil
         ) {
+            currentOperation = operation
             repositoryTotalBytes = max(0, totalBytes)
             repositoryTotalFiles = max(0, totalFiles)
             repositoryCompletedFiles = max(0, min(preverifiedFiles, repositoryTotalFiles))
@@ -799,7 +814,11 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
             emitRepositoryProgress(isStalled: false, force: true)
         }
 
-        func setWaitingForConnectivity(_ waiting: Bool) {
+        func setWaitingForConnectivity(_ waiting: Bool, taskID: Int) {
+            // Delegate Tasks can reach this actor after the session has moved
+            // to a different model or Retry. Only live transfers own the phase.
+            guard !isCancelled, activeCancellations[taskID] != nil
+                || adoptedTasksByKey.values.contains(where: { $0.taskIdentifier == taskID }) else { return }
             if waiting {
                 guard phase != .waitingForConnectivity else { return }
                 phase = .waitingForConnectivity
@@ -894,15 +913,7 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
 
         struct BackgroundSubmissionFlushDecision: Equatable, Sendable {
             let shouldFlush: Bool
-            let logicalRequestID: String?
-        }
-
-        func setLogicalRequestID(_ logicalRequestID: String?) {
-            currentLogicalRequestID = logicalRequestID
-        }
-
-        func logicalRequestID() -> String? {
-            currentLogicalRequestID
+            let operation: RepositoryOperation?
         }
 
         func beginBackgroundSubmissionBatch(slots: Int) {
@@ -945,17 +956,18 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
                   pendingInitialBackgroundSlots == 0,
                   unclaimedCompletionsByKey.isEmpty,
                   verifyingFileCount == 0 else {
-                return BackgroundSubmissionFlushDecision(shouldFlush: false, logicalRequestID: nil)
+                return BackgroundSubmissionFlushDecision(shouldFlush: false, operation: nil)
             }
             pendingBackgroundSubmissionFlush = false
             return BackgroundSubmissionFlushDecision(
                 shouldFlush: true,
-                logicalRequestID: currentLogicalRequestID
+                operation: currentOperation
             )
         }
 
-        func recordVerifiedReceipt(_ receipt: VerifiedArtifactReceipt) {
+        func recordVerifiedReceipt(_ receipt: VerifiedArtifactReceipt) -> RepositoryOperation? {
             verifiedReceiptsByPath[receipt.relativePath] = receipt
+            return currentOperation
         }
 
         func verifiedReceipts() -> [String: VerifiedArtifactReceipt] {
@@ -1279,7 +1291,8 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
                     statusMessage: statusMessage,
                     phase: phase,
                     retryReason: phase == .retrying ? retryReason : nil,
-                    preverifiedBytes: preverifiedRepositoryBytes
+                    preverifiedBytes: preverifiedRepositoryBytes,
+                    operation: currentOperation
                 )
             )
             lastProgressPublicationTime = now
@@ -1476,12 +1489,12 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
     /// only) with the session's identifier so iOS can flush its app-delegate completion handler.
     /// macOS/CLI pass `nil` (foreground sessions never trigger this callback).
     private let backgroundSessionCompletionHandler: (@Sendable (String) -> Void)?
-    /// Background sessions only (RB-08): invoked with the run's `logicalRequestID` once the
+    /// Background sessions only (RB-08): invoked with the run's operation once the
     /// initial batch of live `URLSessionDownloadTask`s for that run (or rollover tasks after a
     /// suspended wake) have been submitted and resumed in `nsurlsessiond`, so the coordinator
     /// can release only that run's submission hold and flush any latched background-wake
     /// completion handler promptly without affecting a subsequent queued model.
-    private let backgroundTasksSubmittedHandler: (@Sendable (String?) -> Void)?
+    private let backgroundTasksSubmittedHandler: (@Sendable (RepositoryOperation?) -> Void)?
     private let transferMetricsHandler: TransferMetricsHandlerBox?
     private let verifiedArtifactHandler: VerifiedArtifactHandlerBox?
     private let lifecycleEventHandler: LifecycleEventHandlerBox?
@@ -1690,11 +1703,11 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         fileManager: FileManager = .default,
         durableTemporaryDirectory: URL? = nil,
         transferMetricsHandler: (@Sendable (TransferMetrics) -> Void)? = nil,
-        verifiedArtifactHandler: (@Sendable @concurrent (VerifiedArtifactReceipt) async -> Void)? = nil,
+        verifiedArtifactHandler: (@Sendable @concurrent (VerifiedArtifactReceipt, RepositoryOperation?) async -> Void)? = nil,
         lifecycleEventHandler: (@Sendable (LifecycleEvent) -> Void)? = nil,
         rangeRetryHandler: (@Sendable (RangeRetryEvent) -> Void)? = nil,
         backgroundSessionCompletionHandler: (@Sendable (String) -> Void)? = nil,
-        backgroundTasksSubmittedHandler: (@Sendable (String?) -> Void)? = nil,
+        backgroundTasksSubmittedHandler: (@Sendable (RepositoryOperation?) -> Void)? = nil,
         artifactURLPolicy: ModelArtifactURLPolicy? = nil
     ) {
         let progressBox = progressHandler.map(RepositoryProgressHandlerBox.init)
@@ -1759,6 +1772,7 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         revision: String,
         to targetDir: URL,
         requestIdentity: ModelDownloadRequestIdentity? = nil,
+        operationGeneration: UInt64 = 0,
         stagingRoot explicitStagingRoot: URL? = nil,
         installedFiles: [RepoFile]? = nil,
         sharedComponentPlan: SharedComponentMigrationPlan? = nil,
@@ -1809,7 +1823,7 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
                 repo: repo,
                 revision: revision,
                 targetDir: targetDir,
-                requestIdentity: requestIdentity,
+                operation: requestIdentity.map { RepositoryOperation(request: $0, generation: operationGeneration) },
                 stagingRoot: stagingRoot,
                 installedFiles: installedFiles,
                 sharedComponentPlan: sharedComponentPlan,
@@ -1858,12 +1872,13 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         repo: String,
         revision: String,
         targetDir: URL,
-        requestIdentity: ModelDownloadRequestIdentity? = nil,
+        operation: RepositoryOperation?,
         stagingRoot: URL,
         installedFiles: [RepoFile]? = nil,
         sharedComponentPlan: SharedComponentMigrationPlan? = nil,
         beforeInstall: (@Sendable () async throws -> Void)? = nil
     ) async throws -> RepositoryTransferAccounting {
+        let requestIdentity = operation?.request
         let installedFiles = installedFiles ?? files
         let installedPaths = Set(installedFiles.map(\.path))
         let downloadPaths = Set(files.map(\.path))
@@ -1925,14 +1940,14 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
                 )
             }
         }
-        await state.setLogicalRequestID(requestIdentity?.logicalRequestID)
         let reusedFiles = installedFiles.filter { file in !files.contains { $0.path == file.path } }
         let totalBytes = installedFiles.reduce(Int64(0)) { $0 + $1.size }
         await state.beginRepositoryDownload(
             totalBytes: totalBytes,
             totalFiles: installedFiles.count,
             preverifiedBytes: reusedFiles.reduce(Int64(0)) { $0 + $1.size },
-            preverifiedFiles: reusedFiles.count
+            preverifiedFiles: reusedFiles.count,
+            operation: operation
         )
 
         if let requestIdentity {
@@ -2220,14 +2235,14 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
             return
         }
         if decision.shouldFlush {
-            backgroundTasksSubmittedHandler(decision.logicalRequestID)
+            backgroundTasksSubmittedHandler(decision.operation)
         }
     }
 
     @concurrent private func endFileVerificationAndFlushIfNeeded() async {
         let decision = await state.endFileVerification()
         if decision.shouldFlush, isBackgroundSession {
-            backgroundTasksSubmittedHandler?(decision.logicalRequestID)
+            backgroundTasksSubmittedHandler?(decision.operation)
         }
     }
 
@@ -3558,8 +3573,8 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
             fileIdentifier: fileIdentifier,
             verificationProcessGeneration: verificationProcessGeneration
         )
-        await state.recordVerifiedReceipt(receipt)
-        await verifiedArtifactHandler?.handler(receipt)
+        let operation = await state.recordVerifiedReceipt(receipt)
+        await verifiedArtifactHandler?.handler(receipt, operation)
     }
 
     @concurrent private func verifyDownloadedFilesUsingReceipts(
@@ -3901,7 +3916,8 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         _ session: URLSession,
         taskIsWaitingForConnectivity task: URLSessionTask
     ) {
-        Task { @concurrent in await state.setWaitingForConnectivity(true) }
+        let taskID = taskKey(for: task, in: session)
+        Task { @concurrent in await state.setWaitingForConnectivity(true, taskID: taskID) }
     }
 
     public func urlSession(
@@ -3954,7 +3970,7 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         }
         guard shouldForward else { return }
         Task(priority: .utility) { @concurrent in
-            await state.setWaitingForConnectivity(false)
+            await state.setWaitingForConnectivity(false, taskID: taskID)
             await state.reportProgress(taskID: taskID, totalBytesWritten: totalBytesWritten)
         }
     }
@@ -4024,7 +4040,7 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
             try fileManager.moveItem(at: location, to: safeTmp)
             let finalBytes = downloadTask.countOfBytesReceived
             terminalEventSequencer.stage(taskID: taskID) { @concurrent [state] in
-                await state.setWaitingForConnectivity(false)
+                await state.setWaitingForConnectivity(false, taskID: taskID)
                 await state.reportProgress(taskID: taskID, totalBytesWritten: finalBytes)
                 await state.stageSuccess(
                     taskID: taskID,
@@ -4091,7 +4107,7 @@ public final class HuggingFaceDownloader: NSObject, URLSessionDownloadDelegate {
         let wasOversized = oversizedTasksBox.withLock { $0.remove(taskID) != nil }
         let rangeIgnored = wasOversized && Self.isIgnoredRange(task)
         terminalEventSequencer.complete(taskID: taskID) { @concurrent [state] in
-            await state.setWaitingForConnectivity(false)
+            await state.setWaitingForConnectivity(false, taskID: taskID)
             guard let error else {
                 // An oversized task that still finished already staged its failure.
                 await state.completeStagedSuccess(taskID: taskID)

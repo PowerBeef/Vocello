@@ -954,19 +954,27 @@ final class ModelDownloadLifecycleTests: XCTestCase {
 
         // Path A: attempt 0 fails before claiming slot (dead adopted task), attempt 1 submits live task.
         await registry.resetForNewRepositoryDownload(preserveUnclaimedCompletions: false)
-        await registry.setLogicalRequestID("req-retry")
+        let operation1 = HuggingFaceDownloader.RepositoryOperation(
+            request: .init(logicalRequestID: "req-retry", modelID: "model-a", artifactVersion: "v1"),
+            generation: 1
+        )
+        await registry.beginRepositoryDownload(totalBytes: 42, totalFiles: 1, operation: operation1)
         await registry.beginBackgroundSubmissionBatch(slots: 1)
         let retryFlush = await registry.completeBackgroundSubmissionSlot(submittedLiveTask: true)
         XCTAssertEqual(
             retryFlush,
-            .init(shouldFlush: true, logicalRequestID: "req-retry")
+            .init(shouldFlush: true, operation: operation1)
         )
         let duplicateAfterRetry = await registry.completeBackgroundSubmissionSlot(submittedLiveTask: false)
         XCTAssertFalse(duplicateAfterRetry.shouldFlush, "never double-flushes after retry submission")
 
         // Path B: rollover file 7 submits live task while initial files 2..6 are still draining & verifying.
         await registry.resetForNewRepositoryDownload(preserveUnclaimedCompletions: false)
-        await registry.setLogicalRequestID("req-rollover")
+        let operation2 = HuggingFaceDownloader.RepositoryOperation(
+            request: .init(logicalRequestID: "req-rollover", modelID: "model-a", artifactVersion: "v1"),
+            generation: 2
+        )
+        await registry.beginRepositoryDownload(totalBytes: 42, totalFiles: 2, operation: operation2)
         await registry.beginBackgroundSubmissionBatch(slots: 2)
         let file1Drained = await registry.completeBackgroundSubmissionSlot(submittedLiveTask: false)
         XCTAssertFalse(file1Drained.shouldFlush, "parked file drain alone must not flush")
@@ -986,11 +994,12 @@ final class ModelDownloadLifecycleTests: XCTestCase {
         let flushedAfterVerify = await registry.endFileVerification()
         XCTAssertEqual(
             flushedAfterVerify,
-            .init(shouldFlush: true, logicalRequestID: "req-rollover"),
+            .init(shouldFlush: true, operation: operation2),
             "latched rollover live submission must flush as soon as verification drains"
         )
         let noDoubleFlush = await registry.endFileVerification()
         XCTAssertFalse(noDoubleFlush.shouldFlush, "latched rollover flush must fire exactly once")
+        await registry.finishRepositoryDownload()
     }
 
     func testVerifiedReceiptInvalidatesOnProcessOrMetadataChange() {
@@ -1071,6 +1080,95 @@ final class ModelDownloadLifecycleTests: XCTestCase {
         updated.receivedBytes = 20
         try store.save(IOSModelDownloadLedger(requests: [updated]))
         XCTAssertEqual(try store.load().requests.first?.receivedBytes, 20)
+    }
+
+    func testFailedTerminalWriteCannotRequeueVerifiedWorkAndRetryNeedsANewPermit() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("ledger.json")
+        let store = IOSModelDownloadLedgerStore(fileURL: url)
+        let full = IOSModelDownloadLedgerStore(fileURL: url) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        let row = ledgerRequest(
+            logicalRequestID: "original", status: .queued, receivedBytes: 42, verifiedFiles: [ledgerVerifiedFile]
+        )
+        var ledger = IOSModelDownloadLedger(requests: [row])
+        try store.saveQueuedRequests(&ledger)
+        let previous = try XCTUnwrap(ledger.requests.first?.resumePermitID)
+        ledger.requests[0].status = .downloading
+        try store.save(ledger)
+        XCTAssertEqual(try store.load(), ledger)
+        let live = try Data(contentsOf: url)
+        XCTAssertThrowsError(try full.saveTerminal(modelID: row.modelID, status: .failed))
+        XCTAssertEqual(try Data(contentsOf: url), live, "The previous live JSON must really be on disk")
+        var restored = try store.loadRecoveringUnusableDocument().ledger
+        let failed = try XCTUnwrap(restored.requests.first)
+        XCTAssertEqual(failed.restoreAction(artifactIsCurrent: true, targetIsInstalled: false), .keepFailed)
+        XCTAssertEqual(failed.restoreAction(artifactIsCurrent: true, targetIsInstalled: true), .markInstalled)
+        XCTAssertEqual(failed.verifiedFiles, row.verifiedFiles)
+        XCTAssertEqual(failed.receivedBytes, 42)
+        restored.requests[0] = failed.queuedForExplicitInstall(replacing: row)
+        XCTAssertThrowsError(try full.saveQueuedRequests(&restored))
+        XCTAssertEqual(try store.load().requests.first?.status, .failed, "An uncommitted Retry cannot revive the old row")
+        try store.saveQueuedRequests(&restored)
+        let queued = try XCTUnwrap(store.load().requests.first)
+        XCTAssertNotEqual(try XCTUnwrap(queued.resumePermitID), previous)
+        XCTAssertEqual(queued.logicalRequestID, row.logicalRequestID)
+        XCTAssertEqual(queued.verifiedFiles, row.verifiedFiles)
+        XCTAssertEqual(queued.restoreAction(artifactIsCurrent: true, targetIsInstalled: false), .requeue)
+        try store.saveTerminal(modelID: row.modelID, status: .installed, receivedBytes: 42)
+        let installed = try XCTUnwrap(store.load().requests.first)
+        XCTAssertEqual(installed.status, .installed)
+        XCTAssertNil(installed.resumePermitID)
+    }
+
+    func testBlockedPermitNeverRemovesOtherFilesAndReportsDualPersistenceFailure() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: root) }
+        let url = root.appendingPathComponent("ledger.json")
+        let store = IOSModelDownloadLedgerStore(fileURL: url)
+        let row = ledgerRequest(logicalRequestID: "a", status: .queued, receivedBytes: 7, verifiedFiles: [])
+        var ledger = IOSModelDownloadLedger(requests: [row])
+        try store.saveQueuedRequests(&ledger)
+        let files = try manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        let permit = try XCTUnwrap(files.first { $0.pathExtension == "resume" })
+        try manager.removeItem(at: permit)
+        try manager.createDirectory(at: permit, withIntermediateDirectories: true)
+        let sentinel = permit.appendingPathComponent("keep")
+        try Data([1]).write(to: sentinel)
+        XCTAssertThrowsError(try store.loadRecoveringUnusableDocument())
+        XCTAssertFalse(manager.fileExists(atPath: store.unusableDocumentURL.path))
+        let blocked = IOSModelDownloadLedgerStore(fileURL: url) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+        XCTAssertThrowsError(try blocked.saveTerminal(modelID: row.modelID, status: .failed)) { error in
+            XCTAssertEqual(error as? IOSModelDownloadLedgerStore.TerminalError, .resumeSuppressionUnavailable)
+        }
+        try store.saveTerminal(modelID: row.modelID, status: .failed)
+        XCTAssertEqual(try store.load().requests.first?.status, .failed)
+        XCTAssertEqual(try Data(contentsOf: sentinel), Data([1]))
+    }
+
+    func testLegacyQueueUpgradesBeforeStartAndCancellationRemainsAuthoritative() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = IOSModelDownloadLedgerStore(fileURL: root.appendingPathComponent("ledger.json"))
+        let row = ledgerRequest(
+            logicalRequestID: "original", status: .verifying, receivedBytes: 42, verifiedFiles: [ledgerVerifiedFile]
+        )
+        try store.save(IOSModelDownloadLedger(requests: [row]))
+        var restored = try store.load()
+        XCTAssertNil(restored.requests[0].resumePermitID)
+        XCTAssertEqual(restored.requests[0].restoreAction(artifactIsCurrent: true, targetIsInstalled: false), .requeue)
+        restored.requests[0].status = .queued
+        try store.saveQueuedRequests(&restored)
+        XCTAssertNotNil(try store.load().requests.first?.resumePermitID)
+        restored.requests[0].status = .cancelRequested
+        try store.save(restored)
+        XCTAssertThrowsError(try store.saveTerminal(modelID: row.modelID, status: .failed))
+        XCTAssertEqual(try store.load().requests.first?.status, .cancelRequested)
+        try store.saveTerminal(modelID: row.modelID, status: .deleted)
+        XCTAssertEqual(try store.load().requests.first?.status, .deleted)
+        XCTAssertNoThrow(try store.saveTerminal(modelID: "untracked", status: .deleted))
+        XCTAssertThrowsError(try store.saveTerminal(modelID: "untracked", status: .failed))
     }
 
     /// IOS-20: an undecodable, invalid or newer-schema ledger is set aside once and

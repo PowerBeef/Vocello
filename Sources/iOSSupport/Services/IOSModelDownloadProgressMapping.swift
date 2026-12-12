@@ -65,6 +65,38 @@ public struct IOSModelDeliverySnapshot: Equatable, Sendable {
     }
 }
 
+/// Only the coordinator allocates generations. A preflight or removal error
+/// has no new operation and must never push the UI ahead of the next transfer.
+public struct IOSModelDeliveryOrder: Equatable, Sendable {
+    private var accepted: [String: UInt64] = [:]
+
+    public init() {}
+
+    public func current(for modelID: String) -> UInt64 { accepted[modelID] ?? 0 }
+
+    public mutating func accept(_ snapshot: IOSModelDeliverySnapshot) -> Bool {
+        guard snapshot.operationGeneration >= current(for: snapshot.modelID) else { return false }
+        accepted[snapshot.modelID] = snapshot.operationGeneration
+        return true
+    }
+}
+
+/// Warnings about ledger persistence outlive both deleted rows and inventory
+/// refreshes. An install or removal that succeeded on disk stays successful.
+public struct IOSModelDeliveryWarning: Equatable, Sendable {
+    public private(set) var message: String?
+
+    public init() {}
+
+    public mutating func accept(_ snapshot: IOSModelDeliverySnapshot) {
+        guard snapshot.phase == .installed || snapshot.phase == .deleted,
+              let message = snapshot.message else { return }
+        self.message = message
+    }
+
+    public mutating func dismiss() { message = nil }
+}
+
 /// How the downloader's progress and a transfer's end reach an iPhone model row and its
 /// durable ledger request (RF-19, E-02).
 ///
@@ -80,6 +112,14 @@ public struct IOSModelDeliverySnapshot: Equatable, Sendable {
 /// Pure and Foundation-level, so `IOSModelDownloadProgressMappingTests` runs it in both logic
 /// bundles; the coordinator stays the owner of the side effects.
 public enum IOSModelDownloadProgressMapping {
+    public static func accepts(
+        _ operation: HuggingFaceDownloader.RepositoryOperation?,
+        active: HuggingFaceDownloader.RepositoryOperation?,
+        userCancelIntent: Bool
+    ) -> Bool {
+        !userCancelIntent && operation != nil && operation == active
+    }
+
     /// What one progress event changes for the model it belongs to.
     public struct Update: Equatable, Sendable {
         /// The phase the row shows.
@@ -208,6 +248,28 @@ public struct IOSBackgroundSessionCompletionCoordinator: Equatable, Sendable {
     public private(set) var hasCompletedInitialRestore = false
     public private(set) var postprocessingDepth = 0
     public private(set) var eventsFinished = false
+    private var submissionHolds: Set<HuggingFaceDownloader.RepositoryOperation> = []
+
+    public mutating func beginSubmission(_ operation: HuggingFaceDownloader.RepositoryOperation) {
+        if submissionHolds.insert(operation).inserted { beginPostprocessing() }
+    }
+
+    /// A delayed callback from a prior attempt cannot consume this attempt's
+    /// hold, even when both refer to the same logical download and artifact.
+    public mutating func finishSubmission(_ operation: HuggingFaceDownloader.RepositoryOperation) -> Bool {
+        guard submissionHolds.remove(operation) != nil else { return false }
+        return endPostprocessing()
+    }
+
+    public mutating func tasksSubmitted(
+        for operation: HuggingFaceDownloader.RepositoryOperation,
+        active: HuggingFaceDownloader.RepositoryOperation?
+    ) -> Bool {
+        guard operation == active else { return false }
+        return submissionHolds.contains(operation)
+            ? finishSubmission(operation)
+            : flushIfReadyAfterTaskSubmission()
+    }
 
     public init() {}
 

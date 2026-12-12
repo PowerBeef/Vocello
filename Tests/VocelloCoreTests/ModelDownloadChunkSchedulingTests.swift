@@ -434,6 +434,62 @@ final class ModelDownloadChunkSchedulingTests: XCTestCase {
         return completion
     }
 
+    @concurrent func testConnectivityCallbacksFromAnOldTaskCannotMutateTheNextRun() async throws {
+        let sink = ProgressSink()
+        let registry = makeRegistry(sink: sink, clock: ManualProgressClock())
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        await registry.beginRepositoryDownload(totalBytes: 42, totalFiles: 1)
+        let first = await registerPendingTask(makeDummyTask(session: session), taskKey: 41, in: registry)
+        await registry.resumeFailure(taskID: 41, error: URLError(.cancelled))
+        await first.value
+        await registry.resetForNewRepositoryDownload(preserveUnclaimedCompletions: false)
+        await registry.beginRepositoryDownload(totalBytes: 42, totalFiles: 1)
+        let current = await registerPendingTask(makeDummyTask(session: session), taskKey: 42, in: registry)
+        let count = sink.values.count
+        await registry.setWaitingForConnectivity(true, taskID: 41)
+        XCTAssertEqual(sink.values.count, count)
+        await registry.setWaitingForConnectivity(true, taskID: 42)
+        await registry.setWaitingForConnectivity(false, taskID: 41)
+        XCTAssertEqual(sink.values.count, count + 1)
+        XCTAssertEqual(sink.last?.phase, .waitingForConnectivity)
+        await registry.setWaitingForConnectivity(false, taskID: 42)
+        XCTAssertEqual(sink.last?.phase, .downloading)
+        await registry.resumeFailure(taskID: 42, error: URLError(.cancelled))
+        await current.value
+        await registry.finishRepositoryDownload()
+    }
+
+    @concurrent func testDelayedProgressRetainsModelArtifactAndAttemptAcrossRollover() async throws {
+        let sink = ProgressSink()
+        let registry = makeRegistry(sink: sink, clock: ManualProgressClock())
+        let request = ModelDownloadRequestIdentity(logicalRequestID: "a", modelID: "model-a", artifactVersion: "v1")
+        let first = HuggingFaceDownloader.RepositoryOperation(request: request, generation: 11)
+        let retry = HuggingFaceDownloader.RepositoryOperation(request: request, generation: 12)
+        let next = HuggingFaceDownloader.RepositoryOperation(
+            request: .init(logicalRequestID: "b", modelID: "model-b", artifactVersion: "v2"),
+            generation: 13
+        )
+        for operation in [first, retry, next] {
+            await registry.resetForNewRepositoryDownload(preserveUnclaimedCompletions: false)
+            await registry.beginRepositoryDownload(
+                totalBytes: 100, totalFiles: 1, preverifiedBytes: Int64(operation.generation), operation: operation
+            )
+            await registry.setPhase(.retrying)
+            await registry.finishRepositoryDownload()
+        }
+        // Delivering all snapshots after the next model has already started must
+        // accept only its own events, even if a Retry reused a logical ID.
+        let delayed = sink.values
+        XCTAssertEqual(delayed.map(\.operation), [first, first, retry, retry, next, next])
+        XCTAssertEqual(delayed.filter { $0.operation == retry }.map(\.downloadedBytes), [12, 12])
+        XCTAssertEqual(delayed.filter { $0.operation == next }.map(\.downloadedBytes), [13, 13])
+        await registry.resetForNewRepositoryDownload(preserveUnclaimedCompletions: false)
+        await registry.beginRepositoryDownload(totalBytes: 1, totalFiles: 1)
+        await registry.finishRepositoryDownload()
+        XCTAssertNil(try XCTUnwrap(sink.last).operation)
+    }
+
     @concurrent func testMultipleTasksPerFileAggregateAndReconcileAtExpectedSize() async throws {
         let sink = ProgressSink()
         let clock = ManualProgressClock()

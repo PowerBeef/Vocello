@@ -89,7 +89,9 @@ public final class IOSExportPurchaseState {
     public private(set) var product: IOSExportProduct?
     public private(set) var notice: Notice?
     private let client: any IOSExportPurchaseClient
-    private var revision = 0
+    /// Only verified updates for a given transaction supersede that entry in an
+    /// older snapshot. An unrelated refund must not hide a restored purchase.
+    @ObservationIgnored private var updatedDuringScan: Set<UInt64> = []
     /// IOS-19: one entitlement scan runs at a time and every `refresh()` joins
     /// it. A caller that arrived after the running scan began waits for it and
     /// then for one more scan, shared by every such caller, so no caller
@@ -133,18 +135,19 @@ public final class IOSExportPurchaseState {
 
     private func scanEntitlements() async {
         let covers = requestedScans
-        let observedRevision = revision
+        updatedDuringScan.removeAll(keepingCapacity: true)
         defer {
+            updatedDuringScan.removeAll(keepingCapacity: true)
             coveredScans = max(coveredScans, covers)
             scanTask = nil
         }
         let transactions = await client.currentEntitlements()
         // A transaction received meanwhile is newer than this scan and already
         // decided access; the older snapshot cannot undo it.
-        guard observedRevision == revision else { return }
-        ownedTransactions = Set(transactions.filter {
-            $0.grantsUnlock && !revokedTransactions.contains($0.id)
-        }.map(\.id))
+        let snapshot = transactions.filter {
+            $0.grantsUnlock && !revokedTransactions.contains($0.id) && !updatedDuringScan.contains($0.id)
+        }
+        ownedTransactions = Set(snapshot.map(\.id)).union(ownedTransactions.intersection(updatedDuringScan))
         access = ownedTransactions.isEmpty ? .locked : .unlocked
     }
 
@@ -201,7 +204,7 @@ public final class IOSExportPurchaseState {
             notice = .unverified
             return
         }
-        revision += 1 // An older entitlement scan cannot undo this update.
+        if scanTask != nil { updatedDuringScan.insert(transaction.id) }
         if transaction.revoked {
             revokedTransactions.insert(transaction.id)
             ownedTransactions.remove(transaction.id)

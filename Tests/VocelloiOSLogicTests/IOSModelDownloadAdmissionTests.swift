@@ -5,6 +5,23 @@ import VocelloiOSPolicies
 /// catalog and delivery plan (which hashes the 682 MB shared component), so two quick taps can
 /// neither run two transfers on the one shared downloader nor prepare one model twice.
 final class IOSModelDownloadAdmissionTests: XCTestCase {
+    @MainActor
+    func testManualInstallChecksForDuplicatesAfterLaunchRestore() async {
+        var restoredModels = Set<String>()
+        let restore = Task { @MainActor in
+            await Task.yield()
+            restoredModels.insert("model-a")
+        }
+        let duplicate = await IOSModelDownloadAdmission.permitsInstall(after: restore) {
+            restoredModels.contains("model-a")
+        }
+        XCTAssertFalse(duplicate)
+        let other = await IOSModelDownloadAdmission.permitsInstall(after: restore) {
+            restoredModels.contains("model-b")
+        }
+        XCTAssertTrue(other)
+    }
+
     /// Two starts interleaved across the first one's awaited delivery plan: the second stays
     /// queued while the first prepares and while it runs, and starts once it has ended.
     func testTwoInterleavedStartsLeaveTheSecondQueued() {

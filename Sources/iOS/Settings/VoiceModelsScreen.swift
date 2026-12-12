@@ -73,6 +73,18 @@ struct VoiceModelsScreen: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
 
+                    if let message = modelInstaller.deliveryWarningMessage {
+                        IOSSettingsSection {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label(message, systemImage: "exclamationmark.triangle")
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Button(IOSInterfaceText.ok) { modelInstaller.dismissDeliveryWarning() }
+                                    .accessibilityIdentifier("iosModelDeliveryWarningDismiss")
+                            }
+                            .padding()
+                        }
+                    }
+
                     IOSSettingsSection(title: IOSSettingsText.overview) {
                         IOSSettingsValueRow(
                             symbol: readyModelCount == TTSModel.all.count

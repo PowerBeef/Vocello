@@ -24,6 +24,17 @@ public struct IOSModelDownloadAdmission: Equatable, Sendable {
         self.maxConcurrentModels = max(1, maxConcurrentModels)
     }
 
+    /// The launch task owns the inventory refresh and restores any interrupted
+    /// transfer. Read the live model state only after that task has settled.
+    @MainActor
+    public static func permitsInstall(
+        after restore: Task<Void, Never>?,
+        isActiveOrPending: @MainActor () -> Bool
+    ) async -> Bool {
+        await restore?.value
+        return !Task.isCancelled && !isActiveOrPending()
+    }
+
     /// Install's duplicate guard, taken before its first await. `false` means the model already
     /// has a download, queued or running (`hasDownload`) or being prepared or started, so the
     /// request is ignored.

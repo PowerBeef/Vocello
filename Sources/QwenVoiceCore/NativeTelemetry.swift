@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 public struct NativeTelemetryWorkPlan: Equatable, Sendable {
     public let constructsSampler: Bool
@@ -93,12 +94,66 @@ public actor NativeTelemetryRecorder {
     /// joins memory samples to stage marks by `tMS`, so a mismatched start clock
     /// would break that join. The clock also supplies high-resolution nanoseconds.
     public nonisolated let clock: NativeTelemetryClock
-    private var stageMarks: [NativeTelemetryStageMark] = []
+
+    // The pressure observer must fan out a shared signal to all live slots
+    // before it suspends. Seal on the same lock as insertion so a stopped or
+    // superseded generation never picks up a later slot's event.
+    private struct RecordedEvents: Sendable {
+        var closed = false
+        var marks: [NativeTelemetryStageMark] = []
+    }
+
+    private nonisolated let recorded = Mutex(RecordedEvents())
+    private let completedOperationObserver: NativeTelemetryRecorder?
+
+    nonisolated func recordMetal4Memory<M: NativeTelemetryMetadata>(
+        _ event: M, generationID: UUID, operationGeneration: UInt64
+    ) -> Bool {
+        recorded.withLock { events in
+            guard !events.closed else { return false }
+            let time = clock.now()
+            var metadata = event.dictionaryRepresentation
+            metadata["generationID"] = generationID.uuidString
+            metadata["operationGeneration"] = String(operationGeneration)
+            events.marks.append(.init(
+                tMS: time.ms, tNS: time.ns, sequence: events.marks.count, stage: M.stage, metadata: metadata
+            ))
+            return true
+        }
+    }
+
+    nonisolated func sealMetal4Memory() {
+        recorded.withLock { $0.closed = true }
+    }
+
+    func metal4TerminalSnapshot(
+        including observations: [NativeTelemetryStageMark] = []
+    ) async -> [NativeTelemetryStageMark] {
+        sealMetal4Memory()
+        let marks = (recorded.withLock { $0.marks } + observations)
+            .sorted(by: NativeTelemetryStageMark.chronologicallyPrecedes)
+        await completedOperationObserver?.observeCompletedOperation(marks)
+        return marks
+    }
+
+    // A caller may inject a recorder into the runtime factory. Expose the
+    // latest completed operation without combining unrelated clocks, sibling
+    // histories or retry attempts in the generation rows.
+    private func observeCompletedOperation(_ marks: [NativeTelemetryStageMark]) {
+        recorded.withLock { $0 = RecordedEvents(marks: marks) }
+        observedStartupStages = Set(marks.map(\.stage).filter { $0.hasPrefix("startup.") })
+    }
+
     private var observedStartupStages: Set<String> = []
-    private var nextSequence: Int = 0
 
     public init(clock: NativeTelemetryClock) {
         self.clock = clock
+        self.completedOperationObserver = nil
+    }
+
+    init(clock: NativeTelemetryClock, completedOperationObserver: NativeTelemetryRecorder?) {
+        self.clock = clock
+        self.completedOperationObserver = completedOperationObserver
     }
 
     public func mark(
@@ -106,18 +161,13 @@ public actor NativeTelemetryRecorder {
         metadata: [String: String] = [:]
     ) {
         guard registerStartupStageIfNeeded(stage) else { return }
-        let (ms, ns) = clock.now()
-        let sequence = nextSequence
-        nextSequence += 1
-        stageMarks.append(
-            NativeTelemetryStageMark(
-                tMS: ms,
-                tNS: ns,
-                sequence: sequence,
-                stage: stage,
-                metadata: metadata
-            )
-        )
+        recorded.withLock { events in
+            guard !events.closed else { return }
+            let (ms, ns) = clock.now()
+            events.marks.append(.init(
+                tMS: ms, tNS: ns, sequence: events.marks.count, stage: stage, metadata: metadata
+            ))
+        }
     }
 
     /// Append a one-shot boundary observed by the actor-owned producer on its
@@ -129,26 +179,21 @@ public actor NativeTelemetryRecorder {
         metadata: [String: String] = [:]
     ) {
         guard registerStartupStageIfNeeded(stage) else { return }
-        let sequence = nextSequence
-        nextSequence += 1
-        stageMarks.append(
-            NativeTelemetryStageMark(
-                tMS: max(0, tMS),
-                sequence: sequence,
-                stage: stage,
-                metadata: metadata
-            )
-        )
+        recorded.withLock { events in
+            guard !events.closed else { return }
+            events.marks.append(.init(
+                tMS: max(0, tMS), sequence: events.marks.count, stage: stage, metadata: metadata
+            ))
+        }
     }
 
     public func snapshot() -> [NativeTelemetryStageMark] {
-        stageMarks.sorted(by: NativeTelemetryStageMark.chronologicallyPrecedes)
+        recorded.withLock { $0.marks }.sorted(by: NativeTelemetryStageMark.chronologicallyPrecedes)
     }
 
     public func reset() {
-        stageMarks.removeAll(keepingCapacity: false)
+        recorded.withLock { $0 = RecordedEvents() }
         observedStartupStages.removeAll(keepingCapacity: false)
-        nextSequence = 0
     }
 
     private func registerStartupStageIfNeeded(_ stage: String) -> Bool {

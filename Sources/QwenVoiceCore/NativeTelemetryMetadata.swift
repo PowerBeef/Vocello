@@ -105,6 +105,13 @@ public struct MemoryUnloadMetadata: NativeTelemetryMetadata {
 public struct MemoryTrimMetadata: NativeTelemetryMetadata {
     public static let stage = "memory_trim"
 
+    static func source(for reason: String) -> NativeMemoryEventSource {
+        if reason.contains("memory_warning") { return .uiApplication }
+        if reason.contains("memory_pressure") { return .kernel }
+        if reason.contains("post_generation") { return .postGeneration }
+        return .runtime
+    }
+
     public let level: NativeMemoryTrimLevel
     public let reason: String
     public let source: NativeMemoryEventSource

@@ -312,6 +312,220 @@ final class Metal4HostIntegrationTests: XCTestCase {
             .appendingPathComponent("Sources/Resources/qwenvoice_contract.json")
     }
 
+    private func memoryEventEngine(root: URL, observer: NativeTelemetryRecorder) throws -> MLXTTSEngine {
+        MLXTTSEngine(
+            modelRegistry: try ContractBackedModelRegistry(manifestURL: contractURL),
+            modelAssetStore: LocalModelAssetStore(rootDirectory: root.appendingPathComponent("models"), descriptors: []),
+            audioPreparationService: NativeAudioPreparationService(),
+            documentIO: LocalDocumentIO(importedReferenceDirectory: root.appendingPathComponent("imports")),
+            hubCacheDirectory: root.appendingPathComponent("hub"),
+            streamSessionsDirectory: root.appendingPathComponent("streams"),
+            telemetryRecorder: observer
+        )
+    }
+
+    private func checkMemoryReport(_ url: URL) throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        child.currentDirectoryURL = contractURL.deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        child.arguments = ["python3", "-c", #"""
+import json, pathlib, sys
+sys.path.insert(0, 'scripts')
+import benchmark_memory as m
+rows = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
+assert len(rows) == 2
+for index, row in enumerate(rows):
+    report = m._memory_warnings_and_failures(row)
+    assert report.pressure_event_count == 1 + index and report.trim_count == 1
+    assert 'memory.pressure.soft_trim' in report.warnings and 'memory.pressure.guarded' in report.warnings
+    assert 'application memory warning was recorded' in report.failures
+    assert ('memory pressure signal reached hardTrim' in report.failures) == bool(index)
+    assert not any('do not match' in reason for reason in report.failures)
+"""#, url.path]
+        try child.run()
+        child.waitUntilExit()
+        XCTAssertEqual(child.terminationStatus, 0)
+    }
+
+    func testMetalMemoryEventsFollowActiveSlotsThroughFailureAndCancellation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let observer = NativeTelemetryRecorder(clock: .init())
+        let engine = try memoryEventEngine(root: root, observer: observer)
+        defer { engine.stop() }
+        try await engine.initialize(appSupportDirectory: root)
+        let sessions = [UInt64(77), 78].map {
+            engine.makeMetal4GenerationTelemetry(
+                generationID: UUID(), operationGeneration: $0,
+                memoryPolicy: NativeMemoryPolicyResolver.policy(mode: .custom, isBatch: true)
+            )
+        }
+        defer { for session in sessions { engine.finishMetal4Telemetry(session) } }
+        for session in sessions {
+            await session.sampler?.start()
+            await session.recorder?.mark(stage: GenerationStartupBoundary.requestValidated.telemetryStage)
+        }
+        await engine.recordMemoryPressureObserved(level: .softTrim)
+        await engine.recordApplicationMemoryWarning(reason: "application_memory_warning")
+        await engine.recordMemoryBudgetTransition(from: .healthy, to: .healthy, reason: "no_change")
+        await engine.recordMemoryBudgetTransition(from: .healthy, to: .guarded, reason: "available_memory")
+        await engine.trimMemory(level: .softTrim, reason: "macos_memory_pressure_softTrim")
+        for (index, session) in sessions.enumerated() {
+            let request = GenerationRequest(
+                mode: .custom, modelID: "pro_custom_speed", text: "Test", outputPath: root.appendingPathComponent("\(index).wav").path,
+                shouldStream: false, payload: .custom(speakerID: "serena", deliveryStyle: nil),
+                generationID: session.generationID, seed: 19790615
+            )
+            if index == 1 { engine.stop() }
+            XCTAssertEqual(session.diagnosticAppSupportBox.url, root)
+            await Metal4GenerationBridge.writePreparationFailureTelemetry(
+                request: request, generationID: session.generationID,
+                samplingConfiguration: Qwen3TalkerSamplingOverride.samplingConfiguration(for: request),
+                warmState: .warm, retryAttempt: index, operationGeneration: session.operationGeneration,
+                telemetryRecorder: session.recorder, telemetrySampler: session.sampler,
+                telemetryTerminalPolicy: .publish, diagnosticAppSupportBox: session.diagnosticAppSupportBox,
+                error: SyntheticBatchFailure(), isCancelled: index == 1
+            )
+            // A finished slot may remain registered until the entire batch unwinds.
+            await engine.recordMemoryPressureObserved(level: .hardTrim)
+            let marks = await session.recorder?.snapshot() ?? []
+            let latest = await observer.snapshot()
+            XCTAssertEqual(latest, marks)
+            XCTAssertEqual(marks.compactMap(\.sequence), Array(0 ..< 5 + index))
+            XCTAssertEqual(marks.dropFirst().map(\.stage), [
+                "memory_pressure", "memory_warning", "memory_budget_transition", "memory_trim",
+            ] + (index == 1 ? ["memory_pressure"] : []))
+            for mark in marks.dropFirst() {
+                XCTAssertEqual(mark.metadata["generationID"], session.generationID.uuidString)
+                XCTAssertEqual(mark.metadata["operationGeneration"], String(session.operationGeneration))
+            }
+            if let result = await session.sampler?.stop(stageMarks: marks) {
+                let boundaries = result.samples.compactMap(\.boundary)
+                XCTAssertTrue(boundaries.contains("before_memory_trim"))
+                XCTAssertTrue(boundaries.contains("after_memory_trim"))
+            }
+        }
+        let first = await sessions[0].recorder?.snapshot()
+        XCTAssertEqual(first?.count, 5)
+        let sink = root.appendingPathComponent("diagnostics/engine/generations.jsonl")
+        guard TelemetryGate.resolvedEnabled, NativeTelemetryMode.current() != .off else {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: sink.path))
+            return
+        }
+        let rows = try Data(contentsOf: sink).split(separator: 10).map {
+            try JSONDecoder().decode(GenerationTelemetryRecord.self, from: Data($0))
+        }
+        XCTAssertEqual(rows.map(\.finishReason), ["failed", "cancelled"])
+        XCTAssertEqual(rows.map { $0.requestReceipt?.retryAttempt }, [0, 1])
+        XCTAssertEqual(rows.map { $0.requestReceipt?.operationGeneration }, [77, 78])
+        XCTAssertEqual(rows.map(\.generationID), sessions.map { $0.generationID.uuidString })
+        for row in rows {
+            let trim = try XCTUnwrap(row.memoryMetrics?.events.first { $0.kind == .trimAction })
+            XCTAssertEqual(trim.source, .kernel)
+            XCTAssertEqual(trim.reasonCode, "macos_memory_pressure_softTrim")
+            XCTAssertEqual(trim.trimLevel, .softTrim)
+        }
+        try checkMemoryReport(sink)
+    }
+
+    func testMissingMetalModelRetainsColdReceiptsForAllAdmittedSlots() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let observer = NativeTelemetryRecorder(clock: .init())
+        let engine = try memoryEventEngine(root: root, observer: observer)
+        defer { engine.stop() }
+        try await engine.initialize(appSupportDirectory: root)
+        let requests = (0 ..< 3).map { index in
+            GenerationRequest(
+                mode: .custom, modelID: "pro_custom_speed", text: "Test",
+                outputPath: root.appendingPathComponent("\(index).wav").path, shouldStream: false,
+                payload: .custom(speakerID: "serena", deliveryStyle: nil), generationID: UUID(), seed: 19790615
+            )
+        }
+        do {
+            _ = try await engine.generate(requests[0])
+            XCTFail("An empty model store cannot generate")
+        } catch { XCTAssertFalse(error is CancellationError) }
+        do {
+            _ = try await engine.generateBatch(Array(requests.dropFirst()))
+            XCTFail("An empty model store cannot generate a batch")
+        } catch { XCTAssertFalse(error is CancellationError) }
+        let marks = await observer.snapshot()
+        XCTAssertTrue(marks.contains { $0.stage == "startup.model_load_started" })
+        XCTAssertFalse(marks.contains { $0.stage == "startup.model_loaded" })
+        let sink = root.appendingPathComponent("diagnostics/engine/generations.jsonl")
+        guard TelemetryGate.resolvedEnabled, NativeTelemetryMode.current() != .off else {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: sink.path))
+            return
+        }
+        let rows = try Data(contentsOf: sink).split(separator: 10).map {
+            try JSONDecoder().decode(GenerationTelemetryRecord.self, from: Data($0))
+        }
+        let count = engine.preferredParallelBatchSize > 1 ? 3 : 2
+        XCTAssertEqual(rows.map(\.generationID), requests.prefix(count).compactMap { $0.generationID?.uuidString })
+        XCTAssertEqual(rows.compactMap { $0.requestReceipt?.operationGeneration }, (1 ... count).map { UInt64($0) })
+        for row in rows {
+            XCTAssertEqual(row.warmState, .cold)
+            XCTAssertEqual(row.finishReason, "failed")
+            XCTAssertTrue(row.stageMarks.contains { $0.stage == "startup.model_load_started" })
+            XCTAssertFalse(row.stageMarks.contains { $0.stage == "startup.model_loaded" })
+        }
+    }
+
+    func testRetryAfterUnloadCannotInheritRunningWarmState() {
+        let running = EngineLoadState.running(modelID: "custom", label: "test", fraction: nil)
+        XCTAssertEqual(MLXTTSEngine.attemptWarmState(loadState: running, modelID: "custom", retryAttempt: 1), .cold)
+        XCTAssertEqual(MLXTTSEngine.attemptWarmState(loadState: .loaded(modelID: "custom"),
+                                                    modelID: "custom", retryAttempt: 0), .warm)
+    }
+
+    func testSilentReferenceStopsBatchBeforeLoadingAndOnlyFailsItsOwnSlot() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let observer = NativeTelemetryRecorder(clock: .init())
+        let engine = try memoryEventEngine(root: root, observer: observer)
+        defer { engine.stop() }
+        try await engine.initialize(appSupportDirectory: root)
+        let silent = root.appendingPathComponent("silent.wav")
+        try AtomicPCM16WAVWriter.write(pcmSamples: Array(repeating: 0, count: 48_000), sampleRate: 24_000, outputURL: silent)
+        let parallel = engine.preferredParallelBatchSize > 1
+        let requests = (0 ..< 2).map { index in
+            let reference = CloneReference(
+                audioPath: silent.path, preparedVoiceID: parallel && index == 0 ? "prepared" : nil
+            )
+            return GenerationRequest(
+                mode: .clone, modelID: "pro_base_speed", text: "Test",
+                outputPath: root.appendingPathComponent("\(index).wav").path, shouldStream: false,
+                payload: .clone(reference: reference), generationID: UUID(), seed: 19790615
+            )
+        }
+        do {
+            _ = try await engine.generateBatch(requests)
+            XCTFail("A near-silent one-off reference must fail before loading")
+        } catch let failure as GenerationBatchFailure {
+            XCTAssertTrue(parallel)
+            XCTAssertEqual(failure.failures.keys.sorted(), [1])
+        } catch {
+            XCTAssertFalse(parallel)
+            XCTAssertFalse(error is CancellationError)
+        }
+        let latest = await observer.snapshot()
+        XCTAssertTrue(latest.contains { $0.stage == "startup.memory_admitted" })
+        XCTAssertFalse(latest.contains { $0.stage == "startup.model_load_started" })
+        guard TelemetryGate.resolvedEnabled, NativeTelemetryMode.current() != .off else { return }
+        let sink = root.appendingPathComponent("diagnostics/engine/generations.jsonl")
+        let rows = try Data(contentsOf: sink).split(separator: 10).map {
+            try JSONDecoder().decode(GenerationTelemetryRecord.self, from: Data($0))
+        }
+        XCTAssertEqual(rows.map(\.finishReason), parallel ? ["superseded", "failed"] : ["failed"])
+        XCTAssertEqual(rows.last?.generationID, requests[parallel ? 1 : 0].generationID?.uuidString)
+        XCTAssertFalse(rows.flatMap(\.stageMarks).contains { $0.stage == "startup.model_load_started" })
+    }
+
     func testInferenceBackendResolutionAlwaysSelectsMetal4() {
         XCTAssertEqual(
             NativeInferenceBackend.resolved(environment: [:], metal4Available: true),
@@ -2143,14 +2357,17 @@ final class Metal4HostIntegrationTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let alias = root.appendingPathComponent("alias", isDirectory: true)
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
-        func request(_ url: URL) -> GenerationRequest {
+        func request(_ url: URL, id: UUID? = UUID()) -> GenerationRequest {
             GenerationRequest(
                 mode: .custom, modelID: "fixture", text: "Test", outputPath: url.path, shouldStream: false,
-                payload: .custom(speakerID: "serena", deliveryStyle: nil), generationID: UUID()
+                payload: .custom(speakerID: "serena", deliveryStyle: nil), generationID: id
             )
         }
         let original = request(root.appendingPathComponent("a.wav"))
         XCTAssertNoThrow(try GenerationRequest.validateBatchDestinations([original, request(root.appendingPathComponent("b.wav"))]))
+        XCTAssertThrowsError(try GenerationRequest.validateBatchDestinations([
+            original, request(root.appendingPathComponent("b.wav"), id: original.generationID),
+        ]))
         for alternate in [original, request(alias.appendingPathComponent("a.wav")), request(root.appendingPathComponent("A.wav"))] {
             XCTAssertThrowsError(try GenerationRequest.validateBatchDestinations([original, alternate]))
         }
@@ -2197,6 +2414,13 @@ final class Metal4HostIntegrationTests: XCTestCase {
 
         let diagnosticsRoot = DiagnosticAppSupportBox()
         diagnosticsRoot.url = root
+        let observer = NativeTelemetryRecorder(clock: .init())
+        let engine = try memoryEventEngine(root: root, observer: observer)
+        var registered: [MLXTTSEngine.Metal4TelemetrySession] = []
+        defer {
+            for session in registered { engine.finishMetal4Telemetry(session) }
+            engine.stop()
+        }
         func makePreparedItem(
             index: Int, text: String, streaming: Bool, diagnostic: Bool = false, suppress: Bool = false
         ) -> Metal4GenerationBridge.PreparedSynthesisItem {
@@ -2269,11 +2493,15 @@ final class Metal4HostIntegrationTests: XCTestCase {
                 warmState: .warm,
                 predecessorIdentityDigest: nil,
                 retryAttempt: 0,
-                operationGeneration: 1
+                operationGeneration: UInt64(index)
             )
-            let clock = NativeTelemetryClock()
+            let session = diagnostic ? engine.makeMetal4GenerationTelemetry(
+                generationID: genID, operationGeneration: UInt64(index), memoryPolicy: memoryPolicy
+            ) : nil
+            if let session { registered.append(session) }
+            let clock = session?.recorder?.clock ?? NativeTelemetryClock()
             let telemetry = Metal4GenerationBridge.TelemetryContext(
-                telemetryRecorder: diagnostic ? NativeTelemetryRecorder(clock: clock) : nil,
+                telemetryRecorder: session?.recorder,
                 telemetrySampler: nil,
                 telemetryTerminalPolicy: .publish,
                 diagnosticAppSupportBox: diagnostic ? diagnosticsRoot : nil,
@@ -2331,6 +2559,7 @@ final class Metal4HostIntegrationTests: XCTestCase {
                 makePreparedItem(index: 70 + $0, text: "Test line.", streaming: $0 == 0, diagnostic: true)
             }
             let silence = [Float](repeating: 0, count: sampleRate)
+            await engine.recordMemoryPressureObserved(level: .softTrim)
             do {
                 _ = try await Metal4GenerationBridge.runBatch(
                     items: items, batchSize: 3, actor: Metal4SpeechEngineActor(),
@@ -2362,6 +2591,15 @@ final class Metal4HostIntegrationTests: XCTestCase {
                 }
                 XCTAssertEqual(rows.map(\.generationID), items.map { $0.generationID.uuidString })
                 XCTAssertEqual(rows.map { $0.counters["chunkCount"] }, [1, 0, 0])
+                let lastMarks = await observer.snapshot()
+                XCTAssertEqual(lastMarks, rows.last?.stageMarks)
+                XCTAssertTrue(lastMarks.contains { $0.stage == "startup.first_model_token" })
+                for row in rows {
+                    XCTAssertEqual(row.memoryMetrics?.events.map(\.kind), [.pressureSignal])
+                    let mark = try XCTUnwrap(row.stageMarks.first { $0.stage == "memory_pressure" })
+                    XCTAssertEqual(mark.metadata["generationID"], row.generationID)
+                    XCTAssertEqual(mark.metadata["operationGeneration"], row.requestReceipt.map { String($0.operationGeneration) })
+                }
                 XCTAssertNotNil(rows[0].firstPublishedChunkMS)
                 XCTAssertEqual(GenerationPreparationReceipt(notes: rows[0].notes), .metal4Loaded(requested: .modelLoad))
                 XCTAssertNil(rows[1].chunkTimeline)

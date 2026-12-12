@@ -881,7 +881,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 )
                 return base
             },
-            telemetryRecorder: telemetryRecorder,
+            telemetryRecorder: nil,
             diagnosticEventSink: { @concurrent action, details in
                 await Self.recordDiagnosticEvent(
                     action,
@@ -987,7 +987,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             loadCoordinator: loadCoordinator,
             audioPreparationService: audioPreparationService,
             lightweightWarmupText: Self.lightweightWarmupText,
-            telemetryRecorder: telemetryRecorder,
+            // The idle compatibility runtime also stops during Metal shutdown.
+            // It must never append its own unload to a completed Metal take.
+            telemetryRecorder: useMetal4Backend ? nil : telemetryRecorder,
             customPrewarmPolicy: customPrewarmPolicy,
             speakerNativeLanguages: speakerLanguages,
             diagnosticAppSupportBox: diagnosticAppSupportBox,
@@ -1092,12 +1094,11 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         guard memoryPressureTask == nil else { return }
         let deviceClass = NativeMemoryPolicyResolver.deviceClass()
         memoryPressureMonitor.start()
-        let runtime = runtime
         let activeGenerationCoordinator = activeGenerationCoordinator
         let reasonPrefix = deviceClass == .iPhonePro ? "ios_memory_pressure" : "macos_memory_pressure"
         let responseExecutor = NativeMemoryPressureResponseExecutor(
-            recordObservation: { @concurrent level in
-                await runtime.recordMemoryPressureObserved(level: level)
+            recordObservation: { @concurrent [weak self] level in
+                await self?.recordMemoryPressureObserved(level: level)
             },
             cancelActiveGeneration: { @concurrent reason in
                 // `cancelCurrent` returns only after the registered task's
@@ -2172,6 +2173,13 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         )
     }
 
+    nonisolated static func attemptWarmState(
+        loadState: EngineLoadState, modelID: String, retryAttempt: Int
+    ) -> EngineWarmState {
+        // The allocation retry unloads the engine while the UI remains running.
+        retryAttempt == 0 && loadState.currentModelID == modelID ? .warm : .cold
+    }
+
     private func runGenerationAttempt(
         _ request: GenerationRequest,
         telemetryTerminalPolicy: NativeTelemetryTerminalPolicy,
@@ -2183,6 +2191,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         // The per-generation stage recorder is created inside `prepareGeneration`
         // (started before model load) and returned in `prepared` so the session's
         // memory sampler shares its start clock — see NativeEngineRuntime.
+        let initialWarmState = Self.attemptWarmState(
+            loadState: loadState, modelID: request.modelID, retryAttempt: retryAttempt
+        )
         loadState = .running(
             modelID: request.modelID,
             label: request.engineActivityLabel,
@@ -2193,6 +2204,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             return try await runMetal4GenerationAttempt(
                 request,
                 actor: metal4Engine,
+                initialWarmState: initialWarmState,
                 telemetryTerminalPolicy: telemetryTerminalPolicy,
                 cancellationIngress: cancellationIngress,
                 retryAttempt: retryAttempt,
@@ -3021,8 +3033,57 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         IOSMemorySnapshot.capture(role: role)
     }
 
+    struct Metal4TelemetrySession: Sendable {
+        let generationID: UUID
+        let operationGeneration: UInt64
+        let recorder: NativeTelemetryRecorder?
+        let sampler: NativeTelemetrySampler?
+        let diagnosticAppSupportBox: DiagnosticAppSupportBox
+    }
+
+    /// The main actor owns membership. Enqueue each observation for every open
+    /// slot before the first sampler suspension. A terminal slot rejects later
+    /// observations, including those for siblings still being published.
+    private var metal4Telemetry: [UUID: Metal4TelemetrySession] = [:]
+
+    private func recordMetal4MemoryEvent<M: NativeTelemetryMetadata>(
+        _ metadata: M, boundary: String
+    ) async -> [NativeTelemetrySampler] {
+        let samplers = metal4Telemetry.values.compactMap { session -> NativeTelemetrySampler? in
+            guard session.recorder?.recordMetal4Memory(
+                metadata, generationID: session.generationID, operationGeneration: session.operationGeneration
+            ) == true else { return nil }
+            return session.sampler
+        }
+        for sampler in samplers { await sampler.captureBoundary(boundary) }
+        return samplers
+    }
+
+    func recordMemoryPressureObserved(level: NativeMemoryTrimLevel) async {
+        guard metal4Engine != nil else {
+            await runtime.recordMemoryPressureObserved(level: level)
+            return
+        }
+        _ = await recordMetal4MemoryEvent(
+            MemoryPressureMetadata(level: level, source: .kernel), boundary: "memory_pressure_signal"
+        )
+    }
+
+    func finishMetal4Telemetry(_ session: Metal4TelemetrySession) {
+        session.recorder?.sealMetal4Memory()
+        if metal4Telemetry[session.generationID]?.recorder === session.recorder {
+            metal4Telemetry.removeValue(forKey: session.generationID)
+        }
+    }
+
     public func recordApplicationMemoryWarning(reason: String) async {
-        await runtime.recordApplicationMemoryWarning(reason: reason)
+        guard metal4Engine != nil else {
+            await runtime.recordApplicationMemoryWarning(reason: reason)
+            return
+        }
+        _ = await recordMetal4MemoryEvent(
+            MemoryWarningMetadata(reason: reason, source: .uiApplication), boundary: "application_memory_warning"
+        )
     }
 
     public func recordMemoryBudgetTransition(
@@ -3030,10 +3091,14 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         to currentBand: IOSMemoryPressureBand,
         reason: String
     ) async {
-        await runtime.recordMemoryBudgetTransition(
-            from: previousBand,
-            to: currentBand,
-            reason: reason
+        guard previousBand != currentBand else { return }
+        guard metal4Engine != nil else {
+            await runtime.recordMemoryBudgetTransition(from: previousBand, to: currentBand, reason: reason)
+            return
+        }
+        _ = await recordMetal4MemoryEvent(
+            MemoryBudgetTransitionMetadata(previousBand: previousBand, currentBand: currentBand, reason: reason),
+            boundary: "memory_budget_transition"
         )
     }
 
@@ -3069,6 +3134,11 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             cancelIdleUnload()
         }
         if let metal4Engine {
+            let targets = await recordMetal4MemoryEvent(
+                MemoryTrimMetadata(level: level, reason: reason, source: MemoryTrimMetadata.source(for: reason)),
+                boundary: "before_memory_trim"
+            )
+            guard !wasStopped(since: startedIn) else { return }
             switch level {
             case .softTrim:
                 await metal4Engine.clearTransientCaches()
@@ -3100,6 +3170,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 clonePreparationState = .idle
                 visibleErrorMessage = nil
             }
+            for sampler in targets { await sampler.captureBoundary("after_memory_trim") }
             return
         }
         let didApply = await runtime.trimMemory(level: level, reason: reason)
@@ -3407,17 +3478,19 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         return await runtime.loadedModelID()
     }
 
-    private func makeMetal4GenerationTelemetry(
-        memoryPolicy: NativeMemoryPolicy
-    ) -> (recorder: NativeTelemetryRecorder?, sampler: NativeTelemetrySampler?) {
+    func makeMetal4GenerationTelemetry(
+        generationID: UUID, operationGeneration: UInt64, memoryPolicy: NativeMemoryPolicy
+    ) -> Metal4TelemetrySession {
+        // An injected recorder is an explicit instrumentation request. A fresh
+        // clock and stage history are essential for every retry and batch slot.
         let recorder: NativeTelemetryRecorder?
-        if let injected = telemetryRecorder {
-            recorder = injected
-        } else if NativeTelemetryWorkPlan.buildsRecorder(
+        if telemetryRecorder != nil || NativeTelemetryWorkPlan.buildsRecorder(
             telemetryEnabled: TelemetryGate.resolvedEnabled,
             mode: NativeTelemetryMode.current()
         ) {
-            recorder = NativeTelemetryRecorder(clock: NativeTelemetryClock())
+            recorder = NativeTelemetryRecorder(
+                clock: NativeTelemetryClock(), completedOperationObserver: telemetryRecorder
+            )
         } else {
             recorder = nil
         }
@@ -3433,7 +3506,16 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 boundaryRequirements: TelemetryBoundaryRequirement.engineGeneration
             )
         }()
-        return (recorder, sampler)
+        // stop() clears the engine's shared destination immediately. Keep the
+        // original directory until this operation's cancellation barrier drains.
+        let destination = DiagnosticAppSupportBox()
+        destination.url = diagnosticAppSupportBox.url
+        let session = Metal4TelemetrySession(
+            generationID: generationID, operationGeneration: operationGeneration, recorder: recorder,
+            sampler: sampler, diagnosticAppSupportBox: destination
+        )
+        if recorder != nil { metal4Telemetry[generationID] = session }
+        return session
     }
 
     private func ensureMetal4ModelLoaded(
@@ -3496,9 +3578,21 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         return allocated
     }
 
+    private func validateMetal4Reference(_ request: GenerationRequest) async throws {
+        guard case .clone(let reference) = request.payload else { return }
+        do {
+            try await Metal4GenerationBridge.validateOneOffCloneReferenceIfNeeded(reference)
+        } catch let rejection as CloneReferenceQuality.Rejection {
+            throw NativeRuntimeError.wrapping(
+                rejection, stage: .clonePreparation, message: rejection.localizedDescription
+            )
+        }
+    }
+
     private func runMetal4GenerationAttempt(
         _ request: GenerationRequest,
         actor: Metal4SpeechEngineActor,
+        initialWarmState: EngineWarmState,
         telemetryTerminalPolicy: NativeTelemetryTerminalPolicy,
         cancellationIngress: GenerationCancellationIngress,
         retryAttempt: Int,
@@ -3513,16 +3607,19 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             isBatch: request.batchTotal != nil
         )
         applyMemoryPolicyIfKnown(modelID: request.modelID, isBatch: request.batchTotal != nil)
-        let (genTelemetryRecorder, genTelemetrySampler) = makeMetal4GenerationTelemetry(
-            memoryPolicy: memoryPolicy
+        let resolvedGenerationID = request.generationID ?? UUID()
+        let session = makeMetal4GenerationTelemetry(
+            generationID: resolvedGenerationID, operationGeneration: operationGeneration, memoryPolicy: memoryPolicy
         )
+        defer { finishMetal4Telemetry(session) }
+        let genTelemetryRecorder = session.recorder
+        let genTelemetrySampler = session.sampler
         await genTelemetrySampler?.start()
         await genTelemetrySampler?.captureBoundary("before_preparation")
         await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.requestValidated.telemetryStage)
         await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.memoryAdmitted.telemetryStage)
 
         let item: Metal4GenerationBridge.PreparedSynthesisItem
-        let resolvedGenerationID = request.generationID ?? UUID()
         let prepareCorrelation = Metal4RuntimeSignposts.Correlation.current(
             generationID: resolvedGenerationID
         )
@@ -3543,19 +3640,10 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             )
         }
         defer { closePrepareInterval() }
-        let initialWarmState: EngineWarmState = loadState.currentModelID == request.modelID ? .warm : .cold
+        var preparationWarmState = initialWarmState
         do {
-            if case .clone(let reference) = request.payload {
-                do {
-                    try await Metal4GenerationBridge.validateOneOffCloneReferenceIfNeeded(reference)
-                } catch let rejection as CloneReferenceQuality.Rejection {
-                    throw NativeRuntimeError.wrapping(
-                        rejection,
-                        stage: .clonePreparation,
-                        message: rejection.localizedDescription
-                    )
-                }
-            }
+            try await validateMetal4Reference(request)
+            try cancellationIngress.checkCancellation()
             let capabilityProfile = loadCapabilityProfile(forModelID: request.modelID)
             await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modelLoadStarted.telemetryStage)
             await genTelemetrySampler?.captureBoundary("before_model_load")
@@ -3567,6 +3655,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modelLoaded.telemetryStage)
             await genTelemetrySampler?.captureBoundary("after_model_load")
             let warmState: EngineWarmState = didColdLoad ? .cold : .warm
+            preparationWarmState = warmState
             let parity = Metal4GenerationBridge.ReferenceParityOptions.resolved()
             await genTelemetrySampler?.captureBoundary("before_mode_preparation")
             await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modePreparationStarted.telemetryStage)
@@ -3592,7 +3681,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 telemetryRecorder: genTelemetryRecorder,
                 telemetrySampler: genTelemetrySampler,
                 telemetryTerminalPolicy: telemetryTerminalPolicy,
-                diagnosticAppSupportBox: diagnosticAppSupportBox,
+                diagnosticAppSupportBox: session.diagnosticAppSupportBox,
                 skipOneOffValidation: true
             )
             await genTelemetrySampler?.captureBoundary("prewarm_skipped")
@@ -3611,11 +3700,13 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 request: request,
                 generationID: resolvedGenerationID,
                 samplingConfiguration: samplingConfiguration,
-                warmState: initialWarmState,
+                warmState: preparationWarmState,
+                retryAttempt: retryAttempt,
+                operationGeneration: operationGeneration,
                 telemetryRecorder: genTelemetryRecorder,
                 telemetrySampler: genTelemetrySampler,
                 telemetryTerminalPolicy: telemetryTerminalPolicy,
-                diagnosticAppSupportBox: diagnosticAppSupportBox,
+                diagnosticAppSupportBox: session.diagnosticAppSupportBox,
                 error: error,
                 isCancelled: isCancelled
             )
@@ -3659,17 +3750,6 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                         ?? "The requested generation path is not supported by the native Metal 4 engine."
                 )
             }
-            if case .clone(let reference) = request.payload {
-                do {
-                    try await Metal4GenerationBridge.validateOneOffCloneReferenceIfNeeded(reference)
-                } catch let rejection as CloneReferenceQuality.Rejection {
-                    throw NativeRuntimeError.wrapping(
-                        rejection,
-                        stage: .clonePreparation,
-                        message: rejection.localizedDescription
-                    )
-                }
-            }
         }
 
         let startedIn = stopGeneration
@@ -3677,53 +3757,77 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
         let firstRequest = requests[0]
         let initialWarmState: EngineWarmState = loadState.currentModelID == sharedModelID ? .warm : .cold
         let firstSamplingConfiguration = Qwen3TalkerSamplingOverride.samplingConfiguration(for: firstRequest)
-        let batchStartOperationGeneration = nextOperationGeneration
         loadState = .running(
             modelID: sharedModelID,
             label: firstRequest.engineActivityLabel,
             fraction: nil
         )
 
+        // All admitted slots share the load. Observe its real interval before
+        // preparing individual modes so load failure, pressure and cancellation
+        // have a generation-scoped receipt even if no synthesis item exists.
+        let sessions = requests.map { request in
+            let generation = nextOperationGeneration
+            nextOperationGeneration &+= 1
+            return makeMetal4GenerationTelemetry(
+                generationID: request.generationID ?? UUID(), operationGeneration: generation,
+                memoryPolicy: NativeMemoryPolicyResolver.policy(mode: request.mode, isBatch: true)
+            )
+        }
+        defer { for session in sessions { finishMetal4Telemetry(session) } }
+        let sampling = requests.enumerated().map { index, request in
+            index == 0 ? firstSamplingConfiguration : Qwen3TalkerSamplingOverride.samplingConfiguration(for: request)
+        }
+        var batchWasCold = initialWarmState == .cold
         var preparedItems: [Metal4GenerationBridge.PreparedSynthesisItem] = []
         var enteredRunBatch = false
+        var preparingIndex: Int?
         do {
             applyMemoryPolicyIfKnown(modelID: sharedModelID, isBatch: true)
+            for session in sessions {
+                await session.sampler?.start()
+                await session.sampler?.captureBoundary("before_preparation")
+                await session.recorder?.mark(stage: GenerationStartupBoundary.requestValidated.telemetryStage)
+                await session.recorder?.mark(stage: GenerationStartupBoundary.memoryAdmitted.telemetryStage)
+            }
+            for (index, request) in requests.enumerated() {
+                try cancellationIngress.checkCancellation()
+                preparingIndex = index
+                try await validateMetal4Reference(request)
+            }
+            preparingIndex = nil
+            try cancellationIngress.checkCancellation()
+            for session in sessions {
+                await session.sampler?.captureBoundary("before_model_load")
+                await session.recorder?.mark(stage: GenerationStartupBoundary.modelLoadStarted.telemetryStage)
+            }
             let capabilityProfile = loadCapabilityProfile(forModelID: sharedModelID)
             let (descriptor, modelDirectory, didColdLoad) = try await ensureMetal4ModelLoaded(
                 id: sharedModelID,
                 capabilityProfile: capabilityProfile,
                 isBatch: true
             )
+            batchWasCold = didColdLoad
+            for session in sessions {
+                await session.recorder?.mark(stage: GenerationStartupBoundary.modelLoaded.telemetryStage)
+                await session.sampler?.captureBoundary("after_model_load")
+            }
             let parity = Metal4GenerationBridge.ReferenceParityOptions.resolved()
             let normalizedCloneDir = Self.normalizedCloneReferenceDirectory(in: appSupportDirectoryURL)
             preparedItems.reserveCapacity(requests.count)
 
             for (index, request) in requests.enumerated() {
                 try cancellationIngress.checkCancellation()
-                let opGen = nextOperationGeneration
-                nextOperationGeneration &+= 1
-                let samplingConfig = index == 0
-                    ? firstSamplingConfiguration
-                    : Qwen3TalkerSamplingOverride.samplingConfiguration(for: request)
-                let warmState: EngineWarmState = (index == 0 && didColdLoad) ? .cold : .warm
-                let itemMemoryPolicy = NativeMemoryPolicyResolver.policy(
-                    mode: request.mode,
-                    isBatch: true
-                )
-                let (itemRecorder, itemSampler) = makeMetal4GenerationTelemetry(
-                    memoryPolicy: itemMemoryPolicy
-                )
-                await itemSampler?.start()
-                await itemSampler?.captureBoundary("before_preparation")
-                await itemRecorder?.mark(stage: GenerationStartupBoundary.requestValidated.telemetryStage)
-                await itemRecorder?.mark(stage: GenerationStartupBoundary.memoryAdmitted.telemetryStage)
-                await itemRecorder?.mark(stage: GenerationStartupBoundary.modelLoadStarted.telemetryStage)
-                await itemSampler?.captureBoundary("before_model_load")
-                await itemRecorder?.mark(stage: GenerationStartupBoundary.modelLoaded.telemetryStage)
-                await itemSampler?.captureBoundary("after_model_load")
+                preparingIndex = index
+                let session = sessions[index]
+                let opGen = session.operationGeneration
+                let samplingConfig = sampling[index]
+                let warmState: EngineWarmState = didColdLoad ? .cold : .warm
+                let itemRecorder = session.recorder
+                let itemSampler = session.sampler
                 await itemSampler?.captureBoundary("before_mode_preparation")
                 await itemRecorder?.mark(stage: GenerationStartupBoundary.modePreparationStarted.telemetryStage)
-                let resolvedItemGenID = request.generationID ?? UUID()
+                let resolvedItemGenID = session.generationID
                 let itemPrepareCorrelation = Metal4RuntimeSignposts.Correlation.current(
                     generationID: resolvedItemGenID
                 )
@@ -3744,60 +3848,39 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                     )
                 }
                 defer { closeItemPrepare() }
-                do {
-                    let item = try await Metal4GenerationBridge.prepareItem(
-                        request: request,
-                        resolvedGenerationID: resolvedItemGenID,
-                        modelDescriptor: descriptor,
-                        modelDirectory: modelDirectory,
-                        actor: actor,
-                        audioPreparationService: audioPreparationService,
-                        normalizedCloneReferenceDirectory: normalizedCloneDir,
-                        voicesDirectory: voicesDirectory,
-                        speakerNativeLanguages: speakerNativeLanguages,
-                        samplingConfiguration: samplingConfig,
-                        parityOptions: parity,
-                        warmState: warmState,
-                        operationGeneration: opGen,
-                        requestID: allocateMetal4RequestID(),
-                        loadCapabilityProfile: capabilityProfile,
-                        retryAttempt: 0,
-                        telemetryRecorder: itemRecorder,
-                        telemetrySampler: itemSampler,
-                        telemetryTerminalPolicy: .publish,
-                        diagnosticAppSupportBox: diagnosticAppSupportBox,
-                        streamingOverride: index == 0 ? request.shouldStream : false,
-                        skipOneOffValidation: true
-                    )
-                    await itemSampler?.captureBoundary("prewarm_skipped")
-                    await itemRecorder?.mark(stage: GenerationStartupBoundary.modePreparationCompleted.telemetryStage)
-                    await itemSampler?.captureBoundary("after_mode_preparation")
-                    await itemSampler?.captureBoundary("after_preparation")
-                    closeItemPrepare()
-                    preparedItems.append(item)
-                } catch {
-                    closeItemPrepare()
-                    let isCancelled = Self.isCancelledGenerationTerminal(
-                        error,
-                        cancellationReason: cancellationIngress.reason,
-                        isTaskCancelled: Task.isCancelled
-                    )
-                    await Metal4GenerationBridge.writePreparationFailureTelemetry(
-                        request: request,
-                        generationID: resolvedItemGenID,
-                        samplingConfiguration: samplingConfig,
-                        warmState: warmState,
-                        telemetryRecorder: itemRecorder,
-                        telemetrySampler: itemSampler,
-                        telemetryTerminalPolicy: .publish,
-                        diagnosticAppSupportBox: diagnosticAppSupportBox,
-                        error: error,
-                        isCancelled: isCancelled
-                    )
-                    throw error
-                }
+                let item = try await Metal4GenerationBridge.prepareItem(
+                    request: request,
+                    resolvedGenerationID: resolvedItemGenID,
+                    modelDescriptor: descriptor,
+                    modelDirectory: modelDirectory,
+                    actor: actor,
+                    audioPreparationService: audioPreparationService,
+                    normalizedCloneReferenceDirectory: normalizedCloneDir,
+                    voicesDirectory: voicesDirectory,
+                    speakerNativeLanguages: speakerNativeLanguages,
+                    samplingConfiguration: samplingConfig,
+                    parityOptions: parity,
+                    warmState: warmState,
+                    operationGeneration: opGen,
+                    requestID: allocateMetal4RequestID(),
+                    loadCapabilityProfile: capabilityProfile,
+                    retryAttempt: 0,
+                    telemetryRecorder: itemRecorder,
+                    telemetrySampler: itemSampler,
+                    telemetryTerminalPolicy: .publish,
+                    diagnosticAppSupportBox: session.diagnosticAppSupportBox,
+                    streamingOverride: index == 0 ? request.shouldStream : false,
+                    skipOneOffValidation: true
+                )
+                await itemSampler?.captureBoundary("prewarm_skipped")
+                await itemRecorder?.mark(stage: GenerationStartupBoundary.modePreparationCompleted.telemetryStage)
+                await itemSampler?.captureBoundary("after_mode_preparation")
+                await itemSampler?.captureBoundary("after_preparation")
+                closeItemPrepare()
+                preparedItems.append(item)
             }
 
+            preparingIndex = nil
             let itemsToRun = preparedItems
             preparedItems = []
             enteredRunBatch = true
@@ -3838,7 +3921,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             // refusals are not startup failures. The bridge has already sealed
             // their individual receipts and handled fatal runtime errors.
             let batch = error as? GenerationBatchFailure
-            if let batch, batch.fatalIndex == nil {
+            if enteredRunBatch, let batch, batch.fatalIndex == nil {
                 if !wasStopped(since: startedIn) {
                     loadState = .loaded(modelID: sharedModelID)
                     visibleErrorMessage = nil
@@ -3849,20 +3932,27 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 }
                 throw batch
             }
-            // Stop and publish terminal telemetry for any already-prepared items if preparation failed before runBatch.
-            for item in preparedItems {
-                await Metal4GenerationBridge.writePreparationFailureTelemetry(
-                    request: item.request,
-                    generationID: item.generationID,
-                    samplingConfiguration: item.samplingConfiguration,
-                    warmState: item.telemetry.warmState,
-                    telemetryRecorder: item.telemetry.telemetryRecorder,
-                    telemetrySampler: item.telemetry.telemetrySampler,
-                    telemetryTerminalPolicy: item.telemetry.telemetryTerminalPolicy,
-                    diagnosticAppSupportBox: item.telemetry.diagnosticAppSupportBox,
-                    error: error,
-                    isCancelled: isCancelled
-                )
+            if !enteredRunBatch {
+                // A shared preparation failure ends every slot at once, even
+                // though serial sink writes can outlive this generation.
+                for session in sessions { session.recorder?.sealMetal4Memory() }
+                for (index, session) in sessions.enumerated() {
+                    await Metal4GenerationBridge.writePreparationFailureTelemetry(
+                        request: requests[index],
+                        generationID: session.generationID,
+                        samplingConfiguration: sampling[index],
+                        warmState: batchWasCold ? .cold : .warm,
+                        retryAttempt: 0,
+                        operationGeneration: session.operationGeneration,
+                        telemetryRecorder: session.recorder,
+                        telemetrySampler: session.sampler,
+                        telemetryTerminalPolicy: .publish,
+                        diagnosticAppSupportBox: session.diagnosticAppSupportBox,
+                        error: error,
+                        isCancelled: isCancelled,
+                        superseded: !isCancelled && preparingIndex != nil && preparingIndex != index
+                    )
+                }
             }
             if isCancelled, batch?.fatalIndex == nil {
                 let unloaded = await unloadAfterCapturedRuntimeFailureIfNeeded(error)
@@ -3889,21 +3979,22 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 runtimeFailure,
                 allocationRetryAttempted: false
             )
+            let failedIndex = preparingIndex ?? 0
             if !enteredRunBatch {
                 GenerationFailureDiagnosticLogger.shared.log(
                     surfacedMessage: surfacedError.localizedDescription,
                     stage: surfacedError.stage.description,
                     underlyingError: error,
-                    request: firstRequest,
+                    request: requests[failedIndex],
                     receipt: Self.failureReceipt(
-                        request: firstRequest,
-                        generationID: firstRequest.generationID ?? UUID(),
-                        effectiveSeed: firstSamplingConfiguration.effectiveSeed,
-                        warmState: initialWarmState,
+                        request: requests[failedIndex],
+                        generationID: sessions[failedIndex].generationID,
+                        effectiveSeed: sampling[failedIndex].effectiveSeed,
+                        warmState: batchWasCold ? .cold : .warm,
                         retryAttempt: 0,
-                        operationGeneration: batchStartOperationGeneration
+                        operationGeneration: sessions[failedIndex].operationGeneration
                     ),
-                    appSupportDirectory: diagnosticAppSupportBox.url
+                    appSupportDirectory: sessions[failedIndex].diagnosticAppSupportBox.url
                 )
             }
             await handleGenerationFailure(
@@ -3917,6 +4008,9 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 await scheduleIdleUnloadAfterFailure()
             }
             if let batch { throw batch }
+            if !enteredRunBatch, let preparingIndex {
+                throw GenerationBatchFailure(failures: [preparingIndex: surfacedError])
+            }
             throw surfacedError
         }
     }

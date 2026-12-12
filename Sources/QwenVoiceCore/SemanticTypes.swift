@@ -1636,7 +1636,11 @@ public struct GenerationRequest: Hashable, Codable, Sendable {
     public static func validateBatchDestinations(_ requests: [Self]) throws {
         guard requests.count > 1 else { return }
         var destinations = Set<String>()
+        var identities = Set<UUID>()
         for request in requests {
+            if let id = request.generationID, !identities.insert(id).inserted {
+                throw TTSEngineError.unsupportedRequest("Each batch request needs a distinct generation ID.")
+            }
             let url = URL(fileURLWithPath: request.outputPath, isDirectory: false)
             let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
             let key = parent.appendingPathComponent(url.lastPathComponent, isDirectory: false).path.lowercased()

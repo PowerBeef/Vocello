@@ -741,12 +741,7 @@ actor NativeEngineRuntime {
         defer { releasePrewarmSlot() }
 
         await activeTelemetrySampler?.captureBoundary("before_memory_trim")
-        let eventSource: NativeMemoryEventSource = {
-            if reason.contains("memory_warning") { return .uiApplication }
-            if reason.contains("memory_pressure") { return .kernel }
-            if reason.contains("post_generation") { return .postGeneration }
-            return .runtime
-        }()
+        let eventSource = MemoryTrimMetadata.source(for: reason)
         await telemetryRecorder?.mark(
             metadata: MemoryTrimMetadata(level: level, reason: reason, source: eventSource)
         )

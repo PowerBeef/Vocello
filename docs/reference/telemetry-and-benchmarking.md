@@ -1849,21 +1849,23 @@ state, batch width and backend when comparing results.
   `headroomCaptureSucceeded`, and `metalCaptureSucceeded` flags) to the exact
   `<layer>/samples-<generationID>.jsonl` sidecar. Raw rows remain untracked.
   Off by default (higher volume).
-- **Kernel memory-pressure marks** (in `stageMarks`) — on every tier, where
-  `NativeMemoryPressureMonitor` runs:
-  - `memory_pressure` — the **raw kernel signal** (`metadata.level` = `softTrim`/`hardTrim`),
-    stamped by `NativeEngineRuntime.recordMemoryPressureObserved` the instant the
-    `DispatchSource` event arrives. Always recorded — it takes no prewarm slot.
-  - `memory_trim` — the **trim action** taken in response (`metadata.level` + `reason`, e.g.
-    `macos_memory_pressure_hardTrim`). Written by
-    `NativeEngineRuntime.trimMemory`; skipped if the prewarm slot is contended, hence the
-    separate always-on `memory_pressure` mark above.
-
-  A run with a `hardTrim` mid-generation is shedding model state under pressure — an early
-  OOM signal. Every tier starts the monitor (the high-memory Mac since AUD-10), so absent
-  marks mean the kernel reported no pressure, not missing data. `headroom*` summary fields populate on
-  iOS only (`os_proc_available_memory`); on macOS they're nil and `phys_footprint` is the
-  OOM-relevant figure to watch.
+- **Memory events** are generation-scoped. While recording is enabled,
+  `MLXTTSEngine` forwards each kernel signal (`memory_pressure`), application warning
+  (`memory_warning`), changed budget band (`memory_budget_transition`) and trim request
+  (`memory_trim`) to every live Metal slot. Each mark carries the slot's generation ID and
+  operation number. `memoryMetrics.events` derives from those marks. Boundary samples can
+  supplement them when a sampler is running.
+- **Batch and retry attribution** uses separate recorders and clocks. Admitted batch slots
+  observe the same model load and cold or warm state. Each slot seals its own record on
+  completion, refusal, failure or cancellation. A shared preparation failure seals all slots.
+  An injected recorder exposes the most recently completed operation's marks.
+- **Pressure and relief** are separate observations. A critical signal precedes cancellation.
+  A hard trim can run after the cancelled generation's terminal record, so it may have a signal
+  alone. A soft trim can be coalesced. The trim mark identifies its level, source and reason.
+  The `before_memory_trim` and `after_memory_trim` boundaries bracket work while sampling
+  remains active. A missing mark alone cannot prove there was no pressure, particularly for
+  older records. Use `headroom*` on iOS (`os_proc_available_memory`) and
+  `phys_footprint` on macOS.
 
 On iOS, MetricKit's delayed daily aggregate is a complementary field signal. The app persists only
 a bounded privacy-reduced memory/exit summary; raw payload JSON, call stacks, identifiers, and paths

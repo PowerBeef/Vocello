@@ -350,9 +350,9 @@ enum Metal4GenerationBridge {
         var observations: Metal4SynthesisDiagnostics?
 
         func stageMarks() async -> [NativeTelemetryStageMark] {
-            let stages = await telemetryRecorder?.snapshot() ?? []
-            guard let observations else { return stages }
-            return (stages + observations.marks).sorted(by: NativeTelemetryStageMark.chronologicallyPrecedes)
+            let synthesis = observations?.marks ?? []
+            return await telemetryRecorder?.metal4TerminalSnapshot(including: synthesis)
+                ?? synthesis.sorted(by: NativeTelemetryStageMark.chronologicallyPrecedes)
         }
 
         var workPlan: NativeTelemetryWorkPlan {
@@ -1434,6 +1434,11 @@ enum Metal4GenerationBridge {
                 || cancellationIngress.reason != nil
                 || Task.isCancelled
             let batch = error as? GenerationBatchFailure
+            // A batch-wide stop ends every outstanding slot before the first
+            // asynchronous write. Sibling sink latency cannot admit later marks.
+            for idx in items.indices where !handledIndices.contains(idx) {
+                items[idx].telemetry.telemetryRecorder?.sealMetal4Memory()
+            }
             for idx in 0 ..< items.count where !handledIndices.contains(idx) {
                 let item = items[idx]
                 let reason = batch?.reason(at: idx, cancelled: isCancelled) ?? (isCancelled ? .cancelled : .failed)
@@ -1795,15 +1800,22 @@ enum Metal4GenerationBridge {
         generationID: UUID,
         samplingConfiguration: VocelloQwen3SamplingConfiguration,
         warmState: EngineWarmState,
+        retryAttempt: Int,
+        operationGeneration: UInt64,
         telemetryRecorder: NativeTelemetryRecorder?,
         telemetrySampler: NativeTelemetrySampler?,
         telemetryTerminalPolicy: NativeTelemetryTerminalPolicy,
         diagnosticAppSupportBox: DiagnosticAppSupportBox?,
         error: Error,
-        isCancelled: Bool
+        isCancelled: Bool,
+        superseded: Bool = false
     ) async {
-        await telemetrySampler?.captureBoundary(isCancelled ? "terminal_cancelled" : "preparation_failed")
-        let stageMarks = await telemetryRecorder?.snapshot() ?? []
+        let reason: GenerationTerminalReason = superseded ? .superseded
+            : (isCancelled ? .cancelled : NativeGenerationTerminalClassifier.reason(for: error))
+        await telemetrySampler?.captureBoundary(
+            reason == .failed ? "preparation_failed" : NativeTelemetryTerminalBoundary.name(for: reason)
+        )
+        let stageMarks = await telemetryRecorder?.metal4TerminalSnapshot() ?? []
         let (summary, rawSamples) = await Self.stopTelemetrySampler(
             telemetrySampler,
             stageMarks: stageMarks
@@ -1822,12 +1834,10 @@ enum Metal4GenerationBridge {
               ) else {
             return
         }
-        let reason: GenerationTerminalReason = isCancelled
-            ? .cancelled
-            : NativeGenerationTerminalClassifier.reason(for: error)
-        var failureNotes = GenerationTelemetryPrivacy.failureNotes(
-            message: error.localizedDescription
-        ).merging(BenchRunContext.telemetryNotes(intendedWarmState: warmState.rawValue)) { current, _ in current }
+        let failure = reason == .failed ? GenerationTelemetryPrivacy.failureNotes(message: error.localizedDescription) : [:]
+        var failureNotes = failure.merging(
+            BenchRunContext.telemetryNotes(intendedWarmState: warmState.rawValue)
+        ) { current, _ in current }
         failureNotes["inferenceBackend"] = NativeInferenceBackend.metal4.rawValue
         failureNotes.merge(measurementNotes) { _, value in value }
         failureNotes["samplingVariation"] = Qwen3SamplingVariation.expressive.rawValue
@@ -1842,8 +1852,8 @@ enum Metal4GenerationBridge {
             effectiveSeed: samplingConfiguration.effectiveSeed,
             warmState: warmState,
             predecessorIdentityDigest: BenchRunContext.telemetryNotes()["startupPredecessorIdentityDigest"],
-            retryAttempt: 0,
-            operationGeneration: 0
+            retryAttempt: retryAttempt,
+            operationGeneration: operationGeneration
         )
         let record = GenerationTelemetryRecord(
             generationID: generationID.uuidString,

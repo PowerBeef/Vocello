@@ -961,6 +961,15 @@ final class TTSEngineStore: nonisolated ObservableObject, TTSEngine {
         }
         if clonePreparationState != retainedSnapshot.clonePreparationState {
             clonePreparationState = retainedSnapshot.clonePreparationState
+            #if !(os(iOS) && !VOCELLO_INTERNAL_DIAGNOSTICS && !QVOICE_DEVICE_DIAGNOSTICS)
+            // Pair warm-gate observations with the actual phase. Never persist
+            // the identity key, which can contain the reference path and text.
+            diagnosticsRecorder?.recordAction(
+                event: "clone_preparation_state",
+                reason: retainedSnapshot.clonePreparationState.phase.rawValue,
+                context: latestMemoryContext
+            )
+            #endif
         }
         if latestEvent != retainedLatestEvent {
             latestEvent = retainedLatestEvent

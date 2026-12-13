@@ -500,8 +500,7 @@ final class VocelloiOSSmokeUITests: VocelloiOSUITestCase {
     }
 
     /// BG-01 device check (engine review BG-1, `smoke --scenario background-warmup`):
-    /// iOS refuses GPU work from the background and MLX turns the refusal into an
-    /// abort. Path a: choosing a saved voice starts the proactive Clone load and
+    /// iOS can reject background GPU work. Choosing a saved voice starts the Clone load and
     /// reference prime, and the composer's readiness row shows the prime as
     /// "Preparing reference". Each pass launches a fresh process, leaves the
     /// foreground as soon as the row shows the prime (or once it is ready), returns
@@ -509,9 +508,14 @@ final class VocelloiOSSmokeUITests: VocelloiOSUITestCase {
     /// delta must stay empty. At least one pass must leave with the prime in flight, and
     /// the passes stop at the first that did.
     func testLeavingDuringCloneWarmupKeepsTheAppRunning() {
+        guard let runID = ProcessInfo.processInfo.environment["QVOICE_IOS_SMOKE_RUN_ID"],
+              !runID.isEmpty else {
+            XCTFail("Clone warm-up requires a run-scoped diagnostics identity")
+            return
+        }
         var observations: [String] = []
         for pass in 1...3 {
-            beginSession()
+            beginSession(additionalEnvironment: ["QVOICE_IOS_DEVICE_RUN_ID": runID])
             let savedVoice = assertRequiredCloneVoice()
             XCTAssertTrue(VocelloUIPrimaryAction.perform(on: savedVoice, timeout: 20))
             let clone = element("generateSection_clone")

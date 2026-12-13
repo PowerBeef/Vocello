@@ -395,7 +395,12 @@ records what each pass observed and fails when no pass left with the work in fli
 test reads one readiness label per poll. If no expected state appears, it reports the observed
 categories and fails before pressing Home. A fast Ready or live preview can still trigger the
 next planned pass, up to three. On return, the Clone selector and status must be hittable before
-capture. Interrupted takes are discarded, so no smoke diagnostics are gated.
+capture. The Clone pass uses the smoke run ID for the device recorder. To diagnose a missed
+interruption, collect just that run with `scripts/ios_device.sh pull DEST --subtree RUN_ID`.
+Compare `clone_reference_prime` and any `proactive_warm_blocked` entries in
+`memory-contexts.jsonl` with the `clone_preparation_state` phases. These phase records omit
+the reference key and error text. Only the visible state counts for the interruption check.
+Interrupted takes are discarded, so no smoke generation diagnostics are gated.
 
 The long-form acceptance fixture removes its final separator space before entry so exact joined
 History comparisons use canonical input. Do not normalize the observed player value or ignore

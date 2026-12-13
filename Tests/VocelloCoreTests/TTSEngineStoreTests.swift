@@ -1663,6 +1663,66 @@ final class TTSEngineStoreTests: XCTestCase {
         }
     }
 
+    func testCloneHandoffWaitsForTheCancelledPrimeAndKeepsOnlyTheLatestSelection() async {
+        let handoff = ClonePrimingHandoff()
+        let (blocked, release) = AsyncStream<Void>.makeStream()
+        let drain = Task { for await _ in blocked {} }
+        defer { release.finish() }
+        var calls: [String] = []
+        let old = Task { @MainActor in
+            await handoff.perform {
+                calls.append("first")
+                await drain.value
+                XCTAssertTrue(Task.isCancelled)
+                calls.append("released")
+            }
+        }
+        await waitUntil("the old prime to start") { calls == ["first"] }
+        old.cancel()
+        var retired = false
+        let superseded = Task { @MainActor in
+            await handoff.perform { calls.append("superseded") }
+            retired = true
+        }
+        await waitUntil("the second selection to queue") { handoff.hasPendingSelection }
+        let latest = Task { @MainActor in
+            await handoff.perform { calls.append("latest") }
+        }
+        await waitUntil("the middle selection to retire") { retired }
+        XCTAssertEqual(calls, ["first"])
+        release.finish()
+        await old.value
+        await superseded.value
+        await latest.value
+        XCTAssertEqual(calls, ["first", "released", "latest"])
+        XCTAssertFalse(handoff.hasPendingSelection)
+    }
+
+    func testCancelledWaitingCloneDoesNotRunOrBlockReentry() async {
+        let handoff = ClonePrimingHandoff()
+        let (blocked, release) = AsyncStream<Void>.makeStream()
+        var started = false
+        let active = Task { @MainActor in
+            await handoff.perform {
+                started = true
+                for await _ in blocked {}
+            }
+        }
+        await waitUntil("the first selection to start") { started }
+        let waiting = Task { @MainActor in
+            await handoff.perform { XCTFail("A cancelled selection must stay retired") }
+        }
+        await waitUntil("the next selection to queue") { handoff.hasPendingSelection }
+        waiting.cancel()
+        release.finish()
+        await active.value
+        await waiting.value
+        var reentered = false
+        await handoff.perform { reentered = true }
+        XCTAssertTrue(reentered)
+        XCTAssertFalse(handoff.hasPendingSelection)
+    }
+
     /// A single Clone prime owns the cold load. The visible reference state
     /// must cover that load so the foreground exit can revoke it in progress.
     func testColdClonePrimePublishesTheReferenceDuringItsOwnLoad() async throws {

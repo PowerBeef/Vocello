@@ -1476,6 +1476,7 @@ struct IOSVoiceCloningView: View {
     /// The reference intent this screen saw primed, so an idle unload is not
     /// undone by priming the same reference again (U18).
     @State private var clonePrimingIntent = CloneProactivePrimingIntent()
+    @State private var clonePrimingHandoff = ClonePrimingHandoff()
     // A deliberate re-selection can re-arm the same reference after an idle unload.
     @State private var savedVoiceSelectionRevision = 0
     @State private var transcriptionTask: Task<Void, Never>?
@@ -1730,14 +1731,18 @@ struct IOSVoiceCloningView: View {
                 consumePendingSavedVoiceHandoffIfNeeded()
                 syncSavedVoiceSelectionState()
             }
-            .task(id: clonePrimingTaskID) {
-                guard isActive else {
-                    // Leaving Clone ends the priming intent; coming back primes again.
-                    clonePrimingIntent.reset()
-                    await ttsEngine.cancelClonePreparationIfNeeded()
-                    return
+            .task(id: clonePrimingTaskID) { [scheduledID = clonePrimingTaskID] in
+                await clonePrimingHandoff.perform {
+                    // A saved-voice handoff can hydrate the draft before the
+                    // task scheduled for the previous selection even starts.
+                    guard scheduledID == clonePrimingTaskID else { return }
+                    guard isActive else {
+                        clonePrimingIntent.reset()
+                        await ttsEngine.cancelClonePreparationIfNeeded()
+                        return
+                    }
+                    await syncCloneReferencePriming()
                 }
-                await syncCloneReferencePriming()
             }
             .onChange(of: isActive) { _, active in
                 guard active else {

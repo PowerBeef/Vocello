@@ -409,6 +409,39 @@ enum SavedVoiceCloneHydration {
     }
 }
 
+/// SwiftUI cancels a replaced task before its work has necessarily unwound.
+/// The engine declines overlapping primes, so keep at most one successor and
+/// let it recheck the live Studio state after the old task releases the slot.
+@MainActor
+final class ClonePrimingHandoff {
+    private var active = false
+    private var pending: CheckedContinuation<Bool, Never>?
+    var hasPendingSelection: Bool { pending != nil }
+
+    func perform(_ operation: @MainActor () async -> Void) async {
+        guard !Task.isCancelled else { return }
+        if active {
+            let admitted = await withCheckedContinuation { next in
+                pending?.resume(returning: false)
+                pending = next
+            }
+            guard admitted else { return }
+        }
+        active = true
+        defer {
+            if let next = pending {
+                pending = nil
+                next.resume(returning: true)
+            } else {
+                active = false
+            }
+        }
+        // A newer selection may have arrived between resume and this turn.
+        guard !Task.isCancelled, pending == nil else { return }
+        await operation()
+    }
+}
+
 /// The Clone Studio's proactive prime of one reference intent (U18).
 ///
 /// A prime no longer pins the model: the idle unload releases a primed clone

@@ -251,7 +251,9 @@ switch included) and even while a save is still staging it; a candidate an app s
 mid-review left behind goes at the next review save (F-01). A successful commit creates
 `voicesRow_saved_<id>`, hands the reference to Studio Clone, selects it in `studioChip_reference`
 and starts ordinary Clone priming. The selection and its consent state drive one task that
-loads the model and prepares the reference. Selecting the same voice again can restart
+loads the model and prepares the reference. When a selection changes during preparation,
+only the latest pending selection waits for the old task to unwind. It checks the current
+selection and eligibility again before starting. Selecting the same voice again can restart
 that work after an idle unload. The Generate action keeps its on-demand fallback.
 Each saved row exposes `voicesRowMenu_<id>` with
 `voicesDelete_<id>`; confirmation `voicesDeleteConfirm_<id>` names the exact voice and explains

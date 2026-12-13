@@ -250,7 +250,10 @@ outside dismissal discard the candidate, however the flow closes (a host dismiss
 switch included) and even while a save is still staging it; a candidate an app session that ended
 mid-review left behind goes at the next review save (F-01). A successful commit creates
 `voicesRow_saved_<id>`, hands the reference to Studio Clone, selects it in `studioChip_reference`
-and starts ordinary Clone priming. Each saved row exposes `voicesRowMenu_<id>` with
+and starts ordinary Clone priming. The selection and its consent state drive one task that
+loads the model and prepares the reference. Selecting the same voice again can restart
+that work after an idle unload. The Generate action keeps its on-demand fallback.
+Each saved row exposes `voicesRowMenu_<id>` with
 `voicesDelete_<id>`; confirmation `voicesDeleteConfirm_<id>` names the exact voice and explains
 that deleting one voice-bank member leaves the others. Delete waits while a take or a long-form
 project runs, since a long-form Clone project reads the voice again for every segment, and a retained

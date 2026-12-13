@@ -1476,6 +1476,8 @@ struct IOSVoiceCloningView: View {
     /// The reference intent this screen saw primed, so an idle unload is not
     /// undone by priming the same reference again (U18).
     @State private var clonePrimingIntent = CloneProactivePrimingIntent()
+    // A deliberate re-selection can re-arm the same reference after an idle unload.
+    @State private var savedVoiceSelectionRevision = 0
     @State private var transcriptionTask: Task<Void, Never>?
     @State private var isScriptFocused = false
 
@@ -1608,7 +1610,7 @@ struct IOSVoiceCloningView: View {
     /// Consent is part of the key, as on macOS: priming refused before the
     /// acknowledgment runs again as soon as consent is recorded.
     private var clonePrimingTaskID: String {
-        "\(isActive)-\(cloneConsentAcknowledged)-\(clonePrimingRequestKey ?? "clone-priming-idle")"
+        "\(isActive)-\(cloneConsentAcknowledged)-\(savedVoiceSelectionRevision)-\(clonePrimingRequestKey ?? "clone-priming-idle")"
     }
 
     private var promptText: String {
@@ -2138,12 +2140,11 @@ struct IOSVoiceCloningView: View {
                 transcript: pendingSavedVoiceHandoff.transcript
             )
             hydratedSavedVoiceID = pendingSavedVoiceHandoff.savedVoiceID
+            signalSavedVoiceSelection()
         }
 
         transcriptLoadError = pendingSavedVoiceHandoff.transcriptLoadError ?? loadErrorFromDisk
         autoTranscribeReferenceIfNeeded()
-        // Covers the fallback branch above that bypasses applySavedVoice.
-        primeSelectedCloneVoiceProactively()
     }
 
     /// Best-effort on-device transcription when the reference sidecar / handoff
@@ -2303,7 +2304,7 @@ struct IOSVoiceCloningView: View {
     }
 
     private func syncCloneReferencePriming() async {
-        guard !isGenerationActive else { return }
+        guard !Task.isCancelled, !isGenerationActive else { return }
         guard allowsExecution else {
             await ttsEngine.cancelClonePreparationIfNeeded()
             return
@@ -2332,6 +2333,7 @@ struct IOSVoiceCloningView: View {
                 modelID: model.id,
                 reference: reference
             )
+            guard !Task.isCancelled else { return }
             clonePrimingIntent.recordPrime(key: requestKey, preparationState: ttsEngine.clonePreparationState)
         } catch {
             if TelemetryGate.resolvedEnabled {
@@ -2355,34 +2357,15 @@ struct IOSVoiceCloningView: View {
             transcriptLoadError = IOSInterfaceText.transcriptLoadFailed(voice.name)
         }
         hydratedSavedVoiceID = voice.id
-        primeSelectedCloneVoiceProactively()
+        signalSavedVoiceSelection()
     }
 
-    /// Explicit voice selection is a strong generate-intent signal: ensure the
-    /// clone model is resident and the reference prompt is primed while the
-    /// user is still looking at the screen, so the first take after a voice
-    /// handoff does not pay the model load in-take. Both store calls are
-    /// memory-band and thermal gated; the generate task's own
-    /// `ensureCloneReferencePrimed` remains the on-demand fallback.
-    private func primeSelectedCloneVoiceProactively() {
-        // R321-06 / M-1: never proactively load the 2+ GB clone model or prime a
-        // reference before the user has recorded voice-cloning consent.
-        guard cloneConsentAcknowledged else { return }
-        guard allowsExecution, !ttsEngine.hasActiveGeneration else { return }
-        guard draft.isReferenceReady, transcriptLoadError == nil,
-              let model = TTSModel.model(for: .clone), modelManager.isAvailable(model) else { return }
-        let reference = draft.referenceAudioPath.map { path in
-            draft.cloneReference(audioPath: path)
-        }
-        Task {
-            await ttsEngine.ensureModelLoadedIfNeeded(id: model.id)
-            if let reference {
-                try? await ttsEngine.ensureCloneReferencePrimed(
-                    modelID: model.id,
-                    reference: reference
-                )
-            }
-        }
+    /// The keyed task owns preparation, including its cold model load. A separate
+    /// load would occupy the engine's single proactive slot, hide the reference
+    /// state behind .starting and race the cancellation of the previous selection.
+    private func signalSavedVoiceSelection() {
+        clonePrimingIntent.reset()
+        savedVoiceSelectionRevision += 1
     }
 
     private func ensureSelectedSavedVoiceHydratedIfNeeded() {

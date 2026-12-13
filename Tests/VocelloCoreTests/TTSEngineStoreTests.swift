@@ -1663,13 +1663,35 @@ final class TTSEngineStoreTests: XCTestCase {
         }
     }
 
-    /// RB-04: a cold proactive `ensureModelLoadedIfNeeded` does not publish
-    /// `.starting` while `runtime.loadModel` is suspended on the GPU, so
-    /// `TTSEngineStore.hasInFlightPreparationOrLoadedModel` must still return
-    /// `true` while it is in flight (requesting a finite `UIBackgroundTask` on
-    /// foreground exit), remain `true` while weights are resident, and drop to
-    /// `false` once unloaded.
-    func testColdProactiveEnsureModelLoadedRaisesHasInFlightPreparationOrLoadedModel() async throws {
+    /// A single Clone prime owns the cold load. The visible reference state
+    /// must cover that load so the foreground exit can revoke it in progress.
+    func testColdClonePrimePublishesTheReferenceDuringItsOwnLoad() async throws {
+        try await withColdStore { store, coordinator in
+            let reference = CloneReference(audioPath: "/nonexistent/held-clone.wav", transcript: "Hello.")
+            let key = GenerationSemantics.clonePreparationKey(modelID: "pro_clone", reference: reference)
+            let prime = Task { @MainActor in
+                try await store.ensureCloneReferencePrimed(modelID: "pro_clone", reference: reference)
+            }
+            await waitForColdLoad(coordinator)
+            XCTAssertTrue(store.isReady)
+            XCTAssertEqual(store.clonePreparationState, .preparing(key: key))
+            XCTAssertTrue(store.hasInFlightPreparationOrLoadedModel)
+            XCTAssertFalse(store.hasActiveGeneration)
+            let release = store.setForegroundActive(false)
+            await release?.value
+            await coordinator.releaseFirstLoad()
+            do {
+                try await prime.value
+                XCTFail("A revoked reference must never report completion")
+            } catch is CancellationError {}
+            XCTAssertEqual(store.clonePreparationState, .idle)
+            XCTAssertFalse(store.hasActiveGeneration)
+        }
+    }
+
+    private func withColdStore(
+        _ body: @MainActor (TTSEngineStore, ColdHoldingLoadCoordinator) async throws -> Void
+    ) async throws {
         try skipIfThermalGateBlocksProactiveWarm()
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("vocello-rb04-\(UUID().uuidString)", isDirectory: true)
@@ -1699,47 +1721,62 @@ final class TTSEngineStoreTests: XCTestCase {
         XCTAssertEqual(store.loadState, .idle)
         XCTAssertFalse(store.hasInFlightPreparationOrLoadedModel)
 
-        let proactiveLoad = Task { @MainActor in
-            await store.ensureModelLoadedIfNeeded(id: "pro_clone")
-        }
+        try await body(store, coordinator)
+    }
+
+    private func waitForColdLoad(_ coordinator: ColdHoldingLoadCoordinator) async {
         let held = expectation(description: "cold proactive load reached coordinator")
         Task {
             await coordinator.waitUntilFirstLoadHeld()
             held.fulfill()
         }
         await fulfillment(of: [held], timeout: 10)
+    }
 
-        XCTAssertEqual(
-            store.loadState,
-            .starting,
-            "RF-69: cold ensureModelLoadedIfNeeded publishes .starting while loading so lease keepers and UI observe the transition"
-        )
-        XCTAssertEqual(store.clonePreparationState, .idle)
-        XCTAssertTrue(
-            store.hasInFlightPreparationOrLoadedModel,
-            "cold proactive load in flight must request background release time on foreground exit"
-        )
-        XCTAssertTrue(
-            IOSBackgroundGenerationPolicy.requiresBackgroundReleaseTime(
-                loadState: .idle,
-                clonePreparationState: .idle,
-                hasInFlightPreparation: true
-            ),
-            "background policy still protects in-flight preparation even when loadState is .idle"
-        )
+    /// A model-only load publishes .starting. A separate reference prime
+    /// cannot acquire the same slot while that load is still running.
+    func testColdProactiveEnsureModelLoadedRaisesHasInFlightPreparationOrLoadedModel() async throws {
+        try await withColdStore { store, coordinator in
+            let proactiveLoad = Task { @MainActor in
+                await store.ensureModelLoadedIfNeeded(id: "pro_clone")
+            }
+            await waitForColdLoad(coordinator)
+            try await store.ensureCloneReferencePrimed(
+                modelID: "pro_clone",
+                reference: CloneReference(audioPath: "/nonexistent/held-clone.wav", transcript: "Hello.")
+            )
+            XCTAssertEqual(
+                store.loadState,
+                .starting,
+                "RF-69: cold ensureModelLoadedIfNeeded publishes .starting while loading so lease keepers and UI observe the transition"
+            )
+            XCTAssertEqual(store.clonePreparationState, .idle)
+            XCTAssertTrue(
+                store.hasInFlightPreparationOrLoadedModel,
+                "cold proactive load in flight must request background release time on foreground exit"
+            )
+            XCTAssertTrue(
+                IOSBackgroundGenerationPolicy.requiresBackgroundReleaseTime(
+                    loadState: .idle,
+                    clonePreparationState: .idle,
+                    hasInFlightPreparation: true
+                ),
+                "background policy still protects in-flight preparation even when loadState is .idle"
+            )
 
-        await coordinator.releaseFirstLoad()
-        await proactiveLoad.value
+            await coordinator.releaseFirstLoad()
+            await proactiveLoad.value
 
-        XCTAssertEqual(store.loadState, .loaded(modelID: "pro_clone"))
-        XCTAssertTrue(
-            store.hasInFlightPreparationOrLoadedModel,
-            "resident idle weights must still request background release time on foreground exit"
-        )
+            XCTAssertEqual(store.loadState, .loaded(modelID: "pro_clone"))
+            XCTAssertTrue(
+                store.hasInFlightPreparationOrLoadedModel,
+                "resident idle weights must still request background release time on foreground exit"
+            )
 
-        try await store.unloadModel()
-        XCTAssertEqual(store.loadState, .idle)
-        XCTAssertFalse(store.hasInFlightPreparationOrLoadedModel)
+            try await store.unloadModel()
+            XCTAssertEqual(store.loadState, .idle)
+            XCTAssertFalse(store.hasInFlightPreparationOrLoadedModel)
+        }
     }
 
     private func assertCancellationIsNotAFailure(

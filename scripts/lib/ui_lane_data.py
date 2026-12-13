@@ -16,10 +16,9 @@ inline code did:
     index-screenshots ATTACHMENTS OUT gather the exported images under readable names in
                                       OUT with an index.json (test, name, time, failure flag)
                                       for review; text stubs of unfinished captures are skipped
-    long-form-summary WALL OUT DIR [SUPPORT]
-                                      the macOS long-form project summary, its per-segment
-                                      memory trend and the retained per-generation logs
-                                      (SUPPORT: the app's debug support tree)
+    long-form-model FROM TO           stage a private copy of the installed Built-in Voice model
+    long-form-summary RUN             pair the timed original manifest and its engine rows
+                                      in the run's isolated Mac long-form profile
     virtual-mic [PATH]                the recording journey's synthetic microphone WAV
 
 Refusals print `error: ...` to stderr and exit 1. Only the standard library: the runner
@@ -27,7 +26,6 @@ uses whichever `python3` is on PATH.
 """
 from __future__ import annotations
 
-import glob
 import json
 import math
 import os
@@ -46,7 +44,6 @@ from typing import Any
 MODES = {"custom", "design", "clone"}
 LENGTHS = {"short", "medium", "long"}
 VIRTUAL_MIC = "/tmp/vocello-ui-virtual-mic.wav"
-DEBUG_SUPPORT = "~/Library/Application Support/QwenVoice-Debug"
 # The values `write_run_metadata` passes after the output path, in order.
 RUN_METADATA_FIELDS: tuple[str, ...] = (
     "platform", "lane", "run_id", "modes", "lengths", "warm", "label", "started_at", "finished_at",
@@ -311,112 +308,147 @@ def index_screenshots(attachments: Path, out: Path) -> int:
     return len(indexed)
 
 
-def _flat(obj: Any, found: dict[str, Any]) -> dict[str, Any]:
-    """Every numeric leaf of a telemetry row by key, the first occurrence winning."""
-    if isinstance(obj, dict):
-        for key, value in obj.items():
-            if isinstance(value, (dict, list)):
-                _flat(value, found)
-            elif isinstance(value, (int, float)) and key not in found:
-                found[key] = value
-    elif isinstance(obj, list):
-        for value in obj:
-            _flat(value, found)
-    return found
+def copy_long_form_model(source: Path, destination: Path) -> None:
+    """Use the installed Built-in model without sharing writable install metadata."""
+    catalog_path = Path(__file__).resolve().parents[2] / "Sources/Resources/qwenvoice_production_model_catalog.json"
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    names = [item["folder"] for item in catalog["artifacts"]
+             if item["modelID"] == "pro_custom" and item["variantID"] == "speed" and "macOS" in item["platforms"]]
+    if len(names) != 1 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]+", names[0]):
+        raise Refusal("missing or ambiguous Built-in Voice artifact")
+    model = source / names[0]
+    if not model.is_dir() or model.is_symlink() or any(p.is_symlink() for p in model.rglob("*")):
+        raise Refusal("long-form smoke needs the installed Built-in Voice model without nested links")
+    target = destination / model.name
+    if destination.is_symlink() or not destination.is_dir() or any(destination.iterdir()):
+        raise Refusal("expected a new empty profile models directory")
+    if sys.platform == "darwin":
+        # Prefer filesystem cloning like copy_tree_clone_first in build_cache.sh.
+        subprocess.run(["/bin/cp", "-cR", str(model), str(target)], check=True, capture_output=True)
+    else:
+        shutil.copytree(model, target)
 
 
-def long_form_summary(wall: float, out_dir: str, support: str) -> list[str] | None:
-    """The newest long-form manifest's project RTF and, when the engine rows of this run
-    can be matched to its segments, the per-segment physical-footprint trend. Copies the
-    compact per-generation logs into `out_dir/diagnostics`. None without a manifest."""
-    outputs = os.path.join(support, "outputs", "CustomVoice")
-    manifests = sorted(glob.glob(os.path.join(outputs, "long_form_manifest_*.json")), key=os.path.getmtime)
-    if not manifests:
-        return None
-    with open(manifests[-1]) as handle:
-        manifest = json.load(handle)
-    assembly = manifest.get("assembly") or {}
-    frames = assembly.get("outputFrameCount") or 0
-    sample_rate = assembly.get("sampleRate") or 24_000
-    audio = frames / sample_rate if sample_rate else 0
-    segment_rows = (manifest.get("execution") or {}).get("segments", [])
-    segments = len(segment_rows)
-    rtf = wall / audio if audio else 0
-    lines = [
-        f"long-form project: {segments} segments, audio {audio:.1f}s, "
-        f"wall {wall:.1f}s (plan+stream+QC+assembly), project RTF {rtf:.2f}"
-    ]
+def _read_project_manifest(path: Path) -> dict[str, Any]:
+    """A successful project, with one durable identity for each generated segment."""
+    if path.is_symlink() or not path.is_file():
+        raise Refusal("missing long-form project receipt")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(data, dict) or data.get("schemaVersion") != 4
+            or data.get("manifestKind") != "long_form_generation"):
+        raise Refusal("invalid long-form project receipt")
+    plan, assembly, execution = (data.get(key) for key in ("plan", "assembly", "execution"))
+    if (not isinstance(plan, dict) or not isinstance(assembly, dict) or not isinstance(execution, dict)
+            or not isinstance(plan.get("planDigest"), str) or not re.fullmatch("[0-9a-f]{64}", plan["planDigest"])
+            or assembly.get("outputReadable") is not True
+            or any(type(assembly.get(k)) is not int or assembly[k] <= 0 for k in ("sampleRate", "outputFrameCount"))):
+        raise Refusal("missing plan or unreadable long-form assembly")
+    segments = execution.get("segments")
+    if (not isinstance(segments, list) or not segments
+            or any(type(x.get("segmentCount")) is not int or x["segmentCount"] != len(segments)
+                   for x in (plan, assembly))):
+        raise Refusal("inconsistent long-form segment counts")
+    seen: set[str] = set()
+    for index, row in enumerate(segments, 1):
+        if (not isinstance(row, dict) or type(row.get("index")) is not int or row["index"] != index
+                or row.get("generated") is not True or row.get("qcPassed") is not True
+                or not isinstance(row.get("segmentID"), str) or not row["segmentID"]
+                or not isinstance(row.get("generationID"), str) or not row["generationID"].strip()
+                or row["generationID"].lower() in seen or not _finite_metric(row.get("audioDurationSeconds"))
+                or row["audioDurationSeconds"] <= 0):
+            raise Refusal("incomplete or duplicate long-form segment evidence")
+        seen.add(row["generationID"].lower())
+    return data
 
-    # Per-segment memory trend (local evidence only). The engine telemetry rows already
-    # carry physical-footprint summaries; segments have no generationID in the manifest,
-    # so match the contiguous run of engine rows whose audio durations best fit the
-    # manifest's per-segment durations.
-    diagnostics = os.path.join(support, "diagnostics")
-    engine_log = os.path.join(diagnostics, "engine", "generations.jsonl")
-    durations = [segment.get("audioDurationSeconds") or 0 for segment in segment_rows]
-    if segments >= 2 and durations and os.path.isfile(engine_log):
-        rows: list[dict[str, Any]] = []
-        with open(engine_log) as handle:
-            for raw in handle:
-                raw = raw.strip()
-                if not raw:
+
+def _finite_metric(value: Any) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _segment_memory(profile: Path, segments: list[dict[str, Any]], sample_rate: int) -> list[str]:
+    """Join the first revision by generation ID, even when a batch completes out of order."""
+    missing = ["per-segment memory: unavailable (missing or inconsistent engine telemetry)"]
+    log = profile / "diagnostics/engine/generations.jsonl"
+    if not log.is_file() or log.is_symlink() or not log.resolve().is_relative_to(profile.resolve()):
+        return missing
+    ids = {row["generationID"].lower() for row in segments}
+    rows: dict[str, dict[str, Any]] = {}
+    try:
+        with log.open(encoding="utf-8") as stream:
+            for line in stream:
+                if not line.strip():
                     continue
-                try:
-                    rows.append(_flat(json.loads(raw), {}))
-                except json.JSONDecodeError:
+                row = json.loads(line)
+                identity = row.get("generationID") if isinstance(row, dict) else None
+                if not isinstance(identity, str) or identity.lower() not in ids:
                     continue
-        audio_key = "audioSeconds"
-        usable = [row for row in rows if audio_key in row]
-        best: tuple[float, list[dict[str, Any]]] | None = None
-        for start in range(0, max(0, len(usable) - segments) + 1):
-            window = usable[start:start + segments]
-            if len(window) < segments:
-                break
-            cost = sum(abs(row[audio_key] - duration) for row, duration in zip(window, durations))
-            if best is None or cost < best[0]:
-                best = (cost, window)
-        # Accept the match only when durations genuinely line up (<0.75 s mean error) so
-        # a stale log cannot masquerade as this run's segments.
-        if best and best[0] / segments < 0.75:
-            lines.append("per-segment memory (engine physical footprint, MB; matched by audio duration):")
-            cumulative = 0.0
-            ends: list[Any] = []
-            for index, row in enumerate(best[1]):
-                cumulative += row.get(audio_key, 0)
-                end_mb = row.get("physFootprintEndMB")
-                ends.append(end_mb)
-                lines.append(
-                    f"  segment {index:>2}: audio={row.get(audio_key, 0):6.1f}s "
-                    f"cumulative={cumulative:7.1f}s "
-                    f"start={row.get('physFootprintStartMB', float('nan')):7.1f} "
-                    f"end={end_mb if end_mb is not None else float('nan'):7.1f} "
-                    f"peak={row.get('physFootprintPeakMB', float('nan')):7.1f}"
-                )
-            known_ends = [end for end in ends if end is not None]
-            if len(known_ends) >= 2:
-                growth = known_ends[-1] - known_ends[0]
-                lines.append(
-                    f"  end-footprint growth first→last: {growth:+.1f} MB "
-                    f"({100 * growth / known_ends[0]:+.2f}% of first segment end)"
-                )
-        else:
-            lines.append(
-                "per-segment memory: no contiguous engine-row window matched the "
-                "manifest durations; inspect diagnostics manually"
-            )
+                if identity.lower() in rows or row.get("layer") != "engine":
+                    return missing
+                rows[identity.lower()] = row
+    except (ValueError, OSError):
+        return missing
 
-    # Retain the compact per-generation logs beside the run artifacts (sample sidecars
-    # stay in the app support tree; they are bounded but large).
-    kept = os.path.join(out_dir, "diagnostics")
-    os.makedirs(kept, exist_ok=True)
-    for layer in ("app", "engine"):
-        source = os.path.join(diagnostics, layer, "generations.jsonl")
-        if os.path.isfile(source):
-            shutil.copy2(source, os.path.join(kept, f"{layer}-generations.jsonl"))
-    merged = os.path.join(diagnostics, "generations-merged.jsonl")
-    if os.path.isfile(merged):
-        shutil.copy2(merged, os.path.join(kept, "generations-merged.jsonl"))
+    lines = ["per-segment memory (engine physical footprint, MB, matched by generation ID):"]
+    cumulative = 0.0
+    ends: list[float] = []
+    for segment in segments:
+        receipt = rows.get(segment["generationID"].lower(), {})
+        metrics, output = receipt.get("summary"), receipt.get("outputMetrics")
+        if not isinstance(metrics, dict) or not isinstance(output, dict):
+            return missing
+        audio = output.get("durationSeconds", 0)
+        start, end, peak = (metrics.get(f"physFootprint{key}MB", 0) for key in ("Start", "End", "Peak"))
+        if (not all(_finite_metric(value) and value > 0 for value in (audio, start, end, peak))
+                or abs(audio - segment["audioDurationSeconds"]) > 1 / sample_rate):
+            return missing
+        cumulative += audio
+        ends.append(end)
+        lines.append(
+            f"  segment {segment['index']:>2}: audio={audio:6.1f}s cumulative={cumulative:7.1f}s "
+            f"start={start:7.1f} end={end:7.1f} peak={peak:7.1f}"
+        )
+    if len(ends) >= 2:
+        growth = ends[-1] - ends[0]
+        lines.append(f"  end-footprint growth first→last: {growth:+.1f} MB ({100 * growth / ends[0]:+.2f}% of first segment end)")
     return lines
+
+
+def long_form_summary(run: Path) -> list[str]:
+    """Pair the timer with the original join. Regeneration overwrites the live manifest."""
+    profile = run / "long-form-profile"
+    outputs = profile / "project-audio/CustomVoice"
+    if profile.is_symlink() or not outputs.resolve().is_relative_to(profile.resolve()):
+        raise Refusal("expected an isolated long-form profile")
+    with (run / "xcodebuild.log").open(encoding="utf-8", errors="replace") as stream:
+        # XCTest prints the activity and the runner echoes the same value.
+        times = {float(v) for line in stream for v in re.findall(r"\bLONGFORM_WALL_SECONDS=([0-9]+(?:\.[0-9]+)?)\s*$", line)}
+    if len(times) != 1:
+        raise Refusal("missing or ambiguous long-form wall time")
+    wall = times.pop()
+    if not _finite_metric(wall) or wall <= 0:
+        raise Refusal("invalid long-form wall time")
+    original = _read_project_manifest(profile / "timed-manifest.json")
+    manifests = list(outputs.glob("long_form_manifest_*.json"))
+    if len(manifests) != 1:
+        raise Refusal("expected exactly one long-form project in this run")
+    latest = _read_project_manifest(manifests[0])
+    segments = original["execution"]["segments"]
+    revised = latest["execution"]["segments"]
+    changes = latest.get("replacements")
+    if (original.get("replacements") or original["plan"] != latest["plan"]
+            or not isinstance(changes, list) or len(changes) != 1 or not isinstance(changes[0], dict)
+            or changes[0].get("revision") != 2 or changes[0].get("segmentID") != segments[0]["segmentID"]
+            or changes[0].get("qcPassed") is not True or segments[0]["segmentID"] != revised[0]["segmentID"]
+            or revised[0]["generationID"].lower() in {s["generationID"].lower() for s in segments}
+            or segments[1:] != revised[1:]):
+        raise Refusal("replacement does not match the timed long-form project")
+    assembly = original["assembly"]
+    audio = assembly["outputFrameCount"] / assembly["sampleRate"]
+    return [
+        f"long-form project: {len(segments)} segments, audio {audio:.1f}s, "
+        f"wall {wall:.1f}s (Generate All to first join), project RTF {wall / audio:.2f}",
+        *_segment_memory(profile, segments, assembly["sampleRate"]),
+    ]
 
 
 def virtual_mic_frames(sample_rate: int = 24000, seconds: float = 12.0) -> bytes:
@@ -443,7 +475,7 @@ def write_virtual_mic(path: str, sample_rate: int = 24000) -> None:
 # warm count may start with a dash), so there is no option parsing.
 ARITY = {
     "script-file": (1, 1), "matrix": (3, 3), "run-metadata": (1 + len(RUN_METADATA_FIELDS),) * 2,
-    "export-attachments": (2, 2), "index-screenshots": (2, 2), "long-form-summary": (3, 4),
+    "export-attachments": (2, 2), "index-screenshots": (2, 2), "long-form-summary": (1, 1), "long-form-model": (2, 2),
     "virtual-mic": (0, 1),
 }
 
@@ -471,14 +503,28 @@ def main(argv: list[str] | None = None) -> int:
     elif command == "index-screenshots":
         count = index_screenshots(Path(values[0]), Path(values[1]))
         print(f"==> {count} screenshot(s) indexed in {values[1]}")
+    elif command == "long-form-model":
+        try:
+            copy_long_form_model(Path(values[0]), Path(values[1]))
+        except Refusal as refusal:
+            print(f"error: {refusal}", file=sys.stderr)
+            return 1
+        except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError):
+            print("error: could not stage the installed Built-in Voice model", file=sys.stderr)
+            return 1
     elif command == "long-form-summary":
-        support = os.path.expanduser(values[3] if len(values) == 4 else DEBUG_SUPPORT)
-        lines = long_form_summary(float(values[0]), values[2], support)
-        if lines is not None:
-            with open(values[1], "w") as handle:
-                handle.write("\n".join(lines) + "\n")
-            for line in lines:
-                print(f"==> {line}")
+        run = Path(values[0])
+        try:
+            lines = long_form_summary(run)
+            (run / "long-form-project-summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        except Refusal as refusal:
+            print(f"error: {refusal}", file=sys.stderr)
+            return 1
+        except (OSError, ValueError, OverflowError, RecursionError):
+            print("error: invalid or unreadable long-form evidence", file=sys.stderr)
+            return 1
+        for line in lines:
+            print(f"==> {line}")
     elif command == "virtual-mic":
         write_virtual_mic(values[0] if values else VIRTUAL_MIC)
     return 0

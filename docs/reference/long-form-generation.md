@@ -1,9 +1,11 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-12
+reviewed: 2026-12-13
 summary: Long-form v4 planning, sequential and batched Metal 4 execution, per-segment QC, assembly, History acceptance, resume and replacement.
 sourceOfTruth:
+  - scripts/lib/ui_lane_data.py
+  - Tests/VocelloMacUITests/VocelloMacSmokeUITests.swift
   - Sources/QwenVoiceCore/LongFormPlanning.swift
   - Sources/iOS/Studio/IOSLongFormProject.swift
   - Sources/Views/Studio/MacBatchGenerationSheet.swift
@@ -126,10 +128,14 @@ First instrumented project (2026-07-23, then-canonical Mac mini M2 8 GB, smoke l
 script planned three ~50–60 s segments, streamed them sequentially, and joined 161.5 s of audio in
 92.0 s wall — project rtf 0.57 (wall ÷ audio, the standard since 2026-09-12; the figure originally
 recorded as 1.76 was the inverted audio ÷ wall ratio now reported as `decodeSpeedupX`), inside the
-then-canonical gated single-take band of that legacy figure. The smoke lane
-summarizes each long-form run (`long-form-project-summary.txt`). Registry publication for
-long-form project records would need a benchmark-pipeline schema review first; current evidence is
-local/lane-level only.
+then-canonical gated single-take band of that legacy figure.
+
+The current Mac smoke lane saves the first successful v4 manifest as
+`long-form-profile/timed-manifest.json` before regenerating the first segment. The report in
+`long-form-project-summary.txt` divides the elapsed time from Generate All until the initial
+success appears by the duration of that first joined WAV. It checks revision 2 separately.
+An older report that used the revised duration cannot establish the original project's RTF.
+These are local measurements. Publishing project records requires a benchmark schema review.
 
 Scaled memory evidence (2026-07-25, same hardware, smoke run
 `macos-xcui-smoke-20260725-062451-8f15c1fd` with `--long-form-segments 10`): a ~9,900-character
@@ -138,9 +144,10 @@ script planned twelve segments, streamed and joined 627.5 s of audio in 348.7 s 
 Engine end-of-segment physical footprint oscillated within a flat 2,300–2,510 MB band with
 per-segment peaks steady near 3,040 MB and a first→last delta of −1.13% — steady-state memory does
 not scale with total audio duration at this size. The scaled journey is available to any
-acceptance run via `scripts/ui_test.sh macos smoke --long-form-segments N` (2–12; the lane then
-emits a per-segment footprint table and retains the compact per-generation diagnostics beside the
-run artifacts).
+focused run via `scripts/ui_test.sh macos smoke --scenario long-form --long-form-segments N`.
+The scale input ranges from 2 to 12. Read the actual count from the planner. The
+[Mac testing guide](macos-testing.md#long-form-evidence) explains how the lane matches
+each original segment to its engine memory measurements.
 
 ## iOS path (since 2026-07-24)
 

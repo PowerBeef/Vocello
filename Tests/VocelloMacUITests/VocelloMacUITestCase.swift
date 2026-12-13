@@ -49,7 +49,11 @@ class VocelloMacUITestCase: XCTestCase {
     /// ⌘1–⌘6 and pastes scripts.
     class var keepsClickAndTypePaths: Bool { keepsSteadyWaitCadence }
 
-    func beginSession(additionalArguments: [String] = [], englishInterface: Bool = true) {
+    func beginSession(
+        additionalArguments: [String] = [],
+        englishInterface: Bool = true,
+        appSupportDirectory: URL? = nil
+    ) {
         // A shortcut can be the runner's first event. Set up AppKit's WindowServer
         // connection before XCTest resolves its display, even with automatic captures off.
         _ = NSApplication.shared
@@ -57,10 +61,11 @@ class VocelloMacUITestCase: XCTestCase {
         VocelloUIWait.resetCadence(steady: Self.keepsSteadyWaitCadence)
         session = VocelloUIApplicationSession()
         VocelloUIInterruptionSentinel.install(on: self)
-        launchApp(
-            additionalEnvironment: additionalLaunchEnvironment,
-            additionalArguments: additionalArguments
-        )
+        var environment = additionalLaunchEnvironment
+        if let appSupportDirectory {
+            environment["QWENVOICE_APP_SUPPORT_DIR"] = appSupportDirectory.path
+        }
+        launchApp(additionalEnvironment: environment, additionalArguments: additionalArguments)
         if englishInterface {
             preserveInterfaceLanguage()
             if currentInterfaceLanguage != "en" { selectInterfaceLanguage("en") }

@@ -160,59 +160,6 @@ class RunMetadataTests(LaneDataCase):
         self.assertEqual([entry.name for entry in path.parent.iterdir()], ["run.json"])
 
 
-class LongFormSummaryTests(LaneDataCase):
-    def support(self, segments: list[float], rows: list[dict[str, Any]]) -> Path:
-        support = self.directory / "support"
-        (support / "outputs/CustomVoice").mkdir(parents=True)
-        (support / "diagnostics/engine").mkdir(parents=True)
-        (support / "outputs/CustomVoice/long_form_manifest_one.json").write_text(json.dumps({
-            "assembly": {"outputFrameCount": int(24_000 * sum(segments)), "sampleRate": 24_000},
-            "execution": {"segments": [{"audioDurationSeconds": seconds} for seconds in segments]},
-        }))
-        lines = [json.dumps(row) for row in rows] + ["not json", ""]
-        (support / "diagnostics/engine/generations.jsonl").write_text("\n".join(lines))
-        (support / "diagnostics/generations-merged.jsonl").write_text("{}\n")
-        return support
-
-    def test_the_segment_trend_matches_engine_rows_by_audio_duration(self) -> None:
-        support = self.support([10, 12], [
-            {"timing": {"audioSeconds": 3}},
-            {"timing": {"audioSeconds": 10.2}, "memory": {"physFootprintStartMB": 90, "physFootprintEndMB": 100}},
-            {"timing": {"audioSeconds": 11.9}, "memory": {"physFootprintEndMB": 110, "physFootprintPeakMB": 130}},
-        ])
-        run = self.directory / "run"
-        lines = lane.long_form_summary(44.0, str(run), str(support))
-        assert lines is not None
-        self.assertEqual(lines[0], "long-form project: 2 segments, audio 22.0s, "
-                                   "wall 44.0s (plan+stream+QC+assembly), project RTF 2.00")
-        self.assertIn("segment  0: audio=  10.2s cumulative=   10.2s start=   90.0 end=  100.0 peak=    nan",
-                      lines[2])
-        self.assertEqual(lines[-1], "  end-footprint growth first→last: +10.0 MB (+10.00% of first segment end)")
-        self.assertEqual(sorted(path.name for path in (run / "diagnostics").iterdir()),
-                         ["engine-generations.jsonl", "generations-merged.jsonl"])
-
-    def test_rows_that_do_not_fit_the_durations_are_not_this_runs_segments(self) -> None:
-        support = self.support([10, 12], [{"timing": {"audioSeconds": 40}}, {"timing": {"audioSeconds": 50}}])
-        lines = lane.long_form_summary(10.0, str(self.directory / "run"), str(support))
-        assert lines is not None
-        self.assertIn("no contiguous engine-row window matched", lines[-1])
-
-    def test_without_a_manifest_nothing_is_written(self) -> None:
-        run = self.directory / "run"
-        self.assertIsNone(lane.long_form_summary(1.0, str(run), str(self.directory / "empty")))
-        self.assertFalse(run.exists())
-
-    def test_the_command_writes_the_summary_and_echoes_each_line(self) -> None:
-        support = self.support([8], [])
-        out = self.directory / "summary.txt"
-        status, stdout, _ = self.run_main("long-form-summary", "4", str(out), str(self.directory / "run"),
-                                          str(support))
-        self.assertEqual(status, 0)
-        self.assertEqual(out.read_text(), "long-form project: 1 segments, audio 8.0s, "
-                                          "wall 4.0s (plan+stream+QC+assembly), project RTF 0.50\n")
-        self.assertEqual(stdout, "==> " + out.read_text())
-
-
 class ScreenshotIndexTests(LaneDataCase):
     PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
     UUID = "970130BD-E9FA-4C74-8EA2-2FED85F38514"

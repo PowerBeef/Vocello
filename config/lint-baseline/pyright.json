@@ -58,7 +58,6 @@
     {"file": "scripts/tests/test_derive_memory_calibration.py", "code": "reportArgumentType", "fingerprint": "68a2bd57572ab6e4", "count": 1},
     {"file": "scripts/tests/test_entitlement_contract.py", "code": "reportArgumentType", "fingerprint": "01bd00a8eec3451b", "count": 1},
     {"file": "scripts/tests/test_entitlement_contract.py", "code": "reportArgumentType", "fingerprint": "3a74da4db44a8d46", "count": 1},
-    {"file": "scripts/tests/test_long_form_project_summary.py", "code": "reportArgumentType", "fingerprint": "0be307b483ce3717", "count": 1},
     {"file": "scripts/tests/test_macos_test_evidence.py", "code": "reportOptionalSubscript", "fingerprint": "7f48704759f7501d", "count": 1},
     {"file": "scripts/tests/test_macos_test_evidence.py", "code": "reportOptionalSubscript", "fingerprint": "999ce0912bb27c09", "count": 1},
     {"file": "scripts/tests/test_model_host_availability.py", "code": "reportAttributeAccessIssue", "fingerprint": "5cc9267f6db92b50", "count": 1},

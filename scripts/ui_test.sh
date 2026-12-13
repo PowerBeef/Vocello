@@ -93,7 +93,8 @@ human-answered microphone and speech prompts.
 Generate sits just above the tab dock in all three, that Clone's canvas carries no reference transcript and that
 the Reference panel reviews it; a few minutes, nothing generated or saved. Full smoke runs it too.
 `smoke --scenario long-form` (RF-18) runs the long-form project journey alone (about 15 minutes; full
-smoke runs it too).
+smoke runs it too). On Mac, --long-form-segments N scales the input in full smoke or this
+scenario (2 through 12). The local summary reports the actual count and times the first join.
 `enroll-clone-fixture` is an opt-in helper that enrolls the benchmark clone voice through the genuine
 visible Files-import flow; stage the reference WAV and .txt sidecar in the app's Documents first
 (devicectl appDataContainer copy). It never runs in smoke, benchmark, CI, or release. The headless
@@ -202,6 +203,7 @@ candidate_attestation=""
 candidate_collection_needed=0
 candidate_collection_attempted=0
 ui_test_attempted=0
+long_form_models_dir=""
 mac_crash_delta_attempted=0
 attachments_attempted=0
 attachments_status=0
@@ -370,13 +372,13 @@ if [[ "$lane" == "delivery-cohort" ]]; then
 fi
 
 # Optional macOS-smoke-only scaling of the long-form journey. Local evidence
-# only: it changes the planned segment count of the existing journey, never
-# what publishes.
+# only. Scale the input script and report the actual planner count.
 if [[ -n "$long_form_segments" ]]; then
   [[ "$platform" == "macos" && "$lane" == "smoke" ]] \
     || die "--long-form-segments applies to the macOS smoke lane only"
-  [[ "$long_form_segments" =~ ^[0-9]+$ ]] \
-    && (( long_form_segments >= 2 && long_form_segments <= 12 )) \
+  [[ -z "$scenario_argument" || "$scenario_argument" == "long-form" ]] \
+    || die "--long-form-segments needs full smoke or --scenario long-form"
+  [[ "$long_form_segments" =~ ^([2-9]|1[0-2])$ ]] \
     || die "--long-form-segments must be an integer between 2 and 12"
 fi
 
@@ -920,10 +922,30 @@ terminate_macos_app() {
   terminate_owned_processes Vocello "$MAC_APP_EXECUTABLE"
 }
 
+# A refresh can write install metadata even with updates disabled. Keep it
+# in the same private profile as the test's History, WAVs and diagnostics.
+prepare_long_form_profile() {
+  local profile="$1/long-form-profile"
+  mkdir -m 700 "$profile" || return 1
+  mkdir -m 700 "$profile/models" || return 1
+  long_form_models_dir="$profile/models"
+  python3 "$UI_LANE_DATA" long-form-model "$(debug_models_dir)" "$long_form_models_dir"
+}
+
+retire_long_form_models() {
+  local owned="${long_form_models_dir:-}"
+  [[ -n "$owned" ]] || return 0
+  [[ "$owned" == "$out/long-form-profile/models" && ! -L "$out" &&
+     ! -L "$out/long-form-profile" && ! -L "$owned" ]] || return 1
+  rm -rf "$owned"
+}
+
 cleanup_macos_run() {
-  # Cleanup must never terminate a different installation of Vocello. A path
-  # mismatch remains visible as a suite failure instead of being name-killed.
-  terminate_macos_app
+  # A failed ownership check must not suppress cleanup of the temporary copy.
+  local status=0
+  (terminate_macos_app) || status=$?
+  retire_long_form_models || return 1
+  (( status == 0 )) || return "$status"
   rm -f "$MAC_TAKE_MANIFEST" "$MAC_TAKE_MANIFEST.next"
 }
 
@@ -1291,18 +1313,12 @@ PY
   return "$validation_status"
 }
 
-# Combine the smoke journey's wall-clock line with the newest long-form v4
-# manifest into a local per-run summary artifact. The test runner cannot read
-# the app's Application Support tree, so this measurement is lane-owned.
-# Local evidence only — never a registry record.
+# Only the isolated journey requests a summary. Its wall time covers
+# Generate All through the first successful join, before regeneration.
 summarize_long_form_project_if_present() {
   local out_dir="$1"
-  local wall
-  # `|| true`: under `set -euo pipefail` a benchmark log without the long-form
-  # token makes grep fail the whole pipeline and silently kill the lane here.
-  wall=$(grep -oE 'LONGFORM_WALL_SECONDS=[0-9.]+' "$out_dir/xcodebuild.log" 2>/dev/null | tail -1 | cut -d= -f2 || true)
-  [[ -n "$wall" ]] || return 0
-  python3 "$UI_LANE_DATA" long-form-summary "$wall" "$out_dir/long-form-project-summary.txt" "$out_dir"
+  [[ -d "$out_dir/long-form-profile" ]] || return 0
+  python3 "$UI_LANE_DATA" long-form-summary "$out_dir"
 }
 
 # The development iPhone lanes build once per source tree. `xcb_run test` rebuilt on
@@ -1854,6 +1870,9 @@ elif [[ "$platform" == "macos" ]]; then
     # app's output like a benchmark take; scripts/analyze_playback_capture.py
     # writes the summary since this lane has no telemetry checker.
     mkdir -p "$out/playback-capture"
+    if [[ -z "$scenario_argument" || "$scenario_argument" == "long-form" ]]; then
+      prepare_long_form_profile "$out" || die "could not prepare the isolated long-form profile"
+    fi
     export TEST_RUNNER_QVOICE_MAC_BENCH_RUN_ID="$run_id"
     export TEST_RUNNER_QVOICE_MAC_BENCH_CAPTURE_DIR="$out/playback-capture"
   elif [[ "$lane" == "perf" ]]; then

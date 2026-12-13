@@ -184,14 +184,22 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
         assertHistoryRows(matching: "pier \(nonce)", expected: 1)
     }
 
-    /// Emits the project wall time (Generate All → settled outcome) for the
-    /// lane to combine with the newest v4 manifest — the Xcode 26 test runner
-    /// cannot read another app's Application Support (see `virtualClipURL`),
-    /// so filesystem work stays lane-side (`scripts/ui_test.sh`). Attached
-    /// evidence only; canonical registry publication stays with the benchmark
-    /// pipeline and its schema review.
-    private func attachLongFormProjectSummary(wallSeconds: TimeInterval) {
-        let line = unsafe String(format: "LONGFORM_WALL_SECONDS=%.1f", wallSeconds)
+    /// The accepted replacement rewrites the same manifest. Freeze the original
+    /// receipt in this test's isolated profile before pressing Regenerate.
+    private func retainFirstProject(in profile: URL, wallSeconds: TimeInterval) throws {
+        let outputs = profile.appendingPathComponent("project-audio/CustomVoice", isDirectory: true)
+        let files = try FileManager.default.contentsOfDirectory(
+            at: outputs, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+        )
+        let receipts = files.filter {
+            $0.lastPathComponent.hasPrefix("long_form_manifest_") && $0.pathExtension == "json"
+        }
+        let original = try XCTUnwrap(receipts.count == 1 ? receipts.first : nil)
+        let properties = try original.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        XCTAssertTrue(properties.isRegularFile == true && properties.isSymbolicLink != true)
+        try FileManager.default.copyItem(at: original, to: profile.appendingPathComponent("timed-manifest.json"))
+        let line = unsafe String(format: "LONGFORM_WALL_SECONDS=%.3f",
+                                 locale: Locale(identifier: "en_US_POSIX"), wallSeconds)
         XCTContext.runActivity(named: line) { activity in
             let attachment = XCTAttachment(string: line)
             attachment.name = "long-form-project-wall-seconds"
@@ -697,12 +705,25 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
     /// joins the output, and lands in History as a project row with an
     /// expandable segment map. Regenerating the first segment is then accepted
     /// as a new revision (F-16). Real generation: expect several minutes.
-    func test06_LongFormProjectJourney() {
-        beginSession()
+    func test06_LongFormProjectJourney() throws {
+        let capture = try XCTUnwrap(ProcessInfo.processInfo.environment["QVOICE_MAC_BENCH_CAPTURE_DIR"])
+        let profile = URL(fileURLWithPath: capture, isDirectory: true).deletingLastPathComponent()
+            .appendingPathComponent("long-form-profile", isDirectory: true)
+        let files = FileManager.default
+        guard files.fileExists(atPath: profile.appendingPathComponent("models").path) else {
+            XCTFail("The long-form test requires an isolated profile with the installed model")
+            return
+        }
+        // A writable custom output preference takes precedence over App Support.
+        // Use a path distinct from the default outputs/ so retaining the
+        // first manifest also proves the launch-only preference took effect.
+        let outputs = profile.appendingPathComponent("project-audio", isDirectory: true)
+        try files.createDirectory(at: outputs, withIntermediateDirectories: false)
+        beginSession(additionalArguments: ["-outputDirectory", outputs.path], appSupportDirectory: profile)
         defer { endSession() }
 
         let nonce = "smoke-longform-\(Self.pronounceableNonce())"
-        // Varied natural narration (~1,900 characters -> two planned segments):
+        // Varied natural narration. The planner determines the final segment count.
         // verbatim sentence repetition can push the model into degenerate
         // delivery, which would test the corpus rather than the pipeline.
         let paragraphs = [
@@ -730,9 +751,8 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
         // QVOICE_MAC_LONGFORM_SEGMENTS (runner env, exported by
         // scripts/ui_test.sh --long-form-segments) scales this same journey to
         // a larger project for explicit local memory-scaling evidence. The
-        // default keeps today's two-segment smoke behavior; the extension pool
-        // stays distinct prose for the same anti-repetition reason and covers
-        // roughly twelve segments.
+        // default uses the base script. The planner sets the segment count.
+        // The extension pool adds distinct prose for the same anti-repetition reason.
         let targetSegments = max(
             2,
             Int(ProcessInfo.processInfo.environment["QVOICE_MAC_LONGFORM_SEGMENTS"] ?? "") ?? 2
@@ -759,7 +779,7 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: generationAction, timeout: 30))
         let generateAll = button("batch_generateAllButton")
         XCTAssertTrue(VocelloUIWait.exists(generateAll, timeout: 30))
-        let projectStartedAt = Date()
+        let projectStartedAt = ProcessInfo.processInfo.systemUptime
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: generateAll, timeout: 20))
 
         // Completion: the long-form outcome exposes per-segment regeneration
@@ -780,8 +800,8 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
             firstRegenerate.exists && !resume.exists,
             "a clean long-form run must save every segment (resume affordance means a segment failed)"
         )
-        let projectWallSeconds = Date().timeIntervalSince(projectStartedAt)
-        attachLongFormProjectSummary(wallSeconds: projectWallSeconds)
+        let projectWallSeconds = ProcessInfo.processInfo.systemUptime - projectStartedAt
+        try retainFirstProject(in: profile, wallSeconds: projectWallSeconds)
         VocelloUIScreenshot.attach(app, named: "mac-smoke-longform-complete")
 
         // F-16: regenerating a segment is accepted as a new revision of the
@@ -831,6 +851,9 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
             }
         )
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: toggle, timeout: 20))
+        XCTAssertTrue(VocelloUIWait.condition("the project segment map to expand", timeout: 20) {
+            (toggle.value as? String) == "Expanded"
+        })
         VocelloUIScreenshot.attach(app, named: "mac-smoke-longform-history-project")
 
         // Searching again lists the same four rows flat.

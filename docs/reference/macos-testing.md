@@ -1,9 +1,11 @@
 ---
 status: active
 owner: macos
-reviewed: 2026-12-12
+reviewed: 2026-12-13
 summary: macOS test lanes — deterministic development verification, the platform gate, model fixtures, explicit XCUITest smoke/benchmark/perf acceptance with the ui-perf baseline protocol (copy reports out between runs; discard-and-replace on concurrent use), and crash/profile evidence.
 sourceOfTruth:
+  - scripts/lib/ui_lane_data.py
+  - Tests/VocelloMacUITests/VocelloMacSmokeUITests.swift
   - scripts/macos_test.sh
   - scripts/ui_test.sh
   - Tests/UIAutomationSupport/VocelloUIAutomationSupport.swift
@@ -202,8 +204,8 @@ scripts/ui_test.sh macos benchmark
 scripts/ui_test.sh macos benchmark --modes custom --lengths short --warm 1 --label "focused"
 # A probe run that writes no tracked record (benchmark and perf):
 scripts/ui_test.sh macos benchmark --no-publish
-# Scaled long-form memory evidence (local only, 2–12 segments; default 2):
-scripts/ui_test.sh macos smoke --long-form-segments 10
+# Scale the script with a target of 2 to 12. Read the actual count in the local summary.
+scripts/ui_test.sh macos smoke --scenario long-form --long-form-segments 10
 # SwiftUI performance / animation-smoothness scenarios (local evidence only):
 scripts/ui_test.sh macos perf
 # Product image refresh (asset workflow, never acceptance or benchmark evidence):
@@ -249,6 +251,28 @@ recorded as `focused-smoke`, with its selected mode (none for `long-form-recover
 full smoke, localization, automatic-ASR accuracy or acoustic-quality acceptance. Pure draft and
 recognition-operation tests cover pending/stale one-off references; the Design and Clone journeys do
 not replace that coverage.
+
+### Long-form evidence
+
+In both full smoke and `--scenario long-form`, test06 uses a fresh `<run>/long-form-profile/`
+for App Support, History and diagnostics. The lane copies the installed Built-in Voice model
+into the profile's empty `models/` directory with `cp -cR` on macOS. This keeps install metadata
+private to the run. It disables automatic model updates and removes the copy at cleanup, even
+if the app termination step fails. This journey needs no download. A launch-only output
+preference directs audio and the live v4 manifest to `project-audio/CustomVoice/`.
+
+The test saves `timed-manifest.json` before it asks to regenerate the first segment.
+`<run>/long-form-project-summary.txt` pairs the Generate All timer with that first join's
+frames and sample rate. It separately verifies the accepted replacement against the same
+plan and the unchanged remaining segments. Missing or ambiguous project evidence fails the
+lane. Use the planner's actual segment count for comparisons.
+
+The memory table uses only the profile's `diagnostics/engine/generations.jsonl` and matches
+the original generation IDs even if a batch finishes out of order. Missing, ambiguous or
+inconsistent telemetry yields `per-segment memory: unavailable`. Keep these measurements
+local. The lane does not publish project timings to the benchmark registry.
+
+### Marketing and playback captures
 
 The `marketing` lane refreshes the README and website images through genuine controls at a
 1040×680 window (`VocelloMacMarketingCaptureUITests.test00_WebsiteRefresh`; `--scenario models`
@@ -411,7 +435,7 @@ source). Ceilings come only from the counted runs' own spread, through `--derive
 
 | Lane | Scope |
 | --- | --- |
-| Smoke | Sixteen journeys in method-name order (`test00`–`test15`), each in a fresh app session (`--scenario layout\|studio-content\|generation-errors\|design-enrollment\|clone-reference\|long-form\|line-batch\|long-form-recovery\|saved-voices-states\|model-update` runs `test00`, `test12`, `test11`, `test08`, `test09`, `test06`, `test07`, `test13`, `test14` or `test15` alone); generated diagnostic-store audio and History are retained, not automatically erased. Besides `test00` (window sizes, Settings scene), `test08`/`test09` (Design brief, Clone reference, completed player), `test10` (missing models, Studio links), `test11` (output-folder failure and recovery), `test12` (cross-language content), `test13` (long-form recovery Discard), `test14` (Saved Voices empty and error states) and `test15` (RF-59: an earlier Vocello's models on an isolated profile read Update required, Studio says Update in Settings, the banner offers the update; with automatic start on it starts by itself, Cancel stops it and a relaunch leaves it stopped; it needs a network and every other journey launches with `QWENVOICE_MODEL_UPDATE_AUTOSTART=off`, since the debug root's models folder links the host's real one), the journeys are: (1) navigation + visible model/clone readiness, (2) one real Custom generation whose finished take must start playing on its own, with the completed take asserted exactly once in History, (3) mid-generation cancellation — clean reset, no error badge, no History row, (4) the virtual-microphone recording flow through capture and review (registered `QWENVOICE_FAKE_MIC_WAV` knob, `/tmp` fixture; cancels before the permission-sensitive accept), (5) library surfaces, (6) a long-form project (default ~1,900-character script; report the actual planner segment count rather than assuming a fixed count; `--long-form-segments N` scales the same journey up to 12 planned segments for local memory-scaling evidence — the summary then adds a per-segment engine physical-footprint table and retains the compact per-generation diagnostics beside the run artifacts; joined WAV, one History project row with a working segment map; the lane prints the project wall clock and writes `long-form-project-summary.txt`), (7) a two-line batch (two streamed takes → two History rows; while it runs, Navigate ▸ History is disabled and File ▸ Open Output Folder is not, read from the open menus) |
+| Smoke | Sixteen journeys in method-name order (`test00`–`test15`), each in a fresh app session (`--scenario layout\|studio-content\|generation-errors\|design-enrollment\|clone-reference\|long-form\|line-batch\|long-form-recovery\|saved-voices-states\|model-update` runs `test00`, `test12`, `test11`, `test08`, `test09`, `test06`, `test07`, `test13`, `test14` or `test15` alone); generated diagnostic-store audio and History are retained, not automatically erased. Besides `test00` (window sizes, Settings scene), `test08`/`test09` (Design brief, Clone reference, completed player), `test10` (missing models, Studio links), `test11` (output-folder failure and recovery), `test12` (cross-language content), `test13` (long-form recovery Discard), `test14` (Saved Voices empty and error states) and `test15` (RF-59: an earlier Vocello's models on an isolated profile read Update required, Studio says Update in Settings, the banner offers the update; with automatic start on it starts by itself, Cancel stops it and a relaunch leaves it stopped; it needs a network and every other journey launches with `QWENVOICE_MODEL_UPDATE_AUTOSTART=off`, since the debug root's models folder links the host's real one), the journeys are: (1) navigation + visible model/clone readiness, (2) one real Custom generation whose finished take must start playing on its own, with the completed take asserted exactly once in History, (3) mid-generation cancellation — clean reset, no error badge, no History row, (4) the virtual-microphone recording flow through capture and review (registered `QWENVOICE_FAKE_MIC_WAV` knob, `/tmp` fixture; cancels before the permission-sensitive accept), (5) library surfaces, (6) an isolated [long-form project](#long-form-evidence) with a joined WAV, accepted replacement and expandable History map, (7) a two-line batch (two streamed takes → two History rows; while it runs, Navigate ▸ History is disabled and File ▸ Open Output Folder is not, read from the open menus) |
 | Benchmark | Ordered, configurable Custom/Design/Clone matrix with cold/warm classification and per-take deterministic proof; the default is exactly 29 takes |
 
 The runner targets the configured native Vocello test host. Before launch it resolves every matching

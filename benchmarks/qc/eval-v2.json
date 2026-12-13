@@ -1,0 +1,718 @@
+{
+ "agreement": {
+  "detectorsFlagging": {
+   "0": {
+    "lower": 0.0527,
+    "n": 5,
+    "rate": 0.4,
+    "upper": 0.8534
+   },
+   "1": {
+    "lower": 0.0727,
+    "n": 16,
+    "rate": 0.25,
+    "upper": 0.5238
+   },
+   "2+": {
+    "lower": 0.1386,
+    "n": 13,
+    "rate": 0.3846,
+    "upper": 0.6842
+   }
+  }
+ },
+ "commit": "cd30bc33f01c3d38e17297a5154e7845c9ec265a",
+ "createdAt": "2026-12-13T23:41:59Z",
+ "detectors": {
+  "boundary.cutoff": {
+   "class": "cutoff",
+   "confirmations": {
+    "failReady": false,
+    "flagged": 8,
+    "precision": {
+     "lower": 0.099,
+     "n": 7,
+     "rate": 0.4286,
+     "upper": 0.8159
+    },
+    "uncertain": 1
+   },
+   "languages": {
+    "chinese": {
+     "humanFalseAlarms": {
+      "lower": 0.0118,
+      "n": 93,
+      "rate": 0.043,
+      "upper": 0.1065
+     },
+     "level": "report-only"
+    },
+    "english": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 119,
+      "rate": 0.0,
+      "upper": 0.0305
+     },
+     "level": "warn"
+    },
+    "french": {
+     "humanFalseAlarms": {
+      "lower": 0.0003,
+      "n": 99,
+      "rate": 0.0101,
+      "upper": 0.055
+     },
+     "level": "warn"
+    },
+    "german": {
+     "humanFalseAlarms": {
+      "lower": 0.0139,
+      "n": 118,
+      "rate": 0.0424,
+      "upper": 0.0961
+     },
+     "level": "report-only"
+    },
+    "italian": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 108,
+      "rate": 0.0,
+      "upper": 0.0336
+     },
+     "level": "warn"
+    },
+    "korean": {
+     "humanFalseAlarms": {
+      "lower": 0.0002,
+      "n": 115,
+      "rate": 0.0087,
+      "upper": 0.0475
+     },
+     "level": "warn"
+    },
+    "portuguese": {
+     "humanFalseAlarms": {
+      "lower": 0.0003,
+      "n": 87,
+      "rate": 0.0115,
+      "upper": 0.0624
+     },
+     "level": "report-only"
+    },
+    "spanish": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 82,
+      "rate": 0.0,
+      "upper": 0.044
+     },
+     "level": "warn"
+    }
+   },
+   "method": "human-reference",
+   "reportOnly": false
+  },
+  "content.asr": {
+   "class": "stutter",
+   "confirmations": {
+    "failReady": false,
+    "flagged": 12,
+    "precision": {
+     "lower": 0.1517,
+     "n": 12,
+     "rate": 0.4167,
+     "upper": 0.7233
+    },
+    "uncertain": 0
+   },
+   "languages": {
+    "chinese": {
+     "humanFalseAlarms": {
+      "lower": 0.0067,
+      "n": 93,
+      "rate": 0.0323,
+      "upper": 0.0914
+     },
+     "level": "report-only"
+    },
+    "english": {
+     "humanFalseAlarms": {
+      "lower": 0.002,
+      "n": 119,
+      "rate": 0.0168,
+      "upper": 0.0594
+     },
+     "level": "warn"
+    },
+    "french": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 99,
+      "rate": 0.0,
+      "upper": 0.0366
+     },
+     "level": "warn"
+    },
+    "german": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 118,
+      "rate": 0.0,
+      "upper": 0.0308
+     },
+     "level": "warn"
+    },
+    "italian": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 108,
+      "rate": 0.0,
+      "upper": 0.0336
+     },
+     "level": "warn"
+    },
+    "korean": {
+     "humanFalseAlarms": {
+      "lower": 0.0002,
+      "n": 115,
+      "rate": 0.0087,
+      "upper": 0.0475
+     },
+     "level": "warn"
+    },
+    "portuguese": {
+     "humanFalseAlarms": {
+      "lower": 0.0028,
+      "n": 87,
+      "rate": 0.023,
+      "upper": 0.0806
+     },
+     "level": "report-only"
+    },
+    "spanish": {
+     "humanFalseAlarms": {
+      "lower": 0.0076,
+      "n": 82,
+      "rate": 0.0366,
+      "upper": 0.1032
+     },
+     "level": "report-only"
+    }
+   },
+   "method": "human-reference",
+   "reportOnly": false
+  },
+  "content.phoneme": {
+   "class": "stutter",
+   "confirmations": {
+    "failReady": false,
+    "flagged": 17,
+    "precision": {
+     "lower": 0.1634,
+     "n": 15,
+     "rate": 0.4,
+     "upper": 0.6771
+    },
+    "uncertain": 2
+   },
+   "languages": {
+    "chinese": {
+     "humanFalseAlarms": {
+      "lower": 0.0003,
+      "n": 93,
+      "rate": 0.0108,
+      "upper": 0.0585
+     },
+     "level": "warn"
+    },
+    "english": {
+     "humanFalseAlarms": {
+      "lower": 0.0352,
+      "n": 119,
+      "rate": 0.0756,
+      "upper": 0.1387
+     },
+     "level": "report-only"
+    },
+    "french": {
+     "humanFalseAlarms": {
+      "lower": 0.0025,
+      "n": 99,
+      "rate": 0.0202,
+      "upper": 0.0711
+     },
+     "level": "report-only"
+    },
+    "german": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 118,
+      "rate": 0.0,
+      "upper": 0.0308
+     },
+     "level": "warn"
+    },
+    "italian": {
+     "humanFalseAlarms": {
+      "lower": 0.0002,
+      "n": 108,
+      "rate": 0.0093,
+      "upper": 0.0505
+     },
+     "level": "warn"
+    },
+    "korean": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 115,
+      "rate": 0.0,
+      "upper": 0.0316
+     },
+     "level": "warn"
+    },
+    "portuguese": {
+     "humanFalseAlarms": {
+      "lower": 0.0189,
+      "n": 87,
+      "rate": 0.0575,
+      "upper": 0.129
+     },
+     "level": "report-only"
+    },
+    "spanish": {
+     "humanFalseAlarms": {
+      "lower": 0.0076,
+      "n": 82,
+      "rate": 0.0366,
+      "upper": 0.1032
+     },
+     "level": "report-only"
+    }
+   },
+   "method": "human-reference",
+   "reportOnly": false
+  },
+  "identity.drift": {
+   "class": "voice-change",
+   "languages": {},
+   "reason": "clone-only (it gates in clone-lane): its features are measured against a clone's reference clip, which human recordings do not have; it keeps its provisional rule, report-only",
+   "reportOnly": true
+  },
+  "language.wrong": {
+   "class": "wrong-language",
+   "confirmations": {
+    "failReady": false,
+    "flagged": 10,
+    "precision": {
+     "lower": 0.099,
+     "n": 7,
+     "rate": 0.4286,
+     "upper": 0.8159
+    },
+    "uncertain": 3
+   },
+   "languages": {
+    "chinese": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 93,
+      "rate": 0.0,
+      "upper": 0.0389
+     },
+     "level": "warn"
+    },
+    "english": {
+     "humanFalseAlarms": {
+      "lower": 0.002,
+      "n": 119,
+      "rate": 0.0168,
+      "upper": 0.0594
+     },
+     "level": "warn"
+    },
+    "french": {
+     "humanFalseAlarms": {
+      "lower": 0.0063,
+      "n": 99,
+      "rate": 0.0303,
+      "upper": 0.086
+     },
+     "level": "report-only"
+    },
+    "german": {
+     "humanFalseAlarms": {
+      "lower": 0.0093,
+      "n": 118,
+      "rate": 0.0339,
+      "upper": 0.0845
+     },
+     "level": "report-only"
+    },
+    "italian": {
+     "humanFalseAlarms": {
+      "lower": 0.0002,
+      "n": 108,
+      "rate": 0.0093,
+      "upper": 0.0505
+     },
+     "level": "warn"
+    },
+    "korean": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 115,
+      "rate": 0.0,
+      "upper": 0.0316
+     },
+     "level": "warn"
+    },
+    "portuguese": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 87,
+      "rate": 0.0,
+      "upper": 0.0415
+     },
+     "level": "warn"
+    },
+    "spanish": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 82,
+      "rate": 0.0,
+      "upper": 0.044
+     },
+     "level": "warn"
+    }
+   },
+   "method": "human-reference",
+   "reportOnly": false
+  },
+  "level.loudness": {
+   "advisory": true,
+   "class": null,
+   "languages": {},
+   "reportOnly": true
+  },
+  "pause.anomalous": {
+   "class": "pause",
+   "confirmations": {
+    "failReady": false,
+    "flagged": 6,
+    "precision": {
+     "lower": 0.0063,
+     "n": 4,
+     "rate": 0.25,
+     "upper": 0.8059
+    },
+    "uncertain": 2
+   },
+   "languages": {
+    "chinese": {
+     "humanFalseAlarms": {
+      "lower": 0.0026,
+      "n": 93,
+      "rate": 0.0215,
+      "upper": 0.0755
+     },
+     "level": "report-only"
+    },
+    "english": {
+     "humanFalseAlarms": {
+      "lower": 0.002,
+      "n": 119,
+      "rate": 0.0168,
+      "upper": 0.0594
+     },
+     "level": "warn"
+    },
+    "french": {
+     "humanFalseAlarms": {
+      "lower": 0.0003,
+      "n": 99,
+      "rate": 0.0101,
+      "upper": 0.055
+     },
+     "level": "warn"
+    },
+    "german": {
+     "humanFalseAlarms": {
+      "lower": 0.0021,
+      "n": 118,
+      "rate": 0.0169,
+      "upper": 0.0599
+     },
+     "level": "warn"
+    },
+    "italian": {
+     "humanFalseAlarms": {
+      "lower": 0.0102,
+      "n": 108,
+      "rate": 0.037,
+      "upper": 0.0921
+     },
+     "level": "report-only"
+    },
+    "korean": {
+     "humanFalseAlarms": {
+      "lower": 0.0021,
+      "n": 115,
+      "rate": 0.0174,
+      "upper": 0.0614
+     },
+     "level": "report-only"
+    },
+    "portuguese": {
+     "humanFalseAlarms": {
+      "lower": 0.0028,
+      "n": 87,
+      "rate": 0.023,
+      "upper": 0.0806
+     },
+     "level": "report-only"
+    },
+    "spanish": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 82,
+      "rate": 0.0,
+      "upper": 0.044
+     },
+     "level": "warn"
+    }
+   },
+   "method": "human-reference",
+   "reportOnly": false
+  },
+  "prosody.pitch": {
+   "class": "pitch",
+   "languages": {},
+   "reason": "clone-only (it gates in clone-lane): its features are measured against a clone's reference clip, which human recordings do not have; it keeps its provisional rule, report-only",
+   "reportOnly": true
+  },
+  "prosody.rate": {
+   "class": "unnatural",
+   "confirmations": {
+    "failReady": false,
+    "flagged": 5,
+    "precision": {
+     "lower": 0.0676,
+     "n": 4,
+     "rate": 0.5,
+     "upper": 0.9324
+    },
+    "uncertain": 1
+   },
+   "languages": {
+    "chinese": {
+     "humanFalseAlarms": {
+      "lower": 0.0026,
+      "n": 93,
+      "rate": 0.0215,
+      "upper": 0.0755
+     },
+     "level": "report-only"
+    },
+    "english": {
+     "humanFalseAlarms": {
+      "lower": 0.002,
+      "n": 119,
+      "rate": 0.0168,
+      "upper": 0.0594
+     },
+     "level": "warn"
+    },
+    "french": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 99,
+      "rate": 0.0,
+      "upper": 0.0366
+     },
+     "level": "warn"
+    },
+    "german": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 118,
+      "rate": 0.0,
+      "upper": 0.0308
+     },
+     "level": "warn"
+    },
+    "italian": {
+     "humanFalseAlarms": {
+      "lower": 0.0587,
+      "n": 108,
+      "rate": 0.1111,
+      "upper": 0.186
+     },
+     "level": "report-only"
+    },
+    "korean": {
+     "humanFalseAlarms": {
+      "lower": 0.0002,
+      "n": 115,
+      "rate": 0.0087,
+      "upper": 0.0475
+     },
+     "level": "warn"
+    },
+    "portuguese": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 87,
+      "rate": 0.0,
+      "upper": 0.0415
+     },
+     "level": "warn"
+    },
+    "spanish": {
+     "humanFalseAlarms": {
+      "lower": 0.003,
+      "n": 82,
+      "rate": 0.0244,
+      "upper": 0.0853
+     },
+     "level": "report-only"
+    }
+   },
+   "method": "human-reference",
+   "reportOnly": false
+  },
+  "signal.artifacts": {
+   "class": "artifact",
+   "confirmations": {
+    "failReady": false,
+    "flagged": 4,
+    "precision": {
+     "lower": 0.0,
+     "n": 4,
+     "rate": 0.0,
+     "upper": 0.6024
+    },
+    "uncertain": 0
+   },
+   "languages": {
+    "chinese": {
+     "humanFalseAlarms": {
+      "lower": 0.0003,
+      "n": 93,
+      "rate": 0.0108,
+      "upper": 0.0585
+     },
+     "level": "warn"
+    },
+    "english": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 119,
+      "rate": 0.0,
+      "upper": 0.0305
+     },
+     "level": "warn"
+    },
+    "french": {
+     "humanFalseAlarms": {
+      "lower": 0.0025,
+      "n": 99,
+      "rate": 0.0202,
+      "upper": 0.0711
+     },
+     "level": "report-only"
+    },
+    "german": {
+     "humanFalseAlarms": {
+      "lower": 0.0021,
+      "n": 118,
+      "rate": 0.0169,
+      "upper": 0.0599
+     },
+     "level": "warn"
+    },
+    "italian": {
+     "humanFalseAlarms": {
+      "lower": 0.0152,
+      "n": 108,
+      "rate": 0.0463,
+      "upper": 0.1047
+     },
+     "level": "report-only"
+    },
+    "korean": {
+     "humanFalseAlarms": {
+      "lower": 0.0002,
+      "n": 115,
+      "rate": 0.0087,
+      "upper": 0.0475
+     },
+     "level": "warn"
+    },
+    "portuguese": {
+     "humanFalseAlarms": {
+      "lower": 0.0189,
+      "n": 87,
+      "rate": 0.0575,
+      "upper": 0.129
+     },
+     "level": "report-only"
+    },
+    "spanish": {
+     "humanFalseAlarms": {
+      "lower": 0.0,
+      "n": 82,
+      "rate": 0.0,
+      "upper": 0.044
+     },
+     "level": "warn"
+    }
+   },
+   "method": "human-reference",
+   "reportOnly": false
+  }
+ },
+ "labelSet": {
+  "batches": [
+   "confirm-1",
+   "confirm-2",
+   "confirm-3",
+   "confirm-4",
+   "confirm-5",
+   "confirm-6",
+   "confirm-7"
+  ],
+  "confirmations": 39,
+  "controls": {
+   "digest": "6aff06dfe15a914f74b6e800595f4d88f5c27d9d23265776f9df5e75da778bf5",
+   "runs": [
+    "controls-20261213-233211-d612"
+   ],
+   "takes": 1600
+  },
+  "takes": 39
+ },
+ "labelSetDigest": "7ee74a218ecb3d159cdba7815ce56557336e73e5cad8d586e1b5156e8eb2c64a",
+ "levels": {
+  "failPrecisionLower": 0.8,
+  "humanReference": {
+   "failMinConfirmed": 17,
+   "warnFalseAlarmRate": 0.02,
+   "warnFalseAlarmUpper": 0.06
+  }
+ },
+ "method": {
+  "groups": "speaker family",
+  "name": "human-reference",
+  "quantile": 0.99,
+  "salt": "vocello.qc.calibrate/1"
+ },
+ "norms": "norms-v1.json",
+ "rater": "maintainer",
+ "schema": "vocello.qc.eval/2",
+ "scoringSHA256": "e62d5a590b395792c44fecb3d3264dc3d9d5ee2172e2bec53b0fab41185e9755",
+ "thresholds": "thresholds-v2.json",
+ "thresholdsSHA256": "745df6dc95064250c37396dbdf4c967227d7fbe1793284867774095e74ab4b4f",
+ "version": 2
+}

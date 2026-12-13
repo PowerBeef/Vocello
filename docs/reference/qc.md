@@ -17,6 +17,8 @@ sourceOfTruth:
   - config/qc/thresholds-v1.json
   - config/qc/thresholds-v2.json
   - config/qc/multimodal-rubric-v1.json
+  - benchmarks/qc/eval-v1.json
+  - benchmarks/qc/eval-v2.json
   - benchmarks/qc/multimodal-eval-v1.json
 ---
 # Audio QC v2
@@ -52,7 +54,15 @@ speaker-family split, 0.99 quantile and minimum of 150 per language. All 56 dete
 language tables, cutoffs and check results agree with v1. The optional generated-pool
 rates are absent because those original paths expired. Japanese and Russian still lack
 human controls. Preserve historical hashes and pair each new calibration with its own
-evaluation. A matching table alone cannot qualify a decision boundary.
+evaluation.
+
+`benchmarks/qc/eval-v2.json` pairs the committed v2 thresholds with the same 39
+historical confirmations across seven batches. All five evaluators completed on the
+hash-verified copies. The detector results and agreement counts match v1 exactly.
+Of the 56 detector and language combinations, 34 can warn and 22 remain report-only.
+None can issue a calibrated failure. This replay adds no new listeners or independent
+judgments. A complete replay alone cannot qualify a decision boundary.
+
 The 2026-10-10 generation quality investigation (archived in git history) explains
 the calibration, domain and human-confirmation limits.
 

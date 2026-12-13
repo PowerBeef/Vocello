@@ -121,8 +121,11 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   blind synthetic copies match their hashes. The language adapter now preserves the stopping
   reason. Rebuilding the manifest restored 23 verified EOS values and left all other
   fields intact. The four pauses under 400 ms still lack an excerpt measurement.
-  Commit the v2 calibration before evaluating the historical judgments. Retain the
-  previous thresholds and evidence. These checks establish neither
+  After committing the calibration at `cd30bc33`, `qc-takes-20261213-234127-9eef`
+  reproduced the previous evaluation across all seven historical batches. All 39
+  inputs matched. The 34 warning and 22 report-only combinations are unchanged.
+  The scoring run preceded its evaluation, so its own gate remains unassessed.
+  Keep the earlier thresholds and evidence. These checks establish neither
   listening quality nor watermark recovery. See [QC procedure](reference/qc.md#models-and-runtimes).
 - **Next.** Keep release qualification on a committed source. Use [testing routes](reference/testing-runbook.md)
   and [promotion requirements](reference/quality-promotion.md). Check the actual Git status

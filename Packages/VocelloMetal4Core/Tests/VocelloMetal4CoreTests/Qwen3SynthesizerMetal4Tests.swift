@@ -1348,21 +1348,40 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             applyWatermark: false
         ))
         var streamChunks: [[Float]] = []
-        let overlapped = try synth.synthesize(.init(
-            text: "Overlap parity",
-            language: "english",
-            mode: .customVoice(speaker: "ryan", instruct: nil),
-            talkerSampling: .greedy(),
-            subtalkerSampling: .greedy(),
-            maxNewTokens: 7,
-            minimumFramesBeforeEOS: 7,
-            streaming: true,
-            firstChunkFrames: 2,
-            laterChunkFrames: 2,
-            applyWatermark: false
-        ), onAudioChunk: { chunk in
-            streamChunks.append(chunk)
-        })
+        let profile = Metal4SubmissionProfile(
+            originUptime: ProcessInfo.processInfo.systemUptime, sampleFrames: true
+        )
+        let overlapped = try synth.runtime.observingBuffers(nil, timing: profile) {
+            try synth.synthesize(.init(
+                text: "Overlap parity",
+                language: "english",
+                mode: .customVoice(speaker: "ryan", instruct: nil),
+                talkerSampling: .greedy(),
+                subtalkerSampling: .greedy(),
+                maxNewTokens: 7,
+                minimumFramesBeforeEOS: 7,
+                streaming: true,
+                firstChunkFrames: 2,
+                laterChunkFrames: 2,
+                applyWatermark: false
+            ), onAudioChunk: { chunk in
+                streamChunks.append(chunk)
+            })
+        }
+        let report = profile.snapshot()
+        XCTAssertEqual(report.timed, report.attempted)
+        XCTAssertEqual(report.feedbackErrors, 0)
+        XCTAssertEqual(report.submissions.filter { $0.phase == .prefill }.count, 1)
+        XCTAssertEqual(report.submissions.filter { $0.phase == .decode }.count, 6)
+        XCTAssertEqual(report.submissions.filter { $0.phase == .mimi }.count, 4)
+        XCTAssertEqual(report.framesSelected, 2)
+        XCTAssertEqual(report.framesTimed, report.framesSelected)
+        for item in report.submissions {
+            XCTAssertLessThanOrEqual(item.encodeStartMS, item.commitMS)
+            XCTAssertLessThanOrEqual(item.commitMS, try XCTUnwrap(item.gpuStartMS))
+            XCTAssertLessThan(try XCTUnwrap(item.gpuStartMS), try XCTUnwrap(item.gpuEndMS))
+            XCTAssertLessThanOrEqual(try XCTUnwrap(item.waitStartMS), try XCTUnwrap(item.waitEndMS))
+        }
         XCTAssertEqual(overlapped.codes, nonStream.codes)
         XCTAssertEqual(overlapped.audio, nonStream.audio, "Overlapped streaming synthesis must be bit-exact vs non-streaming")
         XCTAssertEqual(streamChunks.count, 4, "Expected 4 streaming chunks (2+2+2+1)")

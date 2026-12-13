@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-12
+reviewed: 2026-12-13
 summary: Benchmark lanes, Metal 4 timing fields, per-generation telemetry, memory qualification, retained comparisons and evidence publication.
 sourceOfTruth:
   - Sources/QwenVoiceCore/NativeTelemetrySampler.swift
@@ -343,6 +343,7 @@ and artifacts stand, and the run stays local.
 | Env | Effect |
 |---|---|
 | `QWENVOICE_SUPPRESS_WARMUP=1` | Skips proactive prewarm/clone-priming so the first generation records its own **cold** load (`MacGenerationWarmupCoordinator`); use it for accurate Custom/Design cold rows in UI runs. App-process only. |
+| `QWENVOICE_METAL4_TIMING=feedback` or `counters` | Internal, gated single-take analysis. Collects submission spans, with optional sampled frame timestamps ([§6.7](#67-per-chunk-timeline-chunktimeline-streaming-only)). Excluded from history. |
 | `QWENVOICE_FORCE_MEMORY_CLASS=floor_8gb_mac` | Forces the device-memory tier (`NativeDeviceClassGate`), read in-process by whichever host runs the engine (the app or `vocello bench --force-class`), so constrained-tier code paths run for diagnostic comparison ([§7.6](#76-memory-and-pressure-interpretation)). Accepts the `NativeDeviceMemoryClass` raw values (`floor_8gb_mac`, `mid_16gb_mac`, `high_memory_mac`, `iphone_pro`) or the aliases `8gb`/`16gb`/`high`/`iphone`. Exploratory only. |
 | `QWENVOICE_SIMULATED_PHYSICAL_MEMORY_GB=8` | **Floor emulation on a larger Mac** (`NativeHostMemoryEmulation`, audit #11): the whole 8 GB machine (tier, footprint bands, Metal working set), not just the tier's policy. Exploratory only; see [§4.4](#44-floor-tier-forced-run). |
 | `QWENVOICE_BENCH_SEED_POLICY=cell-hash-v2` | **UI benchmark seed policy** (`BenchSeedPolicy`, audit #29; `cell-hash-v1` is the earlier derivation): every generation samples with the seed of the benchmark cell it measures (the first eight bytes of SHA-256 of `vocello-ui-bench-seed-v2`, or `-v1` under the earlier policy, NUL, the cell ID such as `custom/short/warm#1`), replacing a draft's pinned seed; the cell comes from `QWENVOICE_BENCH_SEED_CELLS` (a comma-separated launch schedule consumed one per generation, the iPhone lane) or else the benchmark's current-take file (macOS). Rows stamp `notes.samplingSeedPolicy`; the lane checkers and the history validator recompute each take's seed (`scripts/lib/bench_seed.py`) and the record names `run.seedPolicy`. `scripts/ui_test.sh <platform> benchmark` sets it by default (`--seed-policy generated` keeps random seeds). |
@@ -1839,9 +1840,29 @@ continues to subtract both windows. `modePreparationWindowMS` replaces the earli
 `prewarmWindowMS` in new Metal records.
 
 
-The Metal bridge fills legacy Talker, predictor, decoder, evaluation, enqueue, wait and EOS
-timing slots with zeros. These are compatibility placeholders. Use arrival deltas to find
-stalls and a trace for attribution. Do not label a zero field as zero GPU cost.
+Metal 4 omits legacy step timing fields and marks `chunkComponentMeasurement` as
+`unavailable`. The summarizer ignores the zero placeholders in older Metal records.
+Keep the timings from the producer that originally measured these steps.
+
+#### GPU submission timing
+
+Internal builds with telemetry and `QWENVOICE_DEBUG=1` support two diagnostic settings
+for single-request synthesis. Both use the same request-relative uptime clock. Keep
+these runs local and compare the same fixed-seed workload with the setting absent.
+
+- `QWENVOICE_METAL4_TIMING=feedback` records CPU encoding start, the start of commit
+  preparation, [GPU start and end](https://developer.apple.com/documentation/metal/mtl4commitfeedback)
+  and the first host wait per submission. The wait includes completion bookkeeping.
+  Queue delay includes the commit call overhead. CPU waits can overlap GPU execution.
+- `QWENVOICE_METAL4_TIMING=counters` also samples prefill, decode step 1 and every
+  sixteenth step with [precise timestamps](https://developer.apple.com/documentation/metal/mtl4computecommandencoder/writetimestamp%28granularity%3Acounterheap%3Aindex%3A%29).
+  The three intervals cover Talker through projection, sampling, and the predictor
+  including the sum of codec embeddings. They subdivide one submission. Precise
+  timestamps can change scheduling. Confirm performance with profiling disabled.
+- `metal4SubmissionProfile` holds at most 1,024 submissions, including the prompt and
+  Mimi work within synthesis. The summary prints coverage and medians for each phase.
+  Missing GPU feedback, missing requested counter readings or truncation leaves the
+  diagnostic incomplete. A missing duration is never a zero-cost measurement.
 
 ### 6.8 Derived KPIs (`derivedMetrics`)
 
@@ -1869,8 +1890,12 @@ state, batch width and backend when comparing results.
   `after_final_write`, `after_stream` and `after_generation_trim` when applicable.
   [The Metal backend](../../Sources/QwenVoiceCore/Metal4MemoryAllocatorBackend.swift)
   reports `currentAllocatedSize`, zero cache bytes and the largest allocation observed
-  since reset. Resets occur at the beginning of the single or batch path. A batch peak
-  can include other rows. These samples do not establish a continuous hardware maximum.
+  since reset. In `runtime-buffer-events-v1` the bridge also records device allocation
+  when creating a runtime buffer, at the first actual decode (`first_decoded`) even
+  without preview, before decoder state release, and at marker entry and completion.
+  Batch rows share synthesis and measure their own marking calls. Both memory lanes
+  require this coverage, a one-page allocation tolerance and the separate sampled
+  process check. The readings do not establish a continuous hardware maximum.
 - **`summary`** (`TelemetrySummary`) — owning-process memory **curve** summary from the background
   sampler: resident, physical footprint, compressed, headroom, and GPU allocated start/end/delta
   plus peak/min; recommended Metal working set and usage ratio; total device RAM and the implied

@@ -139,6 +139,7 @@ final class Metal4SynthesisDiagnostics: Sendable {
     }
 
     private let state = Mutex(State())
+    let timing: Metal4SubmissionProfile?
     private let clock: NativeTelemetryClock
     private let captureRequested: Bool
     private let runID: String?
@@ -150,15 +151,22 @@ final class Metal4SynthesisDiagnostics: Sendable {
         self.clock = clock
         self.captureRequested = captureRequested
         #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+        let env = environment ?? ProcessInfo.processInfo.environment
+        let mode = RuntimeDebugGate.value(for: "QWENVOICE_METAL4_TIMING", environment: env)
+        if mode == "feedback" || mode == "counters" {
+            timing = Metal4SubmissionProfile(originUptime: clock.startUptimeSeconds, sampleFrames: mode == "counters")
+        } else {
+            timing = nil
+        }
         guard captureRequested || captureRejectedAudio else {
             runID = nil
             return
         }
-        let env = environment ?? ProcessInfo.processInfo.environment
         runID = StartupReliabilityDiagnosticEvidence.captureRunID(
             environment: env, telemetryEnabled: RuntimeDebugGate.isEnabled(environment: env)
         )
         #else
+        timing = nil
         runID = nil
         #endif
     }
@@ -1057,6 +1065,7 @@ enum Metal4GenerationBridge {
                     },
                     observer: item.telemetry.observations?.observer(tracking: allocatorStages),
                     bufferObserver: AllocatorStageTracker.bufferObserver([allocatorStages], marking: false),
+                    timing: item.telemetry.observations?.timing,
                     isCancelled: { cancellationIngress.reason != nil || Task.isCancelled }
                 )
             }
@@ -2272,20 +2281,21 @@ enum Metal4GenerationBridge {
             chunkIndex: chunkIndex,
             arrivalMS: max(0, arrivalMS),
             arrivalNS: arrivalNS,
-            talkerForwardMS: 0,
-            codePredictorMS: 0,
-            audioDecoderMS: 0,
-            streamStepEvalMS: 0,
-            streamStepEvalEnqueueMS: 0,
-            streamStepEvalWaitMS: 0,
-            streamStepEOSReadMS: 0,
-            audioChunkEvalMS: 0
+            talkerForwardMS: nil,
+            codePredictorMS: nil,
+            audioDecoderMS: nil,
+            streamStepEvalMS: nil,
+            streamStepEvalEnqueueMS: nil,
+            streamStepEvalWaitMS: nil,
+            streamStepEOSReadMS: nil,
+            audioChunkEvalMS: nil
         )
     }
 
     static let measurementNotes = [
         "startupMeasurementVersion": "3", "streamDeliveryMeasurement": "metal4-published-v2",
-        "metal4AllocationMeasurement": "runtime-buffer-events-v1"
+        "metal4AllocationMeasurement": "runtime-buffer-events-v1",
+        "chunkComponentMeasurement": "unavailable"
     ]
 
     @concurrent private static func writeEngineTelemetryRecord(
@@ -2336,7 +2346,7 @@ enum Metal4GenerationBridge {
         if let uptime = item.telemetry.observations?.firstEventUptimeNS {
             notesWithTier["firstStreamEventUptimeNS"] = String(uptime)
         }
-        let record = GenerationTelemetryRecord(
+        var record = GenerationTelemetryRecord(
             generationID: item.generationID.uuidString,
             layer: .engine,
             recordedAt: ISO8601DateFormatter().string(from: Date()),
@@ -2360,6 +2370,9 @@ enum Metal4GenerationBridge {
             requestReceipt: item.requestReceipt,
             engineIntrospection: nil
         )
+        if let measured = item.telemetry.observations?.timing?.snapshot(), measured.attempted > 0 {
+            record.metal4SubmissionProfile = measured
+        }
         await GenerationTelemetryJSONLSink.shared.write(
             record: record,
             appSupportDirectory: appSupportDirectory,

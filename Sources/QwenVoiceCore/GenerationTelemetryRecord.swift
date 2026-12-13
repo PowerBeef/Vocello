@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+internal import VocelloMetal4Core
 import VocelloQwen3Core
 
 public enum GenerationTerminalReason: String, Hashable, Codable, Sendable {
@@ -878,6 +879,9 @@ public struct GenerationTelemetryRecord: Hashable, Codable, Sendable {
     /// Per-chunk decode substage breakdown for streaming runs (cold-start vs
     /// steady-state, stall localization). nil for non-streaming / when gated off.
     public let chunkTimeline: [GenerationChunkTelemetry]?
+    /// Opt-in diagnostic intervals on the same request-relative uptime clock.
+    /// The GPU and CPU can work concurrently. Never sum their wall times.
+    var metal4SubmissionProfile: Metal4SubmissionProfile.Report?
     /// Reference-free audio-quality verdict for this take (defect detection on the
     /// final PCM — NaN/clip/click/dropout/level). The objective regression tripwire
     /// for backend changes; nil when not computed. This catches gross defects rather
@@ -1572,20 +1576,22 @@ public struct GenerationChunkTelemetry: Hashable, Codable, Sendable {
     /// High-resolution arrival timestamp in nanoseconds since the generation's
     /// shared telemetry clock start (v5). nil for older rows.
     public let arrivalNS: UInt64?
-    public let talkerForwardMS: Double
-    public let codePredictorMS: Double
-    public let audioDecoderMS: Double
-    public let streamStepEvalMS: Double
+    /// Component timings are absent for Metal handoffs. They describe the
+    /// legacy step evaluator, not the command which happened to finish last.
+    public let talkerForwardMS: Double?
+    public let codePredictorMS: Double?
+    public let audioDecoderMS: Double?
+    public let streamStepEvalMS: Double?
     /// The step-eval call itself (the enqueue); it equals `streamStepEvalMS`
     /// under every policy. Under a synchronous eval (`.full`, `.eosOnly`) it
     /// also contains the GPU wait, which cannot be split out there.
-    public let streamStepEvalEnqueueMS: Double
+    public let streamStepEvalEnqueueMS: Double?
     /// The observed wait for the step's submitted GPU work: under `.pipelined`
     /// the sampled-token read after `asyncEval` (audit #49/#62), outside
     /// `streamStepEvalMS`; 0 under the other policies.
-    public let streamStepEvalWaitMS: Double
-    public let streamStepEOSReadMS: Double
-    public let audioChunkEvalMS: Double
+    public let streamStepEvalWaitMS: Double?
+    public let streamStepEOSReadMS: Double?
+    public let audioChunkEvalMS: Double?
     /// Phase 2a KV-cache diagnostic snapshot at this chunk boundary.
     public let kvCacheDiagnostics: VocelloQwen3KVCacheDiagnostics?
     /// Phase 4 per-frame Mimi decoder step breakdown for this chunk.
@@ -1595,14 +1601,14 @@ public struct GenerationChunkTelemetry: Hashable, Codable, Sendable {
         chunkIndex: Int,
         arrivalMS: Int,
         arrivalNS: UInt64? = nil,
-        talkerForwardMS: Double,
-        codePredictorMS: Double,
-        audioDecoderMS: Double,
-        streamStepEvalMS: Double,
-        streamStepEvalEnqueueMS: Double,
-        streamStepEvalWaitMS: Double,
-        streamStepEOSReadMS: Double,
-        audioChunkEvalMS: Double,
+        talkerForwardMS: Double?,
+        codePredictorMS: Double?,
+        audioDecoderMS: Double?,
+        streamStepEvalMS: Double?,
+        streamStepEvalEnqueueMS: Double?,
+        streamStepEvalWaitMS: Double?,
+        streamStepEOSReadMS: Double?,
+        audioChunkEvalMS: Double?,
         kvCacheDiagnostics: VocelloQwen3KVCacheDiagnostics? = nil,
         mimiDecoderBreakdownMS: VocelloQwen3MimiDecoderTimings? = nil
     ) {
@@ -1630,14 +1636,14 @@ public struct GenerationChunkTelemetry: Hashable, Codable, Sendable {
         self.chunkIndex = try container.decode(Int.self, forKey: .chunkIndex)
         self.arrivalMS = try container.decode(Int.self, forKey: .arrivalMS)
         self.arrivalNS = try container.decodeIfPresent(UInt64.self, forKey: .arrivalNS)
-        self.talkerForwardMS = try container.decode(Double.self, forKey: .talkerForwardMS)
-        self.codePredictorMS = try container.decode(Double.self, forKey: .codePredictorMS)
-        self.audioDecoderMS = try container.decode(Double.self, forKey: .audioDecoderMS)
-        self.streamStepEvalMS = try container.decode(Double.self, forKey: .streamStepEvalMS)
-        self.streamStepEvalEnqueueMS = try container.decodeIfPresent(Double.self, forKey: .streamStepEvalEnqueueMS) ?? 0
-        self.streamStepEvalWaitMS = try container.decodeIfPresent(Double.self, forKey: .streamStepEvalWaitMS) ?? 0
-        self.streamStepEOSReadMS = try container.decode(Double.self, forKey: .streamStepEOSReadMS)
-        self.audioChunkEvalMS = try container.decode(Double.self, forKey: .audioChunkEvalMS)
+        self.talkerForwardMS = try container.decodeIfPresent(Double.self, forKey: .talkerForwardMS)
+        self.codePredictorMS = try container.decodeIfPresent(Double.self, forKey: .codePredictorMS)
+        self.audioDecoderMS = try container.decodeIfPresent(Double.self, forKey: .audioDecoderMS)
+        self.streamStepEvalMS = try container.decodeIfPresent(Double.self, forKey: .streamStepEvalMS)
+        self.streamStepEvalEnqueueMS = try container.decodeIfPresent(Double.self, forKey: .streamStepEvalEnqueueMS) ?? streamStepEvalMS.map { _ in 0 }
+        self.streamStepEvalWaitMS = try container.decodeIfPresent(Double.self, forKey: .streamStepEvalWaitMS) ?? streamStepEvalMS.map { _ in 0 }
+        self.streamStepEOSReadMS = try container.decodeIfPresent(Double.self, forKey: .streamStepEOSReadMS)
+        self.audioChunkEvalMS = try container.decodeIfPresent(Double.self, forKey: .audioChunkEvalMS)
         self.kvCacheDiagnostics = try container.decodeIfPresent(
             VocelloQwen3KVCacheDiagnostics.self,
             forKey: .kvCacheDiagnostics

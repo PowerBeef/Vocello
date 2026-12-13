@@ -1674,7 +1674,12 @@ public final class Metal4TalkerEngine {
                 didSubmitRotatingWraparound = true
             }
 
-            let frameTicket = try runtime.submitAsync(temporaryBuffers: tempBuffers, retainedBuffers: retained) { encoder, args in
+            let selected = runtime.sampleFrame(stepIndex)
+            let timestamps = selected ? runtime.prepareFrameTimestamps() : nil
+            let frameTicket = try runtime.submitAsync(
+                temporaryBuffers: tempBuffers, retainedBuffers: retained, phase: isPrefillMode ? .prefill : .decode
+            ) { encoder, args in
+                timestamps?.stamp(encoder, 0)
                 // Step 0: If continuation decode, assemble tActA = nextTextEmbedInBuf + readCodecBuf on GPU!
                 if !isPrefillMode {
                     args.setAddress(state.nextTextEmbedInBuf.gpuAddress, index: 0)
@@ -1723,6 +1728,7 @@ public final class Metal4TalkerEngine {
 
                 // Step 2: GPU Talker Sampling + AQ-04 Introspection -> state.codesOutBuf[0]
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                timestamps?.stamp(encoder, 1)
                 args.setAddress(state.logitsBuf.gpuAddress, index: 0)
                 args.setAddress(state.seenMaskBuf.gpuAddress, index: 1)
                 args.setAddress(state.codesOutBuf.gpuAddress, index: 2)
@@ -1738,15 +1744,18 @@ public final class Metal4TalkerEngine {
                 // Step 3: All 15 CodePredictor passes + GPU next-step codec embedding sum into writeCodecBuf!
                 // Ensure both blit (cpEmbedInBuf[0]) and sample dispatch (codesOutBuf[0]) completed.
                 encoder.barrier(afterEncoderStages: [.dispatch, .blit], beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                timestamps?.stamp(encoder, 2)
                 encodeCodePredictorLoop(
                     encoder, args,
                     state: state,
                     cpParams: state.cpParams,
                     nextCodecTargetBuf: writeCodecBuf
                 )
+                timestamps?.stamp(encoder, 3)
             }
             lastSubmittedEvent = frameTicket.eventValue
             try runtime.waitForSubmission(frameTicket)
+            if selected { runtime.finishFrameTimestamps(frameTicket, counters: timestamps) }
 
             // Read back 16 Int32 codes + 2 Float introspection scalars (72 bytes total!).
             var codes = [Int32](repeating: 0, count: cfg.numCodeGroups)
@@ -1797,7 +1806,7 @@ public final class Metal4TalkerEngine {
                         _ = unsafe memcpy(state.talkerSampleParamBuf.contents(), base, src.count)
                     }
                 }
-                let redrawTicket = try runtime.submitAsync(temporaryBuffers: [], retainedBuffers: retained) { encoder, args in
+                let redrawTicket = try runtime.submitAsync(temporaryBuffers: [], retainedBuffers: retained, phase: .redraw) { encoder, args in
                     args.setAddress(state.logitsBuf.gpuAddress, index: 0)
                     args.setAddress(state.seenMaskBuf.gpuAddress, index: 1)
                     args.setAddress(state.codesOutBuf.gpuAddress, index: 2)

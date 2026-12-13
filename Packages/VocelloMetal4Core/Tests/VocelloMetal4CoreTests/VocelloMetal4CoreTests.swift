@@ -67,6 +67,53 @@ final class VocelloMetal4CoreTests: XCTestCase {
 
     // MARK: - Core Runtime, Error Branches & Telemetry
 
+    func testTimingCoverageBoundsMissingFeedbackAndOutOfOrderCompletion() throws {
+        let profile = Metal4SubmissionProfile(originUptime: 10, sampleFrames: false, limit: 2)
+        let first = try XCTUnwrap(profile.begin(phase: .decode, start: 10, commit: 11))
+        let second = try XCTUnwrap(profile.begin(phase: .mimi, start: 11, commit: 11.5))
+        XCTAssertNil(profile.begin(phase: .decode, start: 12, commit: 12.5))
+        profile.complete(second, start: 13, end: 14)
+        profile.complete(first, start: 0, end: 0)
+        profile.waited(second, start: 13.25, end: 14.5)
+        let report = profile.snapshot()
+        XCTAssertEqual(report.attempted, 3)
+        XCTAssertEqual(report.timed, 1)
+        XCTAssertEqual(report.feedbackErrors, 1)
+        XCTAssertEqual(report.submissions.count, 2)
+        guard report.submissions.count == 2 else { return }
+        XCTAssertNil(report.submissions[0].gpuStartMS)
+        XCTAssertEqual(report.submissions[1].gpuStartMS, 3_000)
+        XCTAssertEqual(report.submissions[1].waitStartMS, 3_250)
+        XCTAssertEqual(report.submissions[1].gpuEndMS, 4_000)
+        XCTAssertEqual(report.submissions[1].waitEndMS, 4_500)
+        XCTAssertNil(report.submissions[1].frame)
+
+        let failed = Metal4SubmissionProfile(originUptime: 10, sampleFrames: false)
+        let index = try XCTUnwrap(failed.begin(phase: .decode, start: 10, commit: 11))
+        failed.complete(index, start: 11.5, end: 12, failed: true)
+        let rejected = failed.snapshot()
+        XCTAssertEqual(rejected.timed, 0)
+        XCTAssertEqual(rejected.feedbackErrors, 1)
+        XCTAssertNil(try XCTUnwrap(rejected.submissions.first).gpuStartMS)
+    }
+
+    func testPreciseSamplingStopsWhenTheSubmissionLimitIsReached() throws {
+        let runtime = try requireMetal4Runtime()
+        let profile = Metal4SubmissionProfile(
+            originUptime: ProcessInfo.processInfo.systemUptime, sampleFrames: true, limit: 1
+        )
+        try runtime.observingBuffers(nil, timing: profile) {
+            XCTAssertTrue(runtime.sampleFrame(0))
+            try runtime.submitAndWait { _, _ in }
+            XCTAssertFalse(runtime.sampleFrame(1))
+            XCTAssertFalse(runtime.sampleFrame(16))
+        }
+        XCTAssertFalse(runtime.sampleFrame(0))
+        runtime.observingBuffers(nil, timing: profile) {
+            XCTAssertFalse(runtime.sampleFrame(0), "Reusing a collector must not mix requests")
+        }
+    }
+
     func testBufferObserverSeesTransientAllocationAndStopsOnThrow() throws {
         let runtime = try requireMetal4Runtime()
         let events = Mutex<[(Metal4Runtime.BufferEvent, Int)]>([])

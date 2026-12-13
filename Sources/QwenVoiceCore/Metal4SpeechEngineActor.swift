@@ -375,6 +375,7 @@ actor Metal4SpeechEngineActor {
         onAudioChunk: (@Sendable ([Float]) throws -> Void)? = nil,
         observer: Metal4Qwen3Synthesizer.SynthesisObserver? = nil,
         bufferObserver: Metal4Runtime.BufferObserver? = nil,
+        timing: Metal4SubmissionProfile? = nil,
         isCancelled: @escaping @Sendable () -> Bool
     ) throws -> Metal4Qwen3Synthesizer.SynthesisResult {
         if isCancelled() || Task.isCancelled {
@@ -387,7 +388,7 @@ actor Metal4SpeechEngineActor {
             synth.wake()
         }
         defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
-        return try synth.runtime.observingBuffers(bufferObserver) {
+        return try synth.runtime.observingBuffers(bufferObserver, timing: timing) {
             try synth.synthesize(
                 request,
                 onAudioChunk: onAudioChunk,

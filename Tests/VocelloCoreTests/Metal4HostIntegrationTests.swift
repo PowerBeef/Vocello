@@ -612,6 +612,37 @@ for index, row in enumerate(rows):
         defaultBackend.clearCache()
     }
 
+    func testSubmissionProfileRequiresExplicitOptInAndAnInternalBuild() throws {
+        func profile(_ mode: String, debug: String) -> Metal4SubmissionProfile? {
+            Metal4SynthesisDiagnostics(
+                clock: .init(), captureRequested: false,
+                environment: ["QWENVOICE_METAL4_TIMING": mode, "QWENVOICE_DEBUG": debug]
+            ).timing
+        }
+        XCTAssertNil(profile("feedback", debug: "0"))
+        XCTAssertNil(profile("unknown", debug: "1"))
+        let feedback = profile("feedback", debug: "1")
+        let counters = profile("counters", debug: "1")
+        if RuntimeDebugGate.internalDiagnosticsAvailable {
+            XCTAssertEqual(feedback?.snapshot().requestedTimestampHeap, false)
+            XCTAssertEqual(counters?.snapshot().requestedTimestampHeap, true)
+        } else {
+            XCTAssertNil(feedback)
+            XCTAssertNil(counters)
+        }
+        var record = GenerationTelemetryRecord(
+            generationID: "profile", layer: .engine, recordedAt: "2026-12-13T00:00:00Z",
+            mode: "custom", modelID: "fixture", warmState: .warm, usedStreaming: true,
+            finishReason: "eos", stageMarks: [], summary: .empty(stageMarks: []), thermalState: nil,
+            timingsMS: [:], counters: [:], notes: [:]
+        )
+        XCTAssertNil(record.metal4SubmissionProfile)
+        record.metal4SubmissionProfile = Metal4SubmissionProfile(originUptime: 0, sampleFrames: true).snapshot()
+        let data = try JSONEncoder().encode(record)
+        let decoded = try JSONDecoder().decode(GenerationTelemetryRecord.self, from: data)
+        XCTAssertEqual(decoded.metal4SubmissionProfile?.requestedTimestampHeap, true)
+    }
+
     func testMetal4AllocationsCoverPreviewlessDecodeAndIsolateBatchMarking() throws {
         typealias Tracker = Metal4GenerationBridge.AllocatorStageTracker
         let snapshot: @Sendable () -> NativeMLXMemorySnapshot = {
@@ -1935,8 +1966,11 @@ for index, row in enumerate(rows):
         XCTAssertEqual(chunkEntry.chunkIndex, 3)
         XCTAssertGreaterThanOrEqual(chunkEntry.arrivalMS, 0)
         XCTAssertNotNil(chunkEntry.arrivalNS)
-        XCTAssertEqual(chunkEntry.talkerForwardMS, 0)
-        XCTAssertEqual(chunkEntry.audioDecoderMS, 0)
+        XCTAssertNil(chunkEntry.talkerForwardMS)
+        XCTAssertNil(chunkEntry.audioDecoderMS)
+        let encodedChunk = try JSONEncoder().encode(chunkEntry)
+        XCTAssertEqual(try JSONDecoder().decode(GenerationChunkTelemetry.self, from: encodedChunk), chunkEntry)
+        XCTAssertFalse(String(decoding: encodedChunk, as: UTF8.self).contains("codePredictorMS"))
         XCTAssertEqual(receipt.modelRuntimeIdentity?.speechTokenizerDigest, expectedTokenizerSHA)
         XCTAssertEqual(receipt.modelRuntimeIdentity?.nativeLoadCapabilityProfile, NativeLoadCapabilityProfile.customOnly.rawValue)
         XCTAssertNotNil(receipt.modelRuntimeIdentity?.integrityManifestDigest)

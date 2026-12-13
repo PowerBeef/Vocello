@@ -2322,7 +2322,7 @@ public final class Metal4MimiDecoder {
             didSubmitRingWrite = true
         }
 
-        let ticket = try runtime.submitAsync(temporaryBuffers: tempBuffers, retainedBuffers: retainedExtra) { encoder, args in
+        let ticket = try runtime.submitAsync(temporaryBuffers: tempBuffers, retainedBuffers: retainedExtra, phase: .mimi) { encoder, args in
             // --- Stage 1: Split-RVQ decode -> bufA [T, 512] ---
             args.setAddress(codesBuf.gpuAddress, index: 0)
             args.setAddress(rvqRefsBuf.gpuAddress, index: 1)

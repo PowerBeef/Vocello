@@ -38,9 +38,14 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 - **Metal 4 efficiency work.** The December 13 audit of `a37fc04c` found that the benchmark
   could resolve its RAM tier before applying the requested override. Local CLI builds now
   exercise the actual prewarm branch in fresh processes. Each armed row must attest to its
-  own forced tier. Discard the affected flag-only measurements as policy evidence. The
-  separate marking comparison failed on three of eleven takes in the audit memory run
-  (`c3e88252`). Keep that result and the current hardware minimum while qualifying changes.
+  own forced tier. At `0316885f`, all 29 takes in `2c67ba9d` used the requested iPhone
+  policy on Mac and matched the marked PCM of the correctly configured `56cdaaa7` control.
+  That forced result is exploratory. The original marking comparison in `c3e88252`
+  still fails on three of eleven takes. At `a7db5a8c`, the bridge observes live buffer
+  creation and first decoded audio independently of preview. All eleven Mac takes in
+  `2312afa9` passed the stricter coverage checks, Fast QC and the unchanged peak limits,
+  with identical marked PCM to the original. All 74 installed and synthetic package
+  tests passed. This corrects measurement coverage. Keep the current iOS minimum.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

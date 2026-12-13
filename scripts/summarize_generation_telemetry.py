@@ -30,6 +30,7 @@ import datetime
 import functools
 import json
 import hashlib
+import math
 import os
 import re
 import statistics
@@ -38,7 +39,7 @@ import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 if str(SCRIPT_DIRECTORY) not in sys.path:
@@ -506,6 +507,72 @@ def _app_index(diag_dir, *, run_id="", generation_ids=None, strict=False, ignore
     return index
 
 
+def metal_submission_summary(profile):
+    """Independent timings in ms. Report the set of *observed* submissions.
+    GPU execution can overlap encoding and waiting. It is never added to either.
+    """
+    if not isinstance(profile, dict) or not isinstance(profile.get("submissions"), list):
+        return None
+    data = defaultdict(lambda: defaultdict(list))
+    observed = waits = frames = 0
+
+    def finite(value: object) -> TypeGuard[int | float]:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+    for item in profile["submissions"]:
+        if not isinstance(item, dict):
+            continue
+        phase = item.get("phase")
+        if phase not in ("prefill", "decode", "redraw", "mimi", "other"):
+            continue
+        start, commit = item.get("encodeStartMS"), item.get("commitMS")
+        gpu, end = item.get("gpuStartMS"), item.get("gpuEndMS")
+        wait, wake = item.get("waitStartMS"), item.get("waitEndMS")
+        if not (finite(start) and finite(commit) and 0 <= start <= commit):
+            continue
+        samples = data[phase]
+        samples["encodeMS"].append(commit - start)
+        if finite(wait) and finite(wake) and commit <= wait <= wake:
+            samples["waitMS"].append(wake - wait)
+            waits += 1
+        if finite(gpu) and finite(end) and commit <= gpu < end:
+            samples["queueMS"].append(gpu - commit)
+            samples["gpuMS"].append(end - gpu)
+            observed += 1
+        frame = item.get("frame")
+        if phase in ("prefill", "decode") and isinstance(frame, dict):
+            keys = ("talkerMS", "sampleMS", "predictorMS")
+            if all(finite(frame.get(key)) and frame[key] > 0 for key in keys):
+                for key in keys:
+                    samples[key].append(frame[key])
+                frames += 1
+    return {
+        "attempted": profile.get("attempted"), "observed": observed, "waits": waits,
+        "selected": profile.get("framesSelected"), "frames": frames,
+        "complete": (observed > 0 and observed == profile.get("attempted") == profile.get("timed")
+                     and profile.get("feedbackErrors") == 0
+                     and frames == profile.get("framesSelected") == profile.get("framesTimed")
+                     and (not profile.get("requestedTimestampHeap") or frames > 0)),
+        "phases": {phase: {k: med(v) for k, v in values.items()} for phase, values in data.items()},
+    }
+
+
+def print_metal_timings(runs):
+    profiles = [(r["mode"], r["metalTimings"]) for r in runs if r.get("metalTimings")]
+    if not profiles:
+        return
+    print("\nMetal diagnostics, median ms per submission. CPU waits overlap GPU work.\n")
+    print("mode     phase      encode   queue     GPU    wait  talker  sample predictor")
+    for mode, profile in profiles:
+        status = "complete" if profile["complete"] else "INCOMPLETE"
+        print(f"GPU {profile['observed']}/{profile['attempted']}  waits {profile['waits']}  "
+              f"frames {profile['frames']}/{profile['selected']}  {status}")
+        for phase, metrics in profile["phases"].items():
+            keys = ("encodeMS", "queueMS", "gpuMS", "waitMS", "talkerMS", "sampleMS", "predictorMS")
+            cells = " ".join(f"{fmt(metrics.get(key), 3):>7}" for key in keys)
+            print(f"{mode:<8} {phase:<9} {cells}")
+
+
 def _engine_run(e, app_lookup, *, cell_override=None):
     """Build one per-run dict from an engine row + joined app row."""
     derived = e.get("derivedMetrics") or {}
@@ -543,6 +610,7 @@ def _engine_run(e, app_lookup, *, cell_override=None):
         "modelID": e.get("modelID") or "?",
         "warmState": e.get("warmState") or "?",
         "finishReason": e.get("finishReason"),
+        "metalTimings": metal_submission_summary(e.get("metal4SubmissionProfile")),
         # Standard RTF (request wall ÷ audio, lower is faster) and the decode-loop
         # speedup (audio ÷ decode seconds, higher is faster) that older summaries
         # printed under the RTF heading.
@@ -635,8 +703,10 @@ def _engine_run(e, app_lookup, *, cell_override=None):
             chunks[i]["arrivalMS"] - chunks[i - 1]["arrivalMS"]
             for i in range(1, len(chunks))
         )
-        for key in _CHUNK_SUBSTAGE_KEYS:
-            run[f"chunk_{key}"] = med(c[key] for c in chunks if key in c)
+        # Older Metal rows encoded absent legacy timings as literal zero.
+        if notes.get("inferenceBackend") != "metal4" and notes.get("chunkComponentMeasurement") != "unavailable":
+            for key in _CHUNK_SUBSTAGE_KEYS:
+                run[f"chunk_{key}"] = med(c[key] for c in chunks if key in c)
         for key in _MIMI_DECODER_KEYS:
             values = [
                 c.get("mimiDecoderBreakdownMS", {}).get(key)
@@ -2435,6 +2505,8 @@ def main():
             f"{fmt(dec.get('sink'), 0):>6} "
             f"{fmt(dec.get('other'), 0):>7}"
         )
+
+    print_metal_timings(runs)
 
     # Streaming chunk timeline (cells that actually have chunkTimeline data).
     # Medians over cell: chunk count, first-chunk arrival, inter-chunk gap, and the

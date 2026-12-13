@@ -28,6 +28,27 @@ class _MonkeyPatch:
             setattr(target, name, original)
 
 
+def test_metal_profiles_report_partial_coverage_and_overlap_without_summing():
+    span = {"phase": "decode", "encodeStartMS": 4, "commitMS": 6, "gpuStartMS": 7,
+            "gpuEndMS": 12, "waitStartMS": 6.5, "waitEndMS": 14,
+            "frame": {"talkerMS": 1.5, "sampleMS": .5, "predictorMS": 3}}
+    profile = {"submissions": [span], "attempted": 1, "timed": 1, "feedbackErrors": 0,
+               "framesSelected": 1, "framesTimed": 1, "requestedTimestampHeap": True}
+    run = sgt._engine_run({"mode": "custom", "metal4SubmissionProfile": profile}, {})
+    timing = run["metalTimings"]
+    assert timing["complete"] and timing["observed"] == timing["frames"] == 1
+    assert timing["phases"]["decode"] == {**span["frame"], "encodeMS": 2, "queueMS": 1, "gpuMS": 5, "waitMS": 7.5}
+    output = io.StringIO()
+    with redirect_stdout(output):
+        sgt.print_metal_timings([run])
+    assert "GPU 1/1" in output.getvalue()
+    for change in ({"attempted": 2}, {"framesSelected": 2}, {"feedbackErrors": 1},
+                   {"submissions": [dict(span, gpuStartMS=1)]}, {"submissions": [dict(span, frame=None)]}):
+        partial = sgt.metal_submission_summary({**profile, **change})
+        assert partial is not None and not partial["complete"]
+    assert sgt.metal_submission_summary(None) is None
+
+
 def test_metal_chunk_telemetry_uses_only_genuine_preview_handoffs():
     row = {
         "generationID": "preview", "usedStreaming": True,
@@ -45,6 +66,8 @@ def test_metal_chunk_telemetry_uses_only_genuine_preview_handoffs():
         return native["firstChunkArrivalMS"], native["chunkCount"], merged["engineFirstChunkMS"]
 
     assert first(row) == (220, 1, 220)
+    legacy_metal = {**row, "chunkTimeline": [dict(row["chunkTimeline"][0], codePredictorMS=0, talkerForwardMS=0)]}
+    assert sgt._engine_run(legacy_metal, {})["chunk_codePredictorMS"] is None
     event = {**row, "counters": {"chunkCount": 0, "chunkEventCount": 1, "firstStreamEventMS": 225},
              "chunkTimeline": [], "stageMarks": []}
     assert first(event) == (None, None, None)

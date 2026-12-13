@@ -4,6 +4,164 @@ import Foundation
 import Metal
 import os
 
+/// Diagnostic data only. Synthesis owns one observer and all clocks share
+/// the request's uptime origin. Neither a late callback nor an incomplete row
+/// can attribute work to the next request. No text, labels, addresses or PCM.
+public final class Metal4SubmissionProfile: Sendable {
+    public enum Phase: String, Codable, Sendable {
+        case other, prefill, decode, mimi, redraw
+    }
+
+    public struct Submission: Hashable, Codable, Sendable {
+        public let phase: Phase
+        public let encodeStartMS: Double
+        public let commitMS: Double
+        public fileprivate(set) var gpuStartMS: Double?
+        public fileprivate(set) var gpuEndMS: Double?
+        public fileprivate(set) var waitStartMS: Double?
+        public fileprivate(set) var waitEndMS: Double?
+        public fileprivate(set) var frame: Frame?
+    }
+
+    /// Four precise in-encoder timestamps. The predictor includes the sum
+    /// of next-frame codec embeddings. These are subdivisions of one commit.
+    public struct Frame: Hashable, Codable, Sendable {
+        public let talkerMS: Double
+        public let sampleMS: Double
+        public let predictorMS: Double
+    }
+
+    public struct Report: Hashable, Codable, Sendable {
+        public fileprivate(set) var submissions: [Submission] = []
+        public fileprivate(set) var attempted = 0
+        public fileprivate(set) var feedbackErrors = 0
+        public fileprivate(set) var extraWaitMS = 0.0
+        public fileprivate(set) var timed = 0
+        public fileprivate(set) var framesSelected = 0
+        public fileprivate(set) var framesTimed = 0
+        public let requestedTimestampHeap: Bool
+    }
+
+    private let origin: TimeInterval
+    private let report: OSAllocatedUnfairLock<Report>
+    fileprivate let limit: Int
+    private let claimed = OSAllocatedUnfairLock(initialState: false)
+    let sampleFrames: Bool
+
+    public init(originUptime: TimeInterval, sampleFrames: Bool, limit: Int = 1024) {
+        self.origin = originUptime.isFinite ? originUptime : Self.now()
+        self.sampleFrames = sampleFrames
+        self.limit = min(1_024, max(1, limit))
+        self.report = OSAllocatedUnfairLock(initialState: Report(requestedTimestampHeap: sampleFrames))
+    }
+
+    public func snapshot() -> Report { report.withLock { $0 } }
+
+    fileprivate func claim() -> Bool {
+        claimed.withLock { used in
+            guard !used else { return false }
+            used = true
+            return true
+        }
+    }
+
+    static func now() -> TimeInterval {
+        Double(DispatchTime.now().uptimeNanoseconds) * 1e-9
+    }
+
+    func begin(phase: Phase, start: TimeInterval, commit: TimeInterval) -> Int? {
+        report.withLock { summary in
+            summary.attempted += 1
+            guard summary.submissions.count < limit else { return nil }
+            let index = summary.submissions.count
+            summary.submissions.append(Submission(
+                phase: phase, encodeStartMS: (start - origin) * 1_000, commitMS: (commit - origin) * 1_000
+            ))
+            return index
+        }
+    }
+
+    func complete(_ index: Int, start: TimeInterval, end: TimeInterval, failed: Bool = false) {
+        guard !failed, start.isFinite, end.isFinite, start > 0, end > start else {
+            report.withLock { $0.feedbackErrors += 1 }
+            return
+        }
+        report.withLock { summary in
+            let lower = (start - origin) * 1_000
+            guard summary.submissions.indices.contains(index), summary.submissions[index].gpuStartMS == nil,
+                  lower >= summary.submissions[index].commitMS else {
+                summary.feedbackErrors += 1
+                return
+            }
+            summary.submissions[index].gpuStartMS = lower
+            summary.submissions[index].gpuEndMS = (end - origin) * 1_000
+            summary.timed += 1
+        }
+    }
+
+    func waited(_ index: Int, start: TimeInterval, end: TimeInterval) {
+        report.withLock { summary in
+            guard summary.submissions.indices.contains(index), summary.submissions[index].waitStartMS == nil else {
+                summary.extraWaitMS += max(0, end - start) * 1_000
+                return
+            }
+            summary.submissions[index].waitStartMS = (start - origin) * 1_000
+            summary.submissions[index].waitEndMS = (end - origin) * 1_000
+        }
+    }
+
+    func record(_ index: Int, frame: Frame?) {
+        report.withLock { summary in
+            guard summary.submissions.indices.contains(index) else { return }
+            summary.framesSelected += 1
+            if let frame {
+                summary.submissions[index].frame = frame
+                summary.framesTimed += 1
+            }
+        }
+    }
+}
+
+/// Only synchronous frame commands use these four slots. Resolve them after
+/// both event and feedback, before encoding the next frame. Keep the heap
+/// in the submission's retention record on a timeout, like any other input.
+final class Metal4FrameTimestamps {
+    let heap: any MTL4CounterHeap
+    private let frequency: UInt64
+
+    init?(device: any MTLDevice) {
+        frequency = device.queryTimestampFrequency()
+        guard frequency > 0, device.size(ofCounterHeapEntry: .timestamp) == 8 else { return nil }
+        let descriptor = MTL4CounterHeapDescriptor()
+        descriptor.type = .timestamp
+        descriptor.count = 4
+        guard let created = try? device.makeCounterHeap(descriptor: descriptor) else { return nil }
+        heap = created
+    }
+
+    func stamp(_ encoder: any MTL4ComputeCommandEncoder, _ index: Int) {
+        encoder.writeTimestamp(granularity: .precise, counterHeap: heap, index: index)
+    }
+
+    func resolve() -> Metal4SubmissionProfile.Frame? {
+        guard let data = try? heap.resolveCounterRange(0 ..< 4), data.count == 32 else { return nil }
+        // The CPU resolve layout was checked at heap creation. Four
+        // unaligned 8-byte reads cover exactly the 32 returned bytes.
+        return unsafe data.withUnsafeBytes { bytes in
+            let t = (0 ..< 4).map { index in
+                unsafe bytes.loadUnaligned(fromByteOffset: index * 8, as: UInt64.self)
+            }
+            guard t[0] > 0, t[0] < t[1], t[1] < t[2], t[2] < t[3], t[3] != .max else { return nil }
+            let ms = 1_000 / Double(frequency)
+            return .init(
+                talkerMS: Double(t[1] - t[0]) * ms,
+                sampleMS: Double(t[2] - t[1]) * ms,
+                predictorMS: Double(t[3] - t[2]) * ms
+            )
+        }
+    }
+}
+
 /// Single-isolation-domain Metal 4 GPU execution context owning the command queue, command
 /// allocator, reusable command buffer, compiler, shader library, pipeline cache, and event
 /// synchronization.
@@ -143,6 +301,7 @@ public final class Metal4Runtime {
         let targetEvent: UInt64
         let buffers: [any MTLBuffer]
         let residencySet: (any MTLResidencySet)?
+        let timingHeap: (any MTL4CounterHeap)?
     }
 
     private struct SubmissionSlot {
@@ -168,17 +327,52 @@ public final class Metal4Runtime {
     public enum BufferEvent: Sendable { case entry, created, completed }
     public typealias BufferObserver = @Sendable (BufferEvent, Int) -> Void
     private var bufferObserver: BufferObserver?
+    private var timing: Metal4SubmissionProfile?
+    private var timingBase: UInt64 = 0
+    private var frameTimestamps: Metal4FrameTimestamps?
+
+    func sampleFrame(_ step: Int) -> Bool {
+        guard let timing, timing.sampleFrames, step < 2 || step.isMultiple(of: 16) else { return false }
+        return eventValue >= timingBase && eventValue - timingBase < UInt64(timing.limit)
+    }
+
+    func prepareFrameTimestamps() -> Metal4FrameTimestamps? {
+        frameTimestamps?.heap.invalidateCounterRange(0 ..< 4)
+        return frameTimestamps
+    }
+
+    func finishFrameTimestamps(_ ticket: SubmissionTicket, counters: Metal4FrameTimestamps?) {
+        guard let index = timingIndex(ticket.eventValue) else { return }
+        timing?.record(index, frame: counters?.resolve())
+    }
+
+    private func timingIndex(_ event: UInt64) -> Int? {
+        guard timing != nil, event > timingBase else { return nil }
+        return Int(exactly: event - timingBase - 1)
+    }
 
     public func observingBuffers<Result>(
-        _ observer: BufferObserver?, during operation: () throws -> Result
+        _ observer: BufferObserver?, timing profile: Metal4SubmissionProfile? = nil,
+        during operation: () throws -> Result
     ) rethrows -> Result {
-        guard let observer else { return try operation() }
+        guard observer != nil || profile != nil else { return try operation() }
         let previous = bufferObserver
+        let oldTiming = timing
+        let oldBase = timingBase
+        let oldCounters = frameTimestamps
         bufferObserver = observer
-        defer { bufferObserver = previous }
-        observer(.entry, device.currentAllocatedSize)
+        timing = profile?.claim() == true ? profile : nil
+        timingBase = eventValue
+        frameTimestamps = timing?.sampleFrames == true ? Metal4FrameTimestamps(device: device) : nil
+        defer {
+            bufferObserver = previous
+            timing = oldTiming
+            timingBase = oldBase
+            frameTimestamps = oldCounters
+        }
+        observer?(.entry, device.currentAllocatedSize)
         let result = try operation()
-        observer(.completed, device.currentAllocatedSize)
+        observer?(.completed, device.currentAllocatedSize)
         return result
     }
 
@@ -538,6 +732,7 @@ public final class Metal4Runtime {
         temporaryBuffers: [any MTLBuffer] = [],
         retainedBuffers: [any MTLBuffer] = [],
         timeoutMS: UInt64 = 30_000,
+        phase: Metal4SubmissionProfile.Phase = .other,
         encode: (any MTL4ComputeCommandEncoder, any MTL4ArgumentTable) throws -> Void
     ) throws -> SubmissionTicket {
         let completed = try verifiedCompletedEvent()
@@ -554,6 +749,8 @@ public final class Metal4Runtime {
             try checkHealth(firstFailure: feedbackTracker.status.firstFailure)
         }
 
+        let profile = timing
+        let encodeStart = profile == nil ? 0 : Metal4SubmissionProfile.now()
         var tempResidency: (any MTLResidencySet)?
         if !temporaryBuffers.isEmpty {
             let set = try makeResidencySet(buffers: temporaryBuffers, label: "Vocello.TempSubmission")
@@ -596,8 +793,14 @@ public final class Metal4Runtime {
 
             let tracker = self.feedbackTracker
             let commitOptions = MTL4CommitOptions()
+            let index = profile?.begin(phase: phase, start: encodeStart, commit: Metal4SubmissionProfile.now())
             commitOptions.addFeedbackHandler { feedback in
                 let errTag = feedback.error.map { Self.sanitizedErrorTag($0) }
+                if let index {
+                    profile?.complete(
+                        index, start: feedback.gpuStartTime, end: feedback.gpuEndTime, failed: errTag != nil
+                    )
+                }
                 tracker.recordFeedback(sequence: target, error: errTag)
             }
 
@@ -607,7 +810,8 @@ public final class Metal4Runtime {
                 RetainedInFlightSubmission(
                     targetEvent: target,
                     buffers: temporaryBuffers + retainedBuffers,
-                    residencySet: tempResidency
+                    residencySet: tempResidency,
+                    timingHeap: frameTimestamps?.heap
                 )
             )
         }
@@ -633,6 +837,11 @@ public final class Metal4Runtime {
             throw Metal4Error.invalidInput("Submission ticket belongs to a different Metal runtime.")
         }
         let target = ticket.eventValue
+        let index = timingIndex(target)
+        let start = index == nil ? 0 : Metal4SubmissionProfile.now()
+        defer {
+            if let index { timing?.waited(index, start: start, end: Metal4SubmissionProfile.now()) }
+        }
         let clampedTimeoutMS = Int(min(timeoutMS, UInt64(Int.max / 2)))
         let overallDeadline = DispatchTime.now() + .milliseconds(clampedTimeoutMS)
 

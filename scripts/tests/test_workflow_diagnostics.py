@@ -71,6 +71,21 @@ class TriageTests(unittest.TestCase):
                                                "automatic": [18], "unavailable": []})
         self.assertEqual(before, self.snapshot())
 
+    def test_legacy_named_failures_are_grouped_without_rewriting_the_index_or_printing_names(self):
+        frames = []
+        for position, name in enumerate(["failure--[Suite testPrivate]", "window-at-failure",
+                                         "app-at-failure", "failure-recovery", None, {"invalid": True}], 1):
+            filename = f"{position:03}.png"
+            self.write("screenshots/" + filename, "private contents")
+            frames.append({"file": filename, "source": "named", "name": name, "failure": False})
+        self.write("screenshots/index.json", {"schemaVersion": 1, "screenshots": frames})
+        before = self.snapshot()
+        report = self.screenshot_report(0)
+        self.assertEqual(report["positions"], {"named": [4, 5, 6], "failure": [1, 2, 3],
+                                               "automatic": [], "unavailable": []})
+        self.assertNotIn("testPrivate", json.dumps(report))
+        self.assertEqual(before, self.snapshot())
+
     def test_screenshot_gaps_and_untrusted_paths_never_count_as_reviewable(self):
         outside = self.write("private.png", "private contents")
         index = self.write("screenshots/index.json", {"schemaVersion": 1, "screenshots": []})

@@ -17,6 +17,10 @@ from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts") not in sys.path:  # The workflow can load this file by path.
+    sys.path.insert(0, str(ROOT / "scripts"))
+from lib.ui_lane_data import named_failure_capture  # noqa: E402
+
 TOOLS = {"python3": ["--version"], "git": ["--version"], "xcodegen": ["--version"],
          "rg": ["--version"], "shellcheck": ["--version"], "xcbeautify": ["--version"],
          "swiftlint": ["version"], "node": ["--version"], "npm": ["--version"],
@@ -302,7 +306,9 @@ def screenshot_inventory(run_directory: Path) -> dict:
             present = not path.is_symlink() and path.is_file() and path.stat().st_size > 0
         except OSError:
             present = False
-        group = "failure" if item["failure"] else item["source"]
+        # Older indexes only recorded XCTest's flag. Leave those receipts intact.
+        failure = item["failure"] or (item["source"] == "named" and named_failure_capture(item.get("name")))
+        group = "failure" if failure else item["source"]
         groups[group if present else "unavailable"].append(position)
     return {"readOnly": True, "indexed": len(data["screenshots"]), "positions": groups}
 

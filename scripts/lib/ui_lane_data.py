@@ -249,10 +249,18 @@ def _slug(name: str) -> str:
     return stem[:80] or "attachment"
 
 
+def named_failure_capture(name: object) -> bool:
+    """Recognize Vocello failure attachments even if XCTest did not mark them."""
+    return isinstance(name, str) and (
+        name in {"app-at-failure", "window-at-failure", "desktop-at-failure"}
+        or re.fullmatch(r"failure--\[[\w.]+ \w+\]", name) is not None
+    )
+
+
 def index_screenshots(attachments: Path, out: Path) -> int:
     """Every exported image in time order as NNN-<name>.png|jpg in `out`, hard-linked
     when it can be (HEIC converted to PNG with sips), plus out/index.json. The index
-    names the test, the attachment name, its time, whether XCTest tied it to a failure
+    names the test, the attachment name, its time, whether XCTest or the runner flagged a failure
     and whether a test named it or XCTest captured it automatically; no device fields."""
     manifest_path = attachments / "manifest.json"
     entries: list[dict[str, Any]] = []
@@ -274,6 +282,7 @@ def index_screenshots(attachments: Path, out: Path) -> int:
             continue
         seen.add(exported)
         human = str(item.get("suggestedHumanReadableName") or exported)
+        name = _EXPORT_SUFFIX.sub("", human)
         automatic = human.startswith("Screenshot ")
         extension = "jpg" if kind == "jpeg" else "png"
         target = out / f"{len(indexed) + 1:03d}-{_slug(human)}.{extension}"
@@ -291,9 +300,9 @@ def index_screenshots(attachments: Path, out: Path) -> int:
         indexed.append({
             "file": target.name,
             "test": item["_test"],
-            "name": _EXPORT_SUFFIX.sub("", human),
+            "name": name,
             "timestamp": item.get("timestamp"),
-            "failure": bool(item.get("isAssociatedWithFailure")),
+            "failure": bool(item.get("isAssociatedWithFailure")) or named_failure_capture(name),
             "source": "automatic" if automatic else "named",
         })
     write_json_atomically(out / "index.json", {

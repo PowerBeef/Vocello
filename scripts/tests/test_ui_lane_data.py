@@ -258,6 +258,24 @@ class ScreenshotIndexTests(LaneDataCase):
         for shot in index["screenshots"]:
             self.assertEqual((out / shot["file"]).read_bytes(), self.PNG)
 
+    def test_runner_failure_attachments_do_not_need_an_xctest_failure_flag(self) -> None:
+        names = [
+            "failure--[VocelloiOSSmokeUITests testWarmup]", "window-at-failure",
+            "app-at-failure", "desktop-at-failure", "failure-recovery", "app-at-failure-detail",
+            "failure--[demo]",
+        ]
+        export = self.write_export(
+            [{"exportedFileName": f"{i}.png", "timestamp": i, "isAssociatedWithFailure": False,
+              "suggestedHumanReadableName": f"{name}_0_{self.UUID}.png"} for i, name in enumerate(names)],
+            {f"{i}.png": self.PNG for i in range(len(names))},
+        )
+        out = self.directory / "screenshots"
+        self.assertEqual(lane.index_screenshots(export, out), len(names))
+        frames = json.loads((out / "index.json").read_text())["screenshots"]
+        self.assertEqual([frame["name"] for frame in frames], names)
+        self.assertEqual([frame["failure"] for frame in frames], [True] * 4 + [False] * 3)
+        self.assertEqual({frame["source"] for frame in frames}, {"named"})
+
     def test_an_export_without_a_manifest_writes_an_empty_index(self) -> None:
         export = self.directory / "attachments"
         export.mkdir()

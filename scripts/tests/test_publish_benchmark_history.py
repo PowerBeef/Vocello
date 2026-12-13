@@ -1593,6 +1593,17 @@ class PublisherTests(unittest.TestCase):
         emulated["notes"].update({"deviceClassForced": "true", "simulatedPhysicalMemoryMB": "8192"})
         self.assertEqual(publisher.armed_runtime_overrides([emulated]), [])
 
+    def test_forced_class_must_be_attested_on_each_armed_row(self) -> None:
+        key = "QWENVOICE_FORCE_MEMORY_CLASS"
+        forced = self.armed_row("forced", [key])
+        forced["notes"].update(deviceClass="iphone_pro", deviceClassForced="true")
+        self.assertEqual(publisher.armed_runtime_overrides([forced]), [])
+        wrong = self.armed_row("wrong", [key])
+        wrong["notes"].update(deviceClass="mid_16gb_mac", deviceClassForced="false")
+        self.assertEqual(publisher.armed_runtime_overrides([forced, wrong]), [key])
+        wrong["notes"]["memoryProfile"] = "iphone15pro"
+        self.assertEqual(publisher.armed_runtime_overrides([wrong]), [key])
+
     def test_the_lane_owned_overrides_are_gated_registry_keys(self) -> None:
         """An allowance for a key the registry no longer gates is dead and hides
         a rename; both lists name gated registry keys."""
@@ -1625,6 +1636,8 @@ class PublisherTests(unittest.TestCase):
         for rows in (
             [stamped("a", "floor_8gb_mac"), stamped("b", "mid_16gb_mac")],
             [stamped("a", "floor_8gb_mac"), stamped("b", None)],
+            [stamped("a", "floor_8gb_mac"), stamped("b", "floor_8gb_mac", "true")],
+            [stamped("a", "floor_8gb_mac", "unknown")],
         ):
             with self.subTest(rows=[row["notes"].get("deviceClass") for row in rows]):
                 with self.assertRaises(publisher.PublicationError):

@@ -8,6 +8,21 @@ import XCTest
 final class CLIExecutionTests: XCTestCase {
     private enum Failure: Error { case injected }
 
+    func testBenchmarkPolicyResolvesBeforeTheProcessDeviceClassIsLatched() throws {
+        XCTAssertNil(try CLIRuntime.benchmarkMemoryClass(flag: nil, inherited: nil))
+        for (alias, tier) in [
+            ("8gb", NativeDeviceMemoryClass.floor8GBMac), ("16gb", .mid16GBMac),
+            ("8", .floor8GBMac), ("16", .mid16GBMac), ("high", .highMemoryMac), ("iphone", .iPhonePro)
+        ] {
+            XCTAssertEqual(try CLIRuntime.benchmarkMemoryClass(flag: alias, inherited: nil), tier)
+            XCTAssertEqual(try CLIRuntime.benchmarkMemoryClass(flag: nil, inherited: tier.rawValue), tier)
+            XCTAssertEqual(try CLIRuntime.benchmarkMemoryClass(flag: alias, inherited: tier.rawValue), tier)
+        }
+        XCTAssertThrowsError(try CLIRuntime.benchmarkMemoryClass(flag: "iphone", inherited: "mid"))
+        XCTAssertThrowsError(try CLIRuntime.benchmarkMemoryClass(flag: "bad", inherited: nil))
+        XCTAssertThrowsError(try CLIRuntime.benchmarkMemoryClass(flag: "high", inherited: "bad"))
+    }
+
     func testProductionBatchRequestsPassRealSingleTakeSupportPolicy() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

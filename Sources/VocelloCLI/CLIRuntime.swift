@@ -33,6 +33,26 @@ public struct CLIRuntime {
     /// life, and a warm engine's follows its model (`CLIWarmEngine`).
     var lease: EngineHostLease? = nil
 
+    /// Resolve an invocation without touching the process-latched device class.
+    /// The CLI also accepts the historical numeric spellings of the two Mac tiers.
+    public static func benchmarkMemoryClass(
+        flag: String?, inherited: String?
+    ) throws -> NativeDeviceMemoryClass? {
+        let existing = NativeDeviceClassGate.parse(inherited)
+        if inherited != nil, existing == nil {
+            throw CLIError(.usageError, "invalid inherited benchmark memory class")
+        }
+        guard let flag else { return existing }
+        let value = flag == "8" || flag == "16" ? flag + "gb" : flag
+        guard let requested = NativeDeviceClassGate.parse(value) else {
+            throw CLIError(.usageError, "invalid --force-class (use 8gb | 16gb | high | iphone)")
+        }
+        if let existing, existing != requested {
+            throw CLIError(.usageError, "--force-class conflicts with the inherited benchmark memory class")
+        }
+        return requested
+    }
+
     public static func bootstrap(
         dataDirectory: URL,
         manifestOverride: URL?,

@@ -396,6 +396,7 @@ build_cli() {
     fi
     python3 "$SCRIPT_DIR/cli_version_contract.py" validate \
         --root "$ROOT_DIR" --binary "$CLI_BUILT"
+    python3 "$SCRIPT_DIR/check_cli_benchmark_policy.py" "$CLI_BUILT"
     # Publish the convenience symlink only after the binary's identity passes.
     rm -f "$cli_link"
     ln -s "${CLI_BUILT#"$BUILD_DIR"/}" "$cli_link"

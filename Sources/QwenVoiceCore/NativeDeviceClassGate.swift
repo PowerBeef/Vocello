@@ -37,7 +37,7 @@ public enum NativeDeviceClassGate {
     /// (`floor_8gb_mac` / `mid_16gb_mac` / `high_memory_mac` / `iphone_pro`) plus a
     /// few friendly aliases. Case/whitespace-insensitive. Returns `nil` for empty
     /// or unrecognized input.
-    static func parse(_ raw: String?) -> NativeDeviceMemoryClass? {
+    public static func parse(_ raw: String?) -> NativeDeviceMemoryClass? {
         guard let trimmed = raw?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased(),

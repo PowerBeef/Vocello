@@ -188,6 +188,12 @@ enum BenchCommand {
 
     @MainActor
     static func run(_ args: Args) async throws {
+        if args.string("force-class") != nil,
+           ["codec-replay", "codec-roundtrip", "codec-loop"].contains(where: {
+               args.string($0) != nil || args.flag($0)
+           }) {
+            throw CLIError(.usageError, "--force-class requires a speech benchmark")
+        }
         if args.string("codec-replay") != nil || args.flag("codec-replay") {
             try await BenchCodecReplay.run(args)
             return
@@ -212,29 +218,6 @@ enum BenchCommand {
             defaults: GenerationMode.allCases.map(\.rawValue),
             allowed: GenerationMode.allCases.map(\.rawValue)
         )
-        // RF-59: the default is every package the contract offers each requested mode (one,
-        // `speed`, since the hybrid model); a kind a requested mode lacks fails here, before any
-        // model loads, instead of measuring something else.
-        let manifestOverride = args.string("manifest").map {
-            URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)
-        }
-        let offeredVariants = try CLIRuntime.offeredVariantKinds(
-            modes: modes, registry: CLIRuntime.contractRegistry(manifestOverride: manifestOverride)
-        )
-        let variants = try parseMatrixAxis(
-            args.string("variants"),
-            option: "variants",
-            wasBareFlag: args.flag("variants"),
-            defaults: offeredVariants,
-            allowed: ["speed", "quality"]
-        )
-        if let unoffered = variants.first(where: { !offeredVariants.contains($0) }) {
-            throw CLIError(
-                .usageError,
-                "invalid --variants value: \(unoffered) (the contract offers "
-                    + "\(offeredVariants.joined(separator: ",")) for the requested modes)"
-            )
-        }
         let lengths = try parseMatrixAxis(
             args.string("lengths"),
             option: "lengths",
@@ -288,20 +271,36 @@ enum BenchCommand {
             value: "off"
         )
 
+        // Expanding the contract reads the process-latched tier, well before
+        // engine bootstrap. Install and check the typed policy first.
+        try configureMemoryClass(args.string("force-class"))
+
+        // RF-59: the default is every package the contract offers each requested mode (one,
+        // `speed`, since the hybrid model); a kind a requested mode lacks fails here, before any
+        // model loads, instead of measuring something else.
+        let manifestOverride = args.string("manifest").map {
+            URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)
+        }
+        let offeredVariants = try CLIRuntime.offeredVariantKinds(
+            modes: modes, registry: CLIRuntime.contractRegistry(manifestOverride: manifestOverride)
+        )
+        let variants = try parseMatrixAxis(
+            args.string("variants"),
+            option: "variants",
+            wasBareFlag: args.flag("variants"),
+            defaults: offeredVariants,
+            allowed: ["speed", "quality"]
+        )
+        if let unoffered = variants.first(where: { !offeredVariants.contains($0) }) {
+            throw CLIError(
+                .usageError,
+                "invalid --variants value: \(unoffered) (the contract offers "
+                    + "\(offeredVariants.joined(separator: ",")) for the requested modes)"
+            )
+        }
         let runID = args.string("run-id") ?? "macos-engine-\(Self.utcRunTimestamp())-\(UUID().uuidString.lowercased().prefix(8))"
         unsafe setenv("QVOICE_MAC_BENCH_RUN_ID", runID, 1)
         defer { unsafe unsetenv("QVOICE_MAC_BENCH_RUN_ID") }
-
-        // --force-class: run constrained-tier code paths on any Mac. Must be set
-        // before the device class is first resolved (i.e. before bootstrap).
-        if let tier = args.string("force-class") {
-            let canonical = try canonicalForceClass(tier)
-            try installRuntimeDebugOverride(
-                key: "QWENVOICE_FORCE_MEMORY_CLASS",
-                value: canonical
-            )
-            note("forcing memory class: \(canonical)")
-        }
 
         let warm: Int
         if let rawWarm = args.string("warm") {
@@ -1540,15 +1539,20 @@ enum BenchCommand {
         }
     }
 
-    private static func canonicalForceClass(_ raw: String) throws -> String {
-        switch raw.lowercased() {
-        case "floor_8gb_mac", "8gb", "8": return "floor_8gb_mac"
-        case "mid_16gb_mac", "16gb", "16": return "mid_16gb_mac"
-        case "high_memory_mac", "high": return "high_memory_mac"
-        case "iphone_pro", "iphone": return "iphone_pro"
-        default:
-            throw CLIError(.usageError, "invalid --force-class '\(raw)' (use 8gb | 16gb | high | iphone, or the canonical *_mac names)")
+    @MainActor
+    private static func configureMemoryClass(_ flag: String?) throws {
+        let key = "QWENVOICE_FORCE_MEMORY_CLASS"
+        let requested = try CLIRuntime.benchmarkMemoryClass(
+            flag: flag, inherited: RuntimeDebugGate.value(for: key)
+        )
+        if let requested, flag != nil {
+            try installRuntimeDebugOverride(key: key, value: requested.rawValue)
         }
+        guard NativeDeviceClassGate.resolvedForcedClass == requested,
+              requested == nil || NativeMemoryPolicyResolver.deviceClass() == requested else {
+            throw CLIError(.internalError, "benchmark memory class does not match the resolved engine policy")
+        }
+        if let requested { note("forcing memory class: \(requested.rawValue)") }
     }
 
     private static func validatedBenchmarkLabel(_ raw: String?) throws -> String {

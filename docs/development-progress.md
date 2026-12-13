@@ -35,6 +35,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   cover the current procedures. The [README preview](../README.md#whats-next-for-vocello)
   derives the figures from four separate optimized runs. Their comparison keys differ, so
   the results do not support a controlled 3.2.1 to 4.0 speedup claim.
+- **Metal 4 efficiency work.** The December 13 audit of `a37fc04c` found that the benchmark
+  could resolve its RAM tier before applying the requested override. Local CLI builds now
+  exercise the actual prewarm branch in fresh processes. Each armed row must attest to its
+  own forced tier. Discard the affected flag-only measurements as policy evidence. The
+  separate marking comparison failed on three of eleven takes in the audit memory run
+  (`c3e88252`). Keep that result and the current hardware minimum while qualifying changes.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

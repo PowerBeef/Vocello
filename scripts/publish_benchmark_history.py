@@ -962,23 +962,28 @@ def runtime_policy_provenance(rows: Iterable[dict[str, Any]]) -> dict[str, Any] 
     classes: set[str] = set()
     emulated: set[str | None] = set()
     stamped = unstamped = 0
-    forced = False
+    forced_stamps: set[bool] = set()
     for row in rows:
         notes = _as_dict(row.get("notes"))
         device_class = notes.get("deviceClass")
         if isinstance(device_class, str) and device_class:
             stamped += 1
             classes.add(device_class)
+            stamp = str(notes.get("deviceClassForced", "")).lower()
+            if stamp not in ("true", "false"):
+                raise PublicationError("selected engine row lacks a valid deviceClassForced stamp")
+            forced_stamps.add(stamp == "true")
         else:
             unstamped += 1
-        if str(notes.get("deviceClassForced", "false")).lower() == "true":
-            forced = True
         simulated = notes.get("simulatedPhysicalMemoryMB")
         emulated.add(str(simulated) if simulated not in (None, "") else None)
     if not stamped:
         return None
     if unstamped or len(classes) != 1:
         raise PublicationError("selected engine rows do not share one stamped device class")
+    if len(forced_stamps) != 1:
+        raise PublicationError("selected engine rows mix forced and native device classes")
+    forced = forced_stamps.pop()
     if len(emulated) != 1:
         raise PublicationError("selected engine rows do not share one emulated physical memory")
     policy: dict[str, Any] = {"deviceClass": classes.pop(), "deviceClassForced": forced}
@@ -1064,13 +1069,21 @@ def armed_runtime_overrides(rows: Iterable[dict[str, Any]]) -> list[str]:
     """The sorted override keys that keep these engine rows out of history."""
     rows = list(rows)
     gated = gated_runtime_override_keys()
-    simulated_tier = uses_forced_memory_profile(rows)
     armed: set[str] = set()
     for row in rows:
+        notes = _as_dict(row.get("notes"))
         for key in active_runtime_override_keys(row):
             if key not in gated or key in LANE_OWNED_RUNTIME_OVERRIDES:
                 continue
-            if simulated_tier and key in MEMORY_TIER_SIMULATION_OVERRIDES:
+            # Only this row can vouch for its own override. An unrelated
+            # pressure profile cannot prove the engine used a forced tier.
+            if key == "QWENVOICE_FORCE_MEMORY_CLASS":
+                if notes.get("deviceClass") and str(notes.get("deviceClassForced")).lower() == "true":
+                    continue
+            elif key == "QWENVOICE_SIMULATED_PHYSICAL_MEMORY_GB":
+                if notes.get("simulatedPhysicalMemoryMB") and str(notes.get("deviceClassForced")).lower() == "true":
+                    continue
+            elif key in MEMORY_TIER_SIMULATION_OVERRIDES and uses_forced_memory_profile([row]):
                 continue
             armed.add(key)
     return sorted(armed)

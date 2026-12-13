@@ -32,12 +32,15 @@ Read `scripts/dev.sh triage <run-directory> --json` (the read-only `vocello-xcre
 can take the run directory); report the actual verdict and evidence path. Never retry silently; a
 justified rerun gets a new ID and explanation. No Simulator, third-party UI-automation MCP,
 `cua-driver`, computer use or iPhone Mirroring session: every UI check is an XCUITest lane
-(maintainer decision 2026-11-17), a check no lane covers gets its own scenario, and what XCUITest
-cannot drive (system settings, permission prompts, the passcode, TestFlight installs) is the
-maintainer's, by hand. In Codex use `vocello-workflows` for visual QA and start with
+(maintainer decision 2026-11-17). Give an uncovered check its own scenario. The maintainer handles
+system settings, permission prompts, authorization codes on the phone and TestFlight installs.
+The one settings exception is explicitly requested Auto-Lock restoration. Follow the screen
+protection section of `docs/reference/ios-device-testing.md`. Inspect before unattended runs,
+enable the three-minute timer after all collection, then verify the actual lock independently.
+Never request a passcode in chat. For visual QA in Codex use `vocello-workflows` and start with
 `scripts/dev.sh triage <run> --screenshots --json` for frame positions and gaps.
 After the lane, review `<run>/screenshots/index.json` (or in Antigravity run
-`.agents/workflows/xcuitest_visual_qa.py`): each failure frame and each named state the row asserts,
+`.agents/workflows/xcuitest_visual_qa.py`): each safe failure frame and each named state the row asserts,
 checking clipping, Dynamic Island / safe-area / tab-dock overlap, keyboard occlusion, AX-XXXL
-reflow, wrong state, untranslated text or unexpected dialogs; report-only, each finding classified
-as a release blocker or a backlog line.
+reflow, wrong state, untranslated text or unexpected dialogs. Skip and count older automatic
+or private frames whose scope is uncertain. Report release blockers and backlog items separately.

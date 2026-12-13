@@ -1,11 +1,12 @@
 ---
 status: active
 owner: ios
-reviewed: 2026-12-12
+reviewed: 2026-12-13
 summary: Consolidated iPhone app map — every screen, element, and option from the user view, and how XCUITest drives each via stable identifiers on the paired physical device.
 sourceOfTruth:
   - Sources/iOS
   - Sources/iOSSupport/Services/IOSDeviceEligibilityPolicy.swift
+  - Sources/iOSSupport/Models/GenerationDrafts.swift
   - Sources/SharedSupport/Services/ReferenceTranscriptionReviewState.swift
   - Sources/SharedSupport/Services/VoiceClipTranscriber.swift
   - Sources/QwenVoiceCore/GenerationSemantics.swift

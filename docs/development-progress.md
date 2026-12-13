@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-12
+reviewed: 2026-12-13
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -18,7 +18,7 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### December 12, 2026 · `R400-09` remains in flight
+### December 13, 2026 · `R400-09` remains in flight
 
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. Local `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
@@ -35,20 +35,69 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   cover the current procedures. The [README preview](../README.md#whats-next-for-vocello)
   derives the figures from four separate optimized runs. Their comparison keys differ, so
   the results do not support a controlled 3.2.1 to 4.0 speedup claim.
-- **December 12 remediation.** The maintainer requested wireless iPhone development followed by
-  fixes from the review of `8bb7345b`. Use [wireless testing](reference/ios-device-testing.md#wireless-testing-and-benchmarking)
-  after pairing. Check `scripts/ios_device.sh connection` before a lane. Instruments remains
-  wired. On `2e3278a7` the physical iPhone passed the local engine and short cold/warm
-  XCUITest benchmarks over Wi-Fi, with all three captures reviewed and history unchanged.
-  Never use or operate iPhone Mirroring. `543f4261` protects batch output ownership and
-  CLI replay. A local offline CLI rerun rejected changed audio in all three replay cases
-  and accepted both path identity controls. The next fixes preserve partial batch results,
-  source indices, verified segment bytes and retries. Lifecycle and recovery checks follow.
-- **QC continuity.** `scripts/dev.sh qc runtimes verify` checks the installed environments.
-  The new runner and G2P identities invalidate previous cache hits. The synthetic feature checks
-  matched across environments. They establish no full model, quality or threshold equivalence.
-  Requalify controls and the pool under the new identities before relying on prior thresholds.
-  Preserve earlier evidence. See [QC runtime procedure](reference/qc.md#models-and-runtimes).
+- **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
+  groups. Local work addressed 55 and held one. `543f4261` fixes both original release
+  blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.
+  `5f3e0779` protects partial results, ordered source indices and long-form recovery.
+  Further changes cover cancellation, derived caches, StoreKit and model transfer races,
+  QC and benchmark evidence, Metal, website interaction, development checks and test
+  isolation. StoreKit and transfers have controlled regression tests. If storage fails during
+  both transfer permit revocation and the terminal state update, a live row can remain.
+  Preserve the diagnostic in that case.
+- **One held change.** The RF-57 tokenizer screen rejected the 96 additional merge rules
+  (N08). The pilot at `52ba991a` was inconclusive. The registered replication (`13d1d776`)
+  found that `e41e265d` matched 401 reference inputs but increased gross failures from 26 to
+  85 and refusals from 1 to 3 across 896 affected attempts. All 224 control pairs matched.
+  `27298d3a` restored the six files byte for byte. Keep the previous tokenizer. This decision
+  leaves the earlier Mimi cache adoption intact.
+- **Wireless iPhone.** Use [wireless testing](reference/ios-device-testing.md#wireless-testing-and-benchmarking)
+  after pairing. Check `scripts/ios_device.sh connection` before a lane. Only Instruments needs
+  USB. Never operate iPhone Mirroring. On `3ed96b4c` the paired phone passed the optimized
+  local engine probe (`780105a8`), the fixed-seed cold and warm UI benchmark (`d8539f2a`),
+  two startup and delivery checks (`1e30dfc4`), foreground cancellation and recovery
+  (`e2e96e6d`, advisory clipping parked in BKL-100) and startup Retry (`7917cfcd`).
+  The two startup conditions differ, so they cannot establish a speed change.
+  The [Auto-Lock procedure](reference/ios-device-testing.md#explicit-screen-protection-after-device-work)
+  ended the authorized device session. The independent CoreDevice check confirmed the lock.
+- **Clone foreground exit.** `350e719d`, `c4ff3cbc`, `6e00e7fc` and `f9e75b94` exposed missed
+  Clone preparation. `2847f4e8` removed competing model-only work. The trace at `c8ea594e`
+  still showed two reference requests 10 ms apart. `8126d3d1` waits for cancellation to
+  finish and rechecks the selected voice. Wireless `9ce5c39f` passed both first-pass
+  interruptions. One Clone request entered preparation before deactivation and returned to
+  idle. Neither interruption caused a new crash. Both return screens were reviewed.
+- **UI evidence.** Mac `25a16d05` included the desktop. Skip the 56 automatic iPhone frames
+  from `350e719d` because their scope is uncertain. These captures stay private. `5f80a8f1`
+  scopes Mac evidence to foreground windows. `dd3c56f7` disables automatic development iOS
+  screenshots and checks the app is in front for failure capture. Triage recognizes named
+  failures even in earlier indexes. Check `screenshots/index.json` after each run.
+- **Mac UI.** Focused benchmark `c4bfbbfa` on `3ed96b4c` covered cold and warm generation.
+  The full warm playback capture had no dropouts or underruns. On `b771e77f`, `f82a8260`
+  verified navigation while busy and two lines saved once each. Recovery `c7a16f67` kept
+  the unreadable journal intact through Retry and confirmed Discard. Exclude the RTF from
+  `c1e70ab1`. Its summary used the revised duration. Its unfiltered History frame was
+  excluded from review. On `623c31ec`, isolated run `9b4de700` passed with three segments,
+  three memory matches and three reviewed window images. The first join took 21.8 seconds
+  for 161.8 seconds of audio. The revised WAV ran 163.0 seconds. The new digest and frame
+  checks at `98859f94` reproduced the report from both retained files without a rerun.
+- **Website playback.** A landscape WebKit run reported zero on pause after 0.056 seconds.
+  The same clock correction occurred with a plain muted audio element. `2bd8bb44` tests
+  pause and resume from one second into the clip and checks for seeks and reloads.
+  Both browsers caught all three injected failures. The full site check passed 25 Node
+  tests and 66 browser cases. Six desktop-only cases skipped mobile profiles.
+- **Verification.** The seven checks for `98859f94` passed. The Python suite passed 3,320 tests
+  and 4,968 subtests with one skip. The Mac suites passed 2,055 core and 32 runtime tests.
+  The default run skips the opt-in model test. It passed separately on an earlier revision.
+  Pyright reported 67 known findings and no new ones.
+  Earlier native checks included 63 synthetic Metal tests and 73 tests with installed weights,
+  two AudioSeal parity checks, optimized host tests, Thread Sanitizer and Main Thread Checker.
+  The offline and browser rechecks cleared all 15 and 8 reproductions respectively.
+  Revalidating 483 benchmark records left tracked history unchanged. The 98 comparable
+  pairs preserved the trends of all 2,675 measurements.
+- **QC continuity.** The offline pass on `ios-language-bench-20261212-094851-ae4b` covered 23
+  generated recordings across ten languages. The strict gate returned `4` (`NOT_ASSESSED`).
+  Updated evaluator and G2P identities require fresh calibration. The original recording pool
+  is unavailable. Preserve the thresholds and prior evidence. These checks establish neither
+  listening quality nor watermark recovery. See [QC procedure](reference/qc.md#models-and-runtimes).
 - **Next.** Keep release qualification on a committed source. Use [testing routes](reference/testing-runbook.md)
   and [promotion requirements](reference/quality-promotion.md). Check the actual Git status
   before considering any queued work. Push, tag, signing, distribution and App Store actions

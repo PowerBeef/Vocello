@@ -179,6 +179,8 @@ Lane notes:
 - **UI lanes take over the Mac** (`scripts/ui_test.sh macos smoke|perf|benchmark`): announced window
   only, backgrounded (short command yield in Codex, `WaitMsBeforeAsync: 500` in Antigravity,
   never `&`). Poll through completion. Run UI benchmark first in a sitting.
+  [Long-form smoke](docs/reference/macos-testing.md#long-form-evidence) isolates History and
+  the installed model copy. Report timing for the first join. Verify both joined WAVs.
 - **For CI without full GPU support**, refresh `config/metal4-synthetic-receipt.json` after Metal
   package changes with `scripts/macos_test.sh metal-test --record-receipt` on an Apple10+ Mac
   using the pinned toolchain. See [Metal 4 tests](docs/reference/testing-runbook.md#metal-4-package-tests).
@@ -237,8 +239,12 @@ Lane notes:
   controls, no hidden test UI/coordinates, never `cua-driver` for Vocello UI checks. Never operate
   iPhone Mirroring. Review `<run>/screenshots/index.json`. Keep Mac screenshots scoped to
   [foreground Vocello windows](docs/reference/macos-testing.md#window-captures-and-failure-evidence).
-  Treat older captures as potentially containing the desktop. System prompts, settings and
-  purchases stay with the maintainer ([workflow](docs/reference/development-workflow.md)).
+  The development iPhone scheme also suppresses automatic screenshots. Count and skip any
+  older or uncertain frames that may include a desktop, Home Screen or other private content.
+  System prompts, settings, passcodes and purchases stay with the maintainer. The only settings
+  exception is explicitly requested [Auto-Lock restoration](docs/reference/ios-device-testing.md#explicit-screen-protection-after-device-work).
+  Inspect before unattended work, enable the three-minute timer after collection and check
+  the actual lock separately. The maintainer enters any automation code on the phone.
 - **Runtime:** Metal 4 native only (`Packages/VocelloMetal4Core` + AOT
   `VocelloMetal4Shaders.bundle/default.metallib`, zero MLX/Core ML), in-process, actor-owned
   lifecycle on a dedicated serial GPU queue (`Metal4SpeechEngineActor`), zero-copy `MAP_SHARED`

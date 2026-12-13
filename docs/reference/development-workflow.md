@@ -1,11 +1,13 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-12
+reviewed: 2026-12-13
 summary: Codex setup, day-to-day commands, dependency policy, testing, CI, reviewer roles and the separate Antigravity integration.
 sourceOfTruth:
   - scripts/dev.sh
   - scripts/development_workflow.py
+  - scripts/workflow_diagnostics.py
+  - scripts/lib/ui_lane_data.py
   - scripts/ci/classify_changes.py
   - .github/workflows/ci.yml
   - config/toolchain.json
@@ -186,7 +188,10 @@ Never copy `build/` from another machine; rebuild it.
   trusting this Mac, and Developer Mode enabled on the phone ([`ios-device-testing.md`](ios-device-testing.md)).
   After initial pairing, use [wireless device testing](ios-device-testing.md#wireless-testing-and-benchmarking)
   by default. Check the unlocked phone with `scripts/ios_device.sh connection`. Only the
-  Instruments profiling lane needs a cable for routine development. With the Apple ID signed in under Xcode → Settings →
+  Instruments profiling lane needs a cable for routine development. For unattended XCUITest,
+  the maintainer enters any automation code on the iPhone. If requested, follow the
+  [Auto-Lock procedure](ios-device-testing.md#explicit-screen-protection-after-device-work)
+  before and after the session. With the Apple ID signed in under Xcode → Settings →
   Accounts, the first `scripts/ios_device.sh build` creates the team development provisioning profile.
 
 ### 8. Codex or Antigravity
@@ -685,7 +690,7 @@ and local commands. No Antigravity Python runner or remote model is required for
 | Ordinary edits | `scripts/dev.sh check --dry-run --json` then `scripts/dev.sh check` | Exact commands and consuming test modules. Use `--since` for committed changes. |
 | Metal kernel or codec | `scripts/dev.sh test --metal --only MimiCodecMetal4Tests` | Synthetic XCTest with the native lock and owned cache. Local check adds the full synthetic lane for Metal package source, shader or test changes. |
 | Finished native lane | `scripts/dev.sh triage RUN_DIRECTORY --json` | Checks recorded codes against complete test summaries and individual verdicts. Older code-only runs retain their recorded status. Keep raw reports local. |
-| Retained UI coverage | `scripts/dev.sh triage RUN_DIRECTORY --screenshots --json` | One-based index positions, failures first. Exit 1 for missing, empty or unusable inventory. File presence alone cannot establish visual quality. |
+| Retained UI coverage | `scripts/dev.sh triage RUN_DIRECTORY --screenshots --json` | One-based positions group XCTest failures and the runner’s named failure captures together, including in older indexes. Exit 1 for missing, empty or unusable inventory. File presence alone cannot establish visual quality. |
 | Website layouts | `npm --prefix website run build` then `npm --prefix website run review:layouts` | Local Chromium captures at four sizes in ignored `website/.review/layouts/`. Keep the separate Chromium and WebKit acceptance suite. |
 | Historical benchmark | `scripts/dev.sh compare RUN --json` | Compatible baseline, build identity, cell counts and median changes. No publication. |
 | Audio investigation | `scripts/dev.sh qc report --run RUN --summary` | Effective aggregate coverage. Use the strict gate separately and preserve its exit code. |
@@ -858,10 +863,13 @@ Never install or change global configuration simply to satisfy a routing table.
   `scripts/ui_test.sh`; a check no lane covers gets its own scenario. Never use `cua-driver` for
   Vocello UI verification (`cua-driver` is allowed on the lead checkout only for
   maintainer-requested host GUI tasks, 2026-11-26). The iOS `ui-preflight` refuses a lane while
-  iPhone Mirroring is open. Project tools never use or control that app. What XCUITest cannot drive stays the maintainer's, by hand (iPhone system settings,
-  permission prompts, passcode/Face ID, audio routing, VoiceOver, app deletion, purchase confirmations,
-  TestFlight installs, macOS privacy grants in [`macos-app-guide.md` §7](macos-app-guide.md#7-macos-permissions-tcc)).
-  Review `<run>/screenshots/index.json` after every lane (report-only).
+  iPhone Mirroring is open. Project tools never use or control that app. The maintainer handles
+  system settings, authentication, permission prompts, audio routing, VoiceOver, app deletion,
+  purchase confirmations, TestFlight installs and [macOS privacy grants](macos-app-guide.md#7-macos-permissions-tcc).
+  The sole settings exception is the [Auto-Lock lane](ios-device-testing.md#explicit-screen-protection-after-device-work)
+  when the maintainer explicitly requests it. Any automation unlock stays on the phone.
+  Review `<run>/screenshots/index.json` after every lane. Record coverage gaps for any
+  older or private frames whose scope cannot be verified.
 - **Waiting and background lanes.** Use `run_command`'s native async execution (`WaitMsBeforeAsync: 500`,
   or `IsDaemon: true` for Vite dev/preview servers) and reactive wakeup instead of shell `&` or `sleep`
   polling loops.

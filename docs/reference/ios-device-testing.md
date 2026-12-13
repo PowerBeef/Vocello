@@ -1,9 +1,10 @@
 ---
 status: active
 owner: ios
-reviewed: 2026-12-12
+reviewed: 2026-12-13
 summary: iOS physical-device testing — deterministic compile lanes, device preparation, explicit XCUITest lanes (smoke, candidate rows, purchase, control audit, perf), pause and resume, headless diagnostics and retained evidence.
 sourceOfTruth:
+  - Tests/VocelloiOSUITests/VocelloiOSSmokeUITests.swift
   - scripts/ios_device.sh
   - scripts/lib/ios_coredevice_probe.py
   - scripts/ui_test.sh
@@ -153,26 +154,32 @@ app-container diagnostics mirror back, and `device-state --json|--json-v2 [watch
 [--count N]]` emits machine-readable reachability and lock state, optionally polling. A diagnostics spec is
 `<mode>:<variant>:<text>` with mode `custom|design|clone` and variant `speed` (the internal contract
 variant identifier for the one shipped hybrid model per mode since `RF-59`).
+
 ### Explicit screen protection after device work
+
+The maintainer enters any XCUITest authorization code directly on the phone. Never ask for it
+in chat. Keep the phone unlocked for the tests. This procedure never disables Auto-Lock.
 
 When the maintainer authorizes Auto-Lock restoration, use the existing physical-device XCUITest
 runner to inspect the real Settings route before unattended work, then enable the timer after
-all device work and collection have ended:
+all device work and collection have ended. Check for active workers and other sessions before
+each command. Declare lead-only operation only after confirming the host is clear.
 
 ```sh
-scripts/ui_test.sh ios screen-protection --scenario inspect --retain-result
-scripts/ui_test.sh ios screen-protection --scenario enable --retain-result
+scripts/ui_test.sh --lead-only ios screen-protection --scenario inspect --retain-result
+# Complete all authorized phone work and collect its evidence before the next command.
+scripts/ui_test.sh --lead-only ios screen-protection --scenario enable --retain-result
 ```
 
 The default is read-only `inspect`. Only explicit `enable` chooses **3 minutes** and verifies the
 persisted value on the parent Settings row. English and French Settings are supported, including
-**Luminosité et affichage → Verrouillage automatique**; an unknown, restricted, or unavailable
-control fails rather than claiming protection. No other setting or Vocello data is changed.
-The test returns to Home; its retained `screen-protection.json` and screenshots distinguish
+**Luminosité et affichage → Verrouillage automatique**. An unknown, restricted or unavailable
+control fails the check. No other setting or Vocello data is changed.
+The test returns to Home. Its retained `screen-protection.json` and screenshots distinguish
 route inspection from a verified timer change. It never runs implicitly during another lane.
 Auto-Lock readback is not proof the screen is already locked or that Always-On Display is off.
-Confirm the eventual lock with `scripts/ios_device.sh device-state --json-v2`: its
-`signals.coredevice.lock.deviceLocked` comes only from CoreDevice's current `passcodeRequired`
+After three minutes without interaction, check the actual lock with `scripts/ios_device.sh device-state --json-v2`.
+The field `signals.coredevice.lock.deviceLocked` comes only from CoreDevice's current `passcodeRequired`
 value (`unlockedSinceBoot` describes historical unlocking), and a missing or malformed value stays
 unknown. Retain raw readbacks privately. Do not start another device lane after final protection.
 If this route fails, stop unattended device work and report that protection still requires
@@ -490,11 +497,11 @@ telemetry or the app's container, so a row proves only what its visible UI shows
 Preconditions: onboarding done, the three models Ready, and the benchmark clone voice in Saved
 Voices (only `clone-voice` creates it; XCTest runs a class's tests in name order, so inside `all` it
 runs before the rows that use the voice). The rows turn Clone consent on. On a fresh install the
-order is `first-launch`, `clone-voice`, then `all`; set Auto-Lock to Never first, since the app holds
-the screen awake only while it generates, not while models download. The first launch of a new
-TestFlight build shows TestFlight's What to Test sheet over the app, and no row dismisses it: open
-the app once and tap Continue before the first row (a row fails waiting for `rootTab_studio`,
-2026-10-27 on build 26).
+order is `first-launch`, `clone-voice`, then `all`. Keep the phone awake while models download.
+The app keeps the screen awake only during generation. The maintainer controls any temporary
+change to Auto-Lock. On first launch, TestFlight shows its What to Test sheet. Open the app
+once and tap Continue before the first row. No test dismisses the sheet. On October 27, 2026,
+build 26 timed out waiting for `rootTab_studio` with the sheet still open.
 
 Permission prompts stay with the maintainer: no row answers one. A fresh install asks for Speech
 Recognition at the first Save as Voice (`clone-voice` and `voice-lifecycle`) and for the microphone at
@@ -541,25 +548,27 @@ require review.
 Keep this evidence separate from instrumented engine receipts and the 201-take campaign. The offline
 relaunch, answering permission prompts and the hand VoiceOver pass are not journeys here and are
 still performed on the processed candidate. Never uninstall the app or bypass onboarding from a
-row: a fresh install is the maintainer's step, and only `first-launch` walks the onboarding it shows. Finish authorized device work with the screen
-protection procedure below, not an implicit global Settings mutation.
+row. The maintainer handles fresh installation. Only `first-launch` walks the onboarding it shows.
+If explicitly requested, restore [Auto-Lock](#explicit-screen-protection-after-device-work)
+after collecting all device evidence.
 
 ### Checks XCUITest does not cover
 
-Since 2026-11-17 every UI-driven check runs as an XCUITest lane (maintainer decision, which retires
-the computer-use and iPhone Mirroring route of 2026-10-25); a check no lane covers yet gets its own
-scenario. What XCUITest cannot drive stays the maintainer's, by hand:
+Every UI check runs as an XCUITest lane. Add a scenario for any missing app journey.
+The table distinguishes checks that need the maintainer from automated steps in the same workflow.
 
 | Check | Route |
 | --- | --- |
 | AUD-01, a file opened during onboarding | Maintainer: a fresh install and the system share sheet |
-| AUD-02 hand checks (music through launch, Silent switch, interruptions, Control Center mid-recording, startup Retry) | Maintainer: audio routing and interruptions |
+| AUD-02 hand checks (music through launch, Silent switch, interruptions, Control Center mid-recording) | The maintainer handles audio routing and interruptions. |
+| Startup Retry after a forced startup error | XCUITest (`ios smoke --scenario startup-retry`) |
+| Explicit Auto-Lock restoration after testing | XCUITest ([screen protection](#explicit-screen-protection-after-device-work)). The maintainer handles other system settings. |
 | Hand VoiceOver row | Maintainer: VoiceOver is a system setting |
 | Offline relaunch | Maintainer: airplane mode is a system setting |
 | RF-35 cellular download (switch off waits, switch on completes) | Maintainer: Wi-Fi off is a system setting |
 | RF-35 navigation row and Wi-Fi reinstall, the ~30-take machine screen | XCUITest (`first-launch`, `navigation`, `modes`) |
 | Purchase rows | XCUITest; the purchase confirmation sheet is the maintainer's |
-| ASR-06 file protection and backup proof | [privacy-storage.md](privacy-storage.md), "Device proof on the signed candidate": the maintainer makes the backups, locks and restarts the phone; Antigravity reads the backup manifest and drives the app through XCUITest |
+| ASR-06 file protection and backup proof | Follow [device proof on the signed candidate](privacy-storage.md). The maintainer makes the backups, locks and restarts the phone. The lead reads the backup manifest and drives the app through XCUITest. |
 | TestFlight installs | Maintainer, in the TestFlight app |
 | Removing a model before a reinstall row, in-app settings, reproductions | XCUITest: an existing lane's scenario or a new one |
 
@@ -572,8 +581,8 @@ content. Failure screenshots require the app to be in the foreground before and 
 Treat older and other schemes' automatic frames as private and skip any whose scope is uncertain.
 
 After every XCUITest lane, review `<run>/screenshots/` (readable names, `index.json` with the
-test, time and failure flag), report-only: each failure frame and each named state the row asserts,
-for clipping, overlap, a wrong state, untranslated text or an unexpected dialog.
+test, time and failure flag). Inspect each safe failure frame and each safe named state the
+row asserts. Report clipping, overlap, a wrong state, untranslated text or an unexpected dialog.
 In Codex use `$vocello-workflows` for visual QA and report uncovered frames separately.
 
 ### Control audit

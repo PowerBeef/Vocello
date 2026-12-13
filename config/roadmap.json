@@ -185,7 +185,7 @@
       "blockedBy": [
         "R400-08"
       ],
-      "gate": "Remove temporary v4.0 branch commit-lint exception, bump MARKETING_VERSION to 4.0.0 and build to 37, author docs/releases/v4.0.0.md, update public-product-facts candidateRelease, and pass full deterministic checks plus exact-tag Mac and physical-iPhone 4.0.0 promotion qualification before cutting release tags.",
+      "gate": "Remove the temporary v4.0 branch exception from commit lint, set 4.0.0 build 37, prepare docs/releases/v4.0.0.md and update candidateRelease in the public product facts. Complete deterministic and source-bound Mac and physical iPhone checks before requesting release tags. Require an authorized main push, green CI on the candidate and explicit tag approval. Validate promotion evidence for each exact tag before public Mac distribution or iOS App Review.",
       "sourceOfTruth": [
         "project.yml",
         "config/public-product-facts.json",
@@ -197,8 +197,8 @@
         "keyboard",
         "iphone"
       ],
-      "updated": "2026-12-12",
-      "notes": "4.0.0 (37) bumped, docs/releases/v4.0.0.md curated, and Metal 4 Phases 0-5B + self-contained v2 derived FP16 Mimi cache (RF-57 ADOPT, 144/144 takes, 0 B model re-download) landed on main. Full CI green (48915651571). Pre-tag qualification PASS on Mac (gate+bench 79535b18: 0.23 warm RTF, 1,848 MB peak GPU; memory f2a59e3d: 11/11; UI bench b34627be: 29/29, max stall 248 ms; UI perf c1e2a145: 12/12; UI localization aa3dc5fb) and physical iPhone 17 Pro (engine cc7eb5a2; memory cfe68b41: 9/9, 0.46-0.53 warm RTF beating 3.2.1 MLX, 341-385 MB peak RAM; speech-assets 00d131b8 + lang-bench f8c60ffc: 23/23 spoken_content PASS; UI bench 3bb2a78a: 29/29; UI perf e5ba1eb8: 12/12; UI localization d0730370; UI smoke af929a7e: 4/4 incl. critical-memory cancel/recovery and 2:17 long-form; 0 crashes). Remaining: clear local StoreKitTest tx for ios purchase rerun (precondition stop 6dae2a8d), then exact-tag v4.0.0 / v4.0.0-ios.1 release cut on maintainer go. Dec 12: wireless testing first. Hold 4.0 pending unique Mac batch output ownership, CLI replay integrity, audit remediations and requalification on changed source."
+      "updated": "2026-12-13",
+      "notes": "Local main carries 4.0.0 (37) and draft release notes. Metal 4 Phases 0–5B and the v2 FP16 Mimi cache passed RF-57 (ADOPT, 144/144). CI 48915651571 and earlier Mac and iPhone qualification apply to prior commits. The December 12–13 review addressed 55 of 56 findings locally, including Mac batch output ownership and CLI replay integrity. A separate RF-57 screen rejected 96 additional tokenizer merges when gross failures rose from 26 to 85. 27298d3a retained the previous tokenizer. Paired iPhone checks used Wi-Fi without Mirroring. Engine and UI probes passed at 3ed96b4c. The interrupted Clone and Built-in checks passed at 8126d3d1. Mac line-batch and recovery passed at b771e77f. The isolated long-form run at 623c31ec verified both revisions. See docs/development-progress.md for evidence IDs. Keep 4.0 on hold for exact-source qualification including purchases after maintainer cleanup of local StoreKitTest transactions (6dae2a8d) and authorized model delivery checks. No release, push or tag authorized."
     },
     {
       "id": "RF-06",
@@ -1822,6 +1822,25 @@
       "updated": "2026-12-09",
       "unparkWhen": "After 3.2.1 closes, in the next iOS UX maintenance cycle.",
       "notes": "Parked 2026-12-09 from the 2026-12-08 exhaustive 3.2.1 App Store conformance audit (two non-blocking advisory WARNs: first-time .undetermined microphone denial state in IOSRecordingOverlay and 4 secondary .confirmationDialog sites in iPad compatibility mode)."
+    },
+    {
+      "id": "BKL-100",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Show the complete iPhone pacing advisory beside Generate again",
+      "status": "parked",
+      "blockedBy": [],
+      "gate": "The advisory and its guidance remain readable with the action available on the completed Studio player. Verify the default text size and accessibility sizes on a physical iPhone.",
+      "sourceOfTruth": [
+        "Sources/iOS/IOSStudioCanvas.swift",
+        "Tests/VocelloiOSUITests/VocelloiOSSmokeUITests.swift"
+      ],
+      "needs": [
+        "mac",
+        "iphone"
+      ],
+      "updated": "2026-12-13",
+      "unparkWhen": "During the next authorized iOS interface maintenance cycle.",
+      "notes": "In foreground-exit run e2e96e6d on 3ed96b4c, frame 3 clipped the title and guidance. Playback and Generate again remained available."
     },
     {
       "id": "ER-01",

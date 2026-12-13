@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-12
+reviewed: 2026-12-13
 summary: Choose local, CI and release checks, read retained results in Codex and distinguish synthetic kernel tests, evaluator verification and product evidence.
 sourceOfTruth:
   - scripts/check_project_inputs.sh
@@ -30,7 +30,8 @@ weaknesses within their existing owner, then retire the obsolete execution path.
 | macOS UI acceptance | [macOS testing](macos-testing.md) | Existing `scripts/ui_test.sh macos` lanes at coherent checkpoints |
 | Generic iOS SDK compile | [Host prerequisite](ios-device-testing.md#host-toolchain-prerequisite) | No phone or Simulator; matching Xcode components required |
 | iPhone control / generation / candidate checks | [iOS testing](ios-device-testing.md) | Physical-device XCUITest; candidate proof remains distinct from diagnostics |
-| Checks XCUITest cannot cover (system settings, permission prompts, installs, audio routing) | [Checks XCUITest does not cover](ios-device-testing.md#checks-xcuitest-does-not-cover) | Every UI-driven check is an XCUITest lane (a new scenario when none covers it); the rest is the maintainer's, by hand |
+| Restore Auto-Lock on explicit request | [Screen protection](ios-device-testing.md#explicit-screen-protection-after-device-work) | Inspect before unattended testing. After collection, restore the three-minute timer and verify the phone locks. |
+| Checks XCUITest cannot cover (other system settings, permission prompts, installs, audio routing) | [Checks XCUITest does not cover](ios-device-testing.md#checks-xcuitest-does-not-cover) | Add XCUITest scenarios for missing app checks. The maintainer handles other manual steps. |
 | Device deadline / pause / resume / lock | [Pause and resume](ios-device-testing.md#pause-and-resume) | Frozen progress stays untracked; validate restoration and exact identities |
 | Model download lifecycle | [Model delivery](model-delivery.md) | Explicit isolated root; preserve canonical data and failed evidence |
 | Benchmark operation / publication | [Benchmarking procedure](telemetry-and-benchmarking.md) | Exact-source qualified PASS only; no automatic Git changes; the UI `benchmark` and `perf` lanes publish on a PASS and say so when they start, `--no-publish` keeps a probe run local |
@@ -118,9 +119,10 @@ subagent, and stops when the deciding evidence is clear:
 2. Inspect the failed test and xcresult summary, then nearby log context. Use the existing bootstrap
    and external-interruption classifiers when applicable; zero launched cases can be infrastructure.
 3. Check the crash delta and attachment manifest for relevant control observations.
-4. Review `screenshots/index.json` (readable names, test, time, failure flag): open every failure frame
-   and the key states for clipping, overlap, a wrong state or an unexpected dialog. Report-only; each
-   finding is classified as a release blocker or a backlog line.
+4. Review `screenshots/index.json`. Triage lists both XCTest failures and named failure captures.
+   Inspect safe failure frames first, then the asserted states. Check for clipping, overlap, a wrong
+   state or an unexpected dialog. Count skipped private or uncertain frames as coverage gaps.
+   Classify each finding as a release blocker or a backlog line.
 5. Report run id, verdict, deciding step and artifact paths. The verdict classes are PASS, product
    failure, infrastructure failure, external interruption, restoration gap and incomplete evidence;
    this list is the one the triage agent and the debug skill use. Never turn a failed run into a pass or silently rerun it.

@@ -29,7 +29,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 | `ios-generation-startup-reliability-2026-08` | parked | backend-and-platform | 4/6 (67%) |
 | `ios-settings-2026-08` | parked | ios | 3/5 (60%) |
 | `macos-ui-fidelity-2026-09` | parked | backend-and-platform | 7/8 (88%) |
-| `post-3-0-backlog-2026-10` | parked | release-qa | 70/100 (70%) |
+| `post-3-0-backlog-2026-10` | parked | release-qa | 70/101 (69%) |
 | `project-audit-2026-09` | parked | backend-and-platform | 26/32 (81%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
@@ -40,7 +40,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
 
-### Mac, remotely (70)
+### Mac, remotely (71)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
@@ -69,6 +69,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `BKL-97` (parked) Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench (also: iPhone)
 - `BKL-98` (parked) Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest
 - `BKL-99` (parked) Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad (also: iPhone)
+- `BKL-100` (parked) Show the complete iPhone pacing advisory beside Generate again (also: iPhone)
 - `BT-01` (parked) Trustworthy memory evidence
 - `BT-03` (parked) UI benchmark and ui-perf lanes ready for the M6
 - `BT-04` (parked) Lineage identity, history and CI evidence tests
@@ -129,7 +130,7 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `R400-09` (in-flight) Vocello 4.0.0 version bump, release notes, and full Mac + physical-iPhone promotion qualification (also: Mac, remotely, iPhone)
 - `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
 
-### iPhone (34)
+### iPhone (35)
 
 Needs the paired iPhone, in a window the maintainer announces.
 
@@ -151,6 +152,7 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `BKL-89` (parked) The iPhone Settings reveal cannot scroll a page whose only free text is its title
 - `BKL-97` (parked) Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench (also: Mac, remotely)
 - `BKL-99` (parked) Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad (also: Mac, remotely)
+- `BKL-100` (parked) Show the complete iPhone pacing advisory beside Generate again (also: Mac, remotely)
 - `BT-06` (parked) Timing attribution, profiles and device-lane observers (also: Mac, remotely)
 - `DA-03` (parked) Accessibility, localization and glass gating
 - `DA-07` (parked) Playback and recording defects that need a device (also: Mac, remotely)
@@ -183,7 +185,7 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 ### Open items in detail
 
 - **`R400-09`** (in-flight) — Vocello 4.0.0 version bump, release notes, and full Mac + physical-iPhone promotion qualification.
-  gate: Remove temporary v4.0 branch commit-lint exception, bump MARKETING_VERSION to 4.0.0 and build to 37, author docs/releases/v4.0.0.md, update public-product-facts candidateRelease, and pass full deterministic checks plus exact-tag Mac and physical-iPhone 4.0.0 promotion qualification before cutting release tags.
+  gate: Remove the temporary v4.0 branch exception from commit lint, set 4.0.0 build 37, prepare docs/releases/v4.0.0.md and update candidateRelease in the public product facts. Complete deterministic and source-bound Mac and physical iPhone checks before requesting release tags. Require an authorized main push, green CI on the candidate and explicit tag approval. Validate promotion evidence for each exact tag before public Mac distribution or iOS App Review.
 
 ## Specialist-audit remediation
 
@@ -587,6 +589,7 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-97` | parked | Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench | — |
 | `BKL-98` | parked | Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest | — |
 | `BKL-99` | parked | Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad | — |
+| `BKL-100` | parked | Show the complete iPhone pacing advisory beside Generate again | — |
 | `RF-06` | parked | characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred) | `RF-05` |
 
 ### Open items in detail
@@ -706,6 +709,10 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 - **`BKL-99`** (parked) — Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad.
   gate: IOSRecordingOverlay surfaces explicit Settings recovery feedback on first-time .undetermined microphone denial, the remaining secondary .confirmationDialog sites under Sources/iOS/ are audited/migrated to .alert where appropriate for iPad compatibility mode, and iOS smoke/localization pass.
   unparkWhen: After 3.2.1 closes, in the next iOS UX maintenance cycle.
+
+- **`BKL-100`** (parked) — Show the complete iPhone pacing advisory beside Generate again.
+  gate: The advisory and its guidance remain readable with the action available on the completed Studio player. Verify the default text size and accessibility sizes on a physical iPhone.
+  unparkWhen: During the next authorized iOS interface maintenance cycle.
 
 - **`RF-06`** (parked) — characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred).
   gate: Per the September 7 scheduling amendment in docs/reference/release-first-execution-2026-09.md: keep the English long-form generated-code failure as an open known limitation with its original code/audio/seed/receipt evidence and uncertainty preserved; verify explicit rejection, recovery and accepted-output preservation on current source; measure incidence and workflow impact through RF-11's frozen 201-take campaign rather than a new research matrix. The separate French interior-gap and Chinese trailing-silence/cadence findings stay open under VLR-07/ICA-15. QC, seeds, prompts, token caps and model pins stay unchanged absent causal proof; no sampled-output pathology becomes harness PASS, and shipping with an unresolved required failure needs a separately recorded risk decision.

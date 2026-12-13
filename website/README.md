@@ -115,7 +115,10 @@ Keep related files together under `public/assets/` and reference new assets thro
   `vocello:media-play` event so starting one pauses the other. Keep one audio element with
   `preload="none"`. Its selected button reflects play, pause and completion. A stale load
   cannot clear a newer selection. A failed request announces a retry. The browser tests
-  mute the page's media elements and exercise the real controls in both engines.
+  mute the page's media elements and exercise the real controls in both engines. The pause
+  check seeks one second into the sample first. WebKit can correct an early playback time
+  to the last seek point on pause. The test verifies playback resumes from that point or
+  later, with no intervening seek or source reload.
 - **Brand art.** The assets root contains `favicon-32.png`, `apple-touch-icon.png` (180 px),
   `vocello-header-mark.png` and `social_preview.png`.
 

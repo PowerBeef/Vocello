@@ -225,13 +225,29 @@ test("Listen keeps the latest play request, direct media state and demo in sync"
   });
   await expect(buttons.nth(1)).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#listen [role=status]")).toBeEmpty();
-  const position = await audio.evaluate((player) => player.currentTime);
+  // WebKit can correct an early clock reading back to the last seek point on
+  // pause. Establish a nonzero point and catch even a rapid rewind or reload.
+  const marker = 1;
+  await audio.evaluate((player, seconds) => { player.currentTime = seconds; }, marker);
+  const playingPosition = () => audio.evaluate((player) =>
+    player.paused || player.seeking ? 0 : player.currentTime);
+  await expect.poll(playingPosition).toBeGreaterThan(marker);
+  const transitions = await audio.evaluateHandle((player) => {
+    const events = [];
+    for (const type of ["pause", "play", "seeking", "emptied", "loadstart"]) {
+      player.addEventListener(type, () => events.push(type), { once: true });
+    }
+    return events;
+  });
   await buttons.nth(1).click();
   await expect(audio).toHaveJSProperty("paused", true);
   await expect(active).toHaveCount(0);
-  expect(await audio.evaluate((player) => player.currentTime)).toBeGreaterThanOrEqual(position - 0.01);
+  const pausedAt = await audio.evaluate((player) => player.currentTime);
+  expect(pausedAt).toBeGreaterThanOrEqual(marker);
   await buttons.nth(1).click();
-  await expect.poll(() => audio.evaluate((player) => player.currentTime)).toBeGreaterThan(position);
+  await expect.poll(playingPosition).toBeGreaterThan(pausedAt);
+  await expect.poll(() => transitions.jsonValue()).toEqual(["pause", "play"]);
+  await transitions.dispose();
   await audio.evaluate((player) => { player.currentTime = player.duration - 0.1; });
   await expect(audio).toHaveJSProperty("ended", true);
   await expect(active).toHaveCount(0);

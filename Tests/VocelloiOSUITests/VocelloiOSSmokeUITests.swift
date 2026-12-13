@@ -521,17 +521,42 @@ final class VocelloiOSSmokeUITests: VocelloiOSUITestCase {
                 }
             )
             let meta = element("textInput_modeMetaLabel")
-            let observed = leaveWhenFirst(timeout: 30, [
-                ("preparing", { meta.exists && meta.label.contains("Preparing reference") }),
-                ("ready", { meta.exists && meta.label.contains("Reference ready") }),
-            ])
+            // Read the label only once per poll. A second read can see Ready
+            // while the first still saw the selection before preparation began.
+            var phases = Set<String>()
+            let observed = leaveWhenFirst(timeout: 30) {
+                guard meta.exists else {
+                    phases.insert("missing")
+                    return nil
+                }
+                let label = meta.label
+                if label.contains("Preparing reference") { return "preparing" }
+                if label.contains("Reference ready") { return "ready" }
+                // Keep a bounded diagnostic, never arbitrary accessibility text.
+                if label.contains("Prepares on generate") { phases.insert("fallback") }
+                else if label.contains("Reference selected") { phases.insert("selected") }
+                else if label.contains("Loading voice") { phases.insert("loading") }
+                else if label == "Voice cloning" { phases.insert("empty") }
+                else { phases.insert("other") }
+                return nil
+            }
+            guard let observed else {
+                let summary = phases.sorted().joined(separator: ", ")
+                observations.append("pass \(pass): no warm-up (\(summary))")
+                attachObservations(observations, named: "background-warmup-observations")
+                VocelloUIScreenshot.attach(app, named: "ios-background-warmup-unobserved")
+                XCTFail("Clone never showed preparation or readiness. Observed states: \(summary)")
+                return
+            }
             observations.append("pass \(pass): \(observed)")
             assertSurvivesBackgroundDwell(during: "the Clone warm-up, pass \(pass) (\(observed))")
-            XCTAssertTrue(
-                VocelloUIWait.condition("Clone mode kept after the return", timeout: 30) {
-                    clone.exists && clone.isSelected
-                }
-            )
+            // Foreground state can lead the animation that uncovers Studio.
+            // Require a hittable control on the returned screen before capture.
+            VocelloUIWait.withSteadyCadence {
+                XCTAssertTrue(VocelloUIWait.condition("Clone usable after the return", timeout: 30) {
+                    clone.exists && clone.isSelected && clone.isHittable && meta.exists && meta.isHittable
+                })
+            }
             VocelloUIScreenshot.attach(app, named: "ios-background-warmup-pass\(pass)")
             endSession()
             // One pass that left with the prime in flight and survived is the proof;
@@ -563,10 +588,16 @@ final class VocelloiOSSmokeUITests: VocelloiOSUITestCase {
             let livePlayer = element("studio_livePreview_playPause")
             XCTAssertTrue(VocelloUIWait.enabled(generate, timeout: 60))
             XCTAssertTrue(VocelloUIPrimaryAction.perform(on: generate, timeout: 20))
-            let observed = leaveWhenFirst(timeout: 30, [
-                ("streaming", { livePlayer.exists }),
-                ("preparing", { cancel.exists }),
-            ])
+            let observed = leaveWhenFirst(timeout: 30) {
+                if livePlayer.exists { return "streaming" }
+                return cancel.exists ? "preparing" : nil
+            }
+            guard let observed else {
+                observations.append("pass \(pass): timeout")
+                attachObservations(observations, named: "background-cold-take-observations")
+                XCTFail("The cold take never showed Stop or a live player")
+                return
+            }
             observations.append("pass \(pass): \(observed)")
             assertSurvivesBackgroundDwell(during: "a cold take's warm-up, pass \(pass) (\(observed))")
             // PA-15: the interrupted take is discarded and its notice holds the action slot.
@@ -587,20 +618,18 @@ final class VocelloiOSSmokeUITests: VocelloiOSUITestCase {
         )
     }
 
-    /// Polls the given visible states in order and presses Home at the first that
-    /// holds; returns its name, or "timeout" when none showed in time.
-    private func leaveWhenFirst(timeout: TimeInterval, _ states: [(String, () -> Bool)]) -> String {
+    /// Press Home only after the visible control supplies a state. On timeout
+    /// keep the app in front so failure evidence describes the original condition.
+    private func leaveWhenFirst(timeout: TimeInterval, observe: () -> String?) -> String? {
         let deadline = Date().addingTimeInterval(timeout)
-        var observed = "timeout"
-        polling: while Date() < deadline {
-            for (name, holds) in states where holds() {
-                observed = name
-                break polling
+        while Date() < deadline {
+            if let state = observe() {
+                XCUIDevice.shared.press(.home)
+                return state
             }
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
         }
-        XCUIDevice.shared.press(.home)
-        return observed
+        return nil
     }
 
     private func assertSurvivesBackgroundDwell(during context: String) {

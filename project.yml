@@ -155,8 +155,9 @@ schemes:
       config: Release
     test:
       config: Release
-      # Same screenshots-only rationale as VocelloMacUI: on-device screen
-      # recording competes with the in-process engine for the phone's SoC.
+      # Background tests visit Home and may finish after terminating Vocello.
+      # Keep explicit attachments only. Screen recording also competes with generation.
+      captureScreenshotsAutomatically: false
       preferredScreenCaptureFormat: screenshots
       targets:
         - VocelloiOSUITests

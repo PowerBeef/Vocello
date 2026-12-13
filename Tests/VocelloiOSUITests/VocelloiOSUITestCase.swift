@@ -252,7 +252,8 @@ class VocelloiOSUITestCase: XCTestCase {
     /// (stop-on-failure leaves the app untouched until teardown), for review.
     func attachFailureScreenshotIfFailed() {
         guard let run = testRun, run.failureCount + run.unexpectedExceptionCount > 0, session != nil else { return }
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        guard let shot = VocelloUIScreenshot.foregroundCapture(app) else { return }
+        let attachment = XCTAttachment(screenshot: shot)
         attachment.name = "failure-\(name)"
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -314,9 +315,7 @@ class VocelloiOSUITestCase: XCTestCase {
         launchProcess(additionalEnvironment: additionalEnvironment, additionalArguments: additionalArguments)
         completeVisibleOnboardingIfNeeded()
         XCTAssertTrue(VocelloUIWait.exists(element(VocelloiOSTab.studio.identifier), timeout: 30))
-        // Fail fast, with a full-screen screenshot, when a system alert or
-        // overlay is covering the app instead of surfacing later as cryptic
-        // "not hittable" timeouts.
+        // Fail on an obstruction at launch, before later "not hittable" timeouts.
         VocelloUIWait.assertForegroundUnobstructed(
             app,
             probe: element(VocelloiOSTab.studio.identifier)

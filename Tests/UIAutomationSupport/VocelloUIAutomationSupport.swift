@@ -279,6 +279,7 @@ public final class VocelloUIApplicationSession {
         environment: [String: String],
         arguments: [String] = []
     ) {
+        VocelloUIFailureEvidence.observedApp = nil
         app.terminate()
         app.launchEnvironment = environment
         #if os(macOS)
@@ -297,6 +298,7 @@ public final class VocelloUIApplicationSession {
     }
 
     public func terminate() {
+        if VocelloUIFailureEvidence.observedApp === app { VocelloUIFailureEvidence.observedApp = nil }
         app.terminate()
     }
 }
@@ -332,10 +334,12 @@ public enum VocelloUIFailureEvidence {
                 activity.add(attachment)
             }
             #else
-            let desktop = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            desktop.name = "desktop-at-failure"
-            desktop.lifetime = .keepAlways
-            activity.add(desktop)
+            if let app = observedApp, let shot = VocelloUIScreenshot.foregroundCapture(app) {
+                let attachment = XCTAttachment(screenshot: shot)
+                attachment.name = "app-at-failure"
+                attachment.lifetime = .keepAlways
+                activity.add(attachment)
+            }
             #endif
 
             if let app = observedApp {
@@ -1081,6 +1085,15 @@ public enum VocelloUIScreenshot {
         guard eligible() else { return nil }
         return screenshot
     }
+    #else
+    /// The Home Screen, another app or a lock screen can replace the test target
+    /// during a background transition. Never fall back to the whole device screen.
+    static func foregroundCapture(_ app: XCUIApplication) -> XCUIScreenshot? {
+        guard app.state == .runningForeground else { return nil }
+        let image = app.screenshot()
+        guard app.state == .runningForeground else { return nil }
+        return image
+    }
     #endif
 
     public static func attach(
@@ -1091,8 +1104,9 @@ public enum VocelloUIScreenshot {
         #if os(macOS)
         attach(app.windows.firstMatch, named: name, lifetime: lifetime)
         #else
+        guard let shot = foregroundCapture(app) else { return }
         XCTContext.runActivity(named: "Screenshot: \(name)") { activity in
-            let attachment = XCTAttachment(screenshot: app.screenshot())
+            let attachment = XCTAttachment(screenshot: shot)
             attachment.name = name
             attachment.lifetime = lifetime
             activity.add(attachment)

@@ -391,8 +391,11 @@ fresh process, presses Home while model work is visibly in flight, waits 15 s an
   take's load and warm).
 
 The process must still be running after every dwell and the crash delta must stay empty. Each test
-attaches what every pass observed and fails when no pass left with the work in flight. Interrupted
-takes are discarded, so no smoke diagnostics are gated.
+records what each pass observed and fails when no pass left with the work in flight. The Clone
+test reads one readiness label per poll. If no expected state appears, it reports the observed
+categories and fails before pressing Home. A fast Ready or live preview can still trigger the
+next planned pass, up to three. On return, the Clone selector and status must be hittable before
+capture. Interrupted takes are discarded, so no smoke diagnostics are gated.
 
 The long-form acceptance fixture removes its final separator space before entry so exact joined
 History comparisons use canonical input. Do not normalize the observed player value or ignore
@@ -557,6 +560,11 @@ scenario. What XCUITest cannot drive stays the maintainer's, by hand:
 
 Vocello never uses or operates iPhone Mirroring. The iOS `ui-preflight` passively checks for
 interference and refuses a lane if Mirroring is open, even if CoreDevice reports an unlocked phone.
+
+The development `VocelloiOSUI` scheme keeps explicit test attachments and discards automatic
+screen captures. A failure after Home or app termination could otherwise include unrelated
+content. Failure screenshots require the app to be in the foreground before and after capture.
+Treat older and other schemes' automatic frames as private and skip any whose scope is uncertain.
 
 After every XCUITest lane, review `<run>/screenshots/` (readable names, `index.json` with the
 test, time and failure flag), report-only: each failure frame and each named state the row asserts,

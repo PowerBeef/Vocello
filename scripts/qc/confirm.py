@@ -56,6 +56,42 @@ def is_clone(take: dict[str, Any]) -> bool:
     return take.get("mode") == "clone" or bool(take.get("reference"))
 
 
+def replay_manifest(layout: Layout, batches: list[str]) -> dict[str, Any]:
+    """Rebuild a private scoring list from exact synthetic copies without reading the verdicts.
+
+    The original generation directory can expire before the offline evaluators change.
+    Keep each original token so a later evaluation can join the same blind judgement.
+    Never consult a stale audio path or substitute an unverified recording.
+    """
+    if not batches or len(set(batches)) != len(batches):
+        raise ConfirmError("replay needs one or more distinct confirmation batches")
+    root = layout.private.resolve() / "confirm"
+    replay: dict[str, dict[str, Any]] = {}
+    for name in batches:
+        batch = label.load_batch(layout, name)
+        items, takes = batch.get("items"), batch.get("takes")
+        if (batch.get("kind") != CONFIRM_KIND or batch.get("batch") != name
+                or not isinstance(items, list) or not items or not isinstance(takes, dict)
+                or len(items) != len(takes)):
+            raise ConfirmError("incomplete or invalid confirmation batch")
+        for index, item in enumerate(items):
+            token = item.get("takeToken") if isinstance(item, dict) else None
+            take = takes.get(token) if isinstance(token, str) else None
+            if (not token or token in replay or not isinstance(take, dict) or take.get("token") != token
+                    or item.get("token") != label.label_token(name, 0, token, 0)
+                    or type(item.get("order")) is not int or item["order"] != index):
+                raise ConfirmError("missing, duplicate or inconsistent confirmation identity")
+            if (take.get("mode") not in ("custom", "design") or take.get("control") or is_clone(take)
+                    or take.get("referenceSHA256") or take.get("referenceText")):
+                raise ConfirmError("replay accepts only synthetic Built-in Voice or Voice Design takes")
+            copy = root / name / f"{index + 1}.wav"
+            if (copy.resolve() != copy or not copy.is_file()
+                    or store.audio_sha256(copy) != take.get("audioSHA256")):
+                raise ConfirmError("missing or changed confirmation audio")
+            replay[token] = dict(take, audio=str(copy))
+    return {"schema": store.TAKES_SCHEMA, "source": "confirm-replay", "takes": list(replay.values())}
+
+
 def sent_takes(layout: Layout) -> set[str]:
     """The takes never to send again: every take a confirm batch has sent, answered or not (an
     unanswered take stays answerable in its own batch), and every take labelled in any other batch

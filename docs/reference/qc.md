@@ -1,15 +1,21 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-12
-summary: Offline QC v2 runner locks, coverage, strict gate exits and historical calibration, with the separate RF-72 multimodal advisory protocol.
+reviewed: 2026-12-13
+summary: Offline QC v2 coverage and calibration, RF-57 paired and exact Metal 4 screens, and separate RF-72 advisory evidence.
 sourceOfTruth:
   - scripts/qc.py
+  - scripts/qc/confirm.py
+  - scripts/qc/language.py
   - scripts/qc/lanes.py
   - scripts/qc/multimodal.py
+  - scripts/quality_screen.py
+  - scripts/lib/quality_parity.py
+  - config/quality-screens.json
   - config/qc/models.json
   - config/qc/detectors.json
   - config/qc/thresholds-v1.json
+  - config/qc/thresholds-v2.json
   - config/qc/multimodal-rubric-v1.json
   - benchmarks/qc/multimodal-eval-v1.json
 ---
@@ -40,9 +46,13 @@ it does not establish native accent, naturalness or emotion compliance. Failures
 execution errors 2 and qualified warnings 3. `--legacy-exit` explicitly requests historical
 0/1/2/3 exit behavior; its report still discloses coverage and cannot grant quality acceptance.
 
-Scoring identity now includes coverage and narrow phonetic evidence code. Frozen thresholds
-are unchanged; their old scoring hashes do not qualify the new implementation. Recalibration
-requires a new threshold/evaluation identity and held-out evidence, never an edited old hash.
+Scoring identity includes coverage and narrow phonetic evidence code. The December 13
+recalibration in `thresholds-v2.json` used all 1,600 original recordings with the same
+speaker-family split, 0.99 quantile and minimum of 150 per language. All 56 detector and
+language tables, cutoffs and check results agree with v1. The optional generated-pool
+rates are absent because those original paths expired. Japanese and Russian still lack
+human controls. Preserve historical hashes and pair each new calibration with its own
+evaluation. A matching table alone cannot qualify a decision boundary.
 The 2026-10-10 generation quality investigation (archived in git history) explains
 the calibration, domain and human-confirmation limits.
 
@@ -440,6 +450,19 @@ The thresholds file (`vocello.qc.thresholds/2`, `method: "human-reference"`) rec
 
 With 150 controls per language, a check half holds about 75 recordings, and a warn needs no human false alarm there (one in 75 bounds the rate at 7.2%); 300 controls per language allow up to three in 150.
 
+### Replaying retained confirmations
+
+The private blind copies can survive the original generation directory. For a new
+offline evaluation, pass the exact batch names from the earlier evaluation's
+`labelSet.batches` to `scripts/dev.sh qc confirm replay --name NAME --batches BATCH ...`.
+This creates `build/private/qc/manifests/NAME.takes.json`. It verifies every original
+token, batch position and WAV digest. It refuses missing clips, references, controls,
+unexpected modes, redirected files and duplicate identities. It never reads verdicts
+or regenerates a take. Use the new manifest with the `qc-takes` lane, retain the new run ID,
+and pass that run to `eval --runs` after committing a new calibration. Record the reason for
+reusing historical judgments during calibration. The same judgments cannot establish
+independent confirmation of a new detector or a new device.
+
 ## Chat confirmation
 
 **Historical workflow.** The maintainer closed this exercise in October 2026. The following
@@ -523,6 +546,14 @@ Each fitted detector earns a level per language:
 
 ## Lanes
 
+The language adapter takes the stopping reason from the same Mac engine row or iPhone
+completion record as the verified WAV. It requires a unique generation ID. A missing
+historical stopping reason stays unknown. Never infer EOS from a successful diagnostic.
+Rebuild the manifest from the original run plan and matching local evidence when
+rescoring older recordings. Keep the original run and give the new assessment its own ID.
+Gaps shorter than the 400 ms excerpt minimum have no excerpt-phone measurement. Keep
+these missing inputs visible even when every recognizer completed.
+
 The `lanes` map of `config/qc/detectors.json` names each lane's roles. `run` runs them by default; a lane the map does not name, such as `pool`, runs every role. A lane's gate reads only the detectors with a feature it can measure, from the WAV alone or from the roles it runs, and the clone detectors only in `clone-lane` (`gateLanes`); the others stay report-only in that lane. A take marked `control` (a negative control, or a human recording) is scored and flagged, but always at report-only.
 
 **Human controls.** `controls build` samples human read speech from the extracted speaker corpora (by default all eight languages of the table above; 200 per language, at most 5 clips per speaker; see [the corpora per language](#calibration-on-human-controls)), and `run --lane controls` scores it with the qc-takes roles. The controls lane feeds `calibrate` only, never `fit`, `queue`, `confirm` or norms. `controls report` gives each detector's flag rate on the controls beside the generated takes': a provisional rule should flag at most 5% of human recordings per language before it is trusted, and a fit should sit above the controls' own floor (human French has a median ZIPA phone error rate of 0.15).
@@ -552,6 +583,58 @@ The `lanes` map of `config/qc/detectors.json` names each lane's roles. `run` run
 **Spoken content.** The language lanes' two families are Qwen3-ASR (`asrA`, family `qwen3-asr`) and Whisper large-v3 (`asrB`, family `whisper`). Both transcribe a take with neither its script nor its language, so a take in the wrong language fails the language channel. The two must meet each take's outcome on both channels (`lib.language_metrics.qc_take_verdict`); the negative control, a pinned hint over a script in another language, is a language control. The publisher re-scores every transcript, and language records carry the `qcQwen3Asr*` and `qcWhisper*` take metrics (language measurement version 6).
 
 **Clone fidelity.** `qc.fidelity` reads the run's results per take: the register shift from the reference (signed semitones) on the frames where FCPE and SwiftF0 agree, through `qc.pitch.summarize`, and the ReDimNet2+ similarity of the whole take and of its least similar window to the reference embedding.
+
+## Exact Metal 4 comparisons
+
+Before an optimization that can affect samples, run the `transparent` rule on
+`metal4-parity-single` (144 Built-in Voice and Voice Design takes) and
+`metal4-parity-clone` (192 requests against 48 corpus voices). The screens inherit the
+existing populations. The rule in `config/quality-screens.json` freezes the two seed
+sets and statistical margins. The baseline, repeat and noise arms all use the same
+clean optimized binary. The candidate must have a distinct commit and executable.
+Run the ordinary [host preflight](tooling-and-evidence.md) before declaring lead-only.
+
+Use separate new directories `BASE` and `NOISE` under the private Mac quality-screen
+artifacts for each `SCREEN`. Set `PY` to the repository-selected interpreter. The
+comparison requires the original arms and rechecks the noise report against its source.
+
+```sh
+"$PY" scripts/quality_screen.py plan --screen "$SCREEN" --seed-set 40 --out "$BASE"
+"$PY" scripts/quality_screen.py plan --screen "$SCREEN" --seed-set 41 --out "$NOISE"
+QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py run --plan "$BASE/plan.json" --arm base
+QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py run --plan "$BASE/plan.json" --arm repeat
+"$PY" scripts/quality_screen.py compare --run "$BASE" --a base --b repeat --expect identical
+QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py run --plan "$NOISE/plan.json" --arm noise
+QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py score --run "$BASE" --arm base
+QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py score --run "$NOISE" --arm noise
+"$PY" scripts/quality_screen.py compare --run "$BASE" --a base --b noise --expect noise --b-run "$NOISE"
+```
+
+The noise comparison writes `floorCheck` and exits 1 for a missing or excessive bound.
+Require a passed floor before trying the candidate. Use a fresh arm name for each committed candidate and rebuild with
+`scripts/build.sh cli-optimized` first.
+
+```sh
+QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py run --plan "$BASE/plan.json" --arm "$CANDIDATE"
+QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py score --run "$BASE" --arm "$CANDIDATE"
+"$PY" scripts/quality_screen.py compare --run "$BASE" --a base --b "$CANDIDATE" \
+  --rule transparent --repeat repeat --floor "$BASE/compare-base-vs-noise.json" --noise-run "$NOISE"
+```
+
+The driver enables `QWENVOICE_METAL4_PARITY=1` as the sole override for these internal
+builds. The bridge hashes the assembled prompt, Clone speaker embedding and reference
+codes, complete groups of 16 generated codes, entropy and EOS probability through the
+terminal EOS step, suppression onset, finite FP32 decoder samples and the closed unmarked
+WAV. The comparison checks each published file against its own sampling receipt,
+24 kHz mono PCM16 samples, provenance declaration and Fast QC. It compares the marked
+samples independently of creation time. This check does not detect a watermark by sound.
+Keep the private WAVs, per-take digests and request data local.
+
+`MATCH` applies only to this hardware, toolchain and workload. Every refusal must recur
+on the same request. A difference rejects transparency even if the final waveform agrees.
+An operational error, missing evidence, inadequate metric coverage or excessive noise
+prevents a match. Run the strict QC v2 gate separately and measure performance with
+parity collection disabled.
 
 ## Paired screens for a change that alters samples
 

@@ -643,6 +643,79 @@ for index, row in enumerate(rows):
         XCTAssertEqual(decoded.metal4SubmissionProfile?.requestedTimestampHeap, true)
     }
 
+    func testParityDigestsRequireOptInAndDistinguishEachBoundary() throws {
+        let stage = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: stage) }
+        try Data([1, 2]).write(to: stage)
+        func notes(
+            debug: String = "1", enabled: String = "1", prompt: Float? = 1, speaker: Float = 2,
+            code: Int32 = 0, audio: Float = 0, width: Int = 16, reference: Int32? = nil,
+            entropy: [Float] = [1, 2], eos: [Float] = [0, 1], suppressedAt: Int? = nil
+        ) -> [String: String] {
+            let diagnostics = Metal4SynthesisDiagnostics(
+                clock: .init(), captureRequested: false,
+                environment: ["QWENVOICE_DEBUG": debug, "QWENVOICE_METAL4_PARITY": enabled]
+            )
+            if let prompt {
+                diagnostics.recordPrompt(.init(
+                    inputEmbeddings: [prompt], seqLen: 1, trailingTextEmbeddings: [[0]],
+                    ttsPadEmbedding: [0], refCodes: nil, refFrameCount: 0, targetTokenCount: 1,
+                    prefixCacheHit: false
+                ))
+            }
+            return diagnostics.parityNotes(
+                result: .init(
+                    audio: [audio], sampleRate: 24_000, codes: [Array(repeating: code, count: width)],
+                    entropies: entropy, eosProbabilities: eos, finishReason: .endOfSequence, prefillSeqLen: 1,
+                    targetTokenCount: 1, eosSuppressionStartFrame: suppressedAt, prefillMilliseconds: 0, decodeMilliseconds: 0,
+                    mimiMilliseconds: 0, watermarkMilliseconds: 0, totalMilliseconds: 0
+                ),
+                mode: .voiceClone(.init(
+                    speakerEmbedding: [speaker], refCodes: reference.map { Array(repeating: $0, count: 16) },
+                    refFrameCount: reference == nil ? 0 : 1, refText: reference == nil ? nil : "Fixture",
+                    iclMode: reference != nil
+                )), stagingURL: stage
+            )
+        }
+        XCTAssertEqual(notes(debug: "0"), [:])
+        XCTAssertEqual(notes(enabled: "0"), [:])
+        let original = notes()
+        guard RuntimeDebugGate.internalDiagnosticsAvailable else {
+            XCTAssertTrue(original.isEmpty)
+            return
+        }
+        XCTAssertEqual(original["metal4Parity"], "v1")
+        XCTAssertEqual(original["metal4PrefillRows"], "1")
+        XCTAssertEqual(original["metal4TargetTokens"], "1")
+        XCTAssertEqual(original["metal4ReferenceFrames"], "0")
+        XCTAssertEqual(notes(), original)
+        for invalid in [notes(prompt: nil), notes(prompt: .nan), notes(speaker: .nan),
+                        notes(entropy: [1]), notes(eos: [0]), notes(entropy: [1, .infinity]),
+                        notes(eos: [0, .nan]), notes(suppressedAt: -1), notes(suppressedAt: 2),
+                        notes(audio: .infinity), notes(width: 15)] {
+            XCTAssertEqual(invalid, ["metal4Parity": "incomplete"])
+        }
+        let reference = notes(reference: 0)
+        XCTAssertEqual(reference["metal4ReferenceFrames"], "1")
+        let changedReference = notes(reference: 1)
+        XCTAssertEqual(changedReference.keys.filter { changedReference[$0] != reference[$0] }, ["metal4ReferenceSHA256"])
+        try FileManager.default.removeItem(at: stage)
+        XCTAssertEqual(notes(), ["metal4Parity": "incomplete"])
+        try Data([1, 3]).write(to: stage)
+        let changedStage = notes()
+        try Data([1, 2]).write(to: stage)
+        for (field, changed) in [
+            ("Prompt", notes(prompt: Float(1).nextUp)), ("Reference", notes(speaker: Float(2).nextUp)),
+            ("Introspection", notes(entropy: [1, Float(2).nextUp])),
+            ("Introspection", notes(eos: [0, Float(1).nextDown])), ("Introspection", notes(suppressedAt: 0)),
+            ("Codes", notes(code: 1)), ("Decoder", notes(audio: -0.0)), ("Unmarked", changedStage)
+        ] {
+            let key = "metal4\(field)SHA256"
+            XCTAssertEqual(original[key]?.count, 64)
+            XCTAssertEqual(changed.keys.filter { changed[$0] != original[$0] }, [key])
+        }
+    }
+
     func testMetal4AllocationsCoverPreviewlessDecodeAndIsolateBatchMarking() throws {
         typealias Tracker = Metal4GenerationBridge.AllocatorStageTracker
         let snapshot: @Sendable () -> NativeMLXMemorySnapshot = {

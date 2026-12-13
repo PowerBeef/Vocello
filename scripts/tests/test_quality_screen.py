@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -726,6 +727,153 @@ class FloorTests(unittest.TestCase):
         self.assertEqual(screen.decide(summary, rule, None)["verdict"], "INCONCLUSIVE")
 
 
+class ExactOutputTests(unittest.TestCase):
+    def test_full_registered_single_population_and_distinct_seed_sets(self):
+        definition = screen.load_screen("metal4-parity-single")
+        original = screen.build_plan(screen.load_screen("single"), 40)
+        plans = [screen.build_plan(definition, seed) for seed in (40, 41)]
+        self.assertEqual(len(plans[0]["takes"]), 144)
+        self.assertEqual([take["text"] for take in plans[0]["takes"]], [take["text"] for take in original["takes"]])
+        self.assertTrue(screen.same_takes_other_seeds(*plans))
+        for plan in plans:
+            screen.require_parity_plan(definition, plan)
+        with self.assertRaises(screen.ScreenError):
+            screen.require_parity_plan(definition, screen.build_plan(definition, 40, ["custom-english"]))
+        with self.assertRaises(screen.ScreenError):
+            screen.require_parity_plan(definition, screen.build_plan(definition, 42))
+
+    @staticmethod
+    def wav(pcm: bytes, *, declared: bool = True) -> bytes:
+        def chunk(name, body):
+            return name + struct.pack("<I", len(body)) + body + b"\x00" * (len(body) % 2)
+        info = b"AI-generated audio; generator=Vocello; engine=Qwen3-TTS; model=test; mode=clone"
+        if declared:
+            info += b"; marking=AudioSeal:0x56C0"
+        fmt = struct.pack("<HHIIHH", 1, 1, 24000, 48000, 2, 16)
+        return chunk(b"RIFF", b"WAVE" + chunk(b"fmt ", fmt) + chunk(b"data", pcm)
+                     + chunk(b"LIST", b"INFO" + chunk(b"ICMT", info + b"\x00")))
+
+    def test_wav_is_bound_to_receipt_format_pcm_and_declaration(self):
+        payload = b"\x00\x01"
+        def verify(data: bytes, pcm: bytes = payload):
+            return screen.parity.verify_wav(data, file_digest=hashlib.sha256(data).hexdigest(),
+                                            pcm_digest=hashlib.sha256(pcm).hexdigest(), model="test", mode="clone")
+        self.assertEqual(verify(self.wav(payload)), 1)
+        for data in (self.wav(payload, declared=False), self.wav(b"ab"), self.wav(payload)[:-1],
+                     self.wav(payload).replace(b"model=test", b"model=else")):
+            with self.assertRaises(screen.parity.ParityError):
+                verify(data)
+
+    def test_parity_rejects_changed_code_with_equal_audio_and_rechecks_its_floor(self):
+        definition = screen.load_screen("metal4-parity-clone")
+        switch = screen.parity.SWITCH
+        context = {"schema": 1, "architecture": "arm64", "chip": "test", "osBuild": "build", "xcode": "test",
+                   "screenSHA256": screen.parity.digest(definition)}
+        runners = {key: "c" * 64 for key in (*screen.ASR_MODELS, screen.SPEAKER_MODEL)}
+
+        def plan_for(_, seed):
+            plan = {"screen": definition["name"], "screenVersion": 1, "mode": "clone", "variant": "speed",
+                    "seedSet": seed, "voices": [], "takes": [{"takeID": "one", "voice": "s", "seed": seed}]}
+            return dict(plan, planSHA256=screen.sha256_text(json.dumps(plan, sort_keys=True, ensure_ascii=False)))
+
+        def put(root, name, *, seed=40, build="a", changed=None, missing=None):
+            plan = plan_for(definition, seed)
+            folder = root / "arms" / name
+            screen.write_json(root / "plan.json", plan)
+            common = {"arm": name, "planSHA256": plan["planSHA256"]}
+            screen.write_json(folder / "arm.json", dict(common, complete=True, environment={switch: "1"},
+                              optimization="-O", executableSHA256=build * 64, commit=build * 40, dirtyPaths=0,
+                              activeOverrideKeys=[switch], parity=context))
+            pcm = struct.pack("<H", seed)
+            wav = self.wav(pcm)
+            (folder / "wav").mkdir(exist_ok=True)
+            (folder / "wav/one.wav").write_bytes(wav)
+            generated = dict(row("one", digest=hashlib.sha256(pcm).hexdigest()), seed=seed, wav="wav/one.wav",
+                             finishReason="eos", generatedCodeCount=10, generationID=name)
+            screen.write_json(folder / "takes.json", {"arm": name, "takes": [generated]})
+            screen.write_json(folder / "scores.json", dict(common, runners=runners,
+                              takesSHA256=screen.sha256_file(folder / "takes.json"), scores={"one": score(.8, .1, .2)}))
+            receipt = {"seed": seed, "seedSource": "requested", "samplingPolicy": {"effectiveSeed": seed},
+                       "normalizedTargetTextDigest": "a" * 64, "normalizedReferenceAudioDigest": "b" * 64,
+                       "speechTokenizerDigest": "c" * 64, "modelIntegrityManifestDigest": "d" * 64, "modelID": "test"}
+            notes = {"metal4Parity": "v1", "samplingSeedAgreement": "matched", "samplingObservedSeed": str(seed),
+                     "metal4PrefillRows": "27", "metal4TargetTokens": "2", "metal4ReferenceFrames": "12",
+                     "samplingPlannedSeed": str(seed), "samplingAlgorithmVersion": "2", "deviceClass": "fixture",
+                     "deviceClassForced": "false", "inferenceBackend": "metal4",
+                     "samplingWAVDigest": hashlib.sha256(wav).hexdigest()}
+            for key in screen.parity.FIELDS:
+                notes[f"metal4{key.title()}SHA256"] = ("e" if key == changed else "f") * 64
+            if missing:
+                notes.pop(missing, None)
+            record = {"generationID": name, "notes": notes, "modelID": "test", "requestReceipt": receipt,
+                      "mode": "clone", "finishReason": "eos", "outputMetrics": {"atomicallyPublished": True},
+                      "audioQC": {"verdict": "pass", "writtenOutputVerdict": "pass"},
+                      "timingsMS": {"qwen_generated_code_count": 10},
+                      "summary": {"runEnvironment": {"runtimeDebugProvenance": {"activeOverrideKeys": [switch]}}}}
+            log = folder / "data/diagnostics/engine/generations.jsonl"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text(json.dumps(record) + "\n")
+
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(screen, "build_plan", side_effect=plan_for), \
+                mock.patch.object(screen, "scoring_identities", return_value=({}, runners)), \
+                mock.patch.object(screen, "BOOTSTRAP_RESAMPLES", 10), mock.patch("builtins.print"):
+            first, second = Path(temp) / "first", Path(temp) / "second"
+            put(first, "base")
+            put(first, "repeat")
+            put(second, "noise", seed=41)
+            put(first, "candidate", build="b")
+            command = ["compare", "--run", str(first), "--a", "base", "--b"]
+            self.assertEqual(screen.main([*command, "base", "--expect", "identical"]), 2)
+            self.assertEqual(screen.main([*command, "repeat", "--expect", "identical"]), 0)
+            self.assertEqual(screen.main([*command, "noise", "--b-run", str(second), "--expect", "noise"]), 0)
+            floor = first / "compare-base-vs-noise.json"
+            compare = [*command, "candidate", "--rule", "transparent", "--repeat", "repeat",
+                       "--floor", str(floor), "--noise-run", str(second)]
+            output = first / "compare-base-vs-candidate.json"
+            self.assertEqual(screen.main(compare), 0)
+            self.assertEqual(screen.read_json(output)["verdict"], "MATCH")
+            folder = first / "arms" / "candidate"
+            log = folder / "data/diagnostics/engine/generations.jsonl"
+            screen.parity.preserve_records(folder, 48)
+            record = log.read_bytes()
+            screen.parity.preserve_records(folder, 49)
+            self.assertFalse(log.exists())
+            self.assertEqual(screen.main(compare), 0)
+            log.write_bytes(record)
+            self.assertEqual(screen.main(compare), 2)
+            with self.assertRaises(screen.parity.ParityError):
+                screen.parity.preserve_records(folder, 49)
+            log.with_name("generations-panel-48.jsonl").unlink()
+            for stage in screen.parity.FIELDS:
+                put(first, "candidate", build="b", changed=stage)
+                self.assertEqual(screen.main(compare), 1)
+                result = screen.read_json(output)
+                self.assertEqual((result["verdict"], result["firstDifferences"]), ("REJECT", {stage: 1}))
+            put(first, "candidate", build="b", missing="metal4CodesSHA256")
+            self.assertEqual(screen.main(compare), 2)
+            put(first, "candidate", build="b", missing="metal4PrefillRows")
+            self.assertEqual(screen.main(compare), 2)
+            put(first, "candidate", build="b")
+            put(first, "repeat", changed="decoder")
+            self.assertEqual(screen.main(compare), 2)
+            put(first, "repeat")
+            proof = screen.read_json(floor)
+            proof["summary"]["metrics"]["speakerSimilarity"]["interval95"] = [-.01, .01]
+            screen.write_json(floor, proof)
+            self.assertEqual(screen.main(compare), 2)
+            noisy = second / "arms/noise/scores.json"
+            data = screen.read_json(noisy)
+            data["scores"]["one"]["speakerSimilarity"] = 0.1
+            screen.write_json(noisy, data)
+            self.assertEqual(screen.main([*command, "noise", "--b-run", str(second), "--expect", "noise"]), 1)
+            self.assertFalse(screen.read_json(floor)["floorCheck"]["passed"])
+            self.assertEqual(screen.main(compare), 1)
+            self.assertEqual(screen.read_json(output)["verdict"], "INCONCLUSIVE")
+            data["scores"]["one"]["errorRate"].pop(WHISPER)
+            screen.write_json(noisy, data)
+            self.assertEqual(screen.main(compare), 2)
+
+
 class ArmTests(unittest.TestCase):
     def test_identity_rejects_swapped_and_changed_refusals_and_operational_failures(self):
         plan = plan_of(3, 1)
@@ -773,6 +921,20 @@ class ArmTests(unittest.TestCase):
             read.return_value = receipt
             with self.assertRaises(screen.ScreenError):
                 screen.require_screen_build(binary, dict(arm, dirtyPaths=1))
+
+    def test_optimized_arm_rechecks_binary_and_checkout_before_completing(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(screen, "git_value") as git:
+            binary = Path(temp) / "vocello"
+            binary.write_bytes(b"before")
+            arm = dict(commit="same", optimization="-O", executableSHA256=screen.sha256_file(binary))
+            git.side_effect = ["same", ""]
+            screen.verify_arm_end(arm, binary)
+            for source in (["changed"], ["same", "dirty"], ["same", ""]):
+                git.side_effect = source
+                if source == ["same", ""]:
+                    binary.write_bytes(b"after")
+                with self.assertRaises(screen.ScreenError):
+                    screen.verify_arm_end(arm, binary)
 
     def test_check_arm_membership_seed_and_scores(self):
         with tempfile.TemporaryDirectory() as temp:

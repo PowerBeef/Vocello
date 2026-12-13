@@ -331,9 +331,19 @@ def cmd_calibrate(args: argparse.Namespace, layout: Layout) -> int:
 
 
 def cmd_confirm(args: argparse.Namespace, layout: Layout) -> int:
-    from qc import confirm
+    from qc import confirm, label, store
 
     try:
+        if args.action == "replay":
+            if not label.BATCH_NAME_RE.fullmatch(args.name):
+                raise confirm.ConfirmError("choose a simple manifest name")
+            path = layout.private / "manifests" / f"{args.name}.takes.json"
+            if path.exists() or path.is_symlink():
+                raise confirm.ConfirmError("manifest exists, choose a new name")
+            manifest = confirm.replay_manifest(layout, args.batches)
+            store.write_json_atomic(path, manifest)
+            print(f"qc confirm: verified {len(manifest['takes'])} synthetic copies in {path.name}")
+            return EXIT_OK
         if args.action == "next":
             result = confirm.next_batch(layout, args.run, n=args.n, languages=_csv(args.languages), name=args.name,
                                         mix_agreement=args.mix_agreement, unflagged=args.unflagged)
@@ -608,6 +618,9 @@ def build_parser() -> argparse.ArgumentParser:
                               help="half takes two or more detectors flagged, half takes one flagged, shuffled")
     confirm_next.add_argument("--unflagged", type=int, default=0,
                               help="also send this many takes no detector flagged, shuffled in (the base rate)")
+    replay = confirm_actions.add_parser("replay", help="verify retained synthetic copies for offline rescoring")
+    replay.add_argument("--batches", nargs="+", required=True, help="the original confirmation batches")
+    replay.add_argument("--name", required=True, help="new manifest name under build/private/qc/manifests")
     confirm_record = confirm_actions.add_parser("record", help="record the maintainer's answers as labels")
     confirm_record.add_argument("--batch", required=True)
     confirm_record.add_argument("--answers", required=True, help='per take: x unusable, u usable, ? unsure, '

@@ -468,17 +468,20 @@ public final class Metal4Qwen3Synthesizer {
     /// completion. Frame indices and decoded ranges exclude reference priming.
     public struct SynthesisObserver: Sendable {
         let allCodeGroups: Bool
+        let onPrompt: (@Sendable (Metal4Qwen3PromptInputs) -> Void)?
         let onCodeGroup: @Sendable ([Int32]) -> Void
         let onDecode: @Sendable (_ frameEndExclusive: Int, _ sampleCount: Int) -> Void
         let beforeStateRelease: (@Sendable (_ decoderKVCapacity: Int) -> Void)?
 
         public init(
             allCodeGroups: Bool = false,
+            onPrompt: (@Sendable (Metal4Qwen3PromptInputs) -> Void)? = nil,
             beforeStateRelease: (@Sendable (_ decoderKVCapacity: Int) -> Void)? = nil,
             onCodeGroup: @escaping @Sendable ([Int32]) -> Void,
             onDecode: @escaping @Sendable (Int, Int) -> Void
         ) {
             self.allCodeGroups = allCodeGroups
+            self.onPrompt = onPrompt
             self.beforeStateRelease = beforeStateRelease
             self.onCodeGroup = onCodeGroup
             self.onDecode = onDecode
@@ -506,6 +509,7 @@ public final class Metal4Qwen3Synthesizer {
         let stepLog = Metal4Qwen3Signposts.makeStepLog()
         wake()
         let prompt = try assemblePrompt(for: request)
+        observer?.onPrompt?(prompt)
         if isCancelled?() == true { throw CancellationError() }
 
         let cacheMode: Metal4TalkerEngine.KVCacheMode = if let w = request.kvWindow {
@@ -774,9 +778,11 @@ public final class Metal4Qwen3Synthesizer {
         // 1. Assemble all prompts up front (fast embedding lookups; fails closed before batch compute).
         var prompts: [Metal4Qwen3PromptInputs] = []
         prompts.reserveCapacity(requests.count)
-        for req in requests {
+        for (index, request) in requests.enumerated() {
             if isCancelled?() == true { throw CancellationError() }
-            prompts.append(try assemblePrompt(for: req))
+            let prompt = try assemblePrompt(for: request)
+            observer(for: index)?.onPrompt?(prompt)
+            prompts.append(prompt)
         }
 
         struct ActiveSlotState {

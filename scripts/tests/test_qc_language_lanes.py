@@ -195,7 +195,7 @@ class LanguageBenchTakesTests(unittest.TestCase):
         rows = []
         for index, planned in enumerate(self.plan["takes"]):
             path = write_wav(wav_dir / f"{planned['cellID']}.wav", value=100 + index)
-            rows.append({"generationID": f"{planned['cellID']}-gen", "notes": {
+            rows.append({"generationID": f"{planned['cellID']}-gen", "finishReason": "eos", "notes": {
                 "benchRunID": self.run_id, "benchCell": planned["cellID"],
                 "samplingWAVDigest": store.sha256_file(path)}})
         engine = self.root / "diagnostics/engine/generations.jsonl"
@@ -208,6 +208,7 @@ class LanguageBenchTakesTests(unittest.TestCase):
         manifest = language.build_takes(platform="macos", run_id=self.run_id, plan=self.plan_path, corpus=CORPUS,
                                         diagnostics=self.root / "diagnostics", wav_dir=wav_dir)
         self.assertEqual(manifest["schema"], store.TAKES_SCHEMA)
+        self.assertEqual({t["finishReason"] for t in manifest["takes"]}, {"eos"})
         self.assertEqual((manifest["kind"], manifest["platform"], manifest["source"]),
                          ("language-bench", "macos", self.run_id))
         takes = {take["languageBench"]["cellID"]: take for take in manifest["takes"]}
@@ -238,6 +239,7 @@ class LanguageBenchTakesTests(unittest.TestCase):
             output = write_wav(diagnostics / child / "output.wav", value=200 + index)
             (diagnostics / child / "device-diagnostics-done.json").write_text(json.dumps({
                 "runID": child, "status": "ok", "generationID": f"{child}-gen",
+                **({"finishReason": "max_tokens"} if not index else {}),
                 "outputEvidence": {"sha256": store.sha256_file(output)}}))
         manifest = language.build_takes(platform="ios", run_id=self.run_id, plan=self.plan_path, corpus=CORPUS,
                                         diagnostics=diagnostics)
@@ -245,6 +247,16 @@ class LanguageBenchTakesTests(unittest.TestCase):
         self.assertEqual(manifest["takes"][0]["languageBench"]["generationID"],
                          f"{self.plan['takes'][0]['childRunID']}-gen")
         self.assertEqual(language.LANES["ios"], "ios-language-bench")
+        self.assertEqual([t["finishReason"] for t in manifest["takes"]], ["max_tokens"] + [None] * 6)
+        first, second = self.plan["takes"][:2]
+        path = diagnostics / second["childRunID"] / "device-diagnostics-done.json"
+        original = store.read_json(path)
+        for change in ({"generationID": ""}, {"generationID": f"{first['childRunID']}-gen".upper()},
+                       {"finishReason": "unknown"}):
+            with self.subTest(change=change), self.assertRaises(language.LanguageBenchError):
+                store.write_json_atomic(path, dict(original, **change))
+                language.build_takes(platform="ios", run_id=self.run_id, plan=self.plan_path, corpus=CORPUS,
+                                     diagnostics=diagnostics)
 
 
 class LanguageEvidenceTests(unittest.TestCase):

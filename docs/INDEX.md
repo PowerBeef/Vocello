@@ -38,7 +38,7 @@
 - [native-engineering.md](reference/native-engineering.md): Native engineering rules for the Metal 4 runtime, macOS, iOS, Swift isolation and the separate synthetic and product test lanes.
 - [performance-guide.md](reference/performance-guide.md): Swift 6 and Metal 4 performance on main, from host isolation, command submission and mapped weights to measurement, profiling, memory qualification and promotion.
 - [privacy-storage.md](reference/privacy-storage.md): Local-first privacy and on-disk storage layout on both platforms — app transfers, operating-system backups, deletion semantics, diagnostics, and the repository's build-output ownership.
-- [qc.md](reference/qc.md): Offline QC v2 runner locks, coverage, strict gate exits and historical calibration, with the separate RF-72 multimodal advisory protocol.
+- [qc.md](reference/qc.md): Offline QC v2 coverage and calibration, RF-57 paired and exact Metal 4 screens, and separate RF-72 advisory evidence.
 - [quality-promotion.md](reference/quality-promotion.md): Source-bound promotion for the public Mac and CLI release and iOS App Review, with separate candidate production and exact-tag evidence.
 - [qwen3-core-maintenance.md](reference/qwen3-core-maintenance.md): Maintaining the owned Qwen3 core package — zero-MLX contract posture alongside VocelloMetal4Core, the authority order of its contracts, and the review checklist guarded by `scripts/qwen3_core_contract.py`.
 - [qwen3-tts-guide.md](reference/qwen3-tts-guide.md): Qwen3-TTS checkpoints, prompt and sampling behavior on Metal 4, with archived 3.x generation, research and parity notes.

@@ -3,6 +3,59 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "screens": {
+    "metal4-parity-single": {
+      "version": 1,
+      "parityOf": "single",
+      "description": "Exact-output optimization controls for all 144 registered Built-in Voice and Voice Design requests on the shipped Metal 4 path.",
+      "rules": {
+        "transparent": {
+          "recorded": "2026-12-13",
+          "question": "Can a resource, scheduling or exact kernel change preserve every outcome, input, prompt, codec group, decoder sample, staged WAV, published sample and Fast QC result?",
+          "arms": "Use seed set 40 for independent baseline, baseline repeat and distinct candidate builds. Use seed set 41 on the baseline for the noise control. Verify the same chip, OS, toolchain, models and settings in every arm. The parity observation is the sole debug override.",
+          "requires": "Any changed outcome or intermediate or final audio difference rejects transparency. Missing evidence or an excessive noise floor holds the experiment. An exact match only qualifies the tested requests. Retain refusals, failures and unsupported QC dimensions.",
+          "seedSet": 40,
+          "noiseSeedSet": 41,
+          "requiresSelfTest": true,
+          "requiresExactOutput": true,
+          "requiresSameCodeCount": true,
+          "requiresSameDuration": true,
+          "maximumExtraRefusals": 0,
+          "maximumExtraGrossFailures": 0,
+          "maximumFloorShareOfMargin": 0.71,
+          "guards": {
+            "errorRateBetterFamily": {"higherIsBetter": false, "margin": 0.04},
+            "speakerWindowSpread": {"higherIsBetter": false, "margin": 0.05}
+          }
+        }
+      }
+    },
+    "metal4-parity-clone": {
+      "version": 1,
+      "parityOf": "clone",
+      "description": "Exact-output optimization controls for the complete saved-voice Clone population, including cross-language requests.",
+      "rules": {
+        "transparent": {
+          "recorded": "2026-12-13",
+          "question": "Do Clone reference preparation, priming, memory and exact kernel changes preserve every outcome, speaker embedding, reference group, prompt, generated group, decoder sample, staged WAV, published sample and Fast QC result?",
+          "arms": "Use seed set 40 for independent baseline, baseline repeat and distinct candidate builds. Use seed set 41 on the baseline for the noise control. Each arm enrolls its own corpus references. Keep the device, OS, toolchain, models, settings and transcript form fixed. Enable only parity observation.",
+          "requires": "Reject any differing outcome or sample. Hold for incomplete evidence or an excessive noise floor. Identical samples establish parity only for this population and hardware. Keep refusals, failures and unsupported dimensions visible.",
+          "seedSet": 40,
+          "noiseSeedSet": 41,
+          "requiresSelfTest": true,
+          "requiresExactOutput": true,
+          "requiresSameCodeCount": true,
+          "requiresSameDuration": true,
+          "maximumExtraRefusals": 0,
+          "maximumExtraGrossFailures": 0,
+          "maximumFloorShareOfMargin": 0.71,
+          "guards": {
+            "errorRateBetterFamily": {"higherIsBetter": false, "margin": 0.04},
+            "speakerSimilarity": {"higherIsBetter": true, "margin": 0.05},
+            "trailingSilenceMS": {"higherIsBetter": false, "margin": 40}
+          }
+        }
+      }
+    },
     "clone": {
       "version": 1,
       "kind": "clone",

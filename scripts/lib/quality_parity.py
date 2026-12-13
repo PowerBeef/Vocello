@@ -1,0 +1,219 @@
+"""Exact-output evidence for the Metal 4 RF-57 screens. Raw values stay in the private arm."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import platform
+import re
+import struct
+import subprocess
+from pathlib import Path
+from typing import Any, Iterator
+
+
+SWITCH = "QWENVOICE_METAL4_PARITY"
+FIELDS = ("prompt", "reference", "codes", "introspection", "decoder", "unmarked")
+REQUEST = (
+    "modelID", "modelArtifactVersion", "modelIntegrityManifestDigest", "speechTokenizerDigest",
+    "normalizedTargetTextDigest", "instructionDigest", "speakerID", "conditioningMode",
+    "languageTokenMode", "finalModelLanguage", "samplingPolicy", "variation", "streaming",
+    "referenceTranscriptDigest", "normalizedReferenceAudioDigest", "referenceAudioDigest",
+)
+
+
+class ParityError(ValueError):
+    """The comparison cannot be trusted. Keep the arm for diagnosis."""
+
+
+def digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def sha(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch("[a-f0-9]{64}", value) is not None
+
+
+def context(screen: dict, receipt: dict) -> dict:
+    """Keep the CPU family and OS build, never a device ID, machine name or absolute path."""
+    def sysctl(key: str) -> str:
+        process = subprocess.run(["sysctl", "-n", key], capture_output=True, text=True, check=False)
+        if process.returncode or not process.stdout.strip():
+            raise ParityError(f"cannot verify {key}")
+        return process.stdout.strip()
+
+    if not receipt.get("xcodeVersion") or receipt.get("configuration") != "Release":
+        raise ParityError("parity needs a Release receipt identifying the compiler toolchain")
+    return {"schema": 1, "architecture": platform.machine(), "chip": sysctl("machdep.cpu.brand_string"),
+            "osBuild": sysctl("kern.osversion"), "xcode": receipt["xcodeVersion"],
+            "screenSHA256": digest(screen)}
+
+
+def require_context(screen: dict, a: dict, b: dict) -> None:
+    if a.get("parity") != b.get("parity"):
+        raise ParityError("parity needs the same chip, OS, toolchain and registered protocol")
+    for arm in (a, b):
+        machine = arm.get("parity") or {}
+        if (machine.get("schema") != 1 or machine.get("screenSHA256") != digest(screen)
+                or not all(machine.get(key) for key in ("architecture", "chip", "osBuild", "xcode"))
+                or not arm.get("commit") or not sha(arm.get("executableSHA256"))
+                or arm.get("dirtyPaths") != 0 or arm.get("optimization") != "-O"
+                or arm.get("environment") != {SWITCH: "1"} or arm.get("activeOverrideKeys") != [SWITCH]
+                or arm.get("variant") != screen["variant"] or arm.get("manifestSHA256")
+                or arm.get("transcriptForm") != "as-given"):
+            raise ParityError("missing clean optimized build, exact screen or override identity")
+
+
+def _chunks(data: bytes) -> Iterator[tuple[bytes, bytes]]:
+    offset = 0
+    while offset < len(data):
+        if len(data) - offset < 8:
+            raise ParityError("truncated WAV chunk header")
+        tag, count = struct.unpack_from("<4sI", data, offset)
+        start = offset + 8
+        offset = start + count + count % 2
+        if offset > len(data):
+            raise ParityError("truncated WAV chunk")
+        yield tag, data[start:start + count]
+
+
+def verify_wav(data: bytes, *, file_digest: str, pcm_digest: str, model: str, mode: str) -> int:
+    """Validate each receipt against its own WAV. Only the sample payload crosses arms."""
+    if (hashlib.sha256(data).hexdigest() != file_digest or data[:4] != b"RIFF" or data[8:12] != b"WAVE"
+            or int.from_bytes(data[4:8], "little") != len(data) - 8):
+        raise ParityError("published WAV does not match its receipt")
+    formats, samples, comments = [], [], []
+    for tag, body in _chunks(data[12:]):
+        if tag == b"fmt ":
+            formats.append(body[:16])
+        elif tag == b"data":
+            samples.append(body)
+        elif tag == b"LIST" and body[:4] == b"INFO":
+            comments.extend(value.rstrip(b"\0").split(b"; ") for name, value in _chunks(body[4:]) if name == b"ICMT")
+    if (formats != [struct.pack("<HHIIHH", 1, 1, 24000, 48000, 2, 16)] or len(samples) != 1
+            or not samples[0] or len(samples[0]) % 2 or hashlib.sha256(samples[0]).hexdigest() != pcm_digest):
+        raise ParityError("expected a single complete 24 kHz mono PCM16 stream matching the take")
+    required = [b"AI-generated audio", b"generator=Vocello", b"engine=Qwen3-TTS", b"marking=AudioSeal:0x56C0",
+                f"model={model}".encode(), f"mode={mode}".encode()]
+    if len(comments) != 1 or any(comments[0].count(field) != 1 for field in required):
+        raise ParityError("missing or inconsistent generation or marking declaration")
+    return len(samples[0]) // 2
+
+
+def evidence(record: dict, row: dict, wav: bytes, mode: str) -> dict:
+    receipt, notes = record.get("requestReceipt") or {}, record.get("notes") or {}
+    qc = record.get("audioQC") or {}
+    provenance = ((record.get("summary") or {}).get("runEnvironment") or {}).get("runtimeDebugProvenance") or {}
+    codes = (record.get("timingsMS") or {}).get("qwen_generated_code_count")
+    if (notes.get("metal4Parity") != "v1" or provenance.get("activeOverrideKeys") != [SWITCH]
+            or notes.get("inferenceBackend") != "metal4" or notes.get("deviceClassForced") != "false"
+            or not notes.get("deviceClass") or record.get("mode") != mode
+            or record.get("finishReason") != "eos" or row.get("finishReason") != "eos"
+            or type(codes) is not int or codes < 1 or codes != row.get("generatedCodeCount")
+            or (record.get("outputMetrics") or {}).get("atomicallyPublished") is not True
+            or qc.get("verdict") not in ("pass", "warn") or qc.get("writtenOutputVerdict") not in ("pass", "warn")):
+        raise ParityError("missing Metal 4, EOS, code count, publication or Fast QC evidence")
+    if (receipt.get("seed") != row["seed"] or receipt.get("seedSource") != "requested"
+            or notes.get("samplingSeedAgreement") != "matched"
+            or any(notes.get(key) != str(row["seed"]) for key in ("samplingObservedSeed", "samplingPlannedSeed"))
+            or not notes.get("samplingAlgorithmVersion") or not isinstance(receipt.get("samplingPolicy"), dict)
+            or receipt["samplingPolicy"].get("effectiveSeed") != row["seed"]
+            or not receipt.get("modelID") or receipt.get("modelID") != record.get("modelID")
+            or not all(sha(receipt.get(key)) for key in ("normalizedTargetTextDigest", "modelIntegrityManifestDigest",
+                                                          "speechTokenizerDigest"))
+            or (mode == "clone" and not sha(receipt.get("normalizedReferenceAudioDigest")))):
+        raise ParityError("missing or inconsistent request identity")
+    values = {key: notes.get(f"metal4{key.title()}SHA256") for key in FIELDS if key != "reference" or mode == "clone"}
+    if not all(sha(value) for value in values.values()):
+        raise ParityError("incomplete parity digests")
+    frames = verify_wav(wav, file_digest=notes.get("samplingWAVDigest", ""), pcm_digest=row["pcmSHA256"],
+                        model=record["modelID"], mode=mode)
+    inputs = {key: receipt.get(key) for key in REQUEST}
+    for key in ("metal4PrefillRows", "metal4TargetTokens", "metal4ReferenceFrames"):
+        count = notes.get(key)
+        if not isinstance(count, str) or not re.fullmatch(r"0|[1-9][0-9]{0,8}", count):
+            raise ParityError("missing prompt dimensions")
+        inputs[key] = int(count)
+    if not inputs["metal4PrefillRows"] or (mode != "clone" and inputs["metal4ReferenceFrames"]):
+        raise ParityError("inconsistent prompt dimensions")
+    # Checked against this take's seed above. Only the noise control varies the seed.
+    inputs["samplingPolicy"] = {k: v for k, v in receipt["samplingPolicy"].items() if k != "effectiveSeed"}
+    inputs.update(deviceClass=notes["deviceClass"], algorithm=notes["samplingAlgorithmVersion"])
+    return {**values, "inputs": digest(inputs), "frames": frames, "codeCount": codes,
+            "fastQC": digest(qc), "pcm": row["pcmSHA256"]}
+
+
+def preserve_records(arm_dir: Path, index: int) -> None:
+    """Rotate between fresh CLI processes, well before the engine's 8 MiB front trim."""
+    if index <= 1 or (index - 1) % 48:
+        return
+    log = arm_dir / "data/diagnostics/engine/generations.jsonl"
+    if not log.exists():
+        return
+    archived = log.with_name(f"generations-panel-{index - 1}.jsonl")
+    if not log.is_file() or log.is_symlink() or archived.exists() or archived.is_symlink():
+        raise ParityError("unable to preserve individual take records")
+    log.rename(archived)
+
+
+def bind(arm_dir: Path, plan: dict, rows: dict) -> None:
+    """Require one engine record per published take, including single-take long-form plans."""
+    log = arm_dir / "data/diagnostics/engine/generations.jsonl"
+    records: dict[str, dict] = {}
+    try:
+        logs = sorted(log.parent.glob("generations-panel-*.jsonl"))
+        if log.exists() or log.is_symlink():
+            logs.append(log)
+        if not logs:
+            raise ParityError("missing engine records")
+        for source in logs:
+            if not source.is_file() or source.resolve() != arm_dir.resolve() / source.relative_to(arm_dir):
+                raise ParityError("unexpected engine record location")
+            with source.open(encoding="utf-8") as data:
+                for line in data:
+                    record = json.loads(line)
+                    key = record["generationID"].lower()
+                    if not key or key in records:
+                        raise ParityError("duplicate or missing engine identity")
+                    records[key] = record
+        for take in plan["takes"]:
+            row = rows[take["takeID"]]
+            if row["outcome"] == "refused" and row.get("reason"):
+                continue
+            if row["outcome"] != "generated":
+                raise ParityError("failed or unknown take cannot qualify for parity")
+            record = records.pop(row["generationID"].lower())
+            wav = arm_dir / row["wav"]
+            if wav.resolve() != arm_dir.resolve() / "wav" / (take["takeID"] + ".wav"):
+                raise ParityError("unexpected WAV location")
+            row["parity"] = evidence(record, row, wav.read_bytes(), take.get("mode") or plan["mode"])
+    except (OSError, AttributeError, KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ParityError("unreadable or incomplete per-take evidence") from error
+    if any((row.get("outputMetrics") or {}).get("atomicallyPublished") for row in records.values()):
+        raise ParityError("unaccounted published take")
+
+
+def compare(takes: list[dict], a: dict, b: dict, *, noise: bool = False) -> dict:
+    """Report the first differing boundary for every pair, keeping refused attempts in the denominator."""
+    changed: dict[str, int] = {}
+    for take in takes:
+        left, right = (arm["rows"][take["takeID"]] for arm in (a, b))
+        if left["outcome"] != right["outcome"] or left.get("reason") != right.get("reason"):
+            stage = "outcome"
+        elif left["outcome"] == "refused":
+            continue
+        else:
+            first, second = left["parity"], right["parity"]
+            if first["inputs"] != second["inputs"]:
+                raise ParityError("different model, prompt, policy or reference inputs")
+            stage = next((key for key in ("reference", "prompt", "codeCount", "codes", "introspection", "decoder",
+                                          "unmarked", "frames", "pcm", "fastQC")
+                          if first.get(key) != second.get(key)), None)
+            if noise and stage not in ("reference", "prompt"):
+                continue
+            if (stage is None and a.get("scores") and b.get("scores")
+                    and a["scores"][take["takeID"]] != b["scores"][take["takeID"]]):
+                stage = "scores"
+        if stage:
+            changed[stage] = changed.get(stage, 0) + 1
+    return changed

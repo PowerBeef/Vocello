@@ -85,7 +85,7 @@ def _voice(planned: dict[str, Any]) -> str:
 
 
 def _qc_take(*, run_id: str, planned: dict[str, Any], audio: Path, digest: str, generation_id: str,
-             script: str) -> dict[str, Any]:
+             script: str, finish_reason: str | None) -> dict[str, Any]:
     child = str(planned["childRunID"])
     expected = str(planned.get("expectedHint"))
     if expected not in LANGUAGE_LOCALE_CODES:
@@ -105,7 +105,7 @@ def _qc_take(*, run_id: str, planned: dict[str, Any], audio: Path, digest: str, 
         "reference": None,
         "referenceSHA256": None,
         "referenceText": None,
-        "finishReason": None,
+        "finishReason": finish_reason,
         "seed": planned.get("seed"),
         "family": script_language,
         "control": outcome == "fail" or script_language != expected,
@@ -139,6 +139,7 @@ def build_takes(*, platform: str, run_id: str, plan: Path, corpus: Path, diagnos
         raise LanguageBenchError("the run plan belongs to another run ID")
     scripts = corpus_scripts(store.read_json(corpus))
     takes: list[dict[str, Any]] = []
+    seen_generations: set[str] = set()
     if platform == "macos":
         if wav_dir is None:
             raise LanguageBenchError("a macOS run needs --wav-dir")
@@ -169,8 +170,8 @@ def build_takes(*, platform: str, run_id: str, plan: Path, corpus: Path, diagnos
             matches = by_cell.get(cell_id, [])
             if len(matches) != 1:
                 raise LanguageBenchError(f"{cell_id}: expected one engine row, found {len(matches)}")
-            digest = (matches[0].get("notes") or {}).get("samplingWAVDigest")
-            generation_id = str(matches[0].get("generationID"))
+            record = matches[0]
+            digest = (record.get("notes") or {}).get("samplingWAVDigest")
             assert wav_dir is not None
             audio = Path(wav_dir) / f"{cell_id}.wav"
             what = "the engine's published digest"
@@ -180,15 +181,24 @@ def build_takes(*, platform: str, run_id: str, plan: Path, corpus: Path, diagnos
                 raise LanguageBenchError(f"{child}: diagnostics did not complete")
             evidence = record.get("outputEvidence")
             digest = evidence.get("sha256") if isinstance(evidence, dict) else None
-            generation_id = str(record.get("generationID"))
             audio = Path(sentinel_path).parent / "output.wav"
             what = "the sentinel's digest"
+        generation_id = record.get("generationID")
+        if (not isinstance(generation_id, str) or not generation_id.strip()
+                or generation_id.casefold() in seen_generations):
+            raise LanguageBenchError(f"{child}: missing or duplicate generation ID")
+        seen_generations.add(generation_id.casefold())
+        # Use the record that owns this exact WAV. A successful diagnostic can
+        # still have reached the token limit. Older rows without a reason abstain.
+        finish = record.get("finishReason")
+        if finish is not None and finish not in ("eos", "max_tokens", "cancelled", "failed"):
+            raise LanguageBenchError(f"{child}: unrecognized generation finish reason")
         if not isinstance(digest, str) or not is_sha256(digest):
             raise LanguageBenchError(f"{child}: no published WAV digest to bind the take to")
         if not audio.is_file() or store.sha256_file(audio) != digest:
             raise LanguageBenchError(f"{child}: the output WAV is missing or differs from {what}")
         takes.append(_qc_take(run_id=run_id, planned=planned, audio=audio, digest=digest,
-                              generation_id=generation_id, script=script))
+                              generation_id=generation_id, script=script, finish_reason=finish))
     if not takes:
         raise LanguageBenchError("the run has no output-verified take")
     return {"schema": store.TAKES_SCHEMA, "kind": TAKES_KIND, "source": run_id, "platform": platform,

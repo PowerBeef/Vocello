@@ -117,6 +117,34 @@ final class Metal4PreviewDelivery: Sendable {
     }
 }
 
+#if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+/// Paired synthetic screens compare the exact bits at each handoff. Feed rows
+/// by length and content, so neither concatenation nor a cache hit can hide a
+/// changed boundary. The buffers never escape their synchronous read.
+private struct Metal4ParityDigest {
+    private var hash = SHA256()
+
+    init(_ domain: String) {
+        hash.update(data: Data("vocello.metal4.parity.v1/\(domain)".utf8))
+    }
+
+    mutating func append(_ count: Int) {
+        withValueBytes(of: UInt64(count).littleEndian) { unsafe hash.update(bufferPointer: $0) }
+    }
+
+    mutating func append<T: BitwiseCopyable>(_ values: [T]) {
+        append(values.count)
+        values.withBufferPointer { buffer in
+            unsafe hash.update(bufferPointer: UnsafeRawBufferPointer(buffer))
+        }
+    }
+
+    func finish() -> String {
+        hash.finalize().map { unsafe String(format: "%02x", $0) }.joined()
+    }
+}
+#endif
+
 /// One observation stream per generation. The model calls from its dedicated
 /// queue and the preview consumer calls after handoff. Neither waits on an
 /// actor, writes a file or retains PCM on the model queue.
@@ -135,11 +163,13 @@ final class Metal4SynthesisDiagnostics: Sendable {
         var dropped = 0
         var ranges: [StartupReliabilityCodecFrameRange] = []
         var rejectionNotes: [String: String] = [:]
+        var promptDigest: String?
         #endif
     }
 
     private let state = Mutex(State())
     let timing: Metal4SubmissionProfile?
+    private let compareSamples: Bool
     private let clock: NativeTelemetryClock
     private let captureRequested: Bool
     private let runID: String?
@@ -152,6 +182,7 @@ final class Metal4SynthesisDiagnostics: Sendable {
         self.captureRequested = captureRequested
         #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
         let env = environment ?? ProcessInfo.processInfo.environment
+        compareSamples = RuntimeDebugGate.value(for: "QWENVOICE_METAL4_PARITY", environment: env) == "1"
         let mode = RuntimeDebugGate.value(for: "QWENVOICE_METAL4_TIMING", environment: env)
         if mode == "feedback" || mode == "counters" {
             timing = Metal4SubmissionProfile(originUptime: clock.startUptimeSeconds, sampleFrames: mode == "counters")
@@ -167,6 +198,7 @@ final class Metal4SynthesisDiagnostics: Sendable {
         )
         #else
         timing = nil
+        compareSamples = false
         runID = nil
         #endif
     }
@@ -176,12 +208,91 @@ final class Metal4SynthesisDiagnostics: Sendable {
     ) -> Metal4Qwen3Synthesizer.SynthesisObserver {
         .init(
             allCodeGroups: captureRequested && runID != nil,
+            onPrompt: compareSamples ? recordPrompt : nil,
             beforeStateRelease: { capacity in
                 if capacity > 0 { stages.record("before_state_release") }
             },
             onCodeGroup: generated,
             onDecode: { [self] end, count in decoded(end: end, sampleCount: count, tracking: stages) }
         )
+    }
+
+    func recordPrompt(_ prompt: Metal4Qwen3PromptInputs) {
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+        guard compareSamples, prompt.seqLen > 0, prompt.targetTokenCount >= 0, prompt.refFrameCount >= 0,
+              !prompt.inputEmbeddings.isEmpty, prompt.inputEmbeddings.allSatisfy(\.isFinite),
+              prompt.ttsPadEmbedding.allSatisfy(\.isFinite),
+              prompt.trailingTextEmbeddings.allSatisfy({ $0.allSatisfy(\.isFinite) }) else { return }
+        var digest = Metal4ParityDigest("prompt")
+        digest.append(prompt.seqLen)
+        digest.append(prompt.targetTokenCount)
+        digest.append(prompt.inputEmbeddings)
+        digest.append(prompt.trailingTextEmbeddings.count)
+        for row in prompt.trailingTextEmbeddings { digest.append(row) }
+        digest.append(prompt.ttsPadEmbedding)
+        digest.append(prompt.refFrameCount)
+        digest.append(prompt.refCodes ?? [])
+        let value = digest.finish()
+        state.withLock { $0.promptDigest = value }
+        #endif
+    }
+
+    /// Run once after the staging writer has closed, before AudioSeal or
+    /// metadata is added. Missing evidence must hold a comparison, without
+    /// changing the product's refusal, cancellation or publication policy.
+    func parityNotes(
+        result: Metal4Qwen3Synthesizer.SynthesisResult, mode: Metal4Qwen3Synthesizer.SynthesisMode,
+        stagingURL: URL
+    ) -> [String: String] {
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+        guard compareSamples else { return [:] }
+        let missing = ["metal4Parity": "incomplete"]
+        guard let prompt = state.withLock({ $0.promptDigest }),
+              result.prefillSeqLen > 0, result.targetTokenCount >= 0,
+              !result.codes.isEmpty, result.codes.allSatisfy({ $0.count == 16 }),
+              result.finishReason == .endOfSequence,
+              result.entropies.count == result.codes.count + 1,
+              result.eosProbabilities.count == result.entropies.count,
+              result.entropies.allSatisfy(\.isFinite), result.eosProbabilities.allSatisfy(\.isFinite),
+              result.eosSuppressionStartFrame.map({ (0...result.codes.count).contains($0) }) ?? true,
+              result.sampleRate == 24_000, !result.audio.isEmpty, result.audio.allSatisfy(\.isFinite),
+              let unmarked = try? SamplingTakeEvidence.sha256FileDigest(at: stagingURL) else { return missing }
+        var codes = Metal4ParityDigest("codes")
+        for group in result.codes { codes.append(group) }
+        // EOS contributes a distribution but no audio code. Include it even
+        // when a change to the probabilities selects the very same tokens.
+        var introspection = Metal4ParityDigest("introspection")
+        introspection.append(result.entropies)
+        introspection.append(result.eosProbabilities)
+        introspection.append(result.eosSuppressionStartFrame.map { $0 + 1 } ?? 0)
+        var audio = Metal4ParityDigest("decoder")
+        audio.append(result.audio)
+        var notes = [
+            "metal4Parity": "v1", "metal4PromptSHA256": prompt,
+            "metal4PrefillRows": String(result.prefillSeqLen),
+            "metal4TargetTokens": String(result.targetTokenCount),
+            "metal4ReferenceFrames": "0",
+            "metal4IntrospectionSHA256": introspection.finish(),
+            "metal4CodesSHA256": codes.finish(), "metal4DecoderSHA256": audio.finish(),
+            "metal4UnmarkedSHA256": unmarked
+        ]
+        if case .voiceClone(let reference) = mode {
+            let referenceCodes = reference.refCodes ?? []
+            guard let embedding = reference.speakerEmbedding, !embedding.isEmpty,
+                  embedding.allSatisfy(\.isFinite), referenceCodes.count.isMultiple(of: 16),
+                  reference.refFrameCount == referenceCodes.count / 16,
+                  !reference.iclMode || reference.refFrameCount > 0 else { return missing }
+            var clone = Metal4ParityDigest("reference")
+            clone.append(embedding)
+            clone.append(reference.refFrameCount)
+            clone.append(referenceCodes)
+            notes["metal4ReferenceSHA256"] = clone.finish()
+            notes["metal4ReferenceFrames"] = String(reference.refFrameCount)
+        }
+        return notes
+        #else
+        return [:]
+        #endif
     }
 
     func generated(_ group: [Int32]) {
@@ -1618,6 +1729,12 @@ enum Metal4GenerationBridge {
             throw NativeRuntimeError.maximumTokenLimit()
         }
 
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+        let parity = item.telemetry.observations?.parityNotes(
+            result: synthResult, mode: item.synthesisRequest.mode, stagingURL: stagingURL
+        )
+        #endif
+
         // Article 50 fail-closed marking contract (matches GenerationOutputAdapter):
         // when marking is required, missing/corrupt weights or GPU failures must
         // fail closed through `publicationMarkingError`, never silently emit an
@@ -1780,6 +1897,9 @@ enum Metal4GenerationBridge {
         )
 
         var successNotes = telemetryMetadata.baseSuccessNotes
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+        if let parity { successNotes.merge(parity) { _, new in new } }
+        #endif
         if let wavDigest = publishedWAVDigest {
             let evidence = SamplingTakeEvidence(
                 algorithmVersion: item.samplingConfiguration.algorithmVersion,

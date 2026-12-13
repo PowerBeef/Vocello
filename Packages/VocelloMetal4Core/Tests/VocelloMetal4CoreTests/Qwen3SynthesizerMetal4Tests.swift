@@ -9,12 +9,16 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         private let groups = Mutex<[[Int32]]>([])
         private let ranges = Mutex<[Int]>([])
         private let capacities = Mutex<[Int]>([])
+        private let prompts = Mutex<[Int]>([])
+        var promptLengths: [Int] { prompts.withLock { $0 } }
         var liveReleases: [Int] { capacities.withLock { $0 } }
         var codes: [[Int32]] { groups.withLock { $0 } }
         var ends: [Int] { ranges.withLock { $0 } }
 
         func observer(all: Bool = true) -> Metal4Qwen3Synthesizer.SynthesisObserver {
-            .init(allCodeGroups: all, beforeStateRelease: { capacity in
+            .init(allCodeGroups: all, onPrompt: { prompt in
+                self.prompts.withLock { $0.append(prompt.seqLen) }
+            }, beforeStateRelease: { capacity in
                 self.capacities.withLock { $0.append(capacity) }
             }, onCodeGroup: { frame in
                 self.groups.withLock { $0.append(frame) }
@@ -677,6 +681,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         let streamed = Observations()
         let iclWarm = try synth.synthesize(iclReq, observer: streamed.observer())
         XCTAssertEqual(streamed.codes, iclCold.codes)
+        XCTAssertEqual(streamed.promptLengths, [iclCold.prefillSeqLen])
         XCTAssertEqual(streamed.ends, [2, 5, 6], "exclude reference priming and include the overlapped decoder tail")
         XCTAssertEqual(streamed.liveReleases.count, 1)
         XCTAssertGreaterThan(try XCTUnwrap(streamed.liveReleases.first), 0)
@@ -1003,6 +1008,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
 
         XCTAssertEqual(batchOuts.count, batchRequests.count)
         for (index, output) in batchOuts.enumerated() where !output.audio.isEmpty {
+            XCTAssertEqual(releases[index].promptLengths, [output.prefillSeqLen])
             XCTAssertEqual(releases[index].liveReleases.count, 1)
             XCTAssertGreaterThan(try XCTUnwrap(releases[index].liveReleases.first), 0)
         }

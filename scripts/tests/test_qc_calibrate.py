@@ -502,6 +502,60 @@ class ConfirmTests(unittest.TestCase):
     def token(self, take_id):
         return self.takes[take_id][0]["token"]
 
+    def test_replay_recovers_identical_blind_copies_only(self):
+        for take, _ in self.takes.values():
+            take["audioSHA256"] = store.audio_sha256(take["audio"])
+        self.write_flags("pool-1", "qc-takes")
+        name = "confirm-synthetic"
+        confirm.next_batch(self.layout, "pool-1", n=2, name=name)
+        batch = label.load_batch(self.layout, name)
+        original = batch["takes"]
+        self.assertEqual(len(original), 2)
+        for take in original.values():
+            Path(take["audio"]).unlink()
+        replay = confirm.replay_manifest(self.layout, [name])
+        self.assertEqual(len(replay["takes"]), 2)
+        spec = importlib.util.spec_from_file_location("qc_cli_replay", SCRIPTS / "qc.py")
+        assert spec is not None and spec.loader is not None
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        command = ["confirm", "replay", "--batches", name, "--name"]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main([*command, "../escape"], layout=self.layout), 2)
+            self.assertEqual(cli.main([*command, "trusted"], layout=self.layout), 0)
+            self.assertEqual(cli.main([*command, "trusted"], layout=self.layout), 2)
+        destination = self.layout.private / "manifests" / "trusted.takes.json"
+        self.assertEqual(json.loads(destination.read_text(encoding="utf-8")), replay)
+        for take in replay["takes"]:
+            self.assertEqual(store.audio_sha256(take["audio"]), take["audioSHA256"])
+            self.assertEqual(take, dict(original[take["token"]], audio=take["audio"]))
+        self.assertEqual(label.load_batch(self.layout, name), batch)
+        self.assertFalse(self.layout.labels.exists())
+        with self.assertRaises(confirm.ConfirmError):
+            confirm.replay_manifest(self.layout, [name, name])
+        token = batch["items"][0]["takeToken"]
+        for change in ({"mode": "clone"}, {"mode": "human"}, {"control": True}, {"reference": "ref"},
+                       {"referenceSHA256": "a" * 64}, {"token": "wrong"}, {"audioSHA256": None}):
+            with self.subTest(change=change), self.assertRaises(confirm.ConfirmError):
+                modified = dict(original)
+                modified[token] = dict(original[token], **change)
+                label.write_batch(self.layout, dict(batch, takes=modified), overwrite=True)
+                confirm.replay_manifest(self.layout, [name])
+        label.write_batch(self.layout, dict(batch, items=batch["items"][::-1]), overwrite=True)
+        with self.assertRaises(confirm.ConfirmError):
+            confirm.replay_manifest(self.layout, [name])
+        label.write_batch(self.layout, batch, overwrite=True)
+        copy = Path(replay["takes"][0]["audio"])
+        moved = self.root / "elsewhere.wav"
+        copy.rename(moved)
+        copy.symlink_to(moved)
+        with self.assertRaises(confirm.ConfirmError):
+            confirm.replay_manifest(self.layout, [name])
+        copy.unlink()
+        copy.write_bytes(b"changed")
+        with self.assertRaises(confirm.ConfirmError):
+            confirm.replay_manifest(self.layout, [name])
+
     def test_next_sends_flagged_takes_blind_never_clones_controls_or_takes_sent_before(self):
         # fr-0007 was answered in an earlier confirm batch.
         earlier = confirm.next_batch(self.layout, "pool-1", n=1, languages=["french"], name="earlier")

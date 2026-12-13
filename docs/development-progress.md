@@ -46,6 +46,15 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   `2312afa9` passed the stricter coverage checks, Fast QC and the unchanged peak limits,
   with identical marked PCM to the original. All 74 installed and synthetic package
   tests passed. This corrects measurement coverage. Keep the current iOS minimum.
+- **GPU timing.** At `752eef07`, three balanced Mac sessions ran the same 11 requests
+  in separate optimized processes with timings off, GPU feedback only and sampled GPU
+  counters. All 99 matched `2312afa9` in request identity, marked PCM, EOS, generated
+  code count and delivery count. The instrumented runs covered 6,336 of 6,336 submissions
+  and 219 of 219 selected frames. Per session, median paired engine time increased by
+  0.05–0.13% for feedback and 0.15–0.44% for counters. In the counter runs, median
+  request medians were 15.81 ms for a decode submission, 7.96 ms for Talker and 7.63 ms
+  for Code Predictor. The 15.99 ms host wait overlaps that GPU work. Keep these local
+  measurements separate from performance confirmation and phone qualification.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.
@@ -106,8 +115,14 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   pairs preserved the trends of all 2,675 measurements.
 - **QC continuity.** The offline pass on `ios-language-bench-20261212-094851-ae4b` covered 23
   generated recordings across ten languages. The strict gate returned `4` (`NOT_ASSESSED`).
-  Updated evaluator and G2P identities require fresh calibration. The original recording pool
-  is unavailable. Preserve the thresholds and prior evidence. These checks establish neither
+  Recalibration on `controls-20261213-233211-d612` verified the original 1,600 recordings
+  in order and all five evaluators completed without errors. All 56 human reference
+  tables and held-out results match v1. The generated pool paths expired. The 39 retained
+  blind synthetic copies match their hashes. The language adapter now preserves the stopping
+  reason. Rebuilding the manifest restored 23 verified EOS values and left all other
+  fields intact. The four pauses under 400 ms still lack an excerpt measurement.
+  Commit the v2 calibration before evaluating the historical judgments. Retain the
+  previous thresholds and evidence. These checks establish neither
   listening quality nor watermark recovery. See [QC procedure](reference/qc.md#models-and-runtimes).
 - **Next.** Keep release qualification on a committed source. Use [testing routes](reference/testing-runbook.md)
   and [promotion requirements](reference/quality-promotion.md). Check the actual Git status

@@ -41,6 +41,11 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
+if __package__:
+    from . import jsonio
+else:
+    import jsonio
+
 MODES = {"custom", "design", "clone"}
 LENGTHS = {"short", "medium", "long"}
 VIRTUAL_MIC = "/tmp/vocello-ui-virtual-mic.wav"
@@ -341,6 +346,8 @@ def _read_project_manifest(path: Path) -> dict[str, Any]:
     if (not isinstance(plan, dict) or not isinstance(assembly, dict) or not isinstance(execution, dict)
             or not isinstance(plan.get("planDigest"), str) or not re.fullmatch("[0-9a-f]{64}", plan["planDigest"])
             or assembly.get("outputReadable") is not True
+            or not isinstance(assembly.get("outputDigest"), str)
+            or not re.fullmatch("[0-9a-f]{64}", assembly["outputDigest"])
             or any(type(assembly.get(k)) is not int or assembly[k] <= 0 for k in ("sampleRate", "outputFrameCount"))):
         raise Refusal("missing plan or unreadable long-form assembly")
     segments = execution.get("segments")
@@ -359,6 +366,33 @@ def _read_project_manifest(path: Path) -> dict[str, Any]:
             raise Refusal("incomplete or duplicate long-form segment evidence")
         seen.add(row["generationID"].lower())
     return data
+
+
+def _verify_joined_audio(outputs: Path, original: dict[str, Any], revised: dict[str, Any]) -> None:
+    """Both accepted History revisions keep a WAV. Equal bytes still need two files."""
+    expected = [(item["outputDigest"], item["outputFrameCount"], item["sampleRate"])
+                for item in (original, revised)]
+    joins = list(outputs.glob("long_form_joined_*.wav"))
+    if len(joins) != len(expected):
+        raise Refusal("expected a retained joined WAV for each revision")
+    for path in joins:
+        if path.is_symlink() or not path.is_file():
+            raise Refusal("expected a regular joined WAV")
+        try:
+            with wave.open(str(path), "rb") as audio:
+                frames, rate = audio.getnframes(), audio.getframerate()
+                if frames < 1 or audio.getnchannels() != 1 or audio.getsampwidth() != 2:
+                    raise Refusal("expected a mono PCM16 joined WAV")
+                # A header may advertise frames beyond the actual end of the file.
+                audio.setpos(frames - 1)
+                if len(audio.readframes(1)) != 2:
+                    raise Refusal("truncated joined WAV")
+            retained = (jsonio.sha256_file(path), frames, rate)
+        except (OSError, EOFError, wave.Error, struct.error, ValueError, RuntimeError) as error:
+            raise Refusal("unreadable joined WAV") from error
+        if retained not in expected:
+            raise Refusal("joined WAV does not match the recorded digest, frame count and sample rate")
+        expected.remove(retained)
 
 
 def _finite_metric(value: Any) -> bool:
@@ -443,6 +477,7 @@ def long_form_summary(run: Path) -> list[str]:
             or segments[1:] != revised[1:]):
         raise Refusal("replacement does not match the timed long-form project")
     assembly = original["assembly"]
+    _verify_joined_audio(outputs, assembly, latest["assembly"])
     audio = assembly["outputFrameCount"] / assembly["sampleRate"]
     return [
         f"long-form project: {len(segments)} segments, audio {audio:.1f}s, "

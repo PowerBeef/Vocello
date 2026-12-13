@@ -5,8 +5,10 @@ Exercise scripts/ui_test.sh and scripts/lib/ui_lane_data.py with a synthetic, is
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import unittest
+import wave
 
 from shell_stubs import UIFunctionShell, quote, ui_lane_sandbox
 
@@ -40,6 +42,13 @@ class LongFormProjectSummaryTests(unittest.TestCase):
         self.final["replacements"] = [{"revision": 2, "segmentID": "segment-1", "qcPassed": True}]
         self.final["assembly"]["outputFrameCount"] = 22 * 24_000
         self.final["execution"]["segments"][0].update(generationID="replacement", audioDurationSeconds=11.5)
+        self.joins = [self.outputs / f"long_form_joined_{name}.wav" for name in ("first", "second")]
+        for audio, manifest in zip(self.joins, (self.original, self.final), strict=True):
+            receipt = manifest["assembly"]
+            with wave.open(str(audio), "wb") as output:
+                output.setparams((1, 2, receipt["sampleRate"], 0, "NONE", ""))
+                output.writeframes(bytes(receipt["outputFrameCount"] * 2))
+            receipt["outputDigest"] = hashlib.sha256(audio.read_bytes()).hexdigest()
         self.snapshot.write_text(json.dumps(self.original))
         self.updated.write_text(json.dumps(self.final))
         self.telemetry = self.profile / "diagnostics/engine/generations.jsonl"
@@ -75,6 +84,51 @@ class LongFormProjectSummaryTests(unittest.TestCase):
         self.assertIn("end=  110.0", lines[3])
         self.assertEqual(lines[-1], "  end-footprint growth first→last: +10.0 MB (+10.00% of first segment end)")
         self.assertFalse((self.run_dir / "diagnostics").exists(), "keep logs in the run profile only")
+
+    def test_replacing_either_wav_with_same_length_audio_invalidates_the_measurement(self) -> None:
+        for audio in self.joins:
+            with self.subTest(path=audio.name):
+                data = audio.read_bytes()
+                audio.write_bytes(data[:-2] + b"\x03\x00")
+                self.assertIn("joined WAV", self.summarize(succeeds=False))
+                audio.write_bytes(data)
+
+    def test_a_missing_join_incorrect_clock_rate_or_truncated_audio_cannot_pass(self) -> None:
+        first = self.joins[0]
+        data = first.read_bytes()
+        first.unlink()
+        self.assertIn("joined WAV", self.summarize(succeeds=False))
+        first.write_bytes(data)
+        for field, changed in (("sampleRate", 48_000), ("outputFrameCount", 505_000)):
+            wrong = copy.deepcopy(self.original)
+            wrong["assembly"][field] = changed
+            self.snapshot.write_text(json.dumps(wrong))
+            self.assertIn("joined WAV", self.summarize(succeeds=False))
+        # Even a digest over the retained bytes cannot establish a complete PCM data chunk.
+        first.write_bytes(data[:-4])
+        self.original["assembly"]["outputDigest"] = hashlib.sha256(first.read_bytes()).hexdigest()
+        self.snapshot.write_text(json.dumps(self.original))
+        self.assertIn("joined WAV", self.summarize(succeeds=False))
+
+    def test_a_redirected_or_unreadable_join_is_not_valid_evidence(self) -> None:
+        first = self.joins[0]
+        other = first.rename(self.run_dir / "other.wav")
+        first.symlink_to(other)
+        self.assertIn("regular joined WAV", self.summarize(succeeds=False))
+        first.unlink()
+        first.write_bytes(b"missing RIFF header")
+        self.assertIn("unreadable joined WAV", self.summarize(succeeds=False))
+        with wave.open(str(first), "wb") as output:
+            output.setparams((2, 2, 24_000, 0, "NONE", ""))
+            output.writeframes(bytes(16))
+        self.assertIn("mono PCM16", self.summarize(succeeds=False))
+
+    def test_each_revision_can_have_the_same_audio_provided_both_wavs_are_retained(self) -> None:
+        self.final["assembly"] = self.original["assembly"]
+        self.final["execution"]["segments"][0]["audioDurationSeconds"] = 10.5
+        self.updated.write_text(json.dumps(self.final))
+        self.joins[1].write_bytes(self.joins[0].read_bytes())
+        self.assertIn("project RTF 0.50", self.summarize())
 
     def test_ambiguous_missing_or_invalid_physical_footprints_are_not_a_trend(self) -> None:
         first, second = self.row("take-1", 100), self.row("take-2", 110)

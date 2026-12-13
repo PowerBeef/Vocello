@@ -264,7 +264,9 @@ preference directs audio and the live v4 manifest to `project-audio/CustomVoice/
 The test saves `timed-manifest.json` before it asks to regenerate the first segment.
 `<run>/long-form-project-summary.txt` pairs the Generate All timer with that first join's
 frames and sample rate. It separately verifies the accepted replacement against the same
-plan and the unchanged remaining segments. Missing or ambiguous project evidence fails the
+plan and the unchanged remaining segments. Both revisions must retain a complete mono PCM16
+joined WAV. The lane matches each file to its manifest by SHA-256, frame count and sample
+rate, even when the audio is identical. Missing or ambiguous project evidence fails the
 lane. Use the planner's actual segment count for comparisons.
 
 The memory table uses only the profile's `diagnostics/engine/generations.jsonl` and matches

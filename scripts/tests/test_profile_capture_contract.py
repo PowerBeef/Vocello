@@ -739,6 +739,7 @@ class MemoryQualificationTests(unittest.TestCase):
         order = [shell.index("build/vocello"), shell.index(PUBLISHER, "memory-qualification"),
                  shell.index(SUMMARIZER), shell.index("scripts/check_marking_peak_equality.py"),
                  shell.index(HISTORY, "record")]
+        self.assertIn("--require-metal4-events", shell.calls_to("scripts/check_marking_peak_equality.py")[0])
         self.assertEqual(order, sorted(order))
         self.assertNotIn("xcrun", shell.names(), "memory qualification records no Instruments trace")
 
@@ -800,6 +801,7 @@ class MemoryQualificationTests(unittest.TestCase):
         [published] = shell.calls_to(PUBLISHER, "memory-qualification")
         self.assertEqual(option(published, "--platform"), "ios")
         self.assertIn("--defer-record", published)
+        self.assertIn("--require-metal4-events", shell.calls_to("scripts/check_marking_peak_equality.py")[0])
         order = [
             shell.index("wait_memory_qualification_sentinel"),
             shell.index(PUBLISHER, "memory-qualification"),

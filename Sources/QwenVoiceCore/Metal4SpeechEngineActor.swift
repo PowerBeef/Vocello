@@ -374,6 +374,7 @@ actor Metal4SpeechEngineActor {
         _ request: Metal4Qwen3Synthesizer.SynthesisRequest,
         onAudioChunk: (@Sendable ([Float]) throws -> Void)? = nil,
         observer: Metal4Qwen3Synthesizer.SynthesisObserver? = nil,
+        bufferObserver: Metal4Runtime.BufferObserver? = nil,
         isCancelled: @escaping @Sendable () -> Bool
     ) throws -> Metal4Qwen3Synthesizer.SynthesisResult {
         if isCancelled() || Task.isCancelled {
@@ -386,12 +387,14 @@ actor Metal4SpeechEngineActor {
             synth.wake()
         }
         defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
-        return try synth.synthesize(
-            request,
-            onAudioChunk: onAudioChunk,
-            observer: observer,
-            isCancelled: isCancelled
-        )
+        return try synth.runtime.observingBuffers(bufferObserver) {
+            try synth.synthesize(
+                request,
+                onAudioChunk: onAudioChunk,
+                observer: observer,
+                isCancelled: isCancelled
+            )
+        }
     }
 
     func synthesizeBatch(
@@ -400,6 +403,7 @@ actor Metal4SpeechEngineActor {
         onSegment0AudioChunk: (@Sendable ([Float]) throws -> Void)? = nil,
         onSegmentCompleted: (@Sendable (Int, Metal4Qwen3Synthesizer.SynthesisResult) throws -> Void)? = nil,
         observers: [Metal4Qwen3Synthesizer.SynthesisObserver?] = [],
+        bufferObserver: Metal4Runtime.BufferObserver? = nil,
         isCancelled: @escaping @Sendable () -> Bool
     ) throws -> [Metal4Qwen3Synthesizer.SynthesisResult] {
         if isCancelled() || Task.isCancelled {
@@ -412,20 +416,24 @@ actor Metal4SpeechEngineActor {
             synth.wake()
         }
         defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
-        return try synth.synthesizeBatch(
-            requests,
-            batchSize: batchSize,
-            onSegment0AudioChunk: onSegment0AudioChunk,
-            onSegmentCompleted: onSegmentCompleted,
-            observers: observers,
-            isCancelled: isCancelled
-        )
+        return try synth.runtime.observingBuffers(bufferObserver) {
+            try synth.synthesizeBatch(
+                requests,
+                batchSize: batchSize,
+                onSegment0AudioChunk: onSegment0AudioChunk,
+                onSegmentCompleted: onSegmentCompleted,
+                observers: observers,
+                isCancelled: isCancelled
+            )
+        }
     }
 
     /// Runs GPU Metal 4 AudioSeal `0x56C0` publication marking (`~21 ms` for
     /// 5 s of speech) and immediately hibernates the standalone generator so
     /// AudioSeal never lingers in GPU residency between takes (CP-2).
-    func markPCM(_ pcm: [Float], weightsURL: URL) throws -> [Float] {
+    func markPCM(
+        _ pcm: [Float], weightsURL: URL, bufferObserver: Metal4Runtime.BufferObserver? = nil
+    ) throws -> [Float] {
         try Task.checkCancellation()
         pruneRetiringRuntimes()
         if let existing = runtime, existing.isPoisoned {
@@ -438,6 +446,12 @@ actor Metal4SpeechEngineActor {
             rt = try Metal4Runtime()
             runtime = rt
         }
+        return try rt.observingBuffers(bufferObserver) {
+            try watermark(pcm, weightsURL: weightsURL, runtime: rt)
+        }
+    }
+
+    private func watermark(_ pcm: [Float], weightsURL: URL, runtime rt: Metal4Runtime) throws -> [Float] {
         let standardized = weightsURL.standardizedFileURL
         let generator: Metal4AudioSealGenerator
         if let cached = standaloneAudioSeal, cached.url == standardized {

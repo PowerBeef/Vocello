@@ -7,7 +7,9 @@ import os
 /// rather than maintaining an MLX buffer pool, so `clearCache()` is a safe no-op
 /// mid-generation (hibernation is invoked explicitly on `.hardTrim`, idle grace,
 /// or background entry). Live GPU allocated bytes come directly from `MTLDevice`
-/// with a monotonic process high-water mark reset per request.
+/// with a monotonic maximum of queries reset per request. This is not a
+/// continuous high water. The bridge separately observes live allocations
+/// during synthesis and marking, including short-lived runtime buffers.
 public final class Metal4MemoryAllocatorBackend: NativeMemoryAllocatorBackend {
     private struct State: Sendable {
         var cacheLimitBytes: Int = 0

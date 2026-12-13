@@ -263,7 +263,9 @@ LINEAGE_MEASUREMENT_VERSIONS: dict[tuple[str, str], int] = {
     # --no-cold delivery sweep's explicit prewarm before its first warm take
     # (BT-05 review) rides 2 too: the stamped records carry 1.
     ("engine-generation", "macos"): 3,
-    ("memory-qualification", "macos"): 3,
+    # R400-09: observe runtime buffer creation and first decoded audio
+    # independently of preview. The same evidence is required on iOS.
+    ("memory-qualification", "macos"): 4,
     # 2 (2026-09-25, audit #12/#99): the CPU profile records three warm takes
     # instead of one on a quiet host, and publishes per-take decode-loop
     # interval statistics that must keep 36 intervals per decode step.
@@ -303,7 +305,7 @@ LINEAGE_MEASUREMENT_VERSIONS: dict[tuple[str, str], int] = {
     # measured process budget instead of absolute bands (audit #68); the floor
     # tiers keep a 1,000 ms unobserved-gap floor at their new 250 ms cadence.
     ("engine-generation", "ios"): 4,
-    ("memory-qualification", "ios"): 4,
+    ("memory-qualification", "ios"): 5,
     # 2 (2026-09-25, audit #89): the whisper recognition time excludes model
     # load and warm-up, and the processed duration is the decoded sample count.
     # 3 (2026-09-25): the sampler change; and (audit #42/#43) the word gate

@@ -94,6 +94,58 @@ class MarkingPeakEqualityTests(unittest.TestCase):
         rows = sidecar_rows(pre_peaks=[400, 858], mark_peaks=[1290])
         self.assertEqual(self.run_checker([("custom/cold#0", rows)]), 1)
 
+    def test_metal_buffer_events_cover_no_preview_and_short_spikes(self) -> None:
+        rows = sidecar_rows([300, 310], [330])
+        rows[0].update(kind="boundary", boundary="session_start")
+        for sample in rows:
+            sample["gpuAllocatedMB"] = 800
+        stages: dict[str, dict[str, float]] = {name: {"activeMB": 800, "peakMB": 2200} for name in (
+            "before_stream", "synthesis_entry", "synthesis_allocation", "first_decoded",
+            "before_state_release", "synthesis_completed", "before_marking",
+            "marking_entry", "marking_completed", "after_marking",
+        )}
+        stages["first_decoded"]["activeMB"] = 2200
+        notes = {"inferenceBackend": "metal4", "metal4AllocationMeasurement": MODULE.METAL_MEASUREMENT}
+
+        def check() -> int:
+            data = {"generationID": "FIXTURE-0", "notes": notes, "mlxMemoryByStage": stages}
+            return self.run_checker([("custom/cold#0", rows)], "--require-metal4-events",
+                                    engine_rows_file=json.dumps(data))
+
+        self.assertEqual(check(), 0)  # No preview and every marker buffer reused.
+        for key in list(stages):
+            if key != "synthesis_allocation":
+                stage = stages.pop(key)
+                self.assertEqual(check(), 1, key)
+                stages[key] = stage
+        rows[1]["gpuAllocatedMB"] = 2300
+        self.assertEqual(check(), 1)  # Actual sample contradicted stage coverage.
+        rows[1]["gpuAllocatedMB"] = 800
+        rows.append({"capturedUptimeNS": 2050, "kind": "sample", "gpuAllocatedMB": 2210})
+        self.assertEqual(check(), 1)  # Metal-only sample during marking.
+        rows.pop()
+        rows.append(dict(rows[0], capturedUptimeNS=1250))
+        self.assertEqual(check(), 1)  # A second start cannot narrow the interval.
+        rows.pop()
+        for sample in rows:
+            if sample.get("boundary") in ("before_marking", "after_marking"):
+                value = sample.pop("physFootprintMB")
+                self.assertEqual(check(), 1)
+                sample["physFootprintMB"] = value
+        for key in ("marking_allocation", "marking_completed", "after_marking"):
+            stages[key] = {"activeMB": 800, "peakMB": 2210}
+        self.assertEqual(check(), 1)  # Transient was gone by the next tick.
+        for key in ("marking_allocation", "marking_completed", "after_marking"):
+            stages[key]["peakMB"] = 2200.015625
+        self.assertEqual(check(), 0)  # Exactly one page.
+        notes.clear()
+        self.assertEqual(check(), 1)
+
+    def test_invalid_peak_cannot_pass_by_comparing_false(self) -> None:
+        take = [("custom/cold#0", sidecar_rows([300], [320]))]
+        for pair in ((1, float("nan")), (float("inf"), 3), (20, 10), (True, 20), (-1, -1)):
+            self.assertEqual(self.run_checker(take, mlx_peaks={0: pair}), 1)
+
     def test_exact_mlx_peak_catches_a_spike_the_samples_miss(self) -> None:
         # A brief marking spike that no tick landed on passes the sampled check,
         # but MLX's cumulative peak rose across the marking pass (audit #67).

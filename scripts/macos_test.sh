@@ -831,7 +831,7 @@ cmd_memory() {
   # The policy file owns the tolerances; the checker reads it itself and a
   # missing policy is a failure, never a skipped gate.
   python3 "$SCRIPT_DIR/check_marking_peak_equality.py" \
-    "$artifacts/benchmark-evidence.json" \
+    "$artifacts/benchmark-evidence.json" --require-metal4-events \
     || die "marking peak-equality assertion failed; the qualification record was not published"
   record_benchmark_history "$artifacts" >/dev/null \
     || die "memory qualification history publication failed"

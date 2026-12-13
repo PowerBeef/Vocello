@@ -29,8 +29,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
+from typing import TypeGuard
 
 
 def unwrap_record(document: dict) -> dict:
@@ -58,78 +60,130 @@ def engine_rows_by_id(engine_dir: Path, errors: list[str]) -> dict[str, dict]:
             errors.append(f"{path.name} line {number}: not a JSON object")
             continue
         if isinstance(row.get("generationID"), str):
+            if row["generationID"] in rows:
+                errors.append(f"{path.name} line {number}: duplicate generation ID")
             rows[row["generationID"]] = row
     return rows
 
 
-def check_exact_mlx_peak(take: dict, row: dict | None, tolerance_mb: float,
-                         allow_legacy: bool, errors: list[str]) -> None:
-    """The exact check (audit #67): MLX's peak is cumulative since the request
-    began, so the marking pass raised the take's MLX high-water mark only if
-    the peak after marking exceeds the peak before it. It runs for every take
-    whose sidecar shows the marking pass ran; the memory lane builds current
-    source with verbose telemetry, so a missing engine row or marking snapshot
-    there is broken wiring and fails. Only `--allow-legacy-evidence` (a replay
-    of evidence that predates the snapshots) reports it as unavailable."""
-    label = f"{take.get('cell', take.get('mode', '?'))}"
-    stages = (row or {}).get("mlxMemoryByStage")
-    before = after = None
-    if isinstance(stages, dict):
-        before = (stages.get("before_marking") or {}).get("peakMB")
-        after = (stages.get("after_marking") or {}).get("peakMB")
-    if (
-        not isinstance(before, (int, float))
-        or isinstance(before, bool)
-        or not isinstance(after, (int, float))
-        or isinstance(after, bool)
-    ):
-        reason = ("no engine row" if row is None
-                  else "no engine MLX stages" if not isinstance(stages, dict)
-                  else "no MLX marking snapshots")
-        if allow_legacy:
-            print(f"  {label:32} exact MLX check unavailable ({reason}; legacy evidence)")
-            return
-        errors.append(
-            f"{label}: the marking pass ran but the exact MLX check has {reason}; "
-            f"pass --allow-legacy-evidence only for evidence that predates the snapshots")
+METAL_MEASUREMENT = "runtime-buffer-events-v1"
+
+
+def valid_mb(value: object) -> TypeGuard[int | float]:
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and value >= 0)
+
+
+def check_allocation_peak(take: dict, row: dict | None, tolerance_mb: float,
+                          allow_legacy: bool, require_metal: bool,
+                          samples: list[dict], errors: list[str]) -> None:
+    """Preserve the legacy cumulative peak test. New Metal rows also have to
+    cover the live buffers independent of preview and regular sampler ticks.
+    No observed maximum proves a continuous driver high water.
+    """
+    label = str(take.get("cell", take.get("mode", "?")))
+    notes = (row or {}).get("notes")
+    version = notes.get("metal4AllocationMeasurement") if isinstance(notes, dict) else None
+    metal = require_metal or version is not None
+    if metal and (version != METAL_MEASUREMENT or not isinstance(notes, dict)
+                  or notes.get("inferenceBackend") != "metal4"):
+        errors.append(f"{label}: missing or unknown Metal allocation coverage")
         return
-    verdict = "PASS" if after <= before + tolerance_mb else "FAIL"
-    print(f"  {label:32} MLX peak before marking {before:8.1f} MB  "
-          f"after {after:8.1f} MB  {verdict}")
-    if after > before + tolerance_mb:
-        errors.append(
-            f"{label}: the marking pass raised the take's exact MLX peak from "
-            f"{before:.1f} MB to {after:.1f} MB")
+    stages = (row or {}).get("mlxMemoryByStage")
+
+    def value(stage: str, key: str) -> float | None:
+        fields = stages.get(stage) if isinstance(stages, dict) else None
+        number = fields.get(key) if isinstance(fields, dict) else None
+        return float(number) if valid_mb(number) else None
+
+    before = value("before_marking", "peakMB")
+    after = value("after_marking", "peakMB")
+    if before is None or after is None:
+        if allow_legacy and not metal:
+            print(f"  {label:32} allocator check unavailable (legacy evidence)")
+            return
+        errors.append(f"{label}: missing or invalid marking peak snapshots")
+        return
+    if metal:
+        # Allocation events are optional on a warm cache hit. Entry and
+        # completion are emitted even when a whole phase reuses existing buffers.
+        synthesis = ["before_stream", "synthesis_entry", "first_decoded", "before_state_release",
+                     "synthesis_completed", "before_marking"]
+        marking = ["marking_entry", "marking_completed", "after_marking"]
+        for phase, expected, peak in (("synthesis", synthesis, before), ("marking", marking, after)):
+            previous = 0.0 if phase == "synthesis" else before
+            for name in expected:
+                active = value(name, "activeMB")
+                high = value(name, "peakMB")
+                if active is None or high is None or not 0 < active <= high or not previous <= high <= peak:
+                    errors.append(f"{label}: incomplete or inconsistent Metal stage {name}")
+                    return
+                previous = high
+            event = phase + "_allocation"
+            if isinstance(stages, dict) and event in stages:
+                active = value(event, "activeMB")
+                high = value(event, "peakMB")
+                if active is None or high is None or not 0 < active <= high <= peak:
+                    errors.append(f"{label}: inconsistent Metal {event} peak")
+                    return
+        # Corroborate the observed maximum against actual regular samples.
+        # Model admission before session_start is outside the synthesis interval.
+        boundaries = {s.get("boundary"): s["capturedUptimeNS"] for s in samples if s.get("kind") == "boundary"}
+        start = boundaries.get("session_start")
+        switch = boundaries["before_marking"]
+        end = boundaries["after_marking"]
+        starts = sum(s.get("kind") == "boundary" and s.get("boundary") == "session_start" for s in samples)
+        if starts != 1 or start is None or not start < switch < end:
+            errors.append(f"{label}: invalid Metal synthesis/marking interval")
+            return
+        for phase, low, high, peak in (("synthesis", start, switch, before), ("marking", switch, end, after)):
+            observed = [s.get("gpuAllocatedMB") for s in samples if low <= s["capturedUptimeNS"] <= high]
+            valid = [v for v in observed if valid_mb(v) and v > 0]
+            if not valid or len(valid) != len(observed):
+                errors.append(f"{label}: missing Metal samples during {phase}")
+            elif max(valid) > peak + tolerance_mb:
+                errors.append(f"{label}: {phase} allocation coverage missed a sampled Metal peak")
+    verdict = "PASS" if before <= after <= before + tolerance_mb else "FAIL"
+    source = "Metal observed" if metal else "legacy allocator"
+    print(f"  {label:32} {source} peak before marking {before:8.3f} MiB  after {after:8.3f} MiB  {verdict}")
+    if verdict == "FAIL":
+        errors.append(f"{label}: inconsistent or raised {source} peak ({before:.3f} to {after:.3f} MiB)")
 
 
 def footprint(row: dict) -> float | None:
     for key in ("physFootprintMB", "residentMB"):
         value = row.get(key)
-        if isinstance(value, (int, float)):
+        if valid_mb(value):
             return float(value)
     return None
 
 
 def check_take(take: dict, sidecar: Path, pct: float, floor: float,
-               errors: list[str]) -> bool:
-    """The sampled check; True when the sidecar shows the marking pass ran."""
+               errors: list[str]) -> list[dict]:
+    """Validate the sampled process band and return the aligned sidecar."""
     label = f"{take.get('cell', take.get('mode', '?'))}"
     if not sidecar.is_file():
         errors.append(f"{label}: sample sidecar missing: {sidecar.name}")
-        return False
+        return []
     with sidecar.open(encoding="utf-8") as stream:
         rows = [json.loads(line) for line in stream]
-    rows = [r for r in rows if "capturedUptimeNS" in r and footprint(r) is not None]
+    # Process and GPU probes can fail independently. Never discard a GPU
+    # reading because the process probe failed on the same tick.
+    rows = [r for r in rows if "capturedUptimeNS" in r]
     rows.sort(key=lambda r: r["capturedUptimeNS"])
     marks = {r["boundary"]: r["capturedUptimeNS"]
-             for r in rows if r.get("kind") == "boundary"
+             for r in rows if r.get("kind") == "boundary" and footprint(r) is not None
              and r.get("boundary") in ("before_marking", "after_marking")}
     if set(marks) != {"before_marking", "after_marking"}:
         errors.append(
             f"{label}: marking boundaries absent — the publication marking "
             f"pass did not run (disabled or bypassed); unmarked takes cannot "
             f"publish as marking evidence")
-        return False
+        return []
+    if (marks["after_marking"] <= marks["before_marking"] or
+            sum(r.get("kind") == "boundary" and r.get("boundary") in marks for r in rows) != 2):
+        errors.append(f"{label}: duplicate or misordered marking boundaries")
+        return []
     before = marks["before_marking"]
     pre = [
         value for r in rows
@@ -141,7 +195,7 @@ def check_take(take: dict, sidecar: Path, pct: float, floor: float,
     ]
     if not pre or not post:
         errors.append(f"{label}: sidecar has no samples on one side of the marking boundary")
-        return True
+        return rows
     peak_pre = max(pre)
     peak_post = max(post)
     allowed = peak_pre + max(peak_pre * pct / 100.0, floor)
@@ -154,7 +208,7 @@ def check_take(take: dict, sidecar: Path, pct: float, floor: float,
             f"({peak_post:.1f} MB) exceeds the take's pre-marking peak "
             f"({peak_pre:.1f} MB) beyond tolerance — the marking pass must "
             f"not raise the take peak")
-    return True
+    return rows
 
 
 DEFAULT_POLICY = Path(__file__).resolve().parents[1] / "config" / "marking-peak-equality.json"
@@ -170,6 +224,8 @@ def load_tolerances(policy_path: Path) -> tuple[float, float, float]:
         mlx_megabytes = float(policy["mlxPeakToleranceMB"])
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise SystemExit(f"marking peak equality: policy {policy_path} is unusable: {error}")
+    if not all(valid_mb(x) for x in (percent, megabytes, mlx_megabytes)):
+        raise SystemExit("marking peak equality: policy tolerances must be finite and nonnegative")
     return percent, megabytes, mlx_megabytes
 
 
@@ -191,6 +247,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-legacy-evidence", action="store_true",
                         help="replay evidence that predates the MLX marking snapshots: "
                              "report the exact MLX check as unavailable instead of failing")
+    parser.add_argument("--require-metal4-events", action="store_true",
+                        help="require current Metal allocation coverage even if the row lost its version")
     args = parser.parse_args(argv)
 
     policy_percent, policy_mb, mlx_tolerance_mb = load_tolerances(args.policy)
@@ -199,6 +257,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.tolerance_mb is None:
         args.tolerance_mb = policy_mb
 
+    if not valid_mb(args.tolerance_percent) or not valid_mb(args.tolerance_mb):
+        parser.error("tolerances must be finite and nonnegative")
     record = unwrap_record(json.loads(args.evidence.read_text(encoding="utf-8")))
     sidecar_dir = args.sidecar_dir or (
         args.evidence.parent / "runtime" / "diagnostics" / "engine")
@@ -214,11 +274,11 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(gid, str) or not gid:
             errors.append(f"take {take.get('cell', '?')}: missing generationID")
             continue
-        marking_ran = check_take(take, sidecar_dir / f"samples-{gid}.jsonl",
-                                 args.tolerance_percent, args.tolerance_mb, errors)
-        if marking_ran:
-            check_exact_mlx_peak(take, engine_rows.get(gid), mlx_tolerance_mb,
-                                 args.allow_legacy_evidence, errors)
+        samples = check_take(take, sidecar_dir / f"samples-{gid}.jsonl",
+                             args.tolerance_percent, args.tolerance_mb, errors)
+        if samples:
+            check_allocation_peak(take, engine_rows.get(gid), mlx_tolerance_mb,
+                                  args.allow_legacy_evidence, args.require_metal4_events, samples, errors)
 
     if errors:
         print("marking peak equality: FAIL", file=sys.stderr)

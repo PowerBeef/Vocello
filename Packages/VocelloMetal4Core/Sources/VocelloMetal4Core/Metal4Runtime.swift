@@ -162,6 +162,30 @@ public final class Metal4Runtime {
         case runtimeCompiledSources
     }
 
+    /// Synchronous, actor-confined observation. A buffer can be gone by the
+    /// next sampler tick, so read the device while its creator still owns it.
+    /// These are discrete observations, not a continuous driver high water.
+    public enum BufferEvent: Sendable { case entry, created, completed }
+    public typealias BufferObserver = @Sendable (BufferEvent, Int) -> Void
+    private var bufferObserver: BufferObserver?
+
+    public func observingBuffers<Result>(
+        _ observer: BufferObserver?, during operation: () throws -> Result
+    ) rethrows -> Result {
+        guard let observer else { return try operation() }
+        let previous = bufferObserver
+        bufferObserver = observer
+        defer { bufferObserver = previous }
+        observer(.entry, device.currentAllocatedSize)
+        let result = try operation()
+        observer(.completed, device.currentAllocatedSize)
+        return result
+    }
+
+    func observeCreatedBuffer() {
+        bufferObserver?(.created, device.currentAllocatedSize)
+    }
+
     public static let commandSlotCount = 3
     public static let maxInFlightSubmissions = 2
 
@@ -312,6 +336,7 @@ public final class Metal4Runtime {
             throw Metal4Error.resourceCreationFailed("makeBuffer(\(clamped) bytes) returned nil")
         }
         buffer.label = label
+        observeCreatedBuffer()
         return buffer
     }
 

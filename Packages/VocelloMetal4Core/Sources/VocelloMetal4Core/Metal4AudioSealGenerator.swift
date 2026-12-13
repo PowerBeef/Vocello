@@ -153,6 +153,7 @@ public final class Metal4AudioSealGenerator {
         self.addBiasInplacePipe = try runtime.pipeline(named: "vocello_audioseal_add_channel_bias_inplace_f32")
 
         let mapped = try MappedSafetensors(url: weightsURL, device: runtime.device)
+        runtime.observeCreatedBuffer()
         defer { mapped.adviseDontNeed() }
 
         // Pack all pre-permuted FP16 weights and pre-fused FP32 biases into one 256B-aligned buffer.

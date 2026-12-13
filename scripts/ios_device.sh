@@ -2904,7 +2904,7 @@ PY
     --output-dir "$output_dir" --label "$label" --defer-record \
     || die "memory sequence passed but qualification failed; artifacts are preserved in $artifacts"
   python3 "$ROOT_DIR/scripts/check_marking_peak_equality.py" \
-    "$artifacts/benchmark-evidence.json" --sidecar-dir "$diag/engine" \
+    "$artifacts/benchmark-evidence.json" --require-metal4-events --sidecar-dir "$diag/engine" \
     >"$artifacts/marking-peak-equality.txt" 2>&1 \
     || die "marking peak equality gate failed (see $artifacts/marking-peak-equality.txt)"
   python3 "$ROOT_DIR/scripts/summarize_generation_telemetry.py" "$diag" \

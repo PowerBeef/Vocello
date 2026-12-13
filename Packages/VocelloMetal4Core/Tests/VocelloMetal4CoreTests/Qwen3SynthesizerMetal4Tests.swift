@@ -8,11 +8,15 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
     private final class Observations: Sendable {
         private let groups = Mutex<[[Int32]]>([])
         private let ranges = Mutex<[Int]>([])
+        private let capacities = Mutex<[Int]>([])
+        var liveReleases: [Int] { capacities.withLock { $0 } }
         var codes: [[Int32]] { groups.withLock { $0 } }
         var ends: [Int] { ranges.withLock { $0 } }
 
         func observer(all: Bool = true) -> Metal4Qwen3Synthesizer.SynthesisObserver {
-            .init(allCodeGroups: all, onCodeGroup: { frame in
+            .init(allCodeGroups: all, beforeStateRelease: { capacity in
+                self.capacities.withLock { $0.append(capacity) }
+            }, onCodeGroup: { frame in
                 self.groups.withLock { $0.append(frame) }
             }, onDecode: { end, sampleCount in
                 if sampleCount > 0 { self.ranges.withLock { $0.append(end) } }
@@ -674,6 +678,8 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         let iclWarm = try synth.synthesize(iclReq, observer: streamed.observer())
         XCTAssertEqual(streamed.codes, iclCold.codes)
         XCTAssertEqual(streamed.ends, [2, 5, 6], "exclude reference priming and include the overlapped decoder tail")
+        XCTAssertEqual(streamed.liveReleases.count, 1)
+        XCTAssertGreaterThan(try XCTUnwrap(streamed.liveReleases.first), 0)
         XCTAssertEqual(synth.primedDecoderCacheHitCount, 1, "Second ICL call must hit primedDecoderCache")
         XCTAssertEqual(iclCold.codes.count, 6)
         XCTAssertEqual(iclWarm.codes, iclCold.codes)
@@ -754,6 +760,10 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         XCTAssertEqual(follower.codes, Array(coldBatch[1].codes.prefix(1)))
         XCTAssertEqual(whole.ends, [4])
         XCTAssertEqual(follower.ends, [4])
+        for row in [whole, follower] {
+            XCTAssertEqual(row.liveReleases.count, 1)
+            XCTAssertGreaterThan(try XCTUnwrap(row.liveReleases.first), 0)
+        }
         XCTAssertThrowsError(try synth.synthesizeBatch([coldBatchReq, coldBatchReq], observers: [whole.observer()]))
         XCTAssertEqual(coldBatch[0].audio, iclNonStreamCold.audio)
         XCTAssertEqual(coldBatch[1].audio, iclNonStreamCold.audio)
@@ -977,6 +987,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
 
         var seg0ChunkCount = 0
         var completedOrder: [Int] = []
+        let releases = batchRequests.map { _ in Observations() }
         let batchOuts = try synth.synthesizeBatch(
             batchRequests,
             batchSize: 4,
@@ -986,10 +997,15 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             },
             onSegmentCompleted: { idx, _ in
                 completedOrder.append(idx)
-            }
+            },
+            observers: releases.map { $0.observer(all: false) }
         )
 
         XCTAssertEqual(batchOuts.count, batchRequests.count)
+        for (index, output) in batchOuts.enumerated() where !output.audio.isEmpty {
+            XCTAssertEqual(releases[index].liveReleases.count, 1)
+            XCTAssertGreaterThan(try XCTUnwrap(releases[index].liveReleases.first), 0)
+        }
         XCTAssertEqual(Set(completedOrder), Set(0 ..< batchRequests.count))
         XCTAssertGreaterThanOrEqual(seg0ChunkCount, 3, "Segment 0 must stream live chunks incrementally")
         for idx in 0 ..< batchRequests.count {

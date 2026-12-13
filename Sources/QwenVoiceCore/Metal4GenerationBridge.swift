@@ -163,8 +163,17 @@ final class Metal4SynthesisDiagnostics: Sendable {
         #endif
     }
 
-    var observer: Metal4Qwen3Synthesizer.SynthesisObserver {
-        .init(allCodeGroups: captureRequested && runID != nil, onCodeGroup: generated, onDecode: decoded)
+    func observer(
+        tracking stages: Metal4GenerationBridge.AllocatorStageTracker
+    ) -> Metal4Qwen3Synthesizer.SynthesisObserver {
+        .init(
+            allCodeGroups: captureRequested && runID != nil,
+            beforeStateRelease: { capacity in
+                if capacity > 0 { stages.record("before_state_release") }
+            },
+            onCodeGroup: generated,
+            onDecode: { [self] end, count in decoded(end: end, sampleCount: count, tracking: stages) }
+        )
     }
 
     func generated(_ group: [Int32]) {
@@ -190,7 +199,9 @@ final class Metal4SynthesisDiagnostics: Sendable {
         }
     }
 
-    func decoded(end: Int, sampleCount: Int) {
+    func decoded(
+        end: Int, sampleCount: Int, tracking stages: Metal4GenerationBridge.AllocatorStageTracker? = nil
+    ) {
         state.withLock { state in
             if !state.decoded, sampleCount > 0 {
                 state.decoded = true
@@ -198,6 +209,7 @@ final class Metal4SynthesisDiagnostics: Sendable {
                 state.marks.append(.init(
                     tMS: time.ms, tNS: time.ns, stage: GenerationStartupBoundary.firstDecodedAudioFrame.telemetryStage
                 ))
+                stages?.record("first_decoded")
             }
             #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
             let start = state.ranges.last?.endExclusive ?? 0
@@ -396,7 +408,11 @@ enum Metal4GenerationBridge {
     final class AllocatorStageTracker: Sendable {
         private let enabled: Bool
         private let snapshotProvider: @Sendable () -> NativeMLXMemorySnapshot
-        private let stages = Mutex<[String: NativeMLXMemorySnapshot]>([:])
+        private struct State: Sendable {
+            var stages: [String: NativeMLXMemorySnapshot] = [:]
+            var observedPeakMB = 0.0
+        }
+        private let state = Mutex(State())
 
         init(
             enabled: Bool,
@@ -410,13 +426,49 @@ enum Metal4GenerationBridge {
 
         func record(_ stage: String) {
             guard enabled else { return }
-            let captured = snapshotProvider()
-            stages.withLock { $0[stage] = captured }
+            store(stage, snapshotProvider())
+        }
+
+        // A batch shares synthesis resources. Each row then observes only
+        // its own marking call. The process-global high water may include an
+        // earlier row's marker and must never raise this row's baseline.
+        private func store(_ stage: String, _ captured: NativeMLXMemorySnapshot) {
+            state.withLock { state in
+                let active = captured.activeMB ?? 0
+                state.observedPeakMB = max(state.observedPeakMB, active)
+                state.stages[stage] = NativeMLXMemorySnapshot(
+                    activeMB: captured.activeMB, cacheMB: captured.cacheMB,
+                    peakMB: state.observedPeakMB, stagePeakMB: captured.stagePeakMB
+                )
+            }
+        }
+
+        static func bufferObserver(
+            _ trackers: [AllocatorStageTracker], marking: Bool
+        ) -> Metal4Runtime.BufferObserver? {
+            let active = trackers.filter(\.enabled)
+            guard !active.isEmpty else { return nil }
+            let phase = marking ? "marking" : "synthesis"
+            let entry = phase + "_entry"
+            let allocation = phase + "_allocation"
+            let completion = phase + "_completed"
+            return { event, bytes in
+                let stage = switch event {
+                case .entry: entry
+                case .created: allocation
+                case .completed: completion
+                @unknown default: allocation
+                }
+                let snapshot = NativeMLXMemorySnapshot(
+                    activeMB: Double(bytes) / 1_048_576, cacheMB: 0, peakMB: nil
+                )
+                for tracker in active { tracker.store(stage, snapshot) }
+            }
         }
 
         func snapshot() -> [String: NativeMLXMemorySnapshot]? {
             guard enabled else { return nil }
-            let captured = stages.withLock { $0 }
+            let captured = state.withLock { $0.stages }
             return captured.isEmpty ? nil : captured
         }
     }
@@ -1003,7 +1055,8 @@ enum Metal4GenerationBridge {
                             try preview.send(.chunk(emittedChunk))
                         }
                     },
-                    observer: item.telemetry.observations?.observer,
+                    observer: item.telemetry.observations?.observer(tracking: allocatorStages),
+                    bufferObserver: AllocatorStageTracker.bufferObserver([allocatorStages], marking: false),
                     isCancelled: { cancellationIngress.reason != nil || Task.isCancelled }
                 )
             }
@@ -1245,7 +1298,10 @@ enum Metal4GenerationBridge {
                         batchSize: batchSize,
                         onSegment0AudioChunk: onSeg0Chunk,
                         onSegmentCompleted: nil,
-                        observers: items.map { $0.telemetry.observations?.observer },
+                        observers: items.indices.map { index in
+                            items[index].telemetry.observations?.observer(tracking: allocatorStageTrackers[index])
+                        },
+                        bufferObserver: AllocatorStageTracker.bufferObserver(allocatorStageTrackers, marking: false),
                         isCancelled: isBatchCancelled
                     )
                 }
@@ -1586,7 +1642,10 @@ enum Metal4GenerationBridge {
                         }
                         let layout = try WAVDataLayout(contentsOf: stagingURL)
                         let rawPCM = try layout.readSamples(from: stagingURL)
-                        let markedPCM = try await actor.markPCM(rawPCM, weightsURL: config.weightsURL)
+                        let markedPCM = try await actor.markPCM(
+                            rawPCM, weightsURL: config.weightsURL,
+                            bufferObserver: AllocatorStageTracker.bufferObserver([allocatorStages], marking: true)
+                        )
                         try cancellationIngress.checkCancellation()
                         try AudioPublicationMarker.markStagedWAV(
                             at: stagingURL,
@@ -2224,7 +2283,10 @@ enum Metal4GenerationBridge {
         )
     }
 
-    static let measurementNotes = ["startupMeasurementVersion": "3", "streamDeliveryMeasurement": "metal4-published-v2"]
+    static let measurementNotes = [
+        "startupMeasurementVersion": "3", "streamDeliveryMeasurement": "metal4-published-v2",
+        "metal4AllocationMeasurement": "runtime-buffer-events-v1"
+    ]
 
     @concurrent private static func writeEngineTelemetryRecord(
         for item: PreparedSynthesisItem,

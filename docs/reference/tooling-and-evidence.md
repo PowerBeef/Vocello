@@ -177,7 +177,12 @@ rules they enforce:
   `config/memory-qualification-policy.json`, twice the cadence with a 500 ms floor, calibrated on the
   M6 on 2026-09-25, and a 1,000 ms floor on the iPhone and 8 GB Mac until a record of theirs
   calibrates it. Compare sampled peaks with the recorded high-water fields. The Metal 4 host
-  tracks observed device allocation through `Metal4MemoryAllocatorBackend`. Historical MLX records
+  tracks observed device allocation at runtime buffer creation, first decoded audio,
+  state release and marking boundaries. Current Mac and iOS memory lanes pass
+  `--require-metal4-events` and require `runtime-buffer-events-v1`, including when preview
+  audio is suppressed. Each row shares the synthesis interval of its batch and tracks
+  its own marking call. Sampled peaks and allocation events are separate observations.
+  Neither measures continuous physical residency. Historical MLX records
   use the allocator peak. Check the separate kernel footprint ledger when present. A ledger below a
   sample fails), zero capture failures, no critical pressure, warning, `hardTrim` or `fullUnload`;
   contract-v1 records keep their ≥95% coverage rule. Marking evidence keeps the take peak

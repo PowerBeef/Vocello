@@ -2,6 +2,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import Metal
+import Synchronization
 import XCTest
 @testable import VocelloMetal4Core
 
@@ -65,6 +66,31 @@ final class VocelloMetal4CoreTests: XCTestCase {
     }
 
     // MARK: - Core Runtime, Error Branches & Telemetry
+
+    func testBufferObserverSeesTransientAllocationAndStopsOnThrow() throws {
+        let runtime = try requireMetal4Runtime()
+        let events = Mutex<[(Metal4Runtime.BufferEvent, Int)]>([])
+        let observe: Metal4Runtime.BufferObserver = { event, bytes in
+            events.withLock { $0.append((event, bytes)) }
+        }
+        let size = 8 * 1_048_576
+        try runtime.observingBuffers(observe) {
+            try autoreleasepool {
+                let transient = try runtime.makeSharedBuffer(byteCount: size)
+                XCTAssertEqual(transient.length, size)
+            }
+        }
+        let captured = events.withLock { $0 }
+        XCTAssertEqual(captured.map(\.0), [.entry, .created, .completed])
+        guard captured.count == 3 else { return }
+        XCTAssertGreaterThanOrEqual(captured[1].1, captured[0].1 + size)
+        XCTAssertLessThan(captured[2].1, captured[1].1)
+        XCTAssertThrowsError(try runtime.observingBuffers(observe) {
+            _ = try runtime.makeSharedBuffer(byteCount: -1)
+        })
+        _ = try runtime.makeSharedBuffer(byteCount: 128)
+        XCTAssertEqual(events.withLock { $0.map(\.0) }, [.entry, .created, .completed, .entry])
+    }
 
     func testMetal4RuntimeCompilesBundledShadersAndHandlesErrors() throws {
         let runtime = try requireMetal4Runtime()

@@ -470,13 +470,16 @@ public final class Metal4Qwen3Synthesizer {
         let allCodeGroups: Bool
         let onCodeGroup: @Sendable ([Int32]) -> Void
         let onDecode: @Sendable (_ frameEndExclusive: Int, _ sampleCount: Int) -> Void
+        let beforeStateRelease: (@Sendable (_ decoderKVCapacity: Int) -> Void)?
 
         public init(
             allCodeGroups: Bool = false,
+            beforeStateRelease: (@Sendable (_ decoderKVCapacity: Int) -> Void)? = nil,
             onCodeGroup: @escaping @Sendable ([Int32]) -> Void,
             onDecode: @escaping @Sendable (Int, Int) -> Void
         ) {
             self.allCodeGroups = allCodeGroups
+            self.beforeStateRelease = beforeStateRelease
             self.onCodeGroup = onCodeGroup
             self.onDecode = onDecode
         }
@@ -699,6 +702,7 @@ public final class Metal4Qwen3Synthesizer {
             watermarkDuration = wmStart.elapsed
         }
 
+        if request.streaming { observer?.beforeStateRelease?(mimiDecoder.allocatedStreamingKVCapacity) }
         return SynthesisResult(
             audio: audio,
             sampleRate: config.sampleRate,
@@ -820,6 +824,7 @@ public final class Metal4Qwen3Synthesizer {
                     state.seg0PendingFrames = 0
                     try onSegment0AudioChunk?(tail)
                 }
+                observer(for: state.segmentIndex)?.beforeStateRelease?(mimiDecoder.allocatedStreamingKVCapacity)
                 mimiDecoder.resetStreamingState()
                 seg0StreamingOpen = false
                 audio = state.seg0Audio
@@ -1233,6 +1238,7 @@ public final class Metal4Qwen3Synthesizer {
             offset = end
             isFirst = false
         }
+        observer?.beforeStateRelease?(mimiDecoder.allocatedStreamingKVCapacity)
         return audio
     }
 
@@ -1275,6 +1281,7 @@ public final class Metal4Qwen3Synthesizer {
             audio.append(contentsOf: chunk)
             offset = end
         }
+        observer?.beforeStateRelease?(mimiDecoder.allocatedStreamingKVCapacity)
         return audio
     }
 

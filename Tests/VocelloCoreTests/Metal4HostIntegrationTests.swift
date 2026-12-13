@@ -612,6 +612,42 @@ for index, row in enumerate(rows):
         defaultBackend.clearCache()
     }
 
+    func testMetal4AllocationsCoverPreviewlessDecodeAndIsolateBatchMarking() throws {
+        typealias Tracker = Metal4GenerationBridge.AllocatorStageTracker
+        let snapshot: @Sendable () -> NativeMLXMemorySnapshot = {
+            // The compatibility backend can include a previous row's peak.
+            .init(activeMB: 8, cacheMB: 0, peakMB: 120)
+        }
+        let first = Tracker(enabled: true, snapshotProvider: snapshot)
+        let other = Tracker(enabled: true, snapshotProvider: snapshot)
+        let disabled = Tracker(enabled: false, snapshotProvider: snapshot)
+        XCTAssertNil(Tracker.bufferObserver([disabled], marking: true))
+        let observation = Metal4SynthesisDiagnostics(clock: .init(), captureRequested: false)
+        let synth = try XCTUnwrap(Tracker.bufferObserver([first, other], marking: false))
+        let mib = 1_048_576
+        synth(.entry, 8 * mib)
+        synth(.created, 40 * mib)
+        observation.decoded(end: 0, sampleCount: 0, tracking: first)
+        XCTAssertNil(first.snapshot()?["first_decoded"])
+        observation.decoded(end: 7, sampleCount: 13440, tracking: first)
+        XCTAssertEqual(first.snapshot()?["first_decoded"]?.peakMB, 40)
+        XCTAssertNil(first.snapshot()?["first_chunk"])
+        XCTAssertNil(observation.timeline)
+        synth(.completed, 8 * mib)
+        first.record("before_marking")
+        let mark = try XCTUnwrap(Tracker.bufferObserver([first], marking: true))
+        mark(.entry, 8 * mib)
+        mark(.created, 48 * mib)
+        mark(.created, 12 * mib)
+        mark(.completed, 8 * mib)
+        first.record("after_marking")
+        other.record("before_marking")
+        XCTAssertEqual(first.snapshot()?["before_marking"]?.peakMB, 40)
+        XCTAssertEqual(first.snapshot()?["after_marking"]?.peakMB, 48)
+        XCTAssertEqual(other.snapshot()?["before_marking"]?.peakMB, 40)
+        XCTAssertNil(other.snapshot()?["marking_allocation"])
+    }
+
     func testMetal4AllocatorStageTrackerCapturesRequiredRetainedMemoryStages() async {
         let disabled = Metal4GenerationBridge.AllocatorStageTracker(enabled: false) {
             XCTFail("disabled tracker must not query allocator snapshot")

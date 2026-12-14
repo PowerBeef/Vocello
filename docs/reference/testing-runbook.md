@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-13
+reviewed: 2026-12-14
 summary: Choose local, CI and release checks, read retained results in Codex and distinguish synthetic kernel tests, evaluator verification and product evidence.
 sourceOfTruth:
   - scripts/check_project_inputs.sh
@@ -48,6 +48,7 @@ weaknesses within their existing owner, then retire the obsolete execution path.
 | Editing | Preview with `scripts/dev.sh check --dry-run --json`, then run the affected test class with `scripts/dev.sh test --only CLASS` or `scripts/dev.sh test --metal --only CLASS`. |
 | Committing | Run `scripts/dev.sh check` once for the scoped change. Batch related edits before the optimized rebuild. |
 | Changing inference | Check a fixed-seed witness first. If it passes, run the applicable [registered comparison](qc.md#exact-metal-4-comparisons) on the committed build. Keep timing and diagnostic collection separate. |
+| Investigating a lower iPhone floor | Start with an unforced wireless control. Reserve [sustained testing](ios-device-testing.md#local-endurance-measurements) for a designated device and an agreed test window. Use a separate playback run to assess audible delivery. |
 | Considering promotion | On a clean committed tree run `python3 scripts/quality_promotion.py classify --base PREVIOUS_TAG --platform PLATFORM`. Choose the last public tag for that platform and use `macos` or `ios`. Run the required [promotion evidence](quality-promotion.md) on the exact candidate. |
 
 Human-control calibration is an evaluator qualification task. Revisit it when the

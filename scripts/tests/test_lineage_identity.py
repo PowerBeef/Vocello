@@ -103,6 +103,21 @@ class LineagePathTests(unittest.TestCase):
             self.assertNotIn("config/ui-perf-thresholds.json", paths)
             self.assertNotIn("config/ui-perf-thresholds-ios.json", paths)
 
+    def test_player_probe_starts_a_new_iphone_ui_generation_series(self) -> None:
+        player = "Sources/SharedSupport/ViewModels/AudioPlayerViewModel.swift"
+        files = {"project.yml": PROJECT.encode("utf-8"), player: b"before"}
+        before = lineage.lineage_inputs("ui-generation", "ios", files.get)
+        assert before is not None
+        version = before["lineageMeasurementVersion"]
+        assert isinstance(version, int)
+        self.assertGreaterEqual(version, 5)
+        files[player] = b"after"
+        after = lineage.lineage_inputs("ui-generation", "ios", files.get)
+        assert after is not None
+        self.assertNotEqual(before["lineageHarnessHash"], after["lineageHarnessHash"])
+        for key in (("ui-generation", "macos"), ("ui-perf", "ios"), ("engine-generation", "ios")):
+            self.assertNotIn(player, lineage.LINEAGE_PATHS[key])
+
     def test_content_hash_matches_the_legacy_construction(self) -> None:
         import benchmark_history
 

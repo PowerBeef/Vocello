@@ -182,6 +182,7 @@ LINEAGE_PATHS: dict[tuple[str, str], tuple[str, ...]] = {
         *UI_AUTOMATION,
         "Tests/VocelloiOSUITests/VocelloiOSUITestCase.swift",
         "Tests/VocelloiOSUITests/VocelloiOSBenchmarkUITests.swift",
+        "Sources/SharedSupport/ViewModels/AudioPlayerViewModel.swift",
         *UI_BENCH_DESIGN,
         *APP_TIMELINE,
         *GENERATION_TELEMETRY,
@@ -254,7 +255,9 @@ LINEAGE_MEASUREMENT_VERSIONS: dict[tuple[str, str], int] = {
     # qualifies both engine and app-layer memory series in one process series
     # (matching macOS), validates process ownership and take identity across
     # layers, and supports recorded-exploratory-v1 refused takes.
-    ("ui-generation", "ios"): 4,
+    # 5 (R400-09): the iOS UI diagnostics build now samples post-trim
+    # enqueue timing, player progress and route latency during live previews.
+    ("ui-generation", "ios"): 5,
     # Also 2 for audit #39: delivery takes publish the remaining
     # expectation-bound paired features and their per-take adherence flags as a
     # diagnostic count; the cell verdict, not each take's flags, warns. And for

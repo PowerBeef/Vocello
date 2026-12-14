@@ -20,13 +20,18 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4, all 40 decisions recorded.** Recheck the small tokenizer
-  validation change against the optimized controls below. The full Mac
-  results at `13a0f724` precede this change. Keep the current hardware
-  floor and output safeguards. Ask for an unlocked wireless iPhone 17 Pro
-  window for cold speech and playback. The [endurance check](reference/ios-device-testing.md#local-endurance-measurements)
-  needs its own window. A 15 Pro and a designated regular 15 remain
-  necessary before considering a lower tier.
+- **Metal 4, all 40 decisions recorded.** The optimized Mac build
+  at `043a622f` matched all 672 outcomes and the 165 benchmark and
+  long-input controls. The next device work needs a fresh wireless
+  iPhone 17 Pro window. Check the same four cold cases, parity and
+  [playback margins](reference/ios-device-testing.md#live-preview-timing).
+  Reserve the [endurance run](reference/ios-device-testing.md#local-endurance-measurements)
+  separately. Leave Auto-Lock on. Use a fresh iOS UI generation baseline
+  at measurement version 5 because the playback probe runs during the
+  measured interval. The local endurance and tokenizer checks leave
+  the published headless measurements unchanged. The 15 Pro, a designated regular
+  15, playback, pressure recovery, energy and distribution still need
+  independent evidence. Keep the public hardware floor unchanged.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -554,6 +559,30 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   implementation, valid rules, ordering and both cache identities alone.
   The fast test includes malformed and Unicode fields. The opt-in fixture
   verifies the installed table after its model transitions.
+- **Mac verification after tokenizer validation.** At `043a622f`,
+  three optimized fixture runs (`2e370616`, `b7e51483`, `32ceb411`)
+  checked 60 transitions and the installed merge table. Against the
+  three runs at `0031527c`, median tokenizer time went from 581.9 to
+  570.2 ms on first use and 252.0 to 245.9 ms after unload. Live reuse
+  stayed near 3.1 ms. These are sequential runs. The isolated comparison
+  above better separates validation cost.
+- **Final paired controls on M6.** Executable `d70087742b9d` reproduced
+  the same 671 outputs, 58 warning outcomes and one generation-limit
+  refusal across both seeds. All 109,202,400 marked samples matched.
+  Both primary decisions were `MATCH` with verified score reuse.
+  The six benchmark runs `c1d04a78`, `476bdeba`, `84e868dc`, `7282eda6`,
+  `126a1d9c` and `801d8416` matched `a37fc04c` across the same 156 cases.
+  All nine long cases matched `40e12d04`. For the 49.28-second reference
+  in `b2e25fff`, `34411747` and `adb2f473`, peak kernel footprint fell
+  from 720, 720 and 435 MiB to 621, 568 and 341 MiB respectively.
+  All 54 warm streaming and 54 warm whole-file requests finished sooner.
+  Paired median elapsed time including setup fell 6.87% and 7.23%.
+  Streaming first decode was 17.8 ms earlier on warm requests. Cold
+  Design split one faster and one slower, with a 6.8 ms median delay.
+  Peak streaming Metal allocation fell from 2,702 to 1,995 MiB, sampled
+  footprint from 520 to 468 MiB and kernel peak from 522 to 500 MiB.
+  These are overlapping measures. No acoustic, energy, release or new
+  physical device qualification follows from this Mac comparison.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

@@ -199,6 +199,8 @@ Lane notes:
   answers over the local network. Leave USB unplugged for normal builds, XCUITest, engine,
   language, memory and UI benchmarks. Keep the phone unlocked. Do not use iPhone Mirroring.
   Use `scripts/ios_device.sh --lead-only bench --no-publish` for a local one-take check.
+  Reserve a separate unlocked window for the optional [41-take endurance run](docs/reference/ios-device-testing.md#local-endurance-measurements).
+  Leave Auto-Lock enabled. The app holds a foreground activity during the sequence.
   Follow [hardware eligibility](docs/reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment)
   for designated physical comparisons. An internal iPhone 15 build cannot change public eligibility.
 - **Private measurements.** Use `--no-publish` on the Mac and iPhone `memory` and `profile`

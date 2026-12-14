@@ -718,8 +718,12 @@ requests cover a fresh cache, a warm hit, a wake and a switch after wake.
 The next sixteen counterbalance explicit unloads and uninterrupted switches.
 Every take checks four generated groups and unmarked decoder samples
 against the first result for that mode. The clock starts at actor load.
-It excludes product validation, marking and playback. These measurements
-do not qualify performance or output quality for release.
+It excludes product validation, marking and playback. After timing, the test
+also checks every legacy merge in the derived tokenizer against the original
+Unicode scalar rule. The check covers the installed table. The ordinary host
+tests cover malformed fields, non-ASCII text and repair of a malformed cache
+with a matching checksum. These measurements do not qualify performance or
+output quality for release.
 
 #### Mac batch comparison
 
@@ -826,6 +830,12 @@ enforced by `scripts/verify_ios_release_artifacts.py`); `scripts/ios_device.sh` 
 `QVOICE_DEVICE_DIAGNOSTICS` automatically when building local diagnostic binaries.
 
 ### 4.7b iOS UI benchmark (Studio matrix — XCUITest)
+
+The iOS `ui-generation` series starts a new baseline at measurement version 5.
+The diagnostics build now samples enqueue times, player progress and route
+latency during live previews. Compare runs with the same version and retain
+earlier records under their original keys. See the
+[wireless playback procedure](ios-device-testing.md#live-preview-timing).
 
 This uses the same 29-take matrix semantics as the macOS UI benchmark. The shared lane policy is
 in [`testing-runbook.md`](testing-runbook.md).

@@ -431,6 +431,8 @@ The iPhone matrix keeps the shared short/medium/long ordering; its long script i
 comparability (the shipping single-take limit is 900, memory-qualified 2026-07-24). macOS retains
 the extended >220-character long corpus; the iPhone lane never bypasses the user-facing limit.
 
+### Live preview timing
+
 For a local check of live preview timing, use the internal UI benchmark on an
 unlocked physical device. Keep its audio route fixed. Review the run's
 `telemetry-summary.txt`, `screenshots/index.json` and interruption evidence.
@@ -453,6 +455,8 @@ clock observations are missing, an interruption occurs, queue durations
 disagree or the engine and app chunk counts differ. For example, the last
 chunk can reach the app after generation completes. The replay does not
 change when playback starts.
+
+### XCUITest coverage
 
 | Lane | Scope |
 | --- | --- |

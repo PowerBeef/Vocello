@@ -454,7 +454,9 @@ class PythonSelectionTests(unittest.TestCase):
         importing = {path.relative_to(ROOT).as_posix() for path in ROOT.glob("scripts/tests/test_*.py")
                      if re.search(r"^\s*from qc[ .]", path.read_text(encoding="utf-8"), re.MULTILINE)}
         self.assertIn("scripts/tests/test_qc_evidence.py", importing)
-        tests = self.assert_selects("scripts/qc/evidence.py", at_most=40, includes=("test_qc_evidence.py",))
+        # Bound unrelated routing overhead independently of the growing set of direct QC consumers.
+        tests = self.assert_selects("scripts/qc/evidence.py", at_most=len(importing) + 8,
+                                    includes=("test_qc_evidence.py",))
         self.assertLessEqual(importing, set(tests))
         self.assertNotIn("scripts/tests/test_roadmap.py", tests)
 

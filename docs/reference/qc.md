@@ -23,6 +23,11 @@ sourceOfTruth:
   - scripts/qc/bridge_panel.py
   - scripts/qc/bridge_japanese.py
   - scripts/qc/bridge_phonemes.py
+  - scripts/qc/bridge_segments.py
+  - scripts/qc/long_form_spans.py
+  - scripts/qc/speech_cache.py
+  - scripts/qc/speech_support.py
+  - scripts/qc/text_coverage.py
   - config/qc/review-bridge-v1.json
   - config/qc/review-japanese-v1.json
   - config/qc/review-reserve-v1.json
@@ -1267,6 +1272,44 @@ boundaries differ. Words or an empty recognition need review. No category
 changes an error rate or certifies the spoken number. Compare whole, worst
 window and late Clone scores only where both versions supply that measure.
 A zero pair count leaves the change unknown.
+
+#### Korean segment coverage
+
+From a clean checkout after the lead-only check, replay the original
+development bridge with its six preassembly recordings. This reads the
+private cache without synthesis, playback or model calls.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal segments --session mac-bridge-dec14-01 --run korean-segments-20261214-223525-7911
+```
+
+Use `--record` once to retain `segments.json` inside that session. Subsequent
+reads require the same analysis. Each run binds the source receipts and
+runner identities, original and spoken UTF-8 spans, plan and derived seeds,
+saved audio and content-addressed scores. The assembly check replays trims,
+linear fades, gain and silent joins within half a 16-bit step. Only unchanged
+source text and initial planner lineage qualify here. A partial recovery
+can reuse a verified same-script plan with its own seed. A legacy WAV with
+no index has **inferred** placement. Repeats are checked separately.
+
+The diagnostic counts substitutions as one edit. For each third, final
+sentence and final three sentences it reports the minimum and maximum
+edits over all optimal cuts. An unmatched unit has no possible exact match.
+A forced deletion also has no possible substitution. Only overlap between
+the two ASR families contributes to the shared counts. The joined report
+adds each original segment's script span. Missing or truncated recognition,
+invalid times and oversized alignments leave the joint result unavailable.
+
+For triage, require both full-duration phone tracks to end at least four
+seconds early and both text recognizers to miss at least half of the
+terminal span and half of its last sentence, with at least eight shared
+unmatched units in the span. Display 20 ms RMS gaps at −60, −55, −50 and
+−45 dBFS and 25 dB below the median level of phone-supported frames.
+Exclude inserted pauses. Keep the worst speaker window alongside the
+worst with at least 10% phone support. These are exploratory cutoffs.
+`noTrigger` conveys no assurance about the rest of the take. Missing or
+capped tracks leave this check unavailable. Preserve the separate source
+gate and require independent listening before calibration.
 
 The stable release receipt and source tag alone do not supply a matching executable.
 Verify both builds, hardware, models, normalization, conditioning, format and

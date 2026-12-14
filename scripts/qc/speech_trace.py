@@ -1,0 +1,281 @@
+"""Private fixed-input replay on the optimized Mac test lane. Synthetic prompts only."""
+
+from __future__ import annotations
+
+from collections import Counter
+import math
+from pathlib import Path
+
+import numpy as np
+
+import quality_screen as screen
+from qc import bridge_analysis, bridge_render, korean_block, long_form_spans, multimodal, project_evidence, speech_support, store
+from qc.multimodal_audio import read_wav_mono_float
+from qc.speech_cache import Cache, check, identity, locked
+
+LABELS = ("korean-original", "korean-original", "korean-control", "korean-control", "korean-stopped")
+
+
+def _korean(layout: store.Layout, control: str) -> tuple[dict, list[dict]]:
+    root, plan, rows, templates, bound = korean_block.control_view(layout, control)
+    takes = plan["takes"]
+    def saved(i: int):
+        return project_evidence.read_saved(root / "wav" / (takes[i]["takeID"] + ".wav"))
+    result = []
+    for label, (number, index) in zip(LABELS, ((0, 0), (4, 0), (1, 0), (5, 0), (0, 1)), strict=True):
+        request = takes[number]
+        item = rows[request["takeID"]]
+        project = saved(number)
+        audit = project.document.get("plan") or templates[request["scriptID"]]
+        spans = long_form_spans.bind(audit, request["text"], "korean", request["seed"], project)
+        span = spans[index]
+        check(len(spans) == 2 and (index in project.paths) == (label != "korean-stopped"))
+        expected = screen.pcm_digest(project.paths[index]) if index in project.paths else None
+        if not expected:
+            check(item["outcome"] == "refused" and item["evidence"]["stopIndex"] == index)
+        result.append({"text": span.text, "speaker": request["speaker"], "language": "korean",
+                       "seed": span.seed, "longForm": True, "streaming": index == 0,
+                       "cell": label, "expectedPCM": expected,
+                       "expectedSeconds": bound["rows"][number]["segments"][index]["seconds"]})
+    return {"plan": plan["planSHA256"], "terminals": identity(bound), "outcomes": store.sha256_file(root / "takes.json")}, result
+
+
+def _japanese(layout: store.Layout, original: str, followup: str) -> tuple[list[str], list[dict]]:
+    bindings, result = [], []
+    for session in (original, followup):
+        directory = multimodal.session_dir(layout, session)
+        attempts, outcomes, _, _ = bridge_analysis.verified_render(layout, directory)
+        bindings.append(store.sha256_file(directory / "render.json"))
+        for item, row in zip(attempts, outcomes["candidate"], strict=True):
+            req = item["request"]
+            if req["language"] != "japanese" or item["repeat"]:
+                continue
+            check(row["outcome"] == "generated" and req["mode"] == "custom" and item["route"] == "never")
+            result.append({"text": req["text"], "speaker": req["speaker"], "language": "japanese",
+                           "seed": req["seed"], "longForm": False, "streaming": True,
+                           "cell": item["case"], "expectedPCM": row["pcmSHA256"]})
+    check(Counter(t["cell"] for t in result) == {
+        "japanese-repeat": 2, "whole": 8, "length-control": 4, "sentence-1": 2, "sentence-2": 2})
+    return bindings, result
+
+
+def _plan(layout: store.Layout, control: str, original: str, followup: str) -> dict:
+    source, long = _korean(layout, control)
+    versions, single = _japanese(layout, original, followup)
+    return {"schemaVersion": 1, "korean": source, "bridges": versions, "takes": long + single}
+
+
+def prepare(layout: store.Layout, session: str, control: str, original: str, followup: str) -> dict:
+    with locked(layout) as head:
+        plan = _plan(layout, control, original, followup)
+        models = bridge_render.check_models(layout)
+        folder = multimodal.session_dir(layout, session)
+        check(folder.resolve().is_relative_to(layout.private.resolve()))
+        folder.mkdir(mode=0o700, exist_ok=False)
+        (folder / "models").symlink_to(models.resolve(), target_is_directory=True)
+        store.write_json_atomic(folder / "speech-plan.json", plan)
+        store.write_json_atomic(folder / "source.json", {"commit": head, "control": control,
+            "original": original, "followup": followup, "planSHA256": store.sha256_file(folder / "speech-plan.json")})
+        return {"inputs": dict(Counter(t["cell"] for t in plan["takes"])), "neverGates": True, "preparedAt": head}
+
+
+def _stats(trace: dict, index: int, take: dict) -> dict:
+    """Withhold ranks if the teacher-forced replay disagrees with the observed distributions."""
+    codes, eos, entropy = trace["codes"], trace["eos"], trace["entropy"]
+    replay = trace["teacherForced"]
+    steps = len(codes)
+    check(trace["index"] == index and trace["finish"] == "end_of_sequence" and 0 < steps <= 2048
+          and len(replay) == len(entropy) == len(eos) == steps + 1
+          and all(len(v) == 16 and all(type(k) is int and 0 <= k < 2048 for k in v) for v in codes)
+          and trace["samples"] == 1920 * steps and sum(trace["decodedCounts"]) == trace["samples"]
+          and bool(trace["frameEnds"]) and trace["frameEnds"][-1] == steps
+          and len(trace["frameEnds"]) == len(trace["decodedCounts"])
+          and all(type(trace[k]) is int and trace[k] > 0 for k in ("promptRows", "targetTokens", "chatTokens"))
+          and all(math.isfinite(trace[k]) and trace[k] >= 0 for k in ("prefillMS", "decodeMS", "mimiMS"))
+          and type(trace["rawReplayEqual"]) is bool
+          and math.isfinite(trace["maxAbsReplayDelta"]) and trace["maxAbsReplayDelta"] >= 0
+          and (not trace["rawReplayEqual"] or trace["maxAbsReplayDelta"] == 0))
+    prev = 0
+    for n, size in zip(trace["frameEnds"], trace["decodedCounts"], strict=True):
+        check(type(n) is int and prev < n and size == 1920 * (n - prev))
+        prev = n
+    check(bool(trace["stepZeroLogits"]) and all(math.isfinite(v) for v in trace["stepZeroLogits"])
+          and all(0 <= v <= 1 for v in eos) and all(math.isfinite(v) and v >= 0 for v in entropy)
+          and all(type(s["rank"]) is int and 1 <= s["rank"] <= 2049 and 0 <= s["probability"] <= 1
+                  and math.isfinite(s["entropy"]) and s["entropy"] >= 0 for s in replay))
+    delta_p = max(abs(v - s["probability"]) for v, s in zip(eos, replay, strict=True))
+    delta_h = max(abs(v - s["entropy"]) for v, s in zip(entropy, replay, strict=True))
+    credible = delta_p < 0.0001 and delta_h < 0.0001
+    pad = trace.get("firstPadStep")
+    check((type(pad) is int and pad > 0) if take["longForm"] else pad is None)
+    blocks = []
+    # Four-second blocks of the actual 12.5 Hz output, indexed before the EOS decision.
+    for start in range(0, steps, 50):
+        end = min(start + 50, steps)
+        block = codes[start:end]
+        blocks.append({"from": start, "to": end, "leadingCodes": len({v[0] for v in block}),
+                       "groups": len({tuple(v) for v in block}),
+                       "meanEntropy": round(sum(entropy[start:end]) / len(block), 5),
+                       "peakEOS": max(eos[start:end]),
+                       "bestRawEOSRank": min(v["rank"] for v in replay[start:end]) if credible else None})
+    return {"frames": steps, "targetTokens": trace["targetTokens"], "prefillRows": trace["promptRows"],
+            "chatTokens": trace["chatTokens"], "firstPadStep": pad,
+            "firstPadSeconds": None if pad is None else round(pad * 0.08, 3),
+            "maxEOSReplayError": delta_p, "maxEntropyReplayError": delta_h,
+            "rankAvailable": credible, "finalEOS": eos[-1],
+            "durationsMS": {k: trace[k] for k in ("prefillMS", "decodeMS", "mimiMS")},
+            "finalRawEOSRank": replay[-1]["rank"] if credible else None, "blocks": blocks,
+            "sameDecoderFloats": trace["rawReplayEqual"], "maxAbsDecoderDelta": trace["maxAbsReplayDelta"]}
+
+
+def _japanese_groups(items: list[tuple[str, dict]]) -> dict:
+    groups = {}
+    for key in ("japanese-repeat", "whole", "length-control", "sentence-1", "sentence-2", "allWhole"):
+        selected = [t for case, t in items if case == key or key == "allWhole" and case in ("japanese-repeat", "whole")]
+        check(bool(selected))
+        distinct = {v: len({identity(t[v]) for t in selected}) for v in (
+            "tokenDigest", "prefillDigest", "trailingDigest", "stepZeroLogits", "codes")}
+        frames = [len(t["codes"]) for t in selected]
+        unique = [len({tuple(t["codes"][i]) for t in selected}) for i in range(min(frames))]
+        groups[key] = {"n": len(frames), "distinct": distinct, "frames": frames,
+                       "firstDifferentGroup": next((i for i, v in enumerate(unique) if v > 1), None),
+                       "distinctFirstTalkerCodes": len({t["codes"][0][0] for t in selected})}
+    return groups
+
+
+def _file(root: Path, name: str) -> Path:
+    path = root / name
+    check(not path.is_symlink() and path.is_file() and path.resolve().parent == root.resolve())
+    return path
+
+
+def _load(layout: store.Layout, folder: Path) -> tuple[dict, list[dict]]:
+    check(not folder.is_symlink() and folder.resolve().is_relative_to(layout.private.resolve()))
+    source = store.read_json(_file(folder, "source.json"))
+    planned = _file(folder, "speech-plan.json")
+    plan = _plan(layout, source["control"], source["original"], source["followup"])
+    native = folder / "native"
+    check(not native.is_symlink() and native.is_dir() and store.read_json(planned) == plan
+          and store.sha256_file(planned) == source["planSHA256"]
+          and _file(native, "complete.sha256").read_bytes() == bytes.fromhex(source["planSHA256"]))
+    return source, plan["takes"]
+
+
+def _stage(folder: Path, name: str, samples: int) -> tuple[dict, np.ndarray]:
+    path = _file(folder, name)
+    pcm, rate = read_wav_mono_float(path)
+    check(rate == 24_000 and len(pcm) == samples)
+    return {"sha256": store.audio_sha256(path), "pcmSHA256": screen.pcm_digest(path)}, pcm
+
+
+def _manifest(folder: Path, planned: list[dict], rows: list[dict]) -> dict:
+    # Compare only the 5 Korean inputs. Score each distinct waveform once per input.
+    # The marked file for the stopped project is a simulation, never a published take.
+    source = "speech-trace-" + folder.name
+    takes = []
+    for row, spec in zip(rows, planned, strict=True):
+        if not spec["longForm"]:
+            continue
+        seen: set[str] = set()
+        for stage, meta in row["stages"].items():
+            if meta["pcmSHA256"] in seen:
+                continue
+            seen.add(meta["pcmSHA256"])
+            tag = f"{stage}-{row['index']}"
+            takes.append({"takeID": tag, "token": store.take_token(source, tag),
+                          "audio": str(folder / "native" / (tag + ".wav")), "audioSHA256": meta["sha256"],
+                          "mode": "custom", "language": "korean", "voice": spec["speaker"],
+                          "seed": spec["seed"], "text": spec["text"], "cell": stage, "family": spec["cell"],
+                          "finishReason": "eos"})
+    return {"schema": store.TAKES_SCHEMA, "source": source, "takes": takes}
+
+
+def _capture(folder: Path, source: dict, planned: list[dict]) -> tuple[dict, dict]:
+    native = folder / "native"
+    rows, japanese = [], []
+    for i, take in enumerate(planned):
+        path = _file(native, f"trace-{i}.json")
+        trace = store.read_json(path)
+        stats = _stats(trace, i, take)
+        if take["longForm"]:
+            check(abs(take["expectedSeconds"] - trace["samples"] / 24_000) < 0.0001)
+        else:
+            japanese.append((take["cell"], trace))
+        stages = {}
+        raw = None
+        for stage in ("decoder", "replay", "marked"):
+            meta, samples = _stage(native, f"{stage}-{i}.wav", trace["samples"])
+            if raw is None:
+                raw = samples
+            else:
+                changed = samples - raw
+                meta["changedSamples"] = int(np.count_nonzero(changed))
+                meta["maxAbsDelta"] = float(np.max(np.abs(changed)))
+                meta["rmsDelta"] = float(np.sqrt(np.mean(changed ** 2)))
+            stages[stage] = meta
+        check(not stats["sameDecoderFloats"] or not stages["replay"]["changedSamples"])
+        expected = take["expectedPCM"]
+        reproduced = expected == stages["marked"]["pcmSHA256"] if expected else None
+        rows.append({"index": i, "case": take["cell"], "markedReproduced": reproduced,
+                     "traceSHA256": store.sha256_file(path), "stages": stages, "stats": stats})
+    matched = sum(r["markedReproduced"] is True for r in rows)
+    missing = sum(r["markedReproduced"] is None for r in rows)
+    verified = matched + missing == len(rows) and missing == 1
+    manifest = _manifest(folder, planned, rows) if verified else {}
+    capture = {"schema": "vocello.qc.speech-trace/1", "scope": "development-only", "neverGates": True,
+               "independentEvaluation": "NOT_ASSESSED", "commit": source["commit"],
+               "planSHA256": source["planSHA256"], "sourcesSHA256": identity(source),
+               "verifiedSaved": verified, "reproduced": matched, "withoutOriginal": missing,
+               "rows": rows, "japanese": _japanese_groups(japanese) if verified else None,
+               "manifestSHA256": identity(manifest)}
+    return capture, manifest
+
+
+def _report(layout: store.Layout, manifest: dict, capture: dict, run: str) -> dict:
+    cache = Cache(layout)
+    source, probes = cache.retained(run, "speech-trace")
+    check(probes == manifest["takes"] and bool(probes) and capture["verifiedSaved"])
+    results = []
+    for probe in probes:
+        pcm, rate = read_wav_mono_float(probe["audio"])
+        outputs = cache.read(probe, len(pcm) / rate)
+        results.append({"takeID": probe["takeID"], "case": probe["family"],
+                        **speech_support.assess(probe["text"], "korean", pcm, rate, outputs)})
+    return {"schema": "vocello.qc.speech-trace-support/1", "neverGates": True,
+            "independentEvaluation": "NOT_ASSESSED", "simulatedStopIsDelivery": False,
+            "captureSHA256": identity(capture), "source": source, "models": cache.runners,
+            "cacheSHA256": identity(cache.digests), "assessments": results,
+            "counts": dict(Counter(row["terminalReview"] for row in results))}
+
+
+def run_step(layout: store.Layout, args) -> dict:
+    prep = (args.control, args.original, args.followup)
+    if args.step == "prepare":
+        check(all(prep) and not args.run)
+        return prepare(layout, args.session, *prep)
+    check(not any(prep) and (args.step == "report") == bool(args.run))
+    folder = multimodal.session_dir(layout, args.session)
+    with locked(layout) as head:
+        source, planned = _load(layout, folder)
+        index, manifest = _capture(folder, source, planned)
+        if args.step == "index":
+            target, takes = folder / "native-index.json", folder / "takes.json"
+            check(head == source["commit"] and all(not v.exists() and not v.is_symlink() for v in (target, takes)))
+            store.write_json_atomic(target, index)
+            if not manifest:
+                raise multimodal.MultimodalError("native replay mismatch, preserved index and withheld probes")
+            store.write_json_atomic(takes, manifest)
+            return {"neverGates": True, "verifiedSaved": index["verifiedSaved"], "reproduced": index["reproduced"],
+                    "withoutOriginal": index["withoutOriginal"], "distinctKoreanWAVs": len(manifest.get("takes", []))}
+        check(identity(store.read_json(_file(folder, "native-index.json"))) == identity(index)
+              and identity(store.read_json(_file(folder, "takes.json"))) == identity(manifest))
+        report = _report(layout, manifest, index, args.run)
+        path = folder / "support.json"
+        check(not path.is_symlink())
+        if path.exists():
+            check(identity(store.read_json(path)["report"]) == identity(report))
+        else:
+            store.write_json_atomic(path, {"commit": head, "report": report})
+        return {"neverGates": True, "verifiedSaved": True, "reproduced": index["reproduced"],
+                "withoutOriginal": index["withoutOriginal"], "counts": report["counts"],
+                "rankAvailable": sum(row["stats"]["rankAvailable"] for row in index["rows"])}

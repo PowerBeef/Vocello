@@ -19,6 +19,9 @@ sourceOfTruth:
   - scripts/qc/review_bridge.py
   - scripts/qc/bridge_render.py
   - scripts/qc/project_evidence.py
+  - scripts/qc/korean_block.py
+  - scripts/qc/speech_trace.py
+  - Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift
   - scripts/qc/bridge_analysis.py
   - scripts/qc/bridge_panel.py
   - scripts/qc/bridge_japanese.py
@@ -1346,6 +1349,52 @@ and `--paired-run "$NOISE"`. That arm rechecks the original repeat and
 both sets of cached scores. Compare matching source spans across the new
 partitions and include refusals. A new split changes the derived seeds.
 The diagnostic has no adoption verdict and cannot change shipping behavior.
+
+#### Localizing a missing ending or an unstable reading
+
+Use `build/private/qc/CONTROL/40` and `/50` for the two existing blocks.
+The following cache replay checks the control and independent arms, every
+saved segment, both ASR families on delivered projects and all terminals,
+including failures after the first reported stop. It checks the control
+repeat separately. Use `--record` once to preserve a private audit, then
+omit it to verify. The comparison verdict above continues to govern any
+sample change. This section replays the unchanged inputs only.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-block --control CONTROL
+```
+
+The opt-in optimized test captures the five Korean segments and eighteen
+Japanese cases from these frozen Mac comparisons. It needs a clean
+checkpoint, a fresh private session, verified local models, no workers,
+and exclusive access to the host. It does not use the audio device. Never
+send, play or export intermediate unmarked audio. Substitute names for
+`TRACE`, `CONTROL`, `ORIGINAL`, `FOLLOWUP` and `RUN`. Use the same commit
+from preparation through indexing. Keep each failed attempt.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal speech-trace --session TRACE --step prepare --control CONTROL --original ORIGINAL --followup FOLLOWUP
+TRACE_ROOT="$PWD/build/private/qc/multimodal/TRACE"
+QVOICE_LEAD_ONLY=1 QWENVOICE_DEBUG=1 VOCELLO_TEST_BENCH_FIXTURE="$TRACE_ROOT" scripts/macos_test.sh --lead-only core-test --only Metal4HostIntegrationTests/testMetal4SpeechTraceWithLocalFixture
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal speech-trace --session TRACE --step index
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc run --takes "$TRACE_ROOT/takes.json" --lane speech-trace
+scripts/dev.sh qc gate --lane speech-trace --run RUN --json
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal speech-trace --session TRACE --step report --run RUN
+```
+
+Require exact float replay with the observed decoder boundaries, then
+compare the same codes using the other chunk schedule. Check marked PCM
+against every saved original before enabling downstream analysis. A
+refused segment has no published waveform for that check. Matching its
+recorded duration leaves its reconstruction provisional. Repeated
+waveforms within a Korean case share a probe. Japanese discovery, fresh
+draws, length controls and isolated sentences retain separate results.
+Identical token IDs, embeddings and first-step logits within one version
+cannot establish parity with an uninstrumented stable build. Raw EOS
+ranks are estimates from teacher forcing. Suppress them if entropy or
+probability differs by at least 0.0001 at any step. Development-only
+observations do not change the independent gate or establish human
+perception, latency, or a release decision.
 
 The stable release receipt and source tag alone do not supply a matching executable.
 Verify both builds, hardware, models, normalization, conditioning, format and

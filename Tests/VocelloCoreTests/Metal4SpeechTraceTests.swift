@@ -1,0 +1,329 @@
+import CryptoKit
+import Foundation
+import Synchronization
+import XCTest
+@testable import QwenVoiceCore
+import VocelloMetal4Core
+import VocelloQwen3Core
+import VocelloSharedPolicies
+
+extension Metal4HostIntegrationTests {
+    func testMetal4SpeechTraceWithLocalFixture() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["VOCELLO_TEST_BENCH_FIXTURE"] else {
+            throw XCTSkip("Requires an isolated, lead-only local speech fixture")
+        }
+        let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().resolvingSymlinksInPath()
+        let root = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
+        let privateRoot = repository.appendingPathComponent("build/private/qc/multimodal", isDirectory: true)
+        let source = root.appendingPathComponent("speech-plan.json")
+        let folder = root.appendingPathComponent("native", isDirectory: true)
+        guard env["QVOICE_LEAD_ONLY"] == "1", RuntimeDebugGate.isEnabled(),
+              root.deletingLastPathComponent().standardizedFileURL.path == privateRoot.standardizedFileURL.path,
+              source.resolvingSymlinksInPath().path == source.path,
+              !FileManager.default.fileExists(atPath: folder.path)
+        else { return XCTFail("Use a new private speech trace fixture and the isolated model lane") }
+        let data = try Data(contentsOf: source)
+        let plan = try JSONDecoder().decode(SpeechTrace.Plan.self, from: data)
+        guard plan.schemaVersion == 1, (1 ... 24).contains(plan.takes.count),
+              plan.takes.allSatisfy({
+                  ($0.language == "korean" && $0.longForm || $0.language == "japanese" && !$0.longForm)
+                      && !$0.speaker.isEmpty && !$0.text.isEmpty && $0.text.utf8.count <= 2_048
+              })
+        else { throw SpeechTrace.Failure.invalidFixture }
+        try FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
+        )
+        let registry = try ContractBackedModelRegistry(
+            manifestURL: repository.appendingPathComponent("Sources/Resources/qwenvoice_contract.json")
+        )
+        let model = try XCTUnwrap(registry.models.first { $0.mode == .custom })
+        let descriptor = ModelAssetDescriptor(model: model, version: model.artifactVersion, artifacts: [])
+        let directory = root.appendingPathComponent("models", isDirectory: true)
+            .appendingPathComponent(model.folder, isDirectory: true)
+        let languages: [String: String] = Dictionary(
+            registry.allSpeakers.compactMap { speaker -> (String, String)? in
+                guard let language = speaker.nativeLanguage else { return nil }
+                return (speaker.id.lowercased(), language)
+            }, uniquingKeysWith: { first, _ in first }
+        )
+        try await Metal4SpeechEngineActor().observeSpeech(
+            plan.takes, descriptor: descriptor, languages: languages, model: directory, folder: folder
+        )
+        guard try Data(contentsOf: source) == data else { throw SpeechTrace.Failure.invalidFixture }
+        try Data(SHA256.hash(data: data)).write(to: folder.appendingPathComponent("complete.sha256"), options: .withoutOverwriting)
+    }
+
+    func testSpeechTraceRawStatsExcludeReservedCodesAndDoNotDuplicateEOS() throws {
+        let outside = try SpeechTrace.RawStats(logits: [1, 0, 99, 0], size: 2, eos: 3)
+        let inside = try SpeechTrace.RawStats(logits: [1, 0, 0, 99], size: 3, eos: 1)
+        XCTAssertEqual(outside.rank, 2)
+        XCTAssertEqual(outside.best, 0)
+        XCTAssertEqual(outside.probability, 1 / (exp(1.0) + 2), accuracy: 1e-12)
+        XCTAssertEqual(inside.probability, outside.probability)
+        XCTAssertEqual(inside.entropy, outside.entropy)
+        XCTAssertThrowsError(try SpeechTrace.RawStats(logits: [.nan], size: 1, eos: 0))
+        XCTAssertThrowsError(try SpeechTrace.RawStats(logits: [1], size: 1, eos: 1))
+    }
+}
+
+// Test-owned, opt-in trace. The shipping observer and its audio buffers are unchanged.
+// Raw decoder evidence never leaves the private fixture. No consumer or audio device is attached.
+private enum SpeechTrace {
+    enum Failure: Error { case invalidFixture, invalidCapture, invalidReplay }
+
+    struct Input: Decodable, Sendable {
+        let text: String
+        let language: String
+        let speaker: String
+        let seed: UInt64
+        let streaming: Bool
+        let longForm: Bool
+    }
+
+    struct Plan: Decodable {
+        let schemaVersion: Int
+        let takes: [Input]
+    }
+
+    struct RawStats: Encodable {
+        let rank: Int
+        let probability: Double
+        let entropy: Double
+        let best: Int
+
+        // AQ-04 observes raw logits over the codec vocabulary plus EOS before filtering.
+        init(logits: [Float], size: Int, eos: Int) throws {
+            guard size > 0, logits.count >= size, logits.indices.contains(eos),
+                  logits.allSatisfy(\.isFinite) else { throw Failure.invalidReplay }
+            let indices = Array(0 ..< size) + (eos >= size ? [eos] : [])
+            guard let top = indices.max(by: { logits[$0] < logits[$1] }) else { throw Failure.invalidReplay }
+            let maxValue = Double(logits[top])
+            var sum = 0.0
+            var weighted = 0.0
+            var aboveEOS = 0
+            for index in indices {
+                let x = Double(logits[index]) - maxValue
+                let weight = exp(x)
+                sum += weight
+                weighted += weight * x
+                if logits[index] > logits[eos] { aboveEOS += 1 }
+            }
+            rank = aboveEOS + 1
+            probability = exp(Double(logits[eos]) - maxValue) / sum
+            entropy = log(sum) - weighted / sum
+            best = top
+        }
+    }
+
+    struct Trace: Encodable {
+        let index: Int
+        let promptRows: Int
+        let targetTokens: Int
+        let chatTokens: Int
+        let firstPadStep: Int?
+        let tokenDigest: Data
+        let prefillDigest: Data
+        let trailingDigest: Data
+        let stepZeroLogits: [Float]
+        let codes: [[Int32]]
+        let frameEnds: [Int]
+        let decodedCounts: [Int]
+        let entropy: [Float]
+        let eos: [Float]
+        let teacherForced: [RawStats]
+        let finish: String
+        let prefillMS: Double
+        let decodeMS: Double
+        let mimiMS: Double
+        let rawReplayEqual: Bool
+        let maxAbsReplayDelta: Float
+        let samples: Int
+    }
+
+    static func digest<T: BitwiseCopyable>(_ values: [T]) -> Data {
+        var hash = SHA256()
+        values.withBufferPointer { buffer in
+            unsafe hash.update(bufferPointer: UnsafeRawBufferPointer(buffer))
+        }
+        return Data(hash.finalize())
+    }
+
+    static func writePCM(_ samples: [Float], counts: [Int], to url: URL) throws {
+        let writer = try IncrementalPCM16WAVFileWriter(sampleRate: 24_000, outputURL: url)
+        defer { writer.discard() }
+        let scratch = PCM16ScratchBuffer()
+        var offset = 0
+        for n in counts {
+            guard n > 0, n <= samples.count - offset else { throw Failure.invalidReplay }
+            try writer.append(pcmSamples: scratch.convertLimited(Array(samples[offset ..< offset + n])))
+            offset += n
+        }
+        guard offset == samples.count else { throw Failure.invalidReplay }
+        try writer.finish()
+    }
+
+    // The phone recovery path caps artifacts at 60 seconds. Keep the longer replay test-only.
+    static func replay(_ codes: [[Int32]], through decoder: Metal4MimiDecoder, ends: [Int]) throws -> [Float] {
+        decoder.resetStreamingState()
+        defer { decoder.resetStreamingState() }
+        var samples: [Float] = []
+        var start = 0
+        for end in ends {
+            try Task.checkCancellation()
+            guard start < end, end <= codes.count else { throw Failure.invalidReplay }
+            samples += try decoder.streamingStep(
+                codes: codes[start ..< end].flatMap { $0 }, frameCount: end - start
+            )
+            start = end
+        }
+        guard start == codes.count else { throw Failure.invalidReplay }
+        return samples
+    }
+
+    static func teacher(
+        _ codes: [[Int32]], prompt: Metal4Qwen3PromptInputs, talker: Metal4TalkerEngine, window: Int?
+    ) throws -> ([Float], [RawStats]) {
+        talker.resetState()
+        defer { talker.resetState() }
+        let cfg = talker.configuration
+        let cache: Metal4TalkerEngine.KVCacheMode = if let window {
+            .rotating(keep: prompt.seqLen, window: window)
+        } else { .linear }
+        let flat = try talker.sumCodecEmbeddings(codes: codes.flatMap { $0 }, frameCount: codes.count)
+        guard flat.count == codes.count * cfg.hiddenSize else { throw Failure.invalidReplay }
+        var first: [Float] = []
+        var steps: [RawStats] = []
+        for step in 0 ... codes.count {
+            try Task.checkCancellation()
+            let logits = try autoreleasepool {
+                var input = step == 0 ? prompt.inputEmbeddings : prompt.textEmbedding(forDecodeStep: step)
+                if step > 0 {
+                    let base = (step - 1) * cfg.hiddenSize
+                    guard input.count == cfg.hiddenSize else { throw Failure.invalidReplay }
+                    for d in input.indices { input[d] += flat[base + d] }
+                }
+                return try talker.talkerForward(
+                    inputEmbeddings: input, seqLen: step == 0 ? prompt.seqLen : 1, cacheMode: cache
+                ).lastLogits
+            }
+            if step == 0 { first = logits }
+            steps.append(try RawStats(logits: logits, size: cfg.codecVocabSize, eos: cfg.codecEosTokenId))
+        }
+        return (first, steps)
+    }
+}
+
+private extension Metal4SpeechEngineActor {
+    func observeSpeech(
+        _ inputs: [SpeechTrace.Input], descriptor: ModelAssetDescriptor,
+        languages: [String: String], model: URL, folder: URL
+    ) async throws {
+        let tokenizer = try await Metal4TokenizerLoader.load(fromModelDirectory: model, cacheDirectory: folder)
+        let synth = try Metal4Qwen3Synthesizer(
+            modelDirectory: model, tokenizer: tokenizer,
+            options: .init(
+                mimiDecoderWeightPrecision: .derivedFP16Cache(directoryURL: folder.appendingPathComponent("mimi")),
+                loadSpeakerEncoder: false, loadSpeechTokenizerEncoder: false
+            )
+        )
+        defer { synth.hibernate() }
+        for (index, spec) in inputs.enumerated() {
+            try Task.checkCancellation()
+            let request = GenerationRequest(
+                mode: .custom, modelID: descriptor.id, text: spec.text,
+                outputPath: folder.appendingPathComponent("marked-\(index).wav").path,
+                shouldStream: spec.streaming,
+                streamingInterval: spec.streaming ? GenerationSemantics.appStreamingInterval : nil,
+                languageHint: spec.language, payload: .custom(speakerID: spec.speaker, deliveryStyle: nil),
+                generationID: UUID(), seed: spec.seed, suppressStreamingPreview: true, longFormSegment: spec.longForm
+            )
+            let item = try await Metal4GenerationBridge.prepareItem(
+                request: request, modelDescriptor: descriptor, modelDirectory: model, actor: self,
+                audioPreparationService: NativeAudioPreparationService(),
+                normalizedCloneReferenceDirectory: folder, voicesDirectory: nil,
+                speakerNativeLanguages: languages,
+                samplingConfiguration: Qwen3TalkerSamplingOverride.samplingConfiguration(for: request),
+                parityOptions: .production, warmState: .warm, operationGeneration: UInt64(index + 1),
+                loadCapabilityProfile: .customOnly
+            )
+            let req = item.synthesisRequest
+            guard req.streaming == spec.streaming, req.language == spec.language,
+                  req.talkerSampling.seed == spec.seed, req.text == spec.text, !req.applyWatermark,
+                  req.textConditioningMode == (spec.longForm ? .streamingTrailingText : .fullTextNonStreaming)
+            else { throw SpeechTrace.Failure.invalidFixture }
+            let trace = try speechTraceRow(index, synth: synth, tokenizer: tokenizer, request: req, folder: folder)
+            let raw = folder.appendingPathComponent("decoder-\(index).wav")
+            let staged = folder.appendingPathComponent("marked-\(index).wav")
+            try FileManager.default.copyItem(at: raw, to: staged)
+            let config = AudioMarkingConfiguration.resolve(modelDirectory: model, modelID: descriptor.id, mode: request.mode.rawValue)
+            let applied = try await AudioPublicationMarker.markWithActor(
+                at: staged, configuration: config, checkCancellation: { try Task.checkCancellation() }
+            ) { samples in
+                try await self.markPCM(samples, weightsURL: config.weightsURL)
+            }
+            guard applied else { throw SpeechTrace.Failure.invalidCapture }
+            try JSONEncoder().encode(trace).write(
+                to: folder.appendingPathComponent("trace-\(index).json"), options: .withoutOverwriting
+            )
+        }
+    }
+
+    func speechTraceRow(
+        _ index: Int, synth: Metal4Qwen3Synthesizer, tokenizer: Metal4TokenizerLoader.Loaded,
+        request: Metal4Qwen3Synthesizer.SynthesisRequest, folder: URL
+    ) throws -> SpeechTrace.Trace {
+        let promptBox = Mutex<Metal4Qwen3PromptInputs?>(nil)
+        let chunks = Mutex<[(Int, Int)]>([])
+        let observer = Metal4Qwen3Synthesizer.SynthesisObserver(
+            onPrompt: { value in promptBox.withLock { $0 = value } },
+            onCodeGroup: { _ in },
+            onDecode: { end, samples in chunks.withLock { $0.append((end, samples)) } }
+        )
+        let result = try synth.synthesize(request, observer: observer, isCancelled: { Task.isCancelled })
+        let frames = result.codes.count
+        let parts = chunks.withLock { $0 }
+        let ends = parts.map(\.0), counts = parts.map(\.1)
+        guard let prompt = promptBox.withLock({ $0 }), result.finishReason == .endOfSequence,
+              result.sampleRate == 24_000, frames > 0, result.codes.allSatisfy({ $0.count == 16 }),
+              result.entropies.count == frames + 1, result.eosProbabilities.count == frames + 1,
+              result.audio.count == result.decodedSampleCount, result.audio.allSatisfy(\.isFinite),
+              ends.last == frames, counts.reduce(0, +) == result.audio.count,
+              result.prefillSeqLen == prompt.seqLen, result.targetTokenCount == prompt.targetTokenCount
+        else { throw SpeechTrace.Failure.invalidCapture }
+
+        let prepared = Metal4Qwen3ChatTemplateText.preparedForTemplate(request.text)
+        let textIDs = tokenizer.encode(text: prepared)
+        let chatIDs = tokenizer.encode(text: "<|im_start|>assistant\n\(prepared)<|im_end|>\n<|im_start|>assistant\n")
+        guard textIDs.count == prompt.targetTokenCount else { throw SpeechTrace.Failure.invalidCapture }
+        let original = try SpeechTrace.replay(result.codes, through: synth.mimiDecoder, ends: ends)
+        guard original.elementsEqual(result.audio, by: { $0.bitPattern == $1.bitPattern }) else { throw SpeechTrace.Failure.invalidReplay }
+        let alternate: [Int]
+        if request.streaming {
+            alternate = Array(stride(from: 25, to: frames, by: 25)) + [frames]
+        } else {
+            alternate = Array(stride(from: request.firstChunkFrames, to: frames, by: request.laterChunkFrames)) + [frames]
+        }
+        let replay = try SpeechTrace.replay(result.codes, through: synth.mimiDecoder, ends: alternate)
+        guard replay.count == original.count, replay.allSatisfy(\.isFinite) else { throw SpeechTrace.Failure.invalidReplay }
+        let delta = zip(original, replay).lazy.map { abs($0.0 - $0.1) }.max() ?? 0
+        try SpeechTrace.writePCM(original, counts: counts, to: folder.appendingPathComponent("decoder-\(index).wav"))
+        try SpeechTrace.writePCM(replay, counts: counts, to: folder.appendingPathComponent("replay-\(index).wav"))
+        let (logits, steps) = try SpeechTrace.teacher(
+            result.codes, prompt: prompt, talker: synth.talker, window: request.kvWindow
+        )
+        return SpeechTrace.Trace(
+            index: index, promptRows: prompt.seqLen, targetTokens: prompt.targetTokenCount,
+            chatTokens: chatIDs.count,
+            firstPadStep: request.textConditioningMode == .streamingTrailingText ? prompt.trailingTextEmbeddings.count + 1 : nil,
+            tokenDigest: SpeechTrace.digest(chatIDs), prefillDigest: SpeechTrace.digest(prompt.inputEmbeddings),
+            trailingDigest: SpeechTrace.digest(prompt.trailingTextEmbeddings.flatMap { $0 }), stepZeroLogits: logits,
+            codes: result.codes, frameEnds: ends, decodedCounts: counts, entropy: result.entropies,
+            eos: result.eosProbabilities, teacherForced: steps, finish: result.finishReason.rawValue,
+            prefillMS: result.prefillMilliseconds, decodeMS: result.decodeMilliseconds, mimiMS: result.mimiMilliseconds,
+            rawReplayEqual: original.elementsEqual(replay, by: { $0.bitPattern == $1.bitPattern }),
+            maxAbsReplayDelta: delta, samples: original.count
+        )
+    }
+}

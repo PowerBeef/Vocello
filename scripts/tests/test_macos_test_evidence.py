@@ -368,7 +368,7 @@ main {args}
         self.assertNotIn("optimized", shell.names())
 
     def test_optimized_model_fixtures_are_exclusive_and_lead_only(self):
-        for selection in ("TokenizerModelTransitions", "BatchRows"):
+        for selection in ("TokenizerModelTransitions", "BatchRows", "SpeechTrace"):
             with self.subTest(selection=selection):
                 self.check_optimized_fixture(f"Metal4HostIntegrationTests/testMetal4{selection}WithLocalFixture")
 

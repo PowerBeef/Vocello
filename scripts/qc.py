@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|speech-trace|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -435,6 +435,14 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             from qc import bridge_panel
             _print_json(bridge_panel.run(layout, args.original, args.followup, args.step, args.session))
             return EXIT_OK
+        if args.action == "korean-block":
+            from qc import korean_block
+            _print_json(korean_block.analyze(layout, args.control, record=args.record))
+            return EXIT_OK
+        if args.action == "speech-trace":
+            from qc import speech_trace
+            _print_json(speech_trace.run_step(layout, args))
+            return EXIT_OK
         if args.action == "segments":
             from qc import bridge_segments
             _print_json(bridge_segments.analyze(layout, args.session, args.run, record=args.record))
@@ -732,6 +740,16 @@ def build_parser() -> argparse.ArgumentParser:
     segments.add_argument("--session", required=True)
     segments.add_argument("--run", required=True, help="matching retained korean-segments lane")
     segments.add_argument("--record", action="store_true", help="preserve the first private replay, never overwrite")
+    block = mm_actions.add_parser("korean-block", help="bind every Korean terminal and the joined ASR scores")
+    block.add_argument("--control", required=True, help="private name containing blocks 40 and 50")
+    block.add_argument("--record", action="store_true", help="save one immutable local replay")
+    trace = mm_actions.add_parser("speech-trace", help="prepare or verify a private optimized Mac decoder replay")
+    trace.add_argument("--session", required=True)
+    trace.add_argument("--step", choices=("prepare", "index", "report"), required=True)
+    trace.add_argument("--control", help="prepare only, verified Korean control directory")
+    trace.add_argument("--original", help="prepare only, original Mac comparison")
+    trace.add_argument("--followup", help="prepare only, Japanese follow-up")
+    trace.add_argument("--run", help="report only, retained speech-trace QC run")
     mm_phones = mm_actions.add_parser("phonemes", help="compare Japanese and French phone sequences on the Mac bridge")
     mm_phones.add_argument("--session", required=True)
     phone_operation = mm_phones.add_mutually_exclusive_group()

@@ -437,10 +437,10 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             return EXIT_OK
         if args.action == "render-bridge":
             from qc import bridge_render
-            _print_json(bridge_render.render(layout, args.session))
+            _print_json(bridge_render.render(layout, args.session, japanese=args.japanese))
             return EXIT_OK
         if args.action == "bridge":
-            _print_json(review_bridge.preflight(layout, args.session))
+            _print_json(review_bridge.preflight(layout, args.session, japanese=args.japanese))
             return EXIT_OK
         if args.action == "plan":
             _print_json(review_queue.plan(layout, args.run, args.limit, args.seed, args.controls_run)["summary"])
@@ -696,12 +696,15 @@ def build_parser() -> argparse.ArgumentParser:
     for name, description in (("ballots", "create three private blind listening ballots"),
                               ("panel", "compare local ASR triage against three complete ballots")):
         mm_actions.add_parser(name, help=description).add_argument("--session", required=True)
-    mm_actions.add_parser("render-bridge", help="render both pinned Mac arms locally").add_argument("--session", required=True)
+    mm_render = mm_actions.add_parser("render-bridge", help="render both pinned Mac arms locally")
+    mm_render.add_argument("--session", required=True)
     mm_score = mm_actions.add_parser("score-bridge", help="compare the two Mac arms using installed QC models")
     mm_score.add_argument("--session", required=True)
     mm_score.add_argument("--cache-only", action="store_true", help="read matching cached results without running models")
     mm_bridge = mm_actions.add_parser("bridge", help="check the frozen Mac development workload without rendering")
     mm_bridge.add_argument("--session", help="write the private workload under a fresh session name")
+    for command in (mm_bridge, mm_render):
+        command.add_argument("--japanese", action="store_true", help="use the frozen Japanese follow-up only")
     mm_plan = mm_actions.add_parser("plan", help="summarize a local review queue without staging or model calls")
     mm_plan.add_argument("--run", required=True)
     mm_plan.add_argument("--limit", type=int, default=24)

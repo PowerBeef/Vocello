@@ -110,8 +110,10 @@ def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], m
     (data / "models").symlink_to(models.resolve(), target_is_directory=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(screen.PASS_THROUGH_PREFIXES)}
     common = ["--data-dir", str(data), "--json", "--quiet", "--no-input"]
-    clone = screen.build_plan(screen.load_screen("metal4-parity-clone"), attempts[0]["seedSet"])
-    voices = {v["voice"]: v for v in clone["voices"]}
+    voices = {}
+    if any("reference" in row for row in attempts):
+        clone = screen.build_plan(screen.load_screen("metal4-parity-clone"), attempts[0]["seedSet"])
+        voices = {v["voice"]: v for v in clone["voices"]}
     enrolled: set[str] = set()
     results: list[dict] = []
     for index, attempt in enumerate(attempts, 1):
@@ -151,13 +153,13 @@ def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], m
     return results
 
 
-def render(layout: store.Layout, session: str) -> dict[str, Any]:
+def render(layout: store.Layout, session: str, *, japanese: bool = False) -> dict[str, Any]:
     try:
         with screen.screen_host("audio-bridge"):
             head = screen.git_value("rev-parse", "HEAD")
             if not head or screen.git_value("status", "--porcelain"):
                 raise MultimodalError("bridge needs a clean committed checkpoint")
-            check = review_bridge.preflight(layout, session)
+            check = review_bridge.preflight(layout, session, japanese=japanese)
             if not check["releasePackageMatchesReceipt"]:
                 raise MultimodalError("missing release package or receipt")
             directory = session_dir(layout, session)

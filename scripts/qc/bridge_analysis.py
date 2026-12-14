@@ -168,18 +168,17 @@ def score(layout: store.Layout, session: str, *, cache_only: bool = False) -> di
             if not checkpoint or screen.git_value("status", "--porcelain"):
                 raise MultimodalError("bridge scoring needs a clean committed checkpoint")
             receipt = store.read_json(directory / "render.json")
-            contract = store.read_json(layout.config / "review-bridge-v1.json")
             plan = store.read_json(directory / "bridge.json")
+            contract, attempts = review_bridge.workload(layout, japanese="study" in plan["contract"])
             if (receipt["status"] != "rendered" or receipt["workloadSHA256"] != store.sha256_file(directory / "bridge.json")
                     or plan["contract"] != contract):
                 raise MultimodalError("bridge receipt mismatch")
-            inputs = [row for seed in contract["seedSets"] for row in review_bridge.requests(seed)]
-            attempts = [dict(row, repeat=i) for row in inputs
-                        for i in range(2 if row["seedSet"] == contract["repeatSeedSet"] else 1)]
-            if review_bridge.fingerprint(layout, inputs) != contract["binding"] or attempts != plan["attemptsPerArm"]:
+            if store.canonical_json(attempts) != store.canonical_json(plan["attemptsPerArm"]):
                 raise MultimodalError("bridge workload drift")
-            voices = {v["voice"]: v for v in screen.build_plan(screen.load_screen("metal4-parity-clone"),
-                                                              contract["seedSets"][0])["voices"]}
+            voices = {}
+            if any("reference" in row for row in attempts):
+                clone = screen.build_plan(screen.load_screen("metal4-parity-clone"), contract["seedSets"][0])
+                voices = {v["voice"]: v for v in clone["voices"]}
             outcomes, takes = {}, {}
             for arm in ("stable", "candidate"):
                 path = directory / arm / "outcomes.json"

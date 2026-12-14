@@ -50,20 +50,66 @@ def fingerprint(layout: store.Layout, rows: list[dict[str, Any]]) -> dict[str, A
             "requestsSHA256": store.sha256_text(store.canonical_json(rows))}
 
 
-def preflight(layout: store.Layout, session: str | None = None) -> dict[str, Any]:
+def japanese_requests(study: dict) -> list[dict]:
+    """Keep the original two sentences and the speaker fixed. Only explicit controls change text."""
     import quality_screen as screen
 
-    from qc.multimodal import session_dir
+    rows = []
+    for seed in study["wholeSeeds"] + study["sentenceSeeds"]:
+        source = screen.build_plan(screen.load_screen("metal4-parity-single-ends"), seed)
+        original, control = (source["takes"][n - 1] for n in (study["targetOrdinal"], study["controlOrdinal"]))
+        if (original["language"] != "japanese" or source["longForm"] != "never"
+                or any(original[k] != control[k] for k in ("speaker", "mode", "language", "variation"))
+                or len(original["text"]) != len(control["text"]) or original["text"] == control["text"]):
+            raise MultimodalError("Japanese control drift")
+        entries = []
+        if seed in study["wholeSeeds"]:
+            entries.append(("whole", original))
+            if seed in study["controlSeeds"]:
+                entries.append(("length-control", dict(control, seed=original["seed"])))
+        else:
+            first, separator, second = original["text"].partition("。")
+            if not first or not second or not second.endswith(separator) or second.count(separator) != 1:
+                raise MultimodalError("Japanese sentence boundary drift")
+            for n, sentence in enumerate((first + separator, second), 1):
+                entries.append((f"sentence-{n}", dict(original, text=sentence,
+                                                       scriptID=original["scriptID"].split("+")[n - 1])))
+        for case, take in entries:
+            rows.append({"case": case, "request": take, "variant": source["variant"],
+                         "route": source["longForm"], "seedSet": seed})
+    return rows
 
-    contract = store.read_json(layout.config / "review-bridge-v1.json")
+
+def workload(layout: store.Layout, *, japanese: bool) -> tuple[dict, list[dict]]:
+    """Reconstruct both rendering and scoring inputs from checked-in data only."""
+    import quality_screen as screen
+
+    base = layout.config / "review-bridge-v1.json"
+    contract = store.read_json(base)
     try:
-        rows = [row for seed in contract["seedSets"] for row in requests(seed)]
+        if japanese:
+            study = store.read_json(layout.config / "review-japanese-v1.json")
+            if study["baseSHA256"] != store.sha256_file(base):
+                raise MultimodalError("Japanese bridge baseline drift")
+            rows = japanese_requests(study)
+            contract = dict(contract, study=study, seedSets=study["wholeSeeds"] + study["sentenceSeeds"],
+                            repeatSeedSet=study["repeatSeedSet"],
+                            binding=dict(contract["binding"], requestsSHA256=study["requestsSHA256"]))
+        else:
+            rows = [row for seed in contract["seedSets"] for row in requests(seed)]
     except screen.ScreenError as error:
         raise MultimodalError("frozen bridge material unavailable") from error
     if fingerprint(layout, rows) != contract["binding"]:
         raise MultimodalError("bridge input or scoring drift, preserve the frozen workload")
     attempts = [dict(row, repeat=i) for row in rows
                 for i in range(2 if row["seedSet"] == contract["repeatSeedSet"] else 1)]
+    return contract, attempts
+
+
+def preflight(layout: store.Layout, session: str | None = None, *, japanese: bool = False) -> dict[str, Any]:
+    from qc.multimodal import session_dir
+
+    contract, attempts = workload(layout, japanese=japanese)
     if session:
         directory = session_dir(layout, session)
         directory.mkdir(parents=True, exist_ok=False)
@@ -79,7 +125,7 @@ def preflight(layout: store.Layout, session: str | None = None) -> dict[str, Any
             path = release / item["name"]
             available = (receipt["release"]["commitSHA"] == contract["stableCommit"] and path.is_file()
                          and item["sha256"] == store.sha256_file(path))
-    return {"status": "NOT_ASSESSED", "neverGates": True, "cases": len({r["case"] for r in rows}),
+    return {"status": "NOT_ASSESSED", "neverGates": True, "cases": len({r["case"] for r in attempts}),
             "plannedAttemptsPerArm": len(attempts), "matchedAttempts": 0, "releasePackageMatchesReceipt": available,
             "binding": contract["binding"], "scope": contract["scope"]}
 

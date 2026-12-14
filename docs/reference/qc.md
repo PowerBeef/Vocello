@@ -17,6 +17,7 @@ sourceOfTruth:
   - scripts/qc/bridge_render.py
   - scripts/qc/bridge_analysis.py
   - config/qc/review-bridge-v1.json
+  - config/qc/review-japanese-v1.json
   - config/qc/multimodal-rubric-v2.json
   - scripts/quality_screen.py
   - scripts/lib/quality_parity.py
@@ -1104,6 +1105,30 @@ Across eight paired Clone outputs the mean whole-file cosine similarity
 change was +0.0016 and the mean worst-window change was −0.0057. No paired
 late windows were available. Independent listening, unmarked audio and
 population-wide non-regression remain unassessed.
+
+#### Japanese follow-up
+
+The [frozen follow-up](../../config/qc/review-japanese-v1.json) uses the
+same Mac binaries, models, speaker, explicit language and single-take route.
+Run `scripts/dev.sh qc multimodal bridge --japanese` to check the inputs.
+After the usual ownership checks, `render-bridge --japanese --session NAME`
+uses a fresh private session. `score-bridge --session NAME` reconstructs
+the registered study automatically. Do not combine its groups into one
+quality estimate.
+
+- Primary comparison uses the original whole request on eight new draws
+  (42–49). Count both recognizers at or above 50% character edits, one at
+  or above, both lower, missing measurements and refusals separately.
+- On sets 42–45, compare the next Japanese request of equal character
+  length using the same seed. Set 42 repeats both requests to check PCM.
+- On the original sets 40 and 41 render each of the two sentences alone.
+  These probes retain their punctuation and the original whole-request seed.
+  They change the text context and restart sampling. Do not interpret them
+  as a test of a shipping segmentation change.
+
+Keep all 18 attempts per version. The implementations map seeds to different
+random streams. This small, selected study cannot qualify a model or a
+remedy. Any change to generated samples still needs its own RF-57 rule.
 
 ### Versioned advisory evidence
 

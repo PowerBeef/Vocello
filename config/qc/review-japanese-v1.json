@@ -1,0 +1,35 @@
+{
+ "schema": "vocello.qc.japanese-review/1",
+ "recorded": "2026-12-14",
+ "baseSHA256": "ddc6bf45480d166e17f1db948afb68e3a24d1a64bcd859dcadc1da56ce91ff28",
+ "targetOrdinal": 54,
+ "controlOrdinal": 55,
+ "wholeSeeds": [
+  42,
+  43,
+  44,
+  45,
+  46,
+  47,
+  48,
+  49
+ ],
+ "controlSeeds": [
+  42,
+  43,
+  44,
+  45
+ ],
+ "sentenceSeeds": [
+  40,
+  41
+ ],
+ "repeatSeedSet": 42,
+ "question": "Does the enriched Japanese whole request have more high-edit outcomes on the 4.0 CLI across fresh draws, and does the pattern persist for the two component sentences or an equal-length request?",
+ "primary": "Count each version's whole first draws with both normalized character edit rates at least 0.50. Show the paired transitions, splits, unavailable inputs and refusals separately. Preserve the original two draws outside this denominator.",
+ "secondary": "For each group report Fast QC warnings, duration, both ASR families, predicted language and reading-based edits. Keep separate-sentence and control results distinct. No inference from exact seed agreement across different samplers.",
+ "stop": "One fixed panel of 18 attempts per arm. Stop on operational failure. Keep every refusal. Check the two repeat outcomes and PCM where available. No replacement or adaptive expansion.",
+ "independentEvaluation": "NOT_ASSESSED",
+ "neverGates": true,
+ "requestsSHA256": "c8f2b30b83b6a333ce9708349681138ff3b042a4f64c2317c0890ca4e3a75990"
+}

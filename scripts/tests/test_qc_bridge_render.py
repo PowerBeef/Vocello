@@ -15,6 +15,34 @@ from qc import bridge_render as bridge, review_queue, store  # noqa: E402
 
 
 class BridgeTests(unittest.TestCase):
+    def test_japanese_followup_is_bound_and_separate_from_discovery(self):
+        from collections import Counter
+
+        layout = store.Layout()
+        contract, attempts = bridge.review_bridge.workload(layout, japanese=True)
+        self.assertEqual(len(attempts), 18)
+        self.assertTrue(contract["neverGates"])
+        first = {(r["case"], r["seedSet"]): r["request"] for r in attempts if not r["repeat"]}
+        self.assertEqual(Counter(case for case, _ in first),
+                         {"whole": 8, "length-control": 4, "sentence-1": 2, "sentence-2": 2})
+        self.assertEqual({seed for case, seed in first if case == "whole"}, set(range(42, 50)))
+        self.assertEqual(len({r["seed"] for (case, _), r in first.items() if case == "whole"}), 8)
+        self.assertTrue(all(r["route"] == "never" and "reference" not in r for r in attempts))
+        for seed in (40, 41):
+            panel = bridge.screen.build_plan(bridge.screen.load_screen("metal4-parity-single-ends"), seed)
+            original = panel["takes"][53]
+            halves = [first[f"sentence-{n}", seed] for n in (1, 2)]
+            self.assertEqual("".join(t["text"] for t in halves), original["text"])
+            self.assertTrue(all(t["seed"] == original["seed"] for t in halves))
+        for seed in range(42, 46):
+            a, b = first["whole", seed], first["length-control", seed]
+            self.assertEqual(a["seed"], b["seed"])
+            self.assertEqual(len(a["text"]), len(b["text"]))
+            self.assertNotEqual(a["text"], b["text"])
+        with patch.object(bridge.review_bridge, "japanese_requests", return_value=[]):
+            with self.assertRaisesRegex(ValueError, "drift"):
+                bridge.review_bridge.workload(layout, japanese=True)
+
     def test_rejects_changed_package_before_expansion(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

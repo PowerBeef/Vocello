@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-12
+reviewed: 2026-12-14
 summary: Metal 4 reference encoding, streaming and non-streaming decode, chunk schedule and derived decoder weights. Includes archived 3.x codec research.
 sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift
@@ -78,8 +78,14 @@ weight rows then take the tile to 17,280 bytes of threadgroup memory.
 The 64-sample path uses 29,568 bytes and remains the fallback. Both use
 the same per-lane channel order and FP32 reduction. Chunk sizes, causal
 history and the number of samples handed to playback are unchanged.
-The installed test compares both against a third routing choice for
-32-row operations. That comparison never changes the app configuration.
+In an eight-frame streaming step with the standard derived decoder on
+Apple10 or newer, the second upsampler reaches 32 rows. Use the tiled
+projection and initial convolution at this width. The first transpose
+convolution also uses a 32-row tile when there is no incoming overlap.
+With overlap it keeps the 33-phase accelerator route. A 16-frame step
+also encounters 32 rows earlier in the decoder and retains its existing
+route. The installed test compares the old, compact-only and default
+paths with identical codes and checks the following chunk as well.
 
 Single-request linear history starts at 128 or 256 slots for shorter prompts
 and references when the initial estimate fits. Larger requests keep the

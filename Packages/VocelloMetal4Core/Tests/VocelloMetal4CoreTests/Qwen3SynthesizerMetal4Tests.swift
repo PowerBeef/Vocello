@@ -172,7 +172,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
     // Rotate all orders. Exclude opening, history preparation and validation
     // from the reported step time. This test does not measure peak allocation.
     private func compareDecoderRoutes(
-        _ compact: Metal4MimiDecoder, codes: [Int32], runtime: Metal4Runtime,
+        _ automatic: Metal4MimiDecoder, codes: [Int32], runtime: Metal4Runtime,
         precision: Metal4MimiDecoder.WeightPrecision, weightsURL: URL
     ) throws {
         func open(_ route: Metal4MimiDecoder.Routing) throws -> Metal4MimiDecoder {
@@ -181,14 +181,14 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
                 weightPrecision: precision, routing: route
             )
         }
-        let decoders = try [open(.original), compact, open(.compactWithTiledRows)]
+        let decoders = try [open(.original), open(.compactOutput), automatic]
         defer { decoders.forEach { $0.resetStreamingState() } }
         XCTAssertEqual(decoders.map(\.outputTileSamples), [64, 32, 32])
         XCTAssertTrue(decoders.allSatisfy(\.derivedFP16CacheHit))
         let orders = [[0, 1, 2], [2, 1, 0], [1, 2, 0], [0, 2, 1], [2, 0, 1], [1, 0, 2]]
         for (warm, frames) in [
             (0, 5), (5, 10), (0, 7), (7, 14), (10, 20), (0, 25), (25, 1),
-            (0, 8), (7, 8), (0, 16), (5, 16),
+            (0, 8), (7, 8), (0, 16), (5, 16), (1, 8), (14, 8), (25, 8),
         ] {
             let prefix = Array(codes.prefix(warm * 16))
             let body = Array(codes[(warm * 16) ..< ((warm + frames) * 16)])
@@ -224,6 +224,24 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
                     if round > 0 { times[index].append(ms) }
                 }
             }
+            if frames == 8 && (warm == 1 || warm == 25) {
+                // Compare a restored short and full prefix with uninterrupted
+                // decoding, including every sample of the following chunk.
+                let expected = try XCTUnwrap(reference)
+                let expectedTail = try XCTUnwrap(continuation)
+                let offset = (warm + frames) * 16
+                for decoder in decoders {
+                    decoder.resetStreamingState()
+                    _ = try decoder.streamingStep(codes: prefix, frameCount: warm)
+                    let snapshot = try XCTUnwrap(decoder.snapshotStreamingState())
+                    decoder.resetStreamingState()
+                    try decoder.restoreStreamingState(snapshot)
+                    let actual = try decoder.streamingStep(codes: body, frameCount: frames)
+                    let tail = try decoder.streamingStep(codes: Array(codes[offset ..< offset + 16]), frameCount: 1)
+                    XCTAssertTrue(expected.elementsEqual(actual) { $0.bitPattern == $1.bitPattern })
+                    XCTAssertTrue(expectedTail.elementsEqual(tail) { $0.bitPattern == $1.bitPattern })
+                }
+            }
             for index in times.indices {
                 TestMetal4Runtime.writeRecord("[MIMI_ROUTE] warm=\(warm) n=\(frames) route=\(index) ms=\(times[index])")
             }
@@ -248,8 +266,8 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             XCTAssertEqual(decoder.outputTileSamples, 64)
             XCTAssertTrue(control8.elementsEqual(try step(decoder, count: 8)) { $0.bitPattern == $1.bitPattern })
         }
-        // Change one tiled output only at the proposed shape. The original
-        // route must be unaffected and the trial must consume the marker.
+        // The 8-frame path must consume the marker. The 16-frame path
+        // should retain NAX even when an intermediate also has 32 rows.
         for (op, condition, sizes) in [
             ("linear", "p.rows == 32u && p.inFeatures == 1024u && p.outFeatures == 4096u", [8, 16]),
             ("conv1d", "p.outLen == 32u && p.inChannels == 1024u && p.outChannels == 1536u && p.kernelSize == 7u", [8]),
@@ -267,13 +285,12 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
                 let normal = try Metal4MimiDecoder(
                     source: SafetensorsFile(url: weightsURL), runtime: runtime, weightPrecision: precision, routing: .compactOutput
                 )
-                let proposed = try Metal4MimiDecoder(
-                    source: SafetensorsFile(url: weightsURL), runtime: runtime, weightPrecision: precision, routing: .compactWithTiledRows
-                )
+                let automatic = try Metal4MimiDecoder(weightsURL: weightsURL, runtime: runtime, weightPrecision: precision)
                 for size in sizes {
                     let expected = size == 8 ? control8 : control16
                     XCTAssertTrue(expected.elementsEqual(try step(normal, count: size)) { $0.bitPattern == $1.bitPattern })
-                    XCTAssertFalse(expected.elementsEqual(try step(proposed, count: size)), "\(op) \(size)")
+                    let actual = try step(automatic, count: size)
+                    XCTAssertEqual(expected.elementsEqual(actual) { $0.bitPattern == $1.bitPattern }, size == 16, "\(op) \(size)")
                 }
             }
         }

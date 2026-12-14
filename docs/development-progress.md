@@ -20,14 +20,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 items 26–27 of 40.** Measure the final Mimi convolution at 32
-  versus 64 samples per threadgroup. Compare tiled and accelerated kernels
-  on actual short production steps, including partially filled histories.
-  Keep the current accelerator boundary unless a matching shape, precision
-  and history demonstrate a reliable gain with identical samples. The Mac
-  cannot establish performance on Apple7–9. Item 28 starts streaming history,
-  then startup, playback, weight mapping, batching and device qualification.
-  Ask for a fresh wireless testing window before the next phone check.
+- **Metal 4 item 27 of 40.** Verify the narrower eight-frame decoder rule
+  against the original and compact-only routes, including both one-frame
+  continuations and fresh or restored histories. Keep the 16-frame control.
+  Then test GPU-resident histories (28), startup (29–33), preview (34),
+  memory and batching (35–39) and physical hardware (40). Ask for a fresh
+  wireless window before the next iPhone run. Device eligibility is unchanged.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -284,6 +282,16 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   slower in all three repetitions on 31 of 36 shapes. The packed projection
   choices with one, two or four outputs showed no consistent advantage over
   the current kernels. These alternatives remain in the installed test lane.
+- **Items 26–27, audio decoder.** `56dffacc` passed 99 installed-model and
+  synthetic tests in `ORoWqMyj`. The final 32-sample tile uses 17,280 vs
+  29,568 bytes of threadgroup storage on Apple10 with the derived cache.
+  The fallback shader matched with the optional entry removed. Repeats
+  `kT8hviyY` and `tqyWMPvB` completed 396 matched sets across 11 schedules
+  with every sample identical. Relative to the 64-sample control, the
+  compact tile alone cut median full-step time by 0.20%. With it as the
+  control, 32-row routing won all 36 fresh eight-frame comparisons (−3.28%)
+  and 33 of 36 after seven frames (−2.02%). Results for 16 frames varied.
+  Retain only the eight-frame rule for verification. No Apple7–9 claim.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

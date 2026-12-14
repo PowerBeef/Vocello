@@ -1868,6 +1868,79 @@ for index, row in enumerate(rows):
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         try encoder.encode(rows).write(to: root.appendingPathComponent("transitions.json"), options: .atomic)
+        try compareMergeValidation(root: root, cache: cache)
+    }
+
+    /// A legacy merge uses exactly one ASCII space between nonempty fields.
+    /// U+0020 cannot occur inside another scalar's UTF-8 representation.
+    private func validLegacyMerge(_ line: String) -> Bool {
+        let bytes = line.utf8
+        guard let space = bytes.firstIndex(of: 0x20), space != bytes.startIndex else { return false }
+        let right = bytes[bytes.index(after: space)...]
+        return !right.isEmpty && !right.contains(0x20)
+    }
+
+    private func splitLegacyMerge(_ line: String) -> Bool {
+        let fields = line.unicodeScalars.split(separator: " ", omittingEmptySubsequences: false)
+        return fields.count == 2 && !fields[0].isEmpty && !fields[1].isEmpty
+    }
+
+    func testLegacyMergeValidationUsesOneScalarSpaceAndTwoNonemptyFields() {
+        let pieces = ["", " ", "  ", "a b", "\0", "\t", "\n", "e\u{301}", "\u{301}", "\u{a0}", "界", "👩‍🔬", "#"]
+        for left in pieces {
+            for separator in pieces {
+                for right in pieces {
+                    let line = left + separator + right
+                    XCTAssertEqual(validLegacyMerge(line), splitLegacyMerge(line))
+                }
+            }
+        }
+        XCTAssertTrue(validLegacyMerge("x \u{301}"))
+        XCTAssertFalse(validLegacyMerge("left  right"))
+        XCTAssertFalse(validLegacyMerge("a\u{a0}b"))
+    }
+
+    /// Isolate validation from disk, parser construction and generation. Run
+    /// after the actor benchmark so the control cannot warm its input files.
+    private func compareMergeValidation(root: URL, cache: URL) throws {
+        let folder = cache.appendingPathComponent("metal4_tokenizers", isDirectory: true)
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+        let file = try XCTUnwrap(files.first)
+        XCTAssertEqual(files.count, 1)
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+        let model = try XCTUnwrap((json as? [String: Any])?["model"] as? [String: Any])
+        let lines = try XCTUnwrap(model["merges"] as? [String])
+        XCTAssertGreaterThan(lines.count, 100_000)
+        let expected = lines.map(splitLegacyMerge)
+        XCTAssertTrue(expected.allSatisfy { $0 })
+        XCTAssertTrue(zip(lines, expected).allSatisfy { validLegacyMerge($0.0) == $0.1 })
+        struct Timing: Encodable {
+            let rows: Int
+            let splitFirst: Bool
+            let splitMS: Double
+            let checkMS: Double
+        }
+        func measure(_ split: Bool) -> Double {
+            let start = ContinuousClock.now
+            let accepted = split
+                ? lines.allSatisfy { self.splitLegacyMerge($0) }
+                : lines.allSatisfy { self.validLegacyMerge($0) }
+            let elapsed = start.duration(to: .now).components
+            XCTAssertTrue(accepted)
+            return Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
+        }
+        var timings: [Timing] = []
+        for i in 0 ..< 12 {
+            let splitFirst = i.isMultiple(of: 2)
+            let a = measure(splitFirst)
+            let b = measure(!splitFirst)
+            timings.append(Timing(
+                rows: lines.count, splitFirst: splitFirst,
+                splitMS: splitFirst ? a : b, checkMS: splitFirst ? b : a
+            ))
+        }
+        try JSONEncoder().encode(timings).write(to: root.appendingPathComponent("merge-checks.json"), options: .atomic)
     }
 
     /// Opt-in Mac fixture. Compare completed speech from the public batch entry

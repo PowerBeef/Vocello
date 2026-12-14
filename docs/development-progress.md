@@ -20,10 +20,11 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 38 of 40.** Check stream-only PCM delivery with a full
-  consumer, a single staged original through AudioSeal, cancellation and
-  exact output. Then evaluate sparse batch tails and device endurance.
-  Ask for a new wireless testing window when the final build is ready.
+- **Metal 4 item 39 of 40.** Compare the row placement trial against
+  unchanged request order, then measure trimming inactive leading rows
+  without moving caches. Require matching token codes, PCM, first-segment
+  streaming, callbacks and cancellation. Keep the trial out of production.
+  Ask for a new wireless window when the final build is ready.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -433,6 +434,16 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   observed Metal peaks. Ordinary request times moved by −2.69%, −1.77%
   and +1.47% versus the earlier long controls on `1408f21f`. Keep the
   bounded specialization. Avoid a general throughput claim.
+- **Item 38, streamed audio retention.** All 113 installed-model and
+  synthetic tests passed on `8271d758` in `gSu1O8k0`. All 66 short
+  checks, 29 warm fingerprints and six long comparisons matched. A full
+  stream consumer can now omit the second array of raw PCM. This avoids
+  5.21 and 5.57 MiB of retained sample data on the two long streams.
+  The whole-take path keeps the array. Against `97cbc99a`, kernel
+  peaks moved by −11.49, −3.87 and +1.44 MiB on those streams and the
+  whole take. Observed Metal peaks were unchanged. Short CLI median
+  elapsed changes ranged from −0.26% to −0.08%. The allocation change
+  is deterministic. Peak footprint and speed depend on the run.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

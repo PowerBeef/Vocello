@@ -198,7 +198,7 @@
         "iphone"
       ],
       "updated": "2026-12-14",
-      "notes": "Vocello 4.0.0 build 37 and draft notes are in place. Public stable stays 3.2.1. The Dec 12–13 review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. CI 49216768352 and rehearsal 49216768231 passed on 3e790918. The wireless comparisons belong to 1b16079d. Keep the iOS hardware floor. See docs/development-progress.md. Exact-source Mac and iPhone qualification, the purchase check after local StoreKitTest cleanup, authorized model delivery checks and independent QC calibration remain open. No release or tag approval. Items 35–37 verified mapping ownership and optimized contiguous FP16 attention. All 66 short, 29 warm and 6 long checks matched on 97cbc99a. Verify item 38 streamed audio retention next, then sparse batch and sustained physical-device checks."
+      "notes": "Vocello 4.0.0 build 37 and draft notes are in place. Public stable stays 3.2.1. The Dec 12–13 review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. CI 49216768352 and rehearsal 49216768231 passed on 3e790918. The wireless comparisons belong to 1b16079d. Keep the iOS hardware floor. See docs/development-progress.md. Exact-source Mac and iPhone qualification, the purchase check after local StoreKitTest cleanup, authorized model delivery checks and independent QC calibration remain open. No release or tag approval. Items 1–38 have implementation decisions. Stream-only retention passed 113 Metal tests, 66 short, 29 warm and six long comparisons on 8271d758. Compare sparse batch work next, then qualify sustained use."
     },
     {
       "id": "RF-06",

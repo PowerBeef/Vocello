@@ -1289,6 +1289,66 @@ final class VocelloMetal4CoreTests: XCTestCase {
         }
     }
 
+    /// Observe allocation and residency without commands, then recycle the
+    /// queue slots separately to distinguish deferred driver work from ARC.
+    func testIdleBufferOwnershipAcrossAllocationAndResidencyBoundaries() throws {
+        final class Witness {
+            weak var buffer: (any MTLBuffer)?
+            weak var residency: (any MTLResidencySet)?
+        }
+        let runtime = try requireMetal4Runtime()
+        let initial = runtime.ownershipForTesting
+        enum Use { case allocationOnly, inSet, onQueue }
+        func exercise(_ witness: Witness, allocateLocally: Bool, use: Use, registerLocally: Bool) throws {
+            func allocate() throws -> any MTLBuffer {
+                try runtime.makeSharedBuffer(byteCount: 65_536, label: "history ownership")
+            }
+            let buffer = try allocateLocally ? autoreleasepool(invoking: allocate) : allocate()
+            witness.buffer = buffer
+            guard use != .allocationOnly else { return }
+            func attachAndDetach() throws {
+                let set = try runtime.makeResidencySet(buffers: [buffer])
+                witness.residency = set
+                guard use == .onQueue else { return }
+                runtime.attachResidencySet(set)
+                XCTAssertTrue(runtime.isResidencySetAttached(set))
+                runtime.detachResidencySet(set)
+                XCTAssertFalse(runtime.isResidencySetAttached(set))
+            }
+            if registerLocally {
+                try autoreleasepool(invoking: attachAndDetach)
+            } else {
+                try attachAndDetach()
+            }
+        }
+        for use in [Use.allocationOnly, .inSet, .onQueue] {
+            for allocateLocally in [false, true] {
+                for registerLocally in use == .allocationOnly ? [false] : [false, true] {
+                    let witness = Witness()
+                    let start = runtime.ownershipForTesting.committed
+                    let live = try autoreleasepool {
+                        try exercise(witness, allocateLocally: allocateLocally,
+                                     use: use, registerLocally: registerLocally)
+                        return witness.buffer != nil
+                    }
+                    XCTAssertEqual(runtime.ownershipForTesting.committed, start)
+                    let after = autoreleasepool { witness.buffer != nil }
+                    try autoreleasepool {
+                        for _ in 0 ..< Metal4Runtime.commandSlotCount {
+                            try runtime.submitAndWait { _, _ in }
+                        }
+                    }
+                    print("[IDLE_OWNER] allocatedInPool=\(allocateLocally) use=\(use) " +
+                          "registeredInPool=\(registerLocally) liveBeforeOuterDrain=\(live) afterDrain=\(after)")
+                    XCTAssertNil(witness.buffer)
+                    XCTAssertNil(witness.residency)
+                    XCTAssertEqual(runtime.ownershipForTesting.attached, initial.attached)
+                    XCTAssertTrue(runtime.ownershipForTesting.slots.allSatisfy { $0 > start })
+                }
+            }
+        }
+    }
+
     func testRealInstalledHistoryOwnersAfterGrowthAndReset() throws {
         let model = Self.localModelsRoot.appendingPathComponent("Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn")
         let weights = model.appendingPathComponent("model.safetensors")
@@ -1303,7 +1363,8 @@ final class VocelloMetal4CoreTests: XCTestCase {
             weightsURL: model.appendingPathComponent("speech_tokenizer/model.safetensors"),
             runtime: runtime, weightPrecision: .derivedFP16Cache(directoryURL: dir)
         )
-        let start = runtime.attachedResidencySetCount
+        let weightsOnly = runtime.ownershipForTesting.attached
+        XCTAssertEqual(weightsOnly.count, 2)
         var control: (SHA256Digest, SHA256Digest)?
         for immediate in [false, true] {
             var retired = [HistoryWitness]()
@@ -1319,8 +1380,20 @@ final class VocelloMetal4CoreTests: XCTestCase {
                 return result
             }
             for witness in retired { witness.inspect("outer-drain", runtime: runtime, current: []) }
-            XCTAssertEqual(start, runtime.attachedResidencySetCount)
+            // Reset releases history. The prefill and streaming scratch pools
+            // remain available for reuse until the respective engine hibernates.
+            let afterReset = runtime.ownershipForTesting.attached
+            XCTAssertTrue(weightsOnly.isSubset(of: afterReset))
+            XCTAssertEqual(afterReset.subtracting(weightsOnly).count, 2)
             XCTAssertFalse(runtime.hasInFlightSubmissions)
+            talker.hibernate()
+            XCTAssertEqual(runtime.attachedResidencySetCount, 2)
+            mimi.hibernate()
+            XCTAssertTrue(runtime.ownershipForTesting.attached.isEmpty)
+            XCTAssertTrue(runtime.ownershipForTesting.retiring.isEmpty)
+            talker.wake()
+            mimi.wake()
+            XCTAssertEqual(runtime.ownershipForTesting.attached, weightsOnly)
             if let control {
                 XCTAssertEqual(digests.0, control.0, "Codec groups changed across pool schedules")
                 XCTAssertEqual(digests.1, control.1, "Decoded samples changed across pool schedules")

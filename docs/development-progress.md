@@ -133,6 +133,14 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   the selected telemetry digest, samples, memory, hardware and audio evidence.
   The run used 0.60–0.70 MiB instead of 29.9–30.4 MiB with history. Verify the
   actual transfer on the next wireless check.
+- **History witness.** At `5ab6e776`, the installed test `7n7RYZQD` failed twice
+  on the same reset assumption. Reset kept four residency sets. Two own the
+  model weights and two own reusable scratch. The retired history handles did
+  all clear after the outer pool drained. Verify that hibernation detaches
+  the scratch sets and wake restores the original two weight sets. In the
+  synthetic `Iqc8LCQ2` probe only the queue case retained buffers past the
+  first drain. The handles cleared after reuse of all three command slots.
+  Keep the original failed result and the repeat separate.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

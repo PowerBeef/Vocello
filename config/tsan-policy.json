@@ -14,6 +14,8 @@
   },
   "skippedUnderSanitizer": {
     "VocelloCoreTests.CLIExecutionTests/testRealSignalsReachNativeSupervisorAndAwaitCleanup": "Spawns a helper xctest child; any child of the instrumented parent aborts in VerifyInterceptorsWorking on Xcode 26.6 (inherited, re-injected and runtime-propagated insertion all tried 2026-09-11). Skips under the sanitizer via NativeHelperProcess; runs in every non-sanitized test lane.",
+    "VocelloCoreTests.Metal4HostIntegrationTests/testMetal4RuntimeLoadsAOTPrecompiledMetallibWithoutRawMetalSources": "The CPU sanitizer subset checks the shader bundle contents before skipping device creation. Loading the library and checking the kernels require the ordinary lane on a Metal 4 GPU.",
+    "VocelloCoreTests.PreparedVoiceRepositoryTests/testAReviewSaveKeepsAnotherRunningCopysReviewUntilItEnds": "Checking the lifetime of another app copy's review requires an xctest child, which cannot start under the instrumented parent. The ordinary lane covers this case.",
     "VocelloCoreTests.PreparedVoiceRepositoryTests/testTwoNativeProcessesExcludePreparationReplacementAndDeletion": "Same helper-child limitation as the CLI signal test; the cross-process store lock stays covered by the ordinary lane."
   },
   "characterization": {

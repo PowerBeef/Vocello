@@ -31,7 +31,8 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   boundary despite complete inputs and 35 also lacked inputs. The remaining
   114 were qualified pause dimensions. On 109 the gap was under 400 ms.
   Five had no interior gap. Leave thresholds and gate exits intact.
-  The current v2 calibration explains 808 unqualified decisions. All seven
+  The review plan at `89cdf9ea` links 808 unqualified decisions to the
+  current v2 calibration. All seven
   dimensions on 24 Japanese outputs lack human controls (168). The check
   false-alarm rate exceeds 2% on cells covering 592 decisions. For another
   48 Korean pause decisions the rate is 1.74% but the upper bound is
@@ -61,7 +62,8 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   rise in both phone error rates. Retain the recordings and replay the
   separate phoneme receipts without `--fill-missing`. At `a5d9af50`
   all four recognizers place a large error in sentence one on both
-  original draws. Recheck on a clean checkpoint after host ownership
+  original draws. A cache-only replay at `89cdf9ea` reproduced all ten
+  pairs across the four recognizers. Recheck after confirming host ownership
   with `scripts/dev.sh qc multimodal phonemes --session mac-bridge-dec14-01 --sentences-from mac-japanese-dec14-01`.
   The [local script check](reference/qc.md#separate-script-fidelity-from-blind-acceptability)
   follows three blind ballots in a separately authorized study. Only
@@ -79,9 +81,13 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   texts. Preview, freeze and replay matched (`45810ebadff8`). Recheck with
   `scripts/dev.sh qc multimodal reserve-text --verify qc-text-dec14-01`.
   No speech or labels were created for this reserve.
-- **CI.** The push through `82578fcd` reached `main`. In run `49364340185`
-  the macOS deterministic job never acquired a runner. The required check
-  remains unsatisfied. Leave the run as recorded and check the next authorized push.
+- **CI.** [Run 49386253546](https://github.com/PowerBeef/Vocello/actions/runs/49386253546)
+  passed the required check on `c1add0b7`, the tip of the ten-commit push.
+  Both macOS jobs passed. Change routing skipped the website and iOS builds.
+  Later commits need their own CI result. Local verification at `89cdf9ea`
+  recorded seven ThreadSanitizer skips. Three require local model fixtures.
+  The other four passed in the ordinary Mac suite. The `BKL-102` check
+  compares the explicit sanitizer guards with `config/tsan-policy.json`.
 - **Metal 4, all 40 decisions recorded.** Mac `043a622f` matched
   672 outcomes and 165 performance controls. Wireless iPhone 17 Pro
   checks at `a29a6bae` covered all four cold cases, diagnostics, retained

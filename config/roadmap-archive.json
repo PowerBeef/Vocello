@@ -8332,6 +8332,24 @@
         "benchmark:ios-memory-qualification-20261210-172909-d36c7344",
         "file:scripts/verify_ios_release_artifacts.py"
       ]
+    },
+    {
+      "id": "BKL-102",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Keep the ThreadSanitizer skip inventory aligned with core tests",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "Every explicit sanitizer skip in the core subset has a named policy entry and a reason. Detect missing and stale entries without changing test execution.",
+      "sourceOfTruth": [
+        "config/tsan-policy.json",
+        "scripts/tests/test_runtime_security_contract.py"
+      ],
+      "updated": "2026-12-14",
+      "notes": "Local ThreadSanitizer reported seven skips. The inventory check caught two unlisted guards and now matches all four. Three fixture-dependent skips stay outside this policy.",
+      "evidence": [
+        "file:config/tsan-policy.json",
+        "file:scripts/tests/test_runtime_security_contract.py"
+      ]
     }
   ]
 }

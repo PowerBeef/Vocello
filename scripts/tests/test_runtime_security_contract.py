@@ -2,6 +2,7 @@
 
 import copy
 import importlib.util
+import re
 import unittest
 from datetime import date
 from pathlib import Path
@@ -133,6 +134,25 @@ class RuntimeSecurityContractTests(unittest.TestCase):
         self.assertTrue(any("does not exist" in error for error in errors), errors)
         self.assertTrue(any("must be Suite/testMethod" in error for error in errors), errors)
         self.assertTrue(any("at least 40 characters" in error for error in errors), errors)
+
+    def test_tsan_inventory_matches_explicit_skips_in_the_subset(self) -> None:
+        policy = MODULE.load_json(ROOT / "config/tsan-policy.json")
+        # Fixture availability and hardware skips also appear in XCTest logs.
+        # Only the sanitizer-specific guard belongs to this inventory.
+        guarded = set()
+        for bundle in policy["subset"]:
+            for path in (ROOT / "Tests" / bundle).rglob("*.swift"):
+                suite = method = None
+                for line in path.read_text(encoding="utf-8").splitlines():
+                    code = line.partition("//")[0]
+                    if match := re.match(r"^(?:\w+\s+)*(?:class|extension)\s+(\w+)", code):
+                        suite, method = match.group(1), None
+                    if match := re.search(r"\bfunc\s+(\w+)\s*\(", code):
+                        method = match.group(1)
+                    if re.search(r"\bNativeHelperProcess\.skipUnderThreadSanitizer\s*\(", code):
+                        self.assertTrue(suite and method and method.startswith("test"), path.name)
+                        guarded.add(f"{bundle}.{suite}/{method}")
+        self.assertEqual(guarded, set(policy["skippedUnderSanitizer"]))
 
     def test_runtime_debug_groups_classify_behavior_and_observability(self) -> None:
         contract = MODULE.load_json(ROOT / "config/runtime-debug-knobs.json")

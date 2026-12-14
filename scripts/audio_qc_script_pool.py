@@ -74,7 +74,7 @@ import os
 from pathlib import Path
 import re
 import sys
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -601,14 +601,13 @@ def read_source_lines(path: Path, pin: Mapping[str, Any]) -> list[str]:
     return [line.removesuffix("\r") for line in lines]
 
 
-def build(sources: Mapping[str, Any], directory: Path, legacy_corpus: Mapping[str, Any], *,
-          rules: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Select the pool from verified source files. `rules` overrides selection parameters (tests only)."""
-    selection = selection_block(rules)
+def ranked_candidates(sources: Mapping[str, Any], directory: Path, legacy_corpus: Mapping[str, Any], *,
+                      limit: int, seed: str = SEED,
+                      ) -> Iterator[tuple[dict[str, Any], dict[str, int], dict[str, tuple[int, str]]]]:
+    """Share the verified filter and seed order with the private text reserve."""
     languages = [entry["language"] for entry in sources["languages"]]
     if issues := sources_issues(sources, languages):
         raise ScriptPoolError("; ".join(issues))
-    per_language, seed = selection["perLanguage"], selection["seed"]
     legacy = legacy_texts(legacy_corpus)
     candidates: dict[str, dict[str, tuple[int, str]]] = {}
     funnels: dict[str, dict[str, int]] = {}
@@ -642,15 +641,26 @@ def build(sources: Mapping[str, Any], directory: Path, legacy_corpus: Mapping[st
     for unique in candidates.values():
         for key in unique:
             seen[key] = seen.get(key, 0) + 1
-    entries: list[dict[str, Any]] = []
-    summaries = []
     for entry in sources["languages"]:
         language = entry["language"]
         unique = {key: value for key, value in candidates[language].items() if seen[key] == 1}
         funnels[language]["uniqueAcrossLanguages"] = len(unique)
+        keys = sorted(unique, key=lambda key: (order_hash(language, key, seed), unique[key][0]))[:limit]
+        yield entry, funnels[language], {key: unique[key] for key in keys}
+
+
+def build(sources: Mapping[str, Any], directory: Path, legacy_corpus: Mapping[str, Any], *,
+          rules: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Select the pool from verified source files. `rules` overrides selection parameters (tests only)."""
+    selection = selection_block(rules)
+    per_language, seed = selection["perLanguage"], selection["seed"]
+    entries: list[dict[str, Any]] = []
+    summaries = []
+    for entry, funnel, unique in ranked_candidates(sources, directory, legacy_corpus, limit=per_language, seed=seed):
+        language = entry["language"]
         if len(unique) < per_language:
             raise ScriptPoolError(f"{language} keeps {len(unique)} candidates, fewer than {per_language}")
-        ordered = sorted(unique, key=lambda key: (order_hash(language, key, seed), unique[key][0]))[:per_language]
+        ordered = list(unique)
         by_split = sorted(ordered, key=lambda key: split_hash(language, key, seed))
         calibration = set(by_split[: per_language // 2])
         prefix = lm.LANGUAGE_LOCALE_CODES[language]
@@ -666,7 +676,7 @@ def build(sources: Mapping[str, Any], directory: Path, legacy_corpus: Mapping[st
                 "unit": unit_for(language),
                 "length": len(normalized_units(text, language)),
             })
-        funnels[language]["selected"] = per_language
+        funnel["selected"] = per_language
         summaries.append({
             "language": language,
             "commonVoiceLocale": entry["locale"],
@@ -674,7 +684,7 @@ def build(sources: Mapping[str, Any], directory: Path, legacy_corpus: Mapping[st
             "sourceSHA256": entry["sha256"],
             "unit": unit_for(language),
             "lengthWindow": selection["lengthWindows"]["windows"][language],
-            "candidateFunnel": funnel_list(funnels[language]),
+            "candidateFunnel": funnel_list(funnel),
         })
     return {
         "schemaVersion": SCHEMA_VERSION,

@@ -1,0 +1,19 @@
+{
+  "schema": "vocello.qc.review-text/1",
+  "scope": "Private text candidates for two future panels. No audio rights, exposure guarantee, independent labels or release decision.",
+  "seed": "vocello-qc-reserve-1",
+  "sourceSHA256": {
+    "audio-qc-script-pool-sources.json": "8a1e3aca93d0f6853b3b5440293d494612ce5dae3928a8a90401dc1e5df7ea51",
+    "audio-qc-script-pool.json": "7cd1e6f4f4a914b7d710e391cb654be043a1c51c80b8ec3732917df12d0a6a8a",
+    "language-bench-corpus.json": "6d34e1f19ab59e4d261b72f7fe12e80a4db71ce2d0858cfaf2533dd0d23fdef2"
+  },
+  "framePerLanguage": 64,
+  "challenge": {
+    "chinese": 4, "english": 6, "french": 6, "german": 4, "italian": 4,
+    "japanese": 6, "korean": 6, "portuguese": 4, "russian": 4, "spanish": 4
+  },
+  "surveillance": {
+    "chinese": 9, "english": 10, "french": 10, "german": 10, "italian": 9,
+    "japanese": 10, "korean": 10, "portuguese": 9, "russian": 9, "spanish": 10
+  }
+}

@@ -13,12 +13,15 @@ sourceOfTruth:
   - scripts/qc/review_contract.py
   - scripts/qc/review_queue.py
   - scripts/qc/review_panel.py
+  - scripts/qc/review_reserve.py
+  - scripts/audio_qc_script_pool.py
   - scripts/qc/review_bridge.py
   - scripts/qc/bridge_render.py
   - scripts/qc/bridge_analysis.py
   - scripts/qc/bridge_japanese.py
   - config/qc/review-bridge-v1.json
   - config/qc/review-japanese-v1.json
+  - config/qc/review-reserve-v1.json
   - config/qc/multimodal-rubric-v2.json
   - scripts/quality_screen.py
   - scripts/lib/quality_parity.py
@@ -1044,6 +1047,47 @@ scripts/dev.sh qc multimodal panel --session SESSION
   alone cannot establish script fidelity, delivery compliance or speaker identity.
   Use the existing event qualification command with independently labelled
   held-out material for one-to-one localization and class-specific precision.
+
+### Reserve new text before scoring
+
+The existing 1,200 AQ-02 texts all appear in retained QC runs. Keep their
+original calibration and confirmation assignments. For a future independent
+study, use the separate [text protocol](../../config/qc/review-reserve-v1.json).
+This is an occasional offline step outside release checks. It reads the cached
+CC0 Sentence Collector files and private manifests. It never opens audio,
+starts a model, downloads data or collects a vote.
+
+```sh
+scripts/dev.sh qc multimodal reserve-text
+scripts/dev.sh qc multimodal reserve-text --session NAME
+scripts/dev.sh qc multimodal reserve-text --verify NAME
+```
+
+The first command previews counts and digests. The second writes a private
+`reserve.json` once. The third replays the original draw, checks every frozen
+manifest and stops if a later manifest overlaps selected text. Keep the
+original session when an exposure is detected. Never reroll to replace it.
+
+1. Verify the source, license, pool and legacy corpus. For each language
+   reproduce the original 120 source lines and texts. Take the next 64
+   eligible lines in the same hash order or all remaining lines if fewer.
+2. Remove overlaps with the pool and with targets and available reference
+   texts in private QC runs, takes manifests and Mac comparison plans.
+   Remove both sides of a collision inside the new frame. Compare compact
+   normalized strings across languages. Exclude containment and contiguous
+   matches covering at least 80% of the longer string. This cannot detect
+   all paraphrases, missing histories or unrecorded exposure.
+3. A separate fixed hash orders the surviving texts per language. Allocate
+   48 challenge candidates, 12 per planned axis, and 96 surveillance candidates.
+   Each inclusion fraction is the cohort quota divided by that language's
+   eligible frame. It describes the text draw only. A shortage stops the draw.
+
+These are text candidates with no license for recordings or cloning.
+Before evaluation, check source and prompt families, keep speakers, references,
+audio and derivatives in one split, freeze modes, lengths and environments,
+and preserve refusals. A challenge assignment does not establish a defect.
+The surveillance mix cannot estimate traffic prevalence. Independent
+qualification remains `NOT_ASSESSED` without separate evidence.
 
 ### Matched development workload
 

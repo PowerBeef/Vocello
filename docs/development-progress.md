@@ -46,6 +46,16 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   French Clone. Reuse the two sessions with `--cache-only --japanese-details`.
   Keep the current sampler, text handling and thresholds. A causal explanation
   and independent listening remain open.
+- **French Clone.** On Mac runs ending in `c0f6` and `373a`, all 16 cross-language
+  requests routed to French. Both recognizers reached 50% edits on three
+  and only one reached it on four. Both labelled 11 French. Among 48
+  same-language controls both always labelled French and neither reached
+  the threshold. These are ASR diagnostics. The second run lacks other
+  evaluators and cannot satisfy a strict gate.
+- **[New text](reference/qc.md#reserve-new-text-before-scoring).** All 1,200
+  legacy pool texts have been used. The local reserve preview checked 194
+  manifests and retained 585 eligible candidates across ten languages.
+  Freeze 48 challenge and 96 surveillance texts before any scoring.
 - **CI.** The push through `82578fcd` reached `main`. In run `49364340185`
   the macOS deterministic job never acquired a runner. The required check
   remains unsatisfied. Leave the run as recorded and check the next authorized push.

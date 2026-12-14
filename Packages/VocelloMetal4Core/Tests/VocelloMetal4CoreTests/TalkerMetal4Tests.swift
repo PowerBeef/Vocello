@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import Metal
 @testable import VocelloMetal4Core
@@ -10,6 +11,804 @@ final class TalkerMetal4Tests: XCTestCase {
     private static let textIDs: [Int32] = [1, 5, 12, 27, 33, 41, 55, 63]
     private static let codecIDs: [Int32] = [0, 3, 7, 11, 15, 22, 31, 47]
     private static let trailIDs: [Int32] = [2, 9, 14, 28, 39]
+
+    // These entry points are appended only in the standalone SwiftPM fixture.
+    // Compare pre-draw weights directly, including exact zeroes, while the
+    // fused entry points below compare sampling and embedding end to end.
+    private static let sampleChecks = """
+    // Exact Code Predictor candidate. Require one 256-thread group, 8 SIMD groups,
+    // V=2048, no suppression, repetition, EOS, introspection or secondary filters.
+    // Words below use the same keys as the general sampler, including signed zero.
+    inline uint talker_cp_top50(
+        device const float* logits,
+        device int32_t* outCodes,
+        TalkerSampleParams p,
+        threadgroup float* weights,
+        threadgroup atomic_uint* bins,
+        threadgroup uint* counts,
+        threadgroup float* reductions,
+        threadgroup uint* positiveMasks,
+        uint tid, uint sgid, uint lane
+    ) {
+        if (p.vocabSize != 2048u || p.codecVocabSize != 2048u || p.flags != 0u ||
+            p.eosTokenId != 0xffffffffu || p.topK != 50u || !(p.temperature > 0.0f) ||
+            p.topP != 1.0f || p.minP != 0.0f || p.repetitionPenalty != 1.0f) {
+            if (tid == 0u) outCodes[p.outCodeOffset] = -1;
+            return 0u;
+        }
+
+        float localMax = -INFINITY;
+        uint population = 0u;
+        uint keys[8];
+        float invTemp = 1.0f / p.temperature;
+        for (uint j = 0u; j < 8u; ++j) {
+            uint i = tid + j * 256u;
+            float raw = logits[i];
+            float v = (p.temperature == 1.0f) ? raw : raw * invTemp;
+            // One malformed raw value invalidates the whole row. Ignore -Inf
+            // produced by temperature overflow exactly as the general filter does.
+            population += isfinite(raw) ? uint(isfinite(v)) : 65536u;
+            localMax = max(localMax, v);
+            weights[i] = v;
+            keys[j] = isfinite(v) ? talker_float_to_ordered_u32(v) : 0u;
+        }
+        population = simd_sum(population);
+        localMax = simd_max(localMax);
+        if (lane == 0u) {
+            counts[sgid] = population;
+            reductions[sgid] = localMax;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        uint finite = counts[0];
+        float top = reductions[0];
+        for (uint g = 1u; g < 8u; ++g) {
+            finite += counts[g];
+            top = max(top, reductions[g]);
+        }
+        if (finite > 2048u || finite == 0u || !isfinite(top)) {
+            if (tid == 0u) outCodes[p.outCodeOffset] = -1;
+            return 0u;
+        }
+
+        // Most significant nibble first. Stripe each bucket across 16 counters.
+        // Each SIMD group totals two adjacent buckets using 16-bit halves. With
+        // 2048 elements neither a half carry nor a 32-bit sum overflow is possible.
+        uint rank = min(50u, finite);
+        uint threshold = 0u;
+        uint mask = 0u;
+        for (int shift = 28; shift >= 0; shift -= 4) {
+            atomic_store_explicit(bins + tid, 0u, memory_order_relaxed);
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            for (uint j = 0u; j < 8u; ++j) {
+                uint key = keys[j];
+                if (key != 0u && (key & mask) == threshold) {
+                    uint digit = (key >> shift) & 15u;
+                    atomic_fetch_add_explicit(bins + digit * 16u + (tid & 15u), 1u, memory_order_relaxed);
+                }
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            uint count = atomic_load_explicit(bins + tid, memory_order_relaxed);
+            uint pair = simd_sum(count << (lane & 16u));
+            if (lane == 0u) counts[sgid] = pair;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            if (lane == 0u) {
+                for (int digit = 15; digit >= 0; --digit) {
+                    uint size = (counts[digit >> 1] >> ((digit & 1) * 16)) & 65535u;
+                    if (rank <= size) {
+                        threshold |= uint(digit) << shift;
+                        break;
+                    }
+                    rank -= size;
+                }
+            }
+            threshold = simd_broadcast_first(threshold);
+            mask |= 15u << shift;
+            // Finish reads of this pass before another group clears its stripe.
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+
+        // Do not compact the sum. Preserve the exact 256-way traversal, the
+        // existing SIMD sum tree and ascending group and token order.
+        float fSum = 0.0f;
+        for (uint j = 0u; j < 8u; ++j) {
+            uint i = tid + j * 256u;
+            float w = keys[j] >= threshold ? exp(weights[i] - top) : 0.0f;
+            weights[i] = w;
+            fSum += w;
+            uint bits = simd_or(w > 0.0f ? (1u << lane) : 0u);
+            if (lane == 0u) positiveMasks[i / 32u] = bits;
+        }
+        fSum = simd_sum(fSum);
+        if (lane == 0u) reductions[sgid] = fSum;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (tid == 0u) {
+            float total = 0.0f;
+            for (uint i = 0; i < 8u; ++i) total += reductions[i];
+            int32_t chosen = -1;
+            if (total > 0.0f && isfinite(total)) {
+                uint4 rnd = talker_philox4x32_10(
+                    uint4(p.stepCounter, p.codebookIndex, 0u, 0u), uint2(p.seedLo, p.seedHi)
+                );
+                float u = (float(rnd.x >> 9) + 0.5f) * (1.0f / 8388608.0f);
+                float target = u * total;
+                float acc = 0.0f;
+                int32_t last = -1;
+                for (uint word = 0u; word < 64u && chosen < 0; ++word) {
+                    uint bits = positiveMasks[word];
+                    while (bits) {
+                        uint i = 32u * word + ctz(bits);
+                        last = int32_t(i);
+                        acc += weights[i];
+                        if (acc >= target) {
+                            chosen = last;
+                            break;
+                        }
+                        bits &= bits - 1u;
+                    }
+                }
+                if (chosen < 0) chosen = last;
+            }
+            outCodes[p.outCodeOffset] = chosen;
+        }
+        return threshold;
+    }
+
+    kernel void vocello_talker_cp_top50_and_embed_f32(
+        device const float* logits [[buffer(0)]],
+        device int32_t* outCodes [[buffer(2)]],
+        constant TalkerSampleParams& p [[buffer(4)]],
+        device const void* embedTable [[buffer(5)]],
+        device float* embedOut [[buffer(6)]],
+        constant TalkerCPSampleEmbedParams& ep [[buffer(7)]],
+        uint tid [[thread_index_in_threadgroup]],
+        uint sgid [[simdgroup_index_in_threadgroup]],
+        uint lane [[thread_index_in_simdgroup]]
+    ) {
+        threadgroup float weights[2048];
+        threadgroup atomic_uint bins[256];
+        threadgroup uint counts[8];
+        threadgroup float reductions[8];
+        threadgroup uint positiveMasks[64];
+        talker_cp_top50(logits, outCodes, p, weights, bins, counts, reductions, positiveMasks, tid, sgid, lane);
+        threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+        cp_embed_row_coop(outCodes[p.outCodeOffset], embedTable, embedOut, 0ULL, ep.dim, ep.vocabSize, ep.isF32 != 0u, tid);
+    }
+
+    kernel void vocello_check_general_weights(
+        device const float* logits [[buffer(0)]], device uint8_t* seen [[buffer(1)]],
+        device int32_t* codes [[buffer(2)]], device float* diag [[buffer(3)]],
+        constant TalkerSampleParams& p [[buffer(4)]], device float* out [[buffer(6)]],
+        uint tid [[thread_index_in_threadgroup]], uint sgid [[simdgroup_index_in_threadgroup]],
+        uint lane [[thread_index_in_simdgroup]]
+    ) {
+        threadgroup float weights[4096];
+        threadgroup float sgFloat[8];
+        threadgroup uint sgUint[8];
+        threadgroup uint invalid;
+        threadgroup float scalars[2];
+        threadgroup float values[256];
+        threadgroup uint indices[256];
+        talker_sample_and_introspect_body(logits, seen, codes, diag, p, weights, sgFloat,
+            sgUint, invalid, scalars, values, indices, tid, sgid, lane);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint i = tid; i < 2048u; i += 256u) out[i] = weights[i];
+    }
+    kernel void vocello_check_ranked_weights(
+        device const float* logits [[buffer(0)]], device int32_t* codes [[buffer(2)]],
+        device uint* diag [[buffer(3)]], constant TalkerSampleParams& p [[buffer(4)]],
+        device float* out [[buffer(6)]], uint tid [[thread_index_in_threadgroup]],
+        uint sgid [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]
+    ) {
+        threadgroup float weights[2048];
+        threadgroup atomic_uint bins[256];
+        threadgroup uint counts[8];
+        threadgroup float reductions[8];
+        threadgroup uint positive[64];
+        uint threshold = talker_cp_top50(
+            logits, codes, p, weights, bins, counts, reductions, positive, tid, sgid, lane
+        );
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (tid == 0u) diag[0] = threshold;
+        for (uint i = tid; i < 2048u; i += 256u) out[i] = weights[i];
+    }
+    """
+
+    private struct SampleRow: BitwiseCopyable {
+        let params: Metal4TalkerEngine.TalkerSampleParams
+        let padding: UInt64 = 0
+    }
+
+    private struct SampleReadback {
+        let codes: [Int32]
+        let details: [UInt32]
+        let outputs: [UInt32]
+        let nanos: UInt64
+    }
+
+    /// One independent group per dispatch like the real loop. Only input
+    /// addresses and output slots change. Every dispatch owns disjoint writes.
+    private func samplePanel(
+        _ runtime: Metal4Runtime, _ kernel: String, logits: [Float], rows: [SampleRow],
+        captureWeights: Bool, useF32: Bool, serialized: Bool = false
+    ) throws -> SampleReadback {
+        let width = 2_048, dim = serialized ? 2_048 : 64
+        let count = rows.count
+        let stride = captureWeights ? width : dim
+        guard MemoryLayout<SampleRow>.stride == 64, logits.count == width * count else {
+            throw Metal4Error.invalidInput("Bad sampling test input or layout")
+        }
+        let pipe = try runtime.pipeline(named: kernel)
+        let source = try runtime.makeSharedBuffer(copying: logits)
+        let seen = try runtime.makeSharedBuffer(copying: [UInt8](repeating: 0, count: width))
+        let codes = try runtime.makeSharedBuffer(copying: [Int32](repeating: -7, count: 16 * count))
+        let details = try runtime.makeSharedBuffer(copying: [UInt32](repeating: 0x55AA_5AA5, count: 16 * count))
+        let params = try runtime.makeSharedBuffer(copying: rows)
+        let table = (0 ..< (width * dim)).map { Float($0 % 883) / 16 }
+        let tableBuffer = useF32
+            ? try runtime.makeSharedBuffer(copying: table)
+            : try runtime.makeSharedBuffer(copying: table.map { UInt16(truncatingIfNeeded: $0.bitPattern >> 16) })
+        let result = try runtime.makeSharedBuffer(byteCount: stride * count * 4)
+        _ = unsafe memset(result.contents(), 0xFF, result.length)
+        let embed = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerCPSampleEmbedParams(
+            dim: UInt32(dim), vocabSize: UInt32(width), isF32: useF32 ? 1 : 0, reserved: 0
+        ))
+        let buffers: [any MTLBuffer] = [source, seen, codes, details, params, tableBuffer, result, embed]
+        let start = DispatchTime.now().uptimeNanoseconds
+        try runtime.submitAndWait(temporaryBuffers: buffers) { encoder, args in
+            encoder.setComputePipelineState(pipe)
+            for i in rows.indices {
+                if serialized, i > 0 {
+                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                }
+                args.setAddress(source.gpuAddress + UInt64(i * width * 4), index: 0)
+                args.setAddress(seen.gpuAddress, index: 1)
+                args.setAddress(codes.gpuAddress + UInt64(i * 64), index: 2)
+                args.setAddress(details.gpuAddress + UInt64(i * 64), index: 3)
+                args.setAddress(params.gpuAddress + UInt64(i * 64), index: 4)
+                args.setAddress(tableBuffer.gpuAddress, index: 5)
+                args.setAddress(result.gpuAddress + UInt64(i * stride * 4), index: 6)
+                args.setAddress(embed.gpuAddress, index: 7)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: 1, height: 1, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                )
+            }
+        }
+        let nanos = DispatchTime.now().uptimeNanoseconds - start
+        func read<T: BitwiseCopyable>(_ buffer: any MTLBuffer, _ count: Int, _: T.Type) -> [T] {
+            let ptr = unsafe buffer.contents().bindMemory(to: T.self, capacity: count)
+            return unsafe Array(UnsafeBufferPointer(start: ptr, count: count))
+        }
+        guard read(seen, width, UInt8.self).allSatisfy({ $0 == 0 }) else {
+            throw Metal4Error.invalidInput("Code predictor changed the shared seen bitmap")
+        }
+        return SampleReadback(
+            codes: read(codes, count * 16, Int32.self), details: read(details, count * 16, UInt32.self),
+            outputs: read(result, count * stride, UInt32.self), nanos: nanos
+        )
+    }
+
+    private func predictorPanel(count: Int, varied: Bool) -> (logits: [Float], rows: [SampleRow]) {
+        var logits: [Float] = []
+        var rows: [SampleRow] = []
+        var state: UInt64 = 0x3C83_F334_2769_08E9
+        for i in 0 ..< count {
+            let shape = varied ? i % 13 : 0
+            let temperature: Float = !varied || i % 3 != 0 ? 0.9 : 1
+            let offset = UInt32(1 + i % 15)
+            for j in 0 ..< 2_048 {
+                state = state &* 6_364_136_223_846_793_005 &+ 1
+                let raw = Float(Int(state >> 40) - 8_388_608) / 1_048_576
+                let value: Float
+                switch shape {
+                case 1: value = j.isMultiple(of: 2) ? -0.0 : 0.0
+                case 2: value = j < 49 ? 1 : 0
+                case 3: value = j < 51 ? 1 : -1
+                case 4: value = j >= 1_998 ? 0 : -1_000
+                case 5: value = j % 37 == 0 ? raw : -Float.greatestFiniteMagnitude
+                case 6: value = Float(bitPattern: 0x3F80_0000 + UInt32(j % 109))
+                case 7: value = j == 1_024 ? .nan : raw
+                case 8: value = j == 2_047 ? .infinity : raw
+                case 9: value = j == 0 ? -.infinity : raw
+                case 10: value = j >= 2_040 ? 0 : -Float.greatestFiniteMagnitude
+                case 11: value = j.isMultiple(of: 32) ? 2 : -2
+                case 12: value = -abs(raw)
+                default: value = raw
+                }
+                logits.append(value)
+            }
+            rows.append(SampleRow(params: .init(
+                vocabSize: 2_048, codecVocabSize: 2_048, eosTokenId: UInt32.max, flags: 0,
+                temperature: temperature, topP: 1, topK: 50, minP: 0, repetitionPenalty: 1,
+                outCodeOffset: offset, seedLo: UInt32(truncatingIfNeeded: state),
+                seedHi: UInt32(state >> 32), stepCounter: UInt32(i), codebookIndex: offset
+            )))
+        }
+        return (logits, rows)
+    }
+
+    func testPredictorTop50ThresholdWeightsEmbeddingsAndDrawAreExact() throws {
+        let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { _ in Self.sampleChecks }
+        let input = predictorPanel(count: 260, varied: true)
+        let a = try samplePanel(runtime, "vocello_check_general_weights", logits: input.logits, rows: input.rows, captureWeights: true, useF32: true)
+        let b = try samplePanel(runtime, "vocello_check_ranked_weights", logits: input.logits, rows: input.rows, captureWeights: true, useF32: true)
+        XCTAssertTrue(a.codes == b.codes)
+        for (i, row) in input.rows.enumerated() {
+            let range = (i * 2_048) ..< ((i + 1) * 2_048)
+            let values = input.logits[range]
+            let choice = i * 16 + Int(row.params.outCodeOffset)
+            if !values.allSatisfy(\.isFinite) {
+                XCTAssertEqual(a.codes[choice], -1)
+                XCTAssertEqual(b.codes[choice], -1)
+                continue
+            }
+            let inv: Float = 1 / row.params.temperature
+            let sorted = values.map { $0 * inv }.filter(\.isFinite).sorted(by: >)
+            let edge = sorted[min(50, sorted.count) - 1]
+            let bits = edge == 0 ? UInt32(0) : edge.bitPattern
+            let ordered = bits >> 31 == 0 ? bits ^ 0x8000_0000 : ~bits
+            XCTAssertEqual(b.details[i * 16], ordered, "threshold at row \(i)")
+            XCTAssertTrue(a.outputs[range].elementsEqual(b.outputs[range]), "weights at row \(i)")
+            XCTAssertTrue((0 ..< 2_048).contains(Int(a.codes[choice])))
+        }
+        for f32 in [true, false] {
+            let baseline = try samplePanel(runtime, "vocello_talker_cp_sample_and_embed_f32", logits: input.logits, rows: input.rows, captureWeights: false, useF32: f32)
+            let ranked = try samplePanel(runtime, "vocello_talker_cp_top50_and_embed_f32", logits: input.logits, rows: input.rows, captureWeights: false, useF32: f32)
+            XCTAssertTrue(baseline.codes == ranked.codes)
+            XCTAssertTrue(ranked.codes == a.codes)
+            XCTAssertTrue(baseline.outputs == ranked.outputs)
+            XCTAssertTrue(baseline.details == ranked.details)
+            XCTAssertTrue(ranked.details.allSatisfy { $0 == 0x55AA_5AA5 })
+        }
+    }
+
+    func testPhase0MicrobenchPredictorTop50Paired() throws {
+        let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { _ in Self.sampleChecks }
+        let panel = predictorPanel(count: 256, varied: false)
+        let names = ["vocello_talker_cp_sample_and_embed_f32", "vocello_talker_cp_top50_and_embed_f32"]
+        var results = [[UInt64](), [UInt64]()]
+        var gpu = [[Double](), [Double]()]
+        var oracle: SampleReadback?
+        for iteration in 0 ..< 12 {
+            for index in iteration.isMultiple(of: 2) ? [0, 1] : [1, 0] {
+                // The production chain serializes its 15 passes. This isolates the sampler and
+                // 2,048-wide BF16 lookup. Wall time includes encoding and completion, GPU time does not.
+                let profile = Metal4SubmissionProfile(originUptime: ProcessInfo.processInfo.systemUptime, sampleFrames: false)
+                let result = try runtime.observingBuffers(nil, timing: profile) {
+                    try samplePanel(
+                        runtime, names[index], logits: panel.logits, rows: panel.rows,
+                        captureWeights: false, useF32: false, serialized: true
+                    )
+                }
+                let submissions = profile.snapshot().submissions
+                guard submissions.count == 1 else { return XCTFail("Expected one top-50 submission") }
+                let sample = try XCTUnwrap(submissions.first)
+                let duration = try XCTUnwrap(sample.gpuEndMS) - XCTUnwrap(sample.gpuStartMS)
+                guard duration.isFinite, duration > 0, result.nanos > 0 else {
+                    return XCTFail("Invalid top-50 duration")
+                }
+                if let oracle {
+                    guard result.codes == oracle.codes, result.details == oracle.details, result.outputs == oracle.outputs else {
+                        return XCTFail("Changed top-50 result in \(names[index]) iteration \(iteration)")
+                    }
+                } else {
+                    guard result.details.allSatisfy({ $0 == 0x55AA_5AA5 }) else { return XCTFail("Changed diagnostics") }
+                    for (i, row) in panel.rows.enumerated() {
+                        let code = Int(result.codes[i * 16 + Int(row.params.outCodeOffset)])
+                        guard (0 ..< 2_048).contains(code) else { return XCTFail("Invalid reference code") }
+                        for column in 0 ..< 2_048 {
+                            let value = Float((code * 2_048 + column) % 883) / 16
+                            guard result.outputs[i * 2_048 + column] == value.bitPattern & 0xFFFF_0000 else {
+                                return XCTFail("Missing or invalid reference embedding")
+                            }
+                        }
+                    }
+                    oracle = result
+                }
+                if iteration > 1 {
+                    results[index].append(result.nanos)
+                    gpu[index].append(duration * 1_000 / Double(panel.rows.count))
+                }
+            }
+        }
+        for index in 0 ... 1 {
+            let pipe = try runtime.pipeline(named: names[index])
+            print("[TOP50] \(names[index]) static=\(pipe.staticThreadgroupMemoryLength) batch256ns=\(results[index])")
+            print("[GPU_TRIAL] top50 \(names[index]) equal=true static=[\(pipe.staticThreadgroupMemoryLength)] microseconds=\(gpu[index])")
+        }
+    }
+
+    private typealias Pass = TestMetal4Runtime.Pass
+    private typealias Arm = TestMetal4Runtime.Arm
+
+    /// Each SIMD group processes a second independent output. Extract only
+    /// the post-barrier body so the production reduction and input order stay intact.
+    private static func pairedColumns(_ name: String, in source: String) throws -> String {
+        let raw = try TestMetal4Runtime.kernel(name, in: source)
+        let index = name.contains("qkv") ? "gOutIdx" : "outIdx"
+        let declaration = "const uint \(index) = tgid.x * 8u + sgid;"
+        let prefix = try XCTUnwrap(raw.range(of: declaration))
+        let gate = try XCTUnwrap(raw.range(of: "if (\(index) >= "))
+        let body = raw[gate.lowerBound...].dropLast()
+        XCTAssertFalse(body.contains("threadgroup_barrier"))
+        return raw[..<prefix.lowerBound].replacingOccurrences(of: name, with: name + "_two")
+            + String(raw[prefix.upperBound ..< gate.lowerBound])
+            + "\n#pragma unroll\nfor (uint o=0; o<2; o++) {\n"
+            + "const uint \(index) = tgid.x * 16u + sgid + o * 8u;\n"
+            + String(body) + "\n}\n}\n"
+    }
+
+    private func bf16(_ values: [Float]) -> [UInt16] {
+        values.map { UInt16(truncatingIfNeeded: $0.bitPattern >> 16) }
+    }
+
+    private func packedMatrix(
+        _ runtime: Metal4Runtime, width: Int, columns: Int, q8: Bool, seed: Int
+    ) throws -> [any MTLBuffer] {
+        let n = width * columns
+        var state = UInt32(seed &+ 1)
+        let packed: [UInt32] = (0 ..< (n / (q8 ? 4 : 8))).map { _ in
+            state = state &* 1_664_525 &+ 1_013_904_223
+            return state
+        }
+        let scale: [Float] = (0 ..< n / 64).map { Float(1 + ($0 * 37 + seed) % 67) / (q8 ? 65_536 : 4_096) }
+        let bias: [Float] = (0 ..< n / 64).map { Float(($0 + seed) % 41 - 39) / 256 }
+        return try [
+            runtime.makeSharedBuffer(copying: packed),
+            runtime.makeSharedBuffer(copying: bf16(scale)),
+            runtime.makeSharedBuffer(copying: bf16(bias)),
+        ]
+    }
+
+    func testPhase0MicrobenchNormalizationReuse() throws {
+        let names = [
+            "vocello_talker_rmsnorm_qkv_gemv_f32",
+            "vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32",
+            "vocello_talker_rmsnorm_q4_gemv_f32",
+        ]
+        let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { source in
+            try names.map { try Self.pairedColumns($0, in: source) }.joined(separator: "\n")
+        }
+        // One-row CP shapes precede the larger Talker. Exercise two distinct
+        // QKV boundaries and odd last columns, plus BF16 and FP32 norms.
+        for width in [1_024, 2_048] {
+            for op in names.indices where op != 2 || width == 1_024 {
+                for odd in [false, true] {
+                    try autoreleasepool {
+                        let q8 = op == 0 && width == 2_048
+                        let epsilon: Float = 1e-6
+                        let dim = op == 1 ? width * 3 : 2_048
+                        let first = dim - (odd ? 3 : 0)
+                        let columns = op == 0 ? [first, 1_024, 1_024] : [first]
+                        let total = columns.reduce(0, +)
+                        let floats = (0 ..< width).map { Float(($0 * 71 % 307) - 131) / 127 }
+                        let x = try runtime.makeSharedBuffer(copying: floats)
+                        let norm: [Float] = (0 ..< width).map { 1 + Float($0 % 29 - 13) / 128 }
+                        let weight = odd
+                            ? try runtime.makeSharedBuffer(copying: norm)
+                            : try runtime.makeSharedBuffer(copying: bf16(norm))
+                        let count = op == 1 ? 2 : columns.count
+                        var matrices: [[any MTLBuffer]] = []
+                        for m in 0 ..< count {
+                            matrices.append(try packedMatrix(
+                                runtime, width: width, columns: op == 1 ? first : columns[m], q8: q8, seed: m
+                            ))
+                        }
+                        let outputs = try columns.map { try runtime.makeSharedBuffer(byteCount: $0 * 4) }
+                        let layout: any MTLBuffer
+                        if op == 0 {
+                            layout = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerFusedQKVParams(
+                                rows: 1, inFeatures: UInt32(width), qOutFeatures: UInt32(first),
+                                kOutFeatures: 1_024, vOutFeatures: 1_024, groupSize: 64, rmsNormEps: epsilon,
+                                flags: (q8 ? 2 : 0) | (odd ? 0 : 1)
+                            ))
+                        } else {
+                            layout = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerFusedGateUpParams(
+                                rows: 1, inFeatures: UInt32(width), outFeatures: UInt32(first),
+                                groupSize: 64, rmsNormEps: epsilon, normIsBF16: odd ? 0 : 1
+                            ))
+                        }
+                        let args: [any MTLBuffer] = [x, weight] + matrices.flatMap { $0 } + outputs + [layout]
+                        let standard = try Pass(runtime, names[op], args, width: (total + 7) / 8)
+                        let paired = try Pass(runtime, names[op] + "_two", args, width: (total + 15) / 16)
+                        var arms = [
+                            Arm(name: "eight", passes: [standard], outputs: outputs),
+                            Arm(name: "sixteen", passes: [paired], outputs: outputs),
+                        ]
+
+                        // Compare a completely separate RMS pass. Use the installed
+                        // unfused kernels so the second pass includes the real barrier.
+                        if !odd {
+                            let normOut = try runtime.makeSharedBuffer(byteCount: width * 4)
+                            let normal = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerNormParams(
+                                rows: 1, dim: UInt32(width), eps: epsilon, weightIsBF16: 1
+                            ))
+                            var separate = [try Pass(runtime, "vocello_talker_rmsnorm_f32", [x, weight, normOut, normal], width: 1)]
+                            for (j, size) in columns.enumerated() {
+                                let params = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerLinearParams(
+                                    rows: 1, inFeatures: UInt32(width), outFeatures: UInt32(size), groupSize: 64, flags: 0
+                                ))
+                                if op == 1 {
+                                    let fields: [any MTLBuffer] = [normOut] + matrices.flatMap { $0 } + [outputs[j], params]
+                                    separate.append(try Pass(runtime, "vocello_talker_q4_gate_up_swiglu_gemv_f32", fields, width: (size + 7) / 8))
+                                } else {
+                                    let name = q8 ? "vocello_talker_q8_gemv_f32" : "vocello_talker_q4_gemv_f32"
+                                    let fields: [any MTLBuffer] = [normOut] + matrices[j] + [x, outputs[j], x, params]
+                                    // Q, K and V read the same normalized input and write disjoint outputs.
+                                    separate.append(try Pass(runtime, name, fields, width: (size + 15) / 16, barrierBefore: j == 0))
+                                }
+                            }
+                            arms.append(.init(name: "staged", passes: separate, outputs: outputs))
+                        }
+                        let key = "\(names[op])_\(width)x\(total)"
+                        try TestMetal4Runtime.compare(runtime, label: key, arms: arms, repeats: odd ? 1 : 32, pairs: odd ? 1 : 5)
+                    }
+                }
+            }
+        }
+    }
+
+    private func attentionBuffers(
+        _ runtime: Metal4Runtime, keys: Int, width: Int, fp32: Bool, wrapped: Bool
+    ) throws -> [any MTLBuffer] {
+        let heads = 16
+        let count = 8 * width * keys
+        let q = (0 ..< (heads * width)).map { Float(($0 * 53) % 101 - 50) / 37 }
+        func cache(_ factor: Int) throws -> any MTLBuffer {
+            let data = (0 ..< count).map { Float(($0 * factor) % 241 - 120) / 83 }
+            return fp32 ? try runtime.makeSharedBuffer(copying: data)
+                : try runtime.makeSharedBuffer(copying: data.map { Float16($0) })
+        }
+        let params = Metal4TalkerEngine.TalkerSDPAParams(
+            seqLen: 1, numQHeads: UInt32(heads), numKVHeads: 8, headDim: UInt32(width),
+            posOffset: UInt32(wrapped ? 2 * keys + 11 : keys - 1),
+            kvCapacity: UInt32(keys), kvKeep: wrapped ? 4 : 0,
+            kvWindow: wrapped ? UInt32(keys - 4) : 0, scale: 1 / sqrt(Float(width)), kvIsFP32: fp32 ? 1 : 0
+        )
+        return try [
+            runtime.makeSharedBuffer(copying: q), cache(197), cache(139),
+            runtime.makeSharedBuffer(byteCount: q.count * 4), runtime.makeConstantBuffer(params),
+        ]
+    }
+
+    func testPhase0MicrobenchShortAttention() throws {
+        let runtime = try TestMetal4Runtime.make()
+        for keys in [1, 17, 32, 63, 64, 65] {
+            for width in [64, 128] {
+                for fp32 in [false, true] {
+                    for wrapped in [false, true] where !wrapped || keys > 4 {
+                        let data = try attentionBuffers(runtime, keys: keys, width: width, fp32: fp32, wrapped: wrapped)
+                        let base = "vocello_talker_gqa_sdpa_decode_f32"
+                        let single = "vocello_talker_gqa_sdpa_f32"
+                        let full = try Pass(runtime, base, data, width: 16)
+                        var arms = [Arm(name: "decode256", passes: [full], outputs: [data[3]])]
+                        if keys < 64 {
+                            arms.append(.init(name: "decode32", passes: [try Pass(runtime, base, data, width: 16, threads: 32)], outputs: [data[3]]))
+                            arms.append(.init(name: "prompt32", passes: [try Pass(runtime, single, data, width: 16, threads: 32)], outputs: [data[3]]))
+                        }
+                        let label = "short_k\(keys)_d\(width)_fp32\(fp32)_ring\(wrapped)"
+                        try TestMetal4Runtime.compare(runtime, label: label, arms: arms, repeats: 64, pairs: 3)
+                    }
+                }
+            }
+        }
+    }
+
+    private static let pairedAttention = """
+    kernel void vocello_check_two_query_heads(
+        device const float* q [[buffer(0)]], device const void* k [[buffer(1)]],
+        device const void* v [[buffer(2)]], device float* out [[buffer(3)]],
+        constant TalkerSDPAParams& p [[buffer(4)]],
+        uint kvh [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+        uint lane [[thread_index_in_simdgroup]]
+    ) {
+        const uint end = p.posOffset + 1u;
+        const bool rotating = p.kvKeep > 0u && p.kvWindow > 0u && end > p.kvKeep + p.kvWindow;
+        const uint keys = rotating ? p.kvKeep + p.kvWindow : end;
+        if (p.headDim != 128u || p.seqLen != 1u || p.numQHeads != 2u * p.numKVHeads ||
+            kvh >= p.numKVHeads || keys < 64u) return;
+        const uint first = sg * ((keys + 7u) >> 3);
+        const uint last = min(keys, first + ((keys + 7u) >> 3));
+        const uint qBase = kvh * 256u + lane * 4u;
+        const uint stride = p.numKVHeads * 128u;
+        float4 queries[2] = {
+            *(device const float4*)(q + qBase),
+            *(device const float4*)(q + qBase + 128u)
+        };
+        float maximum[2] = {-INFINITY, -INFINITY};
+        float sum[2] = {0.0f, 0.0f};
+        float4 acc[2] = {float4(0.0f), float4(0.0f)};
+        for (uint i = first; i < last; ++i) {
+            uint slot = sdpa_logical_slot(i, end, p.kvKeep, p.kvWindow, rotating);
+            if (slot >= p.kvCapacity) continue;
+            uint64_t base = uint64_t(slot) * uint64_t(stride) + uint64_t(kvh * 128u + lane * 4u);
+            float4 k4, v4;
+            if (p.kvIsFP32 != 0u) {
+                k4 = *(device const float4*)(((device const float*)k) + base);
+                v4 = *(device const float4*)(((device const float*)v) + base);
+            } else {
+                k4 = float4(*(device const half4*)(((device const half*)k) + base));
+                v4 = float4(*(device const half4*)(((device const half*)v) + base));
+            }
+            #pragma unroll
+            for (uint h = 0; h < 2u; ++h) {
+                float score = simd_sum(dot(queries[h], k4)) * p.scale;
+                float m = (isnan(score) || score > maximum[h]) ? score : maximum[h];
+                float a = (maximum[h] == -INFINITY && !isnan(m)) ? 0.0f : exp(maximum[h] - m);
+                float w = (score == -INFINITY && m == -INFINITY) ? 0.0f : exp(score - m);
+                acc[h] = acc[h] * a + w * v4;
+                sum[h] = sum[h] * a + w;
+                maximum[h] = m;
+            }
+        }
+        threadgroup float maxes[16], totals[16];
+        threadgroup float4 parts[16 * 32];
+        for (uint h = 0; h < 2u; ++h) {
+            uint j = 8u * h + sg;
+            if (lane == 0u) {
+                maxes[j] = maximum[h];
+                totals[j] = sum[h];
+            }
+            parts[j * 32u + lane] = acc[h];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (sg < 2u) {
+            float globalMax = -INFINITY;
+            for (uint s = 0u; s < 8u; ++s) {
+                float m = maxes[sg * 8u + s];
+                if (isnan(m) || m > globalMax) globalMax = m;
+            }
+            float totalSum = 0.0f;
+            float4 out4 = float4(0.0f);
+            for (uint s = 0u; s < 8u; ++s) {
+                uint j = sg * 8u + s;
+                float m = maxes[j];
+                float w = (m == -INFINITY && globalMax == -INFINITY) ? 0.0f : exp(m - globalMax);
+                totalSum += totals[j] * w;
+                out4 += w * parts[j * 32u + lane];
+            }
+            *(device float4*)(out + qBase + sg * 128u) = out4 * (1.0f / totalSum);
+        }
+    }
+    """
+
+    func testPhase0MicrobenchTwoQueryHeads() throws {
+        let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { _ in Self.pairedAttention }
+        for keys in [64, 65, 127, 128, 256, 513, 1_024, 2_048, 4_096] {
+            for fp32 in [false, true] {
+                for wrapped in [false, true] {
+                    try autoreleasepool {
+                        let data = try attentionBuffers(runtime, keys: keys, width: 128, fp32: fp32, wrapped: wrapped)
+                        let single = try Pass(runtime, "vocello_talker_gqa_sdpa_decode_f32", data, width: 16)
+                        let pair = try Pass(runtime, "vocello_check_two_query_heads", data, width: 8)
+                        let label = "gqa_k\(keys)_fp32\(fp32)_ring\(wrapped)"
+                        try TestMetal4Runtime.compare(runtime, label: label, arms: [
+                            Arm(name: "oneQuery", passes: [single], outputs: [data[3]]),
+                            Arm(name: "twoQuery", passes: [pair], outputs: [data[3]]),
+                        ], repeats: keys < 512 ? 64 : 8, pairs: 3)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func packedColumns(q8: Bool, count: Int) -> String {
+        """
+        kernel void vocello_check_packed_q\(q8 ? 8 : 4)_\(count)(
+            device const float* x [[buffer(0)]],
+            device const uint32_t* packedW [[buffer(1)]],
+            device const bfloat* scales [[buffer(2)]],
+            device const bfloat* biases [[buffer(3)]],
+            device const void* addBias [[buffer(4)]],
+            device float* result [[buffer(5)]],
+            device const float* residual [[buffer(6)]],
+            constant TalkerLinearParams& p [[buffer(7)]],
+            uint2 group [[threadgroup_position_in_grid]],
+            uint subgroup [[simdgroup_index_in_threadgroup]],
+            uint lane [[thread_index_in_simdgroup]]
+        ) {
+            constexpr uint columns = \(count)u;
+            constexpr bool q8 = \(q8 ? "true" : "false");
+            uint first = (group.x * 8u + subgroup) * columns;
+            if (first >= p.outFeatures || group.y >= p.rows || p.groupSize != 64u) return;
+            const uint groups = p.inFeatures / 64u;
+            const uint blocks = p.inFeatures / (q8 ? 16u : 32u);
+            device const float4* row = (device const float4*)(x + uint64_t(group.y) * p.inFeatures);
+            device const packed_uint4* words = (device const packed_uint4*)packedW;
+            float sums[columns] = {};
+            for (uint blk = lane; blk < blocks; blk += 32u) {
+                uint4 weights[columns];
+                uint indices[columns];
+                float partial[columns] = {};
+                #pragma unroll
+                for (uint c = 0; c < columns; ++c) {
+                    uint output = min(first + c, p.outFeatures - 1u);
+                    indices[c] = output * groups + (blk >> (q8 ? 2u : 1u));
+                    weights[c] = uint4(words[uint64_t(output) * blocks + blk]);
+                }
+                float xSum = 0.0f;
+                #pragma unroll
+                for (uint u = 0; u < 4; ++u) {
+                    if (q8) {
+                        float4 x0 = row[blk * 4u + u];
+                        xSum += (x0.x + x0.y) + (x0.z + x0.w);
+                        #pragma unroll
+                        for (uint c = 0; c < columns; ++c) {
+                            partial[c] += dot(x0, unpack_q8_word(weights[c][u]));
+                        }
+                    } else {
+                        float4 x0 = row[blk * 8u + u * 2u];
+                        float4 x1 = row[blk * 8u + u * 2u + 1u];
+                        float4 both = x0 + x1;
+                        xSum += (both.x + both.y) + (both.z + both.w);
+                        #pragma unroll
+                        for (uint c = 0; c < columns; ++c) {
+                            float4 q0, q1;
+                            unpack_q4_word(weights[c][u], q0, q1);
+                            partial[c] += dot(x0, q0) + dot(x1, q1);
+                        }
+                    }
+                }
+                #pragma unroll
+                for (uint c = 0; c < columns; ++c) {
+                    sums[c] += partial[c] * float(scales[indices[c]]) + xSum * float(biases[indices[c]]);
+                }
+            }
+            #pragma unroll
+            for (uint c = 0; c < columns; ++c) {
+                float total = simd_sum(sums[c]);
+                uint output = first + c;
+                if (lane == 0u && output < p.outFeatures) {
+                    total += load_bias_val(addBias, output, p.flags);
+                    if (p.flags & 4u) total = talker_silu(total);
+                    uint64_t j = uint64_t(group.y) * p.outFeatures + output;
+                    if (p.flags & 8u) total += residual[j];
+                    result[j] = total;
+                }
+            }
+        }
+        """
+    }
+
+    func testPhase0MicrobenchPackedGroup64() throws {
+        let options = [1, 2, 4]
+        let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { _ in
+            [false, true].flatMap { bits in options.map { Self.packedColumns(q8: bits, count: $0) } }.joined(separator: "\n")
+        }
+        // Talker attention output, MLP down, vocabulary, CP input,
+        // attention output and down. Odd widths exercise the final partial group.
+        for (width, columns, q8) in [
+            (2_048, 2_048, true), (6_144, 2_048, false), (2_048, 3_072, false),
+            (2_048, 1_024, false), (3_072, 1_024, false), (1_024, 2_048, false),
+            (2_048, 1_013, true), (1_024, 1_023, false),
+        ] {
+            try autoreleasepool {
+                let edge = !columns.isMultiple(of: 32)
+                let matrix = try packedMatrix(runtime, width: width, columns: columns, q8: q8, seed: 512)
+                let x = try runtime.makeSharedBuffer(copying: (0 ..< width).map { Float(($0 * 101) % 443 - 203) / 64 })
+                let bias = try runtime.makeSharedBuffer(copying: (0 ..< columns).map { Float($0 % 5) / 128 })
+                let residual = try runtime.makeSharedBuffer(copying: (0 ..< columns).map { Float($0 % 11) / 128 })
+                let y = try runtime.makeSharedBuffer(byteCount: columns * 4)
+                let params = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerLinearParams(
+                    rows: 1, inFeatures: UInt32(width), outFeatures: UInt32(columns), groupSize: 64, flags: edge ? 13 : 8
+                ))
+                let fields: [any MTLBuffer] = [x] + matrix + [bias, y, residual, params]
+                let kind = q8 ? "q8" : "q4"
+                let base = try Pass(runtime, "vocello_talker_\(kind)_gemv_f32", fields, width: (columns + 15) / 16)
+                var arms = [Arm(name: "default", passes: [base], outputs: [y])]
+                for count in options {
+                    let name = "vocello_check_packed_\(kind)_\(count)"
+                    let pass = try Pass(runtime, name, fields, width: (columns - 1) / (count * 8) + 1)
+                    arms.append(.init(name: "cols\(count)", passes: [pass], outputs: [y]))
+                }
+                try TestMetal4Runtime.compare(
+                    runtime, label: "packed_\(kind)_\(width)x\(columns)", arms: arms,
+                    repeats: edge ? 1 : 32, pairs: edge ? 1 : 5
+                )
+            }
+        }
+    }
 
     // MARK: - Synthetic Fixture A (1.7B-Style Hybrid Q8/Q4 + MTP + BF16)
 
@@ -313,6 +1112,8 @@ final class TalkerMetal4Tests: XCTestCase {
             let dynamic = try engine()
             let control = try engine()
             dynamic.historyPlan = .init(known: 8, reserve: 96)
+            var previousOwners = Set<ObjectIdentifier>()
+            var previousKeys = Set<ObjectIdentifier>()
             var position = 0
             for (count, capacity) in [(8, 128), (120, 128), (1, 256), (127, 256), (1, 512), (255, 512), (1, 1_024)] {
                 let width = dynamic.configuration.hiddenSize
@@ -322,6 +1123,15 @@ final class TalkerMetal4Tests: XCTestCase {
                 position += count
                 XCTAssertEqual(dynamic.allocatedKVCapacity, capacity)
                 XCTAssertEqual(dynamic.currentPositionOffset, position)
+                let owners = dynamic.frameOwnersForTesting
+                let keys = Set(dynamic.kvBuffersForTesting.map { ObjectIdentifier($0) })
+                XCTAssertTrue(keys.isStrictSubset(of: owners))
+                if !previousOwners.isEmpty {
+                    XCTAssertEqual(owners.subtracting(keys), previousOwners.subtracting(previousKeys))
+                    if previousKeys != keys { XCTAssertTrue(previousKeys.isDisjoint(with: owners)) }
+                }
+                previousOwners = owners
+                previousKeys = keys
                 XCTAssertTrue(a.lastLogits.elementsEqual(b.lastLogits) { $0.bitPattern == $1.bitPattern })
                 XCTAssertTrue(a.lastHidden.elementsEqual(b.lastHidden) { $0.bitPattern == $1.bitPattern })
                 func prefix(_ model: Metal4TalkerEngine) throws -> [Data] {
@@ -330,6 +1140,8 @@ final class TalkerMetal4Tests: XCTestCase {
                 }
                 XCTAssertEqual(try prefix(dynamic), try prefix(control))
             }
+            dynamic.resetState()
+            XCTAssertTrue(dynamic.frameOwnersForTesting.isEmpty)
         }
     }
 

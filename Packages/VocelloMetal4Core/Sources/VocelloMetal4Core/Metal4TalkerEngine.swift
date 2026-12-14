@@ -298,6 +298,9 @@ public final class Metal4TalkerEngine {
         var talkerKCaches: [any MTLBuffer] = []
         var talkerVCaches: [any MTLBuffer] = []
         var kvResidency: (any MTLResidencySet)?
+        // One immutable array per KV generation. The runtime takes its own
+        // copy-on-write reference through both event and feedback completion.
+        var frameOwners: [any MTLBuffer] = []
 
         // Persistent decode-step & CodePredictor scratch (allocated once per session, zero churn per frame!)
         let cpKCaches: [any MTLBuffer]
@@ -461,12 +464,14 @@ public final class Metal4TalkerEngine {
     private let textProjFC2: LinearWeights
     let codecEmbedding: EmbeddingWeights
     let talkerLayers: [DecoderLayerWeights]
+    private let talkerQKV: [FusedQKVInfo?]
     let talkerNorm: NormWeights
     let codecHead: LinearWeights
 
     let mtpProjection: LinearWeights?
     let cpCodecEmbeddings: [EmbeddingWeights]
     let cpLayers: [DecoderLayerWeights]
+    private let cpQKV: [FusedQKVInfo?]
     let cpNorm: NormWeights
     let cpLMHeads: [LinearWeights]
 
@@ -855,6 +860,7 @@ public final class Metal4TalkerEngine {
             ))
         }
         self.talkerLayers = tLayers
+        self.talkerQKV = tLayers.map(Self.fusedQKVMetadata)
         guard tLayers.allSatisfy({ $0.qNorm.isBF16 == qNorm0.isBF16 && $0.kNorm.isBF16 == qNorm0.isBF16 }) else {
             throw Metal4Error.invalidInput("Talker q_norm and k_norm weights must share uniform dtype across layers.")
         }
@@ -924,6 +930,7 @@ public final class Metal4TalkerEngine {
             ))
         }
         self.cpLayers = cLayers
+        self.cpQKV = cLayers.map(Self.fusedQKVMetadata)
         guard cLayers.allSatisfy({ $0.qNorm.isBF16 == cpQNorm0.isBF16 && $0.kNorm.isBF16 == cpQNorm0.isBF16 }) else {
             throw Metal4Error.invalidInput("CodePredictor q_norm and k_norm weights must share uniform dtype across layers.")
         }
@@ -1165,6 +1172,9 @@ public final class Metal4TalkerEngine {
 
     var allocatedKVCapacity: Int { decodeState?.kvCapacity ?? 0 }
     var kvResidencyForTesting: (any MTLResidencySet)? { decodeState?.kvResidency }
+    var frameOwnersForTesting: Set<ObjectIdentifier> {
+        Set(decodeState?.frameOwners.map { ObjectIdentifier($0) } ?? [])
+    }
     var kvBuffersForTesting: [any MTLBuffer] {
         guard let decodeState else { return [] }
         return decodeState.talkerKCaches + decodeState.talkerVCaches
@@ -1581,10 +1591,7 @@ public final class Metal4TalkerEngine {
             try ensureTalkerKVCapacity(state: state, requiredTotalFrames: totalFrames)
 
             var tempBuffers: [any MTLBuffer] = []
-            var retained: [any MTLBuffer] = [mapped.buffer] + state.scratchBuffers + state.talkerKCaches + state.talkerVCaches
-            if let ptrsBuf = codecEmbedTablePtrsBuf {
-                retained.append(ptrsBuf)
-            }
+            var retained = state.frameOwners
 
             // Choose activation buffers: persistent M=1 scratch for decode, bounded pooled scratch
             // for seqLen <= maxPooledPrefillSeqLen, and transient buffers for oversized prefills.
@@ -1932,7 +1939,7 @@ public final class Metal4TalkerEngine {
         try ensureTalkerKVCapacity(state: state, requiredTotalFrames: totalFrames)
 
         var tempBuffers: [any MTLBuffer] = []
-        let retained: [any MTLBuffer] = [mapped.buffer] + state.scratchBuffers + state.talkerKCaches + state.talkerVCaches
+        let retained = state.frameOwners
 
         let tActA: any MTLBuffer
         let tActB: any MTLBuffer
@@ -2298,7 +2305,7 @@ public final class Metal4TalkerEngine {
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             }
             // 1 & 2. Input RMSNorm + Q/K/V projections (fused single-dispatch on M <= 4 decode when hiddenSize <= 2048!)
-            if seqLen <= 4, cfg.hiddenSize <= 2_048, let qkv = fusedQKVInfo(layer) {
+            if seqLen <= 4, cfg.hiddenSize <= 2_048, let qkv = talkerQKV[lIdx] {
                 args.setAddress(actA.gpuAddress, index: 0)
                 args.setAddress(layer.inputNorm.addr, index: 1)
                 args.setAddress(qkv.qw, index: 2)
@@ -2796,7 +2803,7 @@ public final class Metal4TalkerEngine {
                 }
 
                 // 1 & 2. Fused Input RMSNorm + Q/K/V GEMV (weight-sharing R=2 on Pass 0 when cpHiddenSize <= 1024)
-                if cfg.cpHiddenSize <= 2_048, let qkv = fusedQKVInfo(layer) {
+                if cfg.cpHiddenSize <= 2_048, let qkv = cpQKV[lIdx] {
                     args.setAddress(state.cpActA.gpuAddress, index: 0)
                     args.setAddress(layer.inputNorm.addr, index: 1)
                     args.setAddress(qkv.qw, index: 2)
@@ -3044,6 +3051,10 @@ public final class Metal4TalkerEngine {
     }
 
     func fusedQKVInfo(_ layer: DecoderLayerWeights) -> FusedQKVInfo? {
+        Self.fusedQKVMetadata(layer)
+    }
+
+    private static func fusedQKVMetadata(_ layer: DecoderLayerWeights) -> FusedQKVInfo? {
         guard !layer.qProj.hasAddBias, !layer.kProj.hasAddBias, !layer.vProj.hasAddBias else { return nil }
         switch (layer.qProj.encoding, layer.kProj.encoding, layer.vProj.encoding) {
         case (.q8(let qw, let qs, let qb, let qg), .q8(let kw, let ks, let kb, let kg), .q8(let vw, let vs, let vb, let vg))
@@ -3297,6 +3308,14 @@ public final class Metal4TalkerEngine {
         }
         state.talkerKCaches = newK
         state.talkerVCaches = newV
+        var owners: [any MTLBuffer] = []
+        owners.reserveCapacity(state.scratchBuffers.count + newK.count + newV.count + 2)
+        owners.append(mapped.buffer)
+        owners.append(contentsOf: state.scratchBuffers)
+        owners.append(contentsOf: newK)
+        owners.append(contentsOf: newV)
+        if let codecEmbedTablePtrsBuf { owners.append(codecEmbedTablePtrsBuf) }
+        state.frameOwners = owners
         state.kvCapacity = targetSlots
         state.kvResidency = newRes
         historyPlan?.observe?("talker", requiredTotalFrames, targetSlots)

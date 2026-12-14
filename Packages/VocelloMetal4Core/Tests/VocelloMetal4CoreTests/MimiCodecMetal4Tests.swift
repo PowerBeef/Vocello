@@ -1035,6 +1035,119 @@ final class MimiCodecMetal4Tests: XCTestCase {
         XCTAssertLessThan(Double(crossMatches) / Double(m4Adj.codes.count), 0.70)
     }
 
+    func testPhase0MicrobenchOutputConvolutionTiles() throws {
+        let name = "vocello_mimi_output_conv_96to1_f32"
+        let alternatives = [24, 32]
+        let runtime = try TestMetal4Runtime.addingKernels(to: "MimiKernels.metal") { source in
+            let base = try TestMetal4Runtime.kernel(name, in: source)
+            let tile = "constexpr uint TILE_T = 64u;"
+            let halo = "constexpr uint HALO_T = 70u;"
+            XCTAssertTrue(base.contains(tile) && base.contains(halo))
+            return alternatives.map { frames in
+                base.replacingOccurrences(of: name, with: name + "_\(frames)")
+                    .replacingOccurrences(of: tile, with: "constexpr uint TILE_T = \(frames)u;")
+                    .replacingOccurrences(of: halo, with: "constexpr uint HALO_T = \(frames + 6)u;")
+            }.joined(separator: "\n")
+        }
+        let weight = try runtime.makeSharedBuffer(copying: (0 ..< 672).map { Float(($0 * 71) % 167 - 79) / 4_100 })
+        let bias = try runtime.makeSharedBuffer(copying: [Float(0.003)])
+        let hist = try runtime.makeSharedBuffer(copying: (0 ..< 576).map { Float(257 - $0) / 67 })
+        for length in [5, 23, 24, 25, 31, 32, 33, 63, 64, 65, 1_920, 13_440, 26_880, 48_000] {
+            try autoreleasepool {
+                let input = try runtime.makeSharedBuffer(copying: (0 ..< length * 96).map { Float(($0 * 7) % 257 - 126) / 91 })
+                let out = try runtime.makeSharedBuffer(byteCount: length * 4)
+                for context in [0, 1, 6] {
+                    let fields: [UInt32] = [
+                        UInt32(length + context), UInt32(length), 96, 1, 7, 1, 1, UInt32(6 - context), 0, 9, UInt32(context),
+                    ]
+                    let params = try runtime.makeSharedBuffer(copying: fields)
+                    let buffers: [any MTLBuffer] = [input, weight, bias, out, params, hist]
+                    let arms = try ([64] + alternatives).map { frames in
+                        let variant = frames == 64 ? name : name + "_\(frames)"
+                        let pass = try TestMetal4Runtime.Pass(runtime, variant, buffers, width: (length - 1) / frames + 1)
+                        XCTAssertLessThanOrEqual(pass.state.staticThreadgroupMemoryLength, runtime.device.maxThreadgroupMemoryLength)
+                        return TestMetal4Runtime.Arm(name: "tile\(frames)", passes: [pass], outputs: [out])
+                    }
+                    try TestMetal4Runtime.compare(
+                        runtime, label: "output_n\(length)_h\(context)", arms: arms,
+                        repeats: length >= 1_920 ? 16 : 1, pairs: length >= 1_920 ? 4 : 1
+                    )
+                }
+            }
+        }
+    }
+
+    func testPhase0MicrobenchMimiCrossover() throws {
+        let runtime = try requireMetal4Runtime()
+        guard runtime.capabilities.supportsApple10 else { throw XCTSkip("NAX comparison requires Apple10 or newer") }
+        let short = [1, 5, 7, 8, 10, 14, 16, 25, 28, 31, 32, 33, 56, 63, 64, 65]
+        for w16 in [true, false] {
+            // Rows denote linear / convolution output rows or transpose
+            // phases, including any incoming overlap. Include actual first
+            // and later 7/14 and 25-frame schedule shapes where applicable.
+            for (op, cIn, cOut, k, stride, sizes) in [
+                ("linear", 512, 512, 1, 1, short),
+                ("linear", 512, 2_048, 1, 1, short),
+                ("linear", 1_024, 4_096, 1, 1, [14, 20, 28, 31, 32, 33, 50, 56, 100]),
+                ("conv1d", 512, 1_024, 3, 1, short),
+                ("conv1d", 1_024, 1_536, 7, 1, [20, 28, 31, 32, 33, 56, 100]),
+                ("conv_transpose1d", 1_024, 1_024, 2, 2, short),
+                ("conv_transpose1d", 1_536, 768, 16, 8, [20, 28, 31, 32, 33, 57, 100]),
+            ] {
+                try autoreleasepool {
+                    let tconv = op == "conv_transpose1d"
+                    let linear = op == "linear"
+                    var state: UInt32 = 0xAECB_017F
+                    let values: [Float] = (0 ..< (cIn * cOut * k)).map { _ in
+                        state = state &* 1_664_525 &+ 1_013_904_223
+                        return Float(Int(state >> 13) - 262_144) / 21_567_044
+                    }
+                    let weights = w16 ? try runtime.makeSharedBuffer(copying: values.map { Float16($0) })
+                        : try runtime.makeSharedBuffer(copying: values)
+                    let bias = try runtime.makeSharedBuffer(copying: (0 ..< cOut).map { Float($0 % 11 - 5) / 53 })
+                    for count in sizes {
+                        let history = tconv ? (k > stride && count % 2 == 1 ? 1 : 0) : (linear || count % 2 == 0 ? 0 : k - 1)
+                        let rows = tconv ? count - history : count
+                        let length = rows * stride
+                        let input = try runtime.makeSharedBuffer(copying: (0 ..< rows * cIn).map { Float($0 * 53 % 73 - 36) / 39 })
+                        let hist = try runtime.makeSharedBuffer(copying: (0 ..< max(history, 1) * cIn).map { Float($0 % 23 - 10) / 47 })
+                        let out = try runtime.makeSharedBuffer(byteCount: length * cOut * 4)
+                        let fields: [Int]
+                        if linear {
+                            fields = [rows, cIn, cOut, 1]
+                        } else if tconv {
+                            fields = [rows + history, length, cIn, cOut, k, stride, history * stride, 1, history]
+                        } else {
+                            fields = [rows + history, length, cIn, cOut, k, 1, 1, k - 1 - history, 0, 1, history]
+                        }
+                        let layout = try runtime.makeSharedBuffer(copying: fields.map { UInt32($0) })
+                        var args: [any MTLBuffer] = [input, weights, bias, out]
+                        if tconv { args += [layout, hist] }
+                        else if linear { args += [input, layout] }
+                        else { args += [input, layout, bias, hist] }
+                        let variants = count >= 32 ? ["nax", "tiled"] : ["tiled", "nax"]
+                        let arms = try variants.map { variant in
+                            let tile = variant == "nax" ? 64 : 32
+                            let suffix = w16 ? "_w16" : ""
+                            let name = "vocello_mimi_\(op)_\(variant)_f32\(suffix)"
+                            let pass = try TestMetal4Runtime.Pass(
+                                runtime, name, args, width: (cOut - 1) / tile + 1,
+                                rows: (count - 1) / tile + 1, depth: stride, threads: 128
+                            )
+                            return TestMetal4Runtime.Arm(name: variant, passes: [pass], outputs: [out])
+                        }
+                        let label = "\(op)_\(cIn)x\(cOut)_k\(k)_w16\(w16)_r\(count)_h\(history)"
+                        try TestMetal4Runtime.compare(
+                            runtime, label: label, arms: arms,
+                            repeats: values.count > 8_000_000 ? 3 : 12, pairs: 3,
+                            characterizeExistingRoutes: true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     func testMimiOutputConv96To1TiledMatchesCPUReference() throws {
         struct Conv1DParams: BitwiseCopyable {
             var inLen: UInt32

@@ -840,7 +840,7 @@ public final class Metal4Runtime {
             inFlightSubmissions.append(
                 RetainedInFlightSubmission(
                     targetEvent: target,
-                    buffers: temporaryBuffers + retainedBuffers,
+                    buffers: temporaryBuffers.isEmpty ? retainedBuffers : temporaryBuffers + retainedBuffers,
                     residencySet: tempResidency,
                     timingHeap: frameTimestamps?.heap
                 )

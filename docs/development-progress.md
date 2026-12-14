@@ -209,6 +209,25 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   excluded. Derive both timestamps from one reading. Verify a new run at the
   same seed before drawing conclusions. Private CPU, Metal and memory
   profiles now use the gate seed for controlled comparisons.
+- **Clock repeat and long references at `c76f1415`.** The corrected sampling
+  passed memory qualification (`030ca365`, `97ed5367`, `ea25e370`). All
+  eleven requests per run matched the `40e12d04` control. The three feedback
+  runs matched as well. All 29 stage digests matched in `d535be19`. The CLI
+  primes Clone before that matrix. No reference extraction occurred during
+  its nine Clone takes. Eight reused the decoder snapshot and prefix.
+  With a separate 49.28-second reference, all three schedules matched
+  `38aa3abb` with and without diagnostics. Compared with asymmetric buffers,
+  peak Metal allocations fell by 203 MiB streaming and 267 MiB whole. Peak
+  kernel footprint changed by under 7 MiB. The speaker-only synthesis peak
+  still exceeded its extraction peak.
+- **Decode experiments.** Time Profiler failed to finish writing `83c68493`.
+  The repeat `4e5b00bc` verified the exact process and four fixed-seed takes
+  against the control. Of 829 sampled CPU milliseconds, 551 were below
+  tokenizer loading. These samples include cold startup. For decode, test
+  immutable frame owners by history generation and precompute fused projection
+  metadata. Compare full takes, feedback timings and the controls before
+  keeping either change. The ranking, normalization, attention, projection
+  and Mimi alternatives live in installed tests only.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

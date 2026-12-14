@@ -37,6 +37,152 @@ enum TestMetal4Runtime {
         .deletingLastPathComponent() // Packages/VocelloMetal4Core
         .appendingPathComponent("Sources/VocelloMetal4Core/Shaders", isDirectory: true)
 
+    /// Standalone SwiftPM only. Keep alternative entry points out of the
+    /// application metallib until a specific variant has passed comparison.
+    static func addingKernels(
+        to name: String, _ additions: (String) throws -> String
+    ) throws -> Metal4Runtime {
+        guard let device = MTLCreateSystemDefaultDevice(),
+              Metal4Capabilities(device: device).supportsMetal4 else { throw XCTSkip("Metal 4 required") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = try String(contentsOf: shaderSourceDirectoryURL.appendingPathComponent(name), encoding: .utf8)
+        let extended = try source + "\n" + additions(source)
+        try extended.write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        return try Metal4Runtime(device: device, shaderSourceDirectoryURL: root)
+    }
+
+    static func kernel(_ name: String, in source: String) throws -> String {
+        let start = try XCTUnwrap(source.range(of: "kernel void \(name)(")).lowerBound
+        let end = try XCTUnwrap(source[start...].range(of: "\n}")).upperBound
+        return String(source[start ..< end])
+    }
+
+    struct Pass {
+        let state: any MTLComputePipelineState
+        let buffers: [any MTLBuffer]
+        let width: Int
+        let rows: Int
+        let depth: Int
+        let threads: Int
+        let barrierBefore: Bool
+
+        init(
+            _ runtime: Metal4Runtime, _ name: String, _ buffers: [any MTLBuffer],
+            width: Int, rows: Int = 1, depth: Int = 1, threads: Int = 256, barrierBefore: Bool = true
+        ) throws {
+            state = try runtime.pipeline(named: name)
+            self.buffers = buffers
+            self.width = width
+            self.rows = rows
+            self.depth = depth
+            self.threads = threads
+            self.barrierBefore = barrierBefore
+        }
+    }
+
+    struct Arm {
+        let name: String
+        let passes: [Pass]
+        let outputs: [any MTLBuffer]
+    }
+
+    /// GPU feedback duration, including a device barrier between dependent
+    /// dispatches. Small fixed synthetic shapes exercise the same cache-hot
+    /// weights repeatedly. Only an end-to-end panel can qualify a speed gain.
+    static func compare(
+        _ runtime: Metal4Runtime, label: String, arms: [Arm], repeats: Int = 32, pairs: Int = 5,
+        characterizeExistingRoutes: Bool = false
+    ) throws {
+        precondition(!arms.isEmpty && repeats > 0 && pairs > 0)
+        var reference: [Data]?
+        var perRoute = [[Data]?](repeating: nil, count: arms.count)
+        var incompatible = Set<Int>()
+        var durations = [[Double]](repeating: [], count: arms.count)
+        for round in 0 ..< (2 * pairs + 2) {
+            let order = round.isMultiple(of: 2) ? Array(arms.indices) : Array(arms.indices.reversed())
+            for index in order {
+                let arm = arms[index]
+                guard !arm.outputs.isEmpty, arm.passes.first?.barrierBefore == true else {
+                    return XCTFail("Missing outputs or repeat fence in \(label) \(arm.name)")
+                }
+                // Poison every output before every run. A missing write must
+                // never compare equal just because both arms reuse a buffer.
+                // 0xffffffff is a NaN, also detecting missed writes on a single route.
+                for output in arm.outputs { _ = unsafe memset(output.contents(), 0xFF, output.length) }
+                var ids = Set<ObjectIdentifier>()
+                let buffers = arm.passes.flatMap(\.buffers).filter { ids.insert(ObjectIdentifier($0)).inserted }
+                let profile = Metal4SubmissionProfile(originUptime: ProcessInfo.processInfo.systemUptime, sampleFrames: false)
+                try runtime.observingBuffers(nil, timing: profile) {
+                    try runtime.submitAndWait(temporaryBuffers: buffers) { command, table in
+                        var first = true
+                        for _ in 0 ..< repeats {
+                            for pass in arm.passes {
+                                if !first && pass.barrierBefore {
+                                    command.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                                }
+                                first = false
+                                for (slot, buffer) in pass.buffers.enumerated() {
+                                    table.setAddress(buffer.gpuAddress, index: slot)
+                                }
+                                command.setComputePipelineState(pass.state)
+                                command.setArgumentTable(table)
+                                command.dispatchThreadgroups(
+                                    threadgroupsPerGrid: MTLSize(width: pass.width, height: pass.rows, depth: pass.depth),
+                                    threadsPerThreadgroup: MTLSize(width: pass.threads, height: 1, depth: 1)
+                                )
+                            }
+                        }
+                    }
+                }
+                let samples = profile.snapshot().submissions
+                guard samples.count == 1 else { return XCTFail("Expected one submission for \(label) \(arm.name)") }
+                let sample = try XCTUnwrap(samples.first)
+                let elapsed = try XCTUnwrap(sample.gpuEndMS) - XCTUnwrap(sample.gpuStartMS)
+                guard elapsed.isFinite, elapsed > 0 else { return XCTFail("Invalid GPU duration for \(label) \(arm.name)") }
+                if round > 1 { durations[index].append(elapsed * 1_000 / Double(repeats)) }
+                let result = arm.outputs.map { buffer in
+                    unsafe Data(bytes: buffer.contents(), count: buffer.length)
+                }
+                if let prior = perRoute[index] {
+                    guard result == prior else {
+                        return XCTFail("Unstable output \(label) \(arm.name) round \(round)")
+                    }
+                } else {
+                    perRoute[index] = result
+                    for output in arm.outputs {
+                        let count = output.length / MemoryLayout<Float>.stride
+                        let pointer = unsafe output.contents().bindMemory(to: Float.self, capacity: count)
+                        let values = unsafe Array(UnsafeBufferPointer(start: pointer, count: count))
+                        guard values.allSatisfy(\.isFinite), values.contains(where: { $0 != 0 }) else {
+                            return XCTFail("Invalid output for \(label) \(arm.name)")
+                        }
+                    }
+                }
+                if let reference {
+                    guard reference == result else {
+                        // Existing NAX and SIMD routes can use different reductions.
+                        // Such a shape is ineligible for retuning regardless of speed.
+                        if characterizeExistingRoutes {
+                            if incompatible.insert(index).inserted {
+                                print("[GPU_REJECT] \(label) \(arm.name) differs from \(arms[0].name)")
+                            }
+                            continue
+                        }
+                        return XCTFail("Changed output \(label) \(arm.name) round \(round)")
+                    }
+                } else {
+                    reference = result
+                }
+            }
+        }
+        for (i, arm) in arms.enumerated() {
+            let bytes = arm.passes.map { $0.state.staticThreadgroupMemoryLength }
+            print("[GPU_TRIAL] \(label) \(arm.name) equal=\(!incompatible.contains(i)) static=\(bytes) microseconds=\(durations[i])")
+        }
+    }
+
     static func make(
         device: (any MTLDevice)? = nil,
         maxArgumentBuffers: Int = 16

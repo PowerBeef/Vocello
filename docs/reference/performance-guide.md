@@ -186,6 +186,31 @@ wake and [full unload](../ARCHITECTURE.md#45-memory-policy). Verify desktop leas
 idle and foreground behavior on iOS. Check device thermal state, app headroom, interruption
 and capture coverage before attributing a slowdown to a kernel.
 
+### Wireless memory example
+
+The following are independent observed peaks in MiB from one cold request per
+mode on an iPhone 17 Pro. Both builds used the same hardware, requests,
+fixtures and fixed seed. Each pair shows `1c7e8ef9` → `1b16079d`.
+
+| Mode | Metal allocation | Sampled footprint | Kernel footprint high water | Resident size |
+| --- | ---: | ---: | ---: | ---: |
+| Built-in Voice | 2,325 → 1,784 | 234 → 205 | 234 → 206 | 198 → 219 |
+| Voice Design | 2,325 → 1,790 | 244 → 210 | 244 → 216 | 242 → 241 |
+| Clone with transcript | 2,611 → 2,061 | 360 → 243 | 360 → 246 | 235 → 257 |
+| Clone with speaker only | 2,496 → 1,807 | 234 → 206 | 234 → 206 | 222 → 221 |
+
+For example, the new Built-in Voice sample at the first chunk showed 205 MiB
+of footprint, 150 MiB resident, 1,784 MiB allocated through Metal and 5,939 MiB
+of estimated headroom **at the same observation**. The 219 MiB resident peak
+occurred separately. All four published PCM sequences matched their controls.
+One phone and one take per mode cannot establish a speed gain or a lower
+device minimum. See the [run identifiers](../development-progress.md#resume-now).
+
+For watermarking, the generator now borrows one CPU view while packing the
+AudioSeal source. It closes that mapping before creating the single packed
+Metal weight buffer. Compare marking against the **same request's** observed
+pre-marking high water, even after an optimization lowers that high water.
+
 ### Reading one memory sample
 
 For a local memory run, inspect `memory-observations.json` next to the evidence.

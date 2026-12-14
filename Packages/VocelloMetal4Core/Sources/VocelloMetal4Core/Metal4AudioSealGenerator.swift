@@ -121,15 +121,19 @@ public final class Metal4AudioSealGenerator {
     private var scratchBuffersVolatile: Bool = false
     private var zeroHiddenNeedsZeroing: Bool = true
 
-    private let encoderInput: ConvLayer
-    private let encoderStages: [(ResnetBlock, ConvLayer)]
-    private let encoderLSTM: SkipLSTM
-    private let encoderOutput: ConvLayer
-    private let messageBiasOffset: Int // [128] FP32 pre-summed for 0x56C0
-    private let decoderInput: ConvLayer
-    private let decoderLSTM: SkipLSTM
-    private let decoderStages: [(ConvLayer, ResnetBlock)]
-    private let decoderOutput: ConvLayer
+    private struct LayerOffsets {
+        let encoderInput: ConvLayer
+        let encoderStages: [(ResnetBlock, ConvLayer)]
+        let encoderLSTM: SkipLSTM
+        let encoderOutput: ConvLayer
+        let messageBiasOffset: Int // [128] FP32 pre-summed for 0x56C0
+        let decoderInput: ConvLayer
+        let decoderLSTM: SkipLSTM
+        let decoderStages: [(ConvLayer, ResnetBlock)]
+        let decoderOutput: ConvLayer
+    }
+
+    private let layers: LayerOffsets
 
     private let conv1dPipe: any MTLComputePipelineState
     private let conv1dTiledPipe: any MTLComputePipelineState
@@ -152,10 +156,27 @@ public final class Metal4AudioSealGenerator {
         self.lstmStepSkipPipe = try runtime.pipeline(named: "vocello_audioseal_lstm_step_skip_f32_w16")
         self.addBiasInplacePipe = try runtime.pipeline(named: "vocello_audioseal_add_channel_bias_inplace_f32")
 
-        let mapped = try MappedSafetensors(url: weightsURL, device: runtime.device)
-        runtime.observeCreatedBuffer()
-        defer { mapped.adviseDontNeed() }
+        // Only the packed layout needs GPU residency. Converting from a CPU
+        // view avoids an additional source buffer through the first watermark.
+        let source = try SafetensorsFile(url: weightsURL)
+        let (packed, offsets) = try unsafe source.withMappedBytes { base in
+            try unsafe Self.pack(source, base: base)
+        }
+        self.layers = offsets
+        let buf = try runtime.makeSharedBuffer(byteCount: packed.count, label: "Vocello.AudioSeal.Weights")
+        unsafe packed.withUnsafeBytes { src in
+            if let base = src.baseAddress {
+                _ = unsafe memcpy(buf.contents(), base, src.count)
+            }
+        }
+        self.weightBuffer = buf
+        self.residencySet = try runtime.makeResidencySet(buffers: [buf], label: "Vocello.AudioSeal.Residency")
+        runtime.attachResidencySet(self.residencySet)
+    }
 
+    private static func pack(
+        _ mapped: SafetensorsFile, base: UnsafeRawPointer
+    ) throws -> (Data, LayerOffsets) {
         // Pack all pre-permuted FP16 weights and pre-fused FP32 biases into one 256B-aligned buffer.
         var packed = Data()
         packed.reserveCapacity(32 * 1024 * 1024)
@@ -185,10 +206,14 @@ public final class Metal4AudioSealGenerator {
             return offset
         }
 
+        func floats(_ name: String) throws -> [Float] {
+            try unsafe mapped.readFloatArray(named: name, from: base)
+        }
+
         func readU16Half(_ name: String) throws -> (shape: [Int], values: [UInt16]) {
             let view = try mapped.tensor(name)
             let count = view.elementCount
-            let rawPtr = unsafe mapped.buffer.contents().advanced(by: view.byteOffset)
+            let rawPtr = unsafe base.advanced(by: view.byteOffset)
             switch view.dtype {
             case .f16:
                 var out = [UInt16](repeating: 0, count: count)
@@ -240,7 +265,7 @@ public final class Metal4AudioSealGenerator {
                     "\(wName): effective kernel \(effectiveKernel) < stride \(stride)"
                 )
             }
-            let bias = try mapped.readFloatArray(named: bName)
+            let bias = try floats(bName)
             guard bias.count == cOut else {
                 throw Metal4Error.shapeMismatch("\(bName): expected \(cOut), got \(bias.count)")
             }
@@ -282,7 +307,7 @@ public final class Metal4AudioSealGenerator {
                     "\(wName): expected [\(expectedIn), \(expectedOut), K>=\(stride)], got \(shape)"
                 )
             }
-            let bias = try mapped.readFloatArray(named: bName)
+            let bias = try floats(bName)
             guard bias.count == cOut else {
                 throw Metal4Error.shapeMismatch("\(bName): expected \(cOut), got \(bias.count)")
             }
@@ -327,8 +352,8 @@ public final class Metal4AudioSealGenerator {
                         "\(prefix).lstm l\(l): expected [\(4 * hidden), \(hidden)], got ih=\(ihShape) hh=\(hhShape)"
                     )
                 }
-                let bIH = try mapped.readFloatArray(named: "\(prefix).lstm.bias_ih_l\(l)")
-                let bHH = try mapped.readFloatArray(named: "\(prefix).lstm.bias_hh_l\(l)")
+                let bIH = try floats("\(prefix).lstm.bias_ih_l\(l)")
+                let bHH = try floats("\(prefix).lstm.bias_hh_l\(l)")
                 guard bIH.count == 4 * hidden, bHH.count == 4 * hidden else {
                     throw Metal4Error.shapeMismatch("\(prefix).lstm l\(l) bias length mismatch")
                 }
@@ -360,7 +385,7 @@ public final class Metal4AudioSealGenerator {
         }
 
         // Load encoder, message table, and decoder in exact upstream order with strict channel continuity.
-        self.encoderInput = try loadConv("encoder.model.0", expectedIn: 1, expectedOut: 32)
+        let encoderInput = try loadConv("encoder.model.0", expectedIn: 1, expectedOut: 32)
         var encStages: [(ResnetBlock, ConvLayer)] = []
         var encCh = 32
         for (stage, stride) in Self.encoderStrides.enumerated() {
@@ -371,9 +396,8 @@ public final class Metal4AudioSealGenerator {
             ))
             encCh *= 2
         }
-        self.encoderStages = encStages
-        self.encoderLSTM = try loadLSTM("encoder.model.13")
-        self.encoderOutput = try loadConv("encoder.model.15", expectedIn: Self.lstmDim, expectedOut: Self.bottleneck)
+        let encoderLSTM = try loadLSTM("encoder.model.13")
+        let encoderOutput = try loadConv("encoder.model.15", expectedIn: Self.lstmDim, expectedOut: Self.bottleneck)
 
         // Precompute fixed 16-bit 0x56C0 message bias [128] FP32 once at load.
         let msgName = "msg_processor.msg_processor.weight"
@@ -381,7 +405,7 @@ public final class Metal4AudioSealGenerator {
         guard msgView.shape == [32, Self.bottleneck] else {
             throw Metal4Error.shapeMismatch("\(msgName): expected [32, \(Self.bottleneck)], got \(msgView.shape)")
         }
-        let msgFlat = try mapped.readFloatArray(named: msgName)
+        let msgFlat = try floats(msgName)
         var msgBias = [Float](repeating: 0, count: Self.bottleneck)
         for bit in 0 ..< 16 {
             let bitVal = (Int(Self.messagePayload) >> (15 - bit)) & 1
@@ -390,10 +414,10 @@ public final class Metal4AudioSealGenerator {
                 msgBias[c] += msgFlat[rowStart + c]
             }
         }
-        self.messageBiasOffset = appendF32(msgBias)
+        let messageBiasOffset = appendF32(msgBias)
 
-        self.decoderInput = try loadConv("decoder.model.0", expectedIn: Self.bottleneck, expectedOut: Self.lstmDim)
-        self.decoderLSTM = try loadLSTM("decoder.model.1")
+        let decoderInput = try loadConv("decoder.model.0", expectedIn: Self.bottleneck, expectedOut: Self.lstmDim)
+        let decoderLSTM = try loadLSTM("decoder.model.1")
         var decStages: [(ConvLayer, ResnetBlock)] = []
         var decCh = Self.lstmDim
         for (stage, stride) in Self.encoderStrides.reversed().enumerated() {
@@ -404,19 +428,15 @@ public final class Metal4AudioSealGenerator {
             ))
             decCh /= 2
         }
-        self.decoderStages = decStages
-        self.decoderOutput = try loadConv("decoder.model.15", expectedIn: 32, expectedOut: 1)
+        let decoderOutput = try loadConv("decoder.model.15", expectedIn: 32, expectedOut: 1)
 
         align256()
-        let buf = try runtime.makeSharedBuffer(byteCount: packed.count, label: "Vocello.AudioSeal.Weights")
-        unsafe packed.withUnsafeBytes { src in
-            if let base = src.baseAddress {
-                _ = unsafe memcpy(buf.contents(), base, src.count)
-            }
-        }
-        self.weightBuffer = buf
-        self.residencySet = try runtime.makeResidencySet(buffers: [buf], label: "Vocello.AudioSeal.Residency")
-        runtime.attachResidencySet(self.residencySet)
+        let offsets = LayerOffsets(
+            encoderInput: encoderInput, encoderStages: encStages, encoderLSTM: encoderLSTM,
+            encoderOutput: encoderOutput, messageBiasOffset: messageBiasOffset, decoderInput: decoderInput,
+            decoderLSTM: decoderLSTM, decoderStages: decStages, decoderOutput: decoderOutput
+        )
+        return (packed, offsets)
     }
 
     deinit {
@@ -774,16 +794,16 @@ public final class Metal4AudioSealGenerator {
     private func buildEncoderGeometry(inLen: Int) -> EncoderWindowGeometry {
         let l0 = Self.conv1dGeometry(
             inLen: inLen,
-            kernelSize: encoderInput.kernelSize,
-            stride: encoderInput.stride,
-            dilation: encoderInput.dilation
+            kernelSize: layers.encoderInput.kernelSize,
+            stride: layers.encoderInput.stride,
+            dilation: layers.encoderInput.dilation
         )
         var curLen = l0.outLen
-        var maxElems = max(inLen, curLen * encoderInput.outChannels)
+        var maxElems = max(inLen, curLen * layers.encoderInput.outChannels)
         var stageLens: [(resMid: Int, resOut: Int, down: Int)] = []
         var params: [Conv1dParams] = []
-        params.append(makeConvParams(layer: encoderInput, inLen: inLen, outLen: l0.outLen, padLeft: l0.padLeft, flags: 0))
-        for (block, down) in encoderStages {
+        params.append(makeConvParams(layer: layers.encoderInput, inLen: inLen, outLen: l0.outLen, padLeft: l0.padLeft, flags: 0))
+        for (block, down) in layers.encoderStages {
             let g1 = Self.conv1dGeometry(inLen: curLen, kernelSize: block.conv1.kernelSize, stride: block.conv1.stride, dilation: block.conv1.dilation)
             let g2 = Self.conv1dGeometry(inLen: g1.outLen, kernelSize: block.conv2.kernelSize, stride: block.conv2.stride, dilation: block.conv2.dilation)
             let gd = Self.conv1dGeometry(inLen: g2.outLen, kernelSize: down.kernelSize, stride: down.stride, dilation: down.dilation)
@@ -818,7 +838,7 @@ public final class Metal4AudioSealGenerator {
         let paramStride = 64
         var pIdx = 0
         encodeConv1d(
-            encoder: encoder, args: args, layer: encoderInput,
+            encoder: encoder, args: args, layer: layers.encoderInput,
             inBuf: bufA, outBuf: bufB, resBuf: bufB,
             paramAddr: paramBaseAddr + UInt64(pIdx * paramStride),
             outLen: geom.l0OutLen
@@ -828,7 +848,7 @@ public final class Metal4AudioSealGenerator {
         let scratch1: any MTLBuffer = bufA
         let scratch2: any MTLBuffer = bufC
 
-        for (idx, (block, down)) in encoderStages.enumerated() {
+        for (idx, (block, down)) in layers.encoderStages.enumerated() {
             let sl = geom.stageLens[idx]
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             encodeConv1d(
@@ -1127,15 +1147,15 @@ public final class Metal4AudioSealGenerator {
 
         let encOutGeom = Self.conv1dGeometry(
             inLen: frames,
-            kernelSize: encoderOutput.kernelSize,
-            stride: encoderOutput.stride,
-            dilation: encoderOutput.dilation
+            kernelSize: layers.encoderOutput.kernelSize,
+            stride: layers.encoderOutput.stride,
+            dilation: layers.encoderOutput.dilation
         )
         let decInGeom = Self.conv1dGeometry(
             inLen: encOutGeom.outLen,
-            kernelSize: decoderInput.kernelSize,
-            stride: decoderInput.stride,
-            dilation: decoderInput.dilation
+            kernelSize: layers.decoderInput.kernelSize,
+            stride: layers.decoderInput.stride,
+            dilation: layers.decoderInput.dilation
         )
         let bottleElems = try checkedElementProduct(encOutGeom.outLen, Self.bottleneck, label: "AudioSeal.Mid.Bottle")
         let bottleBytes = try checkedFloatBufferBytes(elements: bottleElems, label: "AudioSeal.Mid.Bottle")
@@ -1170,11 +1190,11 @@ public final class Metal4AudioSealGenerator {
         }
         writeParamSlot(LSTMProjectParams(frames: UInt32(frames), hidden: UInt32(hidden)), slot: 0)
         writeParamSlot(
-            makeConvParams(layer: encoderOutput, inLen: frames, outLen: encOutGeom.outLen, padLeft: encOutGeom.padLeft, flags: 1),
+            makeConvParams(layer: layers.encoderOutput, inLen: frames, outLen: encOutGeom.outLen, padLeft: encOutGeom.padLeft, flags: 1),
             slot: 1
         )
         writeParamSlot(
-            makeConvParams(layer: decoderInput, inLen: encOutGeom.outLen, outLen: decInGeom.outLen, padLeft: decInGeom.padLeft, flags: 0),
+            makeConvParams(layer: layers.decoderInput, inLen: encOutGeom.outLen, outLen: decInGeom.outLen, padLeft: decInGeom.padLeft, flags: 0),
             slot: 2
         )
         writeParamSlot(SIMD2<UInt32>(UInt32(encOutGeom.outLen), UInt32(Self.bottleneck)), slot: 3)
@@ -1265,12 +1285,12 @@ public final class Metal4AudioSealGenerator {
             retainedBuffers: retained
         ) { encoder, args in
             // 1. Encoder SkipLSTM: seqA -> seqB
-            encodeSkipLSTM(encoder: encoder, args: args, lstm: encoderLSTM, inBuf: seqA, outBuf: seqB)
+            encodeSkipLSTM(encoder: encoder, args: args, lstm: layers.encoderLSTM, inBuf: seqA, outBuf: seqB)
 
             // 2. ELU + encoder.model.15 (512 -> 128): seqB -> bottleBuf
             encoder.barrier(afterEncoderStages: [.dispatch, .blit], beforeEncoderStages: .dispatch, visibilityOptions: .device)
             encodeConv1d(
-                encoder: encoder, args: args, layer: encoderOutput,
+                encoder: encoder, args: args, layer: layers.encoderOutput,
                 inBuf: seqB, outBuf: bottleBuf, resBuf: bottleBuf,
                 paramAddr: encOutParamsAddr,
                 outLen: encOutGeom.outLen
@@ -1279,7 +1299,7 @@ public final class Metal4AudioSealGenerator {
             // 3. Add 0x56C0 message bias [128] across all frames in bottleBuf
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             args.setAddress(bottleBuf.gpuAddress, index: 0)
-            args.setAddress(weightBuffer.gpuAddress + UInt64(messageBiasOffset), index: 1)
+            args.setAddress(weightBuffer.gpuAddress + UInt64(layers.messageBiasOffset), index: 1)
             args.setAddress(msgDimsAddr, index: 2)
             encoder.setComputePipelineState(addBiasInplacePipe)
             encoder.setArgumentTable(args)
@@ -1292,7 +1312,7 @@ public final class Metal4AudioSealGenerator {
             // 4. decoder.model.0 (128 -> 512): bottleBuf -> seqA
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             encodeConv1d(
-                encoder: encoder, args: args, layer: decoderInput,
+                encoder: encoder, args: args, layer: layers.decoderInput,
                 inBuf: bottleBuf, outBuf: seqA, resBuf: seqA,
                 paramAddr: decInParamsAddr,
                 outLen: decInGeom.outLen
@@ -1300,7 +1320,7 @@ public final class Metal4AudioSealGenerator {
 
             // 5. Decoder SkipLSTM: seqA -> seqB
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: [.dispatch, .blit], visibilityOptions: .device)
-            encodeSkipLSTM(encoder: encoder, args: args, lstm: decoderLSTM, inBuf: seqA, outBuf: seqB)
+            encodeSkipLSTM(encoder: encoder, args: args, lstm: layers.decoderLSTM, inBuf: seqA, outBuf: seqB)
         }
 
         var result = [Float](repeating: 0, count: seqElems)
@@ -1330,7 +1350,7 @@ public final class Metal4AudioSealGenerator {
         var stageLens: [(up: Int, padLeft: Int, resMid: Int, resOut: Int)] = []
         var upParams: [ConvTranspose1dParams] = []
         var convParams: [Conv1dParams] = []
-        for (up, block) in decoderStages {
+        for (up, block) in layers.decoderStages {
             let gu = Self.convTranspose1dGeometry(inLen: curLen, kernelSize: up.kernelSize, stride: up.stride)
             let g1 = Self.conv1dGeometry(inLen: gu.outLen, kernelSize: block.conv1.kernelSize, stride: block.conv1.stride, dilation: block.conv1.dilation)
             let g2 = Self.conv1dGeometry(inLen: g1.outLen, kernelSize: block.conv2.kernelSize, stride: block.conv2.stride, dilation: block.conv2.dilation)
@@ -1356,12 +1376,12 @@ public final class Metal4AudioSealGenerator {
         }
         let gOut = Self.conv1dGeometry(
             inLen: curLen,
-            kernelSize: decoderOutput.kernelSize,
-            stride: decoderOutput.stride,
-            dilation: decoderOutput.dilation
+            kernelSize: layers.decoderOutput.kernelSize,
+            stride: layers.decoderOutput.stride,
+            dilation: layers.decoderOutput.dilation
         )
-        maxElems = max(maxElems, gOut.outLen * decoderOutput.outChannels)
-        convParams.append(makeConvParams(layer: decoderOutput, inLen: curLen, outLen: gOut.outLen, padLeft: gOut.padLeft, flags: 1))
+        maxElems = max(maxElems, gOut.outLen * layers.decoderOutput.outChannels)
+        convParams.append(makeConvParams(layer: layers.decoderOutput, inLen: curLen, outLen: gOut.outLen, padLeft: gOut.padLeft, flags: 1))
         return DecoderWindowGeometry(
             frames: frames,
             stageLens: stageLens,
@@ -1388,7 +1408,7 @@ public final class Metal4AudioSealGenerator {
         let scratch2: any MTLBuffer = bufC
         var convIdx = 0
 
-        for (idx, (up, block)) in decoderStages.enumerated() {
+        for (idx, (up, block)) in layers.decoderStages.enumerated() {
             let sl = geom.stageLens[idx]
             if idx > 0 {
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
@@ -1421,7 +1441,7 @@ public final class Metal4AudioSealGenerator {
 
         encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
         encodeConv1d(
-            encoder: encoder, args: args, layer: decoderOutput,
+            encoder: encoder, args: args, layer: layers.decoderOutput,
             inBuf: curBuf, outBuf: scratch1, resBuf: scratch1,
             paramAddr: convParamBaseAddr + UInt64(convIdx * paramStride),
             outLen: geom.finalSamples

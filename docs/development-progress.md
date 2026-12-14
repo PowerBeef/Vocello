@@ -156,6 +156,22 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   warm Clone test in `cnegzApH` caught the loss of the request plan when
   restoring a snapshot into fresh storage. Separating storage disposal from
   reset preserved the plan. All 74 synthetic tests passed in `vhSodBHi`.
+- **History and wireless follow-up at `1b16079d`.** All 86 installed and
+  synthetic tests passed in `IIa9SYoN`, including the 512-frame restore case.
+  All weak handles for replaced histories cleared under both pool schedules.
+  The same six decoder output digests and 76 generated groups matched `40e12d04`.
+  The four iPhone 17 Pro runs (`9e230b8d`, `32b03e4e`, `8a24bad5`, `58fd9486`)
+  matched the corresponding ordinary `1c7e8ef9` requests, 1,120,320 marked samples,
+  code counts, EOS and Fast QC without warnings. They used one executable at
+  nominal thermal state with no recorded pressure. The per-run diagnostics
+  files totaled 0.60–0.69 MiB each, down from 29.9–30.4 MiB with history.
+  See the [separate memory readings](reference/performance-guide.md#wireless-memory-example).
+- **Marking after smaller histories.** Mac memory run `8db83648` matched all
+  eleven controls but failed the marking check. The cold Built-in Voice and
+  Voice Design Metal peaks rose by 13.47 and 14.34 MiB during marking.
+  Exclude timing from this run because another project was active. Keep the
+  failed evidence. Verify the CPU-only AudioSeal source conversion against the
+  unchanged limit, both AudioSeal tests and fresh optimized outputs.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

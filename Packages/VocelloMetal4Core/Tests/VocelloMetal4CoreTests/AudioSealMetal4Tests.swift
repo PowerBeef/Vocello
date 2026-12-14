@@ -1,5 +1,6 @@
 import Foundation
 import Metal
+import Synchronization
 @testable import VocelloMetal4Core
 import XCTest
 
@@ -92,6 +93,26 @@ final class AudioSealMetal4Tests: XCTestCase {
         }
     }
 
+    private func loadPackedWeights(_ url: URL, runtime: Metal4Runtime) throws -> Metal4AudioSealGenerator {
+        let events = Mutex<[(Metal4Runtime.BufferEvent, Int)]>([])
+        let generator = try runtime.observingBuffers({ event, bytes in
+            events.withLock { $0.append((event, bytes)) }
+        }) {
+            try Metal4AudioSealGenerator(weightsURL: url, runtime: runtime)
+        }
+        let observed = events.withLock { $0 }
+        XCTAssertEqual(observed.map(\.0), [.entry, .created, .completed],
+                       "Only the packed weights should need a Metal buffer")
+        // Both fixtures store FP16 weights. Check actual allocated bytes at the
+        // packed-buffer event too, even if a second source buffer went unreported.
+        let size = try XCTUnwrap(url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        let entry = try XCTUnwrap(observed.first).1
+        let peak = try XCTUnwrap(observed.map(\.1).max())
+        XCTAssertGreaterThan(peak - entry, size / 2)
+        XCTAssertLessThan(peak - entry, size + size / 2)
+        return generator
+    }
+
     func testAudioSealRequiresEightBindingsBeforeMappingOrDispatch() throws {
         let narrow = try TestMetal4Runtime.make(maxArgumentBuffers: 7)
         let url = try writeSyntheticAudioSealSafetensors()
@@ -103,7 +124,7 @@ final class AudioSealMetal4Tests: XCTestCase {
         try narrow.requireIdle()
 
         let minimum = try TestMetal4Runtime.make(device: narrow.device, maxArgumentBuffers: 8)
-        let generator = try Metal4AudioSealGenerator(weightsURL: url, runtime: minimum)
+        let generator = try loadPackedWeights(url, runtime: minimum)
         let pcm = (0 ..< 3_200).map { 0.25 * sin(Float($0) * 0.04) }
         let marked = try generator.watermark(pcm: pcm)
         XCTAssertEqual(marked.count, pcm.count)
@@ -234,7 +255,7 @@ final class AudioSealMetal4Tests: XCTestCase {
             throw XCTSkip("Installed AudioSeal weights not present on this host")
         }
 
-        let gen = try Metal4AudioSealGenerator(weightsURL: modelURL, runtime: runtime)
+        let gen = try loadPackedWeights(modelURL, runtime: runtime)
         let pcm: [Float] = (0 ..< 32_000).map { i in
             let t = Float(i) / 24_000.0
             return 0.35 * sin(2 * .pi * 220 * t) + 0.15 * sin(2 * .pi * 660 * t + 0.4)

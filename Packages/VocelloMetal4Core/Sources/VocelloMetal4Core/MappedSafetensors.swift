@@ -159,16 +159,21 @@ final class SafetensorsFile: SafetensorsSource {
         return try Self.read(handle, at: offset, count: count, name: url.lastPathComponent)
     }
 
-    /// Cold build only. A borrowed CPU view cannot outlive the synchronous conversion.
     func withSourceMapping(_ body: (UnsafeRawPointer) throws -> Void) throws {
+        try unsafe withMappedBytes(body)
+    }
+
+    /// Only for synchronous conversion. The address must not escape the closure.
+    func withMappedBytes<Result>(_ body: (UnsafeRawPointer) throws -> Result) throws -> Result {
         try checkUnchanged()
         guard let address = unsafe mmap(nil, fileByteLength, PROT_READ, MAP_SHARED, descriptor, 0),
               unsafe address != MAP_FAILED else {
             throw Metal4Error.ioFailed(fileName: url.lastPathComponent, posixErrno: errno)
         }
         defer { _ = unsafe munmap(address, fileByteLength) }
-        try unsafe body(address)
+        let result = try unsafe body(address)
         try checkUnchanged()
+        return result
     }
 }
 
@@ -447,6 +452,13 @@ public final class MappedSafetensors: SafetensorsSource {
 
     /// Reads an aligned FP32 copy of any F32, F16, or BF16 tensor on CPU (for small configs/tests).
     public func readFloatArray(named name: String) throws -> [Float] {
+        try unsafe readFloatArray(named: name, from: buffer.contents())
+    }
+}
+
+extension SafetensorsSource {
+    /// The caller supplies this source's live base for the duration of the copy.
+    func readFloatArray(named name: String, from base: UnsafeRawPointer) throws -> [Float] {
         let view = try tensor(name)
         let count = view.elementCount
         guard view.byteOffset >= 0,
@@ -454,7 +466,7 @@ public final class MappedSafetensors: SafetensorsSource {
               view.byteLength <= fileByteLength - view.byteOffset else {
             throw Metal4Error.invalidSafetensors("Tensor \(name) exceeds file bounds.")
         }
-        let raw = unsafe buffer.contents().advanced(by: view.byteOffset)
+        let raw = unsafe base.advanced(by: view.byteOffset)
         var out = [Float](repeating: 0, count: count)
         switch view.dtype {
         case .f32:
@@ -503,7 +515,9 @@ public final class MappedSafetensors: SafetensorsSource {
         }
         return out
     }
+}
 
+extension MappedSafetensors {
     static func parseHeader(
         headerData: Data,
         dataStart: Int,

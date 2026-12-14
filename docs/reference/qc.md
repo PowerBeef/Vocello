@@ -15,6 +15,7 @@ sourceOfTruth:
   - scripts/qc/review_panel.py
   - scripts/qc/review_bridge.py
   - scripts/qc/bridge_render.py
+  - scripts/qc/bridge_analysis.py
   - config/qc/review-bridge-v1.json
   - config/qc/multimodal-rubric-v2.json
   - scripts/quality_screen.py
@@ -1044,6 +1045,17 @@ stop the study and leave partial evidence. Refusals remain paired outcomes.
 Use the frozen release binaries only for development comparisons. The shipping
 CLI does not expose pre-mark PCM. No render result establishes perceptual
 equivalence or a release decision.
+
+After a complete render, `scripts/dev.sh qc multimodal score-bridge --session NAME`
+uses the same lead-only ownership check and installed evaluators. It verifies
+the workload and outputs, then runs both recognizers and the speaker model
+only on uncached inputs. Use `--cache-only` to recompute the readout without
+model calls. This targeted comparison does not run the full QC v2 lane.
+The per-arm counts include repeats. Error-rate and speaker-similarity changes
+are candidate minus stable on first draws with shared outputs. Positive error
+deltas mean more edits. Keep the per-family results alongside the better
+family, and report unavailable measurements separately. The enriched fixture
+mix does not estimate a population rate.
 
 The stable release receipt and source tag alone do not supply a matching executable.
 Verify both builds, hardware, models, normalization, conditioning, format and

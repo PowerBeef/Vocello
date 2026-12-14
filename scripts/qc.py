@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal ballots|panel|bridge|render-bridge|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal ballots|panel|bridge|render-bridge|score-bridge|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -431,6 +431,10 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             function = review_panel.ballots if args.action == "ballots" else review_panel.evaluate
             _print_json(function(layout, args.session))
             return EXIT_OK
+        if args.action == "score-bridge":
+            from qc import bridge_analysis
+            _print_json(bridge_analysis.score(layout, args.session, cache_only=args.cache_only))
+            return EXIT_OK
         if args.action == "render-bridge":
             from qc import bridge_render
             _print_json(bridge_render.render(layout, args.session))
@@ -693,6 +697,9 @@ def build_parser() -> argparse.ArgumentParser:
                               ("panel", "compare local ASR triage against three complete ballots")):
         mm_actions.add_parser(name, help=description).add_argument("--session", required=True)
     mm_actions.add_parser("render-bridge", help="render both pinned Mac arms locally").add_argument("--session", required=True)
+    mm_score = mm_actions.add_parser("score-bridge", help="compare the two Mac arms using installed QC models")
+    mm_score.add_argument("--session", required=True)
+    mm_score.add_argument("--cache-only", action="store_true", help="read matching cached results without running models")
     mm_bridge = mm_actions.add_parser("bridge", help="check the frozen Mac development workload without rendering")
     mm_bridge.add_argument("--session", help="write the private workload under a fresh session name")
     mm_plan = mm_actions.add_parser("plan", help="summarize a local review queue without staging or model calls")

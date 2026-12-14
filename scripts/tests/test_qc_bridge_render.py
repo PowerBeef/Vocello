@@ -69,3 +69,39 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["requiredDecisions"]["missing"], 4)
         self.assertEqual(review_queue.pause_scope(feature(float("nan"))["features"]), "segmentation-unavailable")
         self.assertEqual(review_queue.pause_scope(feature(True)["features"]), "segmentation-unavailable")
+
+
+class BridgeAnalysisTests(unittest.TestCase):
+    def test_refusals_and_repeats_do_not_inflate_pair_count(self):
+        from qc import bridge_analysis as analysis
+
+        models = bridge.screen.ASR_MODELS
+        attempts = [{"case": "first", "seedSet": 40, "repeat": 0}, {"case": "first", "seedSet": 40, "repeat": 1},
+                    {"case": "second", "seedSet": 41, "repeat": 0}]
+        rows = [{"outcome": "generated", "pcmSHA256": "abc", "takeID": k} for k in ("one", "two", "three")]
+        other = [*rows[:2], {"outcome": "refused", "takeID": "three"}]
+        left = {k: {"errorRate": dict.fromkeys(models, 0.2)} for k in ("one", "two", "three")}
+        right = {k: {"errorRate": dict(zip(models, [0.1, 0.9]))} for k in ("one", "two")}
+        summary = analysis.summary(other, right, attempts)
+        self.assertEqual(summary["exactRepeatPCM"], 1)
+        self.assertEqual(summary["split"], 2)
+        self.assertEqual(summary["refused"], 1)
+        result = analysis.paired_metrics({"stable": rows, "candidate": other},
+                                         {"stable": left, "candidate": right}, attempts)
+        self.assertEqual(result["firstDraws"], 2)
+        self.assertEqual(result["sharedGenerated"], 1)
+        self.assertEqual(result["errorRate"]["betterFamily"]["n"], 1)
+        self.assertEqual(result["errorRate"][models[1]]["increased"], 1)
+        self.assertIsNone(result["cloneSimilarity"]["meanDelta"])
+        self.assertIsNone(analysis._rates({"errorRate": {models[0]: 0.2}}))
+
+    def test_omitted_or_reseeded_attempts_are_invalid(self):
+        from qc import bridge_analysis as analysis
+
+        plan = [{"case": "a", "seedSet": 40, "repeat": 0, "request": {"seed": 6}}]
+        row = {"takeID": "a-40-0", "outcome": "refused", "seed": 6, "exit": 1}
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(analysis._inputs(Path(folder), "stable", plan, [row], {}), [])
+            for rows in ([], [dict(row, seed=5)], [dict(row, exit=0)], [row, row]):
+                with self.assertRaises(ValueError):
+                    analysis._inputs(Path(folder), "stable", plan, rows, {})

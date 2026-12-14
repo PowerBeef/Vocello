@@ -570,6 +570,175 @@ final class TalkerMetal4Tests: XCTestCase {
     }
     """
 
+    /// Read-side experiment for one layer. Each page keeps 512 positions of
+    /// K followed by 512 of V. Only publish a larger set after every allocation
+    /// succeeds. Seed the synthetic suffix on CPU while the runtime is idle.
+    private struct HistoryPages {
+        let strideBytes: Int
+        private(set) var buffers: [any MTLBuffer] = []
+        private(set) var rows = 0
+        var planeBytes: Int { 512 * strideBytes }
+
+        mutating func append(
+            to count: Int, k: any MTLBuffer, v: any MTLBuffer, runtime: Metal4Runtime,
+            allocate: (Int) throws -> any MTLBuffer
+        ) throws {
+            try runtime.requireIdle()
+            guard count >= rows, count <= 4_096, strideBytes == 2_048 || strideBytes == 4_096,
+                  k.storageMode == .shared, v.storageMode == .shared,
+                  !buffers.contains(where: { $0 === k || $0 === v }),
+                  min(k.length, v.length) >= count * strideBytes else {
+                throw Metal4Error.invalidInput("Invalid linear history for the page probe")
+            }
+            let needed = (count + 511) / 512
+            var next = buffers
+            while next.count < needed {
+                let page = try allocate(2 * planeBytes)
+                guard page.length == 2 * planeBytes, page.storageMode == .shared,
+                      page.device.registryID == runtime.device.registryID,
+                      !next.contains(where: { $0 === page }), page !== k, page !== v else {
+                    throw Metal4Error.invalidInput("Bad or reused page in the history probe")
+                }
+                next.append(page)
+            }
+            var pos = rows
+            while pos < count {
+                let page = next[pos / 512]
+                let first = pos % 512
+                let n = min(count - pos, 512 - first)
+                let dst = unsafe page.contents().advanced(by: first * strideBytes)
+                _ = unsafe memcpy(dst, k.contents().advanced(by: pos * strideBytes), n * strideBytes)
+                _ = unsafe memcpy(dst.advanced(by: planeBytes), v.contents().advanced(by: pos * strideBytes), n * strideBytes)
+                pos += n
+            }
+            buffers = next
+            rows = count
+        }
+    }
+
+
+    /// Reuse the shipping eight-way reduction and dot-product functions. This
+    /// probe changes only addressing for full linear history, never eviction.
+    private static func pageKernel(source: String) throws -> String {
+        let name = "vocello_talker_gqa_sdpa_decode_f32"
+        var entry = try TestMetal4Runtime.kernel(name, in: source)
+        let begin = try XCTUnwrap(source.range(of: "inline void sdpa_coop8_body(")).lowerBound
+        let end = try XCTUnwrap(source[begin...].range(of: "\n}")).upperBound
+        var body = String(source[begin ..< end])
+        let params = (0 ..< 8).map { "device const uchar* page\($0)" }
+        let bindings = params.enumerated().map { "\($1) [[buffer(\($0 + 1))]]" }
+        let inputs = (0 ..< 8).map { "page\($0)" }.joined(separator: ", ")
+        let selection = (1 ..< 8).map { "case \($0)u: page = page\($0); break;" }.joined(separator: "\n")
+
+        func replace(_ old: String, _ new: String, in text: inout String, count: Int = 1) throws {
+            guard text.components(separatedBy: old).count == count + 1 else {
+                throw Metal4Error.invalidInput("Attention layout changed. Recheck the page probe.")
+            }
+            text = text.replacingOccurrences(of: old, with: new)
+        }
+        try replace("sdpa_coop8_body", "check_page_split", in: &body)
+        try replace("device const void* kSlice,\n    device const void* vSlice,", params.joined(separator: ", ") + ",", in: &body)
+        let original = """
+        for (uint idx = startIdx; idx < endIdx; ++idx) {
+                    uint slot = sdpa_logical_slot(idx, kEnd, kvKeep, kvWindow, rotating);
+                    if (slot < kvCapacity) {
+        """
+        let paged = """
+        for (uint pos = startIdx; pos < endIdx;) {
+            device const uchar* page = page0;
+            switch (pos >> 9) {
+                \(selection)
+                default: break;
+            }
+            device const void* kSlice = page;
+            device const void* vSlice = page + 512u * kvStride * (kvIsFP32 ? 4u : 2u);
+            const uint stop = min(endIdx, (pos | 511u) + 1u);
+            for (; pos < stop; ++pos) {
+                uint slot = pos & 511u;
+        """
+        try replace(original, paged, in: &body, count: 2)
+        try replace(name, "vocello_check_linear_pages", in: &entry)
+        try replace("sdpa_coop8_body", "check_page_split", in: &entry)
+        try replace("kCacheRaw, vCacheRaw,", inputs + ",", in: &entry)
+        try replace("[[buffer(3)]]", "[[buffer(9)]]", in: &entry)
+        try replace("[[buffer(4)]]", "[[buffer(10)]]", in: &entry)
+        let kv = "device const void* kCacheRaw [[buffer(1)]],\n    device const void* vCacheRaw [[buffer(2)]],"
+        try replace(kv, bindings.joined(separator: ", ") + ",", in: &entry)
+        return body + "\n" + entry
+    }
+
+
+    func testPageGrowthRollsBackBeforeAnySuffixWrite() throws {
+        let runtime = try TestMetal4Runtime.make()
+        let data = try attentionBuffers(runtime, keys: 2_048, width: 128, fp32: false, wrapped: false)
+        var history = HistoryPages(strideBytes: 2_048)
+        func allocate(_ size: Int) throws -> any MTLBuffer {
+            try runtime.makeSharedBuffer(byteCount: size)
+        }
+        try history.append(to: 511, k: data[1], v: data[2], runtime: runtime, allocate: allocate)
+        let original = try XCTUnwrap(history.buffers.first)
+        // Initialize the unused tail and compare the complete two planes.
+        for index in [511, 1_023] {
+            _ = unsafe memset(original.contents().advanced(by: index * 2_048), 0xD2, 2_048)
+        }
+        let saved = unsafe Data(bytes: original.contents(), count: original.length)
+        XCTAssertThrowsError(try history.append(to: 512, k: original, v: data[2], runtime: runtime, allocate: allocate))
+        XCTAssertThrowsError(try history.append(to: 512, k: data[1], v: original, runtime: runtime, allocate: allocate))
+        var allocations = 0
+        XCTAssertThrowsError(try history.append(to: 1_600, k: data[1], v: data[2], runtime: runtime) { size in
+            allocations += 1
+            if allocations == 2 { throw CancellationError() }
+            return try allocate(size)
+        }) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(allocations, 2)
+        XCTAssertThrowsError(try history.append(to: 513, k: data[1], v: data[2], runtime: runtime) { _ in original })
+        XCTAssertThrowsError(try history.append(to: 513, k: data[1], v: data[2], runtime: runtime) { _ in
+            try allocate(4_096)
+        })
+        for n in [-1, 510, 2_049, 4_097] {
+            XCTAssertThrowsError(try history.append(to: n, k: data[1], v: data[2], runtime: runtime, allocate: allocate))
+        }
+        XCTAssertEqual(history.rows, 511)
+        XCTAssertEqual(history.buffers.count, 1)
+        XCTAssertTrue(history.buffers.first === original)
+        let after = unsafe Data(bytes: original.contents(), count: original.length)
+        XCTAssertTrue(saved == after)
+        try history.append(to: 1_600, k: data[1], v: data[2], runtime: runtime, allocate: allocate)
+        XCTAssertEqual(history.buffers.count, 4)
+        XCTAssertEqual(history.rows, 1_600)
+        XCTAssertTrue(history.buffers.first === original)
+    }
+
+    func testPhase0MicrobenchPagedHistory() throws {
+        let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal", Self.pageKernel)
+        for fp32 in [false, true] {
+            let data = try attentionBuffers(runtime, keys: 4_096, width: 128, fp32: fp32, wrapped: false)
+            var history = HistoryPages(strideBytes: fp32 ? 4_096 : 2_048)
+            for n in [1, 63, 64, 511, 512, 513, 1_023, 1_024, 1_025, 2_048, 2_049, 4_096] {
+                let original = history.buffers.map(ObjectIdentifier.init)
+                try history.append(to: n, k: data[1], v: data[2], runtime: runtime) { size in
+                    try runtime.makeSharedBuffer(byteCount: size)
+                }
+                XCTAssertEqual(history.buffers.prefix(original.count).map(ObjectIdentifier.init), original)
+                XCTAssertEqual(history.buffers.count, (n + 511) / 512)
+                let params = Metal4TalkerEngine.TalkerSDPAParams(
+                    seqLen: 1, numQHeads: 16, numKVHeads: 8, headDim: 128, posOffset: UInt32(n - 1),
+                    kvCapacity: UInt32(n), kvKeep: 0, kvWindow: 0, scale: 1 / sqrt(Float(128)), kvIsFP32: fp32 ? 1 : 0
+                )
+                let p = try runtime.makeConstantBuffer(params)
+                let first = try XCTUnwrap(history.buffers.first)
+                let pages = history.buffers + Array(repeating: first, count: 8 - history.buffers.count)
+                let base = try Pass(runtime, "vocello_talker_gqa_sdpa_decode_f32",
+                                    [data[0], data[1], data[2], data[3], p], width: 16)
+                let page = try Pass(runtime, "vocello_check_linear_pages", [data[0]] + pages + [data[3], p], width: 16)
+                try TestMetal4Runtime.compare(runtime, label: "pages_k\(n)_fp32\(fp32)", arms: [
+                    Arm(name: "linear", passes: [base], outputs: [data[3]]),
+                    Arm(name: "pages", passes: [page], outputs: [data[3]]),
+                ], repeats: 16, pairs: 3)
+            }
+        }
+    }
+
     func testPhase0MicrobenchTwoQueryHeads() throws {
         let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { _ in Self.pairedAttention }
         for keys in [64, 65, 127, 128, 256, 513, 1_024, 2_048, 4_096] {

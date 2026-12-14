@@ -229,15 +229,32 @@ public final class MappedSafetensors: SafetensorsSource {
         try self.init(file: SafetensorsFile(url: url), device: device)
     }
 
-    init(file: SafetensorsFile, device: any MTLDevice, tensorPrefix: String? = nil) throws {
+    convenience init(file: SafetensorsFile, device: any MTLDevice, tensorPrefix: String? = nil) throws {
+        let selection = try tensorPrefix.map { prefix in
+            guard !prefix.isEmpty else { throw Metal4Error.invalidSafetensors("Empty tensor prefix.") }
+            return file.tensors.filter { $0.key.hasPrefix(prefix) }
+        }
+        try self.init(file: file, device: device, selection: selection)
+    }
+
+    /// The caller chooses intact named tensors. Only validated file metadata
+    /// supplies the absolute range. Byte offsets belong to this view alone.
+    convenience init(file: SafetensorsFile, device: any MTLDevice, tensorNames: Set<String>) throws {
+        var selection: [String: SafetensorsTensorView] = [:]
+        for name in tensorNames { selection[name] = try file.tensor(name) }
+        try self.init(file: file, device: device, selection: selection)
+    }
+
+    private init(
+        file: SafetensorsFile, device: any MTLDevice, selection: [String: SafetensorsTensorView]?
+    ) throws {
         try file.checkUnchanged()
         self.url = file.url
         let fileName = file.url.lastPathComponent
         let alignment = Int(getpagesize())
-        if let prefix = tensorPrefix {
-            let selected = file.tensors.filter { $0.key.hasPrefix(prefix) }
+        if let selected = selection {
             // parseHeader has already checked each absolute end against fileByteLength.
-            guard !prefix.isEmpty, let first = selected.values.map(\.byteOffset).min(),
+            guard let first = selected.values.map(\.byteOffset).min(),
                   let end = selected.values.map({ $0.byteOffset + $0.byteLength }).max(),
                   first >= file.dataStart, end > first, end <= file.fileByteLength else {
                 throw Metal4Error.invalidSafetensors("Missing or empty tensor range.")
@@ -316,8 +333,14 @@ public final class MappedSafetensors: SafetensorsSource {
         return buffer.gpuAddress + UInt64(view.byteOffset)
     }
 
-    public func gpuAddress(for view: SafetensorsTensorView) -> UInt64 {
-        buffer.gpuAddress + UInt64(view.byteOffset)
+    /// Descriptors from another mapping can have the same name at an
+    /// incompatible offset. Only resolve an exact local descriptor.
+    public func gpuAddress(for view: SafetensorsTensorView) throws -> UInt64 {
+        let local = try tensor(view.name)
+        guard local == view else {
+            throw Metal4Error.invalidSafetensors("Tensor descriptor does not match this buffer.")
+        }
+        return buffer.gpuAddress + UInt64(local.byteOffset)
     }
 
     /// Creates a committed `MTLResidencySet` covering `buffer` on demand for standalone callers
@@ -764,7 +787,13 @@ public final class AlignedStagedSafetensors {
         return buffer.gpuAddress + UInt64(view.byteOffset)
     }
 
-    public func gpuAddress(for view: SafetensorsTensorView) -> UInt64 {
-        buffer.gpuAddress + UInt64(view.byteOffset)
+    /// Descriptors from another mapping can have the same name at an
+    /// incompatible offset. Only resolve an exact local descriptor.
+    public func gpuAddress(for view: SafetensorsTensorView) throws -> UInt64 {
+        let local = try tensor(view.name)
+        guard local == view else {
+            throw Metal4Error.invalidSafetensors("Tensor descriptor does not match this buffer.")
+        }
+        return buffer.gpuAddress + UInt64(local.byteOffset)
     }
 }

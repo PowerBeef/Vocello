@@ -635,6 +635,213 @@ final class VocelloMetal4CoreTests: XCTestCase {
         XCTAssertNotEqual(w2, w3, "Distinct seeds must produce distinct Philox outputs")
     }
 
+    /// Only for exercising a constrained per-allocation limit on a large GPU.
+    /// Repeated boundary pages are independently mapped read-only. Never split
+    /// a tensor or carry an offset over from an earlier mapping.
+    private func partitions(_ file: SafetensorsFile, limit: Int, page: Int) throws -> [Set<String>] {
+        var parts: [Set<String>] = []
+        var start = 0
+        for t in file.tensors.values.sorted(by: { $0.byteOffset < $1.byteOffset }) {
+            let end = t.byteOffset + t.byteLength
+            if parts.isEmpty || end - start > limit {
+                start = t.byteOffset - t.byteOffset % page
+                parts.append([])
+            }
+            _ = try MappedSafetensors.bufferLength(byteCount: end - start, alignment: page, deviceLimit: limit)
+            parts[parts.count - 1].insert(t.name)
+        }
+        return parts
+    }
+
+    private func runRebasedSum(
+        _ runtime: Metal4Runtime, _ view: MappedSafetensors, codes: [Int32], names: [String]
+    ) throws -> [UInt32] {
+        let tables = try names.map { try view.tensor($0) }
+        let base = try XCTUnwrap(tables.first)
+        let cp = try XCTUnwrap(tables.dropFirst().first)
+        guard tables.count == 16, codes.count == 128, tables.allSatisfy({
+            ($0.dtype == .bf16 || $0.dtype == .f32) && $0.shape.count == 2 && $0.shape[0] >= 2_048
+                && $0.shape[1] == 2_048 && $0.isAligned(to: $0.dtype == .bf16 ? 2 : 4)
+        }), tables.dropFirst().allSatisfy({ $0.dtype == cp.dtype }) else {
+            throw Metal4Error.invalidInput("This fused fixture requires the original 16 installed tables.")
+        }
+        let pipe = try runtime.pipeline(named: "vocello_talker_batch_sum_codec_embeds_f32")
+        let flags: UInt32 = (base.dtype == .f32 ? 1 : 0) | (cp.dtype == .f32 ? 2 : 0)
+        let offsets = try runtime.makeSharedBuffer(copying: tables.map { UInt64($0.byteOffset) })
+        let params = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerBatchSumCodecEmbedsParams(
+            batchSize: 8, dim: 2_048, numGroups: 16, talkerVocab: 2_048, cpVocab: 2_048, flags: flags, activeMask: .max
+        ))
+        let inputs = try runtime.makeSharedBuffer(copying: codes)
+        let out = try runtime.makeSharedBuffer(byteCount: 8 * 2_048 * 4)
+        let buffers = [inputs, view.buffer, offsets, out, params]
+        try runtime.submitAndWait(temporaryBuffers: buffers) { encoder, arguments in
+            for (index, buffer) in buffers.enumerated() { arguments.setAddress(buffer.gpuAddress, index: index) }
+            encoder.setComputePipelineState(pipe)
+            encoder.setArgumentTable(arguments)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: 8, height: 8, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+            )
+        }
+        let words = unsafe out.contents().assumingMemoryBound(to: UInt32.self)
+        return unsafe Array(UnsafeBufferPointer(start: words, count: 8 * 2_048))
+    }
+
+    func testRealInstalledSegmentOwnershipAndFusedOffsets() throws {
+        let runtime = try requireMetal4Runtime()
+        let page = Int(getpagesize())
+        let limit = 512 * 1_048_576
+        for mode in ["Base", "CustomVoice", "VoiceDesign"] {
+            let folder = Self.localModelsRoot.appendingPathComponent("Qwen3-TTS-12Hz-1.7B-\(mode)-hybrid-attn")
+            let url = folder.appendingPathComponent("model.safetensors")
+            guard FileManager.default.isReadableFile(atPath: url.path) else { throw XCTSkip("Installed stack unavailable.") }
+            let file = try SafetensorsFile(url: url)
+            XCTAssertThrowsError(try partitions(file, limit: limit / 2, page: page))
+            let groups = try partitions(file, limit: limit, page: page)
+            XCTAssertEqual(groups.count, 3)
+            XCTAssertEqual(groups.reduce(0) { $0 + $1.count }, file.tensors.count)
+            XCTAssertEqual(groups.reduce(Set<String>()) { $0.union($1) }, Set(file.tensors.keys))
+            let codes = (0..<128).map { Int32(($0 * 107 + 3) % 2_048) }
+            let full = try autoreleasepool {
+                let talker = try Metal4TalkerEngine(weightsURL: url, runtime: runtime)
+                return try talker.sumCodecEmbeddings(codes: codes, frameCount: 8)
+            }
+            let names = ["talker.model.codec_embedding.weight"]
+                + (0..<15).map { "talker.code_predictor.model.codec_embedding.\($0).weight" }
+            let owners = groups.filter { $0.isSuperset(of: names) }
+            XCTAssertEqual(owners.count, 1)
+            for group in groups {
+                try autoreleasepool {
+                    let view = try MappedSafetensors(file: file, device: runtime.device, tensorNames: group)
+                    XCTAssertLessThanOrEqual(view.buffer.length, limit)
+                    XCTAssertEqual(view.fileOffset % page, 0)
+                    XCTAssertEqual(view.tensors.count, group.count)
+                    if let foreign = file.tensors.keys.first(where: { !group.contains($0) }) {
+                        XCTAssertThrowsError(try view.gpuAddress(for: foreign))
+                    }
+                    for key in group {
+                        let absolute = try file.tensor(key)
+                        let local = try view.tensor(key)
+                        XCTAssertEqual(local.byteOffset + view.fileOffset, absolute.byteOffset)
+                        XCTAssertLessThanOrEqual(local.byteOffset + local.byteLength, view.fileByteLength)
+                        XCTAssertEqual(try view.gpuAddress(for: key), view.buffer.gpuAddress + UInt64(local.byteOffset))
+                        let n = min(16, absolute.byteLength)
+                        for offset in [0, absolute.byteLength - n] {
+                            XCTAssertEqual(try view.readBytes(at: local.byteOffset + offset, count: n),
+                                           try file.readBytes(at: absolute.byteOffset + offset, count: n))
+                        }
+                    }
+                    if group.isSuperset(of: names) {
+                        // A zero base could hide passing file-absolute offsets.
+                        XCTAssertGreaterThan(view.fileOffset, 0)
+                        let projected = try runRebasedSum(runtime, view, codes: codes, names: names)
+                        XCTAssertEqual(projected, full.map(\.bitPattern))
+                    }
+                }
+            }
+            TestMetal4Runtime.writeRecord(
+                "[VIEWS] mode=\(mode) owners=\(groups.count) tensors=\(file.tensors.count) tables=\(names.count)"
+            )
+        }
+    }
+
+    /// Reopen only the immutable text table. Re-resolve every GPU address
+    /// after each open, then release after fenced completion. No eviction policy.
+    func testRealInstalledTextViewReleaseAndReopen() throws {
+        let runtime = try requireMetal4Runtime()
+        let prefix = "talker.model.text_embedding."
+        let url = Self.localModelsRoot
+            .appendingPathComponent("Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn/model.safetensors")
+        guard FileManager.default.isReadableFile(atPath: url.path) else { throw XCTSkip("Installed stack unavailable.") }
+        let file = try SafetensorsFile(url: url)
+        let w = try file.tensor(prefix + "weight")
+        let s = try file.tensor(prefix + "scales")
+        let b = try file.tensor(prefix + "biases")
+        guard w.dtype == .u32, s.dtype == .bf16, b.dtype == .bf16,
+              s.shape == b.shape, s.shape.count == 2, w.shape.count == 2, w.shape[0] == s.shape[0],
+              w.shape[0] > 100, w.shape[0] < Int(Int32.max), s.shape[1] > 0,
+              w.shape[1] * 4 == s.shape[1] * 64, w.shape[1] <= 4_096 else {
+            throw Metal4Error.invalidInput("This fixture needs the installed Q8 text embedding shape.")
+        }
+        let dimension = w.shape[1] * 4
+        var ids = (0..<61).map { Int32(($0 * 103) % w.shape[0]) }
+        ids += [Int32(w.shape[0] / 2), Int32(w.shape[0] - 1), 0]
+        let reference = try autoreleasepool {
+            try Metal4TalkerEngine(weightsURL: url, runtime: runtime).embedTextRaw(tokenIDs: ids).map(\.bitPattern)
+        }
+        let pipe = try runtime.pipeline(named: "vocello_talker_embed_q8_f32")
+        let tokens = try runtime.makeSharedBuffer(copying: ids)
+        let out = try runtime.makeSharedBuffer(byteCount: reference.count * 4)
+        let constants = try runtime.makeConstantBuffer(SIMD4<UInt32>(UInt32(ids.count), UInt32(dimension), UInt32(w.shape[0]), 64))
+        func dispatch(_ table: MappedSafetensors) throws {
+            let addresses = try ["weight", "scales", "biases"].map { try table.gpuAddress(for: prefix + $0) }
+            _ = unsafe memset(out.contents(), 0xff, out.length)
+            try runtime.submitAndWait(temporaryBuffers: [tokens, table.buffer, out, constants]) { encoder, arguments in
+                arguments.setAddress(tokens.gpuAddress, index: 0)
+                for (i, address) in addresses.enumerated() { arguments.setAddress(address, index: i + 1) }
+                arguments.setAddress(out.gpuAddress, index: 4)
+                arguments.setAddress(constants.gpuAddress, index: 5)
+                encoder.setComputePipelineState(pipe)
+                encoder.setArgumentTable(arguments)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (dimension + 15) / 16, height: (ids.count + 15) / 16, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1)
+                )
+            }
+        }
+
+        func verify() {
+            let words = unsafe out.contents().assumingMemoryBound(to: UInt32.self)
+            let actual = unsafe Array(UnsafeBufferPointer(start: words, count: reference.count))
+            XCTAssertTrue(actual == reference)
+        }
+
+        // Both intervals follow a completed lookup on the same file. Hold
+        // the view across the second dispatch or retire and re-open it.
+        // Only one mapping is live at a time. No artificial cache purge.
+        for round in 0 ..< 10 {
+            for reopen in round.isMultiple(of: 2) ? [false, true] : [true, false] {
+                let initial = runtime.memorySnapshot()
+                weak var witness: (any MTLBuffer)?
+                var kept: MappedSafetensors? = try autoreleasepool {
+                    let table = try MappedSafetensors(file: file, device: runtime.device, tensorPrefix: prefix)
+                    try dispatch(table)
+                    witness = table.buffer
+                    return reopen ? nil : table
+                }
+                runtime.drainCompletedSubmissions()
+                verify()
+                XCTAssertEqual(witness == nil, reopen)
+                let idle = runtime.memorySnapshot()
+                let before = try XCTUnwrap(Metal4SubmissionProfile.Faults.snapshot())
+                let start = Metal4SubmissionProfile.now()
+                let (end, active, after) = try autoreleasepool {
+                    let table = try kept ?? MappedSafetensors(file: file, device: runtime.device, tensorPrefix: prefix)
+                    witness = table.buffer
+                    try dispatch(table)
+                    return try withExtendedLifetime(table) {
+                        let end = Metal4SubmissionProfile.now()
+                        let after = try XCTUnwrap(Metal4SubmissionProfile.Faults.snapshot())
+                        return (end, runtime.memorySnapshot(), after)
+                    }
+                }
+                kept = nil
+                runtime.drainCompletedSubmissions()
+                let released = runtime.memorySnapshot()
+                XCTAssertNil(witness)
+                verify()
+                TestMetal4Runtime.writeRecord(
+                    "[REOPEN] round=\(round) new=\(reopen) ms=\((end - start) * 1_000) "
+                    + "idleMetalMiB=\(idle.metalAllocatedMB - initial.metalAllocatedMB) "
+                    + "idlePhysMiB=\(idle.physFootprintMB - initial.physFootprintMB) "
+                    + "releasedMetalMiB=\(active.metalAllocatedMB - released.metalAllocatedMB) "
+                    + "releasedPhysMiB=\(active.physFootprintMB - released.physFootprintMB) "
+                    + "faults=\(Int(after.faults) - Int(before.faults)) pageins=\(Int(after.pageins) - Int(before.pageins))"
+                )
+            }
+        }
+    }
+
     func testMappedSafetensorsMultiPageCoalescingExcludesInteriorColdPages() throws {
         let runtime = try requireMetal4Runtime()
         let tempDir = try makeTempDir()
@@ -654,6 +861,19 @@ final class VocelloMetal4CoreTests: XCTestCase {
 
         let mapped = try MappedSafetensors(url: fileURL, device: runtime.device)
         let hotA = try mapped.tensor("hot_a")
+        let file = try SafetensorsFile(url: fileURL)
+        XCTAssertThrowsError(try MappedSafetensors(file: file, device: runtime.device, tensorNames: ["hot_a", "missing"]))
+        XCTAssertThrowsError(try MappedSafetensors(file: file, device: runtime.device, tensorNames: []))
+        let narrow = try MappedSafetensors(file: file, device: runtime.device, tensorNames: ["hot_b"])
+        XCTAssertGreaterThan(narrow.fileOffset, 0)
+        let absolute = try file.tensor("hot_b")
+        let local = try narrow.tensor("hot_b")
+        XCTAssertNotEqual(absolute.byteOffset, local.byteOffset)
+        XCTAssertThrowsError(try narrow.gpuAddress(for: absolute))
+        XCTAssertThrowsError(try narrow.gpuAddress(for: hotA))
+        XCTAssertEqual(try narrow.gpuAddress(for: local), try narrow.gpuAddress(for: "hot_b"))
+        XCTAssertThrowsError(try narrow.gpuAddress(for: "hot_a"))
+        XCTAssertEqual(try narrow.readBytes(at: narrow.tensor("hot_b").byteOffset, count: hotBytes.count), hotBytes)
         let coldMid = try mapped.tensor("cold_mid")
         let hotB = try mapped.tensor("hot_b")
 
@@ -727,7 +947,9 @@ final class VocelloMetal4CoreTests: XCTestCase {
 
         // Staged with upcastHalfToFloat32 = true: verify ALL 3 tensors (F32, F16->F32, BF16->F32).
         let staged = try AlignedStagedSafetensors(url: fileURL, device: runtime.device, upcastHalfToFloat32: true)
+        XCTAssertThrowsError(try staged.gpuAddress(for: mapped.tensor("b_f16")))
         for (_, view) in staged.tensors {
+            XCTAssertEqual(try staged.gpuAddress(for: view), try staged.gpuAddress(for: view.name))
             XCTAssertTrue(view.isAligned(to: 256), "Expected 256B alignment for \(view.name)")
             XCTAssertEqual(view.dtype, .f32)
         }
@@ -1195,11 +1417,14 @@ final class VocelloMetal4CoreTests: XCTestCase {
         let kernelName = bits == 4 ? "vocello_q4_affine_gemv_g64" : "vocello_q8_affine_gemv_g64"
         let pipe = try runtime.pipeline(named: kernelName)
 
+        let weightAddress = try mapped.gpuAddress(for: wView)
+        let scaleAddress = try mapped.gpuAddress(for: sView)
+        let biasAddress = try mapped.gpuAddress(for: bView)
         try runtime.submitAndWait(temporaryBuffers: [xBuf, yBuf, inBuf, outBuf]) { encoder, args in
             args.setAddress(xBuf.gpuAddress, index: 0)
-            args.setAddress(mapped.gpuAddress(for: wView), index: 1)
-            args.setAddress(mapped.gpuAddress(for: sView), index: 2)
-            args.setAddress(mapped.gpuAddress(for: bView), index: 3)
+            args.setAddress(weightAddress, index: 1)
+            args.setAddress(scaleAddress, index: 2)
+            args.setAddress(biasAddress, index: 3)
             args.setAddress(yBuf.gpuAddress, index: 4)
             args.setAddress(inBuf.gpuAddress, index: 5)
             args.setAddress(outBuf.gpuAddress, index: 6)

@@ -20,11 +20,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 items 33–34 of 40.** Verify the bounded extension to measured
-  Clone lengths, then assess live preview only where post-trim queue
-  depths, node progress and route timing agree. No scheduling change.
-  Continue on the Mac with memory and batching. Ask for a wireless
-  window after the remaining code changes.
+- **Metal 4 items 35–37 of 40.** Verify page-aligned tensor ownership
+  and fused offsets, measure text-table reopening against a held view
+  and compare append-only pages with the full linear attention cache.
+  Preserve the current production memory policies. Follow with streamed
+  audio, sparse batches and device qualification. Ask for a new wireless
+  window when the updated build is ready.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -381,6 +382,23 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   (median −9 ms). The other 13 had a zero median delta. The installed
   tests also found gains on 200 and 263 rows. Test the extension through
   eight full groups with a partial ninth. Keep full tiles beyond that.
+- **Item 33, extended prefixes.** `9227b9b6` covers the observed
+  200- and 263-row Clone prompts. At `2185922a` all 66 fixed requests
+  matched and the 29-request run `277f977d` preserved every stage and
+  output. Versus the 128-row cutoff at `8f71ff46`, all six newly
+  eligible prefill times decreased (paired median −10 ms). Versus
+  `1408f21f`, all 22 eligible cases improved by a paired median of
+  8.93%. The seven others had a zero median change. One ordinary run
+  included 58.70 MiB peak compression. Keep all three, with median
+  elapsed deltas of +0.11%, −0.48% and −0.34% vs the 128-row cutoff.
+- **Item 34, preview measurement.** `2185922a` adds internal iOS
+  diagnostics only. It compares post-trim frames with the queue at
+  scheduling and the engine delivery count. It records a coarse route
+  and estimates node origin from the first observed player clock. The
+  summary rejects discontinuities, bad clocks and missing final chunks.
+  Both shipping and unsigned diagnostics SDK builds passed. Keep existing
+  autoplay and buffering. The earlier stress replay lost margin in 14
+  of 20 cases. A physical, fixed-route UI run is still needed.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

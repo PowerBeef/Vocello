@@ -20,6 +20,22 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
+- **Next audio checks.** [Select the smallest check](reference/qc.md#choose-the-smallest-audio-check)
+  for the change. The new coverage summary explains all 149 missing inputs
+  without another model run. There were 143 short gaps and six without an
+  interior gap. Both source gates remain `NOT_ASSESSED`. Of 821 human
+  check recordings, 341 also lacked a gap long enough for an excerpt.
+  Keep the current rules. See [control replay](reference/qc.md#triage-retained-coverage)
+  for feature priorities before considering a new calibration.
+- **[Paired listening](reference/qc.md#paired-local-listening).** At `2c4bb245`,
+  the private `paired-dec14-01` session staged 24 originals with three
+  empty blind ballots. Playback takes 195.28 s per pass. Reuse this session.
+  Do not open the fidelity phase before the three independent first passes.
+  The recognizers never agreed on a reference-only three-word sequence
+  in any of 16 French outputs. Both ASRs shared unexpected character
+  trigrams in 19 of 20 Japanese outputs across versions. This measure
+  poorly distinguishes the original two anomalies. Independent listening
+  and causality remain open.
 - **Audio QC.** The [local review loop](reference/qc.md#local-review-loop)
   caps development review at 24 by default. The single and Clone trials
   each included two blinded controls. One playback pass per listener
@@ -80,7 +96,9 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   At `5b11eb7d`, `qc-text-dec14-01` froze 48 challenge and 96 surveillance
   texts. Preview, freeze and replay matched (`45810ebadff8`). Recheck with
   `scripts/dev.sh qc multimodal reserve-text --verify qc-text-dec14-01`.
-  No speech or labels were created for this reserve.
+  Add `--plan-modes` for the proposed assignment (`788e2a257878`).
+  Each mode has 16 challenges and 32 surveillance texts. All ten
+  source files span both cohorts. No speech or labels were created.
 - **CI.** [Run 49386253546](https://github.com/PowerBeef/Vocello/actions/runs/49386253546)
   passed the required check on `c1add0b7`, the tip of the ten-commit push.
   Both macOS jobs passed. Change routing skipped the website and iOS builds.

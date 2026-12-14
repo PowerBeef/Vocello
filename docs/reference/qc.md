@@ -12,6 +12,7 @@ sourceOfTruth:
   - scripts/qc/multimodal_audio.py
   - scripts/qc/review_contract.py
   - scripts/qc/review_queue.py
+  - scripts/qc/review_coverage.py
   - scripts/qc/review_panel.py
   - scripts/qc/review_reserve.py
   - scripts/audio_qc_script_pool.py
@@ -610,6 +611,60 @@ The `lanes` map of `config/qc/detectors.json` names each lane's roles. `run` run
 
 **Clone fidelity.** `qc.fidelity` reads the run's results per take: the register shift from the reference (signed semitones) on the frames where FCPE and SwiftF0 agree, through `qc.pitch.summarize`, and the ReDimNet2+ similarity of the whole take and of its least similar window to the reference embedding.
 
+## Choose the smallest audio check
+
+Start with `scripts/dev.sh check --dry-run --json` and the normal repository
+checks. Select additional audio work by the claim under test. These time
+budgets are planning targets. Never truncate a screen, drop a refusal or
+turn a missing measurement into a pass to stay within a budget.
+
+| Change or question | First check | When to expand | Target |
+| --- | --- | --- | --- |
+| Report, queue or documentation | Focused fixture tests, retained summary and strict gate | Inspect changed coverage with the command below. No synthesis for a reporting change. | 2–5 min |
+| Localized accuracy concern | Verify existing paired renders, cached scores, phonemes and listening budget | Missing or inconsistent receipts stop reuse. Keep original failures. Plan a separate experiment for new draws. | 10–20 min |
+| Engine or sampling change | Register RF-57 before changing samples. Check repeat and noise evidence. | Generate every candidate request. Only the verified [exact comparison](#exact-metal-4-comparisons) can omit candidate scoring. Use [paired screens](#paired-screens-for-a-change-that-alters-samples) for changed samples. | 30–60 min initial investigation |
+| Release candidate | Check the roadmap gate, exact commit, builds, CI and physical device evidence | Complete all required checks, including any missing source-bound evidence. | 1–3 hours planning target, unverified |
+| New model, evaluator or calibration | Separate characterization with a fresh scoring identity where applicable | Refit on disjoint controls and qualify independently before claiming coverage. | Budget separately |
+
+### Triage retained coverage
+
+Read the summary and strict gate for each `quality-screen` run first. Pass
+one `--run` per distinct run. The following command reads the retained JSON
+once per run without opening audio or running models.
+
+```sh
+scripts/dev.sh qc multimodal coverage --run quality-screen-20261214-021456-bd5a --run quality-screen-20261214-012226-c0f6
+```
+
+It requires completed screens with current scoring and a common matching
+human calibration and evaluation. Totals count decisions across those runs.
+Overlapping populations are possible. `both` is a subset of the missing and
+unqualified counts. Keep the strict gate outcome for each run separately.
+
+- `missingInputRoutes` preserves detections first. Inspect unexpected
+  omissions and inconsistent timing. A short gap with only the excerpt
+  absent or no gap with both gap-specific values absent has no excerpt
+  to retry. Never impute zero, clear a detection or mark that dimension
+  assessed. A change to applicability requires a new scoring identity,
+  calibration and independent evidence.
+- After the host ownership check, append `--explain` to replay retained
+  control features under the cache lock. It verifies the recorded split,
+  model identities, control digest and the check rates and bounds for
+  affected false-alarm cells. Each alarm counts once under the feature
+  with the highest percentile, using detector order on ties. Speaker
+  counts show concentration. The control digest binds tokens and scoring,
+  not every feature byte. These counts guide investigation only.
+
+On December 14 the two Mac runs took about 0.5 s for the summary and
+2.2 s with control replay in one local observation. Of 149 missing inputs,
+143 involved short gaps and six had no gap. Of those, 35 also lacked
+qualification. Among 821 check recordings, 279 short gaps and 62 without
+an interior gap also lacked a measurable excerpt. The leading contributors
+across the 14 affected control cells were phone deletion rate (10 alarms),
+abrupt offset (9) and language mismatch (7). Count alarms by detector,
+not unique recordings or audible defects. Japanese has no pinned control
+corpus. Keep its seven dimensions unqualified.
+
 ## Exact Metal 4 comparisons
 
 Before an optimization that can affect samples, run the `transparent` rule on
@@ -1106,12 +1161,27 @@ starts a model, downloads data or collects a vote.
 scripts/dev.sh qc multimodal reserve-text
 scripts/dev.sh qc multimodal reserve-text --session NAME
 scripts/dev.sh qc multimodal reserve-text --verify NAME
+scripts/dev.sh qc multimodal reserve-text --verify NAME --plan-modes
 ```
 
 The first command previews counts and digests. The second writes a private
 `reserve.json` once. The third replays the original draw, checks every frozen
 manifest and stops if a later manifest overlaps selected text. Keep the
 original session when an exposure is detected. Never reroll to replace it.
+The fourth command also previews mode assignments after verification.
+It writes nothing and never exposes selected text. Content challenges use
+Built-in, delivery uses Design and speaker comparisons use Clone. Distribute
+artifact challenges and surveillance requests across modes by local then
+global counts in length order, breaking ties by text hash. Compare lengths
+within a language. Challenge axis and mode are confounded by design.
+Do not estimate a mode effect from challenge results.
+
+For `qc-text-dec14-01` the selection digest starts with `45810ebadff8`.
+The assignment digest starts with `788e2a257878`. Each mode gets 16
+challenge and 32 surveillance texts. All ten source files occur in both
+cohorts. Text separation alone cannot establish independent qualification.
+Keep this reserve out of development and lock prompt families, speakers,
+references, environments and endpoints before any future independent run.
 
 1. Verify the source, license, pool and legacy corpus. For each language
    reproduce the original 120 source lines and texts. Take the next 64

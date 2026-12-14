@@ -26,12 +26,12 @@ def _grams(text: str, language: str) -> set[tuple]:
     return set(zip(units, units[1:], units[2:]))
 
 
-def overlap(take: dict, texts: list[str]) -> dict:
+def overlap(take: dict, texts: list[str | None]) -> dict:
     """Agreement away from the script can include equally valid alternative readings."""
     if len(texts) != 2 or any(not isinstance(t, str) or not t.strip() for t in texts):
         return {"unavailable": 1}
     language = take["language"]
-    left, right = (_grams(t, language) for t in texts)
+    left, right = (_grams(t, language) for t in texts if isinstance(t, str))
     if not left or not right:
         return {"unavailable": 1}
     extra = (left & right) - _grams(take["text"], language)
@@ -178,7 +178,7 @@ def _study(root: Path, rows: list, copies: list, step: str) -> dict:
                 handle.write(files[token])
         if path.is_symlink() or digest(path) != hashlib.sha256(files[token]).hexdigest():
             raise MultimodalError("changed bridge playback copy")
-    binding = {"packetSHA256": _hash(manifest)}
+    binding: dict = {"packetSHA256": _hash(manifest)}
     blind, hashes = _round(root, items, binding, prepare=prepare, fidelity=False)
     if prepare:
         return binding

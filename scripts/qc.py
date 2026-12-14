@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -427,6 +427,10 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
     from qc import multimodal, multimodal_workflow, review_bridge, review_panel, review_queue
 
     try:
+        if args.action == "coverage":
+            from qc import review_coverage
+            _print_json(review_coverage.summarize(layout, args.run, explain=args.explain))
+            return EXIT_OK
         if args.action == "bridge-panel":
             from qc import bridge_panel
             _print_json(bridge_panel.run(layout, args.original, args.followup, args.step, args.session))
@@ -438,7 +442,7 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             return EXIT_OK
         if args.action == "reserve-text":
             from qc import review_reserve
-            _print_json(review_reserve.reserve(layout, args.session, verify=args.verify))
+            _print_json(review_reserve.reserve(layout, args.session, verify=args.verify, plan_modes=args.plan_modes))
             return EXIT_OK
         if args.action in ("ballots", "panel"):
             if args.fidelity:
@@ -711,6 +715,9 @@ def build_parser() -> argparse.ArgumentParser:
     mm = commands.add_parser("multimodal", help="offline report-only multimodal audio QC complement (RF-72)")
     mm_actions = mm.add_subparsers(dest="action", required=True)
     mm_reserve = mm_actions.add_parser("reserve-text", help="screen cached CC0 text without scoring or synthesis")
+    mm_coverage = mm_actions.add_parser("coverage", help="explain gaps in retained quality screens without inference")
+    mm_coverage.add_argument("--run", action="append", required=True)
+    mm_coverage.add_argument("--explain", action="store_true", help="reproduce check rates from retained control features")
     mm_pairs = mm_actions.add_parser("bridge-panel", help="local-only Japanese and French paired listening")
     mm_pairs.add_argument("--original", required=True)
     mm_pairs.add_argument("--followup", required=True)
@@ -724,6 +731,7 @@ def build_parser() -> argparse.ArgumentParser:
     reserve_action = mm_reserve.add_mutually_exclusive_group()
     reserve_action.add_argument("--session", help="freeze a private text draw in a new session")
     reserve_action.add_argument("--verify", help="rebuild a frozen session and check subsequent text exposures")
+    mm_reserve.add_argument("--plan-modes", action="store_true", help="preview held-out mode balance with --verify")
     for name, description in (("ballots", "create three private blind listening ballots"),
                               ("panel", "compare local ASR triage against three complete ballots")):
         mm_local = mm_actions.add_parser(name, help=description)

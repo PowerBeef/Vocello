@@ -146,9 +146,54 @@ def _draw(spec: dict[str, Any], frame: list[dict[str, Any]], known: set[str]) ->
     return selected, counts
 
 
-def reserve(layout: store.Layout, session: str | None = None, *, verify: str | None = None) -> dict[str, Any]:
+def design(rows: list[dict]) -> dict:
+    """Assign text to proposed modes only. No speakers, audio, labels or traffic assumptions."""
+    if (Counter(row["cohort"] for row in rows) != PANELS
+            or len({r["textSHA256"] for r in rows}) != len(rows)
+            or Counter(r["plannedAxis"] for r in rows if r["cohort"] == "challenge") != dict.fromkeys(AXES, 12)):
+        raise MultimodalError("inconsistent design cohorts")
+    modes = ("custom", "design", "clone")
+    fixed = {"speaker": "clone", "delivery": "design", "content": "custom"}
+    assignments = []
+    totals = {name: Counter() for name in PANELS}
+    sources = {name: set() for name in PANELS}
+    by_language = {}
+    for lang in store.LANGUAGES:
+        group = sorted((r for r in rows if r["language"] == lang), key=lambda r: (r["length"], r["textSHA256"]))
+        if not group or len({r["unit"] for r in group}) != 1:
+            raise MultimodalError("missing language or mixed length units")
+        local = {name: Counter() for name in PANELS}
+        # Count fixed challenges first. Break remaining length-block ties by
+        # a text hash so the shortest item does not always get the same mode.
+        for row in sorted(group, key=lambda r: r.get("plannedAxis") not in fixed):
+            cohort = row["cohort"]
+            axis = row.get("plannedAxis")
+            mode = fixed.get(axis) if axis is not None else None
+            if mode is None:
+                # Prefer balance within each language before breaking ties across languages.
+                mode = min(modes, key=lambda m: (local[cohort][m], totals[cohort][m],
+                                                 store.sha256_text(row["textSHA256"] + m)))
+            local[cohort][mode] += 1
+            totals[cohort][mode] += 1
+            sources[cohort].add(row["sourceSHA256"])
+            assignments.append((row["textSHA256"], lang, cohort, axis, mode, row["length"], row["unit"]))
+        by_language[lang] = {"unit": group[0]["unit"], "shortest": group[0]["length"],
+                             "longest": group[-1]["length"], "modes": local}
+    if len(assignments) != len(rows):
+        raise MultimodalError("unassigned text")
+    return {"modeTotals": totals, "languages": by_language,
+            "sourceFilesInBothCohorts": len(sources["challenge"] & sources["surveillance"]),
+            "assignmentSHA256": store.sha256_text(store.canonical_json(assignments)),
+            "unverified": ["promptFamilies", "speakers", "references", "recordings", "independentVotes"],
+            "status": "NOT_ASSESSED", "neverGates": True}
+
+
+def reserve(layout: store.Layout, session: str | None = None, *, verify: str | None = None,
+            plan_modes: bool = False) -> dict[str, Any]:
     from qc.multimodal import session_dir
 
+    if plan_modes and not verify:
+        raise MultimodalError("mode planning requires a verified text reserve")
     if session is not None and verify is not None:
         raise MultimodalError("choose either freezing or verification")
     name = session if session is not None else verify
@@ -178,4 +223,7 @@ def reserve(layout: store.Layout, session: str | None = None, *, verify: str | N
     elif session and directory:
         directory.mkdir(mode=0o700, parents=True, exist_ok=False)
         store.write_json_atomic(directory / "reserve.json", packet)
-    return {**summary, "operation": "verified" if verify else "frozen" if session else "preview"}
+    result = {**summary, "operation": "verified" if verify else "frozen" if session else "preview"}
+    if plan_modes:
+        result["design"] = design(rows)
+    return result

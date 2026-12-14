@@ -120,6 +120,30 @@ class TextReserveTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "historical"):
                 reserve.reserve(self.layout, verify="frozen")
 
+    def test_design_preserves_selection_and_reports_shared_sources(self):
+        candidates = [dict(row, length=i + 1, unit="word", textSHA256=store.sha256_text(row["text"]),
+                           sourceSHA256=store.sha256_text(row["language"])) for i, row in enumerate(frame())]
+        with patch.object(reserve, "_frame", return_value=(set(), candidates)):
+            with self.assertRaisesRegex(ValueError, "verified"):
+                reserve.reserve(self.layout, "unverified", plan_modes=True)
+            reserve.reserve(self.layout, "frozen")
+            original = self.packet.read_bytes()
+            summary = reserve.reserve(self.layout, verify="frozen", plan_modes=True)["design"]
+            self.assertEqual(original, self.packet.read_bytes())
+            self.assertEqual(summary["status"], "NOT_ASSESSED")
+            self.assertEqual(summary["sourceFilesInBothCohorts"], 10)
+            self.assertEqual(summary["modeTotals"]["surveillance"], dict.fromkeys(("custom", "clone", "design"), 32))
+            self.assertEqual(summary["modeTotals"]["challenge"], dict.fromkeys(("custom", "clone", "design"), 16))
+            for lang in summary["languages"].values():
+                counts = lang["modes"]["surveillance"].values()
+                self.assertLessEqual(max(counts) - min(counts), 1)
+            rows = store.read_json(self.packet)["rows"]
+            self.assertEqual(summary, reserve.design(rows[::-1]))
+            self.assertNotIn(rows[0]["text"], str(summary))
+            rows[0]["textSHA256"] = rows[1]["textSHA256"]
+            with self.assertRaisesRegex(ValueError, "cohorts"):
+                reserve.design(rows)
+
     def test_modified_rows_and_path_escapes_are_refused(self):
         with patch.object(reserve, "_frame", return_value=(set(), frame())):
             for name in ("", "../outside"):

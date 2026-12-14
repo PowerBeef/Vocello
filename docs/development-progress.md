@@ -20,12 +20,13 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4, all 40 decisions recorded.** The final Mac comparison
-  passed on `13a0f724`. Keep the current hardware floor and all output
-  safeguards. Ask for a fresh unlocked wireless iPhone 17 Pro window to
-  compare cold speech and playback. The [endurance check](reference/ios-device-testing.md#local-endurance-measurements)
-  needs its own window. Repeat on a 15 Pro and a designated regular 15
-  before considering a lower tier. Full qualification remains open.
+- **Metal 4, all 40 decisions recorded.** Recheck the small tokenizer
+  validation change against the optimized controls below. The full Mac
+  results at `13a0f724` precede this change. Keep the current hardware
+  floor and output safeguards. Ask for an unlocked wireless iPhone 17 Pro
+  window for cold speech and playback. The [endurance check](reference/ios-device-testing.md#local-endurance-measurements)
+  needs its own window. A 15 Pro and a designated regular 15 remain
+  necessary before considering a lower tier.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -542,6 +543,17 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   that boundary. All 55 extra requests matched. Avoid a general claim
   about cold latency, task CPU or energy. Live switches have different
   lifetimes from forced unloading.
+- **Item 30 follow-up, tokenizer validation.** The cold-load check above
+  prompted two isolated experiments. `399a5dfa` checked one ASCII space
+  using UTF-8 slices. `0031527c` scanned once. The controls split at the
+  Unicode scalar U+0020. All 151,291 installed rules and 2,197 synthetic
+  strings agreed. Each variant won all 36 alternating pairs. Median
+  savings per full table were 7.7–8.3 ms with slices and 8.4–8.7 ms in
+  the single pass (`b3a2a858`, `9474c612`, `b7727e0b`). Use the single
+  pass for legacy strings. Leave two-element arrays, the tokenizer
+  implementation, valid rules, ordering and both cache identities alone.
+  The fast test includes malformed and Unicode fields. The opt-in fixture
+  verifies the installed table after its model transitions.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

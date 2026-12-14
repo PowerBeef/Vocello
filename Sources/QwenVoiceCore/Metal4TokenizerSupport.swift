@@ -46,6 +46,23 @@ enum Metal4TokenizerLoader {
     private static let qwenSplitRegex =
         "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
 
+    /// A legacy merge uses exactly one ASCII space between nonempty fields.
+    /// U+0020 cannot occur inside another scalar's UTF-8 representation.
+    static func validLegacyMerge(_ line: String) -> Bool {
+        var separated = false
+        var hasContent = false
+        for byte in line.utf8 {
+            if byte == 0x20 {
+                guard hasContent, !separated else { return false }
+                separated = true
+                hasContent = false
+            } else {
+                hasContent = true
+            }
+        }
+        return separated && hasContent
+    }
+
     @concurrent static func load(
         fromModelDirectory modelDirectory: URL,
         cacheDirectory: URL,
@@ -67,8 +84,7 @@ enum Metal4TokenizerLoader {
             // bounds check. Accept its legacy and tokenizer 0.20+ forms.
             guard let merges = data.model.merges.array(), merges.allSatisfy({ row in
                 if let line: String = row.get() {
-                    let fields = line.unicodeScalars.split(separator: " ", omittingEmptySubsequences: false)
-                    return fields.count == 2 && !fields[0].isEmpty && !fields[1].isEmpty
+                    return validLegacyMerge(line)
                 }
                 guard let fields: [String] = row.get() else { return false }
                 return fields.count == 2 && !fields[0].isEmpty && !fields[1].isEmpty

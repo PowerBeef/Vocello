@@ -31,6 +31,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   boundary despite complete inputs and 35 also lacked inputs. The remaining
   114 were qualified pause dimensions. On 109 the gap was under 400 ms.
   Five had no interior gap. Leave thresholds and gate exits intact.
+  The current v2 calibration explains 808 unqualified decisions. All seven
+  dimensions on 24 Japanese outputs lack human controls (168). The check
+  false-alarm rate exceeds 2% on cells covering 592 decisions. For another
+  48 Korean pause decisions the rate is 1.74% but the upper bound is
+  6.14%, above the 6% limit. These are control statistics. They do not
+  estimate the fraction of defective generated takes.
 - **[Mac comparison](reference/qc.md#december-14-mac-comparison).** The verified
   3.2.1 CLI and optimized 4.0 executable at `043a622f` matched all 24 output
   or refusal outcomes. Each generated repeat matched its original PCM.

@@ -1030,6 +1030,16 @@ scripts/dev.sh qc multimodal panel --session SESSION
   qualified short gaps, no interior gap, detections, unqualified rules
   and other missing evidence. It never imputes zero. An applicability change needs a new scoring identity,
   refitted thresholds and independent controls. All existing gate exits stand.
+- `calibrationContext` compares required unqualified decisions with the
+  matching human-reference calibration and evaluation currently on disk.
+  It checks the scoring identity, model compatibility, threshold digest and
+  evaluation limits. It cannot prove which evaluation bytes were present
+  when an older run was recorded. An unavailable reference yields no
+  attribution. A conflicting check row stays `unexplained`.
+  Count each decision once, first by missing human controls, then by
+  false-alarm rate over the limit, then by an upper bound alone over
+  its limit. `inputsIncomplete` is a subset of the language and detector
+  count. Never add it again or use these reasons to change a gate.
 - The 16 kHz mono review copy uses padded FFT resampling. Excess reconstruction
   peak is attenuated. Gain controls need headroom. Keep original files for
   artifact checks. Up to three 2.5 s zooms prioritize local events, class

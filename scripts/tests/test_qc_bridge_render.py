@@ -14,6 +14,57 @@ if str(SCRIPTS) not in sys.path:
 from qc import bridge_render as bridge, review_queue, store  # noqa: E402
 
 
+class CalibrationContextTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.layout = store.Layout(Path(tmp.name))
+        limits = {"warnFalseAlarmRate": 0.02, "warnFalseAlarmUpper": 0.06}
+        levels = {"humanReference": limits}
+        store.write_json_atomic(self.layout.config / "detectors.json", {"levels": levels})
+        self.thresholds = self.layout.config / "thresholds-v1.json"
+        self.eval = self.layout.root / "benchmarks/qc/eval-v1.json"
+        measures = {"english": {"n": 100, "rate": 0.03, "upper": 0.08},
+                    "korean": {"n": 115, "rate": 0.0174, "upper": 0.0614}}
+        detector = {"languages": {lang: {"check": m} for lang, m in measures.items()},
+                    "reportOnlyLanguages": {"japanese": "no human controls"}}
+        store.write_json_atomic(self.thresholds, {
+            "version": 1, "method": "human-reference", "scoringSHA256": "identity",
+            "controls": {"languages": {k: {"takes": 200} for k in measures}},
+            "detectors": {"pause": detector}})
+        self.evaluation = {
+            "version": 1, "thresholds": self.thresholds.name, "thresholdsSHA256": store.sha256_file(self.thresholds),
+            "scoringSHA256": "identity", "levels": levels,
+            "detectors": {"pause": {"languages": {
+                k: {"level": "report-only", "humanFalseAlarms": m} for k, m in measures.items()}}}}
+        store.write_json_atomic(self.eval, self.evaluation)
+        self.flags = {
+            "thresholds": self.thresholds.name, "thresholdsApplied": True, "levelsFromEval": True,
+            "modelIdentities": {}, "scoringSHA256": "identity",
+            "takes": [{"language": lang, "assessment": {
+                "pause": {"required": True, "qualification": "uncalibrated", "inputStatus": status},
+                "qualified": {"required": True, "qualification": "qualified"},
+                "optional": {"required": False}}}
+                      for lang, status in (("english", "complete"), ("english", "partial"),
+                                           ("japanese", "complete"), ("korean", "complete"))]}
+
+    def test_counts_unqualified_once_even_when_inputs_are_missing(self):
+        context = review_queue.calibration_context(self.layout, self.flags)
+        self.assertEqual(context["status"], "current-reference")
+        self.assertEqual(context["counts"], {"falseAlarmRate": 2, "noHumanControls": 1, "upperBoundOnly": 1})
+        self.assertEqual(context["byLanguageAndDetector"]["english/pause"]["inputsIncomplete"], 1)
+
+    def test_no_reason_inferred_from_stale_or_inconsistent_evidence(self):
+        for change in ({"levelsFromEval": False}, {"thresholdsApplied": False}, {"scoringSHA256": "other"}):
+            self.assertEqual(review_queue.calibration_context(self.layout, dict(self.flags, **change)),
+                             {"status": "unavailable"})
+        self.evaluation["detectors"]["pause"]["languages"]["english"]["humanFalseAlarms"]["rate"] = 0.0
+        store.write_json_atomic(self.eval, self.evaluation)
+        self.assertEqual(review_queue.calibration_context(self.layout, self.flags)["counts"]["unexplained"], 2)
+        store.write_json_atomic(self.eval, dict(self.evaluation, thresholdsSHA256="wrong"))
+        self.assertEqual(review_queue.calibration_context(self.layout, self.flags), {"status": "unavailable"})
+
+
 class BridgeTests(unittest.TestCase):
     def test_japanese_followup_is_bound_and_separate_from_discovery(self):
         from collections import Counter

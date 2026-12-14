@@ -86,6 +86,72 @@ def coverage(flags: dict[str, Any], features: dict[str, Any], minimum: float = 0
             "partialPauseEvidence": review, "excerptMinimumSeconds": minimum, "incompleteCauses": causes}
 
 
+def _calibration_reason(language: str, name: str, fitted: dict, evaluation: dict) -> str:
+    """Describe the checked control evidence only. Never grant a detector level."""
+    detector = fitted["detectors"].get(name, {})
+    controls = fitted["controls"]["languages"].get(language)
+    if not controls and detector.get("reportOnlyLanguages", {}).get(language) == "no human controls":
+        return "noHumanControls"
+    result = evaluation["detectors"].get(name, {}).get("languages", {}).get(language, {})
+    check = detector.get("languages", {}).get(language, {}).get("check", {})
+    reported = result.get("humanFalseAlarms", {})
+    limits = evaluation["levels"]["humanReference"]
+    rate, upper = check.get("rate"), check.get("upper")
+    maximum, bound = limits.get("warnFalseAlarmRate"), limits.get("warnFalseAlarmUpper")
+    if (not controls or result.get("level") != "report-only"
+            or type(check.get("n")) is not int or check["n"] <= 0
+            or any(not assessment_lib.finite(x) for x in (rate, upper, maximum, bound))
+            or not 0 <= rate <= upper <= 1 or not 0 <= maximum <= bound <= 1
+            or any(check.get(k) != reported.get(k) for k in ("n", "lower", "rate", "upper"))):
+        return "unexplained"
+    if rate > maximum:
+        return "falseAlarmRate"
+    return "upperBoundOnly" if upper > bound else "unexplained"
+
+
+def calibration_context(layout: store.Layout, flags: dict) -> dict:
+    """Link unqualified dimensions to the current matching calibration, without rescoring."""
+    from qc import fit, lanes
+
+    unavailable = {"status": "unavailable"}
+    path = fit.latest_thresholds(layout)
+    if (not path or flags.get("thresholdsApplied") is not True or flags.get("levelsFromEval") is not True
+            or flags.get("thresholds") != path.name):
+        return unavailable
+    fitted = store.read_json(path)
+    version = fitted.get("version")
+    if (type(version) is not int or fitted.get("method") != "human-reference"
+            or lanes._thresholds_mismatch(fitted, flags["modelIdentities"], flags["scoringSHA256"])):
+        return unavailable
+    eval_path = layout.root / "benchmarks/qc" / f"eval-v{version}.json"
+    if not eval_path.is_file():
+        return unavailable
+    evaluation = store.read_json(eval_path)
+    if (evaluation.get("version") != version or evaluation.get("thresholds") != path.name
+            or evaluation.get("thresholdsSHA256") != store.sha256_file(path)
+            or evaluation.get("scoringSHA256") != flags["scoringSHA256"]
+            or evaluation.get("levels", {}).get("humanReference")
+            != store.read_json(layout.config / "detectors.json")["levels"]["humanReference"]):
+        return unavailable
+    counts: Counter[str] = Counter()
+    cells: dict[str, dict] = {}
+    for row in flags["takes"]:
+        for name, item in row["assessment"].items():
+            if not item["required"] or item["qualification"] == "qualified":
+                continue
+            lang = row["language"]
+            key = f"{lang}/{name}"
+            if key not in cells:
+                reason = _calibration_reason(lang, name, fitted, evaluation)
+                cells[key] = {"reason": reason, "required": 0, "inputsIncomplete": 0}
+            cell = cells[key]
+            counts[cell["reason"]] += 1
+            cell["required"] += 1
+            cell["inputsIncomplete"] += int(item["inputStatus"] != "complete")
+    return {"status": "current-reference", "evaluationSHA256": store.sha256_file(eval_path),
+            "thresholdsSHA256": evaluation["thresholdsSHA256"], "counts": counts, "byLanguageAndDetector": cells}
+
+
 def _screen_groups(plan: dict, planned: dict, rows: dict) -> tuple[dict, dict]:
     """Keep every planned outcome, even when the QC run is a subset of generated files."""
     from lib.language_metrics import PRODUCT_LANGUAGES
@@ -291,6 +357,7 @@ def plan(layout: store.Layout, run_id: str, limit: int, seed: int, controls_run:
     tables = {}
     identities = set()
     model_ids = {}
+    flag_document = None
     for name in ("features", "events", "flags"):
         path = directory / f"{name}.json"
         if not path.exists():
@@ -303,6 +370,7 @@ def plan(layout: store.Layout, run_id: str, limit: int, seed: int, controls_run:
             raise MultimodalError("inconsistent QC evidence")
         if name == "flags":
             model_ids = doc.get("modelIdentities", {})
+            flag_document = doc
         identities.add(doc.get("scoringSHA256"))
         tables[name] = rows
     if len(identities) > 1:
@@ -337,6 +405,8 @@ def plan(layout: store.Layout, run_id: str, limit: int, seed: int, controls_run:
     if tables["features"]:
         minimum = store.read_json(layout.config / "detectors.json")["params"]["excerptMinGapSeconds"]
     summary.update(coverage(tables["flags"], tables["features"], minimum))
+    if flag_document is not None and tables["flags"]:
+        summary["calibrationContext"] = calibration_context(layout, flag_document)
     summary.update(screen)
     # Duration of the original selected takes only. No zooms, reading time or replays.
     durations = []

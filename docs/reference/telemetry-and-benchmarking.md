@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-13
+reviewed: 2026-12-14
 summary: Benchmark lanes, Metal 4 timing fields, per-generation telemetry, memory qualification, retained comparisons and evidence publication.
 sourceOfTruth:
   - Sources/QwenVoiceCore/NativeTelemetrySampler.swift
@@ -1866,6 +1866,23 @@ these runs local and compare the same fixed-seed workload with the setting absen
   Mimi work within synthesis. The summary prints coverage and medians for each phase.
   Missing GPU feedback, missing requested counter readings or truncation leaves the
   diagnostic incomplete. A missing duration is never a zero-cost measurement.
+
+The optional `metal4SubmissionProfile.startup` array records up to 64
+boundaries between model preparation and the first complete audio code
+group. A cancellation or end of sequence before the first group leaves the
+sequence incomplete. `firstCodeMS` is relative to the request clock. It
+precedes decoded audio, publication and playback. A cold load can include tokenizer setup,
+weight setup and residency. A hibernated model can resume instead. A warm
+hit need not perform either operation.
+
+The summarizer reports inclusive intervals. For example, prompt preparation
+can include text tokenization, projections and codec work. Each projection
+already includes its CPU wait. Never add nested intervals, GPU times or
+CPU waits to the elapsed request time. Task counters can include work from
+other threads. A fault can be serviced without a page-in. Counter deltas
+cannot identify a particular mapped file or quantify its resident size.
+The startup section is absent for legacy records or incomplete sequences.
+Confirm any timing change with instrumentation disabled.
 
 ### 6.8 Derived KPIs (`derivedMetrics`)
 

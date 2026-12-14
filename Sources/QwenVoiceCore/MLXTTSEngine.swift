@@ -3481,7 +3481,8 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
     private func ensureMetal4ModelLoaded(
         id: String,
         capabilityProfile: NativeLoadCapabilityProfile,
-        isBatch: Bool = false
+        isBatch: Bool = false,
+        timing: Metal4SubmissionProfile? = nil
     ) async throws -> (descriptor: ModelAssetDescriptor, modelDirectory: URL, didColdLoad: Bool) {
         guard let metal4Engine else {
             throw MLXTTSEngineError.notInitialized
@@ -3516,6 +3517,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             slidingWindow: parity.mimiDecoderSlidingWindow,
             splitHalfRotary: parity.mimiEncoderSplitHalfRotary,
             mimiDecoderWeightPrecision: mimiWeightPrecision,
+            timing: timing,
             admission: admission
         )
         guard !wasStopped(since: startedIn) else {
@@ -3606,11 +3608,17 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             let capabilityProfile = loadCapabilityProfile(forModelID: request.modelID)
             await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modelLoadStarted.telemetryStage)
             await genTelemetrySampler?.captureBoundary("before_model_load")
+            let observations = Metal4SynthesisDiagnostics.forRequest(
+                request, recorder: genTelemetryRecorder, support: session.diagnosticAppSupportBox
+            )
+            observations?.timing?.mark(.loadBegin)
             let (descriptor, modelDirectory, didColdLoad) = try await ensureMetal4ModelLoaded(
                 id: request.modelID,
                 capabilityProfile: capabilityProfile,
-                isBatch: request.batchTotal != nil
+                isBatch: request.batchTotal != nil,
+                timing: observations?.timing
             )
+            observations?.timing?.mark(.loadEnd)
             await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modelLoaded.telemetryStage)
             await genTelemetrySampler?.captureBoundary("after_model_load")
             let warmState: EngineWarmState = didColdLoad ? .cold : .warm
@@ -3618,6 +3626,7 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
             let parity = Metal4GenerationBridge.ReferenceParityOptions.resolved()
             await genTelemetrySampler?.captureBoundary("before_mode_preparation")
             await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modePreparationStarted.telemetryStage)
+            observations?.timing?.mark(.modeBegin)
             item = try await Metal4GenerationBridge.prepareItem(
                 request: request,
                 resolvedGenerationID: resolvedGenerationID,
@@ -3641,8 +3650,10 @@ public final class MLXTTSEngine: TTSEngineRuntimeControlling, NativeMemoryReport
                 telemetrySampler: genTelemetrySampler,
                 telemetryTerminalPolicy: telemetryTerminalPolicy,
                 diagnosticAppSupportBox: session.diagnosticAppSupportBox,
+                loadObservations: observations,
                 skipOneOffValidation: true
             )
+            observations?.timing?.mark(.modeEnd)
             await genTelemetrySampler?.captureBoundary("prewarm_skipped")
             await genTelemetryRecorder?.mark(stage: GenerationStartupBoundary.modePreparationCompleted.telemetryStage)
             await genTelemetrySampler?.captureBoundary("after_mode_preparation")

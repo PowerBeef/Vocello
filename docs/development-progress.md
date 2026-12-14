@@ -20,13 +20,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 28 of 40.** Compare alternating GPU convolution histories
-  with the CPU handoff for live streams, pool replacement, tiny tails,
-  cancellation, invalid output, reset and restored Clone snapshots. Check
-  full speech output and memory peaks against `2b5867c5`. Do not credit any
-  combined runtime improvement to one change. Then proceed to startup
-  (29–33), preview (34), mapping and batching (35–39) and physical device
-  qualification (40). Ask for a fresh wireless window before phone work.
+- **Metal 4 item 29 of 40.** Measure request-relative stages through the
+  first code group. Compare fresh, resumed and warm requests separately,
+  including preparation and cache behavior. Use matched ordinary and
+  feedback runs. Then test tokenizer and prompt reuse, pipeline startup,
+  page advice and prompt tails before preview, memory, batching and
+  hardware qualification. Ask for a fresh wireless phone window.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -299,6 +298,16 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   pairs across five histories. Median gains ranged from 1.5% to 3.5%.
   The 16-frame route stayed on its original accelerator choice.
   The optional shader fallback passed again. Keep current iOS eligibility.
+- **Item 28, streaming history.** `880286af` passed 101 tests in
+  `qo8gDIgg`. Across 14 schedules the decoder saved the same floats and
+  produced identical PCM with CPU and GPU history handoff. A full history
+  contained 540,928 valid bytes. Leave it on the GPU between chunks and
+  read back on snapshot export. Of 168 paired step times, 98 were faster
+  with the GPU handoff (−0.24% median). The measurable benefit is avoiding
+  copies. The 66 ordinary and instrumented requests matched, with no change
+  in median Metal allocation compared with `2b5867c5`. All 29 warm stage
+  comparisons and three long Clone cases matched. The latter retained the
+  same Metal peaks, including through watermark publication.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

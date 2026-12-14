@@ -12,6 +12,52 @@ public final class Metal4SubmissionProfile: Sendable {
         case other, prefill, decode, mimi, redraw
     }
 
+    public enum Boundary: String, Codable, Sendable {
+        case loadBegin, tokenizerBegin, tokenizerEnd, weightsBegin, weightsEnd, residencyEnd, loadEnd
+        case resumeBegin, resumeEnd, modeBegin, modeEnd
+        case wakeBegin, wakeEnd, promptBegin, promptEnd, tokenizeBegin, tokenizeEnd
+        case projectBegin, projectEnd, codecBegin, codecEnd, primeBegin, primeEnd, prefillBegin, firstCode
+
+        var recordsFaults: Bool {
+            switch self {
+            case .loadBegin, .loadEnd, .modeBegin, .modeEnd, .wakeBegin, .wakeEnd, .promptBegin, .promptEnd,
+                 .primeBegin, .primeEnd, .prefillBegin, .firstCode:
+                true
+            default:
+                false
+            }
+        }
+    }
+
+    /// Task-wide counters. A page fault need not result in a page-in.
+    /// Other threads also contribute, so deltas cannot be attributed to a file.
+    public struct Faults: Hashable, Codable, Sendable {
+        public let faults: Int32
+        public let pageins: Int32
+        public let copyOnWrite: Int32
+
+        static func snapshot() -> Self? {
+            var info = task_events_info_data_t()
+            let required = mach_msg_type_number_t(
+                MemoryLayout<task_events_info_data_t>.stride / MemoryLayout<natural_t>.stride
+            )
+            var count = required
+            let status = withUnsafeMutablePointer(to: &info) { data in
+                unsafe data.withMemoryRebound(to: integer_t.self, capacity: Int(required)) { fields in
+                    unsafe task_info(mach_task_self_, task_flavor_t(TASK_EVENTS_INFO), fields, &count)
+                }
+            }
+            guard status == KERN_SUCCESS, count == required else { return nil }
+            return Self(faults: info.faults, pageins: info.pageins, copyOnWrite: info.cow_faults)
+        }
+    }
+
+    public struct Startup: Hashable, Codable, Sendable {
+        public let stage: Boundary
+        public let offsetMS: Double
+        public let process: Faults?
+    }
+
     public struct Submission: Hashable, Codable, Sendable {
         public let phase: Phase
         public let encodeStartMS: Double
@@ -32,6 +78,7 @@ public final class Metal4SubmissionProfile: Sendable {
     }
 
     public struct Report: Hashable, Codable, Sendable {
+        public fileprivate(set) var startup: [Startup]?
         public fileprivate(set) var submissions: [Submission] = []
         public fileprivate(set) var attempted = 0
         public fileprivate(set) var feedbackErrors = 0
@@ -56,6 +103,16 @@ public final class Metal4SubmissionProfile: Sendable {
     }
 
     public func snapshot() -> Report { report.withLock { $0 } }
+
+    public func mark(_ stage: Boundary) {
+        let offset = (Self.now() - origin) * 1_000
+        let counters = stage.recordsFaults ? Faults.snapshot() : nil
+        report.withLock { summary in
+            if summary.startup == nil { summary.startup = [] }
+            guard (summary.startup?.count ?? 0) < 64, summary.startup?.last?.stage != .firstCode else { return }
+            summary.startup?.append(Startup(stage: stage, offsetMS: offset, process: counters))
+        }
+    }
 
     fileprivate func claim() -> Bool {
         claimed.withLock { used in
@@ -328,6 +385,9 @@ public final class Metal4Runtime {
     public typealias BufferObserver = @Sendable (BufferEvent, Int) -> Void
     private var bufferObserver: BufferObserver?
     private var timing: Metal4SubmissionProfile?
+    func markStartup(_ stage: Metal4SubmissionProfile.Boundary) {
+        timing?.mark(stage)
+    }
     private var timingBase: UInt64 = 0
     private var frameTimestamps: Metal4FrameTimestamps?
 

@@ -1222,6 +1222,8 @@ public final class Metal4TalkerEngine {
     /// Looks up text embeddings via zero-residency `text_embedding` and projects them through
     /// `text_projection` (`ResizeMLP`: `fc1 -> SiLU -> fc2`) in one single Metal 4 command buffer.
     public func embedTextProjected(tokenIDs: [Int32]) throws -> [Float] {
+        runtime.markStartup(.projectBegin)
+        defer { runtime.markStartup(.projectEnd) }
         guard !tokenIDs.isEmpty else { return [] }
         for tok in tokenIDs {
             guard tok >= 0 && Int(tok) < textEmbedding.vocabSize else {
@@ -1257,6 +1259,8 @@ public final class Metal4TalkerEngine {
 
     /// Looks up Talker codec embeddings (`talker.model.codec_embedding`).
     public func embedCodec(tokenIDs: [Int32]) throws -> [Float] {
+        runtime.markStartup(.codecBegin)
+        defer { runtime.markStartup(.codecEnd) }
         guard !tokenIDs.isEmpty else { return [] }
         for tok in tokenIDs {
             guard tok >= 0 && Int(tok) < codecEmbedding.vocabSize else {
@@ -1280,6 +1284,8 @@ public final class Metal4TalkerEngine {
     /// `frameCount` frames (`codes` row-major `[frameCount, numCodeGroups]`) in one command buffer.
     /// Used for ICL voice-clone reference code prompt assembly.
     public func sumCodecEmbeddings(codes: [Int32], frameCount: Int) throws -> [Float] {
+        runtime.markStartup(.codecBegin)
+        defer { runtime.markStartup(.codecEnd) }
         guard frameCount >= 0 else {
             throw Metal4Error.invalidInput("sumCodecEmbeddings frameCount must be >= 0 (got \(frameCount)).")
         }

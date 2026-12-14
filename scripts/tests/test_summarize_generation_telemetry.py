@@ -49,6 +49,45 @@ def test_metal_profiles_report_partial_coverage_and_overlap_without_summing():
     assert sgt.metal_submission_summary(None) is None
 
 
+def test_startup_reports_inclusive_intervals_and_rejects_bad_clocks():
+    stamps = ["loadBegin", "tokenizerBegin", "tokenizerEnd", "weightsBegin", "weightsEnd", "residencyEnd",
+              "loadEnd", "wakeBegin", "wakeEnd", "promptBegin", "tokenizeBegin", "tokenizeEnd",
+              "tokenizeBegin", "tokenizeEnd", "projectBegin", "projectEnd", "promptEnd", "prefillBegin", "firstCode"]
+    events = [{"stage": stage, "offsetMS": i * 2, "process": {"faults": i + 7, "pageins": 9 - i}}
+              for i, stage in enumerate(stamps)]
+    result = sgt._startup_spans({"startup": events})
+    assert result and result["firstCodeMS"] == 36 and result["taskDeltas"] == {"faults": 18}
+    assert result["inclusiveMS"]["tokenize"] == 4 and result["inclusiveMS"]["prompt"] == 14
+    assert result["taskDeltasByPhase"]["prompt"] == {"faults": 7}
+    assert result["inclusiveMS"]["residency"] == 2
+    assert result["taskDeltasByPhase"]["prefill"] == {"faults": 1}
+    for invalid in (events[:-1], events[::-1], events[:12] + events[13:], events[5:], [{"stage": "firstCode"}]):
+        assert sgt._startup_spans({"startup": invalid}) is None
+    for bad in (False, -1, float("nan"), float("inf"), 10**500, "2"):
+        assert sgt._startup_spans({"startup": [dict(events[0], offsetMS=bad), *events[1:]]}) is None
+    assert sgt._startup_spans({"startup": events[7:]}) is not None
+    assert sgt._startup_spans({"startup": [events[7]] * 65}) is None
+    # Chronological but repeated, misplaced or incorrectly nested stages.
+    for invalid in (stamps + stamps, stamps[7:9] + stamps, stamps[10:12] + stamps, stamps[9:17] + stamps[7:9] + stamps[-2:]):
+        assert sgt._startup_spans({"startup": [{"stage": s, "offsetMS": i} for i, s in enumerate(invalid)]}) is None
+
+
+def test_startup_resumed_mode_preparation_and_counter_availability():
+    stages = ["loadBegin", "resumeBegin", "resumeEnd", "loadEnd", "modeBegin", "modeEnd",
+              "wakeBegin", "wakeEnd", "promptBegin", "promptEnd", "primeBegin", "primeEnd", "prefillBegin", "firstCode"]
+    events = [{"stage": s, "offsetMS": i, "process": {"faults": i, "pageins": 2, "copyOnWrite": 3}}
+              for i, s in enumerate(stages)]
+    events[6]["process"] = None
+    events[-1]["process"] = {"faults": False, "pageins": 2**31, "copyOnWrite": 7}
+    result = sgt._startup_spans({"startup": events})
+    assert result and result["taskDeltas"] == {"copyOnWrite": 4}
+    assert result["inclusiveMS"]["resume"] == 1 and result["inclusiveMS"]["mode"] == 1
+    assert result["taskDeltasByPhase"]["prime"]["faults"] == 1
+    assert "wake" not in result["taskDeltasByPhase"]
+    assert "tokenizer" not in result["inclusiveMS"]
+    assert sgt._startup_spans({}) is None
+
+
 def test_metal_chunk_telemetry_uses_only_genuine_preview_handoffs():
     row = {
         "generationID": "preview", "usedStreaming": True,

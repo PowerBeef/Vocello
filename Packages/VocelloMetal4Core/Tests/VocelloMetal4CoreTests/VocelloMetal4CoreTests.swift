@@ -67,6 +67,21 @@ final class VocelloMetal4CoreTests: XCTestCase {
 
     // MARK: - Core Runtime, Error Branches & Telemetry
 
+    func testStartupDiagnosticsDecodeLegacyBoundEventsAndUseOnlyProcessCounters() throws {
+        let profile = Metal4SubmissionProfile(originUptime: Metal4SubmissionProfile.now(), sampleFrames: false)
+        let archived = try JSONEncoder().encode(profile.snapshot())
+        XCTAssertNil(try JSONDecoder().decode(Metal4SubmissionProfile.Report.self, from: archived).startup)
+        profile.mark(.loadBegin)
+        for _ in 0..<80 { profile.mark(.tokenizeBegin) }
+        let events = try XCTUnwrap(profile.snapshot().startup)
+        XCTAssertEqual(events.count, 64)
+        XCTAssertEqual(events[0].stage, .loadBegin)
+        XCTAssertTrue(events.dropFirst().allSatisfy { $0.process == nil })
+        XCTAssertEqual(events.map(\.offsetMS), events.map(\.offsetMS).sorted())
+        let recorded = try JSONEncoder().encode(profile.snapshot())
+        XCTAssertEqual(try JSONDecoder().decode(Metal4SubmissionProfile.Report.self, from: recorded).startup, events)
+    }
+
     func testTimingCoverageBoundsMissingFeedbackAndOutOfOrderCompletion() throws {
         let profile = Metal4SubmissionProfile(originUptime: 10, sampleFrames: false, limit: 2)
         let first = try XCTUnwrap(profile.begin(phase: .decode, start: 10, commit: 11))

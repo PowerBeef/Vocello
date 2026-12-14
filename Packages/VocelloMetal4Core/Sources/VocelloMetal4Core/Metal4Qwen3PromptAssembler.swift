@@ -422,6 +422,12 @@ public final class Metal4Qwen3PromptAssembler {
 
     // MARK: - Internal Assembly Helpers
 
+    private func tokenize(_ text: String) -> [Int] {
+        talker.runtime.markStartup(.tokenizeBegin)
+        defer { talker.runtime.markStartup(.tokenizeEnd) }
+        return tokenizer.encode(text: text)
+    }
+
     private func trimmedInstruction(_ instruct: String?) -> String? {
         guard let instruct else { return nil }
         let trimmed = Metal4Qwen3ChatTemplateText.preparedForTemplate(instruct)
@@ -537,7 +543,7 @@ public final class Metal4Qwen3PromptAssembler {
         let codecPrefixFlat = try talker.embedCodec(tokenIDs: codecTokens)
         let codecLen = codecTokens.count
 
-        let assistantTokens = tokenizer.encode(text: "<|im_start|>assistant\n")
+        let assistantTokens = tokenize("<|im_start|>assistant\n")
         guard assistantTokens.count == 3 else {
             throw Metal4Error.invalidInput(
                 "Qwen assistant prefix tokenization produced \(assistantTokens.count) tokens (expected 3)."
@@ -550,7 +556,7 @@ public final class Metal4Qwen3PromptAssembler {
         let instructEmbed: [Float]?
         let instructLen: Int
         if let instruct {
-            let instructTokens = tokenizer.encode(text: "<|im_start|>user\n\(instruct)<|im_end|>\n")
+            let instructTokens = tokenize("<|im_start|>user\n\(instruct)<|im_end|>\n")
             instructEmbed = try talker.embedTextProjected(
                 tokenIDs: try checkedInt32Array(instructTokens, label: "instruct")
             )
@@ -610,7 +616,7 @@ public final class Metal4Qwen3PromptAssembler {
         codecPrefixFlat.append(contentsOf: codecPad)
         codecPrefixFlat.append(contentsOf: codecLast)
 
-        let assistantTokens = tokenizer.encode(text: "<|im_start|>assistant\n")
+        let assistantTokens = tokenize("<|im_start|>assistant\n")
         guard assistantTokens.count == 3 else {
             throw Metal4Error.invalidInput(
                 "Qwen assistant prefix tokenization produced \(assistantTokens.count) tokens (expected 3)."
@@ -650,9 +656,9 @@ public final class Metal4Qwen3PromptAssembler {
     ) throws -> Metal4Qwen3PromptInputs {
         let hidden = talker.configuration.hiddenSize
         let preparedText = Metal4Qwen3ChatTemplateText.preparedForTemplate(text)
-        let targetTokenCount = tokenizer.encode(text: preparedText).count
+        let targetTokenCount = tokenize(preparedText).count
         let chatText = "<|im_start|>assistant\n\(preparedText)<|im_end|>\n<|im_start|>assistant\n"
-        let inputIDs = tokenizer.encode(text: chatText)
+        let inputIDs = tokenize(chatText)
         guard inputIDs.count >= Self.minimumChatTemplateTokenCount else {
             throw Metal4Error.invalidInput(
                 "The script has no text to speak: produced \(inputIDs.count) chat tokens (minimum \(Self.minimumChatTemplateTokenCount))."
@@ -747,12 +753,12 @@ public final class Metal4Qwen3PromptAssembler {
             throw Metal4Error.invalidInput("The script has no text to speak.")
         }
 
-        let targetTokenCount = tokenizer.encode(text: preparedText).count
+        let targetTokenCount = tokenize(preparedText).count
         let boundaryMarked = Metal4Qwen3ChatTemplateText.iclBoundaryMarked(
             preparedText,
             onlyBeforeSpacedScripts: iclTargetSpaceOnlyBeforeSpacedScripts
         )
-        let targetIDs = tokenizer.encode(text: "<|im_start|>assistant\n\(boundaryMarked)<|im_end|>\n<|im_start|>assistant\n")
+        let targetIDs = tokenize("<|im_start|>assistant\n\(boundaryMarked)<|im_end|>\n<|im_start|>assistant\n")
         guard targetIDs.count >= Self.minimumChatTemplateTokenCount else {
             throw Metal4Error.invalidInput(
                 "The script has no text to speak: produced \(targetIDs.count) chat tokens (minimum \(Self.minimumChatTemplateTokenCount))."
@@ -779,7 +785,7 @@ public final class Metal4Qwen3PromptAssembler {
             cachedPrefix = hit
             prefixCacheHit = true
         } else {
-            let refIDs = tokenizer.encode(text: "<|im_start|>assistant\n\(preparedRefText)<|im_end|>\n")
+            let refIDs = tokenize("<|im_start|>assistant\n\(preparedRefText)<|im_end|>\n")
             guard refIDs.count >= 6 else {
                 throw Metal4Error.invalidInput(
                     "The clone reference transcript produced \(refIDs.count) chat tokens (minimum 6)."

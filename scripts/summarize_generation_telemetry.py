@@ -507,6 +507,71 @@ def _app_index(diag_dir, *, run_id="", generation_ids=None, strict=False, ignore
     return index
 
 
+def _startup_spans(profile: dict) -> dict | None:
+    """Inclusive stage times and task-wide counter differences on the request clock."""
+    events = profile.get("startup")
+    if not isinstance(events, list) or not 0 < len(events) <= 64:
+        return None
+    roots = ("load", "mode", "wake", "prompt", "prime", "prefill")
+    children = {"resume": "load", "tokenizer": "load", "weights": "load",
+                "tokenize": "prompt", "project": "prompt", "codec": "prompt"}
+    phases = (*roots, *children)
+    ends = {phase + "End": phase for phase in phases if phase != "prefill"}
+    ends["firstCode"] = "prefill"
+    starts = {phase + "Begin": phase for phase in phases}
+    pending: list[tuple[str, float, dict]] = []
+    durations: dict[str, float] = {}
+    changes: dict[str, dict[str, int]] = {}
+    last_root = -1
+    previous_stage = ""
+    previous = 0.0
+
+    def counters(first: dict, last: dict) -> dict[str, int]:
+        a, b = first.get("process"), last.get("process")
+        if not isinstance(a, dict) or not isinstance(b, dict):
+            return {}
+        return {
+            key: b[key] - a[key]
+            for key in ("faults", "pageins", "copyOnWrite")
+            if type(a.get(key)) is int and type(b.get(key)) is int and 0 <= a[key] <= b[key] <= 2**31 - 1
+        }
+
+    for event in events:
+        if not isinstance(event, dict) or not isinstance(event.get("stage"), str):
+            return None
+        stage, time = event["stage"], event.get("offsetMS")
+        if not isinstance(time, (float, int)) or isinstance(time, bool) or not previous <= time <= sys.float_info.max:
+            return None
+        if stage in starts:
+            phase = starts[stage]
+            if phase in children:
+                if not pending or pending[-1][0] != children[phase]:
+                    return None
+            else:
+                if pending or roots.index(phase) <= last_root:
+                    return None
+                last_root = roots.index(phase)
+            pending.append((phase, time, event))
+        elif stage in ends:
+            if not pending or pending[-1][0] != ends[stage]:
+                return None
+            phase, start, begin = pending.pop()
+            durations[phase] = durations.get(phase, 0.0) + (time - start)
+            if phase in roots and (delta := counters(begin, event)):
+                changes[phase] = delta
+        elif stage == "residencyEnd" and previous_stage == "weightsEnd":
+            durations["residency"] = time - previous
+        else:
+            return None
+        previous_stage, previous = stage, time
+    if pending or previous_stage != "firstCode" or not {"wake", "prompt", "prefill"} <= durations.keys():
+        return None
+    return {
+        "firstCodeMS": previous, "inclusiveMS": durations,
+        "taskDeltas": counters(events[0], events[-1]), "taskDeltasByPhase": changes,
+    }
+
+
 def metal_submission_summary(profile):
     """Independent timings in ms. Report the set of *observed* submissions.
     GPU execution can overlap encoding and waiting. It is never added to either.
@@ -548,6 +613,7 @@ def metal_submission_summary(profile):
                 frames += 1
     return {
         "attempted": profile.get("attempted"), "observed": observed, "waits": waits,
+        "startup": _startup_spans(profile),
         "selected": profile.get("framesSelected"), "frames": frames,
         "complete": (observed > 0 and observed == profile.get("attempted") == profile.get("timed")
                      and profile.get("feedbackErrors") == 0
@@ -590,6 +656,13 @@ def print_metal_timings(runs):
         status = "complete" if profile["complete"] else "INCOMPLETE"
         print(f"GPU {profile['observed']}/{profile['attempted']}  waits {profile['waits']}  "
               f"frames {profile['frames']}/{profile['selected']}  {status}")
+        if startup := profile.get("startup"):
+            spans = " ".join(f"{k}={v:.2f}" for k, v in startup["inclusiveMS"].items())
+            print(f"First code {startup['firstCodeMS']:.2f} ms from request, inclusive spans (ms) {spans}")
+            if startup["taskDeltas"]:
+                print("Task-wide counter changes", startup["taskDeltas"])
+            for phase, changes in startup["taskDeltasByPhase"].items():
+                print(f"  During {phase}", changes)
         for phase, metrics in profile["phases"].items():
             keys = ("encodeMS", "queueMS", "gpuMS", "waitMS", "talkerMS", "sampleMS", "predictorMS")
             cells = " ".join(f"{fmt(metrics.get(key), 3):>7}" for key in keys)

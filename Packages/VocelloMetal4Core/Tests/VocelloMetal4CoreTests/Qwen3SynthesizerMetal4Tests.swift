@@ -1627,10 +1627,17 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             talker: eos0Talker,
             mimiDecoder: probeDec
         )
-        let eos0Single = try eos0Synth.synthesize(.init(
-            text: "EOS probe", language: "english", mode: .customVoice(speaker: "ryan"),
-            talkerSampling: .greedy(), subtalkerSampling: .greedy(), maxNewTokens: 4, minimumFramesBeforeEOS: 0, streaming: true
-        ))
+        let eosProfile = Metal4SubmissionProfile(originUptime: Metal4SubmissionProfile.now(), sampleFrames: false)
+        let eos0Single = try runtime.observingBuffers(nil, timing: eosProfile) {
+            try eos0Synth.synthesize(.init(
+                text: "EOS probe", language: "english", mode: .customVoice(speaker: "ryan"),
+                talkerSampling: .greedy(), subtalkerSampling: .greedy(), maxNewTokens: 4,
+                minimumFramesBeforeEOS: 0, streaming: true
+            ))
+        }
+        let eosStartup = try XCTUnwrap(eosProfile.snapshot().startup)
+        XCTAssertEqual(eosStartup.last?.stage, .prefillBegin)
+        XCTAssertFalse(eosStartup.contains { $0.stage == .firstCode })
         XCTAssertEqual(eos0Single.finishReason, .endOfSequence)
         XCTAssertTrue(eos0Single.codes.isEmpty)
         XCTAssertTrue(eos0Single.audio.isEmpty)
@@ -1848,6 +1855,12 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             })
         }
         let report = profile.snapshot()
+        let startup = try XCTUnwrap(report.startup)
+        XCTAssertEqual(startup.first?.stage, .wakeBegin)
+        XCTAssertEqual(startup.last?.stage, .firstCode)
+        XCTAssertTrue(startup.contains { $0.stage == .tokenizeEnd })
+        XCTAssertTrue(startup.contains { $0.stage == .projectEnd })
+        XCTAssertEqual(startup.map(\.offsetMS), startup.map(\.offsetMS).sorted())
         XCTAssertEqual(report.timed, report.attempted)
         XCTAssertEqual(report.feedbackErrors, 0)
         XCTAssertEqual(report.submissions.filter { $0.phase == .prefill }.count, 1)

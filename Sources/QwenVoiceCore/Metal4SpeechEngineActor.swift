@@ -188,6 +188,7 @@ actor Metal4SpeechEngineActor {
         slidingWindow: Int?,
         splitHalfRotary: Bool,
         mimiDecoderWeightPrecision: Metal4MimiDecoder.WeightPrecision = .fp32,
+        timing: Metal4SubmissionProfile? = nil,
         admission: ProactiveModelAdmission? = nil
     ) async throws -> Bool {
         try Task.checkCancellation()
@@ -212,7 +213,9 @@ actor Metal4SpeechEngineActor {
            (!desired.loadsCloneEncoders || current.loadsCloneEncoders) {
             if synth.isHibernated {
                 try admission?.check()
+                timing?.mark(.resumeBegin)
                 synth.wake()
+                timing?.mark(.resumeEnd)
             }
             return false
         }
@@ -238,10 +241,12 @@ actor Metal4SpeechEngineActor {
             runtime = rt
         }
 
+        timing?.mark(.tokenizerBegin)
         let tokenizer = try await Metal4TokenizerLoader.load(
             fromModelDirectory: desired.modelDirectory,
             cacheDirectory: hubCacheDirectory
         )
+        timing?.mark(.tokenizerEnd)
         // Guard against reentrant `unload()`, `hibernate()`, or a newer load
         // that occurred while tokenizer loading was suspended.
         guard lifecycleEpoch == loadEpoch, !Task.isCancelled else {
@@ -259,16 +264,19 @@ actor Metal4SpeechEngineActor {
             deferSpeechTokenizerEncoder: loadsCloneEncoders,
             audioSealWeightsURL: nil
         )
+        timing?.mark(.weightsBegin)
         let loaded = try Metal4Qwen3Synthesizer(
             modelDirectory: desired.modelDirectory,
             tokenizer: tokenizer,
             runtime: rt,
             options: options
         )
+        timing?.mark(.weightsEnd)
         do {
             try Task.checkCancellation()
             try admission?.check()
             try loaded.warmResidency()
+            timing?.mark(.residencyEnd)
         } catch {
             loaded.hibernate()
             drainAndTearDownIfPoisoned(timeoutMS: 100)

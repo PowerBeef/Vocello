@@ -652,8 +652,12 @@ public final class Metal4Qwen3Synthesizer {
 
         let totalStart = ContinuousClock.now
         let stepLog = Metal4Qwen3Signposts.makeStepLog()
+        runtime.markStartup(.wakeBegin)
         wake()
+        runtime.markStartup(.wakeEnd)
+        runtime.markStartup(.promptBegin)
         let prompt = try assemblePrompt(for: request)
+        runtime.markStartup(.promptEnd)
         observer?.onPrompt?(prompt)
         if let cloneCache, maxPrimedDecoderCacheBytes > 0, case .voiceClone = request.mode,
            (!request.primeCloneDecoder || prompt.refFrameCount == 0 || maxPrimedDecoderCacheEntries == 0),
@@ -702,6 +706,7 @@ public final class Metal4Qwen3Synthesizer {
                 request: request, observe: observer?.onHistory
             )
             if request.primeCloneDecoder, let refCodes = prompt.refCodes, prompt.refFrameCount > 0 {
+                runtime.markStartup(.primeBegin)
                 let mimiStart = ContinuousClock.now
                 try Metal4Qwen3Signposts.measure("Audio Decoder", log: stepLog) {
                     try primeStreamingDecoderReusingCache(
@@ -711,6 +716,7 @@ public final class Metal4Qwen3Synthesizer {
                         isCancelled: isCancelled
                     )
                 }
+                runtime.markStartup(.primeEnd)
                 mimiDuration += mimiStart.elapsed
             }
         }
@@ -751,6 +757,7 @@ public final class Metal4Qwen3Synthesizer {
             let stepStart = ContinuousClock.now
             let frame: Metal4TalkerEngine.FrameResult
             if step == 0 {
+                runtime.markStartup(.prefillBegin)
                 frame = try Metal4Qwen3Signposts.measure("Metal4 Prefill Frame", log: stepLog) {
                     try talker.generateFrame(
                         inputEmbeddings: prompt.inputEmbeddings,
@@ -793,6 +800,7 @@ public final class Metal4Qwen3Synthesizer {
                 break
             }
 
+            if step == 0 { runtime.markStartup(.firstCode) }
             observer?.generated(frame.codes, at: codes.count)
             codes.append(frame.codes)
             if request.streaming {

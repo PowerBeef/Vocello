@@ -177,6 +177,18 @@ final class Metal4SynthesisDiagnostics: Sendable {
     private let captureRequested: Bool
     private let runID: String?
 
+    static func forRequest(
+        _ request: GenerationRequest, recorder: NativeTelemetryRecorder?, support: DiagnosticAppSupportBox?
+    ) -> Metal4SynthesisDiagnostics? {
+        recorder.map {
+            Metal4SynthesisDiagnostics(
+                clock: $0.clock,
+                captureRequested: request.captureCodecTrace == true && support != nil,
+                captureRejectedAudio: request.captureRejectedAudio == true && support != nil
+            )
+        }
+    }
+
     init(
         clock: NativeTelemetryClock, captureRequested: Bool, captureRejectedAudio: Bool = false,
         environment: [String: String]? = nil
@@ -842,6 +854,7 @@ enum Metal4GenerationBridge {
         telemetrySampler: NativeTelemetrySampler? = nil,
         telemetryTerminalPolicy: NativeTelemetryTerminalPolicy = .publish,
         diagnosticAppSupportBox: DiagnosticAppSupportBox? = nil,
+        loadObservations: Metal4SynthesisDiagnostics? = nil,
         streamingOverride: Bool? = nil,
         skipOneOffValidation: Bool = false
     ) async throws -> PreparedSynthesisItem {
@@ -877,13 +890,9 @@ enum Metal4GenerationBridge {
         var normalizedReferenceAudioDigest: String?
         var clonePromptCacheHit: Bool?
         var clonePrompt: Metal4Qwen3VoiceClonePrompt?
-        let observations = telemetryRecorder.map {
-            Metal4SynthesisDiagnostics(
-                clock: $0.clock,
-                captureRequested: request.captureCodecTrace == true && diagnosticAppSupportBox != nil,
-                captureRejectedAudio: request.captureRejectedAudio == true && diagnosticAppSupportBox != nil
-            )
-        }
+        let observations = loadObservations ?? Metal4SynthesisDiagnostics.forRequest(
+            request, recorder: telemetryRecorder, support: diagnosticAppSupportBox
+        )
 
         if case .clone(let reference) = request.payload {
             if !skipOneOffValidation {

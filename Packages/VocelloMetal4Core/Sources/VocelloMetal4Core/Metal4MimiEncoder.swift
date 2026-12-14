@@ -179,7 +179,9 @@ public final class Metal4MimiEncoder {
         ropeTheta: Float = 10_000.0,
         headDim: Int = 64
     ) throws {
-        let mapped = try MappedSafetensors(url: weightsURL, device: runtime.device)
+        let mapped = try MappedSafetensors(
+            file: SafetensorsFile(url: weightsURL), device: runtime.device, tensorPrefix: "encoder."
+        )
         try self.init(
             mapped: mapped,
             runtime: runtime,
@@ -466,6 +468,7 @@ public final class Metal4MimiEncoder {
             }
         )
         self.residencySet = try runtime.makeResidencySet(buffers: [mapped.buffer], label: "Vocello.MimiEnc.Residency")
+        runtime.observeCreatedBuffer()
         runtime.attachResidencySet(self.residencySet)
         mapped.retainResidency()
     }

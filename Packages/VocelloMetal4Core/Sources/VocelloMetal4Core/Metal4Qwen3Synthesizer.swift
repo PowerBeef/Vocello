@@ -187,6 +187,8 @@ public final class Metal4Qwen3Synthesizer {
         public let mimiEncoderSplitHalfRotary: Bool
         public let loadSpeakerEncoder: Bool
         public let loadSpeechTokenizerEncoder: Bool
+        /// Only request the Mimi encoder mapping while encoding a reference.
+        public let deferSpeechTokenizerEncoder: Bool
         public let audioSealWeightsURL: URL?
         public let maxPrimedDecoderCacheEntries: Int
         public let maxPrimedDecoderCacheBytes: Int
@@ -199,6 +201,7 @@ public final class Metal4Qwen3Synthesizer {
             mimiEncoderSplitHalfRotary: Bool = false,
             loadSpeakerEncoder: Bool = false,
             loadSpeechTokenizerEncoder: Bool = false,
+            deferSpeechTokenizerEncoder: Bool = false,
             audioSealWeightsURL: URL? = nil,
             maxPrimedDecoderCacheEntries: Int = LoadOptions.defaultMaxPrimedDecoderCacheEntries,
             maxPrimedDecoderCacheBytes: Int = LoadOptions.defaultMaxPrimedDecoderCacheBytes,
@@ -210,6 +213,7 @@ public final class Metal4Qwen3Synthesizer {
             self.mimiEncoderSplitHalfRotary = mimiEncoderSplitHalfRotary
             self.loadSpeakerEncoder = loadSpeakerEncoder
             self.loadSpeechTokenizerEncoder = loadSpeechTokenizerEncoder
+            self.deferSpeechTokenizerEncoder = deferSpeechTokenizerEncoder
             self.audioSealWeightsURL = audioSealWeightsURL
             self.maxPrimedDecoderCacheEntries = maxPrimedDecoderCacheEntries
             self.maxPrimedDecoderCacheBytes = maxPrimedDecoderCacheBytes
@@ -224,6 +228,9 @@ public final class Metal4Qwen3Synthesizer {
     public let talker: Metal4TalkerEngine
     public let mimiDecoder: Metal4MimiDecoder
     public let mimiEncoder: Metal4MimiEncoder?
+    private var makeReferenceEncoder: (() throws -> Metal4MimiEncoder)?
+    private(set) var activeReferenceEncoder: Metal4MimiEncoder?
+    public var canEncodeReference: Bool { mimiEncoder != nil || makeReferenceEncoder != nil }
     public let speakerEncoder: Metal4SpeakerEncoder?
     public let audioSeal: Metal4AudioSealGenerator?
     public let promptAssembler: Metal4Qwen3PromptAssembler
@@ -241,7 +248,7 @@ public final class Metal4Qwen3Synthesizer {
 
     /// Loads a prepared `PowerBeef02/*-hybrid-attn` model directory zero-copy, sharing one
     /// `MappedSafetensors` for `model.safetensors` across Talker + SpeakerEncoder and one
-    /// `MappedSafetensors` for `speech_tokenizer/model.safetensors` across MimiDecoder + MimiEncoder.
+    /// descriptor for the speech tokenizer. The derived decoder needs no source GPU buffer.
     public convenience init(
         modelDirectory: URL,
         tokenizer: any Metal4TextTokenizer,
@@ -256,7 +263,14 @@ public final class Metal4Qwen3Synthesizer {
             .appendingPathComponent("model.safetensors")
 
         let talkerMapped = try MappedSafetensors(url: talkerWeightsURL, device: rt.device)
-        let speechTokMapped = try MappedSafetensors(url: speechTokWeightsURL, device: rt.device)
+        let speechFile = try SafetensorsFile(url: speechTokWeightsURL)
+        let decoderSource: any SafetensorsSource
+        switch options.mimiDecoderWeightPrecision {
+        case .derivedFP16Cache:
+            decoderSource = speechFile
+        case .fp32:
+            decoderSource = try MappedSafetensors(file: speechFile, device: rt.device)
+        }
 
         let tc = config.talkerConfig
         let codecVocabSize = tc.vocabSize > 1_024 ? tc.vocabSize - 1_024 : tc.vocabSize
@@ -272,25 +286,26 @@ public final class Metal4Qwen3Synthesizer {
             kvCachePrecision: options.kvCachePrecision
         )
         let mimiDecoder = try Metal4MimiDecoder(
-            mapped: speechTokMapped,
+            source: decoderSource,
             runtime: rt,
             slidingWindow: options.mimiDecoderSlidingWindow,
             weightPrecision: options.mimiDecoderWeightPrecision
         )
-        let mimiEncoder: Metal4MimiEncoder?
-        if options.loadSpeechTokenizerEncoder {
-            let encHidden = speechTokMapped.tensors["encoder.encoder_transformer.layers.0.self_attn.q_proj.weight"]?.shape.first ?? 64
+        let buildEncoder = {
+            let speechTokMapped = try (decoderSource as? MappedSafetensors)
+                ?? MappedSafetensors(file: speechFile, device: rt.device, tensorPrefix: "encoder.")
+            let encHidden = speechFile.tensors["encoder.encoder_transformer.layers.0.self_attn.q_proj.weight"]?.shape.first ?? 64
             let encHeadDim = min(64, max(2, encHidden))
-            mimiEncoder = try Metal4MimiEncoder(
+            return try Metal4MimiEncoder(
                 mapped: speechTokMapped,
                 runtime: rt,
                 validNumQuantizers: tc.numCodeGroups,
                 splitHalfRotary: options.mimiEncoderSplitHalfRotary,
                 headDim: encHeadDim
             )
-        } else {
-            mimiEncoder = nil
         }
+        let eager = options.loadSpeechTokenizerEncoder && !options.deferSpeechTokenizerEncoder
+        let mimiEncoder = eager ? try buildEncoder() : nil
         let speakerEncoder: Metal4SpeakerEncoder?
         if options.loadSpeakerEncoder, talkerMapped.tensors["speaker_encoder.blocks.0.conv.weight"] != nil {
             speakerEncoder = try Metal4SpeakerEncoder(mapped: talkerMapped, runtime: rt)
@@ -317,6 +332,9 @@ public final class Metal4Qwen3Synthesizer {
             maxPrimedDecoderCacheBytes: options.maxPrimedDecoderCacheBytes,
             maxPrefixCacheEntries: options.maxPrefixCacheEntries
         )
+        if options.loadSpeechTokenizerEncoder, options.deferSpeechTokenizerEncoder {
+            makeReferenceEncoder = buildEncoder
+        }
     }
 
     /// Dependency-injected initializer for synthetic unit tests and custom component composition.
@@ -361,6 +379,7 @@ public final class Metal4Qwen3Synthesizer {
         talker.hibernate()
         mimiDecoder.hibernate()
         mimiEncoder?.hibernate()
+        releaseReferenceEncoderWhenIdle()
         speakerEncoder?.hibernate()
         audioSeal?.hibernate()
         isHibernated = true
@@ -393,6 +412,34 @@ public final class Metal4Qwen3Synthesizer {
 
     // MARK: - Voice Clone Conditioning Extraction (G-07 + ECAPA + Mimi Encoder)
 
+    /// Cached and speaker-only requests never enter this method. A successful encode has
+    /// waited for the submission. On timeout the runtime retains the in-flight resources.
+    public func encodeReference(
+        monoPCM: [Float], beforeSubmit: () throws -> Void = {}
+    ) throws -> Metal4MimiEncoder.EncodedCodes {
+        if let mimiEncoder {
+            return try mimiEncoder.encode(monoPCM: monoPCM, beforeSubmit: beforeSubmit)
+        }
+        guard let makeReferenceEncoder else {
+            throw Metal4Error.invalidInput("Speech tokenizer encoder is unavailable.")
+        }
+        try runtime.requireIdle()
+        return try autoreleasepool {
+            let encoder = try activeReferenceEncoder ?? makeReferenceEncoder()
+            activeReferenceEncoder = encoder
+            defer { releaseReferenceEncoderWhenIdle() }
+            return try encoder.encode(monoPCM: monoPCM, beforeSubmit: beforeSubmit)
+        }
+    }
+
+    private func releaseReferenceEncoderWhenIdle() {
+        guard activeReferenceEncoder != nil else { return }
+        runtime.drainCompletedSubmissions()
+        if !runtime.hasInFlightSubmissions {
+            activeReferenceEncoder = nil
+        }
+    }
+
     /// Extracts a portable `Metal4Qwen3VoiceClonePrompt` from mono 24 kHz reference audio.
     ///
     /// Matches shipped `VocelloQwen3Core` G-07 / RF-52: edge silence trim + fade applies ONLY
@@ -414,7 +461,7 @@ public final class Metal4Qwen3Synthesizer {
             throw Metal4Error.invalidInput("trailingSilenceSamples must be >= 0.")
         }
         if iclMode {
-            guard mimiEncoder != nil else {
+            guard canEncodeReference else {
                 throw Metal4Error.invalidInput("Speech tokenizer encoder is not loaded for ICL voice cloning.")
             }
             guard let refText,
@@ -440,12 +487,12 @@ public final class Metal4Qwen3Synthesizer {
             speakerEmbedding = nil
         }
 
-        if iclMode, let mimiEncoder, let refText {
+        if iclMode, let refText {
             let encInput = Metal4Qwen3ReferenceAudio.encoderInput(
                 conditioned,
                 trailingSilenceSamples: trailingSilenceSamples
             )
-            let encoded = try mimiEncoder.encode(monoPCM: encInput, beforeSubmit: beforeSubmit)
+            let encoded = try encodeReference(monoPCM: encInput, beforeSubmit: beforeSubmit)
             return Metal4Qwen3VoiceClonePrompt(
                 speakerEmbedding: speakerEmbedding,
                 refCodes: encoded.codes,

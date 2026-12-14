@@ -129,6 +129,22 @@ enum IOSPullableDiagnosticsMirror {
         }
     }
 
+    /// Complete the export before publishing the sentinel. Preserve the global mirror
+    /// for existing consumers. The one-take engine probe can collect its own tiny
+    /// subtree instead of downloading every prior run over the wireless link.
+    static func syncTerminalTelemetry(
+        generationID: String, from sourceRoot: URL, into pullableRoot: URL,
+        runID: String, singleTakePassed: Bool
+    ) {
+        syncGenerationTelemetry(generationID: generationID, from: sourceRoot, into: pullableRoot, runID: runID)
+        guard singleTakePassed, runID.hasPrefix("ios-engine-"),
+              StartupReliabilityDiagnosticEvidence.isValidRunID(runID) else { return }
+        syncGenerationTelemetry(
+            generationID: generationID, from: sourceRoot,
+            into: pullableRoot.appendingPathComponent(runID, isDirectory: true), runID: runID
+        )
+    }
+
     /// Diagnostic-only copy of an already published file, before test-owned
     /// History cleanup. No decoding, normalization, model residency or source
     /// removal. The engine's existing samplingWAVDigest authenticates it later.

@@ -1150,6 +1150,7 @@ public final class Metal4TalkerEngine {
     }
 
     var allocatedKVCapacity: Int { decodeState?.kvCapacity ?? 0 }
+    var kvResidencyForTesting: (any MTLResidencySet)? { decodeState?.kvResidency }
     var kvBuffersForTesting: [any MTLBuffer] {
         guard let decodeState else { return [] }
         return decodeState.talkerKCaches + decodeState.talkerVCaches

@@ -59,6 +59,119 @@ public struct SafetensorsTensorView: Sendable, Equatable {
     }
 }
 
+/// Both sources address the same on-disk bytes. The decoder can read its small
+/// descriptors and fingerprint slices without a GPU address for the original file.
+protocol SafetensorsSource: AnyObject {
+    var fileByteLength: Int { get }
+    var dataStart: Int { get }
+    var tensors: [String: SafetensorsTensorView] { get }
+    func tensor(_ name: String) throws -> SafetensorsTensorView
+    func readBytes(at offset: Int, count: Int) throws -> Data
+    func withSourceMapping(_ body: (UnsafeRawPointer) throws -> Void) throws
+}
+
+/// Keep one descriptor from header validation to the last read. Construction,
+/// file I/O and GPU mapping are confined to the serial engine owner.
+final class SafetensorsFile: SafetensorsSource {
+    let url: URL
+    let fileByteLength: Int
+    let dataStart: Int
+    let tensors: [String: SafetensorsTensorView]
+    private let handle: FileHandle
+    private let metadata: stat
+    fileprivate var descriptor: Int32 { handle.fileDescriptor }
+
+    init(url: URL) throws {
+        let fileName = url.lastPathComponent
+        let fd = unsafe open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else {
+            throw Metal4Error.ioFailed(fileName: fileName, posixErrno: errno)
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var st = stat()
+        guard unsafe fstat(fd, &st) == 0 else {
+            throw Metal4Error.ioFailed(fileName: fileName, posixErrno: errno)
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size >= 8, let fileLen = Int(exactly: st.st_size) else {
+            throw Metal4Error.invalidSafetensors("\(fileName) requires a regular file of at least 8 bytes.")
+        }
+        let lengthBytes = try Self.read(handle, at: 0, count: 8, name: fileName)
+        let length = unsafe lengthBytes.withUnsafeBytes { UInt64(littleEndian: unsafe $0.loadUnaligned(as: UInt64.self)) }
+        guard length > 0, length <= 64 * 1_024 * 1_024, length <= UInt64(fileLen - 8),
+              let count = Int(exactly: length) else {
+            throw Metal4Error.invalidSafetensors(
+                "\(fileName) has invalid header length \(length) for file size \(fileLen)."
+            )
+        }
+        self.url = url
+        self.fileByteLength = fileLen
+        self.dataStart = count + 8
+        self.metadata = st
+        self.handle = handle
+        self.tensors = try MappedSafetensors.parseHeader(
+            headerData: Self.read(handle, at: 8, count: count, name: fileName),
+            dataStart: count + 8, fileLength: fileLen, fileName: fileName
+        )
+        try checkUnchanged()
+    }
+
+    private static func read(_ file: FileHandle, at offset: Int, count: Int, name: String) throws -> Data {
+        do {
+            try file.seek(toOffset: UInt64(offset))
+            var bytes = Data()
+            while bytes.count < count {
+                guard let more = try file.read(upToCount: count - bytes.count), !more.isEmpty else {
+                    throw Metal4Error.invalidSafetensors("Short read from \(name).")
+                }
+                if more.count == count { return more }
+                bytes.append(more)
+            }
+            return bytes
+        } catch let error as Metal4Error {
+            throw error
+        } catch {
+            throw Metal4Error.ioFailed(fileName: name, posixErrno: EIO)
+        }
+    }
+
+    func tensor(_ name: String) throws -> SafetensorsTensorView {
+        guard let view = tensors[name] else { throw Metal4Error.missingTensor(name) }
+        return view
+    }
+
+    func checkUnchanged() throws {
+        var now = stat()
+        guard unsafe fstat(descriptor, &now) == 0,
+              now.st_size == metadata.st_size,
+              now.st_mtimespec.tv_sec == metadata.st_mtimespec.tv_sec,
+              now.st_mtimespec.tv_nsec == metadata.st_mtimespec.tv_nsec,
+              now.st_ctimespec.tv_sec == metadata.st_ctimespec.tv_sec,
+              now.st_ctimespec.tv_nsec == metadata.st_ctimespec.tv_nsec else {
+            throw Metal4Error.invalidSafetensors("Weight source changed during loading.")
+        }
+    }
+
+    func readBytes(at offset: Int, count: Int) throws -> Data {
+        guard offset >= 0, count >= 0, offset <= fileByteLength, count <= fileByteLength - offset else {
+            throw Metal4Error.invalidSafetensors("Weight read outside file.")
+        }
+        return try Self.read(handle, at: offset, count: count, name: url.lastPathComponent)
+    }
+
+    /// Cold build only. A borrowed CPU view cannot outlive the synchronous conversion.
+    func withSourceMapping(_ body: (UnsafeRawPointer) throws -> Void) throws {
+        try checkUnchanged()
+        guard let address = unsafe mmap(nil, fileByteLength, PROT_READ, MAP_SHARED, descriptor, 0),
+              unsafe address != MAP_FAILED else {
+            throw Metal4Error.ioFailed(fileName: url.lastPathComponent, posixErrno: errno)
+        }
+        defer { _ = unsafe munmap(address, fileByteLength) }
+        try unsafe body(address)
+        try checkUnchanged()
+    }
+}
+
 /// Zero-copy read-only safetensors mapping backed by `mmap(PROT_READ, MAP_SHARED)` and
 /// `MTLDevice.makeBuffer(bytesNoCopy:)`.
 ///
@@ -72,11 +185,10 @@ public struct SafetensorsTensorView: Sendable, Equatable {
 /// buffers. Callers must ensure all GPU submissions referencing `buffer` have completed
 /// (and `residencySet` has been detached from any `MTL4CommandQueue`) before releasing
 /// `MappedSafetensors`.
-public final class MappedSafetensors {
-    /// Hard cap on JSON header size (64 MiB) to reject corrupt or hostile files early.
-    private static let maxHeaderBytes: UInt64 = 64 * 1024 * 1024
-
+public final class MappedSafetensors: SafetensorsSource {
     public let url: URL
+    /// File byte range represented by this view, excluding trailing page padding.
+    let fileOffset: Int
     public let fileByteLength: Int
     public let mappedByteLength: Int
     public let dataStart: Int
@@ -108,34 +220,46 @@ public final class MappedSafetensors {
         return length
     }
 
-    public init(url: URL, device: any MTLDevice) throws {
-        self.url = url
-        let fileName = url.lastPathComponent
-        let fd = unsafe open(url.path, O_RDONLY | O_CLOEXEC)
-        guard fd >= 0 else {
-            throw Metal4Error.ioFailed(fileName: fileName, posixErrno: errno)
-        }
-        // POSIX/Darwin mmap retains the underlying vnode independently of fd.
-        defer { _ = close(fd) }
+    public convenience init(url: URL, device: any MTLDevice) throws {
+        try self.init(file: SafetensorsFile(url: url), device: device)
+    }
 
-        var st = stat()
-        guard unsafe fstat(fd, &st) == 0 else {
-            throw Metal4Error.ioFailed(fileName: fileName, posixErrno: errno)
+    init(file: SafetensorsFile, device: any MTLDevice, tensorPrefix: String? = nil) throws {
+        try file.checkUnchanged()
+        self.url = file.url
+        let fileName = file.url.lastPathComponent
+        let alignment = Int(getpagesize())
+        if let prefix = tensorPrefix {
+            let selected = file.tensors.filter { $0.key.hasPrefix(prefix) }
+            // parseHeader has already checked each absolute end against fileByteLength.
+            guard !prefix.isEmpty, let first = selected.values.map(\.byteOffset).min(),
+                  let end = selected.values.map({ $0.byteOffset + $0.byteLength }).max(),
+                  first >= file.dataStart, end > first, end <= file.fileByteLength else {
+                throw Metal4Error.invalidSafetensors("Missing or empty tensor range.")
+            }
+            let start = first - first % alignment
+            self.fileOffset = start
+            self.fileByteLength = end - start
+            self.dataStart = first - start
+            self.tensors = selected.mapValues { view in
+                SafetensorsTensorView(
+                    name: view.name, dtype: view.dtype, shape: view.shape,
+                    byteOffset: view.byteOffset - start, byteLength: view.byteLength,
+                    elementCount: view.elementCount
+                )
+            }
+        } else {
+            self.fileOffset = 0
+            self.fileByteLength = file.fileByteLength
+            self.dataStart = file.dataStart
+            self.tensors = file.tensors
         }
-        guard (st.st_mode & S_IFMT) == S_IFREG else {
-            throw Metal4Error.invalidSafetensors("\(fileName) is not a regular file.")
-        }
-        guard st.st_size >= 8, let fileLen = Int(exactly: st.st_size) else {
-            throw Metal4Error.invalidSafetensors("\(fileName) has invalid size \(st.st_size).")
-        }
-        self.fileByteLength = fileLen
-
         let alignedLen = try Self.bufferLength(
-            byteCount: fileLen, alignment: Int(getpagesize()), deviceLimit: device.maxBufferLength
+            byteCount: fileByteLength, alignment: alignment, deviceLimit: device.maxBufferLength
         )
         self.mappedByteLength = alignedLen
 
-        guard let mappedPtr = unsafe mmap(nil, alignedLen, PROT_READ, MAP_SHARED, fd, 0),
+        guard let mappedPtr = unsafe mmap(nil, alignedLen, PROT_READ, MAP_SHARED, file.descriptor, off_t(fileOffset)),
               unsafe mappedPtr != MAP_FAILED else {
             throw Metal4Error.ioFailed(fileName: fileName, posixErrno: errno)
         }
@@ -159,26 +283,20 @@ public final class MappedSafetensors {
         mtlBuf.label = "Vocello.MappedSafetensors.\(fileName)"
         self.buffer = mtlBuf
 
-        let rawHeaderLen = UInt64(littleEndian: unsafe mappedPtr.loadUnaligned(as: UInt64.self))
-        let maxRemaining = UInt64(fileLen - 8)
-        guard rawHeaderLen > 0,
-              rawHeaderLen <= Self.maxHeaderBytes,
-              rawHeaderLen <= maxRemaining,
-              let headerByteCount = Int(exactly: rawHeaderLen) else {
-            throw Metal4Error.invalidSafetensors(
-                "\(fileName) has invalid header length \(rawHeaderLen) for file size \(fileLen)."
-            )
-        }
-        let dataStartOffset = 8 + headerByteCount
-        self.dataStart = dataStartOffset
+        try file.checkUnchanged()
+    }
 
-        let headerData = unsafe Data(bytes: mappedPtr.advanced(by: 8), count: headerByteCount)
-        self.tensors = try Self.parseHeader(
-            headerData: headerData,
-            dataStart: dataStartOffset,
-            fileLength: fileLen,
-            fileName: fileName
-        )
+    func readBytes(at offset: Int, count: Int) throws -> Data {
+        guard offset >= 0, count >= 0, offset <= fileByteLength, count <= fileByteLength - offset else {
+            throw Metal4Error.invalidSafetensors("Weight read outside buffer.")
+        }
+        return unsafe Data(bytes: buffer.contents().advanced(by: offset), count: count)
+    }
+
+    func withSourceMapping(_ body: (UnsafeRawPointer) throws -> Void) throws {
+        try withExtendedLifetime(buffer) {
+            try unsafe body(buffer.contents())
+        }
     }
 
     public func tensor(_ name: String) throws -> SafetensorsTensorView {

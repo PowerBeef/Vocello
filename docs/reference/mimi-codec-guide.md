@@ -62,12 +62,22 @@ decoded. Non-streaming output still uses incremental decoder state in blocks of 
 defaults to FP32 in isolation. The 4.0 host selects a derived FP16 cache and no decoder
 sliding-window override. The cache is self-contained as of format v2. It packs dense
 matrices in FP16 and retains auxiliary tensors such as codebooks, biases and norms in FP32.
-The decoder can release its source buffer. A loaded clone encoder can still need that source.
+The derived decoder opens a file descriptor and reads the header, source fingerprint
+slices and SnakeBeta arrays. A cache miss also uses a temporary read-only CPU mapping
+for conversion. Neither operation creates a Metal buffer for the original file.
+An FP32 decoder still owns a full GPU mapping. With derived decoding, the host
+opens a separate view from the page containing the first encoder tensor through
+the page containing the last. Only transcript-backed extraction and diagnostic
+codec replay request that mapping. A cached prompt and speaker-only extraction
+skip it. Normal completion releases the encoder after the last submission.
+The descriptor stays with the loaded model so a changed source can be rejected.
 
 [`Metal4MimiDerivedWeightsCache`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDerivedWeightsCache.swift)
 writes a unique temporary file and renames it into the backup-excluded `Vocello/DerivedWeights`
 cache. It maps the result read-only. Source identity, layout, bounds, metadata and tensor
-boundary slices are checked on open. Those checks are distinct from the full model-download
+boundary slices are checked on open. The byte layout must match the one the writer
+would produce, including all padding and tensor offsets. The boundary hash cannot
+detect every change inside a large tensor. It is distinct from the full model-download
 SHA-256 receipts. A stale or invalid cache can be rebuilt locally. Do not edit or replace the
 downloaded tokenizer to diagnose a cache miss.
 

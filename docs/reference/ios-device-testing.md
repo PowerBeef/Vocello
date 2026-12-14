@@ -189,6 +189,12 @@ unchanged fixtures across Custom, Design, both Clone paths, cold and warm
 starts, long sessions, interruption recovery, playback, pressure and energy.
 Repeat this on more than one physical unit before revisiting eligibility.
 
+For a successful single-take engine benchmark the app writes the matching
+engine and app rows and their sample sidecars beside the WAV before it writes
+the completion sentinel. The first wireless pull can then validate just that
+run. Older builds without the run's engine log still require a larger transfer.
+Keep failed and multi-take evidence intact.
+
 Each local hardware probe requests seed `19790615`. For Clone, supply the
 enrolled synthetic fixture with `--voice-id` and set both
 `QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256` and

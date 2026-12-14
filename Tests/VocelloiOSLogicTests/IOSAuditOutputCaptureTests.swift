@@ -79,6 +79,45 @@ final class IOSAuditOutputCaptureTests: XCTestCase {
         }
     }
 
+    func testSingleTakeEnginePullIncludesOnlyItsOwnTelemetryAndSamples() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("group")
+        let target = root.appendingPathComponent("pull")
+        let run = "ios-engine-20261214-012345-12345678"
+        let id = UUID()
+        let unrelated = UUID()
+        let owned = row(id, run: run)
+        let sample = "samples-\(id.uuidString).jsonl"
+        let historical = "samples-\(unrelated.uuidString).jsonl"
+        for layer in ["app", "engine"] {
+            let dir = source.appendingPathComponent(layer)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data((row(unrelated) + owned).utf8).write(to: dir.appendingPathComponent("generations.jsonl"))
+            try Data(layer.utf8).write(to: dir.appendingPathComponent(sample))
+            try Data([0]).write(to: dir.appendingPathComponent(historical))
+        }
+        func export(_ name: String, single: Bool) {
+            IOSPullableDiagnosticsMirror.syncTerminalTelemetry(
+                generationID: id.uuidString, from: source, into: target, runID: name, singleTakePassed: single
+            )
+        }
+        let scoped = target.appendingPathComponent(run)
+        export(run, single: false)
+        XCTAssertFalse(fm.fileExists(atPath: scoped.path))
+        export(run, single: true)
+        export(run, single: true)
+        for mirror in [target, scoped] {
+            for layer in ["app", "engine"] {
+                let dir = mirror.appendingPathComponent(layer)
+                XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("generations.jsonl")), Data(owned.utf8))
+                XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent(sample)), Data(layer.utf8))
+                XCTAssertFalse(fm.fileExists(atPath: dir.appendingPathComponent(historical).path))
+            }
+        }
+    }
+
     func testMixedOwnersNeverShareASampleSidecar() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

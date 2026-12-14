@@ -601,6 +601,30 @@ public final class Metal4Runtime {
         attachedResidencySets.count
     }
 
+    /// Read-only ownership probe. Contains neither strong Metal references nor persistent
+    /// identifiers. Taking a snapshot must never advance a fence or trigger a drain.
+    struct OwnershipSnapshot {
+        let committed: UInt64
+        let signaled: UInt64
+        let feedback: UInt64
+        let slots: [UInt64]
+        let retained: Set<ObjectIdentifier>
+        let attached: Set<ObjectIdentifier>
+        let retiring: Set<ObjectIdentifier>
+    }
+
+    var ownershipForTesting: OwnershipSnapshot {
+        OwnershipSnapshot(
+            committed: lastCommittedEventValue, signaled: sharedEvent.signaledValue,
+            feedback: feedbackTracker.completedSequence, slots: slots.map(\.lastEventValue),
+            retained: Set(inFlightSubmissions.flatMap { entry in
+                entry.buffers.map { ObjectIdentifier($0) }
+            }),
+            attached: Set(attachedResidencySets.keys),
+            retiring: Set(pendingDetachResidencySets.map { ObjectIdentifier($0.set) })
+        )
+    }
+
     public func drainCompletedSubmissions() {
         drainCompletedInFlightResources()
     }

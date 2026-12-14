@@ -254,6 +254,7 @@ actor Metal4SpeechEngineActor {
             mimiEncoderSplitHalfRotary: splitHalfRotary,
             loadSpeakerEncoder: loadsCloneEncoders,
             loadSpeechTokenizerEncoder: loadsCloneEncoders,
+            deferSpeechTokenizerEncoder: loadsCloneEncoders,
             audioSealWeightsURL: nil
         )
         let loaded = try Metal4Qwen3Synthesizer(
@@ -513,7 +514,7 @@ actor Metal4SpeechEngineActor {
         guard let synth = synthesizer else {
             throw VocelloQwen3EngineError.noLoadedModel
         }
-        guard let mimiEncoder = synth.mimiEncoder else {
+        guard synth.canEncodeReference else {
             throw VocelloQwen3EngineError.speechTokenizerEncoderUnavailable
         }
         if synth.isHibernated {
@@ -527,7 +528,9 @@ actor Metal4SpeechEngineActor {
             encInput = samples
         }
         try Task.checkCancellation()
-        let encoded = try mimiEncoder.encode(monoPCM: encInput)
+        let encoded = try synth.encodeReference(monoPCM: encInput, beforeSubmit: {
+            try Task.checkCancellation()
+        })
         try Task.checkCancellation()
         let qCount = encoded.numQuantizers
         guard encoded.frameCount > 0, qCount > 0 else {

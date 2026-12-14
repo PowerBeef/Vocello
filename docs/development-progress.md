@@ -110,6 +110,29 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   and 2,496 MiB for the four ordinary takes. Corresponding peak sampled footprints
   were 234, 244, 360 and 234 MiB. These controls establish a baseline for the phone.
   They do not establish a speed gain or qualify other devices.
+- **Production controls at `40e12d04`.** All 80 installed and synthetic Metal
+  tests passed (`E4wSM6Jk`). The first-frame predictor reproduced the generated
+  codes and its isolated upper median over 16 calls was 7.99 ms. Restoring after
+  a 25+1 prime reproduced all 50 subsequent groups of decoder samples bit for bit.
+  The normal Mac memory (`965c81c4`, 11 takes) and engine (`c1672db3`, 29 takes)
+  probes matched the earlier controls on all seven comparisons per take. Nine
+  900-character cases including streaming, whole-output and a 49.28-second
+  reference matched their original outputs with no marking-peak failures.
+  These are local optimized comparisons. The long cases use iPhone policy on Mac.
+- **Decoder and encoder memory.** The derived v2 decoder now reads the validated
+  source header, identity slices and small auxiliary values without a full source
+  Metal buffer. Only a cache rebuild needs the temporary CPU mapping. The hosted
+  transcript-backed Clone path maps the encoder range on demand. A successful
+  reference encode retires the mapping after GPU completion. The speaker-only
+  path skips this view. Keep published model files, cache format, precision and
+  fallback checks intact. Test history growth with weak buffer and residency-set
+  witnesses before changing the history allocation strategy.
+- **Wireless transfer.** For a successful single-take iPhone engine check the mirror
+  exports the two telemetry layers inside the current run before its completion
+  sentinel. Replaying the five `1c7e8ef9` fixtures with those files alone preserved
+  the selected telemetry digest, samples, memory, hardware and audio evidence.
+  The run used 0.60–0.70 MiB instead of 29.9–30.4 MiB with history. Verify the
+  actual transfer on the next wireless check.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

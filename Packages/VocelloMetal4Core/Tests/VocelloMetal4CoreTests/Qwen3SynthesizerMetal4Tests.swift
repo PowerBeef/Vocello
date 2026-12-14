@@ -1462,6 +1462,43 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         ))
         XCTAssertEqual(dirRes2.codes, dirRes.codes)
         XCTAssertEqual(dirRes2.audio, dirRes.audio)
+        try verifyDeferredEncoder(modelDir, runtime: runtime, samples: dirRef, expected: dirPrompt)
+    }
+
+    private func verifyDeferredEncoder(
+        _ model: URL, runtime: Metal4Runtime, samples: [Float], expected: Metal4Qwen3VoiceClonePrompt
+    ) throws {
+        let synth = try Metal4Qwen3Synthesizer(
+            modelDirectory: model, tokenizer: SyntheticChatTokenizer(vocabSize: 64), runtime: runtime,
+            options: .init(
+                kvCachePrecision: .fp32,
+                mimiDecoderWeightPrecision: .derivedFP16Cache(directoryURL: model.appendingPathComponent("derived-cache")),
+                loadSpeakerEncoder: true, loadSpeechTokenizerEncoder: true, deferSpeechTokenizerEncoder: true
+            )
+        )
+        XCTAssertTrue(synth.canEncodeReference)
+        XCTAssertNil(synth.mimiEncoder)
+        let baseline = runtime.attachedResidencySetCount
+        let speaker = try synth.extractVoiceClonePrompt(referenceAudio24kHz: samples, iclMode: false)
+        XCTAssertEqual(speaker.speakerEmbedding, expected.speakerEmbedding)
+        XCTAssertNil(speaker.refCodes)
+        XCTAssertNil(synth.activeReferenceEncoder)
+        XCTAssertEqual(runtime.attachedResidencySetCount, baseline)
+        XCTAssertThrowsError(try synth.encodeReference(monoPCM: samples, beforeSubmit: {
+            XCTAssertNotNil(synth.activeReferenceEncoder)
+            throw CancellationError()
+        })) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertNil(synth.activeReferenceEncoder)
+        XCTAssertEqual(runtime.attachedResidencySetCount, baseline)
+        for _ in 0 ..< 2 {
+            let prompt = try synth.extractVoiceClonePrompt(
+                referenceAudio24kHz: samples, refText: expected.refText, iclMode: true, trimAndFadeEdges: false
+            )
+            XCTAssertEqual(prompt, expected)
+            XCTAssertNil(synth.activeReferenceEncoder)
+            XCTAssertEqual(runtime.attachedResidencySetCount, baseline)
+            XCTAssertNoThrow(try runtime.requireIdle())
+        }
     }
 
     func testSyntheticStreamingOverlapParityCancellationAndEOSUnwind() throws {

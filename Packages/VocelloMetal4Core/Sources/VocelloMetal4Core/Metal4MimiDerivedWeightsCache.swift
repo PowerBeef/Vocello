@@ -11,15 +11,15 @@ import Metal
 /// into NAX/SIMD-contiguous `[K, outChannels, inChannels]` IEEE `Float16` layout, alongside
 /// verbatim bit-identical FP32 copies of all remaining decoder tensors (RVQ codebooks, biases,
 /// norms, layer-scales, depthwise conv, and `outputConv`). Because every decoder tensor lives in
-/// this single `MAP_SHARED` file (~236 MB), `Metal4MimiDecoder` releases the 682 MB source
-/// `speech_tokenizer/model.safetensors` `MTLBuffer` immediately after init (`-446 MB` GPU
-/// working set and `-682 MB` `MTLDevice.currentAllocatedSize` when the encoder is not loaded).
+/// this single file, a warm decoder only reads the source header, fingerprint slices
+/// and the small SnakeBeta arrays. Cold conversion borrows a read-only CPU mapping.
 ///
 /// Memory and App Store compliance:
 /// - Stored under `Library/Caches/...` with `NSURLIsExcludedFromBackupKey = true` (Guideline 2.23).
 /// - Built atomically via a unique temp file + `fsync` + checked `close` + `rename`, using a
 ///   bounded 4 MiB staging buffer, then opened `O_RDONLY` + `mmap(PROT_READ, MAP_SHARED)` with
-///   `deallocator: { munmap }` (`0 B` added dirty `phys_footprint`; clean pages reclaimable).
+///   `deallocator: { munmap }`. Clean file-backed pages are reclaimable. Measure the
+///   process footprint separately from the allocation size.
 /// - Metadata and per-tensor boundary payload slices (first and last 4 KiB of every tensor)
 ///   are covered by a SHA-256 integrity digest verified on every open so torn writes or
 ///   corrupted files fail closed and atomically rebuild.
@@ -95,50 +95,67 @@ internal final class Metal4MimiDerivedWeightsCache {
     }
 
     static func openOrBuild(
-        mapped: MappedSafetensors,
+        mapped: any SafetensorsSource,
         specs: [TensorSpec],
         directoryURL: URL,
         device: any MTLDevice
+    ) throws -> Metal4MimiDerivedWeightsCache {
+        try unsafe openOrBuild(mapped: mapped, specs: specs, directoryURL: directoryURL, device: device) { fd, length in
+            unsafe mmap(nil, length, PROT_READ, MAP_SHARED, fd, 0)
+        }
+    }
+
+    // A successful mapping transfers ownership to the loader. The callback must
+    // return a read-only mmap of this descriptor, or the syscall failure result.
+    static func openOrBuild(
+        mapped: any SafetensorsSource, specs: [TensorSpec], directoryURL: URL, device: any MTLDevice,
+        mapCache: (Int32, Int) -> UnsafeMutableRawPointer?
     ) throws -> Metal4MimiDerivedWeightsCache {
         guard !specs.isEmpty else {
             throw Metal4Error.invalidInput("Mimi derived FP16 cache requires at least one tensor spec.")
         }
         try validateSpecs(specs, against: mapped)
+        let layout = try plannedLayout(specs)
+        let alignedLen = try MappedSafetensors.bufferLength(
+            byteCount: layout.totalFileBytes, alignment: Int(getpagesize()), deviceLimit: device.maxBufferLength
+        )
         try ensureExcludedCacheDirectory(directoryURL)
 
-        let fingerprint = computeSourceFingerprint(mapped: mapped, specs: specs)
+        let fingerprint = try computeSourceFingerprint(mapped: mapped, specs: specs)
         let finalURL = directoryURL.appendingPathComponent(fileName(fingerprint, version: formatVersion))
         // Recover scratch space before a miss can fail for lack of storage.
         // A hot open also retires leftovers from a previous interrupted build.
         pruneStaleFiles(
             in: directoryURL,
             currentName: finalURL.lastPathComponent,
-            obsoleteName: obsoleteFileName(mapped: mapped, specs: specs)
+            obsoleteName: try obsoleteFileName(mapped: mapped, specs: specs)
         )
 
-        if let existing = tryOpenValidated(
+        if let existing = try unsafe tryOpenValidated(
             url: finalURL,
             expectedFingerprint: fingerprint,
+            layout: layout, alignedLen: alignedLen,
             specs: specs,
             device: device,
-            wasCacheHit: true
+            wasCacheHit: true, mapCache: mapCache
         ) {
+            try (mapped as? SafetensorsFile)?.checkUnchanged()
             return existing
         }
 
-        try buildAtomically(
-            mapped: mapped,
-            specs: specs,
-            fingerprint: fingerprint,
-            directoryURL: directoryURL,
-            finalURL: finalURL
-        )
-        guard let opened = tryOpenValidated(
+        try unsafe mapped.withSourceMapping { base in
+            try unsafe buildAtomically(
+                srcBase: base, file: mapped as? SafetensorsFile, layout: layout, specs: specs,
+                fingerprint: fingerprint, directoryURL: directoryURL, finalURL: finalURL
+            )
+        }
+        guard let opened = try unsafe tryOpenValidated(
             url: finalURL,
             expectedFingerprint: fingerprint,
+            layout: layout, alignedLen: alignedLen,
             specs: specs,
             device: device,
-            wasCacheHit: false
+            wasCacheHit: false, mapCache: mapCache
         ) else {
             throw Metal4Error.resourceCreationFailed("Failed to reopen newly built Mimi derived FP16 weight cache.")
         }
@@ -158,7 +175,7 @@ internal final class Metal4MimiDerivedWeightsCache {
 
     private static func validateSpecs(
         _ specs: [TensorSpec],
-        against mapped: MappedSafetensors
+        against mapped: any SafetensorsSource
     ) throws {
         var seenNames = Set<String>()
         seenNames.reserveCapacity(specs.count)
@@ -168,6 +185,9 @@ internal final class Metal4MimiDerivedWeightsCache {
             }
             let (_, _, fp32Bytes) = try spec.validatedCounts()
             let view = spec.sourceView
+            guard mapped.tensors[spec.name] == view else {
+                throw Metal4Error.invalidInput("Mimi source tensor descriptor mismatch.")
+            }
             guard view.dtype == .f32 else {
                 throw Metal4Error.invalidInput("Mimi derived FP16 source \(spec.name) must be F32.")
             }
@@ -227,10 +247,10 @@ internal final class Metal4MimiDerivedWeightsCache {
 
     /// v1 used the same source and layout ordering but omitted the FP32 copies.
     /// Recreate its exact key so another model's older cache stays untouched.
-    static func obsoleteFileName(mapped: MappedSafetensors, specs: [TensorSpec]) -> String? {
+    static func obsoleteFileName(mapped: any SafetensorsSource, specs: [TensorSpec]) throws -> String? {
         let oldSpecs = specs.filter { $0.kind != .rawF32 }
         guard !oldSpecs.isEmpty else { return nil }
-        return fileName(computeSourceFingerprint(mapped: mapped, specs: oldSpecs, version: 1), version: 1)
+        return try fileName(computeSourceFingerprint(mapped: mapped, specs: oldSpecs, version: 1), version: 1)
     }
 
     private static func pruneStaleFiles(in directoryURL: URL, currentName: String, obsoleteName: String?) {
@@ -283,10 +303,10 @@ internal final class Metal4MimiDerivedWeightsCache {
     }
 
     private static func computeSourceFingerprint(
-        mapped: MappedSafetensors,
+        mapped: any SafetensorsSource,
         specs: [TensorSpec],
         version: UInt32 = formatVersion
-    ) -> [UInt8] {
+    ) throws -> [UInt8] {
         var hasher = SHA256()
         hasher.update(data: Data("vocello-mimi-dec-fp16-v\(version)".utf8))
         var fileLen = UInt64(mapped.fileByteLength).littleEndian
@@ -294,10 +314,9 @@ internal final class Metal4MimiDerivedWeightsCache {
         withUnsafeBytes(of: &fileLen) { unsafe hasher.update(bufferPointer: $0) }
         withUnsafeBytes(of: &dataStart) { unsafe hasher.update(bufferPointer: $0) }
 
-        let base = unsafe mapped.buffer.contents()
         let headerLen = min(mapped.dataStart, mapped.fileByteLength)
         if headerLen > 0 {
-            unsafe hasher.update(bufferPointer: UnsafeRawBufferPointer(start: base, count: headerLen))
+            hasher.update(data: try mapped.readBytes(at: 0, count: headerLen))
         }
         let payloadLen = max(0, mapped.fileByteLength - headerLen)
         let sampleLen = min(payloadSliceBytes, payloadLen)
@@ -308,9 +327,7 @@ internal final class Metal4MimiDerivedWeightsCache {
                 headerLen + max(0, payloadLen - sampleLen),
             ]
             for off in starts {
-                unsafe hasher.update(
-                    bufferPointer: UnsafeRawBufferPointer(start: base.advanced(by: off), count: sampleLen)
-                )
+                hasher.update(data: try mapped.readBytes(at: off, count: sampleLen))
             }
         }
         for spec in specs {
@@ -377,38 +394,39 @@ internal final class Metal4MimiDerivedWeightsCache {
     private static func tryOpenValidated(
         url: URL,
         expectedFingerprint: [UInt8],
+        layout: Layout, alignedLen: Int,
         specs: [TensorSpec],
         device: any MTLDevice,
-        wasCacheHit: Bool
-    ) -> Metal4MimiDerivedWeightsCache? {
-        let fd = unsafe open(url.path, O_RDONLY | O_CLOEXEC)
-        guard fd >= 0 else { return nil }
+        wasCacheHit: Bool, mapCache: (Int32, Int) -> UnsafeMutableRawPointer?
+    ) throws -> Metal4MimiDerivedWeightsCache? {
+        // Opening a stale non-regular entry must reach the file-type check without waiting.
+        let fd = unsafe open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else {
+            let code = errno
+            if code == ENOENT { return nil }
+            throw Metal4Error.ioFailed(fileName: url.lastPathComponent, posixErrno: code)
+        }
         defer { _ = close(fd) }
 
         var st = stat()
-        guard unsafe fstat(fd, &st) == 0,
-              (st.st_mode & S_IFMT) == S_IFREG,
+        guard unsafe fstat(fd, &st) == 0 else {
+            let code = errno
+            throw Metal4Error.ioFailed(fileName: url.lastPathComponent, posixErrno: code)
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG,
               let fileLen = Int(exactly: st.st_size),
-              fileLen >= headerBytes else {
+              fileLen == layout.totalFileBytes else {
             return nil
         }
 
-        guard UInt32(exactly: specs.count) != nil else { return nil }
-        let (dirTotalBytes, dirOvf) = specs.count.multipliedReportingOverflow(by: directoryEntryBytes)
-        guard !dirOvf else { return nil }
-        let (metaRaw, metaOvf) = headerBytes.addingReportingOverflow(dirTotalBytes)
-        guard !metaOvf, let expectedDataStart = checkedAlign16(metaRaw) else { return nil }
-        guard fileLen >= expectedDataStart else { return nil }
+        let dirTotalBytes = layout.dirTotalBytes
+        let expectedDataStart = layout.dataStart
 
-        let pageSize = max(1, Int(getpagesize()))
-        let (sumPad, padOvf) = fileLen.addingReportingOverflow(pageSize - 1)
-        guard !padOvf else { return nil }
-        let (alignedLen, alignOvf) = (sumPad / pageSize).multipliedReportingOverflow(by: pageSize)
-        guard !alignOvf, alignedLen > 0 else { return nil }
-
-        guard let mappedPtr = unsafe mmap(nil, alignedLen, PROT_READ, MAP_SHARED, fd, 0),
+        guard let mappedPtr = unsafe mapCache(fd, alignedLen),
               unsafe mappedPtr != MAP_FAILED else {
-            return nil
+            // A retry as a miss would map the larger source and repeat conversion.
+            let code = errno
+            throw Metal4Error.ioFailed(fileName: url.lastPathComponent, posixErrno: code)
         }
 
         func readU32(_ off: Int) -> UInt32 {
@@ -473,7 +491,7 @@ internal final class Metal4MimiDerivedWeightsCache {
                   Int(d1) == spec.dim1,
                   Int(d2) == spec.dim2,
                   byteLength == UInt64(expectedStoredBytes),
-                  byteOffset >= UInt64(expectedDataStart),
+                  byteOffset == UInt64(layout.offsets[i]),
                   (byteOffset & 15) == 0,
                   !endOvf,
                   endOffset <= UInt64(fileLen),
@@ -504,7 +522,10 @@ internal final class Metal4MimiDerivedWeightsCache {
             }
         ) else {
             _ = unsafe munmap(mappedPtr, alignedLen)
-            return nil
+            throw Metal4Error.resourceCreationFailed("Failed to map the verified Mimi cache.")
+        }
+        guard mtlBuf.length >= alignedLen else {
+            throw Metal4Error.resourceCreationFailed("Truncated mapped Mimi cache.")
         }
         mtlBuf.label = "Vocello.MimiDec.DerivedFP16"
         return Metal4MimiDerivedWeightsCache(
@@ -518,13 +539,17 @@ internal final class Metal4MimiDerivedWeightsCache {
 
     // MARK: - Atomic Build (Pre-Transposed `[K, outC, inC]` FP16)
 
-    private static func buildAtomically(
-        mapped: MappedSafetensors,
-        specs: [TensorSpec],
-        fingerprint: [UInt8],
-        directoryURL: URL,
-        finalURL: URL
-    ) throws {
+    private struct Layout {
+        let count: UInt32
+        let dirTotalBytes: Int
+        let dataStart: Int
+        let totalFileBytes: Int
+        let offsets: [Int]
+        let lengths: [Int]
+        let counts: [Int]
+    }
+
+    private static func plannedLayout(_ specs: [TensorSpec]) throws -> Layout {
         guard let specCountU32 = UInt32(exactly: specs.count) else {
             throw Metal4Error.invalidInput("Mimi derived cache tensor count overflows UInt32.")
         }
@@ -562,6 +587,28 @@ internal final class Metal4MimiDerivedWeightsCache {
         guard let totalFileBytes = checkedAlign16(cursor) else {
             throw Metal4Error.invalidInput("Mimi derived FP16 cache total aligned size overflows Int.")
         }
+        return Layout(
+            count: specCountU32, dirTotalBytes: dirTotalBytes, dataStart: dataStart,
+            totalFileBytes: totalFileBytes, offsets: layoutOffsets, lengths: tensorLengths, counts: tensorElemCounts
+        )
+    }
+
+    private static func buildAtomically(
+        srcBase: UnsafeRawPointer,
+        file: SafetensorsFile?,
+        layout: Layout,
+        specs: [TensorSpec],
+        fingerprint: [UInt8],
+        directoryURL: URL,
+        finalURL: URL
+    ) throws {
+        let specCountU32 = layout.count
+        let dirTotalBytes = layout.dirTotalBytes
+        let dataStart = layout.dataStart
+        let layoutOffsets = layout.offsets
+        let tensorLengths = layout.lengths
+        let tensorElemCounts = layout.counts
+        let totalFileBytes = layout.totalFileBytes
         let payloadBytes = totalFileBytes - dataStart
 
         // Build header (checksum placeholder 0 at offset 56, patched via pwrite after streaming) + directory table.
@@ -650,7 +697,6 @@ internal final class Metal4MimiDerivedWeightsCache {
             }
         }
 
-        let srcBase = unsafe mapped.buffer.contents()
         let zeroPad = [UInt8](repeating: 0, count: 16)
         // Bounded 2M-element (4 MiB) reusable staging buffer keeps temporary dirty RAM tiny.
         var chunkBuf = [UInt16]()
@@ -845,6 +891,7 @@ internal final class Metal4MimiDerivedWeightsCache {
             throw Metal4Error.ioFailed(fileName: tmpName, posixErrno: errno)
         }
 
+        try file?.checkUnchanged()
         try excludeFileFromBackup(tmpURL)
         guard unsafe rename(tmpURL.path, finalURL.path) == 0 else {
             throw Metal4Error.ioFailed(fileName: finalURL.lastPathComponent, posixErrno: errno)

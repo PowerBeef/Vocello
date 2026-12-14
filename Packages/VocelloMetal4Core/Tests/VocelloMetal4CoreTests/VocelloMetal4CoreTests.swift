@@ -1238,6 +1238,180 @@ final class VocelloMetal4CoreTests: XCTestCase {
         }
     }
 
+    /// A read-only weak witness. An array of strong Metal references, or logging the
+    /// allocations themselves, would keep the exact resources under test alive.
+    private struct HistoryWitness {
+        private final class WeakBuffer {
+            weak var buffer: (any MTLBuffer)?
+            init(_ buffer: any MTLBuffer) { self.buffer = buffer }
+        }
+
+        private let refs: [WeakBuffer]
+        private weak var residency: (any MTLResidencySet)?
+        let capacity: Int
+        let bytes: Int
+        let label: String
+
+        init(_ label: String, capacity: Int, buffers: [any MTLBuffer], set: (any MTLResidencySet)?) {
+            self.label = label
+            self.capacity = capacity
+            self.bytes = buffers.reduce(0) { $0 + $1.length }
+            self.refs = buffers.map(WeakBuffer.init)
+            self.residency = set
+            XCTAssertNotNil(set)
+            XCTAssertGreaterThan(capacity, 0)
+            XCTAssertGreaterThan(bytes, 0)
+        }
+
+        func inspect(_ phase: String, runtime: Metal4Runtime, current: [any MTLBuffer], active: Bool = false) {
+            let snapshot = runtime.ownershipForTesting
+            let ids = Set(refs.compactMap { $0.buffer.map { ObjectIdentifier($0) } })
+            let ownerCount = current.filter { ids.contains(ObjectIdentifier($0)) }.count
+            let setID = residency.map { ObjectIdentifier($0) }
+            let attached = setID.map(snapshot.attached.contains) ?? false
+            let retiring = setID.map(snapshot.retiring.contains) ?? false
+            let retained = ids.intersection(snapshot.retained).count
+            XCTAssertEqual(ownerCount, active ? refs.count : 0)
+            XCTAssertEqual(attached, active)
+            XCTAssertFalse(retiring)
+            XCTAssertEqual(retained, 0)
+            XCTAssertGreaterThanOrEqual(snapshot.signaled, snapshot.committed)
+            XCTAssertGreaterThanOrEqual(snapshot.feedback, snapshot.committed)
+            if phase == "outer-drain" {
+                XCTAssertTrue(ids.isEmpty, "\(label) kept \(ids.count) retired buffers after slot reuse and drain")
+                XCTAssertNil(setID, "\(label) kept its detached residency set")
+            }
+            print("[KV_OWNER] \(label) \(phase) capacity=\(capacity) bytes=\(bytes) " +
+                  "live=\(ids.count)/\(refs.count) state=\(ownerCount) submitHeld=\(retained) " +
+                  "setLive=\(setID != nil) attached=\(attached) retiring=\(retiring) " +
+                  "committed=\(snapshot.committed) event=\(snapshot.signaled) feedback=\(snapshot.feedback) " +
+                  "slots=\(snapshot.slots) metal=\(runtime.device.currentAllocatedSize)")
+        }
+    }
+
+    func testRealInstalledHistoryOwnersAfterGrowthAndReset() throws {
+        let model = Self.localModelsRoot.appendingPathComponent("Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn")
+        let weights = model.appendingPathComponent("model.safetensors")
+        guard FileManager.default.isReadableFile(atPath: weights.path) else {
+            throw XCTSkip("Installed CustomVoice stack unavailable.")
+        }
+        let runtime = try requireMetal4Runtime()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let talker = try Metal4TalkerEngine(weightsURL: weights, runtime: runtime, kvCachePrecision: .fp16)
+        let mimi = try Metal4MimiDecoder(
+            weightsURL: model.appendingPathComponent("speech_tokenizer/model.safetensors"),
+            runtime: runtime, weightPrecision: .derivedFP16Cache(directoryURL: dir)
+        )
+        let start = runtime.attachedResidencySetCount
+        var control: (SHA256Digest, SHA256Digest)?
+        for immediate in [false, true] {
+            var retired = [HistoryWitness]()
+            let digests = try autoreleasepool {
+                let result = try probeHistory(
+                    runtime: runtime, talker: talker, mimi: mimi, immediate: immediate, retired: &retired
+                )
+                let last = runtime.ownershipForTesting.committed
+                for _ in 0 ..< Metal4Runtime.commandSlotCount {
+                    try runtime.submitAndWait { _, _ in }
+                }
+                XCTAssertTrue(runtime.ownershipForTesting.slots.allSatisfy { $0 > last })
+                return result
+            }
+            for witness in retired { witness.inspect("outer-drain", runtime: runtime, current: []) }
+            XCTAssertEqual(start, runtime.attachedResidencySetCount)
+            XCTAssertFalse(runtime.hasInFlightSubmissions)
+            if let control {
+                XCTAssertEqual(digests.0, control.0, "Codec groups changed across pool schedules")
+                XCTAssertEqual(digests.1, control.1, "Decoded samples changed across pool schedules")
+            } else {
+                control = digests
+            }
+        }
+    }
+
+    private func probeHistory(
+        runtime: Metal4Runtime, talker: Metal4TalkerEngine, mimi: Metal4MimiDecoder,
+        immediate: Bool, retired: inout [HistoryWitness]
+    ) throws -> (SHA256Digest, SHA256Digest) {
+        let mode = immediate ? "local" : "outer"
+        let prompt = (0 ..< 64 * talker.configuration.hiddenSize).map { Float($0 % 43 - 21) / 512 }
+        let tail = Array(prompt.prefix(talker.configuration.hiddenSize))
+        let t = "talker-\(mode)"
+        let m = "mimi-\(mode)"
+        var codeHash = SHA256()
+        var pcmHash = SHA256()
+        var pending: [Int32] = []
+        var previousTalker: HistoryWitness?
+        var previousMimi: HistoryWitness?
+        var lastGrowth = 0
+        var totalSamples = 0
+
+        func render(_ step: Int) throws {
+            let frame = try talker.generateFrame(
+                inputEmbeddings: step == 0 ? prompt : nil, seqLen: step == 0 ? 64 : 1,
+                nextTextEmbed: step == 0 ? nil : tail, stepIndex: step, allowsEOS: false
+            )
+            XCTAssertEqual(frame.codes.count, 16)
+            frame.codes.withUnsafeBytes { unsafe codeHash.update(bufferPointer: $0) }
+            pending += frame.codes
+            if step == 6 || pending.count >= 14 * 16 || step == 979 {
+                let audio = try mimi.streamingStep(codes: pending, frameCount: pending.count / 16)
+                pending.removeAll(keepingCapacity: true)
+                totalSamples += audio.count
+                audio.withUnsafeBytes { unsafe pcmHash.update(bufferPointer: $0) }
+            }
+            if talker.allocatedKVCapacity != previousTalker?.capacity {
+                let fresh = HistoryWitness(t, capacity: talker.allocatedKVCapacity, buffers: talker.kvBuffersForTesting,
+                                           set: talker.kvResidencyForTesting)
+                fresh.inspect("created", runtime: runtime, current: talker.kvBuffersForTesting, active: true)
+                if let old = previousTalker {
+                    old.inspect("replaced", runtime: runtime, current: talker.kvBuffersForTesting)
+                    retired.append(old)
+                    lastGrowth = step
+                }
+                previousTalker = fresh
+            }
+            if mimi.allocatedStreamingKVCapacity > 0 && mimi.allocatedStreamingKVCapacity != previousMimi?.capacity {
+                let fresh = HistoryWitness(m, capacity: mimi.allocatedStreamingKVCapacity, buffers: mimi.kvBuffersForTesting,
+                                           set: mimi.kvResidencyForTesting)
+                fresh.inspect("created", runtime: runtime, current: mimi.kvBuffersForTesting, active: true)
+                if let old = previousMimi {
+                    old.inspect("replaced", runtime: runtime, current: mimi.kvBuffersForTesting)
+                    retired.append(old)
+                    lastGrowth = step
+                }
+                previousMimi = fresh
+            }
+        }
+
+        defer { talker.resetState(); mimi.resetStreamingState() }
+        for step in 0 ..< 980 {
+            if immediate {
+                try autoreleasepool { try render(step) }
+            } else {
+                try render(step)
+            }
+            if step == lastGrowth || step == lastGrowth + 4 {
+                for witness in retired {
+                    witness.inspect(step == lastGrowth ? "after" : "ring-reused", runtime: runtime,
+                                    current: talker.kvBuffersForTesting + mimi.kvBuffersForTesting)
+                }
+            }
+        }
+        XCTAssertEqual(totalSamples, 980 * mimi.configuration.totalUpsample)
+        XCTAssertGreaterThanOrEqual(retired.filter { $0.label == t }.count, 2)
+        XCTAssertGreaterThanOrEqual(retired.filter { $0.label == m }.count, 1)
+        retired += [try XCTUnwrap(previousTalker), try XCTUnwrap(previousMimi)]
+        try runtime.requireIdle()
+        talker.resetState()
+        mimi.resetStreamingState()
+        for witness in retired {
+            witness.inspect("reset", runtime: runtime, current: talker.kvBuffersForTesting + mimi.kvBuffersForTesting)
+        }
+        return (codeHash.finalize(), pcmHash.finalize())
+    }
+
     func testPhase0MicrobenchAndBaselineCanaries() throws {
         let modelRoot = Self.localModelsRoot.appendingPathComponent("Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn")
         let talkerURL = modelRoot.appendingPathComponent("model.safetensors")

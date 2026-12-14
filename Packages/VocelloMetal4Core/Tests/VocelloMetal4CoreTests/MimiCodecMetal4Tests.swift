@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Metal
 @testable import VocelloMetal4Core
@@ -537,6 +538,35 @@ final class MimiCodecMetal4Tests: XCTestCase {
         XCTAssertEqual(runtime.attachedResidencySetCount, baseRes, "MimiDecoder hibernate must detach StreamingScratchPool residency")
     }
 
+    func testEncoderSubrangeRebasesViewsFromAnUnalignedFirstTensor() throws {
+        let runtime = try requireMetal4Runtime()
+        let large = [Float](repeating: -2, count: 65_536)
+        let url = try Self.writeF32Safetensors(entries: [
+            ("decoder.padding", [large.count], large),
+            ("encoder.first", [2], [3.5, 9]),
+            ("interposed", [1], [-1]),
+            ("encoder.last", [3], [5, 4, 3]),
+            ("decoder.suffix", [large.count], large),
+        ], filename: "mimi-ranges")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = try SafetensorsFile(url: url)
+        let region = try MappedSafetensors(file: file, device: runtime.device, tensorPrefix: "encoder.")
+        XCTAssertGreaterThan(region.fileOffset, 0)
+        XCTAssertLessThan(region.mappedByteLength, file.fileByteLength / 2)
+        XCTAssertEqual(try region.readFloatArray(named: "encoder.first"), [3.5, 9])
+        XCTAssertEqual(try region.readFloatArray(named: "encoder.last"), [5, 4, 3])
+        for (name, view) in region.tensors {
+            XCTAssertEqual(try file.tensor(name).byteOffset, view.byteOffset + region.fileOffset)
+            XCTAssertEqual(try region.gpuAddress(for: name), region.buffer.gpuAddress + UInt64(view.byteOffset))
+            XCTAssertLessThanOrEqual(view.byteOffset + view.byteLength, region.buffer.length)
+        }
+        XCTAssertEqual(region.tensors.count, 2)
+        XCTAssertThrowsError(try region.tensor("interposed"))
+        XCTAssertThrowsError(try region.tensor("decoder.suffix"))
+        XCTAssertThrowsError(try MappedSafetensors(file: file, device: runtime.device, tensorPrefix: "absent."))
+        XCTAssertThrowsError(try MappedSafetensors(file: file, device: runtime.device, tensorPrefix: ""))
+    }
+
     func testSyntheticMimiEncoderMatchesMLXCPUGoldenDistinctRoPEWindowAndFailClosed() throws {
         let runtime = try requireMetal4Runtime()
         let url = try writeSyntheticEncoderSafetensors()
@@ -724,6 +754,16 @@ final class MimiCodecMetal4Tests: XCTestCase {
         let encoded1s = try encAdj.encode(monoPCM: oneSec)
         XCTAssertEqual(encoded1s.frameCount, 13)
         XCTAssertEqual(encoded1s.numQuantizers, 16)
+        try autoreleasepool {
+            let subset = try MappedSafetensors(
+                file: SafetensorsFile(url: url), device: runtime.device, tensorPrefix: "encoder."
+            )
+            XCTAssertEqual(subset.tensors.count, mapped.tensors.keys.filter { $0.hasPrefix("encoder.") }.count)
+            XCTAssertLessThan(subset.mappedByteLength, mapped.mappedByteLength / 2)
+            let encoder = try Metal4MimiEncoder(mapped: subset, runtime: runtime, splitHalfRotary: false)
+            XCTAssertEqual(try encoder.encode(monoPCM: oneSec), encoded1s)
+            print("[ENCODER_RANGE] full=\(mapped.mappedByteLength) encoder=\(subset.mappedByteLength) count=\(subset.tensors.count)")
+        }
         let decoded1s = try dec.decodeWhole(codes: encoded1s.codes, frameCount: encoded1s.frameCount)
         XCTAssertEqual(decoded1s.count, 13 * 1_920)
         XCTAssertTrue(decoded1s.allSatisfy(\.isFinite))
@@ -1387,6 +1427,142 @@ final class MimiCodecMetal4Tests: XCTestCase {
             XCTAssertLessThan(maxCTErr, 1e-5, "vocello_mimi_conv_transpose1d_nax_f32 vs FP64 maxErr=\(maxCTErr)")
             XCTAssertLessThan(maxCTTiledErr, 1e-5, "vocello_mimi_conv_transpose1d_nax_f32 vs tiled maxErr=\(maxCTTiledErr)")
         }
+    }
+
+    func testDerivedSourceUsesOnlyCPUReadsOnHitAndRebuildsWithOneMapping() throws {
+        final class Source: SafetensorsSource {
+            let file: SafetensorsFile
+            private(set) var mappings = 0
+            var beforeMapping: (() throws -> Void)?
+            var fileByteLength: Int { file.fileByteLength }
+            var dataStart: Int { file.dataStart }
+            var tensors: [String: SafetensorsTensorView] { file.tensors }
+            init(_ url: URL) throws { file = try SafetensorsFile(url: url) }
+            func tensor(_ name: String) throws -> SafetensorsTensorView { try file.tensor(name) }
+            func readBytes(at offset: Int, count: Int) throws -> Data {
+                try file.readBytes(at: offset, count: count)
+            }
+            func withSourceMapping(_ body: (UnsafeRawPointer) throws -> Void) throws {
+                mappings += 1
+                let hook = beforeMapping
+                beforeMapping = nil
+                try hook?()
+                try unsafe file.withSourceMapping(body)
+            }
+        }
+        let runtime = try requireMetal4Runtime()
+        let url = try writeSyntheticDecoderSafetensors()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.removeItem(at: url)
+        }
+        let source = try Source(url)
+        let precision = Metal4MimiDecoder.WeightPrecision.derivedFP16Cache(directoryURL: dir)
+        XCTAssertThrowsError(try source.readBytes(at: -1, count: 1))
+        XCTAssertThrowsError(try source.readBytes(at: 1, count: Int.max))
+        XCTAssertThrowsError(try source.readBytes(at: source.fileByteLength, count: 1))
+        XCTAssertThrowsError(try Metal4MimiDecoder(source: source, runtime: runtime, weightPrecision: .fp32))
+        func open() throws -> Metal4MimiDecoder {
+            try Metal4MimiDecoder(source: source, runtime: runtime, weightPrecision: precision)
+        }
+        // Interleave two misses deterministically. A second opener finishes its entire
+        // write after the first lookup but before the first writer starts conversion.
+        var earlier: Metal4MimiDecoder?
+        source.beforeMapping = {
+            earlier = try Metal4MimiDecoder(weightsURL: url, runtime: runtime, weightPrecision: precision)
+        }
+        let cold = try open()
+        let other = try XCTUnwrap(earlier)
+        XCTAssertFalse(other.derivedFP16CacheHit)
+        XCTAssertEqual(other.derivedFP16CacheFileURL, cold.derivedFP16CacheFileURL)
+        XCTAssertFalse(cold.derivedFP16CacheHit)
+        XCTAssertFalse(cold.retainsSourceMapping)
+        XCTAssertEqual(source.mappings, 1)
+        let warm = try open()
+        XCTAssertTrue(warm.derivedFP16CacheHit)
+        XCTAssertEqual(source.mappings, 1)
+        let gpu = try MappedSafetensors(url: url, device: runtime.device)
+        let existing = try Metal4MimiDecoder(mapped: gpu, runtime: runtime, weightPrecision: precision)
+        XCTAssertTrue(existing.derivedFP16CacheHit)
+        XCTAssertEqual(existing.derivedFP16CacheFileURL, cold.derivedFP16CacheFileURL)
+        let codes = (0 ..< 6 * cold.configuration.numQuantizers).map { Int32($0 % cold.configuration.codebookSize) }
+        let expected = try existing.decodeWhole(codes: codes, frameCount: 6)
+        func check(_ decoder: Metal4MimiDecoder) throws {
+            let actual = try decoder.decodeWhole(codes: codes, frameCount: 6)
+            XCTAssertTrue(actual.elementsEqual(expected) { $0.bitPattern == $1.bitPattern })
+        }
+        try check(other)
+        try check(cold)
+        try check(warm)
+        let cached = try XCTUnwrap(warm.derivedFP16CacheFileURL)
+        let valid = try Data(contentsOf: cached)
+        var wrongVersion = valid
+        wrongVersion[8] ^= 1
+        for damaged in [valid + Data(count: 16), Data(valid.dropLast(16)), wrongVersion] {
+            let count = source.mappings
+            try damaged.write(to: cached, options: .atomic)
+            let rebuilt = try open()
+            XCTAssertEqual(source.mappings, count + 1)
+            XCTAssertFalse(rebuilt.derivedFP16CacheHit)
+            XCTAssertEqual(try Data(contentsOf: cached), valid)
+            try check(rebuilt)
+        }
+        // The loader rejects a non-regular source before reading its header. A
+        // non-regular cache entry is a miss and can be replaced atomically.
+        try FileManager.default.removeItem(at: cached)
+        let created = unsafe Darwin.mkfifo(cached.path, 0o600)
+        guard created == 0 else { return XCTFail("Could not create the non-regular file fixture.") }
+        XCTAssertThrowsError(try SafetensorsFile(url: cached))
+        let repaired = try open()
+        XCTAssertFalse(repaired.derivedFP16CacheHit)
+        XCTAssertEqual(try Data(contentsOf: cached), valid)
+        try check(repaired)
+        // Replacing a file must leave the old GPU owner usable through the last read.
+        try check(other)
+        try check(warm)
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: dir.path).contains { $0.hasSuffix(".tmp") })
+        // Simulate address-space pressure on a valid warm file. A cache miss
+        // would open the full source mapping and repeat the conversion.
+        let view = try XCTUnwrap(source.tensors.values.first { $0.dtype == .f32 && $0.elementCount > 0 })
+        let specs = [Metal4MimiDerivedWeightsCache.TensorSpec(
+            name: view.name, kind: .rawF32, dim0: view.elementCount, dim1: 1, dim2: 1, sourceView: view
+        )]
+        let probeDir = dir.appendingPathComponent("mapping-pressure")
+        let probe = try Metal4MimiDerivedWeightsCache.openOrBuild(
+            mapped: source, specs: specs, directoryURL: probeDir, device: runtime.device
+        )
+        let original = try Data(contentsOf: probe.cacheFileURL)
+        let countBeforeFailure = source.mappings
+        var attempts = 0
+        do {
+            _ = try unsafe Metal4MimiDerivedWeightsCache.openOrBuild(
+                mapped: source, specs: specs, directoryURL: probeDir, device: runtime.device
+            ) { _, _ in
+                attempts += 1
+                errno = ENOMEM
+                return unsafe MAP_FAILED
+            }
+            XCTFail("Expected the failed mapping to propagate.")
+        } catch Metal4Error.ioFailed(_, let reason) {
+            XCTAssertEqual(reason, ENOMEM)
+        }
+        XCTAssertEqual(attempts, 1)
+        XCTAssertEqual(source.mappings, countBeforeFailure)
+        XCTAssertEqual(try Data(contentsOf: probe.cacheFileURL), original)
+        var replacement = try Data(contentsOf: url)
+        replacement[replacement.count - 4] ^= 1
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data([0]))
+        try handle.close()
+        XCTAssertThrowsError(try source.file.checkUnchanged())
+        XCTAssertThrowsError(try Metal4MimiDecoder(source: source.file, runtime: runtime, weightPrecision: precision))
+        try replacement.write(to: url, options: .atomic)
+        let changed = try Metal4MimiDecoder(weightsURL: url, runtime: runtime, weightPrecision: precision)
+        XCTAssertFalse(changed.derivedFP16CacheHit)
+        XCTAssertNotEqual(changed.derivedFP16CacheFileURL, cached)
+        try check(other)
     }
 
     func testDerivedFP16MimiCacheLifecycleBackupExclusionCorruptionAndValidation() throws {

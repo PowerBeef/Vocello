@@ -16,7 +16,7 @@ import VocelloQwen3Core
 /// up `TelemetryGate`, so the engine appends its decode/RTF/audioQC row to
 /// `diagnostics/engine/generations.jsonl`) and `QVOICE_IOS_DEVICE_RUN_ID=<runID>`
 /// (tags the run) — launches the app over `devicectl`, polls for the completion
-/// sentinel, then pulls the App-Group `diagnostics/` tree and runs the summarizer.
+/// sentinel, then pulls the run from the app's Caches mirror and runs the summarizer.
 ///
 /// Spec format (the env value): `<mode>:<variant>:<text>`, e.g.
 /// `custom:speed:Hello from Vocello on device`. `mode ∈ custom|design|clone`,
@@ -28,7 +28,7 @@ import VocelloQwen3Core
 /// Optional companion env `QVOICE_IOS_DEVICE_DIAGNOSTICS_LANGUAGE` sets the UI language picker
 /// equivalent (`english`, `french`, `auto`, …) on the generation request. Omitted
 /// behaves like Auto. `scripts/ios_device.sh lang-bench` sets it per matrix cell.
-/// `QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED=<UInt64>` pins the MLX sampling stream for
+/// `QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED=<UInt64>` pins the request's sampling stream for
 /// predeclared diagnostic cohorts; an invalid value fails before generation.
 /// `QVOICE_IOS_DEVICE_DIAGNOSTICS_VARIATION` may only name `expressive`: every take samples
 /// as Expressive since RF-58, and any other value fails before generation.
@@ -2744,11 +2744,12 @@ enum IOSDeviceDiagnosticsRunner {
         guard let pullableRoot = IOSPullableDiagnosticsMirror.pullableRoot else { return }
         // Publish the exact generation telemetry before the pullable sentinel: the
         // sentinel is the completion barrier observed by the shell poller.
-        IOSPullableDiagnosticsMirror.syncGenerationTelemetry(
+        IOSPullableDiagnosticsMirror.syncTerminalTelemetry(
             generationID: record.generationID,
             from: AppPaths.appSupportDir.appendingPathComponent("diagnostics", isDirectory: true),
             into: pullableRoot,
-            runID: runID
+            runID: runID,
+            singleTakePassed: record.status == "ok" && record.takes == nil
         )
         writeData(data, to: pullableRoot.appendingPathComponent(runID, isDirectory: true)
                     .appendingPathComponent("device-diagnostics-done.json", isDirectory: false),

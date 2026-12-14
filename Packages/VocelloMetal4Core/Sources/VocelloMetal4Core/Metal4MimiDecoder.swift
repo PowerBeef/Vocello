@@ -511,6 +511,11 @@ public final class Metal4MimiDecoder {
 
     private var streamState: StreamingState?
     var allocatedStreamingKVCapacity: Int { streamState?.kvCapacity ?? 0 }
+    var kvResidencyForTesting: (any MTLResidencySet)? { streamState?.kvResidency }
+    var kvBuffersForTesting: [any MTLBuffer] {
+        guard let streamState else { return [] }
+        return streamState.kCaches + streamState.vCaches
+    }
     private var lastSubmittedEvent: UInt64 = 0
     private var streamGeneration = StreamGeneration()
     private var activePendingStep: PendingStreamingStep?
@@ -523,9 +528,15 @@ public final class Metal4MimiDecoder {
         ropeTheta: Float = 10_000.0,
         weightPrecision: WeightPrecision = .fp32
     ) throws {
-        let mapped = try MappedSafetensors(url: weightsURL, device: runtime.device)
+        let source: any SafetensorsSource
+        switch weightPrecision {
+        case .fp32:
+            source = try MappedSafetensors(url: weightsURL, device: runtime.device)
+        case .derivedFP16Cache:
+            source = try SafetensorsFile(url: weightsURL)
+        }
         try self.init(
-            mapped: mapped,
+            source: source,
             runtime: runtime,
             slidingWindow: slidingWindow,
             rmsNormEps: rmsNormEps,
@@ -534,8 +545,22 @@ public final class Metal4MimiDecoder {
         )
     }
 
-    public init(
+    public convenience init(
         mapped: MappedSafetensors,
+        runtime: Metal4Runtime,
+        slidingWindow: Int? = nil,
+        rmsNormEps: Float = 1e-5,
+        ropeTheta: Float = 10_000.0,
+        weightPrecision: WeightPrecision = .fp32
+    ) throws {
+        try self.init(
+            source: mapped, runtime: runtime, slidingWindow: slidingWindow,
+            rmsNormEps: rmsNormEps, ropeTheta: ropeTheta, weightPrecision: weightPrecision
+        )
+    }
+
+    init(
+        source mapped: any SafetensorsSource,
         runtime: Metal4Runtime,
         slidingWindow: Int? = nil,
         rmsNormEps: Float = 1e-5,
@@ -594,7 +619,12 @@ public final class Metal4MimiDecoder {
         self.ropeKVWritePipe = try runtime.pipeline(named: "vocello_mimi_rope_and_kv_write_f32")
         self.sdpaPipe = try runtime.pipeline(named: "vocello_mimi_sdpa_f32")
 
-        let baseAddr = mapped.buffer.gpuAddress
+        // In the derived path descriptors have names, shapes and offsets only.
+        // Every GPU address is resolved against the verified cache before first use.
+        let baseAddr = useFP16Weights ? nil : (mapped as? MappedSafetensors)?.buffer.gpuAddress
+        guard useFP16Weights || baseAddr != nil else {
+            throw Metal4Error.invalidInput("FP32 decoding requires GPU-mapped weights.")
+        }
         var derivedSpecs: [Metal4MimiDerivedWeightsCache.TensorSpec] = []
         var registeredRawF32Names = Set<String>()
 
@@ -611,7 +641,7 @@ public final class Metal4MimiDecoder {
             guard (v.byteOffset & 3) == 0 else {
                 throw Metal4Error.invalidInput("Mimi decoder tensor \(name) offset \(v.byteOffset) is not 4-byte aligned.")
             }
-            return (v, baseAddr + UInt64(v.byteOffset))
+            return (v, baseAddr.map { $0 + UInt64(v.byteOffset) } ?? 0)
         }
 
         func registerRawF32(_ name: String, view: SafetensorsTensorView, addr: UInt64) -> RawF32Ref {
@@ -724,15 +754,20 @@ public final class Metal4MimiDecoder {
                 throw Metal4Error.shapeMismatch("\(prefix): expected [\(channels)], got alpha=\(alphaView.shape) beta=\(betaView.shape)")
             }
             let offsetBytes = snakeTableEntries.count * MemoryLayout<SIMD2<Float>>.stride
-            let alphaPtr = unsafe mapped.buffer.contents().advanced(by: alphaView.byteOffset)
-                .bindMemory(to: Float.self, capacity: channels)
-            let betaPtr = unsafe mapped.buffer.contents().advanced(by: betaView.byteOffset)
-                .bindMemory(to: Float.self, capacity: channels)
+            let alpha = try mapped.readBytes(at: alphaView.byteOffset, count: alphaView.byteLength)
+            let beta = try mapped.readBytes(at: betaView.byteOffset, count: betaView.byteLength)
             snakeTableEntries.reserveCapacity(snakeTableEntries.count + channels)
-            for c in 0 ..< channels {
-                let a = Float(exp(Double(unsafe alphaPtr[c])))
-                let invB = Float(1.0 / (exp(Double(unsafe betaPtr[c])) + 1e-9))
-                snakeTableEntries.append(SIMD2<Float>(a, invB))
+            unsafe alpha.withUnsafeBytes { aBytes in
+                unsafe beta.withUnsafeBytes { bBytes in
+                    for c in 0 ..< channels {
+                        let offset = c * MemoryLayout<Float>.stride
+                        let aValue = unsafe aBytes.loadUnaligned(fromByteOffset: offset, as: Float.self)
+                        let bValue = unsafe bBytes.loadUnaligned(fromByteOffset: offset, as: Float.self)
+                        let a = Float(exp(Double(aValue)))
+                        let invB = Float(1.0 / (exp(Double(bValue)) + 1e-9))
+                        snakeTableEntries.append(SIMD2<Float>(a, invB))
+                    }
+                }
             }
             return SnakeWeights(tableByteOffset: offsetBytes, channels: channels)
         }
@@ -953,8 +988,7 @@ public final class Metal4MimiDecoder {
 
         // Build or open self-contained derived on-disk MAP_SHARED weight cache when requested,
         // rebinding EVERY decoder GPU address (FP16 matrices + verbatim FP32 aux tensors) into
-        // `derivedCache.buffer` so the 682 MB source `speech_tokenizer/model.safetensors` mapping
-        // can be released immediately after init (`0 B` dirty RAM).
+        // `derivedCache.buffer`. The source file does not need a separate GPU mapping.
         let derivedCache: Metal4MimiDerivedWeightsCache?
         if case .derivedFP16Cache(let cacheDir) = weightPrecision {
             derivedCache = try Metal4MimiDerivedWeightsCache.openOrBuild(
@@ -976,9 +1010,9 @@ public final class Metal4MimiDecoder {
             return cache.buffer.gpuAddress + UInt64(off)
         }
         func rebindBias(name: String?, addr: UInt64) throws -> UInt64 {
-            guard let cache = derivedCache, addr != 0 else { return addr }
-            guard let name, let off = cache.offsetsByName[name] else {
-                throw Metal4Error.resourceCreationFailed("Mimi derived cache missing bias tensor \(name ?? "<unnamed>").")
+            guard let cache = derivedCache, let name else { return addr }
+            guard let off = cache.offsetsByName[name] else {
+                throw Metal4Error.resourceCreationFailed("Mimi derived cache missing bias tensor \(name).")
             }
             return cache.buffer.gpuAddress + UInt64(off)
         }
@@ -1100,12 +1134,14 @@ public final class Metal4MimiDecoder {
         self.snakeTableBuf = snakeTableBuf
 
         if let derivedCache {
-            // Self-contained derived cache owns every decoder weight/aux tensor; drop `mapped`
-            // so the 682 MB `speech_tokenizer/model.safetensors` `MTLBuffer` unmaps immediately.
+            // No source owner or source address survives derived initialization.
             self.mapped = nil
             self.wakePrefetchByteRanges = []
             self.persistentBuffers = [derivedCache.buffer, rvqRefsBuf, snakeTableBuf]
         } else {
+            guard let mapped = mapped as? MappedSafetensors else {
+                throw Metal4Error.invalidInput("FP32 decoding requires GPU-mapped weights.")
+            }
             self.mapped = mapped
             self.wakePrefetchByteRanges = mapped.coalescedPageAlignedRanges(
                 mapped.tensors.values.compactMap { view in

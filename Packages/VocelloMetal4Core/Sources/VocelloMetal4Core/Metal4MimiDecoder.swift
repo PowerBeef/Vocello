@@ -46,6 +46,16 @@ public final class Metal4MimiDecoder {
         fileprivate let blockResConv1Hists: [[[Float]]]
         fileprivate let outConvHist: [Float]
 
+        var convolutionHistoryForTesting: [[Float]] {
+            var rows = [preConvHist] + upsampleDWHists + [initConvHist]
+            for (index, block) in blockResConv1Hists.enumerated() {
+                rows.append(blockUpsampleContexts[index])
+                rows.append(contentsOf: block)
+            }
+            rows.append(outConvHist)
+            return rows
+        }
+
         func measure(_ sizes: inout CloneStorage) {
             for layer in kCacheData { sizes.add(layer) }
             for layer in vCacheData { sizes.add(layer) }
@@ -267,6 +277,7 @@ public final class Metal4MimiDecoder {
         var blockUpsampleContexts: [[Float]]
         var blockResConv1Hists: [[[Float]]]
         var outConvHist: [Float] = []
+        var committedHistory: CommittedHistory?
 
         init(upsampleCount: Int, blockCount: Int) {
             self.upsampleDWHists = Array(repeating: [], count: upsampleCount)
@@ -420,6 +431,17 @@ public final class Metal4MimiDecoder {
         let channels: Int
     }
 
+    /// One immutable source for the next chunk. A pending write always targets
+    /// another buffer, even when an allocation grows or the pool is bypassed.
+    fileprivate struct CommittedHistory {
+        let buffer: any MTLBuffer
+        let saved: [(slot: HistorySlot, actualSaved: Int)]
+
+        var payloadBytes: Int {
+            saved.reduce(0) { $0 + $1.actualSaved * $1.slot.channels * MemoryLayout<Float>.stride }
+        }
+    }
+
     fileprivate struct SubmittedForward {
         let ticket: Metal4Runtime.SubmissionTicket
         let finalWavBuf: any MTLBuffer
@@ -527,6 +549,10 @@ public final class Metal4MimiDecoder {
     private let sdpaPipe: any MTLComputePipelineState
 
     private var streamState: StreamingState?
+    private let keepsHistoryOnGPU: Bool
+    var committedHistoryForTesting: ObjectIdentifier? {
+        streamState?.committedHistory.map { ObjectIdentifier($0.buffer) }
+    }
     var historyPlan: Metal4HistoryPlan?
     func observeHistory(_ stage: String) {
         historyPlan?.observe?(stage, streamState?.transformerOffset ?? 0, allocatedStreamingKVCapacity)
@@ -593,7 +619,8 @@ public final class Metal4MimiDecoder {
         rmsNormEps: Float = 1e-5,
         ropeTheta: Float = 10_000.0,
         weightPrecision: WeightPrecision = .fp32,
-        routing: Routing = .automatic
+        routing: Routing = .automatic,
+        keepsHistoryOnGPU: Bool = true
     ) throws {
         guard rmsNormEps > 0 && rmsNormEps.isFinite else {
             throw Metal4Error.invalidInput("Mimi decoder rmsNormEps must be finite and > 0.")
@@ -609,6 +636,7 @@ public final class Metal4MimiDecoder {
         }
         self.runtime = runtime
         self.weightPrecision = weightPrecision
+        self.keepsHistoryOnGPU = keepsHistoryOnGPU
 
         let useFP16Weights: Bool
         if case .derivedFP16Cache = weightPrecision {
@@ -1535,21 +1563,28 @@ public final class Metal4MimiDecoder {
                 vSnap.append(vb)
             }
         }
+        let histories: StreamingState
+        if let history = state.committedHistory {
+            histories = StreamingState(upsampleCount: upsampleStages.count, blockCount: decoderBlocks.count)
+            exportHistory(history, into: histories)
+        } else {
+            histories = state
+        }
         return StreamingSnapshot(
             transformerOffset: used,
             kCacheData: kSnap,
             vCacheData: vSnap,
-            preConvHist: state.preConvHist,
-            upsampleDWHists: state.upsampleDWHists,
-            initConvHist: state.initConvHist,
-            blockUpsampleContexts: state.blockUpsampleContexts,
-            blockResConv1Hists: state.blockResConv1Hists,
-            outConvHist: state.outConvHist
+            preConvHist: histories.preConvHist,
+            upsampleDWHists: histories.upsampleDWHists,
+            initConvHist: histories.initConvHist,
+            blockUpsampleContexts: histories.blockUpsampleContexts,
+            blockResConv1Hists: histories.blockResConv1Hists,
+            outConvHist: histories.outConvHist
         )
     }
 
-    /// Predict the copy before allocating its K/V arrays. Histories already
-    /// exist, so this creates only a short-lived copy-on-write view.
+    /// Check the snapshot budget without reading GPU histories or allocating
+    /// K/V arrays. Count valid frames only, not the entire buffer capacity.
     var snapshotPayloadBytes: Int? {
         guard activePendingStep == nil,
               (try? runtime.requireEventCompleted(lastSubmittedEvent)) != nil,
@@ -1557,6 +1592,7 @@ public final class Metal4MimiDecoder {
         let frames = min(configuration.slidingWindow ?? state.transformerOffset, state.transformerOffset)
         let kvDim = configuration.numAttentionHeads * configuration.headDim
         let kvBytes = frames * kvDim * MemoryLayout<Float>.stride * 2 * state.kCaches.count
+        if let history = state.committedHistory { return kvBytes + history.payloadBytes }
         let histories = StreamingSnapshot(
             transformerOffset: state.transformerOffset, kCacheData: [], vCacheData: [],
             preConvHist: state.preConvHist, upsampleDWHists: state.upsampleDWHists,
@@ -1661,6 +1697,7 @@ public final class Metal4MimiDecoder {
                 throw error
             }
         }
+        state.committedHistory = nil
         state.preConvHist = snapshot.preConvHist
         state.upsampleDWHists = snapshot.upsampleDWHists
         state.initConvHist = snapshot.initConvHist
@@ -1922,18 +1959,36 @@ public final class Metal4MimiDecoder {
         let deBytes = try checkedFloatBytes(dElems, label: "MimiDec.ActD")
         let fBytes = try checkedFloatBytes(try checkedMul(T, kvDim, label: "MimiDec.ActF"), label: "MimiDec.ActF")
 
-        // If streaming, pack all incoming causal histories into ONE tiny input buffer and allocate
-        // ONE tiny output buffer to capture trailing frames inside the same single command buffer!
+        // A snapshot restored from CPU is packed once. After a committed GPU
+        // step use the last fixed output offsets and actual valid row counts.
+        let committed = state?.committedHistory
+        var incomingIndex = 0
+        var invalidHistory = false
         var histInData = Data()
         var histOutByteTotal = 0
         func allocHistSlot(existing: [Float], maxFrames: Int, channels: Int) -> HistorySlot {
+            let outOff = histOutByteTotal
+            histOutByteTotal += maxFrames * channels * 4
+            if let committed {
+                defer { incomingIndex += 1 }
+                if committed.saved.indices.contains(incomingIndex) {
+                    let entry = committed.saved[incomingIndex]
+                    if entry.slot.outOffsetBytes == outOff, entry.slot.channels == channels,
+                       entry.slot.saveFrames == maxFrames, entry.actualSaved >= 0,
+                       entry.actualSaved <= maxFrames, histOutByteTotal <= committed.buffer.length {
+                        return HistorySlot(
+                            inOffsetBytes: outOff, outOffsetBytes: outOff, inFrames: entry.actualSaved,
+                            saveFrames: maxFrames, channels: channels
+                        )
+                    }
+                }
+                invalidHistory = true
+            }
             let inFrames = existing.count / max(1, channels)
             let inOff = histInData.count
             if !existing.isEmpty {
                 existing.withUnsafeBytes { bytes in unsafe histInData.append(contentsOf: bytes) }
             }
-            let outOff = histOutByteTotal
-            histOutByteTotal += maxFrames * channels * 4
             return HistorySlot(inOffsetBytes: inOff, outOffsetBytes: outOff, inFrames: inFrames, saveFrames: maxFrames, channels: channels)
         }
 
@@ -2136,6 +2191,9 @@ public final class Metal4MimiDecoder {
         let normParamBytes = max(slotStride, normParams.count * slotStride)
         let dimsParamBytes = max(slotStride, dimsParams.count * slotStride)
         let countParamBytes = max(slotStride, countParams.count * slotStride)
+        guard !invalidHistory, incomingIndex == (committed?.saved.count ?? 0) else {
+            throw Metal4Error.invalidInput("Mimi causal history layout changed during streaming.")
+        }
         let histOutBytes = max(16, histOutByteTotal)
         // The first step starts with no history. Its output already describes the
         // largest subsequent input. Avoid replacing all activations on step two.
@@ -2190,8 +2248,20 @@ public final class Metal4MimiDecoder {
             bufD = pool.bufD
             bufE = pool.bufE
             bufF = pool.bufF
-            histInBuf = pool.histInBuf
-            histOutBuf = pool.histOutBuf
+            if let previous = committed?.buffer {
+                histInBuf = previous
+                if previous === pool.histOutBuf {
+                    histOutBuf = pool.histInBuf
+                } else {
+                    histOutBuf = pool.histOutBuf
+                    // Pool growth detaches the previous residency. A large
+                    // unpooled predecessor also needs temporary residency.
+                    if previous !== pool.histInBuf { tempBuffers.append(previous) }
+                }
+            } else {
+                histInBuf = pool.histInBuf
+                histOutBuf = pool.histOutBuf
+            }
             rvqParamsBuf = pool.rvqParamsBuf
             ropeParamsBuf = pool.ropeParamsBuf
             sdpaParamsBuf = pool.sdpaParamsBuf
@@ -2232,7 +2302,7 @@ public final class Metal4MimiDecoder {
             bufD = try runtime.makeSharedBuffer(byteCount: deBytes, label: "MimiDec.ActD")
             bufE = try runtime.makeSharedBuffer(byteCount: deBytes, label: "MimiDec.ActE")
             bufF = try runtime.makeSharedBuffer(byteCount: fBytes, label: "MimiDec.ActF")
-            histInBuf = try runtime.makeSharedBuffer(byteCount: histInBytes, label: "MimiDec.HistIn")
+            histInBuf = try committed?.buffer ?? runtime.makeSharedBuffer(byteCount: histInBytes, label: "MimiDec.HistIn")
             if !histInData.isEmpty {
                 unsafe histInData.withUnsafeBytes { src in
                     if let base = src.baseAddress { _ = unsafe memcpy(histInBuf.contents(), base, src.count) }
@@ -2782,35 +2852,57 @@ public final class Metal4MimiDecoder {
         // Persist updated streaming histories & KV offset ONLY after GPU execution & finite check succeed.
         if let state = submitted.state {
             state.transformerOffset = submitted.totalKVFrames
-            let histBase = unsafe submitted.histOutBuf.contents()
-            let savedHistFrames = submitted.savedHistFrames
-            func readSaved(_ idx: Int) -> [Float] {
-                let entry = savedHistFrames[idx]
-                let count = entry.actualSaved * entry.slot.channels
-                guard count > 0 else { return [] }
-                var arr = [Float](repeating: 0, count: count)
-                arr.withUnsafeMutableBytes { dst in
-                    if let base = dst.baseAddress {
-                        _ = unsafe memcpy(base, histBase.advanced(by: entry.slot.outOffsetBytes), count * 4)
+            let history = CommittedHistory(buffer: submitted.histOutBuf, saved: submitted.savedHistFrames)
+            if keepsHistoryOnGPU {
+                if state.committedHistory == nil {
+                    // The snapshot upload has finished. Drop the old CPU
+                    // references while keeping the shape expected by the planner.
+                    state.preConvHist = []
+                    for i in state.upsampleDWHists.indices { state.upsampleDWHists[i] = [] }
+                    state.initConvHist = []
+                    for i in state.blockUpsampleContexts.indices {
+                        state.blockUpsampleContexts[i] = []
+                        for unit in state.blockResConv1Hists[i].indices { state.blockResConv1Hists[i][unit] = [] }
                     }
+                    state.outConvHist = []
                 }
-                return arr
+                state.committedHistory = history
+            } else {
+                state.committedHistory = nil
+                exportHistory(history, into: state)
             }
-            var cursor = 0
-            state.preConvHist = readSaved(cursor); cursor += 1
-            for i in 0 ..< upsampleStages.count {
-                state.upsampleDWHists[i] = readSaved(cursor); cursor += 1
-            }
-            state.initConvHist = readSaved(cursor); cursor += 1
-            for bIdx in 0 ..< decoderBlocks.count {
-                state.blockUpsampleContexts[bIdx] = readSaved(cursor); cursor += 1
-                for uIdx in 0 ..< decoderBlocks[bIdx].resUnits.count {
-                    state.blockResConv1Hists[bIdx][uIdx] = readSaved(cursor); cursor += 1
-                }
-            }
-            state.outConvHist = readSaved(cursor)
         }
         return result
+    }
+
+    private func exportHistory(_ history: CommittedHistory, into state: StreamingState) {
+        let histBase = unsafe history.buffer.contents()
+        let savedHistFrames = history.saved
+        func readSaved(_ idx: Int) -> [Float] {
+            let entry = savedHistFrames[idx]
+            let count = entry.actualSaved * entry.slot.channels
+            guard count > 0 else { return [] }
+            var arr = [Float](repeating: 0, count: count)
+            arr.withUnsafeMutableBytes { dst in
+                if let base = dst.baseAddress {
+                    _ = unsafe memcpy(base, histBase.advanced(by: entry.slot.outOffsetBytes), count * 4)
+                }
+            }
+            return arr
+        }
+        var cursor = 0
+        state.preConvHist = readSaved(cursor); cursor += 1
+        for i in 0 ..< upsampleStages.count {
+            state.upsampleDWHists[i] = readSaved(cursor); cursor += 1
+        }
+        state.initConvHist = readSaved(cursor); cursor += 1
+        for bIdx in 0 ..< decoderBlocks.count {
+            state.blockUpsampleContexts[bIdx] = readSaved(cursor); cursor += 1
+            for uIdx in 0 ..< decoderBlocks[bIdx].resUnits.count {
+                state.blockResConv1Hists[bIdx][uIdx] = readSaved(cursor); cursor += 1
+            }
+        }
+        state.outConvHist = readSaved(cursor)
     }
 
     private func acquireStreamingScratchPool(

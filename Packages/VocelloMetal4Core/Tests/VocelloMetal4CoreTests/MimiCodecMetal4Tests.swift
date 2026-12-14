@@ -414,6 +414,78 @@ final class MimiCodecMetal4Tests: XCTestCase {
         XCTAssertEqual(try dec.streamingStep(codes: [], frameCount: 0), [])
     }
 
+    func testGPUHistoryUsesOnlyCommittedRegionsAcrossGrowthDiscardAndSnapshotRestore() throws {
+        let runtime = try requireMetal4Runtime()
+        let url = try writeSyntheticDecoderSafetensors()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let cpu = try Metal4MimiDecoder(
+            source: MappedSafetensors(url: url, device: runtime.device), runtime: runtime, keepsHistoryOnGPU: false
+        )
+        let gpu = try Metal4MimiDecoder(weightsURL: url, runtime: runtime)
+        let codes = (0 ..< 1_024).map { Int32(($0 * 7 + $0 / 5) % 32) }
+        var offset = 0
+        func checkState() throws {
+            let a = try XCTUnwrap(cpu.snapshotStreamingState())
+            let b = try XCTUnwrap(gpu.snapshotStreamingState())
+            XCTAssertEqual(a.transformerOffset, b.transformerOffset)
+            XCTAssertEqual(a.estimatedByteCount, b.estimatedByteCount)
+            XCTAssertEqual(gpu.snapshotPayloadBytes, b.estimatedByteCount)
+            let direct = a.convolutionHistoryForTesting + a.kCacheData + a.vCacheData
+            let restored = b.convolutionHistoryForTesting + b.kCacheData + b.vCacheData
+            XCTAssertEqual(direct.count, restored.count)
+            for (lhs, rhs) in zip(direct, restored) {
+                XCTAssertTrue(lhs.elementsEqual(rhs) { $0.bitPattern == $1.bitPattern })
+            }
+        }
+        func advance(_ frames: Int) throws {
+            let input = Array(codes[(offset * 4) ..< ((offset + frames) * 4)])
+            let baseline = try cpu.streamingStep(codes: input, frameCount: frames)
+            let before = gpu.committedHistoryForTesting
+            let pending = try gpu.beginStreamingStep(codes: input, frameCount: frames)
+            XCTAssertNil(gpu.snapshotStreamingState())
+            XCTAssertNil(gpu.snapshotPayloadBytes)
+            XCTAssertEqual(gpu.committedHistoryForTesting, before)
+            let result = try gpu.finishStreamingStep(pending)
+            XCTAssertNotNil(gpu.committedHistoryForTesting)
+            XCTAssertNotEqual(gpu.committedHistoryForTesting, before)
+            XCTAssertTrue(baseline.elementsEqual(result) { $0.bitPattern == $1.bitPattern })
+            offset += frames
+            try checkState()
+        }
+        try advance(1)
+        let first = gpu.committedHistoryForTesting
+        try advance(1)
+        try advance(1)
+        XCTAssertEqual(gpu.committedHistoryForTesting, first)
+        let checkpoint = try XCTUnwrap(gpu.snapshotStreamingState())
+        let checkpointOffset = offset
+        // Grow and then bypass the entire pool, discarding both submissions.
+        for size in [14, 26] {
+            let abandoned = try gpu.beginStreamingStep(codes: Array(codes.prefix(size * 4)), frameCount: size)
+            gpu.discardPendingStreamingStep(abandoned)
+            XCTAssertEqual(gpu.committedHistoryForTesting, first)
+            try checkState()
+        }
+        XCTAssertThrowsError(try gpu.streamingStep(codes: [0, -1, 2, 3], frameCount: 1))
+        try checkState()
+        for size in [1, 7, 14, 25, 26, 27, 1, 2, 1] { try advance(size) }
+        try cpu.restoreStreamingState(checkpoint)
+        try gpu.restoreStreamingState(checkpoint)
+        XCTAssertNil(gpu.committedHistoryForTesting)
+        offset = checkpointOffset
+        for size in [2, 1, 14, 1] { try advance(size) }
+        gpu.resetStreamingState()
+        XCTAssertNil(gpu.committedHistoryForTesting)
+        let ring = try Metal4MimiDecoder(weightsURL: url, runtime: runtime, slidingWindow: 4)
+        for _ in 0 ..< 6 {
+            _ = try ring.streamingStep(codes: Array(codes.prefix(4 * 4)), frameCount: 4)
+        }
+        let wrapped = try ring.beginStreamingStep(codes: Array(codes.prefix(4 * 8)), frameCount: 8)
+        ring.discardPendingStreamingStep(wrapped)
+        XCTAssertNil(ring.committedHistoryForTesting)
+        XCTAssertNil(ring.snapshotStreamingState())
+    }
+
     private func checkLinearGrowth(_ decoder: Metal4MimiDecoder) throws {
         let length = 525
         let groups = decoder.configuration.numQuantizers
@@ -482,6 +554,43 @@ final class MimiCodecMetal4Tests: XCTestCase {
         let expected = (length - initial) * decoder.configuration.totalUpsample
         XCTAssertEqual(tail.count, expected)
         XCTAssertTrue(streamed.suffix(expected).elementsEqual(tail) { $0.bitPattern == $1.bitPattern })
+    }
+
+    func testNonFiniteStepDoesNotPublishNewGPUHistory() throws {
+        let url = try writeSyntheticDecoderSafetensors()
+        defer { try? FileManager.default.removeItem(at: url) }
+        // The small fixture has 16 samples per frame. Only a two-frame
+        // final convolution after the first commit produces a non-finite value.
+        let runtime = try TestMetal4Runtime.editingKernels(in: "MimiKernels.metal") { source in
+            let kernel = try TestMetal4Runtime.kernel("vocello_mimi_conv1d_1d_f32", in: source)
+            let marker = "if (clampUnit && p.outLen == 32u && p.histLen > 0u && tid == 0u) acc = as_type<float>(0x7fc00000u);"
+            let changed = kernel.replacingOccurrences(of: "y[tid] = acc;", with: marker + "\n    y[tid] = acc;")
+            XCTAssertNotEqual(changed, kernel)
+            return source.replacingOccurrences(of: kernel, with: changed)
+        }
+        let decoder = try Metal4MimiDecoder(weightsURL: url, runtime: runtime)
+        let group: [Int32] = [0, 1, 2, 3]
+        _ = try decoder.streamingStep(codes: group, frameCount: 1)
+        let prior = try XCTUnwrap(decoder.snapshotStreamingState())
+        let committed = try XCTUnwrap(decoder.committedHistoryForTesting)
+        XCTAssertThrowsError(try decoder.streamingStep(codes: group + group, frameCount: 2)) { error in
+            guard case Metal4Error.gpuExecutionFailed = error else {
+                return XCTFail("Expected non-finite output validation to reject the step")
+            }
+        }
+        XCTAssertEqual(decoder.committedHistoryForTesting, committed)
+        let after = try XCTUnwrap(decoder.snapshotStreamingState())
+        XCTAssertEqual(after.transformerOffset, prior.transformerOffset)
+        let left = prior.convolutionHistoryForTesting + prior.kCacheData + prior.vCacheData
+        let right = after.convolutionHistoryForTesting + after.kCacheData + after.vCacheData
+        XCTAssertEqual(left.count, right.count)
+        for (lhs, rhs) in zip(left, right) {
+            XCTAssertTrue(lhs.elementsEqual(rhs) { $0.bitPattern == $1.bitPattern })
+        }
+        let retry = try decoder.streamingStep(codes: group, frameCount: 1)
+        try decoder.restoreStreamingState(prior)
+        let control = try decoder.streamingStep(codes: group, frameCount: 1)
+        XCTAssertTrue(retry.elementsEqual(control) { $0.bitPattern == $1.bitPattern })
     }
 
     func testSyntheticMimiDecoderFailClosedValidationAndNaNGuard() throws {

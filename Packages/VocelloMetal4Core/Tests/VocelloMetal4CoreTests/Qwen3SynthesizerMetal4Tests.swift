@@ -175,17 +175,19 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         _ automatic: Metal4MimiDecoder, codes: [Int32], runtime: Metal4Runtime,
         precision: Metal4MimiDecoder.WeightPrecision, weightsURL: URL
     ) throws {
-        func open(_ route: Metal4MimiDecoder.Routing) throws -> Metal4MimiDecoder {
+        func open(_ route: Metal4MimiDecoder.Routing, gpu: Bool = true) throws -> Metal4MimiDecoder {
             try Metal4MimiDecoder(
                 source: SafetensorsFile(url: weightsURL), runtime: runtime,
-                weightPrecision: precision, routing: route
+                weightPrecision: precision, routing: route, keepsHistoryOnGPU: gpu
             )
         }
-        let decoders = try [open(.original), open(.compactOutput), automatic]
+        let decoders = try [open(.original), open(.compactOutput), automatic, open(.automatic, gpu: false)]
         defer { decoders.forEach { $0.resetStreamingState() } }
-        XCTAssertEqual(decoders.map(\.outputTileSamples), [64, 32, 32])
+        XCTAssertEqual(decoders.map(\.outputTileSamples), [64, 32, 32, 32])
         XCTAssertTrue(decoders.allSatisfy(\.derivedFP16CacheHit))
-        let orders = [[0, 1, 2], [2, 1, 0], [1, 2, 0], [0, 2, 1], [2, 0, 1], [1, 0, 2]]
+        // Balance each position and each predecessor once per cycle.
+        // Arms 2 and 3 differ only in the convolution history handoff.
+        let orders = [[0, 1, 3, 2], [1, 2, 0, 3], [2, 3, 1, 0], [3, 0, 2, 1]]
         for (warm, frames) in [
             (0, 5), (5, 10), (0, 7), (7, 14), (10, 20), (0, 25), (25, 1),
             (0, 8), (7, 8), (0, 16), (5, 16), (1, 8), (14, 8), (25, 8),
@@ -195,7 +197,8 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             var reference: [Float]?
             var continuation: [Float]?
             var times = [[Double]](repeating: [], count: decoders.count)
-            for round in 0 ... (2 * orders.count) {
+            var pairedHistory: [[Float]]?
+            for round in 0 ... (3 * orders.count) {
                 let order = round == 0 ? orders[0] : orders[(round - 1) % orders.count]
                 for index in order {
                     let decoder = decoders[index]
@@ -211,6 +214,22 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
                         }
                     } else {
                         reference = pcm
+                    }
+                    if round == 0 && index >= 2 {
+                        let snapshot = try XCTUnwrap(decoder.snapshotStreamingState())
+                        let history = snapshot.convolutionHistoryForTesting
+                        XCTAssertEqual(snapshot.estimatedByteCount, decoder.snapshotPayloadBytes)
+                        XCTAssertEqual(decoder.committedHistoryForTesting != nil, index == 2)
+                        if let original = pairedHistory {
+                            XCTAssertEqual(original.count, history.count)
+                            for (a, b) in zip(original, history) {
+                                XCTAssertTrue(a.elementsEqual(b) { $0.bitPattern == $1.bitPattern })
+                            }
+                            let bytes = history.reduce(0) { $0 + $1.count * MemoryLayout<Float>.stride }
+                            TestMetal4Runtime.writeRecord("[MIMI_HISTORY] warm=\(warm) n=\(frames) bytes=\(bytes)")
+                        } else {
+                            pairedHistory = history
+                        }
                     }
                     if round == 0 && (frames == 8 || frames == 16) {
                         let offset = (warm + frames) * 16

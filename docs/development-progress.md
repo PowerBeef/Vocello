@@ -20,12 +20,13 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 27 of 40.** Verify the narrower eight-frame decoder rule
-  against the original and compact-only routes, including both one-frame
-  continuations and fresh or restored histories. Keep the 16-frame control.
-  Then test GPU-resident histories (28), startup (29–33), preview (34),
-  memory and batching (35–39) and physical hardware (40). Ask for a fresh
-  wireless window before the next iPhone run. Device eligibility is unchanged.
+- **Metal 4 item 28 of 40.** Compare alternating GPU convolution histories
+  with the CPU handoff for live streams, pool replacement, tiny tails,
+  cancellation, invalid output, reset and restored Clone snapshots. Check
+  full speech output and memory peaks against `2b5867c5`. Do not credit any
+  combined runtime improvement to one change. Then proceed to startup
+  (29–33), preview (34), mapping and batching (35–39) and physical device
+  qualification (40). Ask for a fresh wireless window before phone work.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -292,6 +293,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   control, 32-row routing won all 36 fresh eight-frame comparisons (−3.28%)
   and 33 of 36 after seven frames (−2.02%). Results for 16 frames varied.
   Retain only the eight-frame rule for verification. No Apple7–9 claim.
+- **Item 27 verification.** The eight-frame rule retained identical PCM across
+  14 schedules in the installed replay at `f8ea9e2f` (`rybNGr6p`), including
+  fresh, live and restored histories. The rule won 55 of 60 eight-frame
+  pairs across five histories. Median gains ranged from 1.5% to 3.5%.
+  The 16-frame route stayed on its original accelerator choice.
+  The optional shader fallback passed again. Keep current iOS eligibility.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

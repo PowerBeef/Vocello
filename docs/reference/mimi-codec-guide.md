@@ -152,6 +152,15 @@ In the history notes, `cacheBytes` records voice and prefix bytes, `snapshotByte
 records the hit count and snapshot bytes, and `prefixHit` records a prefix hit
 and the snapshot count. They are estimates of retained arrays only.
 
+Streaming alternates two Metal buffers for causal convolution history.
+Each layer reads a fixed offset and the actual number of valid frames.
+The decoder retains the previous source across pool growth and replaces
+the committed history only after GPU completion and finite PCM. Exporting
+a snapshot reads just the valid history. Restoring it requires one upload
+before the GPU handoff resumes. A discarded write that wrapped the KV
+ring still drops the stream. The installed test compares every history
+and PCM sample with the CPU handoff for the same input schedules.
+
 ### Checks
 
 ```sh

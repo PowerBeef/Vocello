@@ -806,6 +806,79 @@ final class TalkerMetal4Tests: XCTestCase {
         }
     }
 
+    /// Compare the candidate inside all 28 installed layers. Interleave two
+    /// independent histories at the exact same positions. No timed growth.
+    func testPhase0MicrobenchInstalledLinearHistory() throws {
+        let url = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/QwenVoice/models")
+            .appendingPathComponent("Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn/model.safetensors")
+        guard FileManager.default.isReadableFile(atPath: url.path) else { throw XCTSkip("Installed CustomVoice unavailable.") }
+        let runtimes = try [false, true].map { candidate in
+            try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") { source in
+                let extended = try source + "\n" + Self.pageKernel(source: source)
+                guard candidate else { return extended }
+                let name = "vocello_talker_gqa_sdpa_decode_f32"
+                let trial = "vocello_check_tiled_f16"
+                let baseline = try TestMetal4Runtime.kernel(name, in: extended)
+                let tiled = try TestMetal4Runtime.kernel(trial, in: extended)
+                return extended.replacingOccurrences(of: baseline, with: "")
+                    .replacingOccurrences(of: tiled, with: tiled.replacingOccurrences(of: trial, with: name))
+            }
+        }
+        let engines = try runtimes.map { try Metal4TalkerEngine(weightsURL: url, runtime: $0, kvCachePrecision: .fp16) }
+        for engine in engines {
+            let cfg = engine.configuration
+            guard cfg.numLayers == 28, cfg.hiddenSize == 2_048, cfg.numQHeads == 16,
+                  cfg.numKVHeads == 8, cfg.headDim == 128, cfg.kvCachePrecision == .fp16 else {
+                throw Metal4Error.invalidInput("Unexpected installed history shape.")
+            }
+        }
+        let inputs = try engines[0].embedTextProjected(tokenIDs: (0 ..< 1_600).map { Int32(($0 * 103) % 14_111) })
+        for length in [36, 128, 224, 480, 736, 992, 1_504] {
+            let prefix = Array(inputs.prefix(length * 2_048))
+            for engine in engines {
+                engine.resetState()
+                _ = try engine.talkerForward(inputEmbeddings: prefix, seqLen: length)
+            }
+            let capacity = engines.map(\.allocatedKVCapacity)
+            XCTAssertEqual(capacity[0], capacity[1])
+            guard capacity[0] >= length + 26 else { return XCTFail("Trial crosses a growth boundary") }
+            for round in 0 ..< 26 {
+                let offset = (length + round) * 2_048
+                let input = Array(inputs[offset ..< offset + 2_048])
+                var reference: [UInt32]?
+                for i in round.isMultiple(of: 2) ? [0, 1] : [1, 0] {
+                    guard ProcessInfo.processInfo.thermalState == .nominal else {
+                        throw Metal4Error.invalidInput("Thermal change during the history trial.")
+                    }
+                    let profile = Metal4SubmissionProfile(
+                        originUptime: ProcessInfo.processInfo.systemUptime, sampleFrames: false
+                    )
+                    let start = Metal4SubmissionProfile.now()
+                    let (logits, hidden) = try runtimes[i].observingBuffers(nil, timing: profile) {
+                        try engines[i].talkerForward(inputEmbeddings: input, seqLen: 1)
+                    }
+                    let wall = (Metal4SubmissionProfile.now() - start) * 1_000
+                    let samples = profile.snapshot().submissions
+                    guard samples.count == 1 else { return XCTFail("Expected one Talker submission") }
+                    let gpu = try XCTUnwrap(samples[0].gpuEndMS) - XCTUnwrap(samples[0].gpuStartMS)
+                    XCTAssertTrue(gpu.isFinite && gpu > 0)
+                    XCTAssertEqual(engines[i].currentPositionOffset, length + round + 1)
+                    XCTAssertEqual(engines[i].allocatedKVCapacity, capacity[i])
+                    let bits = (logits + hidden).map(\.bitPattern)
+                    if let reference {
+                        XCTAssertTrue(bits == reference)
+                    } else {
+                        reference = bits
+                    }
+                    TestMetal4Runtime.writeRecord(
+                        "[HISTORY_PAIR] prefix=\(length) round=\(round) tiled=\(i) gpu=\(gpu) wall=\(wall)"
+                    )
+                }
+            }
+        }
+    }
+
     func testPhase0MicrobenchTwoQueryHeads() throws {
         let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { _ in Self.pairedAttention }
         for keys in [64, 65, 127, 128, 256, 513, 1_024, 2_048, 4_096] {

@@ -144,6 +144,10 @@ A drain reports whether all events and callbacks completed, even if one failed. 
 `requireIdle()` for a successful idle queue. A ticket belongs to one runtime. Waiting on it reports
 the earliest failed submission through that ticket. Diagnostics keep the exact recent ticket errors
 and retain the first failure through subsequent waits and drains.
+The serial owner can have only one blocking submission wait at a time.
+Its slot stays reserved until it consumes the signal or resolves a timeout,
+including a signal already claimed by a callback. An already completed
+ticket can return immediately without taking the slot.
 
 A poisoned runtime is retired. Preserve the failure, check the lifecycle and fault epochs
 and verify the next operation cannot reuse stale resources. Test teardown and wake alongside
@@ -213,6 +217,29 @@ only the 28-layer forward pass. Keep ordinary generation timings separate.
 ```sh
 scripts/macos_test.sh --lead-only metal-test --installed --only TalkerMetal4Tests/testPhase0MicrobenchInstalledLinearHistory
 ```
+
+On earlier GPU families the ordinary test checks the fallback and returns
+without timing a tiled path. To compare that path on a Mac with installed
+CustomVoice weights, run the forced test below. It binds the tiled shader
+under the general entry name in a temporary test library. Use that library
+only for the tested single-row, linear FP16 layout. The test checks the
+binding with a marker and requires eight 32-lane groups. Shipping selectors
+stay intact. The second command independently compares the two predictor
+samplers using synthetic rows.
+
+```sh
+scripts/macos_test.sh --lead-only metal-test --installed --only TalkerMetal4Tests/testPhase0MicrobenchForcedLinearHistory
+scripts/macos_test.sh --lead-only metal-test --installed --only TalkerMetal4Tests/testPhase0MicrobenchPredictorTop50Paired
+```
+
+Keep `FORCED_HISTORY_PAIR` separate from `HISTORY_PAIR` in each run's
+`metal.log`. Require 26 rounds with both arms at each of seven prefixes
+and exact finite outputs. For each metric sum rounds 2 and 3 per arm,
+then 4 and 5, continuing through 24 and 25. Report the median of the
+84 percentage changes relative to the general arm. For the sampler,
+use the ten retained `GPU_TRIAL` times per arm in microseconds per row.
+Before broadening either selector, check real generation, refusal and
+EOS behavior, marked audio, memory and warmed timings on the target family.
 
 ## Memory and device behavior
 

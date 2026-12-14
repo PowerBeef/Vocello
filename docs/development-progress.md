@@ -27,6 +27,19 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   The serial GPU waiter is protected through signal consumption. Keep
   the hardware and temperature dispatch gates. Verify the older families
   on actual hardware before enabling the specialized paths.
+- **M6 checks at `47c38d2f`.** The [attention comparisons](reference/performance-guide.md)
+  each matched finite logits and hidden states bit for bit at 182 positions.
+  Against the general path, the median of 84 paired wall-time changes
+  for the 28-layer forward pass was −1.48% with ordinary selection
+  (`mac-metal-20261214-171637-hgkheUdF`) and −1.78% with the test-only
+  binding (`mac-metal-20261214-171610-J7yR36aM`). The isolated top-50
+  sampler matched the control and used a median 10.66 versus 68.73 µs
+  per row on synthetic inputs (`mac-metal-20261214-171659-79hAybRs`).
+  These comparisons measure existing kernels. They do not establish
+  a generation speedup or qualify earlier GPUs. All seven AudioSeal
+  checks passed (`mac-metal-20261214-171723-yr7PekUO`). The installed
+  predictor and Mimi replay matched the 76-frame code digest and passed
+  the streamed decoder checks (`mac-metal-20261214-171736-OaqjKxtr`).
 - **Cached QC at `9abf35a3`.** On the two selected Japanese draws, all
   four recognizers reported higher error on 4.0 for both sentences even
   across alternative optimal cuts. On eight fresh draws the first sentence

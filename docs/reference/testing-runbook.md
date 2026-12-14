@@ -62,8 +62,10 @@ satisfy another build's release gate.
 Run `scripts/dev.sh test --metal` for synthetic kernel, sampling, codec and audio tests. Use
 `--only Class` or `--only Class/testMethod` for focus. The host test bundle and Qwen3 compatibility
 suite in `scripts/macos_test.sh test` are separate. The package lane uses Release with testability,
-its own SwiftPM cache, a host lock and the XCTest deadline. A new test that reads installed weights
-must use the `testRealInstalled` prefix. The default excludes this prefix and the Phase 0 microbench.
+its own SwiftPM cache, a host lock and the XCTest deadline. Use the `testRealInstalled` prefix
+for installed-weight tests and `testPhase0Microbench` for the separate
+[microbenchmarks](performance-guide.md), including those that read installed weights.
+The default excludes both prefixes.
 Run `scripts/macos_test.sh --lead-only metal-test --installed` only on a committed checkpoint after worker
 and host checks. It includes synthetic tests too. No models are downloaded.
 

@@ -20,11 +20,11 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 31 of 40.** Check first-library indexing and defer only
-  the ten states that have no single-request use. Verify every pipeline,
-  failure recovery, first batch setup and cache hits. Continue in order
-  with page advice, prompt tails, preview, memory, batching and physical
-  hardware qualification. Ask for a fresh wireless iPhone window.
+- **Metal 4 item 32 of 40.** Compare bounded first-projection advice
+  against demand paging in counterbalanced pairs. Account for the cost of
+  the hint and consumer. Keep host policy unchanged until the evidence
+  supports it. Next are prompt tails, preview, memory, batching and device
+  qualification. Ask for a fresh wireless phone window.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -344,6 +344,16 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   hibernation took 21.5 ms. This actor fixture uses four groups and
   excludes host validation, publication and playback. The cold CLI matrix
   still unloads as designed. No new hardware eligibility follows.
+- **Item 31, batch-only pipelines.** `e4c4ee99` passed all 103 tests
+  in `mruqv9HS`. Each of 33 instrumented Mac requests started with ten
+  fewer validated states. First Custom model construction compiled 61 in
+  a median 2.95 ms. Design reused 61 and Clone added nine. The first batch
+  session created ten states in 0.50–0.54 ms across three runs (including
+  `FEdHMrmG` and `xYSxZFVA`). Two further sessions per run reused all
+  ten. Missing the tenth state failed batch creation and preserved the
+  single path. The 66 fixed Mac requests matched. Paired median elapsed
+  changes were within 0.33% and first audio varied by direction. Count
+  fewer unused states on single requests without claiming a startup gain.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

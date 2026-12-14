@@ -102,6 +102,121 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         }
     }
 
+    /// Reopened mappings with a shared OS file cache, never a cold-boot or energy claim.
+    /// Only these test mappings receive additional advice. No host policy changes.
+    @MainActor
+    func testPhase0MicrobenchFirstProjectionAdvice() async throws {
+        let model = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/QwenVoice/models/Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn")
+        let url = model.appendingPathComponent("model.safetensors")
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
+            throw XCTSkip("Installed CustomVoice stack unavailable.")
+        }
+        // The host preflight establishes the initial pressure state. Stop
+        // even if a pressure event clears before the next pair begins.
+        let pressure = Mutex(false)
+        let events = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical], queue: .global(qos: .userInitiated)
+        )
+        events.setEventHandler { pressure.withLock { $0 = true } }
+        events.activate()
+        defer { events.cancel() }
+        func checkHealth() throws {
+            try Task.checkCancellation()
+            guard !pressure.withLock({ $0 }), ProcessInfo.processInfo.thermalState == .nominal else {
+                throw Metal4Error.invalidInput("Pressure or thermal change during the projection advice experiment.")
+            }
+        }
+        let runtime = try requireMetal4Runtime()
+        let config = try Metal4Qwen3Config.load(fromModelDirectory: model)
+        let tc = config.talkerConfig
+        var reference: [Int32]?
+        var issued = 0
+        var consumed = 0
+        defer {
+            TestMetal4Runtime.writeRecord("[ADVICE] issued=\(issued) consumed=\(consumed) unused=\(issued - consumed)")
+        }
+        for trial in -1 ..< 8 {
+            for advice in trial.isMultiple(of: 2) ? [false, true] : [true, false] {
+                await Task.yield()
+                try checkHealth()
+                try autoreleasepool {
+                    let memory = runtime.memorySnapshot()
+                    let before = Metal4SubmissionProfile.Faults.snapshot()
+                    let start = Metal4SubmissionProfile.now()
+                    let talker = try Metal4TalkerEngine(
+                        weightsURL: url, runtime: runtime, rmsNormEps: tc.rmsNormEps, ropeTheta: tc.ropeTheta,
+                        mropeSection: tc.mropeSection, codecEosTokenId: tc.codecEosTokenId,
+                        codecVocabSize: tc.vocabSize - 1_024, maxPositionEmbeddings: tc.maxPositionEmbeddings
+                    )
+                    let opened = Metal4SubmissionProfile.now()
+                    var bytes = 0
+                    var adviceSeconds = 0.0
+                    if advice {
+                        let spans = talker.mapped.coalescedPageAlignedRanges(talker.mapped.tensors.values.compactMap { tensor in
+                            guard tensor.name.hasPrefix("talker.text_projection.") else { return nil }
+                            return tensor.byteOffset..<(tensor.byteOffset + tensor.byteLength)
+                        })
+                        bytes = spans.reduce(0) { $0 + $1.count }
+                        guard bytes > 0, bytes <= 16 * 1_048_576 else {
+                            return XCTFail("Projection advice exceeds the registered budget or is empty")
+                        }
+                        // The existing hibernated wake already advises these
+                        // pages. Only a fresh map can use an additional hint.
+                        for span in spans {
+                            XCTAssertTrue(talker.wakePrefetchByteRanges.contains {
+                                $0.lowerBound <= span.lowerBound && span.upperBound <= $0.upperBound
+                            })
+                        }
+                        try checkHealth()
+                        let hint = Metal4SubmissionProfile.now()
+                        let status = talker.mapped.adviseWillNeed(byteRanges: spans)
+                        adviceSeconds = Metal4SubmissionProfile.now() - hint
+                        XCTAssertEqual(status, 0)
+                        issued += 1
+                    }
+                    try checkHealth()
+                    let prompts = Metal4Qwen3PromptAssembler(
+                        config: config, tokenizer: SyntheticChatTokenizer(vocabSize: 64), talker: talker
+                    )
+                    let prompt = try prompts.assembleCustomVoice(
+                        text: String(repeating: "0123456789", count: 4), language: "english", speaker: "ryan", instruct: nil
+                    )
+                    if advice { consumed += 1 }
+                    try checkHealth()
+                    let frame = try talker.generateFrame(
+                        inputEmbeddings: prompt.inputEmbeddings, seqLen: prompt.seqLen, allowsEOS: false
+                    )
+                    let first = Metal4SubmissionProfile.now()
+                    let after = Metal4SubmissionProfile.Faults.snapshot()
+                    let delta = runtime.memorySnapshot().physFootprintMB - memory.physFootprintMB
+                    withExtendedLifetime((talker, prompts)) {}
+                    try checkHealth()
+                    XCTAssertEqual(frame.codes.count, tc.numCodeGroups)
+                    if let reference {
+                        XCTAssertEqual(frame.codes, reference)
+                    } else {
+                        reference = frame.codes
+                    }
+                    guard trial >= 0 else { return }
+                    let faults = try XCTUnwrap(after)
+                    let initial = try XCTUnwrap(before)
+                    let pages = Int(faults.pageins) - Int(initial.pageins)
+                    let count = Int(faults.faults) - Int(initial.faults)
+                    XCTAssertGreaterThanOrEqual(count, 0)
+                    XCTAssertGreaterThanOrEqual(pages, 0)
+                    TestMetal4Runtime.writeRecord(
+                        "[PROJECTION] pair=\(trial) bytes=\(bytes) openMS=\((opened - start) * 1_000) "
+                            + "adviceMS=\(adviceSeconds * 1_000) rows=\(prompt.seqLen) "
+                            + "totalMS=\((first - start) * 1_000) footprintDeltaMiB=\(delta) faults=\(count) pageins=\(pages)"
+                    )
+                }
+            }
+        }
+        XCTAssertEqual(issued, 9)
+        XCTAssertEqual(consumed, issued)
+    }
+
     /// Installed weights, deterministic synthetic tokens, sampled frames and the production FP16
     /// matrix + FP32 auxiliary decoder. This is a shape control, never a speech-quality result.
     func testRealInstalledProductionMimiAndPredictorReplay() throws {

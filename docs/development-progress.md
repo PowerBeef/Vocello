@@ -20,12 +20,11 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 30 of 40.** Compare first-use setup and prompt work on
-  matched cold and warm requests. Check every token ID, ordered merge,
-  special token and decoded cache field. Keep the v1 reader and test
-  invalidation, teardown and direct model files. Continue with pipeline
-  startup, page advice, prompt tails, preview, memory, batching and
-  hardware qualification. Ask for a fresh wireless phone window.
+- **Metal 4 item 30 of 40.** Validate the opt-in model-switch fixture
+  under whole-module optimization. The CLI cold cells unload on purpose.
+  Keep them separate from adjacent live switches. Continue with pipeline
+  startup, page advice, prompt tails, preview, memory, batching and hardware
+  qualification. Ask for a fresh wireless iPhone window before device work.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -260,8 +259,10 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   passed. All 76 code groups and six PCM schedules matched the original
   replay. Per-frame predictor time fell from 7.99 to 6.95 ms at the upper
   median. All 66 ordinary and feedback requests matched. Against `c76f1415`
-  the three ordinary runs took 5.26%, 5.59% and 1.08% less wall time at the
-  paired median. The three instrumented runs used 7.03%, 4.36% and 4.72%
+  the three ordinary runs took 5.26%, 5.59% and 1.08% less generation time
+  at the paired median after subtracting model load and mode preparation.
+  The CLI timer including startup fell 5.23%, 5.58% and 0.23% at the paired
+  median. The three instrumented runs used 7.03%, 4.36% and 4.72%
   less GPU time per frame. First audio was mixed. The 29-request matrix
   matched all stage fingerprints. The three long Clone requests matched both
   ordinary and instrumented controls (721, 721 and 761 frames). Ordinary
@@ -319,6 +320,20 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   faults belong to the whole task. The median load recorded no page-ins in
   this file-cache state. The parser covers resume intervals, but these
   traces did not include a hibernation cycle.
+- **Item 30, tokenizer and prompt work.** At `cb6e337c`, 102 installed
+  tests passed. Combining the independent role and codec prefix operations
+  saved one submission per cold request. Sorting vocabulary keys still cost
+  time. At `1408f21f` six new caches matched every field of the old schema,
+  all 151,643 token IDs and all 151,291 ordered merges. Key order can vary.
+  Every new file has its own SHA-256. Both versions matched all 66 requests,
+  29 warm stage comparisons and three long Clone controls. Against `7aafabd3`
+  the first Custom tokenizer setup went from 726 to 579 ms in the instrumented
+  median. Across three plain runs the first decoded audio arrived 141 ms
+  earlier at the paired median. Forced Design reloads took 18 ms longer end
+  to end and Clone reloads took 3 ms less. Warm first-audio changes were
+  below 1 ms. The initial switch fixture `S9AWNfWo` passed its twenty
+  requests, including wake and explicit unload. Its development build
+  (`-Onone`) verifies behavior only. Keep that run out of performance claims.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

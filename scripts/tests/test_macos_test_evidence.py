@@ -318,17 +318,32 @@ FAILED = COMPLETE.replace("passed (0.001", "failed (0.001").replace(
 class BenchFailureFixtureTests(unittest.TestCase):
     only = "GenerationTerminalDiagnosticEvidenceTests/testBenchFailureReceiptsWithLocalModelFixture"
 
-    def lane(self, args, *, lead=1, quiet=0):
+    def lane(self, args, *, lead=1, quiet=0, receipt=True, coverage=0, tsan=0):
         shell = LaneShell(self, "macos_test.sh")
         shell.file("fixture.log", COMPLETE)
         result = shell.run(f"""
 export VOCELLO_TEST_BENCH_FIXTURE="$QV_SANDBOX/local" QVOICE_LEAD_ONLY={lead}
+export QVOICE_COVERAGE={coverage} QWENVOICE_ENABLE_TSAN={tsan}
 qv_stub require_build_free_space
 qv_stub require_quiet_host {quiet}
-qv_stub build_mac_test_bundles
+build_mac_test_bundles() {{
+  qv_record build_mac_test_bundles "$@"
+  if [[ "$QVOICE_XCODE_MACOS_DERIVED" == "$QVOICE_XCODE_MACOS_OPTIMIZED_DERIVED" ]]; then
+    qv_record optimized "${{QVOICE_OWNED_DEV_SETTINGS[@]}}"
+    mkdir -p "$QVOICE_XCODE_MACOS_DERIVED"
+    if [[ {int(receipt)} == 1 ]]; then
+      echo '{{"optimization":"O"}}' > "$QVOICE_XCODE_MACOS_DERIVED/last-build.json"
+    fi
+  fi
+}}
 cmd_test() {{ [[ -z "${{VOCELLO_TEST_BENCH_FIXTURE+x}}" ]]; }}
 run_mac_test_bundle() {{
   [[ "$VOCELLO_TEST_BENCH_FIXTURE" == "$QV_SANDBOX/local" ]] || return 1
+  if [[ "$4" == Metal4HostIntegrationTests/* ]]; then
+    [[ "$QVOICE_XCODE_MACOS_DERIVED" == "$QVOICE_XCODE_MACOS_OPTIMIZED_DERIVED" ]] || return 1
+    [[ -s "$(dirname "$2")/build-receipt.json" ]] || return 1
+  fi
+  qv_record run_mac_test_bundle
   cp "$QV_SANDBOX/fixture.log" "$2"
 }}
 main {args}
@@ -350,6 +365,7 @@ main {args}
         self.assertLess(shell.index("require_quiet_host"), shell.index("build_mac_test_bundles"))
         self.assertIn("isolated local model fixture", result.stderr)
         self.assertNotIn("(no models)", result.stderr)
+        self.assertNotIn("optimized", shell.names())
 
     def test_tokenizer_transition_fixture_is_exclusive_and_lead_only(self):
         only = "Metal4HostIntegrationTests/testMetal4TokenizerModelTransitionsWithLocalFixture"
@@ -360,6 +376,15 @@ main {args}
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertLess(shell.index("require_quiet_host"), shell.index("build_mac_test_bundles"))
         self.assertIn("isolated local model fixture", result.stderr)
+        [settings] = shell.calls_to("optimized")
+        self.assertIn("QVOICE_OWNED_SWIFT_OPTIMIZATION=-O", settings)
+        self.assertIn("QVOICE_OWNED_SWIFT_COMPILATION_MODE=wholemodule", settings)
+        for receipt, tsan, coverage in ((False, 0, 0), (True, 1, 0), (True, 0, 1)):
+            shell, result = self.lane(
+                f"core-test --only {only}", receipt=receipt, tsan=tsan, coverage=coverage
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("run_mac_test_bundle", shell.names())
 
     def test_deterministic_lane_cannot_inherit_an_ambient_fixture(self):
         shell, result = self.lane("test")

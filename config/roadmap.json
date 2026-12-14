@@ -198,7 +198,7 @@
         "iphone"
       ],
       "updated": "2026-12-14",
-      "notes": "Vocello 4.0.0 build 37 and draft notes are in place. Public stable stays 3.2.1. The Dec 12–13 review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. CI 49216768352 and rehearsal 49216768231 passed on 3e790918. The wireless comparisons belong to 1b16079d. Keep the iOS hardware floor. See docs/development-progress.md. Exact-source Mac and iPhone qualification, the purchase check after local StoreKitTest cleanup, authorized model delivery checks and independent QC calibration remain open. No release or tag approval. Metal 4 item 29 completed at 7aafabd3. All 66 fixed Mac requests matched. The largest cold cost was tokenizer setup. Item 30 checks reuse, cache encoding and independent prompt work before pipeline and memory trials."
+      "notes": "Vocello 4.0.0 build 37 and draft notes are in place. Public stable stays 3.2.1. The Dec 12–13 review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. CI 49216768352 and rehearsal 49216768231 passed on 3e790918. The wireless comparisons belong to 1b16079d. Keep the iOS hardware floor. See docs/development-progress.md. Exact-source Mac and iPhone qualification, the purchase check after local StoreKitTest cleanup, authorized model delivery checks and independent QC calibration remain open. No release or tag approval. Item 30 at 1408f21f preserved all tokenizer fields and fixed-request audio. Verify active model transitions in the optimized fixture before #31. Fixed CLI cold cells intentionally unload and measure a different path."
     },
     {
       "id": "RF-06",

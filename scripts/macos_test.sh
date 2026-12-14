@@ -1090,9 +1090,19 @@ for name, target in (
 PYTHON
 }
 
+# Apply the product's optimization settings while retaining @testable access.
+use_shipped_test_settings() {
+  QVOICE_OWNED_DEV_SETTINGS=(
+    QVOICE_OWNED_SWIFT_OPTIMIZATION=-O
+    QVOICE_OWNED_SWIFT_COMPILATION_MODE=wholemodule
+    QVOICE_OWNED_GCC_OPTIMIZATION=s
+    QVOICE_OWNED_TESTABILITY=YES
+  )
+}
+
 # core-test: VocelloCoreTests (core semantics + host-runnable iOS policy).
 cmd_core_test() {
-  local test_filter="" repeat=1
+  local test_filter="" repeat=1 transitions=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --only) test_filter="${2:-}"; shift 2 ;;
@@ -1109,11 +1119,20 @@ cmd_core_test() {
     local fixture_test="GenerationTerminalDiagnosticEvidenceTests/testBenchFailureReceiptsWithLocalModelFixture"
     if [[ "$test_filter" == "Metal4HostIntegrationTests/testMetal4TokenizerModelTransitionsWithLocalFixture" ]]; then
       fixture_test="$test_filter"
+      transitions=1
     fi
     [[ "$test_filter" == "$fixture_test" && "$repeat" == 1 ]] \
       || die "VOCELLO_TEST_BENCH_FIXTURE requires --only $fixture_test and one run per fresh fixture"
     [[ "${QVOICE_LEAD_ONLY:-0}" == 1 ]] || die "benchmark fixture requires a lead-only run"
     require_quiet_host macos-bench-rejection || die "benchmark fixture needs a quiet host"
+    if (( transitions )); then
+      [[ "${QWENVOICE_ENABLE_TSAN:-0}" == 0 && "${QVOICE_COVERAGE:-0}" == 0 ]] \
+        || die "model transition timing excludes sanitizers and coverage"
+      # Both the build and runner use this scoped path. Keep daily tests warm.
+      local QVOICE_XCODE_MACOS_DERIVED="$QVOICE_XCODE_MACOS_OPTIMIZED_DERIVED"
+      use_shipped_test_settings
+      note "core-test: measuring model transitions with -O whole-module test bundles"
+    fi
     note "core-test: isolated local model fixture for $fixture_test"
   elif [[ -n "$test_filter" ]]; then
     note "core-test: focused VocelloCoreTests selection $test_filter (no models)"
@@ -1128,6 +1147,9 @@ cmd_core_test() {
   local build_st=0 st=0 summary_st=0 iteration=0
   local -a prior_logs=()
   build_mac_test_bundles "$build_log" || build_st=$?
+  if (( transitions && build_st == 0 )); then
+    cp "$QVOICE_XCODE_MACOS_DERIVED/last-build.json" "$artifacts/build-receipt.json" || build_st=$?
+  fi
   if (( build_st == 0 )); then
     # Stop at the first failure so its own log and verdict stay together.
     while (( iteration < repeat && st == 0 && summary_st == 0 )); do
@@ -1671,12 +1693,7 @@ cmd_test() {
     # The release values project.yml gives the owned targets, with testability kept for
     # @testable imports. Like --coverage it rebuilds the shared arena.
     note "test: shipped configuration — owned code -O whole-module, facade package in release with testability enabled"
-    QVOICE_OWNED_DEV_SETTINGS=(
-      QVOICE_OWNED_SWIFT_OPTIMIZATION=-O
-      QVOICE_OWNED_SWIFT_COMPILATION_MODE=wholemodule
-      QVOICE_OWNED_GCC_OPTIMIZATION=s
-      QVOICE_OWNED_TESTABILITY=YES
-    )
+    use_shipped_test_settings
   fi
   note "test: compile deterministic macOS test bundles"
   set +e

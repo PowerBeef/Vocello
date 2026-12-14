@@ -991,7 +991,9 @@ scripts/dev.sh qc multimodal panel --session SESSION
   other draws target eight random samples across unflagged, report-only and
   qualified flags, six recognizer conflicts, four local events and four
   Clone or delivery cases. Empty slots receive random draws. Omit the control
-  option when unavailable. Check the reported draw counts. Controls are
+  option when unavailable. Check the reported draw counts.
+  `listeningSecondsPerPass` sums the selected originals once per listener,
+  including controls. Budget separately for votes, zooms and replays. Controls are
   hidden from the blind ballot and never assumed clean.
 - A draw's fraction applies to its remaining eligible pool at that step.
   The enriched queue cannot estimate population prevalence. The private key
@@ -1048,6 +1050,37 @@ scripts/dev.sh qc multimodal panel --session SESSION
   alone cannot establish script fidelity, delivery compliance or speaker identity.
   Use the existing event qualification command with independently labelled
   held-out material for one-to-one localization and class-specific precision.
+
+#### Separate script fidelity from blind acceptability
+
+For an authorized local study only, finish all three blind ballots before
+showing the text. Use newly prepared sessions with bound source and control
+manifests. Keep older blind ballots as they were.
+
+```sh
+scripts/dev.sh qc multimodal ballots --session SESSION --fidelity
+scripts/dev.sh qc multimodal panel --session SESSION --fidelity
+```
+
+The first command creates private `ballots/fidelity/{a,b,c}.json` files and
+opaque WAVs. Each listener uses only their own ballot and playback files.
+Record whether the spoken content follows the script, allowing equivalent
+readings. Choose `faithful`, `mismatch` or `uncertain` for each item.
+Reserve `mismatch` for an audible content change such as a missing, extra
+or substituted word. Fluent speech can be inaccurate. A voice preference
+alone says nothing about script fidelity.
+
+Run the second command after those votes are complete. It verifies the
+source manifests, original audio, text, copies, first-pass votes and ballot
+assignments. The native playback copies preserve rate, channels, bit depth
+and sample bytes, omitting ancillary metadata. Originals remain intact.
+The copies stay outside the RF-72 media packet. Native format differences
+can reveal source classes in this phase. Keep its agreement and ASR
+triage results separate from blind acceptability. Both remain exploratory.
+`blindByFidelity` counts majority outcomes from both passes in that order.
+`acceptable/mismatch` identifies a clip that sounded acceptable before the
+script was revealed but received a majority mismatch vote afterward.
+Unresolved votes in either phase stay visible.
 
 ### Reserve new text before scoring
 
@@ -1311,6 +1344,25 @@ rule found no repeat runs. On the eight fresh whole pairs the two rates
 both fell once and disagreed or tied seven times. The French challenge
 shows greater cross-language difficulty on both versions. The small
 selected groups do not isolate language, voice or reference effects.
+
+The cache-only sentence check at `a5d9af50` matched all ten whole-request
+pairs across four recognizers. The verified partition was 32 + 26
+characters and 77 + 61 broad phones. The table shows the first sentence
+**inside** those full requests, averaging each bound across draws.
+
+| Unit-cost edit rate | Original 3.2.1 | Original 4.0 range | Fresh 3.2.1 | Fresh 4.0 |
+| --- | ---: | ---: | ---: | ---: |
+| Qwen3-ASR characters | 26.6% | 92.2–104.7% | 34.4% | 29.3% |
+| Whisper characters | 35.9% | 109.4–126.6% | 43.8% | 35.9% |
+| ZIPA broad phones | 31.8% | 71.4% | 33.0% | 31.5% |
+| wav2vec2 broad phones | 42.2% | 82.5–83.8% | 40.9% | 38.5% |
+
+Even the smallest first-sentence edit rate across both 4.0 discovery
+draws and all optimal cuts exceeded the largest corresponding stable
+rate for each recognizer. The second sentence spans a wider range
+across draws. For example, Qwen3-ASR spans 26.9% to 88.5%. A late-only
+failure does not explain the pattern. Review the whole recordings and
+their beginnings first. The alignments cannot establish an audible onset time.
 
 ### Versioned advisory evidence
 

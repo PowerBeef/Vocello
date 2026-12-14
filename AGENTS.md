@@ -114,6 +114,9 @@ version. `config/roadmap.json` and `config/roadmap-archive.json` own work (`road
   and `4` `NOT_ASSESSED`. A report command's success says nothing about the gate.
   RF-72 v1 Gemini receipts are historical. Use [local review](docs/reference/qc.md#local-review-loop)
   for bounded development checks. Advisory v2 stays outside Fast QC and `SCORING_SOURCES`.
+  For [Mac speech comparisons](docs/reference/qc.md#acoustic-phoneme-comparison)
+  replay retained evidence first. Keep [reserved text](docs/reference/qc.md#reserve-new-text-before-scoring)
+  out of development draws. These are optional diagnostics outside release checks.
   Block personal audio. Never substitute a Codex judgment for its receipts or claim human
   listening from automated scores. See [Audio QA](docs/reference/tooling-and-evidence.md).
   For an exact Metal 4 comparison, [verified score reuse](docs/reference/qc.md#exact-metal-4-comparisons)

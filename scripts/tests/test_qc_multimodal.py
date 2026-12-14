@@ -323,6 +323,115 @@ class PrivacyAndBlindingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed source"):
             review_queue.plan(self.layout, run_id, 24, 0)
 
+    def test_fidelity_requires_complete_blind_ballots_and_exact_native_pcm(self) -> None:
+        recording = _write_wav(self.root / "build/artifacts/named-source.wav",
+                               _make_tone(1.0, 10100), channels=2)
+        plain = recording.read_bytes()
+        # Synthetic ancillary chunk, absent from the opaque playback copy.
+        tail = b"JUNK" + (8).to_bytes(4, "little") + b"metadata"
+        original = plain[:4] + (len(plain) + len(tail) - 8).to_bytes(4, "little") + plain[8:] + tail
+        recording.write_bytes(original)
+        manifest = self.layout.runs / "fixture" / "takes.json"
+        store.write_json_atomic(manifest, {"schema": store.TAKES_SCHEMA, "takes": [
+            {"token": "opaque-source", "audio": str(recording), "audioSHA256": store.audio_sha256(recording),
+             "language": "english", "text": "fixture", "mode": "custom"}]})
+        multimodal.prepare_qc_run(self.layout, "fixture", session="study")
+        directory = multimodal.session_dir(self.layout, "study")
+        key = store.read_json(directory / "private-key.json")
+        self.assertEqual(key["sampling"]["listeningSecondsPerPass"], 1.0)
+        review_panel.ballots(self.layout, "study")
+        folder = directory / "ballots/fidelity"
+        blind = directory / "ballots"
+        for slot in review_panel.RATERS:
+            with self.assertRaises(ValueError):
+                review_panel.fidelity(self.layout, "study", prepare=True)
+            self.assertFalse(folder.exists())
+            path = blind / f"{slot}.json"
+            doc = store.read_json(path)
+            self.assertNotIn("intendedText", doc["items"][0])
+            doc["items"][0]["vote"] = "acceptable"
+            store.write_json_atomic(path, doc)
+        prepared = review_panel.fidelity(self.layout, "study", prepare=True)
+        self.assertEqual(prepared["itemsPerRater"], 1)
+        with self.assertRaises(FileExistsError):
+            review_panel.fidelity(self.layout, "study", prepare=True)
+        self.assertNotIn("fidelity/", (directory / "review-packet.json").read_text())
+        for slot in review_panel.RATERS:
+            path = folder / f"{slot}.json"
+            doc = store.read_json(path)
+            row = doc["items"][0]
+            self.assertEqual(row["intendedText"], "fixture")
+            self.assertNotIn("named-source", path.read_text())
+            self.assertNotIn("acceptable", path.read_text())
+            self.assertEqual((self.root / row["audio"]).read_bytes(), plain)
+            row["vote"] = "faithful" if slot == "a" else "mismatch"
+            store.write_json_atomic(path, doc)
+        result = review_panel.fidelity(self.layout, "study", prepare=False)
+        self.assertEqual(result["dimension"], "script-fidelity")
+        self.assertEqual(result["independentQualification"], "NOT_ASSESSED")
+        self.assertNotIn("fixture", store.canonical_json(result))
+        bucket = next(iter(result["strata"].values()))
+        self.assertEqual(bucket["blindByFidelity"], {"acceptable/mismatch": 1})
+        self.assertEqual(bucket["ratings"]["mismatch"], 1)
+        self.assertEqual(bucket["bothHigh"]["counts"]["abstainedMismatch"], 1)
+        self.assertEqual(recording.read_bytes(), original)
+        for path, field, value in ((blind / "a.json", "vote", "uncertain"),
+                                   (folder / "b.json", "intendedText", "changed"),
+                                   (folder / "c.json", "vote", "objectionable")):
+            saved = store.read_json(path)
+            invalid = copy.deepcopy(saved)
+            invalid["items"][0][field] = value
+            store.write_json_atomic(path, invalid)
+            with self.assertRaises(ValueError):
+                review_panel.fidelity(self.layout, "study", prepare=False)
+            store.write_json_atomic(path, saved)
+        playback = next((folder / "audio").glob("*.wav"))
+        playback.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, "native playback"):
+            review_panel.fidelity(self.layout, "study", prepare=False)
+        playback.write_bytes(plain)
+        recording.write_bytes(plain)
+        with self.assertRaisesRegex(ValueError, "changed fidelity"):
+            review_panel.fidelity(self.layout, "study", prepare=False)
+        recording.write_bytes(original)
+        store.write_json_atomic(manifest, {"takes": []})
+        with self.assertRaisesRegex(ValueError, "manifest drift"):
+            review_panel.fidelity(self.layout, "study", prepare=False)
+
+    def test_unbound_or_legacy_manifests_do_not_support_fidelity(self) -> None:
+        with self.assertRaisesRegex(ValueError, "bound source"):
+            review_panel._source_index(self.layout, {"sourceRun": "unbound"})
+        with self.assertRaisesRegex(ValueError, "manifest drift"):
+            review_panel._source_index(self.layout, {"sourceRun": "..", "runManifests": {"..": "sha"}})
+
+    def test_two_pass_keeps_controls_blind_and_tracks_unresolved_ratings(self) -> None:
+        root = self.layout.root / "build/artifacts"
+        for name, indexes in (("main", [0]), ("controls", [0, 1, 2])):
+            rows = []
+            for i in indexes:
+                src = _write_wav(root / f"{name}-{i}.wav", _make_tone(0.5, 250 + 30 * i))
+                rows.append({"token": f"t{i}", "audio": str(src), "audioSHA256": store.audio_sha256(src),
+                             "language": "english", "text": "fixture", "control": name == "controls"})
+            store.write_json_atomic(self.layout.runs / name / "takes.json", {"schema": store.TAKES_SCHEMA, "takes": rows})
+        multimodal.prepare_qc_run(self.layout, "main", session="mixed", controls_run="controls", limit=3)
+        review_panel.ballots(self.layout, "mixed")
+        folder = multimodal.session_dir(self.layout, "mixed") / "ballots"
+        for phase in ("blind", "fidelity"):
+            if phase == "fidelity":
+                review_panel.fidelity(self.layout, "mixed", prepare=True)
+                folder = folder / "fidelity"
+            for path in folder.glob("*.json"):
+                doc = store.read_json(path)
+                self.assertEqual(len(doc["items"]), 3)
+                for row in doc["items"]:
+                    self.assertNotIn("control", row)
+                    self.assertNotIn("sourceRun", row)
+                    row["vote"] = "uncertain" if phase == "blind" else "faithful"
+                store.write_json_atomic(path, doc)
+        result = review_panel.fidelity(self.layout, "mixed", prepare=False)
+        self.assertEqual(result["strata"]["controls"]["blindByFidelity"], {"unresolved/faithful": 2})
+        self.assertEqual(result["strata"]["surveillance"]["blindByFidelity"], {"unresolved/faithful": 1})
+
     def test_prepare_screen_ab_and_dual_order_reconciliation(self) -> None:
         screen = self.root / "build/artifacts/screen-1"
         wav_a = _write_wav(screen / "arms/attn/wav/t1.wav", _make_tone(2.0, 220.0))

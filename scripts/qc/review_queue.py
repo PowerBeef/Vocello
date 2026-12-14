@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import wave
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -337,6 +338,12 @@ def plan(layout: store.Layout, run_id: str, limit: int, seed: int, controls_run:
         minimum = store.read_json(layout.config / "detectors.json")["params"]["excerptMinGapSeconds"]
     summary.update(coverage(tables["flags"], tables["features"], minimum))
     summary.update(screen)
+    # Duration of the original selected takes only. No zooms, reading time or replays.
+    durations = []
+    for take in chosen:
+        with wave.open(str(take["audio"]), "rb") as wav:
+            durations.append(wav.getnframes() / wav.getframerate())
+    summary["listeningSecondsPerPass"] = round(sum(durations), 3)
     summary["sourceAssessment"] = {k: assessment.get(k) for k in ("execution", "coverage", "decision", "reason")}
     summary.update({"neverGates": True, "seed": seed, "scoringSHA256": next(iter(identities), None),
                     "missingTables": [name for name, table in tables.items() if not table]})

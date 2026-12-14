@@ -376,6 +376,7 @@ def prepare_qc_run(
         })
         private_items[tok] = {
             "takeToken": take["token"],
+            "sourceRun": controls_run if plan["reasons"][take["token"]]["reason"] == "blind-control" else run_id,
             "selection": plan["reasons"][take["token"]],
             "screen": plan["contexts"].get(take["token"]),
             "sourceSignal": multimodal_audio.source_signal(src),
@@ -418,6 +419,8 @@ def prepare_qc_run(
     store.write_json_atomic(out_dir / "qc-context.json", {"session": session_name, "context": qc_context})
     seal_packet(layout, packet, {
         "contextSHA256": contract.digest(out_dir / "qc-context.json"),
+        "runManifests": {name: contract.digest(layout.runs / name / "takes.json")
+                         for name in (run_id, controls_run) if name},
         "session": session_name, "kind": "qc-run", "sourceRun": run_id, "items": private_items, "sampling": plan["summary"],
     })
     return {

@@ -31,6 +31,18 @@ requires three completed ballots. Use `bridge` for the frozen Mac workload prefl
 Neither command qualifies audio, hardware or a judge. Do not rerun a model or device
 lane just to validate this tooling.
 
+For a retained Mac comparison start with the clean-checkpoint and ownership checks.
+Run `score-bridge --session NAME --cache-only --japanese-details` under the QC
+router to verify cached ASR, readings and frame activity. Use `phonemes --session NAME`
+for the acoustic cache and `--sentences-from FOLLOWUP` to locate errors using the
+verified sentence split. Only `phonemes --fill-missing` starts extra phone models.
+Keep discovery draws, fresh draws and controls separate. Do not use the optional
+`reserve-text` pool for development. Verify frozen sessions before any study.
+
+The local `ballots` and `panel` commands accept `--fidelity` only after three complete
+blind ballots. That phase compares the script with native PCM. Keep blind acceptability
+separate and leave human evidence unassessed when no listeners participated.
+
 ## Historical RF-72 evidence
 
 Gemini v1 calibration applies only to the original judge and protocol. Keep historical

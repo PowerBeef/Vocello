@@ -22,7 +22,9 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 - **Audio QC.** The [local review loop](reference/qc.md#local-review-loop)
   caps development review at 24 by default. The single and Clone trials
-  each included two blinded controls. Both ASR alignments were available
+  each included two blinded controls. One playback pass per listener
+  totals 259 s and 107 s respectively, excluding votes and replays.
+  Both ASR alignments were available
   on all 48 items. Strict coverage still has 922 unresolved decisions among
   2,352 required on 336 Mac takes. The v2 advisory rules cannot qualify a
   judge from old labels. Of 922 incomplete decisions, 773 lacked a qualified
@@ -51,7 +53,13 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   pairs. The two original Japanese draws showed substantially more
   substitutions on 4.0. None of the eight fresh whole draws showed a
   rise in both phone error rates. Retain the recordings and replay the
-  separate phoneme receipts without `--fill-missing`.
+  separate phoneme receipts without `--fill-missing`. At `a5d9af50`
+  all four recognizers place a large error in sentence one on both
+  original draws. Recheck on a clean checkpoint after host ownership
+  with `scripts/dev.sh qc multimodal phonemes --session mac-bridge-dec14-01 --sentences-from mac-japanese-dec14-01`.
+  The [local script check](reference/qc.md#separate-script-fidelity-from-blind-acceptability)
+  follows three blind ballots in a separately authorized study. Only
+  synthetic fixtures exercised the second pass.
 - **French Clone.** On Mac runs ending in `c0f6` and `373a`, all 16 cross-language
   requests routed to French. Both recognizers reached 50% edits on three
   and only one reached it on four. Both labelled 11 French. Among 48

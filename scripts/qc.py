@@ -437,6 +437,9 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             _print_json(review_reserve.reserve(layout, args.session, verify=args.verify))
             return EXIT_OK
         if args.action in ("ballots", "panel"):
+            if args.fidelity:
+                _print_json(review_panel.fidelity(layout, args.session, prepare=args.action == "ballots"))
+                return EXIT_OK
             function = review_panel.ballots if args.action == "ballots" else review_panel.evaluate
             _print_json(function(layout, args.session))
             return EXIT_OK
@@ -714,7 +717,9 @@ def build_parser() -> argparse.ArgumentParser:
     reserve_action.add_argument("--verify", help="rebuild a frozen session and check subsequent text exposures")
     for name, description in (("ballots", "create three private blind listening ballots"),
                               ("panel", "compare local ASR triage against three complete ballots")):
-        mm_actions.add_parser(name, help=description).add_argument("--session", required=True)
+        mm_local = mm_actions.add_parser(name, help=description)
+        mm_local.add_argument("--session", required=True)
+        mm_local.add_argument("--fidelity", action="store_true", help="local script check after all three blind ballots")
     mm_render = mm_actions.add_parser("render-bridge", help="render both pinned Mac arms locally")
     mm_render.add_argument("--session", required=True)
     mm_score = mm_actions.add_parser("score-bridge", help="compare the two Mac arms using installed QC models")

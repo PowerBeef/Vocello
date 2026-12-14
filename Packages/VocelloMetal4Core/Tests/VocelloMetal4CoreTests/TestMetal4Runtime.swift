@@ -5,6 +5,16 @@ import VocelloMetal4Core
 import XCTest
 
 enum TestMetal4Runtime {
+    /// Emit a complete line in one write. Buffered print can split a digest
+    /// or timing array around XCTest output in a redirected SwiftPM log.
+    static func writeRecord(_ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        do {
+            try FileHandle.standardOutput.write(contentsOf: Data((message + "\n").utf8))
+        } catch {
+            XCTFail("Could not write Metal test evidence", file: file, line: line)
+        }
+    }
+
     /// Relative Metal allocation for this call. Retired driver resources can
     /// outlive a submission. Report the entry as well as the observed peak.
     static func workspace<Result>(
@@ -25,7 +35,7 @@ enum TestMetal4Runtime {
             let resultStats = stats.withLock { $0 }
             created(resultStats.created)
             if report {
-                print("[WORKSPACE] \(label) entry=\(before) peak=\(resultStats.peak) wallMS=\(ms)")
+                writeRecord("[WORKSPACE] \(label) entry=\(before) peak=\(resultStats.peak) wallMS=\(ms)")
             }
             return result
         }
@@ -166,7 +176,7 @@ enum TestMetal4Runtime {
                         // Such a shape is ineligible for retuning regardless of speed.
                         if characterizeExistingRoutes {
                             if incompatible.insert(index).inserted {
-                                print("[GPU_REJECT] \(label) \(arm.name) differs from \(arms[0].name)")
+                                writeRecord("[GPU_REJECT] \(label) \(arm.name) differs from \(arms[0].name)")
                             }
                             continue
                         }
@@ -179,7 +189,7 @@ enum TestMetal4Runtime {
         }
         for (i, arm) in arms.enumerated() {
             let bytes = arm.passes.map { $0.state.staticThreadgroupMemoryLength }
-            print("[GPU_TRIAL] \(label) \(arm.name) equal=\(!incompatible.contains(i)) static=\(bytes) microseconds=\(durations[i])")
+            writeRecord("[GPU_TRIAL] \(label) \(arm.name) equal=\(!incompatible.contains(i)) static=\(bytes) microseconds=\(durations[i])")
         }
     }
 

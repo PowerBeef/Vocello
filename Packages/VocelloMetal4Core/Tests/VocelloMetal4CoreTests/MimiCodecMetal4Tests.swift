@@ -933,7 +933,7 @@ final class MimiCodecMetal4Tests: XCTestCase {
                         XCTAssertEqual(actual, try XCTUnwrap(created[selected]))
                         XCTAssertTrue(routed == plain.0, label)
                     }
-                    print("[MIMI_JOIN] \(label) frames=\(tiled.0.frameCount) seams=\((count - 1) / core)")
+                    TestMetal4Runtime.writeRecord("[MIMI_JOIN] \(label) frames=\(tiled.0.frameCount) seams=\((count - 1) / core)")
                 }
             }
         }
@@ -980,7 +980,7 @@ final class MimiCodecMetal4Tests: XCTestCase {
             XCTAssertLessThan(subset.mappedByteLength, mapped.mappedByteLength / 2)
             let encoder = try Metal4MimiEncoder(mapped: subset, runtime: runtime, splitHalfRotary: false)
             XCTAssertEqual(try encoder.encode(monoPCM: oneSec), encoded1s)
-            print("[ENCODER_RANGE] full=\(mapped.mappedByteLength) encoder=\(subset.mappedByteLength) count=\(subset.tensors.count)")
+            TestMetal4Runtime.writeRecord("[ENCODER_RANGE] full=\(mapped.mappedByteLength) encoder=\(subset.mappedByteLength) count=\(subset.tensors.count)")
         }
         let decoded1s = try dec.decodeWhole(codes: encoded1s.codes, frameCount: encoded1s.frameCount)
         XCTAssertEqual(decoded1s.count, 13 * 1_920)
@@ -2248,7 +2248,7 @@ final class MimiCodecMetal4Tests: XCTestCase {
         }
         XCTAssertGreaterThan(snrDB, 45.0, "Derived FP16 Mimi SNR must exceed 45 dB vs FP32 (got \(snrDB) dB)")
         func fmt2(_ v: Double) -> String { "\(Double((v * 100.0).rounded()) / 100.0)" }
-        print(
+        TestMetal4Runtime.writeRecord(
             "[PHASE5_MIMI_FP16] build=\(fmt2(buildMs))ms reopen=\(fmt2(reopenMs))ms cache=\(fmt2(cacheSizeMB))MB " +
             "wakeFP32=\(fmt2(fp32MappedMB))MB->\(fmt2(fp16MappedMB))MB+\(fmt2(cacheSizeMB))MB " +
             "whole=\(fmt2(wholeMs))ms (4,8)=\(fmt2(b4_8.ms))ms (5,10)=\(fmt2(b5_10.ms))ms (7,14)=\(fmt2(b7_14.ms))ms " +

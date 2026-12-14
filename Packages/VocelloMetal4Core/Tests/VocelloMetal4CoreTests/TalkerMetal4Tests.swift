@@ -414,8 +414,8 @@ final class TalkerMetal4Tests: XCTestCase {
         }
         for index in 0 ... 1 {
             let pipe = try runtime.pipeline(named: names[index])
-            print("[TOP50] \(names[index]) static=\(pipe.staticThreadgroupMemoryLength) batch256ns=\(results[index])")
-            print("[GPU_TRIAL] top50 \(names[index]) equal=true static=[\(pipe.staticThreadgroupMemoryLength)] microseconds=\(gpu[index])")
+            TestMetal4Runtime.writeRecord("[TOP50] \(names[index]) static=\(pipe.staticThreadgroupMemoryLength) batch256ns=\(results[index])")
+            TestMetal4Runtime.writeRecord("[GPU_TRIAL] top50 \(names[index]) equal=true static=[\(pipe.staticThreadgroupMemoryLength)] microseconds=\(gpu[index])")
         }
     }
 

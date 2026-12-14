@@ -144,7 +144,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             return XCTFail("Expected 76 complete generated groups.")
         }
         let flat = result.codes.flatMap { $0 }
-        print("[PRODUCTION_CODES] frames=76 width=16 seed=\(seed) sha256=\(digest(flat))")
+        TestMetal4Runtime.writeRecord("[PRODUCTION_CODES] frames=76 width=16 seed=\(seed) sha256=\(digest(flat))")
         try checkPredictor(synth, request: request, fused: result.codes[0])
         try checkProductionDecoder(synth, codes: flat, streamed: result.audio)
     }
@@ -185,7 +185,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             XCTAssertEqual(codes, oracle)
         }
         // Includes host copies, validation, submission and wait. Never subtract from the fused frame.
-        print("[PREDICTOR_ISOLATED] passes=15 policy=sampled step=0 repeats=16 wallUpperMedian=\(timings.sorted()[8])")
+        TestMetal4Runtime.writeRecord("[PREDICTOR_ISOLATED] passes=15 policy=sampled step=0 repeats=16 wallUpperMedian=\(timings.sorted()[8])")
     }
 
     private func checkProductionDecoder(
@@ -204,7 +204,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             let elapsed = start.duration(to: .now)
             XCTAssertTrue(pcm.allSatisfy(\.isFinite))
             XCTAssertTrue(pcm.contains { $0 != 0 })
-            print("[MIMI_V2] schedule=\(label) samples=\(pcm.count) wall=\(elapsed) " +
+            TestMetal4Runtime.writeRecord("[MIMI_V2] schedule=\(label) samples=\(pcm.count) wall=\(elapsed) " +
                   "metalBytes=\(peak.withLock { $0 }) sha256=\(digest(pcm))")
             return pcm
         }

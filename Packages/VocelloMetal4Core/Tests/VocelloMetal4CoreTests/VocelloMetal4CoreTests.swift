@@ -1281,7 +1281,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
                 XCTAssertTrue(ids.isEmpty, "\(label) kept \(ids.count) retired buffers after slot reuse and drain")
                 XCTAssertNil(setID, "\(label) kept its detached residency set")
             }
-            print("[KV_OWNER] \(label) \(phase) capacity=\(capacity) bytes=\(bytes) " +
+            TestMetal4Runtime.writeRecord("[KV_OWNER] \(label) \(phase) capacity=\(capacity) bytes=\(bytes) " +
                   "live=\(ids.count)/\(refs.count) state=\(ownerCount) submitHeld=\(retained) " +
                   "setLive=\(setID != nil) attached=\(attached) retiring=\(retiring) " +
                   "committed=\(snapshot.committed) event=\(snapshot.signaled) feedback=\(snapshot.feedback) " +
@@ -1338,7 +1338,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
                             try runtime.submitAndWait { _, _ in }
                         }
                     }
-                    print("[IDLE_OWNER] allocatedInPool=\(allocateLocally) use=\(use) " +
+                    TestMetal4Runtime.writeRecord("[IDLE_OWNER] allocatedInPool=\(allocateLocally) use=\(use) " +
                           "registeredInPool=\(registerLocally) liveBeforeOuterDrain=\(live) afterDrain=\(after)")
                     XCTAssertNil(witness.buffer)
                     XCTAssertNil(witness.residency)
@@ -1613,7 +1613,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
                 "3f08918d94ba5a67bd1a756aa0a0bc01e6f560ce8f5b8582d90aacc7e648bd12",
                 "Talker + CodePredictor 17-frame canary must remain 0-ULP bit-identical to Build 37"
             )
-            print(
+            TestMetal4Runtime.writeRecord(
                 "[PHASE0_TALKER] prefill64=\(fmt2(pre64Ms))ms prefill244=\(fmt2(pre244Ms))ms " +
                 "b1_16f=\(fmt2(dec16Ms))ms (\(fmt2(dec16Ms / 16.0))ms/f) " +
                 "b4_16step=\(fmt2(b4Ms))ms (\(fmt2(b4Ms / 16.0))ms/step, \(fmt2(b4Ms / 64.0))ms/f) sha256=\(b1Digest)"
@@ -1687,7 +1687,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
                     "Mimi 74-frame Apple10 strict-FP32 NAX canary must stay bit-exact with Build 37"
                 )
             }
-            print(
+            TestMetal4Runtime.writeRecord(
                 "[PHASE0_MIMI_74F] whole=\(fmt2(wholeMs))ms " +
                 "(4,4)=\(fmt2(s4_4.ms))ms/\(s4_4.chunks)c (4,8)=\(fmt2(s4_8.ms))ms/\(s4_8.chunks)c " +
                 "(5,5)=\(fmt2(s5_5.ms))ms/\(s5_5.chunks)c (5,10)=\(fmt2(s5_10.ms))ms/\(s5_10.chunks)c " +
@@ -1716,7 +1716,7 @@ final class VocelloMetal4CoreTests: XCTestCase {
                 "795dab0d12599a33327c664ce6eff932742215f3dea2a5321de0d181da283db0",
                 "AudioSeal 10s canary must remain 0-ULP bit-identical to Build 37"
             )
-            print(
+            TestMetal4Runtime.writeRecord(
                 "[PHASE0_AUDIOSEAL_10S] enc=\(fmt2(timing.encoderMs))ms frameStages=\(fmt2(timing.frameStagesMs))ms " +
                 "dec=\(fmt2(timing.decoderMs))ms total=\(fmt2(total))ms sha256=\(sealDigest)"
             )

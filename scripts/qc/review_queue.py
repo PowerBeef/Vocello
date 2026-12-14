@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from qc import store
+from qc import assessment as assessment_lib, store
 from qc.review_contract import MultimodalError
 
 DEFAULT_LIMIT = 24
@@ -18,32 +18,46 @@ def pause_scope(features: dict[str, Any], *, minimum: float = 0.4) -> str:
     """Shadow applicability only. No imputation and no modification of calibrated features."""
     gap = features.get("pause.longest_gap_seconds") or {}
     seconds = gap.get("value")
-    if seconds is None or not math.isfinite(seconds) or seconds < 0:
+    if seconds is None or not assessment_lib.finite(seconds) or seconds < 0:
         return "segmentation-unavailable"
     if seconds == 0:
         return "no-gap"
-    if gap.get("start") is None or gap.get("end") is None or gap["end"] <= gap["start"]:
+    if (not assessment_lib.finite(gap.get("start")) or not assessment_lib.finite(gap.get("end"))
+            or gap["start"] < 0 or gap["end"] <= gap["start"]
+            or abs(gap["end"] - gap["start"] - seconds) > 0.001):
         return "segmentation-unavailable"
-    if (features.get("pause.nonspeech_level_db") or {}).get("value") is None:
+    if not assessment_lib.finite((features.get("pause.nonspeech_level_db") or {}).get("value")):
         return "level-unavailable"
     if seconds < minimum:
         return "below-excerpt-minimum"
-    if (features.get("pause.excerpt_phones") or {}).get("value") is None:
+    phones = (features.get("pause.excerpt_phones") or {}).get("value")
+    if phones is None or not assessment_lib.finite(phones) or phones < 0 or not float(phones).is_integer():
         return "required-excerpt-unavailable"
     return "measured"
 
 
-def coverage(flags: dict[str, Any], features: dict[str, Any]) -> dict[str, Any]:
+def coverage(flags: dict[str, Any], features: dict[str, Any], minimum: float = 0.4) -> dict[str, Any]:
     counts: Counter[str] = Counter()
     by_detector: dict[str, Counter[str]] = {}
-    pauses = Counter(pause_scope(r["features"]) for r in features.values())
-    for row in flags.values():
+    scopes = {k: pause_scope(r["features"], minimum=minimum) for k, r in features.items()}
+    review: Counter[str] = Counter()
+    for token, row in flags.items():
         for name, item in row.get("assessment", {}).items():
             if not item["required"]:
                 continue
             stats = by_detector.setdefault(name, Counter())
             missing = item["inputStatus"] != "complete"
             unqualified = item["qualification"] != "qualified"
+            if name == "pause.anomalous" and missing:
+                if item["decision"] in ("warn", "fail"):
+                    review["preserveDetection"] += 1
+                elif unqualified:
+                    review["unqualified"] += 1
+                elif (item["missingFeatures"] == ["pause.excerpt_phones"]
+                      and scopes.get(token) == "below-excerpt-minimum"):
+                    review["shortGapOnly"] += 1
+                else:
+                    review["otherMissing"] += 1
             for bucket in (counts, stats):
                 bucket["required"] += 1
                 bucket["missing"] += int(missing)
@@ -52,7 +66,8 @@ def coverage(flags: dict[str, Any], features: dict[str, Any]) -> dict[str, Any]:
                 bucket["unresolved"] += int(item["decision"] in ("not-assessed", "uncertain"))
                 if missing and not unqualified and item["missingFeatures"] == ["pause.excerpt_phones"]:
                     bucket["onlyExcerptMissing"] += 1
-    return {"requiredDecisions": dict(counts), "byDetector": by_detector, "shadowPauseScope": pauses}
+    return {"requiredDecisions": dict(counts), "byDetector": by_detector, "shadowPauseScope": Counter(scopes.values()),
+            "partialPauseEvidence": review, "excerptMinimumSeconds": minimum}
 
 
 def _screen_context(takes: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -240,7 +255,10 @@ def plan(layout: store.Layout, run_id: str, limit: int, seed: int, controls_run:
         summary["draws"].append(draw)
         summary["selected"] = len(chosen)
         summary["reviewResponses"] += sum(3 + int(bool(t.get("reference"))) for t in controls)
-    summary.update(coverage(tables["flags"], tables["features"]))
+    minimum = 0.4
+    if tables["features"]:
+        minimum = store.read_json(layout.config / "detectors.json")["params"]["excerptMinGapSeconds"]
+    summary.update(coverage(tables["flags"], tables["features"], minimum))
     summary.update(screen)
     summary["sourceAssessment"] = {k: assessment.get(k) for k in ("execution", "coverage", "decision", "reason")}
     summary.update({"neverGates": True, "seed": seed, "scoringSHA256": next(iter(identities), None),

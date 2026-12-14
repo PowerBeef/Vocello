@@ -14,6 +14,7 @@ sourceOfTruth:
   - scripts/qc/review_queue.py
   - scripts/qc/review_panel.py
   - scripts/qc/review_bridge.py
+  - scripts/qc/bridge_render.py
   - config/qc/review-bridge-v1.json
   - config/qc/multimodal-rubric-v2.json
   - scripts/quality_screen.py
@@ -1001,7 +1002,9 @@ scripts/dev.sh qc multimodal panel --session SESSION
   similarity separately. Missing values stay unavailable.
 - `shadowPauseScope` separates no gap, unreliable timing, an unavailable
   level, a gap below 400 ms, a missing required excerpt and a measurement.
-  It never imputes zero. An applicability change needs a new scoring identity,
+  `partialPauseEvidence` counts qualified short gaps with only a missing
+  excerpt separately from detections, unqualified rules and other missing
+  evidence. It never imputes zero. An applicability change needs a new scoring identity,
   refitted thresholds and independent controls. All existing gate exits stand.
 - The 16 kHz mono review copy uses padded FFT resampling. Excess reconstruction
   peak is attenuated. Gain controls need headroom. Keep original files for
@@ -1030,7 +1033,19 @@ sequence. Seed sets 40 and 41 plus a repeat of set 40 yield 24 attempts per
 arm. The catalog and ten-language corpus and matrix are bound separately.
 The 23-cell matrix remains a distinct coverage check.
 
-The stable release receipt and source tag do not supply a matching executable.
+The separate `scripts/dev.sh qc multimodal render-bridge --session NAME` command
+generates both arms. Use a fresh name and a clean commit after the lead-only
+worker check. The lane takes the native lock, verifies the pinned 3.2.1 CLI
+package in the release receipt folder, expands it without installing, checks
+the original payload and executable, the 4.0 optimized build receipt and shader,
+and the installed model files. It needs no network fetch. Each arm uses
+a private data directory linked to installed models. Operational failures
+stop the study and leave partial evidence. Refusals remain paired outcomes.
+Use the frozen release binaries only for development comparisons. The shipping
+CLI does not expose pre-mark PCM. No render result establishes perceptual
+equivalence or a release decision.
+
+The stable release receipt and source tag alone do not supply a matching executable.
 Verify both builds, hardware, models, normalization, conditioning, format and
 evaluator before rendering. Preserve per-attempt refusals and failures, then
 compare shared successes before and after marking. Separate phone evidence by

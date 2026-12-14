@@ -26,8 +26,10 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   on all 48 items. Strict coverage still has 922 unresolved decisions among
   2,352 required on 336 Mac takes. The v2 advisory rules cannot qualify a
   judge from old labels. The frozen Mac challenge has eight requests and
-  24 attempts per arm. The local stable receipt lacks a matching 3.2.1 CLI
-  package. Paired rendering and independent listening remain unassessed.
+  24 attempts per arm. The published 3.2.1 CLI package matches the release receipt,
+  signed payload and model catalog. The optimized 4.0 executable matches
+  `043a622f`. The separate local render command is ready for the two arms.
+  Independent listening remains unassessed.
   No phone or external service is needed for harness checks.
 - **Metal 4, all 40 decisions recorded.** Mac `043a622f` matched
   672 outcomes and 165 performance controls. Wireless iPhone 17 Pro

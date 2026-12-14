@@ -393,7 +393,7 @@ def prepare_qc_run(
             "asrPhoneticErrorMin": (feat_map.get("asr.phonetic_error_min") or {}).get("value"),
             "speakerWholeDistance": (feat_map.get("speaker.whole_distance") or {}).get("value"),
             "pitchRegisterOffsetSt": (feat_map.get("pitch.register_offset_st") or {}).get("value"),
-            "shadowPauseScope": review_queue.pause_scope(feat_map),
+            "shadowPauseScope": review_queue.pause_scope(feat_map, minimum=plan["summary"]["excerptMinimumSeconds"]),
             "alignments": review_queue.cached_alignments(layout, take, plan["models"]),
             "diagnostics": {name: (feat_map.get(name) or {}).get("value") for name in (
                 "speaker.max_window_distance", "speaker.window_range", "pitch.agreeing_frame_fraction",

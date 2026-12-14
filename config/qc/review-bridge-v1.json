@@ -1,4 +1,11 @@
 {
+ "artifacts": {
+  "candidateCLI": "d70087742b9d62d16a48eccde36b5d513ba30d0b07f41b3c382f5a7abcd85be3",
+  "candidateShaders": "7b44463e1ddc5086905efd5187ae24a62dd10995f9e90f084beec438aeaef402",
+  "stableCLI": "8ffa3030de6c3787dc91803cfbc80e03d5c5b61118bb53190b3f7d11b57fed4d",
+  "stableManifest": "4dc6c84b5c32dd35a278cdec2c4399cca7213af7d1619a89110aaf41a504b285",
+  "stablePackage": "0c8b1102dd225d2141e360afcdc43c7feaf9acba34617b7e2195db8efded6968"
+ },
  "binding": {
   "requestsSHA256": "19912abd49bda222c9f0ae629023bc4f9889916609d825baad967fb46e606e29",
   "scoringSHA256": "e62d5a590b395792c44fecb3d3264dc3d9d5ee2172e2bec53b0fab41185e9755",

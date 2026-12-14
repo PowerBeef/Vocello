@@ -165,6 +165,40 @@ def verify_replay(stored: dict, render_sha: str, identities: dict, scores: dict)
         raise MultimodalError("cached bridge scores differ from retained evidence")
 
 
+def verified_render(layout: store.Layout, directory: Path) -> tuple[list[dict], dict, dict, dict]:
+    """Bind every attempt, outcome, reference and PCM before any bridge analysis."""
+    if directory.is_symlink() or not directory.resolve().is_relative_to(layout.private.resolve()):
+        raise MultimodalError("bridge outside private storage")
+    for path in ("render.json", "bridge.json", "stable", "candidate", "stable/outcomes.json", "candidate/outcomes.json"):
+        if (directory / path).is_symlink():
+            raise MultimodalError("linked bridge input")
+    receipt = store.read_json(directory / "render.json")
+    plan = store.read_json(directory / "bridge.json")
+    contract, attempts = review_bridge.workload(layout, japanese="study" in plan["contract"])
+    if (receipt["status"] != "rendered"
+            or receipt["workloadSHA256"] != store.sha256_file(directory / "bridge.json")
+            or plan["contract"] != contract):
+        raise MultimodalError("bridge receipt mismatch")
+    if store.canonical_json(attempts) != store.canonical_json(plan["attemptsPerArm"]):
+        raise MultimodalError("bridge workload drift")
+    voices = {}
+    if any("reference" in row for row in attempts):
+        clone = screen.build_plan(screen.load_screen("metal4-parity-clone"), contract["seedSets"][0])
+        voices = {v["voice"]: v for v in clone["voices"]}
+    outcomes, takes = {}, {}
+    for arm in ("stable", "candidate"):
+        path = directory / arm / "outcomes.json"
+        if store.sha256_file(path) != receipt["outcomeSHA256"][arm]:
+            raise MultimodalError("bridge outcomes changed")
+        outcomes[arm] = store.read_json(path)
+        takes[arm] = _inputs(directory, arm, attempts, outcomes[arm], voices)
+    paired = review_bridge.paired_outcomes({r["takeID"] for r in outcomes["stable"]},
+                                           outcomes["stable"], outcomes["candidate"])
+    if paired != receipt["pairedOutcomes"]:
+        raise MultimodalError("bridge pairing mismatch")
+    return attempts, outcomes, takes, paired
+
+
 def score(layout: store.Layout, session: str, *, cache_only: bool = False, japanese_details: bool = False) -> dict:
     directory = session_dir(layout, session)
     if japanese_details and not cache_only:
@@ -176,29 +210,7 @@ def score(layout: store.Layout, session: str, *, cache_only: bool = False, japan
             checkpoint = screen.git_value("rev-parse", "HEAD")
             if not checkpoint or screen.git_value("status", "--porcelain"):
                 raise MultimodalError("bridge scoring needs a clean committed checkpoint")
-            receipt = store.read_json(directory / "render.json")
-            plan = store.read_json(directory / "bridge.json")
-            contract, attempts = review_bridge.workload(layout, japanese="study" in plan["contract"])
-            if (receipt["status"] != "rendered" or receipt["workloadSHA256"] != store.sha256_file(directory / "bridge.json")
-                    or plan["contract"] != contract):
-                raise MultimodalError("bridge receipt mismatch")
-            if store.canonical_json(attempts) != store.canonical_json(plan["attemptsPerArm"]):
-                raise MultimodalError("bridge workload drift")
-            voices = {}
-            if any("reference" in row for row in attempts):
-                clone = screen.build_plan(screen.load_screen("metal4-parity-clone"), contract["seedSets"][0])
-                voices = {v["voice"]: v for v in clone["voices"]}
-            outcomes, takes = {}, {}
-            for arm in ("stable", "candidate"):
-                path = directory / arm / "outcomes.json"
-                if store.sha256_file(path) != receipt["outcomeSHA256"][arm]:
-                    raise MultimodalError("bridge outcomes changed")
-                outcomes[arm] = store.read_json(path)
-                takes[arm] = _inputs(directory, arm, attempts, outcomes[arm], voices)
-            paired = review_bridge.paired_outcomes({r["takeID"] for r in outcomes["stable"]},
-                                                   outcomes["stable"], outcomes["candidate"])
-            if paired != receipt["pairedOutcomes"]:
-                raise MultimodalError("bridge pairing mismatch")
+            attempts, outcomes, takes, paired = verified_render(layout, directory)
             registry, identities = screen.scoring_identities(True)
             counts = {}
             all_takes = takes["stable"] + takes["candidate"]

@@ -55,7 +55,10 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 - **[New text](reference/qc.md#reserve-new-text-before-scoring).** All 1,200
   legacy pool texts have been used. The local reserve preview checked 194
   manifests and retained 585 eligible candidates across ten languages.
-  Freeze 48 challenge and 96 surveillance texts before any scoring.
+  At `5b11eb7d`, `qc-text-dec14-01` froze 48 challenge and 96 surveillance
+  texts. Preview, freeze and replay matched (`45810ebadff8`). Recheck with
+  `scripts/dev.sh qc multimodal reserve-text --verify qc-text-dec14-01`.
+  No speech or labels were created for this reserve.
 - **CI.** The push through `82578fcd` reached `main`. In run `49364340185`
   the macOS deterministic job never acquired a runner. The required check
   remains unsatisfied. Leave the run as recorded and check the next authorized push.

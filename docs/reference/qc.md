@@ -19,6 +19,7 @@ sourceOfTruth:
   - scripts/qc/bridge_render.py
   - scripts/qc/bridge_analysis.py
   - scripts/qc/bridge_japanese.py
+  - scripts/qc/bridge_phonemes.py
   - config/qc/review-bridge-v1.json
   - config/qc/review-japanese-v1.json
   - config/qc/review-reserve-v1.json
@@ -1241,6 +1242,38 @@ warned on these eight. Preserve the original reproducible exceptions
 as development cases. The follow-up supports sensitivity to the draw
 and context. It cannot establish a general regression, equivalence,
 the responsible engine stage or a benefit from splitting production text.
+
+#### Acoustic phoneme comparison
+
+Use this optional diagnostic on the two retained Mac comparisons only after
+the host ownership check. The default reads the cache. The one-time
+`--fill-missing` operation runs the installed models serially and freezes a
+separate private `phonemes.json`. It cannot overwrite the original scores.
+Run the default again to check the retained result. No release workflow
+requires this operation.
+
+```sh
+scripts/dev.sh qc multimodal phonemes --session NAME
+scripts/dev.sh qc multimodal phonemes --session NAME --fill-missing
+```
+
+Include all Japanese and French first draws. Keep original whole requests,
+fresh whole requests, length controls, individual sentences and both French
+Clone routes separate. Count unpaired outcomes and missing evidence. Use
+only pairs with both decoders available on both versions for equal-weight
+means. Compare per-recording phone error rates separately for ZIPA and
+wav2vec2 against the same script reading. Report how often both rates rise,
+both fall or their directions disagree or tie.
+
+This uses acoustic decoder outputs directly. The earlier IPA comparison
+uses ASR transcripts. Both depend on expected readings. The acoustic
+comparison uses the existing broad phone alignment with PanPhon distances,
+optional French phones and near-substitution tolerance. Rates include
+insertions and can exceed one. Count shared insertions by the first
+decoder's progress through thirds of the expected phone sequence. The
+existing one-to-one rule matches time within 60 ms or a common script
+position. This need not imply identical symbols. These diagnostics cannot
+identify an audible defect, assign a cause or qualify a threshold.
 
 ### Versioned advisory evidence
 

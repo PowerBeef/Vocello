@@ -33,10 +33,17 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   The local session holds 15 shared first draws. Use the lead-only check
   and `scripts/dev.sh qc multimodal score-bridge --session mac-bridge-dec14-01 --cache-only`.
   Both recognizers flagged the same Japanese Built-in request at two seeds
-  on 4.0 and neither on stable. Prioritize those pairs for blind review
-  (`BKL-101`), then cross-language French Clone on both versions. Check
+  on 4.0 and neither on stable. Check
   digit grouping before attributing number errors to speech. Independent
   listening and a representative holdout remain open. No phone is needed.
+- **[Japanese investigation](reference/qc.md#japanese-follow-up) (`BKL-101`).**
+  At `1a94f5e0` the separate `mac-japanese-dec14-01` session completed 36
+  attempts with four identical PCM repeats. Neither version crossed the
+  two-recognizer boundary on any of eight fresh whole-request draws.
+  Preserve both original exceptions for blind review, followed by cross-language
+  French Clone. Reuse the two sessions with `--cache-only --japanese-details`.
+  Keep the current sampler, text handling and thresholds. A causal explanation
+  and independent listening remain open.
 - **CI.** The push through `82578fcd` reached `main`. In run `49364340185`
   the macOS deterministic job never acquired a runner. The required check
   remains unsatisfied. Leave the run as recorded and check the next authorized push.

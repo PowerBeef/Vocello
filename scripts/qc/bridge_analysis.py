@@ -158,8 +158,17 @@ def first_draw_cases(rows: list[dict], scores: dict, attempts: list[dict]) -> di
     return result
 
 
-def score(layout: store.Layout, session: str, *, cache_only: bool = False) -> dict:
+def verify_replay(stored: dict, render_sha: str, identities: dict, scores: dict) -> None:
+    if (stored["summary"]["renderSHA256"] != render_sha
+            or stored["summary"]["evaluatorSHA256"] != identities
+            or store.canonical_json(stored["scores"]) != store.canonical_json(scores)):
+        raise MultimodalError("cached bridge scores differ from retained evidence")
+
+
+def score(layout: store.Layout, session: str, *, cache_only: bool = False, japanese_details: bool = False) -> dict:
     directory = session_dir(layout, session)
+    if japanese_details and not cache_only:
+        raise MultimodalError("Japanese diagnostics require --cache-only")
     if not cache_only and (directory / "scores.json").exists():
         raise MultimodalError("preserve existing bridge scores, use --cache-only for a readout")
     try:
@@ -208,8 +217,6 @@ def score(layout: store.Layout, session: str, *, cache_only: bool = False) -> di
                 scores[arm] = arm_scores
                 first = {r["takeID"] for r, item in zip(outcomes[arm], attempts, strict=True) if not item["repeat"]}
                 digits[arm] = digit_counts(layout, entries, first, registry, identities)
-            if screen.git_value("rev-parse", "HEAD") != checkpoint or screen.git_value("status", "--porcelain"):
-                raise MultimodalError("checkout changed during evaluation")
             result = {"status": "diagnostic-only", "neverGates": True, "independentEvaluation": "NOT_ASSESSED",
                       "renderSHA256": store.sha256_file(directory / "render.json"), "scoredAtCommit": checkpoint,
                       "evaluatorSHA256": identities, "pairedOutcomes": paired, "runnerCounts": counts,
@@ -218,6 +225,15 @@ def score(layout: store.Layout, session: str, *, cache_only: bool = False) -> di
                       "firstDrawCases": {arm: first_draw_cases(rows, scores[arm], attempts)
                                          for arm, rows in outcomes.items()},
                       "firstDrawComparison": paired_metrics(outcomes, scores, attempts)}
+            if cache_only and (directory / "scores.json").is_file():
+                verify_replay(store.read_json(directory / "scores.json"), result["renderSHA256"], identities, scores)
+            if japanese_details:
+                from qc import bridge_japanese
+
+                result["japanese"] = bridge_japanese.details(layout, attempts, outcomes, takes,
+                                                             registry, identities, scores)
+            if screen.git_value("rev-parse", "HEAD") != checkpoint or screen.git_value("status", "--porcelain"):
+                raise MultimodalError("checkout changed during evaluation")
             if not cache_only:
                 store.write_json_atomic(directory / "scores.json", {"summary": result, "scores": scores})
             return result

@@ -16,6 +16,7 @@ sourceOfTruth:
   - scripts/qc/review_bridge.py
   - scripts/qc/bridge_render.py
   - scripts/qc/bridge_analysis.py
+  - scripts/qc/bridge_japanese.py
   - config/qc/review-bridge-v1.json
   - config/qc/review-japanese-v1.json
   - config/qc/multimodal-rubric-v2.json
@@ -993,7 +994,11 @@ scripts/dev.sh qc multimodal panel --session SESSION
   records selections, source hashes, original-rate mono measurements,
   screen scores and zoom reasons. Signal descriptors include sample peak,
   adjacent-step size, energy above 8 kHz when available, and interior quiet
-  frames at −50 dBFS. They establish neither true peak nor audibility.
+  frames at −50 dBFS. `frameActivityAtMinus50dBFS` counts complete 10 ms
+  RMS frames at or above that floor and interior gaps of at least 350 and
+  600 ms. A long gap counts in both totals. With fewer than two active
+  frames interior timing is unavailable. Activity includes noise. These
+  diagnostics cannot establish true peak, speech presence or audibility.
 - Bound screen scores expose both ASR families. A split straddles the RF-57
   0.50 boundary. A lower disagreement of at least 0.10 also gets attention.
   Review Japanese Built-in repeats and cross-language French Clone first.
@@ -1116,6 +1121,20 @@ uses a fresh private session. `score-bridge --session NAME` reconstructs
 the registered study automatically. Do not combine its groups into one
 quality estimate.
 
+For either the original comparison or the Japanese follow-up, run
+`scripts/dev.sh qc multimodal score-bridge --session NAME --cache-only --japanese-details`
+after checking ownership. Replay checks the render digest, evaluator identities
+and per-take scores against the retained score file when present. It reads
+the original WAVs and runs the installed ONNX environment's pinned Japanese
+reader over the cached transcripts via a local pipe. It makes no new model
+calls. Japanese results separate whole-file-only language identification
+from agreement across every available window. Empty, truncated, mixed or
+non-Japanese recognition has no reading score. Kana and eSpeak IPA edit
+distances compare two text-derived readings, divided by the expected
+unit count. Insertions can take them above one. These auxiliary measures
+are separate from the bounded character error rate and QC v2 phonetic
+calibration. They cannot verify accent or pronunciation by ear.
+
 - Primary comparison uses the original whole request on eight new draws
   (42–49). Count both recognizers at or above 50% character edits, one at
   or above, both lower, missing measurements and refusals separately.
@@ -1129,6 +1148,36 @@ quality estimate.
 Keep all 18 attempts per version. The implementations map seeds to different
 random streams. This small, selected study cannot qualify a model or a
 remedy. Any change to generated samples still needs its own RF-57 rule.
+
+##### December 14 findings
+
+Both arms at harness commit `1a94f5e0` generated all 18 attempts, reached
+EOS and matched both PCM repeats. Each cell below counts first draws
+where both recognizers reached at least 50% character edits. No pair
+had only one recognizer at or above the threshold.
+
+| Group | 3.2.1 | 4.0 |
+| --- | ---: | ---: |
+| Original whole request, discovery only | 0/2 | 2/2 |
+| Same request, fresh draws | 0/8 | 0/8 |
+| Equal-length control | 1/4 | 0/4 |
+| First sentence alone | 1/2 | 0/2 |
+| Second sentence alone | 0/2 | 0/2 |
+
+Both recognizers identified Japanese on every whole-request language
+window. On the original two draws, mean active time above the frame
+floor increased from 9.65 to 17.53 s. Mean IPA edit rates rose from
+16.7% to 58.0% for Qwen3-ASR and 14.5% to 59.8% for Whisper. Spelling
+differences or extra silence alone do not explain the discrepancy.
+
+On the eight fresh draws, median duration was 13.16 s on 3.2.1 and
+13.28 s on 4.0. Mean character error rates were 25.6% and 23.7%
+for Qwen3-ASR and 30.8% and 27.6% for Whisper. Mean IPA edit rates
+were 16.1% and 15.0%, and 15.9% and 13.9% respectively. Neither arm
+warned on these eight. Preserve the original reproducible exceptions
+as development cases. The follow-up supports sensitivity to the draw
+and context. It cannot establish a general regression, equivalence,
+the responsible engine stage or a benefit from splitting production text.
 
 ### Versioned advisory evidence
 

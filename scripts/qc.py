@@ -433,7 +433,8 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             return EXIT_OK
         if args.action == "score-bridge":
             from qc import bridge_analysis
-            _print_json(bridge_analysis.score(layout, args.session, cache_only=args.cache_only))
+            _print_json(bridge_analysis.score(layout, args.session, cache_only=args.cache_only,
+                                              japanese_details=args.japanese_details))
             return EXIT_OK
         if args.action == "render-bridge":
             from qc import bridge_render
@@ -701,6 +702,8 @@ def build_parser() -> argparse.ArgumentParser:
     mm_score = mm_actions.add_parser("score-bridge", help="compare the two Mac arms using installed QC models")
     mm_score.add_argument("--session", required=True)
     mm_score.add_argument("--cache-only", action="store_true", help="read matching cached results without running models")
+    mm_score.add_argument("--japanese-details", action="store_true",
+                          help="with --cache-only, compare Japanese readings, duration and language by case")
     mm_bridge = mm_actions.add_parser("bridge", help="check the frozen Mac development workload without rendering")
     mm_bridge.add_argument("--session", help="write the private workload under a fresh session name")
     for command in (mm_bridge, mm_render):

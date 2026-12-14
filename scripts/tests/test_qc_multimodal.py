@@ -121,6 +121,21 @@ class LocalReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             multimodal_audio.apply_harmless_transform(_make_tone(1.0, amp=0.9), 24000, "gain_plus_3db")
 
+    def test_frame_activity_excludes_edges_and_counts_complete_windows_only(self) -> None:
+        active = np.full(240, 0.1)
+        def quiet(n):
+            return np.zeros(240 * n)
+        samples = np.concatenate([quiet(80), active, quiet(34), active, quiet(35), active,
+                                  quiet(59), active, quiet(60), active, quiet(80), active[:100]])
+        result = multimodal_audio.frame_activity(samples, 24000)
+        self.assertEqual(result["aboveFloorSeconds"], 0.05)
+        self.assertEqual(result["longestInteriorSeconds"], 0.6)
+        self.assertEqual(result["interiorAtLeast350ms"], 3)
+        self.assertEqual(result["interiorAtLeast600ms"], 1)
+        self.assertIsNone(multimodal_audio.frame_activity(quiet(30), 24000)["interiorAtLeast350ms"])
+        self.assertIsNone(multimodal_audio.frame_activity(active[:100], 24000)["aboveFloorSeconds"])
+        self.assertEqual(multimodal_audio.frame_activity(np.tile(active, 2), 24000)["interiorAtLeast350ms"], 0)
+
     def test_scoped_pause_evidence(self) -> None:
         def scope(seconds, level: int | None = -30, phones=None):
             return review_queue.pause_scope({"pause.longest_gap_seconds": {"start": 0, "end": seconds, "value": seconds},

@@ -105,6 +105,19 @@ def resample_audio(samples: np.ndarray, src_rate: int, dst_rate: int = TARGET_RA
     return out[start:start + target_len].copy()
 
 
+def frame_activity(samples: np.ndarray, rate: int) -> dict[str, Any]:
+    """Non-overlapping 10 ms RMS windows at −50 dBFS. Exclude edge silence from gaps."""
+    hop = max(1, round(rate * 0.01))
+    frames = samples[:samples.size // hop * hop].reshape(-1, hop)
+    active = np.flatnonzero(np.mean(frames ** 2, axis=1) >= 1e-5)
+    gaps = (np.diff(active) - 1) * hop
+    return {"completeFrames": len(frames),
+            "aboveFloorSeconds": int(active.size) * hop / rate if len(frames) else None,
+            "longestInteriorSeconds": int(gaps.max()) / rate if gaps.size else None,
+            "interiorAtLeast350ms": int(np.count_nonzero(gaps * 1000 >= 350 * rate)) if gaps.size else None,
+            "interiorAtLeast600ms": int(np.count_nonzero(gaps * 1000 >= 600 * rate)) if gaps.size else None}
+
+
 def source_signal(path: Path | str) -> dict[str, Any]:
     """Native-rate mono descriptors before staging. Sample peak is not true peak."""
     samples, rate = read_wav_mono_float(path)
@@ -115,15 +128,12 @@ def source_signal(path: Path | str) -> dict[str, Any]:
         total = float(spectrum.sum())
         if total:
             fraction = float(spectrum[np.fft.rfftfreq(samples.size, 1 / rate) > 8000].sum() / total)
-    # Longest run of low-energy 10 ms frames, excluding leading/trailing silence.
-    hop = max(1, round(rate * 0.01))
-    frames = samples[:samples.size // hop * hop].reshape(-1, hop)
-    active = np.flatnonzero(np.mean(frames ** 2, axis=1) >= 1e-5)
-    gap = int(np.max(np.diff(active) - 1)) * hop / rate if active.size > 1 else None
+    activity = frame_activity(samples, rate)
     return {"sampleRateHz": rate, "samplePeak": float(np.max(np.abs(samples))),
             "maxAdjacentStep": float(steps.max()) if steps.size else None,
             "maxStepSeconds": (int(steps.argmax()) + 1) / rate if steps.size else None,
-            "above8kPowerFraction": fraction, "interiorQuietSecondsAtMinus50dBFS": gap}
+            "above8kPowerFraction": fraction, "interiorQuietSecondsAtMinus50dBFS": activity["longestInteriorSeconds"],
+            "frameActivityAtMinus50dBFS": activity}
 
 
 def load_normalized_16k(path: Path | str, *, target_rate: int = TARGET_RATE,

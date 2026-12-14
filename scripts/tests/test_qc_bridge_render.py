@@ -99,7 +99,61 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(review_queue.pause_scope(feature(True)["features"]), "segmentation-unavailable")
 
 
+class JapaneseReadoutTests(unittest.TestCase):
+    def test_group_excludes_repeats_but_keeps_refusals_and_missing_readings(self):
+        from qc import bridge_japanese as detail
+
+        models = detail.screen.ASR_MODELS
+        generated = {"takeID": "chosen", "outcome": "generated", "durationSeconds": 8.5,
+                     "fastQC": {"writtenOutputVerdict": "warn"}}
+        refused = {"takeID": "other", "outcome": "refused"}
+        item = {"request": {"language": "japanese"}, "case": "example", "repeat": 0}
+        data = [{"audio": "mock.wav", "takeID": "chosen", "audioSHA256": "a" * 64, "text": "private original"}]
+        scores = {"chosen": {"errorRate": dict.fromkeys(models, 0.6)}}
+        cache = {"outputs": {"language": "japanese", "languageWindows": [{"language": "japanese"}],
+                             "text": "private recognition"}}
+        reads = {"reader": "test", "rates": [{"kana": 0.1, "ipa": 0.15}] * 2}
+        import numpy as np
+        with (patch("qc.multimodal_audio.read_wav_mono_float", return_value=(np.ones(2400), 24000)),
+              patch.object(detail.store, "take_variant", return_value=None),
+              patch.object(detail.store, "read_result", side_effect=[cache, {"outputs": {}}, cache, {"outputs": {}}]),
+              patch.object(detail, "_readings", return_value=reads)):
+            result = detail.details(store.Layout(), [item, dict(item, repeat=1), item],
+                                    {"stable": [generated, generated, refused], "candidate": [refused, refused, generated]},
+                                    {"stable": data, "candidate": data}, dict.fromkeys(models), dict.fromkeys(models),
+                                    {"stable": scores, "candidate": scores})
+        self.assertNotIn("private", str(result))
+        group = result["cases"]["example"]
+        self.assertEqual(group["stableToCandidate"], {"bothHigh/refused": 1, "refused/bothHigh": 1})
+        for arm in ("stable", "candidate"):
+            self.assertEqual(group[arm]["firstDraws"], 2)
+            self.assertEqual(group[arm]["bothHighByFastQC"], {"warn": 1})
+            self.assertEqual(group[arm]["models"][models[0]]["kana"]["mean"], 0.1)
+            self.assertIsNone(group[arm]["models"][models[1]]["ipa"]["mean"])
+            self.assertEqual(group[arm]["models"][models[1]]["language"], {"missing": 1})
+
+    def test_whole_language_does_not_override_missing_or_conflicting_windows(self):
+        from qc.bridge_japanese import _language, _stats
+
+        row = {"language": "japanese", "languageWindows": [{"language": "japanese"}]}
+        self.assertEqual(_language(row), "japaneseThroughout")
+        self.assertEqual(_language(dict(row, languageWindows=[])), "wholeFileOnly")
+        self.assertEqual(_language(dict(row, languageWindows=[{"language": "french"}])), "otherOrMixed")
+        self.assertEqual(_stats([None, -1, True, 0, float("nan")]), {"mean": 0, "median": 0, "n": 1, "missing": 4})
+
+
 class BridgeAnalysisTests(unittest.TestCase):
+    def test_cache_replay_requires_original_render_evaluators_and_scores(self):
+        from qc.bridge_analysis import verify_replay
+
+        scores = {"stable": {"attempt": {"errorRate": {"model": 0.0}}}}
+        stored = {"summary": {"renderSHA256": "render", "evaluatorSHA256": {"model": "pinned"}}, "scores": scores}
+        verify_replay(stored, "render", {"model": "pinned"}, scores)
+        for render, identity, proposed in (("other", "pinned", scores), ("render", "new", scores),
+                                           ("render", "pinned", {})):
+            with self.assertRaisesRegex(ValueError, "retained evidence"):
+                verify_replay(stored, render, {"model": identity}, proposed)
+
     def test_digit_grouping_keeps_leading_zeroes_and_abstains_on_words(self):
         from qc.bridge_analysis import _digit_grouping
 

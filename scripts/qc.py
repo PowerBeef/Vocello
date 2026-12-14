@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal ballots|panel|bridge|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -424,13 +424,23 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
 
 
 def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
-    from qc import multimodal, multimodal_workflow
+    from qc import multimodal, multimodal_workflow, review_bridge, review_panel, review_queue
 
     try:
+        if args.action in ("ballots", "panel"):
+            function = review_panel.ballots if args.action == "ballots" else review_panel.evaluate
+            _print_json(function(layout, args.session))
+            return EXIT_OK
+        if args.action == "bridge":
+            _print_json(review_bridge.preflight(layout, args.session))
+            return EXIT_OK
+        if args.action == "plan":
+            _print_json(review_queue.plan(layout, args.run, args.limit, args.seed, args.controls_run)["summary"])
+            return EXIT_OK
         if args.action == "prepare":
             result = multimodal.prepare_qc_run(
                 layout, args.run, session=args.session, limit=args.limit,
-                seed=args.seed, include_local_zoom=not args.no_local_zoom,
+                seed=args.seed, include_local_zoom=not args.no_local_zoom, controls_run=args.controls_run,
             )
         elif args.action == "prepare-screen":
             result = multimodal.prepare_screen_ab(
@@ -462,8 +472,10 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             if not report_path.is_file():
                 raise multimodal.MultimodalError(f"no report.json for session {args.session!r}")
             result = store.read_json(report_path)
-    except (multimodal.MultimodalError, FileExistsError, ValueError, OSError, KeyError) as error:
-        print(f"qc multimodal {args.action}: {error}", file=sys.stderr)
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError, IndexError, OverflowError) as error:
+        # Untrusted evidence can contain transcript fragments or private paths.
+        message = str(error) if isinstance(error, multimodal.MultimodalError) else "invalid or unavailable local evidence"
+        print(f"qc multimodal {args.action}: {message}", file=sys.stderr)
         return EXIT_ERROR
     if getattr(args, "json", False) or args.action in ("prepare", "prepare-screen", "prepare-q1", "prepare-q2", "workflow"):
         _print_json(result)
@@ -673,9 +685,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     mm = commands.add_parser("multimodal", help="offline report-only multimodal audio QC complement (RF-72)")
     mm_actions = mm.add_subparsers(dest="action", required=True)
+    for name, description in (("ballots", "create three private blind listening ballots"),
+                              ("panel", "compare local ASR triage against three complete ballots")):
+        mm_actions.add_parser(name, help=description).add_argument("--session", required=True)
+    mm_bridge = mm_actions.add_parser("bridge", help="check the frozen Mac development workload without rendering")
+    mm_bridge.add_argument("--session", help="write the private workload under a fresh session name")
+    mm_plan = mm_actions.add_parser("plan", help="summarize a local review queue without staging or model calls")
+    mm_plan.add_argument("--run", required=True)
+    mm_plan.add_argument("--limit", type=int, default=24)
+    mm_plan.add_argument("--seed", type=int, default=0)
     mm_prep = mm_actions.add_parser("prepare", help="prepare a blinded multimodal review packet from a QC v2 run")
     mm_prep.add_argument("--run", required=True, help="QC v2 run id under build/private/qc/runs")
     mm_prep.add_argument("--session", help="session name under build/private/qc/multimodal")
+    for command in (mm_plan, mm_prep):
+        command.add_argument("--controls-run", help="reserve two slots for independent matched-language controls")
     mm_prep.add_argument("--limit", type=int, help="maximum takes to stage")
     mm_prep.add_argument("--seed", type=int, default=0)
     mm_prep.add_argument("--no-local-zoom", action="store_true", help="skip 2.5 s candidate zoom crops")
@@ -687,10 +710,10 @@ def build_parser() -> argparse.ArgumentParser:
     mm_screen.add_argument("--limit", type=int, default=24)
     mm_screen.add_argument("--seed", type=int, default=0)
     mm_q1 = mm_actions.add_parser("prepare-q1", help="build the 5-control Q1 bias and capability benchmark")
-    mm_q1.add_argument("--session", default="q1-controls-v1")
+    mm_q1.add_argument("--session", default="q1-controls-v2")
     mm_q1.add_argument("--seed", type=int, default=20261122)
     mm_q2 = mm_actions.add_parser("prepare-q2", help="build the Q2 blind confirmation and human-control packet")
-    mm_q2.add_argument("--session", default="q2-blind-cal-v1")
+    mm_q2.add_argument("--session", default="q2-blind-cal-v2")
     mm_q2.add_argument("--allow-synthetic-confirm-batches", action="store_true",
                        help="explicitly opt into reading non-clone synthetic confirm-* WAVs")
     mm_q2.add_argument("--clean-per-language", type=int, default=15)
@@ -698,16 +721,16 @@ def build_parser() -> argparse.ArgumentParser:
     mm_wf = mm_actions.add_parser("workflow", help="emit a resumable Antigravity run_workflow script for a prepared session")
     mm_wf.add_argument("--session", required=True)
     mm_wf.add_argument("--concurrency", type=int, default=8)
-    mm_wf.add_argument("--model", help="model label recorded in verdicts.json")
+    mm_wf.add_argument("--model", help="verify the configured target model (unverified identity)")
     mm_wf.add_argument("--output", help="override output workflow path (defaults to session/workflow.py)")
     mm_agg = mm_actions.add_parser("aggregate", help="reconcile worker verdicts and write private report.json")
     mm_agg.add_argument("--session", required=True)
-    mm_agg.add_argument("--verdicts", required=True, help="path to vocello.qc.multimodal.verdicts/1 JSON")
+    mm_agg.add_argument("--verdicts", required=True, help="path to vocello.qc.multimodal.verdicts/2 JSON")
     mm_agg.add_argument("--json", action="store_true")
     mm_qual = mm_actions.add_parser("qualify", help="compute privacy-safe aggregate Q1/Q2 evaluation metrics")
     mm_qual.add_argument("--q1", required=True, help="Q1 control session name")
     mm_qual.add_argument("--q2", help="optional Q2 blind calibration session name")
-    mm_qual.add_argument("--model", help="override target model identifier in the eval receipt")
+    mm_qual.add_argument("--model", help="verify the configured target model (unverified identity)")
     mm_qual.add_argument("--output", help="write aggregate-only eval JSON here")
     mm_qual.add_argument("--json", action="store_true")
     mm_rep = mm_actions.add_parser("report", help="inspect a completed multimodal session report")

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import random
 import shutil
 import sys
 import tempfile
@@ -17,7 +19,7 @@ SCRIPTS = ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from qc import detectors, multimodal, multimodal_audio, multimodal_workflow, store  # noqa: E402
+from qc import detectors, multimodal, multimodal_audio, multimodal_workflow, review_bridge, review_panel, review_queue, store  # noqa: E402
 from qc.store import Layout  # noqa: E402
 
 
@@ -45,7 +47,7 @@ class ScoringIdentityIsolationTests(unittest.TestCase):
         self.assertNotIn("qc/multimodal_audio.py", detectors.SCORING_SOURCES)
         self.assertNotIn("qc/multimodal_workflow.py", detectors.SCORING_SOURCES)
         identity = detectors.scoring_identity(Layout(ROOT))
-        self.assertNotIn("config/qc/multimodal-rubric-v1.json", identity["files"])
+        self.assertNotIn("config/qc/multimodal-rubric-v2.json", identity["files"])
         self.assertNotIn("scripts/qc/multimodal.py", identity["files"])
         self.assertNotIn("scripts/qc/multimodal_audio.py", identity["files"])
         self.assertNotIn("scripts/qc/multimodal_workflow.py", identity["files"])
@@ -102,13 +104,111 @@ class MultimodalAudioTests(unittest.TestCase):
         self.assertLess(warped.size, crop.size)
 
 
+class LocalReviewTests(unittest.TestCase):
+    def test_signal_headroom_aliases_and_endpoints(self) -> None:
+        impulse = np.zeros(24000)
+        impulse[1] = 0.8
+        result = multimodal_audio.resample_audio(impulse, 24000)
+        self.assertEqual(len(result), 16000)
+        self.assertLess(float(np.abs(result[-160:]).max()), 0.001)
+        self.assertGreater(float(np.abs(result[:8]).max()), 0.4)
+        high = _make_tone(1.0, 10000)
+        filtered = multimodal_audio.resample_audio(high, 24000)
+        self.assertLess(np.std(filtered[160:-160]), 0.001)
+        with tempfile.TemporaryDirectory() as td:
+            wav = _write_wav(Path(td) / "source.wav", high)
+            self.assertGreater(multimodal_audio.source_signal(wav)["above8kPowerFraction"], 0.99)
+        with self.assertRaises(ValueError):
+            multimodal_audio.apply_harmless_transform(_make_tone(1.0, amp=0.9), 24000, "gain_plus_3db")
+
+    def test_scoped_pause_evidence(self) -> None:
+        def scope(seconds, level: int | None = -30, phones=None):
+            return review_queue.pause_scope({"pause.longest_gap_seconds": {"start": 0, "end": seconds, "value": seconds},
+                                             "pause.nonspeech_level_db": {"value": level},
+                                             "pause.excerpt_phones": {"value": phones}})
+        self.assertEqual(scope(None), "segmentation-unavailable")
+        self.assertEqual(scope(0), "no-gap")
+        self.assertEqual(scope(0.399), "below-excerpt-minimum")
+        self.assertEqual(scope(0.400), "required-excerpt-unavailable")
+        self.assertEqual(scope(0.401, phones=0), "measured")
+        self.assertEqual(scope(0.401, level=None), "level-unavailable")
+
+    def test_full_edits_and_unavailable_evidence(self) -> None:
+        self.assertEqual(review_queue.alignment_summary([], [])["status"], "unassessed")
+        result = review_queue.alignment_summary(["a", "2", "c", "d"], ["a", "3"])
+        self.assertEqual(result["longestOmission"], 2)
+        self.assertEqual(result["substitutions"], 1)
+        self.assertFalse(result["numericSequenceMatches"])
+        self.assertEqual(result["fullErrorRate"], 0.75)
+
+    def test_random_surveillance_and_budget(self) -> None:
+        takes = [{"token": str(i), "audioSHA256": str(i // 2), "mode": "clone"} for i in range(100)]
+        flags = {str(i): {"flags": [{"level": "warn" if i % 3 == 0 else "report-only"}]}
+                 for i in range(100) if i % 3 != 2}
+        def draw(limit):
+            return review_queue.select(takes, flags, {}, {}, random.Random(5), limit)
+        first, summary = draw(24)
+        self.assertEqual(draw(24), (first, summary))
+        self.assertEqual(len({r["audioSHA256"] for r in first}), 24)
+        self.assertEqual(len(draw(1)[0]), 1)
+        self.assertEqual(summary["uniqueAudio"], 50)
+        self.assertEqual(sum(d["selected"] for d in summary["draws"] if d["reason"].startswith("random-")
+                             and d["reason"] != "random-fill"), 8)
+        for draw_info in summary["draws"]:
+            self.assertEqual(draw_info["conditionalProbability"], draw_info["selected"] / draw_info["eligible"])
+        with self.assertRaises(ValueError):
+            draw(0)
+
+    def test_windows_include_tail_and_rare_event(self) -> None:
+        events = [{"start": i, "end": i + 0.2, "class": "pronunciation"} for i in range(13)]
+        events.append({"start": 5, "end": 5.2, "class": "short-fragment"})
+        windows = multimodal._extract_candidate_centers(None, {"events": events}, max_windows=3, duration=13, window_s=2.5)
+        self.assertEqual(len(windows), 3)
+        self.assertEqual(windows[-1][0], 11.75)
+        self.assertIn("short-fragment", {r for _, r in windows})
+        self.assertFalse(multimodal._extract_candidate_centers(None, {"events": events}, max_windows=3,
+                                                              duration=2.4, window_s=2.5))
+
+
+    def test_paired_attempts_preserve_refusals_and_missing_rows(self) -> None:
+        left = [{"takeID": "a", "outcome": "refused"}, {"takeID": "b", "outcome": "generated"}]
+        right = [{"takeID": "b", "outcome": "failed"}, {"takeID": "a", "outcome": "generated"}]
+        self.assertEqual(review_bridge.paired_outcomes({"a", "b"}, left, right),
+                         {"refused/generated": 1, "generated/failed": 1})
+        with self.assertRaises(ValueError):
+            review_bridge.paired_outcomes({"a", "b"}, left, right[:1])
+        with self.assertRaises(ValueError):
+            review_bridge.paired_outcomes({"a", "b"}, left, right + right)
+
+    def test_bridge_rejects_request_drift(self) -> None:
+        from unittest.mock import patch
+
+        with patch.object(review_bridge, "requests", return_value=[]):
+            with self.assertRaisesRegex(ValueError, "drift"):
+                review_bridge.preflight(Layout(ROOT))
+
+    def test_local_panel_separates_controls_and_abstentions(self) -> None:
+        items = {k: {"selection": {"reason": r}, "screen": {"asr": signal}}
+                 for k, r, signal in (("one", "blind-control", None), ("two", "random-qualified", "split"),
+                                      ("three", "local-event", "lower"))}
+        answers = [{"one": "acceptable", "two": "objectionable", "three": choice} for choice in review_panel.CHOICES]
+        result = review_panel.summarize(items, answers)
+        self.assertEqual(result["independentQualification"], "NOT_ASSESSED")
+        self.assertEqual(result["strata"]["surveillance"]["eitherHigh"]["counts"], {"tp": 1})
+        self.assertEqual(result["strata"]["surveillance"]["bothHigh"]["counts"], {"fn": 1})
+        self.assertEqual(result["strata"]["controls"]["bothHigh"]["counts"], {"abstainedAcceptable": 1})
+        self.assertEqual(result["strata"]["focused-or-fill"]["ratings"]["unresolved"], 1)
+        with self.assertRaises(ValueError):
+            review_panel.summarize(items, answers[:2])
+
+
 class PrivacyAndBlindingTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.layout = Layout(self.root)
         (self.layout.config).mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / "config/qc/multimodal-rubric-v1.json", self.layout.config / "multimodal-rubric-v1.json")
+        shutil.copyfile(ROOT / "config/qc/multimodal-rubric-v2.json", self.layout.config / "multimodal-rubric-v2.json")
         shutil.copyfile(ROOT / "config/qc/protocol.json", self.layout.config / "protocol.json")
 
     def tearDown(self) -> None:
@@ -180,6 +280,19 @@ class PrivacyAndBlindingTests(unittest.TestCase):
         self.assertNotIn("intendedText", packet["blindTasks"][0])
         self.assertEqual(packet["auditTasks"][0]["intendedText"], "Bonjour le monde.")
         self.assertTrue(packet["auditTasks"][0]["hasReference"])
+        review_panel.ballots(self.layout, "s1")
+        with self.assertRaises(ValueError):
+            review_panel.evaluate(self.layout, "s1")
+        for path in (multimodal.session_dir(self.layout, "s1") / "ballots").glob("*.json"):
+            doc = store.read_json(path)
+            self.assertNotIn("intendedText", path.read_text())
+            self.assertNotIn("selection", path.read_text())
+            doc["items"][0]["vote"] = "acceptable"
+            store.write_json_atomic(path, doc)
+        self.assertEqual(review_panel.evaluate(self.layout, "s1")["independentQualification"], "NOT_ASSESSED")
+        audio.write_bytes(b"drift")
+        with self.assertRaisesRegex(ValueError, "changed source"):
+            review_queue.plan(self.layout, run_id, 24, 0)
 
     def test_prepare_screen_ab_and_dual_order_reconciliation(self) -> None:
         screen = self.root / "build/artifacts/screen-1"
@@ -207,6 +320,21 @@ class PrivacyAndBlindingTests(unittest.TestCase):
                 {"takeID": "t2", "outcome": "generated", "wav": "wav/t2.wav", "pcmSHA256": store.audio_sha256(wav_b2)},
             ],
         })
+        import quality_screen
+
+        plan = store.read_json(screen / "plan.json")
+        for row in plan["takes"]:
+            row["seed"] = 40
+        plan["planSHA256"] = store.sha256_text(json.dumps(plan, sort_keys=True, ensure_ascii=False))
+        store.write_json_atomic(screen / "plan.json", plan)
+        for name in ("attn", "attn-io"):
+            path = screen / "arms" / name / "takes.json"
+            doc = store.read_json(path)
+            doc["arm"] = name
+            for row in doc["takes"]:
+                row["seed"] = 40
+                row["pcmSHA256"] = quality_screen.pcm_digest(path.parent / row["wav"])
+            store.write_json_atomic(path, doc)
         prep = multimodal.prepare_screen_ab(self.layout, screen, "attn", "attn-io", session="ab1", seed=7)
         self.assertEqual(prep["pairs"], 2)
         self.assertEqual(prep["pairwiseTasks"], 4)
@@ -228,7 +356,8 @@ class PrivacyAndBlindingTests(unittest.TestCase):
                 "margin": "clear", "primaryDimension": "pronunciation", "confidence": "high",
             })
         vpath = self.layout.private / "multimodal/ab1/input-verdicts.json"
-        store.write_json_atomic(vpath, {"schema": multimodal.VERDICTS_SCHEMA, "session": "ab1", "pairwise": verdicts_rows})
+        _, _, header = multimodal.validated_session(self.layout, "ab1", partial=True)
+        store.write_json_atomic(vpath, header | {"pairwise": verdicts_rows})
         report = multimodal.aggregate_session(self.layout, "ab1", vpath)
         summary = report["pairwiseSummary"]
         self.assertEqual(summary["strictWins"], 1)
@@ -237,7 +366,49 @@ class PrivacyAndBlindingTests(unittest.TestCase):
         self.assertAlmostEqual(summary["orderFlipRate"], 0.5)
         self.assertAlmostEqual(summary["positionBias"]["firstShareOfDirectional"], 0.75)
 
-    def test_qualification_eval_contains_no_private_text_or_paths(self) -> None:
+    def _complete(self, session: str) -> None:
+        directory = multimodal.session_dir(self.layout, session)
+        key = store.read_json(directory / "private-key.json")
+        rows = store.read_json(directory / "verdicts.json")
+        rubric, sha = multimodal.load_rubric(self.layout)
+        packet: dict = dict(schema=multimodal.PACKET_SCHEMA, session=session, kind=key["kind"], rubricSHA256=sha,
+                      targetModel=rubric["targetModel"], rubricSchema=multimodal.RUBRIC_SCHEMA, neverGates=True,
+                      advisoryOnly=True, blindTasks=[], auditTasks=[], pairwiseTasks=[])
+        path = _write_wav(directory / "audio/t.wav", _make_tone(0.1))
+        audio = str(path.relative_to(self.root))
+        for axis in multimodal.contract.AXES:
+            rows.setdefault(axis, [])
+        for row in rows["diction"]:
+            token = row["opaqueToken"]
+            rows["blind"].append({"opaqueToken": token})
+            if key["kind"] == "q2-calibration":
+                rows["delivery"].append({"opaqueToken": token, "overallUsability": "usable"})
+        audits = {}
+        for axis in multimodal.contract.AXES:
+            schema = rubric["schemas"][axis]
+            for row in rows[axis]:
+                if axis == "pairwise":
+                    token = row["orderToken"]
+                    row["taskId"] = "pair-" + token
+                    packet["pairwiseTasks"].append(dict(audioPath=audio, orderToken=token, taskId=row["taskId"]))
+                else:
+                    token = row["opaqueToken"]
+                    row["taskId"] = ("blind-" if axis == "blind" else "audit-") + token
+                    task = dict(audioPath=audio, opaqueToken=token, taskId=row["taskId"])
+                    if axis == "blind":
+                        packet["blindTasks"].append(task)
+                    else:
+                        audits.setdefault(token, dict(task, axes=[]))["axes"].append(axis)
+                for name in schema["required"]:
+                    spec = schema["properties"][name]
+                    row.setdefault(name, spec["enum"][0] if "enum" in spec else
+                                   {"integer": 3, "boolean": False, "array": [], "string": "private fixture"}[spec["type"]])
+        packet["auditTasks"] = list(audits.values())
+        multimodal.seal_packet(self.layout, packet, key)
+        _, _, header = multimodal.validated_session(self.layout, session, partial=True)
+        store.write_json_atomic(directory / "verdicts.json", header | rows)
+
+    def _fixtures(self) -> None:
         # Build synthetic Q1 and Q2 sessions and verify aggregate-only output.
         q1_dir = multimodal.session_dir(self.layout, "q1-test")
         store.write_json_atomic(q1_dir / "private-key.json", {
@@ -295,39 +466,128 @@ class PrivacyAndBlindingTests(unittest.TestCase):
                 {"opaqueToken": "anchor", "overallUsability": "usable"},  # excluded from held-out stats!
             ],
         })
+        self._complete("q1-test")
+        self._complete("q2-test")
+
+    def test_qualification_eval_contains_no_private_text_or_paths(self) -> None:
+        self._fixtures()
         out = self.root / "eval.json"
         doc = multimodal.build_qualification_eval(self.layout, q1_session="q1-test", q2_session="q2-test", output_path=out)
         self.assertEqual(doc["axisStatus"], {
-            "diction": "active_advisory",
-            "delivery": "active_advisory",
-            "clone": "active_advisory",
-            "pairwise": "active_advisory",
+            "diction": "abstain_uncalibrated",
+            "delivery": "abstain_uncalibrated",
+            "clone": "abstain_uncalibrated",
+            "pairwise": "abstain_uncalibrated",
         })
         # Verify dev_anchor was excluded (confirmDecisiveTotal == 2, not 3).
         self.assertEqual(doc["q2"]["confirmDecisiveTotal"], 2)
-        self.assertEqual(doc["q2"]["confirmStrictUnusablePrecision"]["rate"], 1.0)
+        self.assertEqual(doc["q2"]["strict"]["precision"]["rate"], 1.0)
         self.assertEqual(doc["q2"]["cleanHumanFalseAlarm"]["rate"], 0.0)
 
+        self.assertNotIn("private fixture", out.read_text())
+        self.assertFalse(doc["q2"]["confirmPassed"])
+        self.assertEqual(multimodal.build_qualification_eval(self.layout, q1_session="q1-test")["scope"], "controls-only")
+        with self.assertRaises(ValueError):
+            multimodal.build_qualification_eval(self.layout, q1_session="q1-test", model_name="another")
+
+    def test_invalid_verdicts_fail_both_joins(self) -> None:
+        self._fixtures()
+        directory = multimodal.session_dir(self.layout, "q2-test")
+        original = store.read_json(directory / "verdicts.json")
+        for case in ("duplicate", "missing", "task", "orphan", "nested", "type", "enum",
+                     "session", "kind", "packetSHA256", "rubricSHA256", "model"):
+            doc = copy.deepcopy(original)
+            rows = doc["diction"]
+            if case == "duplicate":
+                rows.append(rows[0])
+            elif case == "missing":
+                rows.pop(0)
+            elif case == "task":
+                rows[0]["taskId"] = rows[1]["taskId"]
+            elif case == "orphan":
+                rows[0]["opaqueToken"] = "unknown"
+            elif case == "nested":
+                doc["blind"][0]["audibleDefects"] = [{"severity": "mild"}]
+            elif case == "type":
+                rows[0]["falseStartOrStutter"] = 1
+            elif case == "enum":
+                rows[0]["confidence"] = "maybe"
+            else:
+                doc[case] = "stale"
+            path = directory / "invalid.json"
+            store.write_json_atomic(path, doc)
+            for fn in (multimodal.aggregate_session, multimodal.evaluate_q2):
+                with self.subTest(case=case, fn=fn), self.assertRaises(ValueError):
+                    fn(self.layout, "q2-test", path)
+        (directory / "audio/t.wav").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            multimodal.evaluate_q2(self.layout, "q2-test")
+
+    def test_control_credit_requires_correct_axis_and_both_orders(self) -> None:
+        self._fixtures()
+        directory = multimodal.session_dir(self.layout, "q1-test")
+        path = directory / "verdicts.json"
+        state = store.read_json(path)
+        state["diction"][0]["contentMatch"] = "exact"
+        state["delivery"][0]["briefCompliance"] = "partial"
+        state["delivery"][1]["briefCompliance"] = "partial"
+        state["pairwise"][0]["winner"] = "uncertain"
+        state["pairwise"][2]["winner"] = "tie"
+        store.write_json_atomic(path, state)
+        result = multimodal.evaluate_q1(self.layout, "q1-test")
+        for name in ("c1IdenticalTie", "c2ClearPerturbationWin", "c3AdversarialMismatch",
+                     "c5DeliveryBriefMatch", "c5DeliveryBriefMismatch"):
+            self.assertEqual(result[name]["successes"], 0)
+        self.assertFalse(result["c5Passed"])
+        self.assertEqual(result["orderSummary"]["oneSided"], 1)
+        key = store.read_json(directory / "private-key.json")
+        orders = key["truth"]["c2Orders"]
+        self.assertEqual(multimodal.reconcile_pairwise_orders(orders, {})["summary"]["incompletePairs"], 1)
+        answers = {token: {"winner": "uncertain"} for token in orders}
+        self.assertEqual(multimodal.reconcile_pairwise_orders(orders, answers)["summary"]["abstentions"], 1)
+        orders["o3"]["orientation"] = "ab"
+        with self.assertRaises(ValueError):
+            multimodal.seal_packet(self.layout, store.read_json(directory / "review-packet.json"), key)
+
+    def test_borderline_and_abstentions_have_distinct_denominators(self) -> None:
+        self._fixtures()
+        path = multimodal.session_dir(self.layout, "q2-test") / "verdicts.json"
+        state = store.read_json(path)
+        state["diction"][1]["overallUsability"] = "borderline"
+        state["diction"][2]["overallUsability"] = "uncertain"
+        store.write_json_atomic(path, state)
+        result = multimodal.evaluate_q2(self.layout, "q2-test")
+        self.assertEqual(result["strict"]["fn"], 1)
+        self.assertEqual(result["broad"]["tp"], 1)
+        self.assertEqual(result["strict"]["abstained"], 1)
+        self.assertEqual(result["strict"]["tn"], 0)
+        self.assertEqual(multimodal._usable_from_judgments(None, state["diction"][0], None,
+                                                         {"overallUsability": "unusable"}), "usable")
+
     def test_workflow_emitter_produces_isolated_read_only_script(self) -> None:
-        sdir = multimodal.session_dir(self.layout, "wf-session")
-        store.write_json_atomic(sdir / "review-packet.json", {
-            "schema": multimodal.PACKET_SCHEMA,
-            "session": "wf-session",
-            "rubricSHA256": multimodal.rubric_digest(self.layout),
-            "blindTasks": [],
-            "auditTasks": [],
-            "pairwiseTasks": [],
-        })
-        meta = multimodal_workflow.write_workflow_script(self.layout, "wf-session", concurrency=6)
+        self._fixtures()
+        meta = multimodal_workflow.write_workflow_script(self.layout, "q1-test", concurrency=6)
         wf_path = Path(meta["workflowPath"])
         self.assertTrue(wf_path.is_file())
         source = wf_path.read_text(encoding="utf-8")
-        self.assertIn('SESSION = "wf-session"', source)
+        self.assertIn('SESSION = "q1-test"', source)
         self.assertIn("CONCURRENCY = 6", source)
         self.assertIn('type_name="research"', source)
         self.assertNotIn("private-key.json", source)
+        self.assertIn("validate_responses(PACKET", source)
+        self.assertNotIn('out["taskId"] =', source)
+        import ast
+        compile(source, "<local-test>", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+        path = multimodal.session_dir(self.layout, "q1-test") / "verdicts.json"
+        doc = store.read_json(path)
+        doc["clone"].append(doc["clone"][0])
+        store.write_json_atomic(path, doc)
+        with self.assertRaises(ValueError):
+            multimodal_workflow.render_workflow_source(self.layout, "q1-test")
+        with self.assertRaises(ValueError):
+            multimodal.evaluate_q1(self.layout, "q1-test")
         with self.assertRaises(multimodal.MultimodalError):
-            multimodal_workflow.write_workflow_script(self.layout, "wf-session", concurrency=0)
+            multimodal_workflow.write_workflow_script(self.layout, "q1-test", concurrency=0)
 
 
 if __name__ == "__main__":

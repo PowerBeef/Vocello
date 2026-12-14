@@ -20,6 +20,15 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
+- **Audio QC.** The [local review loop](reference/qc.md#local-review-loop)
+  caps development review at 24 by default. The single and Clone trials
+  each included two blinded controls. Both ASR alignments were available
+  on all 48 items. Strict coverage still has 922 unresolved decisions among
+  2,352 required on 336 Mac takes. The v2 advisory rules cannot qualify a
+  judge from old labels. The frozen Mac challenge has eight requests and
+  24 attempts per arm. The local stable receipt lacks a matching 3.2.1 CLI
+  package. Paired rendering and independent listening remain unassessed.
+  No phone or external service is needed for harness checks.
 - **Metal 4, all 40 decisions recorded.** Mac `043a622f` matched
   672 outcomes and 165 performance controls. Wireless iPhone 17 Pro
   checks at `a29a6bae` covered all four cold cases, diagnostics, retained

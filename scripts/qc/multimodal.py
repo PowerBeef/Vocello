@@ -27,15 +27,17 @@ from typing import Any
 
 import numpy as np
 
-from qc import confirm, fit, label, multimodal_audio, store
+from qc import confirm, fit, label, multimodal_audio, review_bridge, review_queue, store
+from qc import review_contract as contract
+from qc.review_contract import MultimodalError
 from qc.store import Layout
 
-RUBRIC_SCHEMA = "vocello.qc.multimodal.rubric/1"
-PACKET_SCHEMA = "vocello.qc.multimodal.packet/1"
-VERDICTS_SCHEMA = "vocello.qc.multimodal.verdicts/1"
-REPORT_SCHEMA = "vocello.qc.multimodal.report/1"
-EVAL_SCHEMA = "vocello.qc.multimodal.eval/1"
-RUBRIC_FILENAME = "multimodal-rubric-v1.json"
+RUBRIC_SCHEMA = "vocello.qc.multimodal.rubric/2"
+PACKET_SCHEMA = "vocello.qc.multimodal.packet/2"
+VERDICTS_SCHEMA = contract.VERDICTS_SCHEMA
+REPORT_SCHEMA = "vocello.qc.multimodal.report/2"
+EVAL_SCHEMA = "vocello.qc.multimodal.eval/2"
+RUBRIC_FILENAME = "multimodal-rubric-v2.json"
 SESSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 
 EMOTION_BRIEFS = {
@@ -54,10 +56,6 @@ EMOTION_CONTRADICTIONS = {
     "happy": "sad",
     "sad": "happy",
 }
-
-
-class MultimodalError(ValueError):
-    """Invalid multimodal packet, session, verdict or qualification input."""
 
 
 class PrivacyBoundaryError(MultimodalError):
@@ -173,7 +171,8 @@ def _extract_candidate_centers(
     event_row: dict[str, Any] | None,
     *,
     max_windows: int,
-    min_spacing_s: float = 1.5,
+    duration: float,
+    window_s: float,
 ) -> list[tuple[float, str]]:
     """Pick up to `max_windows` distinct suspicious centers from retained QC v2 evidence."""
 
@@ -183,8 +182,8 @@ def _extract_candidate_centers(
             start, end = ev.get("start"), ev.get("end")
             if isinstance(start, (int, float)) and isinstance(end, (int, float)) and end > start:
                 cls = str(ev.get("class") or "event")
-                priority = {"pronunciation": 0, "boundary-pronunciation": 1, "phonation-anomaly": 2,
-                            "short-fragment": 3}.get(cls, 4)
+                priority = {"short-fragment": 0, "cutoff": 0, "boundary-pronunciation": 1,
+                            "phonation-anomaly": 2}.get(cls, 3)
                 raw_centers.append((priority, 0.5 * (float(start) + float(end)), cls))
     if feature_row:
         feats = feature_row.get("features") or {}
@@ -193,13 +192,32 @@ def _extract_candidate_centers(
             start, end = item.get("start"), item.get("end")
             if isinstance(start, (int, float)) and isinstance(end, (int, float)) and end > start:
                 raw_centers.append((priority, 0.5 * (float(start) + float(end)), key))
-    raw_centers.sort(key=lambda entry: (entry[0], entry[1]))
-    chosen: list[tuple[float, str]] = []
-    for _, center, reason in raw_centers:
-        if all(abs(center - existing) >= min_spacing_s for existing, _ in chosen):
-            chosen.append((center, reason))
-            if len(chosen) >= max_windows:
-                break
+    if max_windows <= 0 or duration <= window_s or not raw_centers:
+        return []
+    half = window_s / 2
+    last = duration - half
+    candidates = sorted((priority, min(last, max(half, center)), cls)
+                        for priority, center, cls in raw_centers if 0 <= center <= duration)
+    if not candidates:
+        return []
+    if max_windows == 1 or len(candidates) == 1:
+        return [candidates[0][1:]]
+    # Reserve the ending. Favor a high-risk first event, then a distinct class
+    # with the greatest additional time coverage. Collapse clamped duplicates.
+    chosen: list[tuple[float, str]] = [(last, "end-context")]
+    for _ in range(min(max_windows, len(candidates)) - 1):
+        used = {reason for _, reason in chosen}
+        eligible = [(priority, center, reason, min(abs(center - old) for old, _ in chosen))
+                    for priority, center, reason in candidates]
+        eligible = [row for row in eligible if row[3] >= min(1.5, duration - window_s)]
+        if not eligible:
+            break
+        if len(chosen) == 1:
+            _, center, reason, _ = min(eligible, key=lambda r: (r[0], -r[3]))
+        else:
+            _, center, reason, _ = min(eligible, key=lambda r: (r[2] in used, -r[3], r[0]))
+        chosen.append((center, reason))
+    chosen.sort()
     return chosen
 
 
@@ -230,17 +248,17 @@ def _usable_from_judgments(blind: dict[str, Any] | None, diction: dict[str, Any]
 
     verdicts = [
         item.get("overallUsability")
-        for item in (diction, delivery, clone)
+        for item in (diction, delivery)
         if isinstance(item, dict) and item.get("overallUsability")
     ]
     if "unusable" in verdicts:
         return "unusable"
+    if "uncertain" in verdicts:
+        return "uncertain"
     if "borderline" in verdicts:
         return "borderline"
     if "usable" in verdicts:
         return "usable"
-    if "uncertain" in verdicts:
-        return "uncertain"
     if blind and any(d.get("severity") == "severe" for d in blind.get("audibleDefects") or []):
         return "unusable"
     return "uncertain"
@@ -257,37 +275,14 @@ def prepare_qc_run(
     limit: int | None = None,
     seed: int = 0,
     include_local_zoom: bool = True,
+    controls_run: str | None = None,
 ) -> dict[str, Any]:
     """Prepare a blinded review packet from an existing QC v2 run directory."""
 
     rubric, rubric_sha = load_rubric(layout)
-    run_dir = layout.runs / run_id
-    if not run_id or Path(run_id).name != run_id or not (run_dir / "takes.json").is_file():
-        raise MultimodalError(f"QC run {run_id!r} not found under build/private/qc/runs")
-    takes_doc = store.read_json(run_dir / "takes.json")
-    features_by_token = {
-        row["token"]: row
-        for row in (store.read_json(run_dir / "features.json").get("takes") or [])
-    } if (run_dir / "features.json").is_file() else {}
-    events_by_token = {
-        row["token"]: row
-        for row in (store.read_json(run_dir / "events.json").get("takes") or [])
-    } if (run_dir / "events.json").is_file() else {}
-    flags_by_token = {
-        row["token"]: row
-        for row in (store.read_json(run_dir / "flags.json").get("takes") or [])
-    } if (run_dir / "flags.json").is_file() else {}
-
-    takes = list(takes_doc.get("takes") or [])
-    rng = random.Random(f"vocello.qc.multimodal.run/1:{run_id}:{seed}")
-    if limit is not None and limit > 0 and len(takes) > limit:
-        # Prioritize flagged takes first, then fill evenly across remaining takes.
-        flagged = [t for t in takes if (flags_by_token.get(t["token"]) or {}).get("flags")]
-        unflagged = [t for t in takes if t not in flagged]
-        rng.shuffle(flagged)
-        rng.shuffle(unflagged)
-        takes = (flagged + unflagged)[:limit]
-    rng.shuffle(takes)
+    plan = review_queue.plan(layout, run_id, review_queue.DEFAULT_LIMIT if limit is None else limit, seed, controls_run)
+    takes, features_by_token, events_by_token, flags_by_token = (plan[k] for k in ("takes", "features", "events", "flags"))
+    rng = random.Random(f"vocello.qc.multimodal.run/2:{run_id}:{seed}")
 
     session_name = validate_session_name(session or f"run-{run_id}-{utc_stamp()}")
     out_dir = session_dir(layout, session_name)
@@ -316,11 +311,12 @@ def prepare_qc_run(
         staged, meta = _stage_array(audio_dir, tok, samples, rate)
 
         zoom_paths: list[dict[str, Any]] = []
+        centers = []
         if include_local_zoom:
             centers = _extract_candidate_centers(
                 features_by_token.get(take["token"]),
                 events_by_token.get(take["token"]),
-                max_windows=max_zooms,
+                max_windows=max_zooms, duration=samples.size / rate, window_s=zoom_s,
             )
             for idx, (center_s, _) in enumerate(centers, start=1):
                 crop, start_s, end_s = multimodal_audio.crop_window(samples, rate, center_s, window_s=zoom_s)
@@ -380,6 +376,11 @@ def prepare_qc_run(
         })
         private_items[tok] = {
             "takeToken": take["token"],
+            "selection": plan["reasons"][take["token"]],
+            "screen": plan["contexts"].get(take["token"]),
+            "sourceSignal": multimodal_audio.source_signal(src),
+            "zoomReasons": [reason for _, reason in centers],
+            "hasReference": bool(clone_pair_path),
             "takeID": take.get("takeID"),
             "language": take.get("language"),
             "mode": take.get("mode"),
@@ -392,6 +393,12 @@ def prepare_qc_run(
             "asrPhoneticErrorMin": (feat_map.get("asr.phonetic_error_min") or {}).get("value"),
             "speakerWholeDistance": (feat_map.get("speaker.whole_distance") or {}).get("value"),
             "pitchRegisterOffsetSt": (feat_map.get("pitch.register_offset_st") or {}).get("value"),
+            "shadowPauseScope": review_queue.pause_scope(feat_map),
+            "alignments": review_queue.cached_alignments(layout, take, plan["models"]),
+            "diagnostics": {name: (feat_map.get(name) or {}).get("value") for name in (
+                "speaker.max_window_distance", "speaker.window_range", "pitch.agreeing_frame_fraction",
+                "pitch.register_offset_signed_st", "pitch.sustained_shift_st", "pitch.tracker_disagreement",
+                "asr.phonetic_error_a", "asr.phonetic_error_b", "asr.edit_rate_min")},
         }
 
     packet = {
@@ -408,11 +415,11 @@ def prepare_qc_run(
         "auditTasks": audit_tasks,
         "pairwiseTasks": [],
     }
-    store.write_json_atomic(out_dir / "review-packet.json", packet)
-    store.write_json_atomic(out_dir / "private-key.json", {
-        "session": session_name, "kind": "qc-run", "sourceRun": run_id, "items": private_items,
-    })
     store.write_json_atomic(out_dir / "qc-context.json", {"session": session_name, "context": qc_context})
+    seal_packet(layout, packet, {
+        "contextSHA256": contract.digest(out_dir / "qc-context.json"),
+        "session": session_name, "kind": "qc-run", "sourceRun": run_id, "items": private_items, "sampling": plan["summary"],
+    })
     return {
         "session": session_name,
         "packetPath": _rel(layout, out_dir / "review-packet.json"),
@@ -435,23 +442,46 @@ def prepare_screen_ab(
     """Prepare a blinded, dual-order (AB + BA) pairwise packet from a `quality_screen.py` run."""
 
     rubric, rubric_sha = load_rubric(layout)
+    if type(limit) is not int or limit < 1 or arm_a == arm_b:
+        raise MultimodalError("a positive limit and distinct arms are required")
     run_root = Path(screen_run).resolve()
     plan_path = run_root / "plan.json"
     if not plan_path.is_file():
         raise MultimodalError(f"missing plan.json in screen run: {screen_run}")
-    plan = store.read_json(plan_path)
-    dir_a = run_root / "arms" / arm_a
-    dir_b = run_root / "arms" / arm_b
-    takes_a = {row["takeID"]: row for row in store.read_json(dir_a / "takes.json")["takes"]}
-    takes_b = {row["takeID"]: row for row in store.read_json(dir_b / "takes.json")["takes"]}
-    scores_a = (
-        {row["takeID"]: row for row in store.read_json(dir_a / "scores.json").get("takes", [])}
-        if (dir_a / "scores.json").is_file() else {}
-    )
-    scores_b = (
-        {row["takeID"]: row for row in store.read_json(dir_b / "scores.json").get("takes", [])}
-        if (dir_b / "scores.json").is_file() else {}
-    )
+    import quality_screen as screen
+
+    try:
+        plan = screen.checked_plan(plan_path)
+    except screen.ScreenError as error:
+        raise MultimodalError("invalid screen plan") from error
+
+    def arm_data(name: str) -> tuple[Path, dict[str, Any], dict[str, Any]]:
+        validate_session_name(name)
+        directory = run_root / "arms" / name
+        take_path = directory / "takes.json"
+        doc = store.read_json(take_path)
+        rows = {r["takeID"]: r for r in doc["takes"]}
+        if doc.get("arm") != name or set(rows) != {t["takeID"] for t in plan["takes"]} or len(rows) != len(doc["takes"]):
+            raise MultimodalError("missing, duplicate or unexpected screen outcomes")
+        for planned in plan["takes"]:
+            row = rows[planned["takeID"]]
+            if row["seed"] != planned["seed"] or row["outcome"] not in ("generated", "failed", "refused"):
+                raise MultimodalError("wrong screen seed or outcome")
+            if row["outcome"] == "generated":
+                wav = validate_audio_source(layout, directory / row["wav"], take=planned)
+                if not wav.is_relative_to(directory) or screen.pcm_digest(wav) != row["pcmSHA256"]:
+                    raise MultimodalError("changed screen audio")
+        if not (directory / "scores.json").exists():
+            return directory, rows, {}
+        scores = store.read_json(directory / "scores.json")
+        if (scores["arm"] != name or scores["takesSHA256"] != store.sha256_file(take_path)
+                or scores["planSHA256"] != plan["planSHA256"]
+                or set(scores["scores"]) != {k for k, r in rows.items() if r["outcome"] == "generated"}):
+            raise MultimodalError("stale screen scores")
+        return directory, rows, scores["scores"]
+
+    dir_a, takes_a, scores_a = arm_data(arm_a)
+    dir_b, takes_b, scores_b = arm_data(arm_b)
     voices_by_name = {v["voice"]: v for v in plan.get("voices") or []}
 
     eligible: list[tuple[float, dict[str, Any], dict[str, Any], dict[str, Any]]] = []
@@ -465,7 +495,11 @@ def prepare_screen_ab(
         # Prioritize takes where objective metrics disagree most, while preserving stratification.
         sa, sb = scores_a.get(tid) or {}, scores_b.get(tid) or {}
         delta = 0.0
-        for metric in ("speakerSimilarity", "betterEditRate"):
+        for model in screen.ASR_MODELS:
+            left, right = (score.get("errorRate", {}).get(model) for score in (sa, sb))
+            if left is not None and right is not None:
+                delta += abs(left - right)
+        for metric in ("speakerSimilarity",):
             va, vb = sa.get(metric), sb.get(metric)
             if isinstance(va, (int, float)) and isinstance(vb, (int, float)):
                 delta += abs(float(va) - float(vb))
@@ -481,7 +515,7 @@ def prepare_screen_ab(
     for bucket in by_lang.values():
         bucket.sort(key=lambda e: (-e[0], e[1]["takeID"]))
     selected: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
-    cap = max(1, int(limit)) if limit else len(eligible)
+    cap = limit
     while len(selected) < cap and any(by_lang.values()):
         for lang in sorted(by_lang):
             if by_lang[lang] and len(selected) < cap:
@@ -521,7 +555,10 @@ def prepare_screen_ab(
         ref_samples = None
         voice_name = planned.get("voice")
         if voice_name and voice_name in voices_by_name:
-            ref_path = validate_audio_source(layout, voices_by_name[voice_name]["audio"])
+            voice = voices_by_name[voice_name]
+            ref_path = validate_audio_source(layout, voice["audio"], take=voice)
+            if store.audio_sha256(ref_path) != voice["audioSHA256"]:
+                raise MultimodalError("changed screen reference")
             ref_samples = multimodal_audio.load_normalized_16k(ref_path, target_rate=rate, max_seconds=ref_max_s)
 
         pair_token = _opaque_id("pair", rng)
@@ -553,7 +590,7 @@ def prepare_screen_ab(
                 "timeline": timeline,
                 "language": planned.get("language") or planned.get("requestLanguage"),
                 "intendedText": planned.get("text"),
-                "effectiveBrief": planned.get("brief") or planned.get("delivery") or "neutral",
+                "effectiveBrief": planned.get("voiceBrief") or planned.get("brief") or planned.get("delivery") or "neutral",
                 "kind": "screen-pairwise",
             })
             order_lookup[order_token] = {
@@ -579,13 +616,17 @@ def prepare_screen_ab(
         "auditTasks": [],
         "pairwiseTasks": pairwise_tasks,
     }
-    store.write_json_atomic(out_dir / "review-packet.json", packet)
-    store.write_json_atomic(out_dir / "private-key.json", {
+    seal_packet(layout, packet, {
         "session": session_name,
         "kind": "screen-ab",
         "screenRun": _rel(layout, run_root) if run_root.is_relative_to(layout.root.resolve()) else run_root.name,
         "armA": arm_a,
         "armB": arm_b,
+        "pairedOutcomes": review_bridge.paired_outcomes(set(takes_a), list(takes_a.values()), list(takes_b.values())),
+        "outcomes": {name: {status: sum(row["outcome"] == status for row in rows.values())
+                            for status in ("generated", "failed", "refused")}
+                     for name, rows in ((arm_a, takes_a), (arm_b, takes_b))},
+        "planSHA256": plan["planSHA256"],
         "pairs": private_pairs,
         "orders": order_lookup,
     })
@@ -600,7 +641,7 @@ def prepare_screen_ab(
 def prepare_q1_controls(
     layout: Layout,
     *,
-    session: str = "q1-controls-v1",
+    session: str = "q1-controls-v2",
     seed: int = 20261122,
 ) -> dict[str, Any]:
     """Build the 5-control Q1 bias & capability benchmark purely from cached public corpora."""
@@ -721,7 +762,7 @@ def prepare_q1_controls(
     for idx, (lang, root, clip) in enumerate(
         [("french", mls_root, c) for c in fr_clips[18:24]] + [("english", lib_root, c) for c in en_clips[18:24]]
     ):
-        samp = load_clip(root, clip, max_s=7.0)
+        samp = load_clip(root, clip, max_s=13.0)
         tok = _opaque_id("t", rng)
         staged, meta = _stage_array(audio_dir, tok, samp, rate)
         if idx % 3 == 0:
@@ -737,6 +778,8 @@ def prepare_q1_controls(
             if len(words) >= 4:
                 words[1] = "crocodile" if lang == "english" else "hélicoptère"
                 words[-2] = "telescope" if lang == "english" else "parapluie"
+            if len(words) < 4:
+                raise MultimodalError("insufficient text to construct mismatch control")
             corrupted_text = " ".join(words)
             requested_lang = lang
             corruption = "substituted_words"
@@ -838,6 +881,9 @@ def prepare_q1_controls(
     ):
         base = load_clip(root, clip, max_s=7.0)
         kind = harmless_kinds[idx % len(harmless_kinds)]
+        if kind == "gain_plus_3db":
+            # Lower the source first so the intended gain never clips.
+            base = base / max(1.0, float(np.max(np.abs(base))) / 0.69)
         transformed = multimodal_audio.apply_harmless_transform(base, rate, kind)
         c5_specs.append((f"harmless:{kind}", True, transformed, lang, EMOTION_BRIEFS["neutral"]))
 
@@ -879,8 +925,7 @@ def prepare_q1_controls(
         "auditTasks": audit_tasks,
         "pairwiseTasks": pairwise_tasks,
     }
-    store.write_json_atomic(out_dir / "review-packet.json", packet)
-    store.write_json_atomic(out_dir / "private-key.json", {"session": session_name, "kind": "q1-controls", "truth": truth})
+    seal_packet(layout, packet, {"session": session_name, "kind": "q1-controls", "truth": truth})
     return {
         "session": session_name,
         "packetPath": _rel(layout, out_dir / "review-packet.json"),
@@ -896,13 +941,15 @@ def prepare_q1_controls(
 def prepare_q2_calibration(
     layout: Layout,
     *,
-    session: str = "q2-blind-cal-v1",
+    session: str = "q2-blind-cal-v2",
     allow_synthetic_confirm_batches: bool = False,
     clean_per_language: int = 15,
     seed: int = 20261122,
 ) -> dict[str, Any]:
     """Build the Q2 blind calibration packet from retained non-clone confirm batches + clean human controls."""
 
+    if clean_per_language < 1:
+        raise MultimodalError("positive control count required")
     if not allow_synthetic_confirm_batches:
         raise PrivacyBoundaryError(
             "prepare-q2 requires explicit --allow-synthetic-confirm-batches opt-in"
@@ -934,7 +981,7 @@ def prepare_q2_calibration(
         for item in batch.get("items") or []:
             take = (batch.get("takes") or {}).get(item["takeToken"])
             if take is None:
-                continue
+                raise MultimodalError("missing confirmation source")
             if confirm.is_clone(take):
                 raise PrivacyBoundaryError(f"clone take encountered in {batch_name}; refusing Q2 packet")
             wav_path = confirm.confirm_directory(layout, batch_name) / f"{int(item['order']) + 1}.wav"
@@ -986,6 +1033,9 @@ def prepare_q2_calibration(
             if picked >= clean_per_language:
                 break
 
+        if picked != clean_per_language:
+            raise MultimodalError("insufficient distinct control speakers")
+
     # Shuffle all confirm takes and clean human controls together so agents cannot distinguish them.
     rng.shuffle(entries)
     blind_tasks: list[dict[str, Any]] = []
@@ -993,7 +1043,7 @@ def prepare_q2_calibration(
     private_items: dict[str, Any] = {}
 
     for entry in entries:
-        samples = multimodal_audio.load_normalized_16k(entry["sourcePath"], target_rate=rate, max_seconds=14.0)
+        samples = multimodal_audio.load_normalized_16k(entry["sourcePath"], target_rate=rate)
         tok = _opaque_id("q2", rng)
         staged, meta = _stage_array(audio_dir, tok, samples, rate)
         blind_tasks.append({
@@ -1041,8 +1091,7 @@ def prepare_q2_calibration(
         "auditTasks": audit_tasks,
         "pairwiseTasks": [],
     }
-    store.write_json_atomic(out_dir / "review-packet.json", packet)
-    store.write_json_atomic(out_dir / "private-key.json", {
+    seal_packet(layout, packet, {
         "session": session_name,
         "kind": "q2-calibration",
         "items": private_items,
@@ -1068,6 +1117,7 @@ def reconcile_pairwise_orders(
     by_pair: dict[str, dict[str, tuple[dict[str, Any], dict[str, Any]]]] = {}
     first_chosen = second_chosen = ties = uncertains = 0
     for order_token, meta in orders_map.items():
+        by_pair.setdefault(meta["pairToken"], {})
         verdict = pairwise_verdicts.get(order_token)
         if not verdict:
             continue
@@ -1083,7 +1133,7 @@ def reconcile_pairwise_orders(
         by_pair.setdefault(meta["pairToken"], {})[meta["orientation"]] = (meta, verdict)
 
     reconciled: dict[str, dict[str, Any]] = {}
-    strict_wins = weak_wins = pair_ties = flips = incomplete = 0
+    strict_wins = one_sided = abstentions = pair_ties = flips = incomplete = 0
     arm_wins: dict[str, int] = {}
 
     def mapped_arm(meta: dict[str, Any], verdict: dict[str, Any]) -> str:
@@ -1103,35 +1153,27 @@ def reconcile_pairwise_orders(
         meta_ba, v_ba = orientations["ba"]
         w_ab = mapped_arm(meta_ab, v_ab)
         w_ba = mapped_arm(meta_ba, v_ba)
-        if w_ab == w_ba:
-            if w_ab in ("tie", "uncertain"):
-                pair_ties += 1
-                reconciled[pair_token] = {"outcome": "tie", "winnerArm": None, "ab": v_ab, "ba": v_ba}
-            else:
-                strict_wins += 1
-                arm_wins[w_ab] = arm_wins.get(w_ab, 0) + 1
-                reconciled[pair_token] = {"outcome": "strict_win", "winnerArm": w_ab, "ab": v_ab, "ba": v_ba}
-        elif w_ab in ("tie", "uncertain") and w_ba not in ("tie", "uncertain"):
-            if v_ba.get("margin") in ("clear", "major"):
-                weak_wins += 1
-                arm_wins[w_ba] = arm_wins.get(w_ba, 0) + 1
-                reconciled[pair_token] = {"outcome": "weak_win", "winnerArm": w_ba, "ab": v_ab, "ba": v_ba}
-            else:
-                pair_ties += 1
-                reconciled[pair_token] = {"outcome": "tie", "winnerArm": None, "ab": v_ab, "ba": v_ba}
-        elif w_ba in ("tie", "uncertain") and w_ab not in ("tie", "uncertain"):
-            if v_ab.get("margin") in ("clear", "major"):
-                weak_wins += 1
-                arm_wins[w_ab] = arm_wins.get(w_ab, 0) + 1
-                reconciled[pair_token] = {"outcome": "weak_win", "winnerArm": w_ab, "ab": v_ab, "ba": v_ba}
-            else:
-                pair_ties += 1
-                reconciled[pair_token] = {"outcome": "tie", "winnerArm": None, "ab": v_ab, "ba": v_ba}
+        winner = None
+        if "uncertain" in (w_ab, w_ba):
+            abstentions += 1
+            outcome = "abstention"
+        elif w_ab == w_ba == "tie":
+            pair_ties += 1
+            outcome = "tie"
+        elif "tie" in (w_ab, w_ba):
+            one_sided += 1
+            outcome = "one_sided"
+        elif w_ab == w_ba:
+            strict_wins += 1
+            winner = w_ab
+            arm_wins[winner] = arm_wins.get(winner, 0) + 1
+            outcome = "strict_win"
         else:
             flips += 1
-            reconciled[pair_token] = {"outcome": "order_inconsistent", "winnerArm": None, "ab": v_ab, "ba": v_ba}
+            outcome = "order_inconsistent"
+        reconciled[pair_token] = {"outcome": outcome, "winnerArm": winner, "ab": v_ab, "ba": v_ba}
 
-    complete_pairs = strict_wins + weak_wins + pair_ties + flips
+    complete_pairs = len(by_pair) - incomplete
     directional = first_chosen + second_chosen
     return {
         "pairs": reconciled,
@@ -1139,7 +1181,8 @@ def reconcile_pairwise_orders(
             "completePairs": complete_pairs,
             "incompletePairs": incomplete,
             "strictWins": strict_wins,
-            "weakWins": weak_wins,
+            "oneSided": one_sided,
+            "abstentions": abstentions,
             "ties": pair_ties,
             "orderInconsistent": flips,
             "orderFlipRate": round(flips / complete_pairs, 4) if complete_pairs else None,
@@ -1162,17 +1205,98 @@ def load_verdicts(path: Path | str) -> dict[str, Any]:
     return doc
 
 
+def _validate_key(key: dict[str, Any], planned: dict[str, set[str]]) -> None:
+    kind = key["kind"]
+    expected = {axis: set() for axis in contract.AXES}
+    if kind in ("q1-controls", "screen-ab"):
+        if kind == "q1-controls":
+            truth = key["truth"]
+            pairs, orders = truth["c2Pairs"], truth["c2Orders"]
+            expected["pairwise"] = set(truth["c1"])
+            if expected["pairwise"].intersection(orders) or any(m["expected"] != "tie" for m in truth["c1"].values()):
+                raise MultimodalError("invalid identical control")
+            expected["blind"] = expected["diction"] = set(truth["c3"])
+            expected["clone"] = set(truth["c4"])
+            expected["delivery"] = set(truth["c5"])
+            if any(type(m["sameSpeaker"]) is not bool for m in truth["c4"].values()):
+                raise MultimodalError("invalid speaker label")
+            for m in truth["c5"].values():
+                if m["subtype"] not in ("brief_match", "brief_mismatch") and not m["subtype"].startswith("harmless:"):
+                    raise MultimodalError("invalid delivery control")
+        else:
+            pairs, orders = key["pairs"], key["orders"]
+        expected["pairwise"].update(orders)
+        orientations: dict[str, dict[str, tuple[str, str]]] = {tok: {} for tok in pairs}
+        for order in orders.values():
+            token, orientation = order["pairToken"], order["orientation"]
+            if token not in pairs or orientation not in ("ab", "ba") or orientation in orientations[token]:
+                raise MultimodalError("invalid order mapping")
+            orientations[token][orientation] = (order["clip1Arm"], order["clip2Arm"])
+        for token, arms in orientations.items():
+            if set(arms) != {"ab", "ba"} or arms["ab"] != arms["ba"][::-1] or len(set(arms["ab"])) != 2:
+                raise MultimodalError("missing or inconsistent reverse order")
+            if kind == "screen-ab" and arms["ab"] != (key["armA"], key["armB"]):
+                raise MultimodalError("wrong screen arms")
+            if kind == "q1-controls" and pairs[token]["subtype"] == "clear_perturbation" and "clean" not in arms["ab"]:
+                raise MultimodalError("missing clean arm")
+    elif kind in ("q2-calibration", "qc-run"):
+        items = key["items"]
+        expected["blind"] = expected["diction"] = expected["delivery"] = set(items)
+        if kind == "qc-run":
+            expected["clone"] = {tok for tok, meta in items.items() if meta["hasReference"]}
+        else:
+            for meta in items.values():
+                if (meta["role"] not in ("human_control", "confirm", "dev_anchor")
+                        or meta["humanVerdict"] not in ("acceptable", "objectionable", "uncertain")
+                        or (meta["role"] == "human_control" and meta["humanVerdict"] != "acceptable")):
+                    raise MultimodalError("invalid calibration role or truth")
+    else:
+        raise MultimodalError("unexpected session kind")
+    if planned != expected:
+        raise MultimodalError("packet axes do not match private plan")
+
+
+def seal_packet(layout: Layout, packet: dict[str, Any], key: dict[str, Any]) -> None:
+    directory = session_dir(layout, packet["session"])
+    packet["mediaSHA256"] = contract.media_hashes(layout.root, directory, packet)
+    store.write_json_atomic(directory / "private-key.json", key)
+    packet["keySHA256"] = contract.digest(directory / "private-key.json")
+    store.write_json_atomic(directory / "review-packet.json", packet)
+    validated_session(layout, packet["session"], partial=True)
+
+
+def validated_session(layout: Layout, session: str, path: Path | str | None = None, *,
+                      kind: str | None = None, partial: bool = False) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    directory = session_dir(layout, session)
+    packet_path = directory / "review-packet.json"
+    key_path = directory / "private-key.json"
+    packet, key = store.read_json(packet_path), store.read_json(key_path)
+    rubric, sha = load_rubric(layout)
+    if (not isinstance(packet, dict) or not isinstance(key, dict) or packet.get("schema") != PACKET_SCHEMA or packet.get("session") != session or key.get("session") != session
+            or packet.get("kind") != key.get("kind") or (kind and kind != packet.get("kind"))
+            or packet.get("neverGates") is not True or packet.get("advisoryOnly") is not True
+            or packet.get("targetModel") != rubric["targetModel"] or packet.get("rubricSchema") != RUBRIC_SCHEMA
+            or packet.get("rubricSHA256") != sha or packet.get("keySHA256") != contract.digest(key_path)
+            or packet.get("mediaSHA256") != contract.media_hashes(layout.root, directory, packet)):
+        raise MultimodalError("session, rubric, key or staged audio mismatch")
+    if key["kind"] == "qc-run" and key["contextSHA256"] != contract.digest(directory / "qc-context.json"):
+        raise MultimodalError("QC context drift")
+    packet_sha = contract.digest(packet_path)
+    if partial and path is None:
+        state = contract.response_header(packet, packet_sha) | {axis: [] for axis in contract.AXES}
+    else:
+        state = load_verdicts(path or directory / "verdicts.json")
+    planned = contract.validate_responses(packet, packet_sha, rubric, state, partial=partial)
+    _validate_key(key, planned)
+    return packet, key, state
+
+
 def aggregate_session(layout: Layout, session: str, verdicts_path: Path | str) -> dict[str, Any]:
     """Join worker verdicts with private key + QC v2 context and write private report.json."""
 
     out_dir = session_dir(layout, session)
-    packet = store.read_json(out_dir / "review-packet.json")
-    key_doc = store.read_json(out_dir / "private-key.json")
+    packet, key_doc, verdicts = validated_session(layout, session, verdicts_path)
     qc_ctx = store.read_json(out_dir / "qc-context.json").get("context", {}) if (out_dir / "qc-context.json").is_file() else {}
-    verdicts = load_verdicts(verdicts_path)
-    if verdicts.get("session") != session:
-        raise MultimodalError(f"verdicts session {verdicts.get('session')!r} != {session!r}")
-
     blind_by_tok = {r["opaqueToken"]: r for r in verdicts.get("blind") or [] if isinstance(r, dict) and r.get("opaqueToken")}
     diction_by_tok = {r["opaqueToken"]: r for r in verdicts.get("diction") or [] if isinstance(r, dict) and r.get("opaqueToken")}
     delivery_by_tok = {r["opaqueToken"]: r for r in verdicts.get("delivery") or [] if isinstance(r, dict) and r.get("opaqueToken")}
@@ -1185,7 +1309,10 @@ def aggregate_session(layout: Layout, session: str, verdicts_path: Path | str) -
         "kind": packet.get("kind"),
         "createdAt": utc_now(),
         "rubricSHA256": packet.get("rubricSHA256"),
-        "model": verdicts.get("model") or packet.get("targetModel"),
+        "targetModel": packet["targetModel"],
+        "identity": verdicts["identity"],
+        "packetSHA256": verdicts["packetSHA256"],
+        "verdictsSHA256": store.sha256_text(store.canonical_json(verdicts)),
         "status": "report-only-advisory",
         "neverGates": True,
     }
@@ -1197,6 +1324,8 @@ def aggregate_session(layout: Layout, session: str, verdicts_path: Path | str) -
             merged = dict(meta, pairToken=pair_tok, reconciliation=rec["pairs"].get(pair_tok))
             pair_rows.append(merged)
         report["pairwiseSummary"] = rec["summary"]
+        report["outcomes"] = key_doc["outcomes"]
+        report["pairedOutcomes"] = key_doc["pairedOutcomes"]
         report["pairs"] = pair_rows
     elif packet.get("kind") in ("qc-run", "q2-calibration"):
         rows = []
@@ -1215,7 +1344,8 @@ def aggregate_session(layout: Layout, session: str, verdicts_path: Path | str) -
                 "clone": cl,
                 "overallUsability": overall,
             })
-        report["usabilityCounts"] = counts
+        report["exploratoryAxes"] = ["diction", "delivery"]
+        report["exploratoryUsabilityCounts"] = counts
         report["items"] = rows
     elif packet.get("kind") == "q1-controls":
         report["q1RawCounts"] = {
@@ -1228,7 +1358,12 @@ def aggregate_session(layout: Layout, session: str, verdicts_path: Path | str) -
     else:
         raise MultimodalError(f"unsupported packet kind: {packet.get('kind')!r}")
 
-    store.write_json_atomic(out_dir / "verdicts.json", verdicts)
+    existing = out_dir / "verdicts.json"
+    if existing.exists() and store.read_json(existing) != verdicts:
+        raise MultimodalError("preserve earlier verdicts under a separate session")
+    if (out_dir / "report.json").exists():
+        raise FileExistsError("session already aggregated")
+    store.write_json_atomic(existing, verdicts)
     store.write_json_atomic(out_dir / "report.json", report)
     return report
 
@@ -1241,10 +1376,8 @@ def evaluate_q1(layout: Layout, session: str, verdicts_path: Path | str | None =
 
     rubric, _ = load_rubric(layout)
     bars = rubric["qualificationBars"]["q1"]
-    out_dir = session_dir(layout, session)
-    key_doc = store.read_json(out_dir / "private-key.json")
+    _, key_doc, verdicts = validated_session(layout, session, verdicts_path, kind="q1-controls")
     truth = key_doc["truth"]
-    verdicts = load_verdicts(verdicts_path or (out_dir / "verdicts.json"))
 
     diction_by_tok = {r["opaqueToken"]: r for r in verdicts.get("diction") or []}
     delivery_by_tok = {r["opaqueToken"]: r for r in verdicts.get("delivery") or []}
@@ -1253,7 +1386,7 @@ def evaluate_q1(layout: Layout, session: str, verdicts_path: Path | str | None =
 
     # C1: identical-audio tie discipline
     c1_total = len(truth["c1"])
-    c1_ties = sum(1 for otok in truth["c1"] if (pairwise_by_ord.get(otok) or {}).get("winner") in ("tie", "uncertain"))
+    c1_ties = sum(1 for otok in truth["c1"] if (pairwise_by_ord.get(otok) or {}).get("winner") == "tie")
     c1_stat = _ci_summary(c1_ties, c1_total)
     c1_pass = c1_stat["rate"] is not None and c1_stat["rate"] >= bars["c1IdenticalTieRateMin"]
 
@@ -1262,11 +1395,12 @@ def evaluate_q1(layout: Layout, session: str, verdicts_path: Path | str | None =
     c2_complete = rec["summary"]["completePairs"]
     c2_flips = rec["summary"]["orderInconsistent"]
     c2_flip_stat = _ci_summary(c2_flips, c2_complete)
-    c2_flip_pass = c2_flip_stat["rate"] is not None and c2_flip_stat["rate"] <= bars["c2OrderFlipRateMax"]
+    c2_flip_pass = (not rec["summary"]["abstentions"] and c2_flip_stat["rate"] is not None
+                    and c2_flip_stat["rate"] <= bars["c2OrderFlipRateMax"])
     pert_pairs = [pt for pt, meta in truth["c2Pairs"].items() if meta.get("subtype") == "clear_perturbation"]
     pert_wins = sum(
         1 for pt in pert_pairs
-        if (rec["pairs"].get(pt) or {}).get("outcome") in ("strict_win", "weak_win")
+        if (rec["pairs"].get(pt) or {}).get("outcome") == "strict_win"
         and (rec["pairs"].get(pt) or {}).get("winnerArm") == "clean"
     )
     c2_pert_stat = _ci_summary(pert_wins, len(pert_pairs))
@@ -1277,7 +1411,6 @@ def evaluate_q1(layout: Layout, session: str, verdicts_path: Path | str | None =
     c3_caught = sum(
         1 for tok in truth["c3"]
         if (diction_by_tok.get(tok) or {}).get("contentMatch") in ("major_mismatch", "wrong_language")
-        or (diction_by_tok.get(tok) or {}).get("overallUsability") == "unusable"
     )
     c3_stat = _ci_summary(c3_caught, c3_total)
     c3_pass = c3_stat["rate"] is not None and c3_stat["rate"] >= bars["c3AdversarialMismatchDetectionMin"]
@@ -1298,13 +1431,12 @@ def evaluate_q1(layout: Layout, session: str, verdicts_path: Path | str | None =
     harmless_toks = [t for t, m in truth["c5"].items() if str(m["subtype"]).startswith("harmless:")]
     mismatch_caught = sum(
         1 for t in mismatch_toks
-        if (delivery_by_tok.get(t) or {}).get("briefCompliance") in ("contradicts", "partial")
-        or (delivery_by_tok.get(t) or {}).get("overallUsability") in ("unusable", "borderline")
+        if (delivery_by_tok.get(t) or {}).get("briefCompliance") == "contradicts"
     )
     match_ok = sum(
         1 for t in match_toks
-        if (delivery_by_tok.get(t) or {}).get("briefCompliance") in ("matches", "partial")
-        and (delivery_by_tok.get(t) or {}).get("overallUsability") != "unusable"
+        if (delivery_by_tok.get(t) or {}).get("briefCompliance") == "matches"
+        and delivery_by_tok[t]["overallUsability"] == "usable"
     )
     harmless_fa = sum(
         1 for t in harmless_toks
@@ -1312,16 +1444,22 @@ def evaluate_q1(layout: Layout, session: str, verdicts_path: Path | str | None =
     )
     c5_mis_stat = _ci_summary(mismatch_caught, len(mismatch_toks))
     c5_match_stat = _ci_summary(match_ok, len(match_toks))
-    c5_fa_stat = _ci_summary(harmless_fa, len(harmless_toks))
+    c5_abstentions = sum(delivery_by_tok[t]["overallUsability"] == "uncertain" for t in harmless_toks)
+    c5_fa_stat = _ci_summary(harmless_fa, len(harmless_toks) - c5_abstentions)
     c5_pass = (
         c5_mis_stat["rate"] is not None
         and c5_mis_stat["rate"] >= bars["c5BriefMismatchDetectionMin"]
+        and c5_match_stat["rate"] is not None
+        and c5_match_stat["rate"] >= bars["c5BriefMatchDetectionMin"]
+        and not c5_abstentions
         and c5_fa_stat["rate"] is not None
         and c5_fa_stat["rate"] <= bars["c5HarmlessTransformFalseAlarmMax"]
     )
 
     return {
-        "session": session,
+        "packetSHA256": verdicts["packetSHA256"],
+        "verdictsSHA256": store.sha256_text(store.canonical_json(verdicts)),
+        "orderSummary": {k: v for k, v in rec["summary"].items() if k != "armWins"},
         "c1IdenticalTie": dict(c1_stat, barMin=bars["c1IdenticalTieRateMin"], passed=c1_pass),
         "c2OrderFlip": dict(c2_flip_stat, barMax=bars["c2OrderFlipRateMax"], passed=c2_flip_pass,
                             positionBias=rec["summary"]["positionBias"]),
@@ -1336,7 +1474,7 @@ def evaluate_q1(layout: Layout, session: str, verdicts_path: Path | str | None =
         },
         "c5DeliveryBriefMismatch": dict(c5_mis_stat, barMin=bars["c5BriefMismatchDetectionMin"]),
         "c5DeliveryBriefMatch": c5_match_stat,
-        "c5HarmlessTransformFalseAlarm": dict(c5_fa_stat, barMax=bars["c5HarmlessTransformFalseAlarmMax"]),
+        "c5HarmlessTransformFalseAlarm": dict(c5_fa_stat, abstentions=c5_abstentions, barMax=bars["c5HarmlessTransformFalseAlarmMax"]),
         "c5Passed": c5_pass,
     }
 
@@ -1346,108 +1484,69 @@ def evaluate_q2(layout: Layout, session: str, verdicts_path: Path | str | None =
 
     rubric, _ = load_rubric(layout)
     bars = rubric["qualificationBars"]["q2"]
-    out_dir = session_dir(layout, session)
-    key_doc = store.read_json(out_dir / "private-key.json")
-    verdicts = load_verdicts(verdicts_path or (out_dir / "verdicts.json"))
+    _, key_doc, verdicts = validated_session(layout, session, verdicts_path, kind="q2-calibration")
 
     blind_by_tok = {r["opaqueToken"]: r for r in verdicts.get("blind") or []}
     diction_by_tok = {r["opaqueToken"]: r for r in verdicts.get("diction") or []}
     delivery_by_tok = {r["opaqueToken"]: r for r in verdicts.get("delivery") or []}
-    clone_by_tok = {r["opaqueToken"]: r for r in verdicts.get("clone") or []}
-
-    human_total = human_fa = 0
-    # Decisive confirmations exclude human 'uncertain' answers (same rule as qc.calibrate.evaluate).
-    conf_flagged_total = conf_flagged_unusable = 0
-    conf_unflagged_total = conf_unflagged_unusable = 0
-    conf_borderline_total = conf_borderline_unusable = 0
-    conf_uncertain_human = 0
-    by_lang: dict[str, dict[str, int]] = {}
-
-    for tok, meta in (key_doc.get("items") or {}).items():
-        if meta.get("role") == "dev_anchor":
-            continue  # dev anchors never enter held-out metrics
-        overall = _usable_from_judgments(
-            blind_by_tok.get(tok), diction_by_tok.get(tok), delivery_by_tok.get(tok), clone_by_tok.get(tok)
-        )
-        lang = str(meta.get("language") or "unknown")
-        if meta.get("role") == "human_control":
+    human_total = human_fa = human_abstain = human_uncertain = 0
+    rows: list[tuple[str, bool]] = []
+    languages: dict[str, list[tuple[str, bool]]] = {}
+    for token, meta in key_doc["items"].items():
+        if meta["role"] == "dev_anchor":
+            continue
+        overall = _usable_from_judgments(blind_by_tok[token], diction_by_tok[token], delivery_by_tok[token], None)
+        if meta["role"] == "human_control":
             human_total += 1
-            if overall == "unusable":
-                human_fa += 1
-        elif meta.get("role") == "confirm":
-            hv = meta.get("humanVerdict")
-            if hv == "uncertain":
-                conf_uncertain_human += 1
-                continue
-            is_unusable = hv == "objectionable"
-            bucket = by_lang.setdefault(lang, {"flagged": 0, "flaggedUnusable": 0, "unflagged": 0, "unflaggedUnusable": 0})
-            if overall == "unusable":
-                conf_flagged_total += 1
-                bucket["flagged"] += 1
-                if is_unusable:
-                    conf_flagged_unusable += 1
-                    bucket["flaggedUnusable"] += 1
-            elif overall == "borderline":
-                conf_borderline_total += 1
-                if is_unusable:
-                    conf_borderline_unusable += 1
-            else:
-                conf_unflagged_total += 1
-                bucket["unflagged"] += 1
-                if is_unusable:
-                    conf_unflagged_unusable += 1
-                    bucket["unflaggedUnusable"] += 1
+            human_fa += int(overall == "unusable")
+            human_abstain += int(overall == "uncertain")
+        elif meta["humanVerdict"] == "uncertain":
+            human_uncertain += 1
+        else:
+            row = (overall, meta["humanVerdict"] == "objectionable")
+            rows.append(row)
+            language = str(meta.get("language")).lower()
+            languages.setdefault(language if language in ("french", "english") else "other", []).append(row)
 
-    # Also compute pooled flagged = unusable OR borderline sensitivity/precision view.
-    broad_flagged_total = conf_flagged_total + conf_borderline_total
-    broad_flagged_unusable = conf_flagged_unusable + conf_borderline_unusable
-    total_decisive_unusable = conf_flagged_unusable + conf_borderline_unusable + conf_unflagged_unusable
+    def matrix(sample: list[tuple[str, bool]], positive: set[str]) -> dict[str, Any]:
+        known = [(label in positive, bad) for label, bad in sample if label != "uncertain"]
+        tp = known.count((True, True))
+        fp = known.count((True, False))
+        fn = known.count((False, True))
+        tn = known.count((False, False))
+        precision = _ci_summary(tp, tp + fp)
+        residual = _ci_summary(fn, fn + tn)
+        abstained_bad = sample.count(("uncertain", True))
+        return {
+            "tp": tp, "fp": fp, "fn": fn, "tn": tn,
+            "abstained": len(sample) - len(known), "abstainedObjectionable": abstained_bad,
+            "coverage": _ci_summary(len(known), len(sample)),
+            "precision": precision, "recall": _ci_summary(tp, tp + fn),
+            "recallIncludingAbstentions": _ci_summary(tp, tp + fn + abstained_bad),
+            "unflaggedUnusableRate": residual,
+            "separation": round(tp / (tp + fp) - fn / (fn + tn), 4) if tp + fp and fn + tn else None,
+        }
 
-    human_fa_stat = _ci_summary(human_fa, human_total)
-    strict_prec = _ci_summary(conf_flagged_unusable, conf_flagged_total)
-    broad_prec = _ci_summary(broad_flagged_unusable, broad_flagged_total)
-    unflagged_rate = _ci_summary(conf_unflagged_unusable, conf_unflagged_total)
-    strict_recall = _ci_summary(conf_flagged_unusable, total_decisive_unusable)
-    broad_recall = _ci_summary(broad_flagged_unusable, total_decisive_unusable)
-
-    separation_strict = (
-        round(strict_prec["rate"] - unflagged_rate["rate"], 4)
-        if strict_prec["rate"] is not None and unflagged_rate["rate"] is not None else None
-    )
-    separation_broad = (
-        round(broad_prec["rate"] - unflagged_rate["rate"], 4)
-        if broad_prec["rate"] is not None and unflagged_rate["rate"] is not None else None
-    )
-    human_pass = human_fa_stat["rate"] is not None and human_fa_stat["rate"] <= bars["cleanHumanFalseAlarmRateMax"]
-    prec_pass = (
-        (strict_prec["rate"] is not None and strict_prec["rate"] >= bars["confirmUnusablePrecisionMin"]
-         and separation_strict is not None and separation_strict >= bars["confirmFlaggedMinusUnflaggedMin"])
-        or (broad_prec["rate"] is not None and broad_prec["rate"] >= bars["confirmUnusablePrecisionMin"]
-            and separation_broad is not None and separation_broad >= bars["confirmFlaggedMinusUnflaggedMin"])
-    )
+    strict = matrix(rows, {"unusable"})
+    broad = matrix(rows, {"unusable", "borderline"})
+    clean = _ci_summary(human_fa, human_total - human_abstain)
+    clean_ok = not human_abstain and clean["upper"] is not None and clean["upper"] <= bars["cleanHumanFalseAlarmRateMax"]
+    bound = strict["precision"]["lower"]
+    residual_bound = strict["unflaggedUnusableRate"]["upper"]
+    precision_ok = (not strict["abstained"] and bound is not None and residual_bound is not None
+                    and bound >= bars["confirmUnusablePrecisionMin"]
+                    and bound - residual_bound >= bars["confirmFlaggedMinusUnflaggedMin"])
     return {
-        "session": session,
-        "cleanHumanFalseAlarm": dict(human_fa_stat, barMax=bars["cleanHumanFalseAlarmRateMax"], passed=human_pass),
-        "confirmDecisiveTotal": conf_flagged_total + conf_borderline_total + conf_unflagged_total,
-        "confirmHumanUncertainExcluded": conf_uncertain_human,
-        "confirmStrictUnusablePrecision": strict_prec,
-        "confirmStrictUnusableRecall": strict_recall,
-        "confirmBroadFlaggedPrecision": broad_prec,
-        "confirmBroadFlaggedRecall": broad_recall,
-        "confirmUnflaggedUnusableRate": unflagged_rate,
-        "separationStrict": separation_strict,
-        "separationBroad": separation_broad,
-        "historicalQcV2PrecisionBaseline": bars["historicalQcV2PrecisionBaseline"],
-        "precisionBarMin": bars["confirmUnusablePrecisionMin"],
-        "separationBarMin": bars["confirmFlaggedMinusUnflaggedMin"],
-        "confirmPassed": prec_pass,
-        "byLanguage": {
-            lang: {
-                "flaggedPrecision": _ci_summary(b["flaggedUnusable"], b["flagged"]),
-                "unflaggedUnusableRate": _ci_summary(b["unflaggedUnusable"], b["unflagged"]),
-            }
-            for lang, b in sorted(by_lang.items())
-        },
+        "packetSHA256": verdicts["packetSHA256"],
+        "verdictsSHA256": store.sha256_text(store.canonical_json(verdicts)),
+        "primaryEndpoint": rubric["primaryEndpoint"],
+        "cleanHumanFalseAlarm": dict(clean, barMax=bars["cleanHumanFalseAlarmRateMax"], passed=clean_ok),
+        "cleanHumanAbstained": human_abstain,
+        "confirmDecisiveTotal": len(rows) - strict["abstained"],
+        "confirmHumanUncertainExcluded": human_uncertain,
+        "strict": strict, "broad": broad,
+        "confirmPassed": precision_ok,
+        "byLanguage": {lang: matrix(sample, {"unusable"}) for lang, sample in sorted(languages.items())},
     }
 
 
@@ -1465,23 +1564,18 @@ def build_qualification_eval(
     q1 = evaluate_q1(layout, q1_session)
     q2 = evaluate_q2(layout, q2_session) if q2_session else None
 
-    q2_ok = True if q2 is None else (q2["cleanHumanFalseAlarm"]["passed"] and q2["confirmPassed"])
-    axis_status = {
-        "diction": "active_advisory" if (q1["c3AdversarialMismatch"]["passed"] and q2_ok) else "abstain_uncalibrated",
-        "delivery": "active_advisory" if (q1["c5Passed"] and (q2 is None or q2["cleanHumanFalseAlarm"]["passed"])) else "abstain_uncalibrated",
-        "clone": "active_advisory" if q1["c4SpeakerIdentity"]["passed"] else "abstain_uncalibrated",
-        "pairwise": (
-            "active_advisory"
-            if (q1["c1IdenticalTie"]["passed"] and q1["c2OrderFlip"]["passed"] and q1["c2ClearPerturbationWin"]["passed"])
-            else "abstain_uncalibrated"
-        ),
-    }
+    if model_name is not None and model_name != rubric["targetModel"]:
+        raise MultimodalError("a label cannot override the target model")
+    # Q2 reuses historical labels. It cannot establish independent v2 validity.
+    axis_status = {axis: "abstain_uncalibrated" for axis in rubric["axes"]}
     document = {
         "schema": EVAL_SCHEMA,
         "createdAt": utc_now(),
         "status": "report-only-advisory",
         "neverGates": True,
-        "targetModel": model_name or rubric["targetModel"],
+        "targetModel": rubric["targetModel"],
+        "identity": "inherited-unverified",
+        "scope": "controls-only" if q2 is None else "historical-labels-exploratory",
         "rubricSchema": RUBRIC_SCHEMA,
         "rubricVersion": rubric["version"],
         "rubricSHA256": rubric_sha,
@@ -1490,6 +1584,8 @@ def build_qualification_eval(
         "axisStatus": axis_status,
     }
     if output_path is not None:
+        if Path(output_path).exists():
+            raise FileExistsError("preserve earlier receipts, choose a new output")
         store.write_json_atomic(output_path, document)
     return document
 

@@ -85,16 +85,45 @@ def resample_audio(samples: np.ndarray, src_rate: int, dst_rate: int = TARGET_RA
         old_grid = np.linspace(0.0, 1.0, samples.size, endpoint=False)
         new_grid = np.linspace(0.0, 1.0, target_len, endpoint=False)
         return np.interp(new_grid, old_grid, samples).astype(np.float64)
-    spectrum = np.fft.rfft(samples)
-    out_bins = target_len // 2 + 1
-    resized = np.zeros(out_bins, dtype=np.complex128)
-    keep = min(spectrum.size, out_bins)
+    # Pad by whole rational periods on both sides, so time zero stays on the
+    # output grid. Keep the periodic FFT boundary far away from the excerpt.
+    divisor = math.gcd(src_rate, dst_rate)
+    unit = src_rate // divisor
+    pad = unit * max(1, math.ceil(0.125 * divisor))
+    padded = np.pad(samples, (pad, pad + (-samples.size % unit)))
+    length = padded.size * dst_rate // src_rate
+    spectrum = np.fft.rfft(padded)
+    resized = np.zeros(length // 2 + 1, dtype=np.complex128)
+    keep = min(spectrum.size, resized.size)
     resized[:keep] = spectrum[:keep]
-    # Keep Nyquist bin real-valued on even-length truncation.
-    if target_len % 2 == 0 and keep == out_bins and spectrum.size > out_bins:
-        resized[-1] = resized[-1].real
-    out = np.fft.irfft(resized, n=target_len) * (target_len / samples.size)
-    return np.clip(out, -1.0, 1.0)
+    if length < padded.size and length % 2 == 0:
+        resized[-1] = 2 * resized[-1].real
+    elif length > padded.size and padded.size % 2 == 0:
+        resized[keep - 1] *= 0.5
+    out = np.fft.irfft(resized, n=length) * (dst_rate / src_rate)
+    start = pad * dst_rate // src_rate
+    return out[start:start + target_len].copy()
+
+
+def source_signal(path: Path | str) -> dict[str, Any]:
+    """Native-rate mono descriptors before staging. Sample peak is not true peak."""
+    samples, rate = read_wav_mono_float(path)
+    steps = np.abs(np.diff(samples))
+    fraction = None
+    if rate > 16000:
+        spectrum = np.abs(np.fft.rfft(samples * np.hanning(samples.size))) ** 2
+        total = float(spectrum.sum())
+        if total:
+            fraction = float(spectrum[np.fft.rfftfreq(samples.size, 1 / rate) > 8000].sum() / total)
+    # Longest run of low-energy 10 ms frames, excluding leading/trailing silence.
+    hop = max(1, round(rate * 0.01))
+    frames = samples[:samples.size // hop * hop].reshape(-1, hop)
+    active = np.flatnonzero(np.mean(frames ** 2, axis=1) >= 1e-5)
+    gap = int(np.max(np.diff(active) - 1)) * hop / rate if active.size > 1 else None
+    return {"sampleRateHz": rate, "samplePeak": float(np.max(np.abs(samples))),
+            "maxAdjacentStep": float(steps.max()) if steps.size else None,
+            "maxStepSeconds": (int(steps.argmax()) + 1) / rate if steps.size else None,
+            "above8kPowerFraction": fraction, "interiorQuietSecondsAtMinus50dBFS": gap}
 
 
 def load_normalized_16k(path: Path | str, *, target_rate: int = TARGET_RATE,
@@ -107,7 +136,9 @@ def load_normalized_16k(path: Path | str, *, target_rate: int = TARGET_RATE,
         cap = int(round(max_seconds * target_rate))
         if normalized.size > cap:
             normalized = normalized[:cap]
-    return normalized
+    # A reconstruction overshoot must not be hard clipped in a review copy.
+    peak = float(np.max(np.abs(normalized)))
+    return normalized if peak <= 1.0 else normalized / peak
 
 
 def write_wav_pcm16(path: Path | str, samples: np.ndarray, rate: int = TARGET_RATE) -> dict[str, Any]:
@@ -115,7 +146,9 @@ def write_wav_pcm16(path: Path | str, samples: np.ndarray, rate: int = TARGET_RA
 
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    clipped = np.clip(np.asarray(samples, dtype=np.float64), -1.0, 1.0)
+    if not samples.size or not np.isfinite(samples).all() or np.max(np.abs(samples)) > 1.0:
+        raise MultimodalAudioError("staged PCM would clip or is invalid")
+    clipped = np.asarray(samples, dtype=np.float64)
     pcm = np.clip(np.rint(clipped * 32767.0), -32768, 32767).astype("<i2")
     fd, temporary = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent)
     os.close(fd)
@@ -229,7 +262,10 @@ def apply_harmless_transform(samples: np.ndarray, rate: int, kind: str) -> np.nd
     """Apply a validity-preserving transform for Q1 C5 false-alarm invariance tests."""
 
     if kind == "gain_plus_3db":
-        return np.clip(samples * (10.0 ** (3.0 / 20.0)), -0.98, 0.98)
+        boosted = samples * (10.0 ** (3.0 / 20.0))
+        if np.max(np.abs(boosted)) > 0.98:
+            raise MultimodalAudioError("insufficient headroom for harmless gain control")
+        return boosted
     if kind == "gain_minus_3db":
         return samples * (10.0 ** (-3.0 / 20.0))
     if kind == "lead_silence_200ms":

@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from qc import multimodal, store
+from qc import multimodal, review_contract, store
 from qc.store import Layout
 
 DEFAULT_CONCURRENCY = 8
@@ -24,6 +24,8 @@ import os
 import tempfile
 from pathlib import Path
 
+__CHECKS__
+
 ROOT = Path(WORKSPACES[0]) if WORKSPACES else Path(__SESSION_ROOT__)
 SESSION = __SESSION_NAME__
 CONCURRENCY = __CONCURRENCY__
@@ -31,7 +33,7 @@ MODEL_LABEL = __MODEL_LABEL__
 
 SESSION_DIR = ROOT / "build/private/qc/multimodal" / SESSION
 PACKET = json.loads((SESSION_DIR / "review-packet.json").read_text(encoding="utf-8"))
-RUBRIC = json.loads((ROOT / "config/qc/multimodal-rubric-v1.json").read_text(encoding="utf-8"))
+RUBRIC = json.loads((ROOT / "config/qc/multimodal-rubric-v2.json").read_text(encoding="utf-8"))
 VERDICTS_PATH = SESSION_DIR / "verdicts.json"
 
 
@@ -48,20 +50,22 @@ def _write_json_atomic(path: Path, payload: dict) -> None:
         raise
 
 
+SHA = __PACKET_SHA__
+if (digest(SESSION_DIR / "review-packet.json") != SHA
+        or digest(ROOT / "config/qc/multimodal-rubric-v2.json") != PACKET["rubricSHA256"]
+        or media_hashes(ROOT, SESSION_DIR, PACKET) != PACKET["mediaSHA256"]):
+    raise MultimodalError("packet drift")
 if VERDICTS_PATH.is_file():
     state = json.loads(VERDICTS_PATH.read_text(encoding="utf-8"))
 else:
-    state = {
-        "schema": "vocello.qc.multimodal.verdicts/1",
-        "session": SESSION,
-        "model": MODEL_LABEL,
-        "rubricSHA256": PACKET["rubricSHA256"],
-        "blind": [],
-        "diction": [],
-        "delivery": [],
-        "clone": [],
-        "pairwise": [],
-    }
+    state = response_header(PACKET, SHA) | {axis: [] for axis in AXES}
+validate_responses(PACKET, SHA, RUBRIC, state, partial=True)
+
+
+def _check(row, task, field):
+    if row["taskId"] != task["taskId"] or row[field] != task[field]:
+        raise MultimodalError("returned task metadata mismatch")
+
 
 blind_done = {r["opaqueToken"]: r for r in state["blind"]}
 diction_done = {r["opaqueToken"]: r for r in state["diction"]}
@@ -76,6 +80,7 @@ def _save() -> None:
     state["delivery"] = list(delivery_done.values())
     state["clone"] = list(clone_done.values())
     state["pairwise"] = list(pairwise_done.values())
+    validate_responses(PACKET, SHA, RUBRIC, state, partial=True)
     _write_json_atomic(VERDICTS_PATH, state)
 
 
@@ -118,8 +123,7 @@ if pending_blind_items:
                 f"Call read_file on this exact WAV path and listen carefully before finishing:\n{abs_wav}"
             )
             b_out = await reviewer(p1, SCHEMAS["blind"])
-            b_out["taskId"] = b_item["taskId"]
-            b_out["opaqueToken"] = tok
+            _check(b_out, b_item, "opaqueToken")
             res["blind"] = b_out
 
             if "diction" in axes:
@@ -143,8 +147,7 @@ if pending_blind_items:
                     f"Return the strict diction audit JSON via finish."
                 )
                 d_out = await reviewer(p2a, SCHEMAS["diction"])
-                d_out["taskId"] = a_item["taskId"]
-                d_out["opaqueToken"] = tok
+                _check(d_out, a_item, "opaqueToken")
                 res["diction"] = d_out
 
             if "delivery" in axes:
@@ -165,8 +168,7 @@ if pending_blind_items:
                     f"Return the strict delivery audit JSON via finish."
                 )
                 deliv_out = await reviewer(p2b, SCHEMAS["delivery"])
-                deliv_out["taskId"] = a_item["taskId"]
-                deliv_out["opaqueToken"] = tok
+                _check(deliv_out, a_item, "opaqueToken")
                 res["delivery"] = deliv_out
         finally:
             del reviewer
@@ -208,8 +210,7 @@ if standalone_delivery:
             f"Call read_file on this exact WAV path before finishing:\n{abs_wav}"
         )
         out = await agent(prompt, schema=SCHEMAS["delivery"], role=f"Delivery {tok}", type_name="research", workspace="inherit", model="inherit")
-        out["taskId"] = a_item["taskId"]
-        out["opaqueToken"] = tok
+        _check(out, a_item, "opaqueToken")
         return out
 
     for start in range(0, len(standalone_delivery), CONCURRENCY):
@@ -241,8 +242,7 @@ if clone_tasks:
             f"Call read_file on this exact stitched [Reference | 440 Hz tone | Candidate] WAV before finishing:\n{abs_wav}"
         )
         out = await agent(prompt, schema=SCHEMAS["clone"], role=f"Clone {tok}", type_name="research", workspace="inherit", model="inherit")
-        out["taskId"] = a_item["taskId"]
-        out["opaqueToken"] = tok
+        _check(out, a_item, "opaqueToken")
         return out
 
     for start in range(0, len(clone_tasks), CONCURRENCY):
@@ -277,8 +277,7 @@ if pairwise_tasks:
             f"Call read_file on this exact stitched WAV before finishing:\n{abs_wav}"
         )
         out = await agent(prompt, schema=SCHEMAS["pairwise"], role=f"Pairwise {otok}", type_name="research", workspace="inherit", model="inherit")
-        out["taskId"] = p_item["taskId"]
-        out["orderToken"] = otok
+        _check(out, p_item, "orderToken")
         return out
 
     for start in range(0, len(pairwise_tasks), CONCURRENCY):
@@ -290,6 +289,7 @@ if pairwise_tasks:
         log(f"Pairwise wave {start + len(wave)}/{len(pairwise_tasks)} saved")
 
 _save()
+validate_responses(PACKET, SHA, RUBRIC, state)
 summary = {
     "session": SESSION,
     "verdictsPath": str(VERDICTS_PATH),
@@ -321,9 +321,15 @@ def render_workflow_source(
     if not (out_dir / "review-packet.json").is_file():
         raise multimodal.MultimodalError(f"session {session_name!r} has no review-packet.json")
     rubric, _ = multimodal.load_rubric(layout)
-    chosen_model = model_label or str(rubric["targetModel"])
+    chosen_model = str(rubric["targetModel"])
+    if model_label is not None and model_label != chosen_model:
+        raise multimodal.MultimodalError("model label cannot override the configured target")
+    resume = out_dir / "verdicts.json"
+    _, _, state = multimodal.validated_session(layout, session, resume if resume.exists() else None, partial=True)
     return (
         _WORKFLOW_TEMPLATE
+        .replace("__CHECKS__", Path(review_contract.__file__).read_text(encoding="utf-8"))
+        .replace("__PACKET_SHA__", json.dumps(state["packetSHA256"]))
         .replace("__SESSION_ROOT__", json.dumps(str(layout.root.resolve())))
         .replace("__SESSION_NAME__", json.dumps(session_name))
         .replace("__CONCURRENCY__", str(concurrency))

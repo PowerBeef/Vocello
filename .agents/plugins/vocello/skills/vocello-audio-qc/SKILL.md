@@ -16,29 +16,26 @@ and the registered RF-57 plan. Require fixed seeds, a per-take repeat and an ind
 floor on the same baseline. Verify the optimized build receipt, committed checkpoint, agent list
 and worker leases before using `QVOICE_LEAD_ONLY=1` for generation and scoring. Never change thresholds or relabel a failed screen.
 
-## Optional RF-72 workflow in Antigravity
+## Local review
 
-Codex can inspect existing aggregate receipts. Gemini calibration applies only to its original
-judge and protocol. Leave unavailable listening evidence unassessed.
+Use the local review loop in `docs/reference/qc.md`.
+Start with `scripts/dev.sh qc multimodal plan --run RUN`. This checks retained evidence
+and shows the budget without staging audio. The default limit is 24. Supply a separate
+`--controls-run CONTROLS` for two blinded controls. Keep selection reasons, ballots,
+full-band observations and cached alignments private. Check conditional draw counts,
+missing inputs, split ASR results and abstentions. Preserve gate exits. Never send audio
+or start external reviewers by default.
 
-Use this procedure to run the offline, report-only multimodal audio QC layer (`RF-72`) on a QC v2
-run, a paired `scripts/quality_screen.py` comparison, or the Q1/Q2 calibration benchmarks.
+Use `prepare` for a fresh local packet and `ballots` only for a listening study. `panel`
+requires three completed ballots. Use `bridge` for the frozen Mac workload preflight.
+Neither command qualifies audio, hardware or a judge. Do not rerun a model or device
+lane just to validate this tooling.
 
-Read `docs/reference/qc.md` and `config/qc/multimodal-rubric-v1.json` first. This layer is strictly
-**report-only advisory**: it never replaces Fast QC, never clears a machine failure, never alters
-QC v2 `SCORING_SOURCES`/`scoring_identity`, and never overrides `RF-57` decision rules. Personal
-user recordings are blocked by default; only allowlisted non-personal corpus/synthetic roots (or
-explicitly opted-in non-clone synthetic confirm batches) may be staged.
+## Historical RF-72 evidence
 
-1. Prepare a blinded packet (`scripts/dev.sh qc multimodal prepare|prepare-screen|prepare-q1|prepare-q2 ...`):
-   staging normalizes to 16 kHz mono PCM16, assigns opaque randomized hex filenames, builds focused
-   local zoom crops and 440 Hz marker-stitched streams (`[Ref | Take]` and dual-order `[A | B]` /
-   `[B | A]`), and writes `build/private/qc/multimodal/<session>/review-packet.json`.
-2. Emit the resumable Antigravity workflow (`scripts/dev.sh qc multimodal workflow --session <session>`)
-   and execute it with `run_workflow(ScriptPath=...)` using read-only `research` workers inheriting
-   Gemini 4 Neon. Workers read only their assigned opaque `.wav` path via `read_file`. Join the
-   workflow completely before starting any native build or measured lane.
-3. Reconcile verdicts (`scripts/dev.sh qc multimodal aggregate --session <session> --verdicts ...`)
-   or compute privacy-safe aggregate qualification receipts (`scripts/dev.sh qc multimodal qualify`).
-   Never commit raw audio, transcripts, prompts, or private paths; only aggregate evaluation JSON
-   enters Git (`benchmarks/qc/multimodal-eval-v*.json`).
+Gemini v1 calibration applies only to the original judge and protocol. Keep historical
+reports intact. New advisory sessions use `config/qc/multimodal-rubric-v2.json`.
+Reject incomplete or mismatched answers. Never substitute another model for Gemini
+or call a configured label proof of execution. All axes remain uncalibrated in v2.
+Block personal recordings and Clone confirmation audio. Keep synthetic confirmation
+batches opt-in. The protocol remains outside Fast QC, QC v2 scoring and RF-57.

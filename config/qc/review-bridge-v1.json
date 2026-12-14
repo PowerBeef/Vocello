@@ -1,0 +1,42 @@
+{
+ "binding": {
+  "requestsSHA256": "19912abd49bda222c9f0ae629023bc4f9889916609d825baad967fb46e606e29",
+  "scoringSHA256": "e62d5a590b395792c44fecb3d3264dc3d9d5ee2172e2bec53b0fab41185e9755",
+  "sources": {
+   "Sources/Resources/qwenvoice_production_model_catalog.json": "fd2bd3b9b82b54d4cac593acb2327e961a2f7d9905d6c7810616bf9d47217c8d",
+   "config/language-bench-corpus.json": "6d34e1f19ab59e4d261b72f7fe12e80a4db71ce2d0858cfaf2533dd0d23fdef2",
+   "config/language-bench-matrix.json": "9f2e31d0735c04195939fc3814dd88098fd30078cba8567a5d0dc46582f7930d"
+  }
+ },
+ "candidateCommit": "043a622fedcc3a6dc0a8288123e5064f22899afe",
+ "independentEvaluation": "NOT_ASSESSED",
+ "neverGates": true,
+ "repeatSeedSet": 40,
+ "requiredMatches": [
+  "hardware",
+  "OS",
+  "model digests",
+  "conditioning",
+  "text",
+  "language",
+  "brief",
+  "normalization",
+  "seed",
+  "format",
+  "evaluator"
+ ],
+ "retain": [
+  "failures",
+  "refusals",
+  "stops",
+  "pre-mark and delivered PCM",
+  "Fast QC"
+ ],
+ "schema": "vocello.qc.review-bridge/1",
+ "scope": "macos-development-only",
+ "seedSets": [
+  40,
+  41
+ ],
+ "stableCommit": "1d0cd995cae3d236596630192292f0ad206e1ff6"
+}

@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-13
+reviewed: 2026-12-14
 summary: Offline QC v2 coverage and calibration, RF-57 paired and exact Metal 4 screens, and separate RF-72 advisory evidence.
 sourceOfTruth:
   - scripts/qc.py
@@ -9,6 +9,13 @@ sourceOfTruth:
   - scripts/qc/language.py
   - scripts/qc/lanes.py
   - scripts/qc/multimodal.py
+  - scripts/qc/multimodal_audio.py
+  - scripts/qc/review_contract.py
+  - scripts/qc/review_queue.py
+  - scripts/qc/review_panel.py
+  - scripts/qc/review_bridge.py
+  - config/qc/review-bridge-v1.json
+  - config/qc/multimodal-rubric-v2.json
   - scripts/quality_screen.py
   - scripts/lib/quality_parity.py
   - config/quality-screens.json
@@ -253,7 +260,7 @@ All commands go through `python3 scripts/qc.py`.
 | `norms --takes <qc-takes runs…> [--min-count 100] [--dry-run]` | Measures per-language pause, pace and ending percentiles from the pool's audio and cached results, and writes `config/qc/norms-v<N>.json` (see [Per-language norms](#per-language-norms)). |
 | `controls build [--sources <corpus>:<language> …] [--per-language 200] [--per-speaker 5]` | Writes a takes manifest of human read speech from the speaker corpora, each take marked `control`; score it with `run --lane controls`. The [corpora per language](#calibration-on-human-controls) cover eight languages. |
 | `controls report --runs <controls runs…> [--generated <runs…>]` | Each detector's flag rate on the human controls (with bounds) beside the generated takes', and every feature's p50 and p90. |
-| `multimodal prepare\|prepare-screen\|prepare-q1\|prepare-q2\|workflow\|aggregate\|qualify\|report` | Offline, report-only Gemini 4 Neon blinded listening complement (`RF-72`): stages 16 kHz mono / stitched audio under `build/private/qc/multimodal/` (`prepare`, `prepare-screen`, `prepare-q1`, `prepare-q2`), emits a resumable Antigravity `run_workflow` script (`workflow`), reconciles dual-order `AB`/`BA` verdicts (`aggregate`), scores Q1/Q2 calibration (`qualify`, `benchmarks/qc/multimodal-eval-v1.json`), and inspects completed session reports (`report`). Never gates CI or releases and does not alter QC v2 `scoring_identity()`. |
+| `multimodal` | Use `plan`, `prepare`, `ballots`, `panel` and `bridge` for [local development review](#local-review-loop). The separate advisory path provides `prepare-screen`, `prepare-q1`, `prepare-q2`, `workflow`, `aggregate`, `qualify` and `report`. |
 
 ## Models and runtimes
 
@@ -955,17 +962,109 @@ Re-labelling appends a new line, and the latest line per rater and token wins; a
 
 ## Multimodal audio QC complement (RF-72)
 
-RF-72 is the separate, report-only Gemini 4 Neon protocol. The original run used
-Antigravity's `read_file` audio modality and `run_workflow`. In Codex follow
-[`vocello-audio-qc`](../../.agents/skills/vocello-audio-qc/SKILL.md) to inspect aggregate
-receipts. Do not substitute another listener or model, claim that Codex ran the Gemini
-protocol, or treat the historical calibration as approval to share audio. Keep personal
-audio blocked. The rubric and qualification results below apply to that protocol only.
+### Local review loop
 
-**Hard boundaries:**
-- **Strictly report-only (`neverGates: true`):** never gates CI, never alters `qc.py gate` exit codes or `SCORING_SOURCES` / `scoring_identity()`, never runs inside the shipped app or CLI, and never replaces QC v2 or `quality_screen.py` quantitative gates.
-- **Privacy fail-closed:** staging refuses paths outside `build/private/qc/`, `build/cache/qc/` and `benchmarks/`, rejects clone confirm audio and personal recordings, requires explicit `--allow-synthetic-confirm-batches` for non-clone synthetic confirm WAVs, strips all path/model/seed/score metadata behind opaque hex tokens, and writes all audio, manifests, transcripts and per-take verdicts exclusively under git-ignored `build/private/qc/multimodal/<session>/`. Only aggregate counts, Wilson/Clopper-Pearson bounds and rubric digests enter Git (`benchmarks/qc/multimodal-eval-v1.json`).
-- **Two-pass blinded protocol:** every take goes through Pass 1 (audio-only blind audition: verbatim transcription, language/accent cues, tone, audible defects without seeing the script, mode or scores) before Pass 2 targeted audits (diction, delivery-brief compliance, or dual-order `AB`/`BA` pairwise comparison). Audio is resampled to 16 kHz mono PCM16; multi-clip comparisons stitch clips with 440 Hz cosine-ramped tone markers, long-form clips stitch three deterministic slices (`start`, `middle`, `end`), and flagged QC v2 spans receive 2.5 s local zoom crops. Pairwise comparisons require `AB` and `BA` order agreement to record a win; opposite orders reconcile to `tie_order_unstable`.
+Start with the retained report and strict gate. `multimodal plan` reads the original
+files and retained evidence. It neither stages media nor runs inference. Use a fresh
+session name for each packet. The last three commands below are optional research
+steps. Only run `panel` once three people have completed separate ballots.
+
+```sh
+scripts/dev.sh qc report --run RUN --summary
+scripts/dev.sh qc gate --lane LANE --run RUN --json
+scripts/dev.sh qc multimodal plan --run RUN --controls-run CONTROLS --limit 24 --seed 0
+scripts/dev.sh qc multimodal prepare --run RUN --controls-run CONTROLS --session SESSION
+scripts/dev.sh qc multimodal ballots --session SESSION
+scripts/dev.sh qc multimodal panel --session SESSION
+```
+
+- The default development budget is 24 unique PCM sources. With a separate
+  `--controls-run`, two slots go to language-eligible control recordings. The
+  other draws target eight random samples across unflagged, report-only and
+  qualified flags, six recognizer conflicts, four local events and four
+  Clone or delivery cases. Empty slots receive random draws. Omit the control
+  option when unavailable. Check the reported draw counts. Controls are
+  hidden from the blind ballot and never assumed clean.
+- A draw's fraction applies to its remaining eligible pool at that step.
+  The enriched queue cannot estimate population prevalence. The private key
+  records selections, source hashes, original-rate mono measurements,
+  screen scores and zoom reasons. Signal descriptors include sample peak,
+  adjacent-step size, energy above 8 kHz when available, and interior quiet
+  frames at −50 dBFS. They establish neither true peak nor audibility.
+- Bound screen scores expose both ASR families. A split straddles the RF-57
+  0.50 boundary. A lower disagreement of at least 0.10 also gets attention.
+  Review Japanese Built-in repeats and cross-language French Clone first.
+  Cached alignments keep literal and screen-normalized edits, substitutions,
+  omissions, suffix length and digit sequences. A digit mismatch needs review
+  for spoken equivalents. QC v2's `asr.edit_rate_min` counts insertions and
+  deletions only. Inspect signed pitch, tracker support and worst-window
+  similarity separately. Missing values stay unavailable.
+- `shadowPauseScope` separates no gap, unreliable timing, an unavailable
+  level, a gap below 400 ms, a missing required excerpt and a measurement.
+  It never imputes zero. An applicability change needs a new scoring identity,
+  refitted thresholds and independent controls. All existing gate exits stand.
+- The 16 kHz mono review copy uses padded FFT resampling. Excess reconstruction
+  peak is attenuated. Gain controls need headroom. Keep original files for
+  artifact checks. Up to three 2.5 s zooms prioritize local events, class
+  diversity and ending context. Skip redundant crops of a short complete take.
+  Marker-stitched streams and long-form slices are listening aids only.
+- The private session under `build/private/qc/multimodal/` holds three shuffled
+  `ballots/{a,b,c}.json` files. Each local listener sees only their own ballot
+  and its opaque WAVs. Record one listed vote per row without changing metadata.
+  The loader checks every token and digest. It cannot authenticate people.
+  Majority decisions compare both-high and either-high ASR triage on the same
+  examples. Report disagreement, unresolved votes and unavailable predictions.
+  Keep the random, focused and control results separate. Blind acceptability
+  alone cannot establish script fidelity, delivery compliance or speaker identity.
+  Use the existing event qualification command with independently labelled
+  held-out material for one-to-one localization and class-specific precision.
+
+### Matched development workload
+
+`scripts/dev.sh qc multimodal bridge` checks the frozen
+[Mac workload](../../config/qc/review-bridge-v1.json). With `--session NAME` it
+also writes private request material. It generates no speech. The eight
+challenge requests include French same-language and cross-language Clone,
+Japanese Built-in, English Design, Korean long-form and an isolated digit
+sequence. Seed sets 40 and 41 plus a repeat of set 40 yield 24 attempts per
+arm. The catalog and ten-language corpus and matrix are bound separately.
+The 23-cell matrix remains a distinct coverage check.
+
+The stable release receipt and source tag do not supply a matching executable.
+Verify both builds, hardware, models, normalization, conditioning, format and
+evaluator before rendering. Preserve per-attempt refusals and failures, then
+compare shared successes before and after marking. Separate phone evidence by
+device. A new independent study must hold out fresh speakers, scripts and
+references and preregister endpoints, margins and stop rules. Challenge items
+and historical labels are development evidence. No new release lane is implied.
+
+### Versioned advisory evidence
+
+The original Gemini run used Antigravity. No provider is needed for local
+planning, staging, ballots or workload checks. Never send audio by default.
+Keep personal audio blocked. Allowlisted roots are the extracted corpus cache,
+build artifacts, QC work and runs and private manifests. Synthetic confirmation
+audio additionally requires explicit opt-in and excludes Clone. Keep audio,
+scripts, transcripts and per-item verdicts private.
+
+New sessions use [rubric v2](../../config/qc/multimodal-rubric-v2.json) and
+version 2 packet, verdict, report and evaluation schemas. Staged WAVs, rubric,
+key, session and returned tasks must agree. Check both pair orders. Only
+agreement earns a win. Separate ties, one-sided choices, abstentions and
+conflicts. Generic unusability earns no mismatch credit. Partial delivery
+earns neither match nor contradiction. Clone stays separate from exploratory
+usability. Model labels cannot attest execution. Q1 alone describes controls.
+Q2 reuse remains exploratory. The strict primary endpoint includes borderline
+in the negative group and reports abstentions separately. The broader matrix
+is secondary. Conservative interval checks cannot activate an axis. No part
+of this workflow changes Fast QC, RF-57, QC v2 scoring or gate exits.
+
+Keep v1 packets and receipts as historical evidence. Read existing reports with
+`multimodal report`. Use the original implementation for historical replay.
+Do not relabel old judgments for v2. The v1 table below reports the original
+calculation. Its 0/11 residual excluded borderline items. The strict negative
+group contains 3 objectionable items among 25. Precision was 8/9, with a lower
+95% bound below 55%. The clean-control upper bound exceeded 10%.
 
 **Empirical qualification (`benchmarks/qc/multimodal-eval-v1.json`, 2026-11-23, rubric SHA-256 `89acedc0…`):**
 
@@ -980,7 +1079,7 @@ audio blocked. The rubric and qualification results below apply to that protocol
 | **Q2 Blind confirm strict `unusable` precision (`n=34` decisive)** | `8/9` (**88.9%**, 95% CI `[51.8%, 99.7%]`; strict recall `8/11 = 72.7%`, broad recall `11/11 = 100.0%`, unflagged unusable `0/11 = 0.0%`) | `>= 55%` (vs 31% QC v2 baseline) & separation `>= +15 pp` (`+88.9 pp` observed) | `diction` + `delivery`: **`active_advisory`** |
 | **Q2 Clean human controls false-alarm rate** | `1/30` (**3.3%**, 95% CI `[0.1%, 17.2%]`) | `<= 10%` | `diction` + `delivery`: **`active_advisory`** |
 
-**Scope of calibrated use:** `diction`, `delivery` and dual-order `pairwise` (`screen-ab`) are calibrated for report-only advisory use (as used during Pack C `RF-70` candidate screening, now closed with shipped `attn` retained unchanged for 3.2). Static clone speaker verification (`clone`) stays fail-closed at `abstain_uncalibrated`: Q1 C4 showed 100% rejection of impostors alongside 50% false rejection of valid same-speaker clips across prosodic/F0 register shifts (`|ΔF0| >= ~1.5–3.5 st`), so static speaker identity and register remain owned by QC v2's `ReDimNet2+` + `FCPE`/`SwiftF0`.
+**Historical v1 scope only.** `diction`, `delivery` and dual-order `pairwise` (`screen-ab`) were calibrated for report-only advisory use (as used during Pack C `RF-70` candidate screening, now closed with shipped `attn` retained unchanged for 3.2). Static clone speaker verification (`clone`) stays fail-closed at `abstain_uncalibrated`: Q1 C4 showed 100% rejection of impostors alongside 50% false rejection of valid same-speaker clips across prosodic/F0 register shifts (`|ΔF0| >= ~1.5–3.5 st`), so static speaker identity and register remain owned by QC v2's `ReDimNet2+` + `FCPE`/`SwiftF0`.
 
 `build/cache/qc` (`qc-cache`) is re-creatable from the registry and pins; `qc.py models prune` removes what the registry no longer lists. `build/private/qc` (`qc-private`) is preserved by every cleanup. Both are registered in `config/build-output-policy.json` and git-ignored under `build/`. Labels, transcripts and take paths never enter Git; only aggregates and digests are committed.
 

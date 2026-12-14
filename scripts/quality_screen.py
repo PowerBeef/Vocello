@@ -129,7 +129,8 @@ def rank(key: str) -> str:
 
 
 def take_seed(screen: dict, seed_set: int, take_id: str) -> int:
-    key = f"quality-screen|{screen['name']}|v{screen['version']}|seed-set {seed_set}|{take_id}"
+    source = screen.get("speakerEnds", {}).get("replay", screen["name"])
+    key = f"quality-screen|{source}|v{screen['version']}|seed-set {seed_set}|{take_id}"
     return int(sha256_text(key)[:16], 16) & ((1 << 63) - 1)
 
 
@@ -596,7 +597,8 @@ def outcome_of(code: int, document: dict) -> tuple[str, str | None]:
         return "generated", None
     error = document.get("error") or {}
     reason = (error.get("detail") or {}).get("reason") or error.get("code") or f"exit {code}"
-    return ("refused" if error.get("code") == "qc_rejected" else "failed"), reason
+    limit = error.get("code") == "generation_failed" and reason == "generation.incomplete"
+    return ("refused" if error.get("code") == "qc_rejected" or limit else "failed"), reason
 
 
 def require_screen_build(vocello: Path, arm: dict) -> dict:
@@ -621,6 +623,11 @@ def require_parity_plan(screen: dict, plan: dict) -> None:
     if (not rule.get("recorded") or plan["seedSet"] not in (rule["seedSet"], rule["noiseSeedSet"])
             or plan != build_plan(screen, plan["seedSet"])):
         raise ScreenError("parity requires a complete registered population and seed set")
+    if supplement := screen.get("speakerEnds"):
+        pilot = load_screen(supplement["replay"])
+        if (pilot["name"] != "metal4-parity-single" or supplement["seconds"] != 2
+                or plan["takes"] != build_plan(pilot, plan["seedSet"])["takes"]):
+            raise ScreenError("the endpoint replication needs every original take and seed")
 
 
 def verify_arm_end(arm: dict, vocello: Path) -> None:
@@ -1067,6 +1074,11 @@ def score_arm(args: argparse.Namespace) -> Path:
             # script, counted as a gross failure rather than dropped.
             score["tooShortToScore"] = True
         scores[take["takeID"]] = score
+    if plan["screen"] == "metal4-parity-single-ends":
+        definition = load_screen(plan["screen"])
+        require_parity_plan(definition, plan)
+        add_endpoint_scores(arm_dir, plan, takes, scores, registry[SPEAKER_MODEL], identities[SPEAKER_MODEL],
+                            run=not args.cache_only)
     write_json(arm_dir / "scores.json", {"schemaVersion": SCHEMA_VERSION, "arm": args.arm, "scores": scores,
                                          "planSHA256": plan["planSHA256"], "runners": identities,
                                          "takesSHA256": sha256_file(arm_dir / "takes.json")})
@@ -1101,6 +1113,82 @@ def window_spread(outputs: dict) -> float | None:
     return max(distances) - min(distances)
 
 
+ENDPOINT_METRICS = ("speakerEndpointSpread", "speakerCombinedSpread")
+
+
+def endpoint_spreads(outputs: dict, ends: list[list[float]], frames: int) -> dict:
+    """Keep all native four-second windows. Also require two measured two-second ends on every clip."""
+    whole = outputs.get("whole") or []
+    windows = [window.get("embedding") or [] for window in outputs.get("windows") or [] if isinstance(window, dict)]
+    expected = 1 + max(0, math.ceil((frames - 4 * 24000) / 24000))
+    if (outputs.get("windowSeconds") != 4 or outputs.get("hopSeconds") != 1 or frames <= 48000
+            or len(windows) != len(outputs.get("windows") or [])
+            or len(windows) != expected or len(ends) != 2 or not whole
+            or any(not isinstance(vector, list) or len(vector) != len(whole) or not any(vector)
+                   or not all(type(x) in (float, int) and math.isfinite(x) and abs(x) <= 1 for x in vector)
+                   for vector in [whole, *windows, *ends])):
+        raise ScreenError("incomplete original or endpoint speaker measurements")
+    distances = [1.0 - cosine(vector, whole) for vector in ends]
+    combined = distances + [1.0 - cosine(vector, whole) for vector in windows]
+    return {"speakerEndpointSpread": max(distances) - min(distances),
+            "speakerCombinedSpread": max(combined) - min(combined)}
+
+
+def add_endpoint_scores(arm_dir: Path, plan: dict, rows: dict, scores: dict, model: dict, runner: str, *, run: bool) -> None:
+    """Score only the ends with the existing locked speaker runner. Replay from the cache on every comparison."""
+    from qc import runtime, store
+
+    layout = store.Layout()
+    jobs: dict[str, list[dict]] = {}
+    originals = {}
+    directory = arm_dir / "speaker-ends"
+    if directory.is_symlink():
+        raise ScreenError("unexpected endpoint directory")
+    if run:
+        directory.mkdir(exist_ok=True)
+    for take in plan["takes"]:
+        key = take["takeID"]
+        row = rows[key]
+        if row["outcome"] != "generated":
+            continue
+        if not row.get("parity") or key not in scores:
+            raise ScreenError("the endpoint check needs verified audio and original scores")
+        data = (arm_dir / row["wav"]).read_bytes()
+        originals[key] = {"audioSHA256": hashlib.sha256(data).hexdigest(), "text": take["text"], "language": take["language"]}
+        jobs[key] = []
+        for i, excerpt in enumerate(parity.speaker_ends(data, row["parity"])):
+            digest = hashlib.sha256(excerpt).hexdigest()
+            path = directory / (digest + ".wav")
+            if run and not path.exists() and not path.is_symlink():
+                with path.open("xb") as handle:
+                    handle.write(excerpt)
+            if path.is_symlink() or not path.is_file() or sha256_file(path) != digest:
+                raise ScreenError("missing or changed speaker excerpt")
+            jobs[key].append({"token": store.take_token(plan["planSHA256"], f"{key}-{i}"),
+                              "audio": str(path), "audioSHA256": digest, "language": take["language"]})
+    if run:
+        try:
+            report = runtime.run_runner(model, [item for pair in jobs.values() for item in pair], layout=layout)
+        except (runtime.RunnerError, runtime.LockBusy) as error:
+            raise ScreenError("endpoint speaker scoring could not run") from error
+        if (report.failed or report.skipped or report.timed_out or report.exit_code not in (None, 0)
+                or report.runner_sha != runner or len(report.results) != 2 * len(jobs)):
+            raise ScreenError("incomplete endpoint speaker job")
+
+    def read(job: dict) -> dict:
+        result = store.read_result(layout, SPEAKER_MODEL, job["audioSHA256"], store.take_variant(model, job), runner)
+        if not result or "error" in result or not (result.get("outputs") or {}).get("whole"):
+            raise ScreenError("missing current speaker result")
+        return result["outputs"]
+
+    for key, pair in jobs.items():
+        original = read(originals[key])
+        values = endpoint_spreads(original, [read(item)["whole"] for item in pair], rows[key]["parity"]["frames"])
+        if scores[key].get("speakerWindowSpread") != window_spread(original):
+            raise ScreenError("the original speaker measurements changed")
+        scores[key].update(values)
+
+
 def is_measured_outcome(result: dict) -> bool:
     """A runner's refusal that says something about the take itself: audio
     too short to embed. Any other runner error is a scoring failure."""
@@ -1113,7 +1201,7 @@ def is_measured_outcome(result: dict) -> bool:
 SIMILARITY_METRICS = ("speakerSimilarity", "speakerSimilarityLate", "speakerSimilarityWorstWindow")
 METRICS = (*SIMILARITY_METRICS, "errorRateBetterFamily", "errorRate:" + ASR_MODELS[0],
            "errorRate:" + ASR_MODELS[1], "trailingSilenceMS", "durationSeconds",
-           "speakerWindowSpread", "segmentsWarned")
+           "speakerWindowSpread", "segmentsWarned", *ENDPOINT_METRICS)
 # A take whose better ASR family misses half of the script says something else.
 GROSS_ERROR_RATE = 0.5
 # Every edit rate is read bounded at one edit per script unit.
@@ -1130,7 +1218,7 @@ def take_metrics(row: dict, score: dict | None) -> dict[str, float]:
     if row.get("segments"):
         values["segmentsWarned"] = row["segments"]["warned"]
     if score:
-        for metric in (*SIMILARITY_METRICS, "speakerWindowSpread"):
+        for metric in (*SIMILARITY_METRICS, "speakerWindowSpread", *ENDPOINT_METRICS):
             if score.get(metric) is not None:
                 values[metric] = score[metric]
         # Bounded at 1 (since 2026-11-11): a recognizer that runs away on a
@@ -1189,8 +1277,15 @@ def arm_view(run_dir: Path, name: str, plan: dict, *, read_scores: bool = True) 
                 or set(scored["scores"]) != generated):
             raise ScreenError(f"arm '{name}' needs current scores for all generated takes")
         if arm.get("parity"):
-            if scored["runners"] != scoring_identities(True)[1]:
+            registry, current = scoring_identities(True)
+            if scored["runners"] != current:
                 raise ScreenError("parity needs the current ASR and speaker evaluators")
+            if plan["screen"] == "metal4-parity-single-ends":
+                original = scored["scores"]
+                replay = {key: dict(score) for key, score in original.items()}
+                add_endpoint_scores(arm_dir, plan, rows, replay, registry[SPEAKER_MODEL], current[SPEAKER_MODEL], run=False)
+                if original != replay:
+                    raise ScreenError("endpoint scores do not reproduce from their excerpts")
             for score in scored["scores"].values():
                 rates = score.get("errorRate") or {}
                 if any(not isinstance(rates.get(key), (int, float)) or not math.isfinite(rates[key])
@@ -1283,7 +1378,10 @@ def summarize(plan: dict, a: dict, b: dict, takes: list[dict] | None = None) -> 
 
     references = [(a["rows"][take["takeID"]].get("referenceAudioDigest"), b["rows"][take["takeID"]].get("referenceAudioDigest"))
                   for take in paired]
+    limits = {key: sum(view["rows"][take["takeID"]].get("boundGenerationLimit") is True for take in takes)
+              for key, view in (("a", a), ("b", b))}
     return {"planned": len(takes), "outcomes": outcomes, "paired": len(paired), "identicalPCM": identical,
+            **({"verifiedGenerationLimits": limits} if any(limits.values()) else {}),
             "sameDuration": same_duration, "sameCodeCount": same_codes,
             "referenceAudioDiffers": sum(1 for left, right in references if left and right and left != right),
             "grossFailures": {"a": gross(a), "b": gross(b)}, "fastQCWarned": {"a": warned(a), "b": warned(b)},
@@ -1332,6 +1430,12 @@ def floor_violations(rule: dict, floor: dict | None) -> list[str]:
         bound = max(abs(value) for value in measured["interval95"])
         if bound > share * guard["margin"]:
             reasons.append(f"the noise floor of {metric} ({bound:.4g}) exceeds {share} of its margin")
+    if retained := rule.get("retainedWindowCheck"):
+        observed = floor.get("metrics", {}).get("speakerWindowSpread")
+        if not observed or observed.get("pairs") != retained["pairs"]:
+            reasons.append("the original four-second pairs did not reproduce")
+        elif max(abs(value) for value in observed["interval95"]) > share * retained["margin"]:
+            reasons.append("the original four-second interval exceeds its registered noise bound")
     return reasons
 
 
@@ -1409,6 +1513,14 @@ def require_pilot_outcomes(screen: dict, plan: dict, view: dict) -> None:
         raise ScreenError("baseline failed to reproduce the original seed panel")
 
 
+def require_endpoint_controls(screen: dict, plan: dict, a: dict, other: dict, noise: dict) -> None:
+    if supplement := screen.get("speakerEnds"):
+        for control_plan, view in ((plan, a), (other, noise)):
+            expected = supplement["controlSHA256"].get(str(control_plan["seedSet"]))
+            if parity.control_digest(control_plan, view) != expected:
+                raise ScreenError("speaker replication did not reproduce the original pilot and scores")
+
+
 def verify_parity_floor(args: argparse.Namespace, screen: dict, plan: dict, a: dict, report: dict) -> None:
     """Replay the stored noise comparison, including validation of the second arm's actual WAVs."""
     if not args.noise_run:
@@ -1424,6 +1536,7 @@ def verify_parity_floor(args: argparse.Namespace, screen: dict, plan: dict, a: d
     if (identity != report["b"] or identity != dict(report["a"], arm=identity["arm"])
             or noise["runners"] != a["runners"]):
         raise ScreenError("noise must use the referenced control build, settings and evaluators")
+    require_endpoint_controls(screen, plan, a, other, noise)
     changes = parity.compare(plan["takes"], a, noise, noise=True)
     measured = summarize(plan, a, noise)
     if (measured["paired"] <= measured["identicalPCM"] or any(key in changes for key in ("prompt", "reference"))
@@ -1518,6 +1631,7 @@ def compare_arms(args: argparse.Namespace) -> int:
         report["firstDifferences"] = differences
         if args.expect == "noise":
             registered = screen["rules"]["transparent"]
+            require_endpoint_controls(screen, plan, a, other_plan, b)
             if (plan["seedSet"] != registered["seedSet"] or other_plan["seedSet"] != registered["noiseSeedSet"]
                     or summary["paired"] <= summary["identicalPCM"]
                     or any(key in differences for key in ("prompt", "reference"))):

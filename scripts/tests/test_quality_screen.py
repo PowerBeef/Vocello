@@ -439,6 +439,10 @@ class OutcomeTests(unittest.TestCase):
             screen.outcome_of(1, {"ok": False, "error": {"code": "qc_rejected", "detail": {"reason": "audio.quality_rejected.no_speech"}}}),
             ("refused", "audio.quality_rejected.no_speech"))
         self.assertEqual(screen.outcome_of(1, {"error": {"code": "generation_failed"}}), ("failed", "generation_failed"))
+        limit = {"code": "generation_failed", "detail": {"reason": "generation.incomplete"}}
+        self.assertEqual(screen.outcome_of(1, {"error": limit}), ("refused", "generation.incomplete"))
+        self.assertEqual(screen.outcome_of(1, {"error": {**limit, "code": "internal_error"}})[0], "failed")
+        self.assertEqual(screen.outcome_of(1, {"error": {**limit, "detail": {"reason": "generation.runtime"}}})[0], "failed")
         # A process that died without a document still counts against its arm.
         self.assertEqual(screen.outcome_of(139, {}), ("failed", "exit 139"))
 
@@ -728,6 +732,172 @@ class FloorTests(unittest.TestCase):
 
 
 class ExactOutputTests(unittest.TestCase):
+    def test_only_the_verified_unpublished_generation_limit_is_a_refusal(self):
+        take = {"takeID": "take", "seed": 41}
+        plan = {"takes": [take], "mode": "clone"}
+        initial = {"outcome": "failed", "reason": "generation.incomplete", "seed": 41}
+        receipt = {
+            "generationID": "G", "seed": 41, "seedSource": "requested", "samplingPolicy": {"effectiveSeed": 41},
+            "modelID": "model", "normalizedTargetTextDigest": "e" * 64, "speechTokenizerDigest": "d" * 64,
+            "normalizedReferenceAudioDigest": "f" * 64, "modelIntegrityManifestDigest": "c" * 64,
+        }
+        notes = {
+            "inferenceBackend": "metal4", "deviceClass": "mac", "deviceClassForced": "false",
+            "samplingSeed": "41", "samplingSeedSource": "requested", "samplingAlgorithmVersion": "test",
+            "nativeRuntimeFailureCode": "generation.incomplete",
+        }
+        provenance = {"activeOverrideKeys": [screen.parity.SWITCH]}
+        terminal = {"requestReceipt": receipt, "mode": "clone", "generationID": "G", "modelID": "model",
+                    "notes": notes, "finishReason": "failed",
+                    "summary": {"runEnvironment": {"runtimeDebugProvenance": provenance}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = root / "data/diagnostics/engine/generations.jsonl"
+            log.parent.mkdir(parents=True)
+
+            def check(*events, row=initial):
+                log.write_text("".join(json.dumps(item) + "\n" for item in events))
+                rows = {"take": row.copy()}
+                screen.parity.bind(root, plan, rows)
+                return rows["take"]
+
+            refusal = check(terminal)
+            self.assertTrue(refusal["boundGenerationLimit"])
+            self.assertEqual(refusal["outcome"], "refused")
+            self.assertEqual(initial["outcome"], "failed")
+            self.assertEqual(refusal, check(terminal, row={**initial, "outcome": "refused"}))
+            success = {"outcome": "generated", "boundRequest": refusal["boundRequest"]}
+            a, b = {"rows": {"take": success}}, {"rows": {"take": refusal}}
+            self.assertEqual(screen.parity.compare([take], a, b, noise=True), {"outcome": 1})
+            success["boundRequest"] = "b" * 64
+            with self.assertRaises(screen.parity.ParityError):
+                screen.parity.compare([take], a, b, noise=True)
+            for obj, key, value in [(receipt, "seed", 42), (receipt, "generationID", "X"),
+                                    (notes, "nativeRuntimeFailureCode", "generation.failed"), (notes, "samplingSeed", "0"),
+                                    (terminal, "outputMetrics", {"atomicallyPublished": True}),
+                                    (terminal, "finishReason", "eos"), (provenance, "activeOverrideKeys", [])]:
+                with mock.patch.dict(obj, {key: value}), self.assertRaises(screen.parity.ParityError):
+                    check(terminal)
+            with self.assertRaises(screen.parity.ParityError):
+                check(terminal, {**terminal, "generationID": "Other"})
+            with self.assertRaises(screen.parity.ParityError):
+                check(terminal, row={**initial, "reason": "generation.failed"})
+            (root / "wav").mkdir()
+            (root / "wav/take.wav").write_bytes(b"unexpected publication")
+            with self.assertRaises(screen.parity.ParityError):
+                check(terminal)
+
+    def test_endpoint_replication_keeps_pilot_and_guard_intact(self):
+        pilot = screen.load_screen("metal4-parity-single")
+        original = pilot["rules"]["transparent"]
+        definition = screen.load_screen("metal4-parity-single-ends")
+        rule = definition["rules"]["transparent"]
+        self.assertEqual(rule["maximumFloorShareOfMargin"], original["maximumFloorShareOfMargin"])
+        self.assertEqual(rule["guards"]["errorRateBetterFamily"], original["guards"]["errorRateBetterFamily"])
+        for metric in screen.ENDPOINT_METRICS:
+            self.assertEqual(rule["guards"][metric], original["guards"]["speakerWindowSpread"])
+        for seed in (40, 41):
+            plan = screen.build_plan(definition, seed)
+            self.assertEqual(plan["takes"], screen.build_plan(pilot, seed)["takes"])
+            screen.require_parity_plan(definition, plan)
+            self.assertTrue(screen.parity.sha(definition["speakerEnds"]["controlSHA256"][str(seed)]))
+        floor = {"paired": 144, "metrics": {name: {"pairs": 144, "interval95": [-0.01, 0.01]} for name in rule["guards"]}}
+        retained = {"pairs": 142, "interval95": [-0.01, 0.01]}
+        floor["metrics"]["speakerWindowSpread"] = retained
+        self.assertTrue(screen.floor_violations(original, floor))
+        self.assertFalse(screen.floor_violations(rule, floor))
+        retained["pairs"] = 141
+        self.assertTrue(screen.floor_violations(rule, floor))
+        retained.update(pairs=142, interval95=[-0.04, 0.0])
+        self.assertTrue(screen.floor_violations(rule, floor))
+        retained.update(interval95=[-0.01, 0.01])
+        for metric in screen.ENDPOINT_METRICS:
+            floor["metrics"][metric]["pairs"] -= 1
+            self.assertTrue(screen.floor_violations(rule, floor))
+            floor["metrics"][metric]["pairs"] += 1
+
+    def test_pilot_digest_binds_seeds_outcomes_parity_original_scores_and_runners(self):
+        plan = {"takes": [{"takeID": "test"}], "seedSet": 40}
+        row = {"seed": 17, "outcome": "generated", "parity": {"pcm": "a" * 64}}
+        score: dict = {"errorRate": {QWEN: 0, WHISPER: 0.1}}
+        view = {"rows": {"test": row}, "scores": {"test": score}, "runners": {"asr": "r"}}
+        expected = screen.parity.control_digest(plan, view)
+        definition = {"speakerEnds": {"controlSHA256": {"40": expected}}}
+        score["speakerCombinedSpread"] = 0.4
+        screen.require_endpoint_controls(definition, plan, view, plan, view)
+        for obj, key, value in [(row, "seed", 18), (row, "outcome", "refused"), (row["parity"], "pcm", "b" * 64),
+                                (score, "speakerWindowSpread", 0.0), (score["errorRate"], QWEN, 0.01),
+                                (view["runners"], "asr", "s")]:
+            with mock.patch.dict(obj, {key: value}), self.assertRaises(screen.ScreenError):
+                screen.require_endpoint_controls(definition, plan, view, plan, view)
+
+    def test_speaker_endpoints_use_real_samples_and_keep_every_original_window(self):
+        data = b"\x00\x01" * 24000 + b"\x00\x02" * 24000 + b"\x00\x03" * 24000
+        receipt = {"frames": 72000, "pcm": hashlib.sha256(data).hexdigest()}
+        start, end = screen.parity.speaker_ends(self.wav(data), receipt)
+        self.assertEqual(start[44:], data[:96000])
+        self.assertEqual(end[44:], data[-96000:])
+        with self.assertRaises(screen.parity.ParityError):
+            screen.parity.speaker_ends(self.wav(data[::-1]), receipt)
+        with self.assertRaises(screen.parity.ParityError):
+            screen.parity.speaker_ends(self.wav(data[:96000]), {"frames": 48000, "pcm": hashlib.sha256(data[:96000]).hexdigest()})
+        ends = [[0.0, 1.0], [1.0, 0.0]]
+        original = {"windowSeconds": 4, "hopSeconds": 1, "whole": [1.0, 0.0], "windows": [{"embedding": [1.0, 0.0]}]}
+        self.assertIsNone(screen.window_spread(original))
+        self.assertEqual(screen.endpoint_spreads(original, ends, 72000),
+                         {"speakerCombinedSpread": 1, "speakerEndpointSpread": 1})
+        with self.assertRaises(screen.ScreenError):
+            screen.endpoint_spreads(original, ends, 120000)
+        original["windows"].append({"embedding": [-1.0, 0.0]})
+        self.assertEqual(screen.endpoint_spreads(original, ends, 120000),
+                         {"speakerCombinedSpread": 2, "speakerEndpointSpread": 1})
+        for bad in (ends[:1], [[1.0], [1.0]], [ends[0], [float("nan"), 1.0]], [ends[0], [0.0, 0.0]]):
+            with self.assertRaises(screen.ScreenError):
+                screen.endpoint_spreads(original, bad, 120000)
+
+    def test_endpoint_cache_replay_checks_original_and_each_exact_slice(self):
+        from qc import runtime, store
+
+        pcm = b"\x01\x02" * 48000 + b"\x03\x04" * 24000
+        data = self.wav(pcm)
+        receipt = {"frames": 72000, "pcm": hashlib.sha256(pcm).hexdigest()}
+        rows = {"key": {"outcome": "generated", "wav": "source.wav", "parity": receipt}}
+        scores = {"key": {}}
+        plan = {"planSHA256": "a" * 64, "takes": [{"takeID": "key", "text": "fixture", "language": "english"}]}
+        model = {"id": screen.SPEAKER_MODEL, "kind": "speaker"}
+        vectors = {}
+        for wav, vector in zip([data, *screen.parity.speaker_ends(data, receipt)], [[1, 0], [0, 1], [1, 0]]):
+            vectors[hashlib.sha256(wav).hexdigest()] = {"outputs": {"whole": vector, "windows": [{"embedding": vector}],
+                                                                   "hopSeconds": 1, "windowSeconds": 4}}
+
+        def read(_, model_id, sha, variant, runner):
+            self.assertEqual((model_id, runner), (model["id"], "test"))
+            self.assertIsNotNone(variant)
+            return vectors.get(sha)
+
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(store, "read_result", side_effect=read), \
+                mock.patch.object(runtime, "run_runner") as run:
+            folder = Path(temp)
+            (folder / "source.wav").write_bytes(data)
+            run.return_value = runtime.RunnerReport(model["id"], "test", {"start": {}, "end": {}})
+            args = (folder, plan, rows, scores, model, "test")
+            screen.add_endpoint_scores(*args, run=True)
+            self.assertEqual(scores["key"]["speakerEndpointSpread"], 1)
+            self.assertEqual(len(run.call_args.args[1]), 2)
+            self.assertTrue(all("text" not in job for job in run.call_args.args[1]))
+            screen.add_endpoint_scores(*args, run=False)
+            run.assert_called_once()
+            scores["key"]["speakerWindowSpread"] = 0.1
+            with self.assertRaises(screen.ScreenError):
+                screen.add_endpoint_scores(*args, run=False)
+            scores["key"].pop("speakerWindowSpread")
+            first, last = sorted((folder / "speaker-ends").glob("*.wav"))
+            with mock.patch.dict(vectors, {first.stem: None}), self.assertRaises(screen.ScreenError):
+                screen.add_endpoint_scores(*args, run=False)
+            first.write_bytes(last.read_bytes())
+            with self.assertRaises(screen.ScreenError):
+                screen.add_endpoint_scores(*args, run=False)
+
     def test_full_registered_single_population_and_distinct_seed_sets(self):
         definition = screen.load_screen("metal4-parity-single")
         original = screen.build_plan(screen.load_screen("single"), 40)

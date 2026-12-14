@@ -29,7 +29,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 | `ios-generation-startup-reliability-2026-08` | parked | backend-and-platform | 4/6 (67%) |
 | `ios-settings-2026-08` | parked | ios | 3/5 (60%) |
 | `macos-ui-fidelity-2026-09` | parked | backend-and-platform | 7/8 (88%) |
-| `post-3-0-backlog-2026-10` | parked | release-qa | 70/101 (69%) |
+| `post-3-0-backlog-2026-10` | parked | release-qa | 70/102 (69%) |
 | `project-audit-2026-09` | parked | backend-and-platform | 26/32 (81%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
@@ -40,7 +40,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
 
-### Mac, remotely (71)
+### Mac, remotely (72)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
@@ -70,6 +70,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `BKL-98` (parked) Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest
 - `BKL-99` (parked) Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad (also: iPhone)
 - `BKL-100` (parked) Show the complete iPhone pacing advisory beside Generate again (also: iPhone)
+- `BKL-101` (parked) Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation
 - `BT-01` (parked) Trustworthy memory evidence
 - `BT-03` (parked) UI benchmark and ui-perf lanes ready for the M6
 - `BT-04` (parked) Lineage identity, history and CI evidence tests
@@ -590,6 +591,7 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-98` | parked | Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest | — |
 | `BKL-99` | parked | Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad | — |
 | `BKL-100` | parked | Show the complete iPhone pacing advisory beside Generate again | — |
+| `BKL-101` | parked | Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation | — |
 | `RF-06` | parked | characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred) | `RF-05` |
 
 ### Open items in detail
@@ -713,6 +715,10 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 - **`BKL-100`** (parked) — Show the complete iPhone pacing advisory beside Generate again.
   gate: The advisory and its guidance remain readable with the action available on the completed Studio player. Verify the default text size and accessibility sizes on a physical iPhone.
   unparkWhen: During the next authorized iOS interface maintenance cycle.
+
+- **`BKL-101`** (parked) — Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation.
+  gate: Retain the original outcomes, scripts and seeds. Any sample-changing remedy needs independent RF-57 controls and a separate decision.
+  unparkWhen: During authorized work on underlying speech accuracy.
 
 - **`RF-06`** (parked) — characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred).
   gate: Per the September 7 scheduling amendment in docs/reference/release-first-execution-2026-09.md: keep the English long-form generated-code failure as an open known limitation with its original code/audio/seed/receipt evidence and uncertainty preserved; verify explicit rejection, recovery and accepted-output preservation on current source; measure incidence and workflow impact through RF-11's frozen 201-take campaign rather than a new research matrix. The separate French interior-gap and Chinese trailing-silence/cadence findings stay open under VLR-07/ICA-15. QC, seeds, prompts, token caps and model pins stay unchanged absent causal proof; no sampled-output pathology becomes harness PASS, and shipping with an unresolved required failure needs a separately recorded risk decision.

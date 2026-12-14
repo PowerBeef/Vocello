@@ -597,12 +597,31 @@ The `lanes` map of `config/qc/detectors.json` names each lane's roles. `run` run
 ## Exact Metal 4 comparisons
 
 Before an optimization that can affect samples, run the `transparent` rule on
-`metal4-parity-single` (144 Built-in Voice and Voice Design takes) and
+`metal4-parity-single-ends` (144 Built-in Voice and Voice Design takes) and
 `metal4-parity-clone` (192 requests against 48 corpus voices). The screens inherit the
 existing populations. The rule in `config/quality-screens.json` freezes the two seed
 sets and statistical margins. The baseline, repeat and noise arms all use the same
 clean optimized binary. The candidate must have a distinct commit and executable.
 Run the ordinary [host preflight](tooling-and-evidence.md) before declaring lead-only.
+
+The original `metal4-parity-single` pilot at `833c8f95` is inconclusive. Two seed-40 clips
+are shorter than four seconds. One whole-clip speaker window cannot measure drift.
+Preserve this result, both seed sets and all 144 requests. The separately registered
+`metal4-parity-single-ends` screen must run fresh on the pilot Mac. Before a candidate
+can qualify, both controls must reproduce the pilot's complete generation and Fast QC
+digests, evaluator identities, ASR scores and all available original speaker scores.
+Keep the original margin and noise bound on the 142 measurable four-second pairs.
+
+The replication also requires the same speaker model to score the first two seconds
+and last two seconds of **every** clip. Excerpts come directly from the marked PCM,
+without silence removal or padding. They overlap for clips under four seconds.
+Audio at or below two seconds leaves the replication unassessed. Compute the range
+of cosine distances to the whole recording for the two ends and again for those
+ends together with all original windows. Both measures must cover every pair, meet
+the original 0.05 margin and pass the original 0.71 noise fraction. A short clip never
+receives an invented zero. Keep the original WAVs, excerpts and evaluator cache until
+the comparison is complete. The comparison verifies each excerpt against its source
+and recomputes the measurements from the cache.
 
 Use separate new directories `BASE` and `NOISE` under the private Mac quality-screen
 artifacts for each `SCREEN`. Set `PY` to the repository-selected interpreter. The
@@ -645,6 +664,24 @@ on the same request. A difference rejects transparency even if the final wavefor
 An operational error, missing evidence, inadequate metric coverage or excessive noise
 prevents a match. Run the strict QC v2 gate separately and measure performance with
 parity collection disabled.
+
+The CLI reports a generation-limit refusal as `generation_failed` with the specific
+reason `generation.incomplete`. In exact comparisons the reader checks the seed,
+unpublished terminal engine record and the corresponding request, including the
+reference. Older take tables can still say `failed`. Only the derived view changes,
+and `summary.verifiedGenerationLimits` records the count. A refusal remains a gross
+failure in its arm. It contributes no invented audio or scores. Keep other operational
+errors disqualifying and never reroll a refused take.
+
+The screen's `score` command requests the recognizers and speaker model. Its restricted
+QC report can therefore show missing inputs for other detectors. For the independent
+assessment use the complete model set on the same manifest. Set `ARM` to the arm
+directory and `RUN` to the ID printed by the first command. Keep the strict exit code.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc run --takes "$ARM/qc-takes.json" --lane quality-screen
+scripts/dev.sh qc gate --lane quality-screen --run "$RUN" --json
+```
 
 ## Paired screens for a change that alters samples
 

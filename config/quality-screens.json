@@ -29,6 +29,42 @@
         }
       }
     },
+    "metal4-parity-single-ends": {
+      "version": 1,
+      "parityOf": "single",
+      "description": "Independent replication on the original Mac. Two pilot takes could supply only one four-second window. Reproduce all pilot outcomes and scores and measure both ends on every recording before trying a candidate.",
+      "speakerEnds": {
+        "replay": "metal4-parity-single",
+        "seconds": 2,
+        "controlSHA256": {
+          "40": "e48479af52b558e1b6099f7de46a0605d84194217b2538e54e099b6433ab6b0a",
+          "41": "14788f0207c7fef787e1f775524472d8626cf20d8fa7e5825ad6a16eb871e939"
+        }
+      },
+      "rules": {
+        "transparent": {
+          "recorded": "2026-12-13",
+          "question": "Does an exact optimization preserve every input, intermediate, output, Fast QC outcome and score across all original requests, including both ends of the shortest clips?",
+          "arms": "Use the original 144 requests and exact seeds for a fresh baseline and repeat (40), independent noise arm (41), then candidate (40). Require identical contexts and the sole parity override.",
+          "requires": "Preserve the earlier inconclusive result. Verify both control digests, including original 4 s measurements on every eligible take. Enforce the original bounds on those pairs. Apply the same speaker margin to the 2 s endpoints alone and pooled with every original window on all 144 pairs. Any changed outcome, intermediate, score or sample rejects transparency.",
+          "seedSet": 40,
+          "noiseSeedSet": 41,
+          "requiresSelfTest": true,
+          "requiresExactOutput": true,
+          "requiresSameCodeCount": true,
+          "requiresSameDuration": true,
+          "maximumExtraRefusals": 0,
+          "maximumExtraGrossFailures": 0,
+          "maximumFloorShareOfMargin": 0.71,
+          "retainedWindowCheck": {"pairs": 142, "margin": 0.05},
+          "guards": {
+            "errorRateBetterFamily": {"higherIsBetter": false, "margin": 0.04},
+            "speakerEndpointSpread": {"higherIsBetter": false, "margin": 0.05},
+            "speakerCombinedSpread": {"higherIsBetter": false, "margin": 0.05}
+          }
+        }
+      }
+    },
     "metal4-parity-clone": {
       "version": 1,
       "parityOf": "clone",

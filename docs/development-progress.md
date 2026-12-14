@@ -55,6 +55,17 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   request medians were 15.81 ms for a decode submission, 7.96 ms for Talker and 7.63 ms
   for Code Predictor. The 15.99 ms host wait overlaps that GPU work. Keep these local
   measurements separate from performance confirmation and phone qualification.
+- **Exact output controls.** At `833c8f95` the same seeds reproduced 144 of 144 Built-in
+  Voice and Voice Design requests and 192 of 192 Clone requests on the M6. The prompt,
+  reference when present, codec groups, sampler diagnostics, decoder, published samples
+  and Fast QC matched. These are repeatability checks on the baseline. Under the second
+  seed set all 144 single-take waveforms changed. The original floor stayed inconclusive
+  because two clips could supply only one speaker window. Both seeds had high transcription
+  error on the same Japanese Built-in Voice request. Keep that input. A separately registered
+  [replication](reference/qc.md#exact-metal-4-comparisons) adds measured endpoints on all
+  144 takes and requires both original control digests. Clone noise take 92 reached the
+  generation limit before EOS. Its raw outcome is preserved. The exact reader verifies
+  the refusal against the terminal record and the unchanged request without a rerun.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.
@@ -125,6 +136,13 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   reproduced the previous evaluation across all seven historical batches. All 39
   inputs matched. The 34 warning and 22 report-only combinations are unchanged.
   The scoring run preceded its evaluation, so its own gate remains unassessed.
+  After `833c8f95`, the verified language replay `ios-language-bench-20261213-234354-c048`
+  restored all 23 EOS values. Its strict gate still returned 4 with 78 of 154 required
+  decisions incomplete. On the 144-take Mac pilot, full offline evaluation
+  `quality-screen-20261214-003534-f19f` cleared the restricted run's 114 missing phone and
+  speaking-rate inputs. All eight roles completed. The gate returned 4 with 412 of 1,008
+  required decisions incomplete, including 408 unqualified thresholds and five missing
+  pause excerpts with one overlap. No failure-level flag was observed.
   Keep the earlier thresholds and evidence. These checks establish neither
   listening quality nor watermark recovery. See [QC procedure](reference/qc.md#models-and-runtimes).
 - **Next.** Keep release qualification on a committed source. Use [testing routes](reference/testing-runbook.md)

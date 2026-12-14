@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import platform
 import re
 import struct
 import subprocess
+import wave
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -143,6 +145,37 @@ def evidence(record: dict, row: dict, wav: bytes, mode: str) -> dict:
             "fastQC": digest(qc), "pcm": row["pcmSHA256"]}
 
 
+def speaker_ends(wav: bytes, receipt: dict) -> tuple[bytes, bytes]:
+    """First and last two seconds of a bound mono 24 kHz take. Never pad, trim silence or resynthesize."""
+    streams = [body for tag, body in _chunks(wav[12:]) if tag == b"data"]
+    size = 2 * 24_000 * 2
+    if (len(streams) != 1 or len(streams[0]) <= size or len(streams[0]) != 2 * receipt["frames"]
+            or hashlib.sha256(streams[0]).hexdigest() != receipt["pcm"]):
+        raise ParityError("speaker endpoints need distinct spans of the verified PCM stream")
+
+    def excerpt(samples: bytes) -> bytes:
+        output = io.BytesIO()
+        with wave.open(output, "wb") as handle:
+            handle.setparams((1, 2, 24_000, 0, "NONE", "not compressed"))
+            handle.writeframes(samples)
+        return output.getvalue()
+
+    samples = streams[0]
+    return excerpt(samples[:size]), excerpt(samples[-size:])
+
+
+def control_digest(plan: dict, view: dict) -> str:
+    """Bind the retained pilot to the replication without persisting any per-take information."""
+    observations = []
+    for take in plan["takes"]:
+        key = take["takeID"]
+        row = view["rows"][key]
+        score = view["scores"].get(key, {})
+        observed = {name: score.get(name) for name in ("errorRate", "speakerWindowSpread", "tooShortToScore")}
+        observations.append((key, row["seed"], row["outcome"], row.get("reason"), row.get("parity"), observed))
+    return digest([view["runners"], observations])
+
+
 def preserve_records(arm_dir: Path, index: int) -> None:
     """Rotate between fresh CLI processes, well before the engine's 8 MiB front trim."""
     if index <= 1 or (index - 1) % 48:
@@ -154,6 +187,42 @@ def preserve_records(arm_dir: Path, index: int) -> None:
     if not log.is_file() or log.is_symlink() or archived.exists() or archived.is_symlink():
         raise ParityError("unable to preserve individual take records")
     log.rename(archived)
+
+
+def request_key(record: dict) -> str:
+    """Both terminal failures and successes carry this receipt. The independent seed can differ."""
+    receipt = record["requestReceipt"]
+    inputs = {key: receipt.get(key) for key in REQUEST}
+    inputs["samplingPolicy"] = {k: v for k, v in receipt["samplingPolicy"].items() if k != "effectiveSeed"}
+    return digest([inputs, record["notes"].get("deviceClass"), record["notes"].get("samplingAlgorithmVersion")])
+
+
+def bind_limit(arm_dir: Path, take: dict, mode: str, row: dict, records: dict) -> None:
+    """Old screens labeled generation.incomplete as failed. Recover only an attested product refusal."""
+    seed = take["seed"]
+    matches = [key for key, item in records.items() if (item.get("requestReceipt") or {}).get("seed") == seed]
+    if len(matches) != 1:
+        raise ParityError("generation limit requires one terminal record with the requested seed")
+    record = records.pop(matches[0])
+    receipt, notes = record["requestReceipt"], record["notes"]
+    provenance = record["summary"]["runEnvironment"]["runtimeDebugProvenance"]
+    wav = arm_dir / "wav" / (take["takeID"] + ".wav")
+    if (row["seed"] != seed or record["mode"] != mode or record["finishReason"] != "failed"
+            or receipt["generationID"].lower() != matches[0] or receipt["seedSource"] != "requested"
+            or receipt["samplingPolicy"].get("effectiveSeed") != seed or notes.get("samplingSeed") != str(seed)
+            or notes.get("samplingSeedSource") != "requested" or not notes.get("samplingAlgorithmVersion")
+            or not receipt.get("modelID") or record.get("modelID") != receipt["modelID"]
+            or not all(sha(receipt.get(key)) for key in ("normalizedTargetTextDigest", "modelIntegrityManifestDigest",
+                                                         "speechTokenizerDigest"))
+            or (mode == "clone" and not sha(receipt.get("normalizedReferenceAudioDigest")))
+            or provenance.get("activeOverrideKeys") != [SWITCH] or notes.get("inferenceBackend") != "metal4"
+            or not notes.get("deviceClass") or notes.get("deviceClassForced") != "false"
+            or notes.get("nativeRuntimeFailureCode") != "generation.incomplete"
+            or (record.get("outputMetrics") or {}).get("atomicallyPublished")
+            or row.get("wav") or row.get("pcmSHA256") or wav.exists() or wav.is_symlink()):
+        raise ParityError("generation-limit receipt does not prove an unpublished take")
+    # Derived view only. Never edit the original take table, arm totals or engine event.
+    row.update(outcome="refused", boundGenerationLimit=True, boundRequest=request_key(record))
 
 
 def bind(arm_dir: Path, plan: dict, rows: dict) -> None:
@@ -178,6 +247,9 @@ def bind(arm_dir: Path, plan: dict, rows: dict) -> None:
                     records[key] = record
         for take in plan["takes"]:
             row = rows[take["takeID"]]
+            if row["outcome"] in ("failed", "refused") and row.get("reason") == "generation.incomplete":
+                bind_limit(arm_dir, take, take.get("mode") or plan["mode"], row, records)
+                continue
             if row["outcome"] == "refused" and row.get("reason"):
                 continue
             if row["outcome"] != "generated":
@@ -187,6 +259,7 @@ def bind(arm_dir: Path, plan: dict, rows: dict) -> None:
             if wav.resolve() != arm_dir.resolve() / "wav" / (take["takeID"] + ".wav"):
                 raise ParityError("unexpected WAV location")
             row["parity"] = evidence(record, row, wav.read_bytes(), take.get("mode") or plan["mode"])
+            row["boundRequest"] = request_key(record)
     except (OSError, AttributeError, KeyError, TypeError, json.JSONDecodeError) as error:
         raise ParityError("unreadable or incomplete per-take evidence") from error
     if any((row.get("outputMetrics") or {}).get("atomicallyPublished") for row in records.values()):
@@ -198,6 +271,9 @@ def compare(takes: list[dict], a: dict, b: dict, *, noise: bool = False) -> dict
     changed: dict[str, int] = {}
     for take in takes:
         left, right = (arm["rows"][take["takeID"]] for arm in (a, b))
+        if (left.get("boundGenerationLimit") or right.get("boundGenerationLimit")) and (
+                not left.get("boundRequest") or left["boundRequest"] != right.get("boundRequest")):
+            raise ParityError("generation limit changed model, request, reference or policy")
         if left["outcome"] != right["outcome"] or left.get("reason") != right.get("reason"):
             stage = "outcome"
         elif left["outcome"] == "refused":

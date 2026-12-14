@@ -198,7 +198,7 @@
         "iphone"
       ],
       "updated": "2026-12-13",
-      "notes": "Local main carries 4.0.0 (37) and draft release notes. Metal 4 and the FP16 Mimi v2 cache passed RF-57 (144/144). CI 48915651571 and earlier Mac and iPhone qualification apply to prior commits. The Dec 12–13 review addressed 55 of 56 findings locally. RF-57 rejected 96 additional tokenizer merges when gross failures rose from 26 to 85. 27298d3a retained the original tokenizer. Paired wireless iPhone probes passed at 3ed96b4c and 8126d3d1. Mac batch, recovery and long-form passed at b771e77f and 623c31ec. See docs/development-progress.md for receipts and remaining gates. Keep 4.0 on hold for exact-source qualification including purchases after maintainer cleanup of local StoreKitTest transactions and authorized model delivery checks. No release, push or tag authorized. Metal 4 steps 1–3 fixed forced tiers, marking coverage and timing. All 29, 11 and 99 PCM checks matched respectively. Step 4 restored the 1,600 human controls and reproduced detector outcomes on all 39 historical confirmations. Keep strict coverage checks, the current iOS floor and exact-output comparisons before changing inference."
+      "notes": "Local main carries 4.0.0 (37) and draft release notes. Metal 4 and the FP16 Mimi v2 cache passed RF-57 (144/144). CI 48915651571 and earlier Mac and iPhone qualification apply to prior commits. The Dec 12–13 review addressed 55 of 56 findings locally. RF-57 rejected 96 additional tokenizer merges when gross failures rose from 26 to 85. 27298d3a retained the original tokenizer. Paired wireless iPhone probes passed at 3ed96b4c and 8126d3d1. Mac batch, recovery and long-form passed at b771e77f and 623c31ec. See docs/development-progress.md for receipts and remaining gates. Keep 4.0 on hold for exact-source qualification including purchases after maintainer cleanup of local StoreKitTest transactions and authorized model delivery checks. No release, push or tag authorized. Metal 4 measurement fixes cover forced memory policy, marking and opt-in GPU timing. Same-seed controls matched 336/336 at 833c8f95. Two short clips held the original single-take speaker floor. Retain the Clone generation-limit refusal. Verify both floors before candidates. Strict offline gates remain NOT_ASSESSED. Keep the current iOS minimum."
     },
     {
       "id": "RF-06",
@@ -1841,6 +1841,24 @@
       "updated": "2026-12-13",
       "unparkWhen": "During the next authorized iOS interface maintenance cycle.",
       "notes": "In foreground-exit run e2e96e6d on 3ed96b4c, frame 3 clipped the title and guidance. Playback and Generate again remained available."
+    },
+    {
+      "id": "BKL-101",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation",
+      "status": "parked",
+      "blockedBy": [],
+      "gate": "Retain the original outcomes, scripts and seeds. Any sample-changing remedy needs independent RF-57 controls and a separate decision.",
+      "sourceOfTruth": [
+        "config/quality-screens.json",
+        "scripts/quality_screen.py"
+      ],
+      "needs": [
+        "mac"
+      ],
+      "updated": "2026-12-13",
+      "unparkWhen": "During authorized work on underlying speech accuracy.",
+      "notes": "At 833c8f95 both fixed seed sets produced high transcription error on one Japanese Built-in Voice request. Clone noise take 92 reached the generation limit before EOS. Neither observation establishes a cause."
     },
     {
       "id": "ER-01",

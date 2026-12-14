@@ -20,14 +20,14 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 22 of 40.** Compare sharing a normalized input across two
-  outputs per SIMD group against `2b5867c5`. Limit the trial to Apple10 and
-  newer, single-row Code Predictor Q4 shapes with group size 64. Keep the
-  initial two-row pass, the Talker and batch routes unchanged. Verify
-  identical codes, EOS, audio and timing in full requests before adoption.
-  Items 23–27 have test-only alternatives. Streaming history, startup,
-  playback, mapped weights, batching and device validation follow.
-  Ask for a new wireless testing window before using a phone.
+- **Metal 4 items 26–27 of 40.** Measure the final Mimi convolution at 32
+  versus 64 samples per threadgroup. Compare tiled and accelerated kernels
+  on actual short production steps, including partially filled histories.
+  Keep the current accelerator boundary unless a matching shape, precision
+  and history demonstrate a reliable gain with identical samples. The Mac
+  cannot establish performance on Apple7–9. Item 28 starts streaming history,
+  then startup, playback, weight mapping, batching and device qualification.
+  Ask for a fresh wireless testing window before the next phone check.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -268,6 +268,22 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   matched all stage fingerprints. The three long Clone requests matched both
   ordinary and instrumented controls (721, 721 and 761 frames). Ordinary
   wall time dropped by 3.8–5.3% with unchanged observed Metal peaks.
+- **Item 22, predictor normalization.** All 99 tests at `1f47d7f4` passed
+  in `n62LCbJk`. The 66 requests, 29 warm stage comparisons and all long
+  Clone controls matched. Against `2b5867c5`, median paired ordinary wall
+  time moved by +2.20%, +0.15% and −3.69%. Long requests were 0.2–2.5%
+  faster. These separate process runs do not resolve the projection gain.
+  The alternating full-frame test in `bab8ffad` held the input, weights,
+  sampling and 12-frame sequence fixed. `UqlryMej` and `pZyqfRdE` matched
+  every frame. The paired projections were slower in 44 of 48 timed pairs
+  (+0.34% and +0.36% median). Remove that production route. Keep the exact
+  sampler and the isolated comparison in the installed tests.
+- **Items 23–25, keep the existing paths.** In `Qk3Ol5pq`, `tJ9pMti7` and
+  `8b6X6EB0`, the 32-thread short attention alternative moved the median
+  by less than 1% in both decode and prompt tests. Two-query attention was
+  slower in all three repetitions on 31 of 36 shapes. The packed projection
+  choices with one, two or four outputs showed no consistent advantage over
+  the current kernels. These alternatives remain in the installed test lane.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

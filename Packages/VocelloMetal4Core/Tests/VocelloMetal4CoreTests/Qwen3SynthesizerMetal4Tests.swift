@@ -160,6 +160,123 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         TestMetal4Runtime.writeRecord("[PRODUCTION_CODES] frames=76 width=16 seed=\(seed) sha256=\(digest(flat))")
         try checkPredictor(synth, request: request, fused: result.codes[0])
         try checkProductionDecoder(synth, codes: flat, streamed: result.audio)
+        if runtime.capabilities.supportsApple10 {
+            try compareDecoderRoutes(
+                synth.mimiDecoder, codes: flat, runtime: runtime, precision: precision,
+                weightsURL: model.appendingPathComponent("speech_tokenizer/model.safetensors")
+            )
+        }
+    }
+
+    // Compare full decoder submissions with production weights and real codes.
+    // Rotate all orders. Exclude opening, history preparation and validation
+    // from the reported step time. This test does not measure peak allocation.
+    private func compareDecoderRoutes(
+        _ compact: Metal4MimiDecoder, codes: [Int32], runtime: Metal4Runtime,
+        precision: Metal4MimiDecoder.WeightPrecision, weightsURL: URL
+    ) throws {
+        func open(_ route: Metal4MimiDecoder.Routing) throws -> Metal4MimiDecoder {
+            try Metal4MimiDecoder(
+                source: SafetensorsFile(url: weightsURL), runtime: runtime,
+                weightPrecision: precision, routing: route
+            )
+        }
+        let decoders = try [open(.original), compact, open(.compactWithTiledRows)]
+        defer { decoders.forEach { $0.resetStreamingState() } }
+        XCTAssertEqual(decoders.map(\.outputTileSamples), [64, 32, 32])
+        XCTAssertTrue(decoders.allSatisfy(\.derivedFP16CacheHit))
+        let orders = [[0, 1, 2], [2, 1, 0], [1, 2, 0], [0, 2, 1], [2, 0, 1], [1, 0, 2]]
+        for (warm, frames) in [
+            (0, 5), (5, 10), (0, 7), (7, 14), (10, 20), (0, 25), (25, 1),
+            (0, 8), (7, 8), (0, 16), (5, 16),
+        ] {
+            let prefix = Array(codes.prefix(warm * 16))
+            let body = Array(codes[(warm * 16) ..< ((warm + frames) * 16)])
+            var reference: [Float]?
+            var continuation: [Float]?
+            var times = [[Double]](repeating: [], count: decoders.count)
+            for round in 0 ... (2 * orders.count) {
+                let order = round == 0 ? orders[0] : orders[(round - 1) % orders.count]
+                for index in order {
+                    let decoder = decoders[index]
+                    decoder.resetStreamingState()
+                    if warm > 0 { _ = try decoder.streamingStep(codes: prefix, frameCount: warm) }
+                    let start = ContinuousClock.now
+                    let pcm = try decoder.streamingStep(codes: body, frameCount: frames)
+                    let ms = start.duration(to: .now) / .milliseconds(1)
+                    XCTAssertEqual(pcm.count, frames * 1_920)
+                    if let reference {
+                        guard reference.elementsEqual(pcm, by: { $0.bitPattern == $1.bitPattern }) else {
+                            return XCTFail("Decoder route \(index) changed PCM for \(warm)+\(frames)")
+                        }
+                    } else {
+                        reference = pcm
+                    }
+                    if round == 0 && (frames == 8 || frames == 16) {
+                        let offset = (warm + frames) * 16
+                        let tail = try decoder.streamingStep(codes: Array(codes[offset ..< offset + 16]), frameCount: 1)
+                        if let continuation {
+                            XCTAssertTrue(continuation.elementsEqual(tail) { $0.bitPattern == $1.bitPattern })
+                        } else {
+                            continuation = tail
+                        }
+                    }
+                    if round > 0 { times[index].append(ms) }
+                }
+            }
+            for index in times.indices {
+                TestMetal4Runtime.writeRecord("[MIMI_ROUTE] warm=\(warm) n=\(frames) route=\(index) ms=\(times[index])")
+            }
+        }
+        try verifyDecoderDispatch(precision, weightsURL: weightsURL, codes: codes, control: decoders[0])
+    }
+
+    private func verifyDecoderDispatch(
+        _ precision: Metal4MimiDecoder.WeightPrecision, weightsURL: URL, codes: [Int32], control: Metal4MimiDecoder
+    ) throws {
+        func step(_ decoder: Metal4MimiDecoder, count: Int) throws -> [Float] {
+            decoder.resetStreamingState()
+            return try decoder.streamingStep(codes: Array(codes.prefix(count * 16)), frameCount: count)
+        }
+        let control8 = try step(control, count: 8)
+        let control16 = try step(control, count: 16)
+        try autoreleasepool {
+            let runtime = try TestMetal4Runtime.editingKernels(in: "MimiKernels.metal") { source in
+                source.replacingOccurrences(of: "vocello_mimi_output_conv_96to1_f32_32", with: "test_hidden_compact")
+            }
+            let decoder = try Metal4MimiDecoder(weightsURL: weightsURL, runtime: runtime, weightPrecision: precision)
+            XCTAssertEqual(decoder.outputTileSamples, 64)
+            XCTAssertTrue(control8.elementsEqual(try step(decoder, count: 8)) { $0.bitPattern == $1.bitPattern })
+        }
+        // Change one tiled output only at the proposed shape. The original
+        // route must be unaffected and the trial must consume the marker.
+        for (op, condition, sizes) in [
+            ("linear", "p.rows == 32u && p.inFeatures == 1024u && p.outFeatures == 4096u", [8, 16]),
+            ("conv1d", "p.outLen == 32u && p.inChannels == 1024u && p.outChannels == 1536u && p.kernelSize == 7u", [8]),
+            ("conv_transpose1d", "p.inLen == 32u && p.inChannels == 1536u && p.outChannels == 768u && p.kernelSize == 16u", [8]),
+            ("conv_transpose1d", "p.inLen == 32u && p.inChannels == 1024u && p.outChannels == 1024u && p.kernelSize == 2u", [16]),
+        ] {
+            try autoreleasepool {
+                let runtime = try TestMetal4Runtime.editingKernels(in: "MimiKernels.metal") { source in
+                    let name = "vocello_mimi_\(op)_tiled_f32_w16"
+                    let kernel = try TestMetal4Runtime.kernel(name, in: source)
+                    let marked = kernel.replacingOccurrences(of: "] = val;", with: "] = (\(condition)) ? 0.125f : val;")
+                    XCTAssertNotEqual(marked, kernel)
+                    return source.replacingOccurrences(of: kernel, with: marked)
+                }
+                let normal = try Metal4MimiDecoder(
+                    source: SafetensorsFile(url: weightsURL), runtime: runtime, weightPrecision: precision, routing: .compactOutput
+                )
+                let proposed = try Metal4MimiDecoder(
+                    source: SafetensorsFile(url: weightsURL), runtime: runtime, weightPrecision: precision, routing: .compactWithTiledRows
+                )
+                for size in sizes {
+                    let expected = size == 8 ? control8 : control16
+                    XCTAssertTrue(expected.elementsEqual(try step(normal, count: size)) { $0.bitPattern == $1.bitPattern })
+                    XCTAssertFalse(expected.elementsEqual(try step(proposed, count: size)), "\(op) \(size)")
+                }
+            }
+        }
     }
 
     private func digest<T: BitwiseCopyable>(_ values: [T]) -> String {

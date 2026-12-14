@@ -513,6 +513,8 @@ public final class Metal4MimiDecoder {
     private let conv1dNaxPipe: (any MTLComputePipelineState)?
     private let conv1d1DPipe: any MTLComputePipelineState
     private let conv1dOutput96Pipe: any MTLComputePipelineState
+    let outputTileSamples: Int
+    private let tiledAt32: Bool
     private let convT1dPipe: any MTLComputePipelineState
     private let convT1dNaxPipe: (any MTLComputePipelineState)?
     private let dwConvPipe: any MTLComputePipelineState
@@ -578,13 +580,20 @@ public final class Metal4MimiDecoder {
         )
     }
 
+    // The internal initializer also lets the package tests compare these
+    // choices with exactly the same weights, codes and stream boundaries.
+    enum Routing {
+        case original, compactOutput, compactWithTiledRows
+    }
+
     init(
         source mapped: any SafetensorsSource,
         runtime: Metal4Runtime,
         slidingWindow: Int? = nil,
         rmsNormEps: Float = 1e-5,
         ropeTheta: Float = 10_000.0,
-        weightPrecision: WeightPrecision = .fp32
+        weightPrecision: WeightPrecision = .fp32,
+        routing: Routing = .compactOutput
     ) throws {
         guard rmsNormEps > 0 && rmsNormEps.isFinite else {
             throw Metal4Error.invalidInput("Mimi decoder rmsNormEps must be finite and > 0.")
@@ -622,7 +631,18 @@ public final class Metal4MimiDecoder {
             ? try runtime.pipeline(named: useFP16Weights ? "vocello_mimi_conv1d_nax_f32_w16" : "vocello_mimi_conv1d_nax_f32")
             : nil
         self.conv1d1DPipe = try runtime.pipeline(named: "vocello_mimi_conv1d_1d_f32")
-        self.conv1dOutput96Pipe = try runtime.pipeline(named: "vocello_mimi_output_conv_96to1_f32")
+        let canCompact = useFP16Weights && runtime.capabilities.supportsApple10 && routing != .original
+        if canCompact, let pipe = try Metal4Runtime.optionalPipelines({
+            try runtime.pipeline(named: "vocello_mimi_output_conv_96to1_f32_32")
+        }) {
+            self.conv1dOutput96Pipe = pipe
+            self.outputTileSamples = 32
+            self.tiledAt32 = routing == .compactWithTiledRows
+        } else {
+            self.conv1dOutput96Pipe = try runtime.pipeline(named: "vocello_mimi_output_conv_96to1_f32")
+            self.outputTileSamples = 64
+            self.tiledAt32 = false
+        }
         self.convT1dPipe = try runtime.pipeline(
             named: useFP16Weights ? "vocello_mimi_conv_transpose1d_tiled_f32_w16" : "vocello_mimi_conv_transpose1d_tiled_f32"
         )
@@ -2254,7 +2274,8 @@ public final class Metal4MimiDecoder {
             args.setAddress(outBuf.gpuAddress, index: 3)
             args.setAddress((resBuf ?? outBuf).gpuAddress, index: 4)
             args.setAddress(linParamBuf.gpuAddress + UInt64(pIdx * slotStride), index: 5)
-            if let naxPipe = linearNaxPipe, rows >= 32 && w.inFeatures >= 64 && w.outFeatures >= 64 {
+            let tiled = tiledAt32 && rows == 32 && w.inFeatures == 1_024 && w.outFeatures == 4_096
+            if let naxPipe = linearNaxPipe, !tiled, rows >= 32 && w.inFeatures >= 64 && w.outFeatures >= 64 {
                 encoder.setComputePipelineState(naxPipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
@@ -2295,7 +2316,7 @@ public final class Metal4MimiDecoder {
                 encoder.setComputePipelineState(conv1dOutput96Pipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
-                    threadgroupsPerGrid: MTLSize(width: (outLen + 63) / 64, height: 1, depth: 1),
+                    threadgroupsPerGrid: MTLSize(width: (outLen - 1) / outputTileSamples + 1, height: 1, depth: 1),
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
                 return
@@ -2309,7 +2330,9 @@ public final class Metal4MimiDecoder {
             let snakeAddr = postSnake.map { snakeTableBuf.gpuAddress + UInt64($0.tableByteOffset) } ?? outBuf.gpuAddress
             args.setAddress(snakeAddr, index: 6)
             args.setAddress(hAddr, index: 7)
-            if let naxPipe = conv1dNaxPipe, outLen >= 32 && w.inChannels >= 64 && w.outChannels >= 64 {
+            let tiled = tiledAt32 && outLen == 32 && w.inChannels == 1_024 && w.outChannels == 1_536
+                && w.kernelSize == 7 && w.dilation == 1 && w.stride == 1
+            if let naxPipe = conv1dNaxPipe, !tiled, outLen >= 32 && w.inChannels >= 64 && w.outChannels >= 64 {
                 encoder.setComputePipelineState(naxPipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
@@ -2346,7 +2369,11 @@ public final class Metal4MimiDecoder {
             args.setAddress(convTParamBuf.gpuAddress + UInt64(pIdx * slotStride), index: 4)
             args.setAddress(histAddr(for: histSlot, fallback: inBuf), index: 5)
             let qCount = (outLen + dropLeft + w.stride - 1) / w.stride
-            if let naxPipe = convT1dNaxPipe, qCount >= 32 && w.inChannels >= 64 && w.outChannels >= 64 {
+            let tiled = tiledAt32 && qCount == 32 && dropLeft == 0 && (
+                (w.inChannels == 1_024 && w.outChannels == 1_024 && w.kernelSize == 2 && w.stride == 2)
+                    || (w.inChannels == 1_536 && w.outChannels == 768 && w.kernelSize == 16 && w.stride == 8)
+            )
+            if let naxPipe = convT1dNaxPipe, !tiled, qCount >= 32 && w.inChannels >= 64 && w.outChannels >= 64 {
                 encoder.setComputePipelineState(naxPipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(

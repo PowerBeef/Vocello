@@ -319,6 +319,23 @@ final class TalkerMetal4Tests: XCTestCase {
     private typealias Pass = TestMetal4Runtime.Pass
     private typealias Arm = TestMetal4Runtime.Arm
 
+    /// Each SIMD group processes a second independent output. Extract only
+    /// the post-barrier body so the production reduction and input order stay intact.
+    private static func pairedColumns(_ name: String, in source: String) throws -> String {
+        let raw = try TestMetal4Runtime.kernel(name, in: source)
+        let index = name.contains("qkv") ? "gOutIdx" : "outIdx"
+        let declaration = "const uint \(index) = tgid.x * 8u + sgid;"
+        let prefix = try XCTUnwrap(raw.range(of: declaration))
+        let gate = try XCTUnwrap(raw.range(of: "if (\(index) >= "))
+        let body = raw[gate.lowerBound...].dropLast()
+        XCTAssertFalse(body.contains("threadgroup_barrier"))
+        return raw[..<prefix.lowerBound].replacingOccurrences(of: name, with: name + "_two")
+            + String(raw[prefix.upperBound ..< gate.lowerBound])
+            + "\n#pragma unroll\nfor (uint o=0; o<2; o++) {\n"
+            + "const uint \(index) = tgid.x * 16u + sgid + o * 8u;\n"
+            + String(body) + "\n}\n}\n"
+    }
+
     private func bf16(_ values: [Float]) -> [UInt16] {
         values.map { UInt16(truncatingIfNeeded: $0.bitPattern >> 16) }
     }
@@ -341,21 +358,15 @@ final class TalkerMetal4Tests: XCTestCase {
         ]
     }
 
-    func testPairedNormalizedProjectionsMatchSingleColumnsIncludingTails() throws {
-        try compareNormalizedProjections(measure: false)
-    }
-
     func testPhase0MicrobenchNormalizationReuse() throws {
-        try compareNormalizedProjections(measure: true)
-    }
-
-    private func compareNormalizedProjections(measure: Bool) throws {
         let names = [
             "vocello_talker_rmsnorm_qkv_gemv_f32",
             "vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32",
             "vocello_talker_rmsnorm_q4_gemv_f32",
         ]
-        let runtime = try TestMetal4Runtime.make()
+        let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { source in
+            try names.map { try Self.pairedColumns($0, in: source) }.joined(separator: "\n")
+        }
         // One-row CP shapes precede the larger Talker. Exercise two distinct
         // QKV boundaries and odd last columns, plus BF16 and FP32 norms.
         for width in [1_024, 2_048] {
@@ -405,7 +416,7 @@ final class TalkerMetal4Tests: XCTestCase {
 
                         // Compare a completely separate RMS pass. Use the installed
                         // unfused kernels so the second pass includes the real barrier.
-                        if measure && !odd {
+                        if !odd {
                             let normOut = try runtime.makeSharedBuffer(byteCount: width * 4)
                             let normal = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerNormParams(
                                 rows: 1, dim: UInt32(width), eps: epsilon, weightIsBF16: 1
@@ -428,10 +439,7 @@ final class TalkerMetal4Tests: XCTestCase {
                             arms.append(.init(name: "staged", passes: separate, outputs: outputs))
                         }
                         let key = "\(names[op])_\(width)x\(total)"
-                        try TestMetal4Runtime.compare(
-                            runtime, label: key, arms: arms,
-                            repeats: measure && !odd ? 32 : 1, pairs: measure ? (odd ? 1 : 5) : 0
-                        )
+                        try TestMetal4Runtime.compare(runtime, label: key, arms: arms, repeats: odd ? 1 : 32, pairs: odd ? 1 : 5)
                     }
                 }
             }
@@ -726,7 +734,6 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertEqual(engF32.configuration.hiddenSize, 64)
         XCTAssertEqual(engF32.configuration.numLayers, 2)
         XCTAssertEqual(engF32.configuration.cpHiddenSize, 32)
-        XCTAssertNil(engF32.pairedProjections)
         XCTAssertEqual(engF32.configuration.cpNumLayers, 2)
         XCTAssertEqual(engF32.configuration.numCodeGroups, 4)
         XCTAssertTrue(engF32.configuration.hasMTPProjection)
@@ -1437,66 +1444,6 @@ final class TalkerMetal4Tests: XCTestCase {
 
     // MARK: - Real Installed Qwen3-TTS 1.7B Checkpoints (Independent MLX-CPU-F32 Golden)
 
-    /// The same production weights and full frame on both arms. In the
-    /// control library only the three optional paired names are hidden.
-    /// Use warmup rounds and reverse the order every round.
-    func testRealInstalledPairedPredictorFrames() throws {
-        let model = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/QwenVoice/models")
-            .appendingPathComponent("Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn/model.safetensors")
-        guard FileManager.default.isReadableFile(atPath: model.path) else {
-            throw XCTSkip("Installed CustomVoice checkpoint required.")
-        }
-        let trial = try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") { $0 }
-        guard trial.capabilities.supportsApple10 else { throw XCTSkip("Requires Apple10 or newer") }
-        let control = try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") { source in
-            let suffix = "_f32_two\")]]"
-            XCTAssertEqual(source.components(separatedBy: suffix).count - 1, 3)
-            return source.replacingOccurrences(of: suffix, with: "_f32_unused\")]]")
-        }
-        let engines = try [control, trial].map { try Metal4TalkerEngine(weightsURL: model, runtime: $0) }
-        XCTAssertNil(engines[0].pairedProjections)
-        XCTAssertNotNil(engines[1].pairedProjections)
-        let width = engines[0].configuration.hiddenSize
-        let input = (0 ..< 32 * width).map { Float(($0 * 71 % 307) - 131) / 2_048 }
-        let next = Array(input.prefix(width))
-        let policy = Metal4TalkerEngine.SamplingConfig(seed: 19_790_615)
-        let cp = Metal4TalkerEngine.SamplingConfig(seed: policy.seed &+ 0x9E37_79B9_7F4A_7C15)
-        for engine in engines { XCTAssertNotNil(engine.rankedPredictor(for: cp)) }
-
-        var times = [[Double](), [Double]()]
-        var reference: [Metal4TalkerEngine.FrameResult]?
-        for round in 0 ..< 26 {
-            for index in (round.isMultiple(of: 2) ? [0, 1] : [1, 0]) {
-                let engine = engines[index]
-                engine.resetState()
-                let first = try engine.generateFrame(
-                    inputEmbeddings: input, seqLen: 32, talkerSampling: policy, subtalkerSampling: cp, allowsEOS: false
-                )
-                var frames = [first]
-                frames.reserveCapacity(13)
-                let start = ContinuousClock.now
-                for step in 1 ... 12 {
-                    frames.append(try engine.generateFrame(
-                        nextTextEmbed: next, talkerSampling: policy, subtalkerSampling: cp,
-                        stepIndex: step, allowsEOS: false
-                    ))
-                }
-                let ms = start.duration(to: .now) / .milliseconds(1) / 12
-                if let reference {
-                    guard frames == reference else { return XCTFail("Frame mismatch in round \(round), arm \(index)") }
-                } else {
-                    reference = frames
-                    XCTAssertTrue(frames.allSatisfy { !$0.isEOS && $0.codes.count == 16 })
-                }
-                if round >= 2 { times[index].append(ms) }
-            }
-        }
-        for index in times.indices {
-            TestMetal4Runtime.writeRecord("[PAIRED_FRAMES] arm=\(index) ms=\(times[index])")
-        }
-    }
-
     func testRealInstalledTalkerCheckpointsLoadAndMatchMLXCPUGolden() throws {
         let modelsDir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/QwenVoice/models")
@@ -1513,7 +1460,6 @@ final class TalkerMetal4Tests: XCTestCase {
             if FileManager.default.fileExists(atPath: u.path) {
                 let extraEng = try Metal4TalkerEngine(weightsURL: u, runtime: runtime)
                 XCTAssertEqual(extraEng.configuration.hiddenSize, 2_048)
-                XCTAssertEqual(extraEng.pairedProjections != nil, runtime.capabilities.supportsApple10)
                 XCTAssertEqual(extraEng.configuration.numLayers, 28)
                 XCTAssertEqual(extraEng.configuration.numCodeGroups, 16)
             }
@@ -1523,7 +1469,6 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertEqual(eng.configuration.hiddenSize, 2_048)
         XCTAssertEqual(eng.configuration.numLayers, 28)
         XCTAssertEqual(eng.configuration.cpHiddenSize, 1_024)
-        XCTAssertEqual(eng.pairedProjections != nil, runtime.capabilities.supportsApple10)
         XCTAssertEqual(eng.configuration.cpNumLayers, 5)
         XCTAssertEqual(eng.configuration.numCodeGroups, 16)
         XCTAssertTrue(eng.configuration.hasMTPProjection)

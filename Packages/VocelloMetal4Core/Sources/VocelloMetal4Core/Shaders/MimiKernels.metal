@@ -1129,10 +1129,11 @@ kernel void vocello_mimi_conv1d_1d_f32(
 
 // ---------------------------------------------------------------------------
 // 3C. Channel-Parallel Tiled 24 kHz Output Conv1d (96 -> 1, kernel = 7, stride = 1, dilation = 1)
-//     Stages 70 x 96 input halo + 7 x 96 transposed weights (29.57 KB SRAM),
-//     evaluating 64 output audio samples across 8 simdgroups (3 channels/lane).
+//     Stage the input tile, six causal frames and seven transposed weight rows.
+//     The 64/32 sample tiles need 29,568/17,280 bytes, respectively.
 // ---------------------------------------------------------------------------
-kernel void vocello_mimi_output_conv_96to1_f32(
+template<uint TILE_T>
+kernel void mimi_output_conv_96to1(
     device const float* x [[buffer(0)]],          // [inLen - histLen, 96] channels-last FP32
     device const float* weight [[buffer(1)]],     // PyTorch layout [1, 96, 7]
     device const float* bias [[buffer(2)]],       // [1]
@@ -1144,13 +1145,12 @@ kernel void vocello_mimi_output_conv_96to1_f32(
     uint sgid [[simdgroup_index_in_threadgroup]],
     uint lane [[thread_index_in_simdgroup]]
 ) {
-    constexpr uint TILE_T = 64u;
-    constexpr uint HALO_T = 70u; // TILE_T + 7 - 1
+    constexpr uint HALO_T = TILE_T + 6u;
     constexpr uint CIN = 96u;
     constexpr uint K = 7u;
 
-    threadgroup float xStage[HALO_T][CIN]; // 26,880 B
-    threadgroup float wStage[K][CIN];      //  2,688 B (total 29,568 B <= 32 KB)
+    threadgroup float xStage[HALO_T][CIN];
+    threadgroup float wStage[K][CIN];
 
     // Cooperatively transpose PyTorch [1, 96, 7] -> wStage[k][ci]
     for (uint idx = tid; idx < K * CIN; idx += 256u) {
@@ -1181,7 +1181,7 @@ kernel void vocello_mimi_output_conv_96to1_f32(
     const float b0 = hasBias ? bias[0] : 0.0f;
     const uint c0 = lane * 3u;
 
-    // 8 simdgroups x 8 output samples = 64 samples per threadgroup; 32 lanes x 3 channels = 96 channels
+    // Eight SIMD groups retain the 32 lanes x 3 channels reduction for each sample.
     for (uint s = sgid; s < TILE_T; s += 8u) {
         uint gOut = tBase + s;
         if (gOut < p.outLen) {
@@ -1203,6 +1203,18 @@ kernel void vocello_mimi_output_conv_96to1_f32(
         }
     }
 }
+
+template [[host_name("vocello_mimi_output_conv_96to1_f32")]]
+kernel void mimi_output_conv_96to1<64>(
+    device const float*, device const float*, device const float*, device float*,
+    constant MimiConv1dParams&, device const float*, uint, uint, uint, uint
+);
+
+template [[host_name("vocello_mimi_output_conv_96to1_f32_32")]]
+kernel void mimi_output_conv_96to1<32>(
+    device const float*, device const float*, device const float*, device float*,
+    constant MimiConv1dParams&, device const float*, uint, uint, uint, uint
+);
 
 // ---------------------------------------------------------------------------
 // 4. Phase-Grouped Tiled Strict-FP32 ConvTranspose1d reading ZERO-COPY PyTorch [cIn, cOut, K]

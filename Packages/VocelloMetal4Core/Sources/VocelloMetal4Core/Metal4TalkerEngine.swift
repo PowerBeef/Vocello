@@ -502,7 +502,7 @@ public final class Metal4TalkerEngine {
         // capability rejection must leave the general sampler usable.
         static func load(_ pipeline: (String) throws -> any MTLComputePipelineState) throws -> Self? {
             try Metal4Runtime.optionalPipelines {
-                return try Self(
+                try Self(
                     sample: pipeline("vocello_talker_cp_top50_f32"),
                     sampleAndEmbed: pipeline("vocello_talker_cp_top50_and_embed_f32")
                 )
@@ -511,39 +511,6 @@ public final class Metal4TalkerEngine {
     }
 
     private let cpTop50: PredictorPipelines?
-
-    // Only the measured single-row Q4 group-64 predictor shapes qualify.
-    // Validate once when opening the weights, outside the 15-pass loop.
-    struct PairedProjections {
-        let qkv: any MTLComputePipelineState
-        let gateUp: any MTLComputePipelineState
-        let head: any MTLComputePipelineState
-
-        static func load(
-            _ runtime: Metal4Runtime, layers: [DecoderLayerWeights], heads: [LinearWeights]
-        ) throws -> Self? {
-            func eligible(_ weights: LinearWeights, columns: Int) -> Bool {
-                guard case .q4(_, _, _, 64) = weights.encoding else { return false }
-                return !weights.hasAddBias && weights.inFeatures == 1_024 && weights.outFeatures == columns
-            }
-            guard runtime.capabilities.supportsApple10, !layers.isEmpty, !heads.isEmpty,
-                  heads.allSatisfy({ eligible($0, columns: 2_048) }),
-                  layers.allSatisfy({
-                      eligible($0.qProj, columns: 2_048) && eligible($0.kProj, columns: 1_024)
-                          && eligible($0.vProj, columns: 1_024) && eligible($0.gateProj, columns: 3_072)
-                          && eligible($0.upProj, columns: 3_072)
-                  }) else { return nil }
-            return try Metal4Runtime.optionalPipelines {
-                try Self(
-                    qkv: runtime.pipeline(named: "vocello_talker_rmsnorm_qkv_gemv_f32_two"),
-                    gateUp: runtime.pipeline(named: "vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32_two"),
-                    head: runtime.pipeline(named: "vocello_talker_rmsnorm_q4_gemv_f32_two")
-                )
-            }
-        }
-    }
-
-    let pairedProjections: PairedProjections?
 
     // Weight-sharing B=1..4 batched decode pipelines (specialized for R = 1, 2, 3, 4; zero spills)
     let batchQ4GemvPipes: [any MTLComputePipelineState]
@@ -1004,7 +971,6 @@ public final class Metal4TalkerEngine {
         }
         self.cpCodecEmbeddings = cpEmbeds
         self.cpLMHeads = cpHeads
-        self.pairedProjections = try PairedProjections.load(runtime, layers: cLayers, heads: cpHeads)
         if cpVocabSize == 2_048, runtime.capabilities.supportsApple10 {
             self.cpTop50 = try PredictorPipelines.load(runtime.pipeline(named:))
         } else {
@@ -2823,8 +2789,6 @@ public final class Metal4TalkerEngine {
 
         for passIdx in 0 ..< passCount {
             let sLen = (passIdx == 0) ? 2 : 1
-            let paired = sLen == 1 ? pairedProjections : nil
-            let columns = paired == nil ? 8 : 16
             let layerOffs = (passIdx == 0) ? cpParams.layerPass0Offs : cpParams.layerPass1Offs
             let normRowBase: UInt64 = (passIdx == 0) ? 0 : 128
             let fusedLayerBase = (passIdx == 0) ? 0 : cpLayers.count
@@ -2884,11 +2848,11 @@ public final class Metal4TalkerEngine {
                     args.setAddress(state.cpVBuf.gpuAddress, index: 13)
                     args.setAddress(cpParams.fusedQKVBuf.gpuAddress + UInt64((fusedLayerBase + lIdx) * 64), index: 14)
                     let useR2 = (sLen == 2 && cfg.cpHiddenSize <= 1_024)
-                    encoder.setComputePipelineState(useR2 ? rmsnormQKVGemvR2Pipe : (paired?.qkv ?? rmsnormQKVGemvPipe))
+                    encoder.setComputePipelineState(useR2 ? rmsnormQKVGemvR2Pipe : rmsnormQKVGemvPipe)
                     encoder.setArgumentTable(args)
                     let totalOut = layer.qProj.outFeatures + layer.kProj.outFeatures + layer.vProj.outFeatures
                     encoder.dispatchThreadgroups(
-                        threadgroupsPerGrid: MTLSize(width: (totalOut + columns - 1) / columns, height: useR2 ? 1 : sLen, depth: 1),
+                        threadgroupsPerGrid: MTLSize(width: (totalOut + 7) / 8, height: useR2 ? 1 : sLen, depth: 1),
                         threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                 } else {
@@ -2967,10 +2931,10 @@ public final class Metal4TalkerEngine {
                     args.setAddress(state.cpGateBuf.gpuAddress, index: 8)
                     args.setAddress(cpParams.fusedGateUpBuf.gpuAddress + UInt64((fusedLayerBase + lIdx) * 64), index: 9)
                     let useR2 = (sLen == 2 && cfg.cpHiddenSize <= 1_024)
-                    encoder.setComputePipelineState(useR2 ? rmsnormQ4GateUpSwigluR2Pipe : (paired?.gateUp ?? rmsnormQ4GateUpSwigluPipe))
+                    encoder.setComputePipelineState(useR2 ? rmsnormQ4GateUpSwigluR2Pipe : rmsnormQ4GateUpSwigluPipe)
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
-                        threadgroupsPerGrid: MTLSize(width: (cfg.cpIntermediateSize + columns - 1) / columns, height: useR2 ? 1 : sLen, depth: 1),
+                        threadgroupsPerGrid: MTLSize(width: (cfg.cpIntermediateSize + 7) / 8, height: useR2 ? 1 : sLen, depth: 1),
                         threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                     )
                 } else {
@@ -3029,10 +2993,10 @@ public final class Metal4TalkerEngine {
                 args.setAddress(bAddr, index: 4)
                 args.setAddress(state.cpLogitsBuf.gpuAddress, index: 5)
                 args.setAddress(cpParams.fusedLMHeadBuf.gpuAddress + UInt64(passIdx * 64), index: 6)
-                encoder.setComputePipelineState(paired?.head ?? rmsnormQ4GemvPipe)
+                encoder.setComputePipelineState(rmsnormQ4GemvPipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
-                    threadgroupsPerGrid: MTLSize(width: (lmHead.outFeatures + columns - 1) / columns, height: 1, depth: 1),
+                    threadgroupsPerGrid: MTLSize(width: (lmHead.outFeatures + 7) / 8, height: 1, depth: 1),
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
             } else {

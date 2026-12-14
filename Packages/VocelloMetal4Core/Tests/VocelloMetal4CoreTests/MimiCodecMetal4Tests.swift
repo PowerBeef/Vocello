@@ -1035,20 +1035,35 @@ final class MimiCodecMetal4Tests: XCTestCase {
         XCTAssertLessThan(Double(crossMatches) / Double(m4Adj.codes.count), 0.70)
     }
 
+    func testCompactOutputConvolutionMatchesAllCausalTails() throws {
+        try compareOutputTiles(measure: false)
+    }
+
     func testPhase0MicrobenchOutputConvolutionTiles() throws {
+        try compareOutputTiles(measure: true)
+    }
+
+    private func compareOutputTiles(measure: Bool) throws {
         let name = "vocello_mimi_output_conv_96to1_f32"
-        let alternatives = [24, 32]
-        let runtime = try TestMetal4Runtime.addingKernels(to: "MimiKernels.metal") { source in
-            let base = try TestMetal4Runtime.kernel(name, in: source)
-            let tile = "constexpr uint TILE_T = 64u;"
-            let halo = "constexpr uint HALO_T = 70u;"
-            XCTAssertTrue(base.contains(tile) && base.contains(halo))
-            return alternatives.map { frames in
-                base.replacingOccurrences(of: name, with: name + "_\(frames)")
-                    .replacingOccurrences(of: tile, with: "constexpr uint TILE_T = \(frames)u;")
-                    .replacingOccurrences(of: halo, with: "constexpr uint HALO_T = \(frames + 6)u;")
-            }.joined(separator: "\n")
+        let alternatives = measure ? [24, 32] : [32]
+        let runtime: Metal4Runtime
+        if measure {
+            runtime = try TestMetal4Runtime.addingKernels(to: "MimiKernels.metal") { _ in
+                """
+                template [[host_name("vocello_mimi_output_conv_96to1_f32_24")]]
+                kernel void mimi_output_conv_96to1<24>(
+                    device const float*, device const float*, device const float*, device float*,
+                    constant MimiConv1dParams&, device const float*, uint, uint, uint, uint
+                );
+                """
+            }
+        } else {
+            runtime = try TestMetal4Runtime.make()
         }
+        XCTAssertLessThan(
+            try runtime.pipeline(named: name + "_32").staticThreadgroupMemoryLength,
+            try runtime.pipeline(named: name).staticThreadgroupMemoryLength
+        )
         let weight = try runtime.makeSharedBuffer(copying: (0 ..< 672).map { Float(($0 * 71) % 167 - 79) / 4_100 })
         let bias = try runtime.makeSharedBuffer(copying: [Float(0.003)])
         let hist = try runtime.makeSharedBuffer(copying: (0 ..< 576).map { Float(257 - $0) / 67 })
@@ -1056,7 +1071,7 @@ final class MimiCodecMetal4Tests: XCTestCase {
             try autoreleasepool {
                 let input = try runtime.makeSharedBuffer(copying: (0 ..< length * 96).map { Float(($0 * 7) % 257 - 126) / 91 })
                 let out = try runtime.makeSharedBuffer(byteCount: length * 4)
-                for context in [0, 1, 6] {
+                for context in measure ? [0, 1, 6] : Array(0 ... 6) {
                     let fields: [UInt32] = [
                         UInt32(length + context), UInt32(length), 96, 1, 7, 1, 1, UInt32(6 - context), 0, 9, UInt32(context),
                     ]
@@ -1070,7 +1085,8 @@ final class MimiCodecMetal4Tests: XCTestCase {
                     }
                     try TestMetal4Runtime.compare(
                         runtime, label: "output_n\(length)_h\(context)", arms: arms,
-                        repeats: length >= 1_920 ? 16 : 1, pairs: length >= 1_920 ? 4 : 1
+                        repeats: measure && length >= 1_920 ? 16 : 1,
+                        pairs: measure ? (length >= 1_920 ? 4 : 1) : 0
                     )
                 }
             }

@@ -72,6 +72,15 @@ codec replay request that mapping. A cached prompt and speaker-only extraction
 skip it. Normal completion releases the encoder after the last submission.
 The descriptor stays with the loaded model so a changed source can be rejected.
 
+With the derived weights on Apple10 and newer, the final 96-channel
+convolution can stage 32 samples at a time. Six causal frames and seven
+weight rows then take the tile to 17,280 bytes of threadgroup memory.
+The 64-sample path uses 29,568 bytes and remains the fallback. Both use
+the same per-lane channel order and FP32 reduction. Chunk sizes, causal
+history and the number of samples handed to playback are unchanged.
+The installed test compares both against a third routing choice for
+32-row operations. That comparison never changes the app configuration.
+
 Single-request linear history starts at 128 or 256 slots for shorter prompts
 and references when the initial estimate fits. Larger requests keep the
 512-slot default or reserve the next sufficient power of two for known frames.

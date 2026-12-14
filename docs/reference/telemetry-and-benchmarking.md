@@ -699,6 +699,24 @@ for that test alone. The runner checks host availability and refuses a mixed fil
 The test checks one matching journal row per attempt, complete receipt equality with the engine
 and the retained rejection digest. Keep all fixture files local. This is a diagnostic regression check.
 
+The ordinary CLI speech matrix forces an unload before each cold cell.
+It cannot demonstrate reuse between two live models. For this separate Mac
+check, point `VOCELLO_TEST_BENCH_FIXTURE` at a fresh ignored directory with
+the verified CustomVoice and VoiceDesign trees under `models/`. Run with
+the lead alone on a quiet host and an optimized local build.
+
+```sh
+QVOICE_LEAD_ONLY=1 QWENVOICE_DEBUG=1 scripts/dev.sh test --only Metal4HostIntegrationTests/testMetal4TokenizerModelTransitionsWithLocalFixture
+```
+
+Keep `transitions.json` beside the native result locally. The first four
+requests cover a fresh cache, a warm hit, a wake and a switch after wake.
+The next sixteen counterbalance explicit unloads and uninterrupted switches.
+Every take checks four generated groups and unmarked decoder samples
+against the first result for that mode. The clock starts at actor load.
+It excludes product validation, marking and playback. These measurements
+do not qualify performance or output quality for release.
+
 ### 4.6b Fidelity lanes (engine/artifact promotion battery)
 
 Every engine or artifact promotion runs the three fidelity lanes introduced with the

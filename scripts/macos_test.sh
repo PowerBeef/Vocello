@@ -1107,11 +1107,14 @@ cmd_core_test() {
     || die "core-test --only must contain comma-separated TestClass or TestClass/testMethod identifiers"
   if [[ -n "${VOCELLO_TEST_BENCH_FIXTURE:-}" ]]; then
     local fixture_test="GenerationTerminalDiagnosticEvidenceTests/testBenchFailureReceiptsWithLocalModelFixture"
+    if [[ "$test_filter" == "Metal4HostIntegrationTests/testMetal4TokenizerModelTransitionsWithLocalFixture" ]]; then
+      fixture_test="$test_filter"
+    fi
     [[ "$test_filter" == "$fixture_test" && "$repeat" == 1 ]] \
       || die "VOCELLO_TEST_BENCH_FIXTURE requires --only $fixture_test and one run per fresh fixture"
     [[ "${QVOICE_LEAD_ONLY:-0}" == 1 ]] || die "benchmark fixture requires a lead-only run"
     require_quiet_host macos-bench-rejection || die "benchmark fixture needs a quiet host"
-    note "core-test: isolated local model fixture for benchmark failure receipts"
+    note "core-test: isolated local model fixture for $fixture_test"
   elif [[ -n "$test_filter" ]]; then
     note "core-test: focused VocelloCoreTests selection $test_filter (no models)"
   else

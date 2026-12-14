@@ -1747,6 +1747,114 @@ for index, row in enumerate(rows):
         }
     }
 
+    /// The ordinary CLI cold cell deliberately unloads first. Keep a separate
+    /// opt-in control for adjacent loads through the real model actor.
+    func testMetal4TokenizerModelTransitionsWithLocalFixture() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["VOCELLO_TEST_BENCH_FIXTURE"] else {
+            throw XCTSkip("Requires a fresh, lead-only local model fixture")
+        }
+        guard environment["QVOICE_LEAD_ONLY"] == "1", RuntimeDebugGate.isEnabled() else {
+            return XCTFail("Use the isolated fixture lane")
+        }
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        let cache = root.appendingPathComponent("transition-cache", isDirectory: true)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false)
+        let engine = Metal4SpeechEngineActor()
+        enum Load: String { case first, reopen, reuse, warm, resume }
+        struct Row: Codable {
+            let mode: String
+            let load: String
+            let setupMS: Double
+            let tokenizerMS: Double?
+            let firstCodeMS: Double
+            let wakeMS: Double?
+            let faults: Int?
+            let pageins: Int?
+        }
+        var rows: [Row] = []
+        var controls: [String: Metal4Qwen3Synthesizer.SynthesisResult] = [:]
+        func take(_ design: Bool, _ kind: Load) async throws {
+            let name = design ? "VoiceDesign" : "CustomVoice"
+            let model = root.appendingPathComponent("models/Qwen3-TTS-12Hz-1.7B-\(name)-hybrid-attn")
+            let profile = Metal4SubmissionProfile(
+                originUptime: ProcessInfo.processInfo.systemUptime, sampleFrames: false
+            )
+            profile.mark(.loadBegin)
+            let opened = try await engine.ensureLoaded(
+                modelID: name, modelDirectory: model, loadsCloneEncoders: false,
+                hubCacheDirectory: cache, slidingWindow: nil, splitHalfRotary: false,
+                mimiDecoderWeightPrecision: .derivedFP16Cache(
+                    directoryURL: cache.appendingPathComponent("mimi", isDirectory: true)
+                ), timing: profile
+            )
+            profile.mark(.loadEnd)
+            XCTAssertEqual(opened, kind != .warm && kind != .resume)
+            let result = try await engine.synthesizeSingle(.init(
+                text: "One two three.", language: "english",
+                mode: design ? .voiceDesign(voiceDescription: "A clear adult voice.") : .customVoice(speaker: "ryan"),
+                maxNewTokens: 4, minimumFramesBeforeEOS: 4, streaming: true, firstChunkFrames: 4
+            ), timing: profile, isCancelled: { false })
+            XCTAssertEqual(result.codes.count, 4)
+            XCTAssertFalse(result.audio.isEmpty)
+            if let expected = controls[name] {
+                XCTAssertEqual(result.codes, expected.codes)
+                XCTAssertTrue(result.audio.map(\.bitPattern) == expected.audio.map(\.bitPattern))
+                XCTAssertEqual(result.finishReason, expected.finishReason)
+                XCTAssertEqual(result.prefillSeqLen, expected.prefillSeqLen)
+            } else {
+                controls[name] = result
+            }
+            let marks = try XCTUnwrap(profile.snapshot().startup)
+            typealias Boundary = Metal4SubmissionProfile.Boundary
+            func mark(_ phase: Boundary) throws -> Metal4SubmissionProfile.Startup {
+                try XCTUnwrap(marks.first { $0.stage == phase })
+            }
+            func span(_ a: Boundary, _ b: Boundary) throws -> Double {
+                try mark(b).offsetMS - mark(a).offsetMS
+            }
+            let stages = marks.map(\.stage)
+            XCTAssertEqual(stages.contains(.tokenizerReused), kind == .reuse)
+            XCTAssertEqual(stages.contains(.tokenizerOpened), kind == .reopen || kind == .first)
+            XCTAssertEqual(stages.contains(.tokenizerBegin), opened)
+            XCTAssertEqual(stages.contains(.resumeBegin), kind == .resume)
+            XCTAssertEqual(stages.contains(.resumeEnd), kind == .resume)
+            let start = try mark(.loadBegin).process
+            let end = try mark(.firstCode)
+            func delta(_ key: KeyPath<Metal4SubmissionProfile.Faults, Int32>) -> Int? {
+                guard let a = start?[keyPath: key], let b = end.process?[keyPath: key],
+                      b >= a, a >= 0 else { return nil }
+                return Int(b) - Int(a)
+            }
+            rows.append(try Row(
+                mode: name, load: kind.rawValue, setupMS: span(.loadBegin, .loadEnd),
+                tokenizerMS: opened ? span(.tokenizerBegin, .tokenizerEnd) : nil,
+                firstCodeMS: end.offsetMS, wakeMS: kind == .resume ? span(.resumeBegin, .resumeEnd) : nil,
+                faults: delta(\.faults), pageins: delta(\.pageins)
+            ))
+        }
+        try await take(false, .first)
+        try await take(false, .warm)
+        let hibernated = await engine.hibernate()
+        XCTAssertTrue(hibernated)
+        try await take(false, .resume)
+        try await take(true, .reopen)
+        for turn in 0 ..< 4 {
+            // Counterbalance a forced unload and an uninterrupted switch.
+            for fresh in turn.isMultiple(of: 2) ? [true, false] : [false, true] {
+                for design in [false, true] {
+                    if fresh { await engine.unload() }
+                    try await take(design, fresh ? .reopen : .reuse)
+                }
+            }
+        }
+        await engine.unload()
+        XCTAssertEqual(rows.count, 20)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(rows).write(to: root.appendingPathComponent("transitions.json"), options: .atomic)
+    }
+
     func testMetal4TokenizerLoaderSynthesizesCacheWithoutTouchingModelDirectory() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("Metal4TokenizerTest-\(UUID().uuidString)", isDirectory: true)
@@ -1790,6 +1898,11 @@ for index, row in enumerate(rows):
         let cached = cacheDir.appendingPathComponent("metal4_tokenizers").appendingPathComponent(cachedName)
         let checksum = cached.deletingPathExtension().appendingPathExtension("sha256")
         let original = try Data(contentsOf: cached)
+        func canonical(_ bytes: Data) throws -> Data {
+            try JSONSerialization.data(
+                withJSONObject: JSONSerialization.jsonObject(with: bytes), options: .sortedKeys
+            )
+        }
         XCTAssertEqual(try Data(contentsOf: checksum), Data(SHA256.hash(data: original)))
         var invalidObject = try XCTUnwrap(try JSONSerialization.jsonObject(with: original) as? [String: Any])
         var model = try XCTUnwrap(invalidObject["model"] as? [String: Any])
@@ -1830,10 +1943,12 @@ for index, row in enumerate(rows):
             )
             XCTAssertFalse(repaired.reused)
             XCTAssertEqual(repaired.encode(text: "hello"), [8])
-            XCTAssertEqual(try Data(contentsOf: cached), original)
-            XCTAssertEqual(try Data(contentsOf: checksum), Data(SHA256.hash(data: original)))
+            let regenerated = try Data(contentsOf: cached)
+            XCTAssertEqual(try canonical(regenerated), try canonical(original))
+            XCTAssertEqual(try Data(contentsOf: checksum), Data(SHA256.hash(data: regenerated)))
             XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: modelDir.path)), beforeFiles)
         }
+        let repairedBytes = try Data(contentsOf: cached)
         let changedConfig = modelDir.appendingPathComponent("tokenizer_config.json")
         try Data((configJSON + " ").utf8).write(to: changedConfig, options: .atomic)
         let reset = try await Metal4TokenizerLoader.load(
@@ -1841,14 +1956,24 @@ for index, row in enumerate(rows):
         )
         XCTAssertFalse(reset.reused)
         XCTAssertEqual(reset.encode(text: "hello"), tokenizer.encode(text: "hello"))
-        // The cache is now populated. Its JSON is identical because only
-        // whitespace in the source changed, but the source digest differs.
+        // Populate both source entries with byte-identical valid v1 files.
+        // The original adapter must still miss on source identity alone.
+        let otherFiles = try FileManager.default.contentsOfDirectory(
+            at: cached.deletingLastPathComponent(), includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "json" && $0.lastPathComponent != cachedName }
+        XCTAssertEqual(otherFiles.count, 1)
+        let changedCache = try XCTUnwrap(otherFiles.first)
+        XCTAssertEqual(try canonical(Data(contentsOf: changedCache)), try canonical(original))
+        try original.write(to: changedCache, options: .atomic)
+        try Data(SHA256.hash(data: original)).write(
+            to: changedCache.deletingPathExtension().appendingPathExtension("sha256"), options: .atomic
+        )
         let repopulated = try await Metal4TokenizerLoader.load(
             fromModelDirectory: modelDir, cacheDirectory: cacheDir, reusing: tokenizer
         )
         XCTAssertFalse(repopulated.reused)
         let matching = try await Metal4TokenizerLoader.load(
-            fromModelDirectory: modelDir, cacheDirectory: cacheDir, reusing: reset
+            fromModelDirectory: modelDir, cacheDirectory: cacheDir, reusing: repopulated
         )
         XCTAssertTrue(matching.reused)
 
@@ -1868,7 +1993,7 @@ for index, row in enumerate(rows):
             XCTFail("A model-supplied tokenizer cannot fall back to the cache")
         } catch {
             XCTAssertEqual(try Data(contentsOf: direct), invalid)
-            XCTAssertEqual(try Data(contentsOf: cached), original)
+            XCTAssertEqual(try Data(contentsOf: cached), repairedBytes)
         }
 
         let encoded = tokenizer.encode(text: "hello")

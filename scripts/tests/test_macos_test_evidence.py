@@ -351,6 +351,16 @@ main {args}
         self.assertIn("isolated local model fixture", result.stderr)
         self.assertNotIn("(no models)", result.stderr)
 
+    def test_tokenizer_transition_fixture_is_exclusive_and_lead_only(self):
+        only = "Metal4HostIntegrationTests/testMetal4TokenizerModelTransitionsWithLocalFixture"
+        for suffix, lead, quiet in [("", 0, 0), ("", 1, 1), (",AnotherTest", 1, 0), (" --repeat 2", 1, 0)]:
+            _, result = self.lane(f"core-test --only {only}{suffix}", lead=lead, quiet=quiet)
+            self.assertNotEqual(result.returncode, 0)
+        shell, result = self.lane(f"core-test --only {only}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(shell.index("require_quiet_host"), shell.index("build_mac_test_bundles"))
+        self.assertIn("isolated local model fixture", result.stderr)
+
     def test_deterministic_lane_cannot_inherit_an_ambient_fixture(self):
         shell, result = self.lane("test")
         self.assertEqual(result.returncode, 0, result.stderr)

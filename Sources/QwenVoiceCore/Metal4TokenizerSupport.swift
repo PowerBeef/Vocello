@@ -213,9 +213,10 @@ enum Metal4TokenizerLoader {
             addedTokens.sort { $0.id < $1.id }
         }
         try Task.checkCancellation()
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let encoded = try encoder.encode(DerivedTokenizer(
+        // Vocabulary IDs are values, never positions. Avoid a locale-aware
+        // sort of the entire vocabulary. The checksum covers exactly the
+        // bytes published below. Merge and added-token arrays remain ordered.
+        let encoded = try JSONEncoder().encode(DerivedTokenizer(
             added_tokens: addedTokens,
             model: .init(vocab: vocabDict, merges: mergeLines)
         ))
@@ -227,8 +228,7 @@ enum Metal4TokenizerLoader {
     }
 
     /// The v1 on-disk schema. Keep explicit nulls and the same Unicode scalars,
-    /// merge order and added-token options. Sorting the native Swift dictionary
-    /// avoids Foundation's localized comparison of every pair of vocabulary keys.
+    /// merge order and added-token options. Older sorted files remain valid.
     private struct DerivedTokenizer: Encodable {
         struct Null: Encodable {
             func encode(to encoder: any Encoder) throws {

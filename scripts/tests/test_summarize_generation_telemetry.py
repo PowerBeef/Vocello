@@ -110,6 +110,54 @@ def test_startup_resumed_mode_preparation_and_counter_availability():
     assert sgt._startup_spans({}) is None
 
 
+def test_preview_replay_counts_trimmed_frames_and_abstains_on_discontinuity():
+    notes = {
+        "previewEnqueueNSFramesHzV1": "500000000,10800,24000|900000000,24000,24000|1300000000,24000,24000",
+        "previewDiscontinuous": "0", "previewRoute": "speaker", "previewNodeOriginEstimateNS": "1340000000",
+        "previewNodeProgressObservedNS": "1700000000", "previewOutputLatencyUS": "12000", "previewIODurationUS": "5000",
+    }
+    row = {"usedStreaming": True, "notes": notes, "frontendMetrics": {"playbackStartSource": "liveStream"},
+           "timingsMS": {"submitToPlaybackScheduledNS": 1_300_000_000, "submitToCompletedNS": 1_900_000_000,
+                         "playbackStartBufferedAudioMS": 2450},
+           "counters": {"playbackChunksReceived": 3, "playbackStartBufferedChunks": 3,
+                        "playbackUnderruns": 0, "playbackContinuityFailures": 0}}
+
+    def joined(count, data=row):
+        e = {"generationID": "unit", "usedStreaming": True, "counters": {"chunkCount": count},
+             "notes": {"streamDeliveryMeasurement": "metal4-published-v2", "inferenceBackend": "metal4"},
+             "stageMarks": [{"stage": "startup.first_published_stream_chunk", "tMS": 400}]}
+        if count:
+            e["chunkTimeline"] = [{"arrivalMS": 400 * (i + 1), "chunkIndex": i} for i in range(count)]
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, "app"))
+            with open(os.path.join(root, "app", "generations.jsonl"), "w") as handle:
+                handle.write(json.dumps({**data, "generationID": "unit"}) + "\n")
+            return sgt._engine_run(e, sgt._app_index(root))["previewReplay"]
+
+    replay = joined(3)
+    assert joined(4) == {"assessed": False, "reason": "engine and app chunk counts differ"}
+    assert joined(0) == {"assessed": False, "reason": "missing validated engine timeline"}
+    assert joined(3, {**row, "notes": {**notes, "previewDiscontinuous": "1"}})["reason"] == "interrupted preview"
+    assert joined(3, {**row, "notes": {**notes, "previewNodeOriginEstimateNS": None}})["reason"] == "missing player clock"
+    assert replay and replay["twoChunkStressMarginMS"] == -100 and replay["earlierArrivalMS"] == 400
+    assert replay["nodeEstimateMS"] == 1340 and replay["observedMS"] == 1700
+    for key, field, value in (("timingsMS", "playbackStartBufferedAudioMS", 2449),
+                              ("counters", "playbackStartBufferedChunks", True),
+                              ("counters", "playbackStartBufferedChunks", 4),
+                              ("counters", "playbackUnderruns", 1), ("counters", "playbackContinuityFailures", 1)):
+        assert joined(3, {**row, key: {**row[key], field: value}})["assessed"] is False
+    for key, value in (("previewRoute", "other"), ("previewDiscontinuous", "1"),
+                       ("previewOutputLatencyUS", True), ("previewIODurationUS", 99.5),
+                       ("previewNodeOriginEstimateNS", "1_340_000_000"),
+                       ("previewNodeOriginEstimateNS", "0"), ("previewEnqueueNSFramesHzV1", "1,5,0")):
+        assert joined(3, {**row, "notes": {**notes, key: value}})["assessed"] is False
+    for count in (3.0, 1, 4):
+        assert joined(3, {**row, "counters": {**row["counters"], "playbackChunksReceived": count}})["assessed"] is False
+    early_start = {**row["timingsMS"], "submitToPlaybackScheduledNS": 499_000_000}
+    assert joined(3, {**row, "timingsMS": early_start})["assessed"] is False
+    assert joined(3, {}) is None
+
+
 def test_metal_chunk_telemetry_uses_only_genuine_preview_handoffs():
     row = {
         "generationID": "preview", "usedStreaming": True,

@@ -1,5 +1,8 @@
 import AVFoundation
 import Foundation
+#if os(iOS) && VOCELLO_INTERNAL_DIAGNOSTICS
+import Darwin
+#endif
 
 /// Terminal ownership transfer for an AVAudioEngine graph. The main actor first stops the player
 /// node and severs every app reference; this box then owns the graph exclusively until the
@@ -72,6 +75,37 @@ final class AVLivePreviewAudioGraph: LivePreviewAudioGraph {
         guard let engine, let playerNode else { return false }
         return engine.attachedNodes.contains(playerNode)
     }
+
+    #if !os(iOS) || VOCELLO_INTERNAL_DIAGNOSTICS
+    /// A render quantum can be timestamped in the future. Take the unsigned
+    /// distance first and restore the sign after converting host ticks.
+    static func elapsed(
+        playerSeconds: Double, renderTick: UInt64, observationTick: UInt64,
+        seconds: (UInt64) -> Double
+    ) -> Double? {
+        guard playerSeconds.isFinite, playerSeconds > 0 else { return nil }
+        let lag = observationTick >= renderTick
+            ? seconds(observationTick - renderTick)
+            : -seconds(renderTick - observationTick)
+        let elapsed = playerSeconds + lag
+        return elapsed.isFinite && elapsed > 0 ? elapsed : nil
+    }
+    #endif
+
+    #if os(iOS) && VOCELLO_INTERNAL_DIAGNOSTICS
+    /// Estimate on the existing progress tick. No tap or render-thread callback.
+    var elapsedFromNodeOrigin: Double? {
+        guard let node = playerNode, node.isPlaying,
+              let rendered = node.lastRenderTime, rendered.isHostTimeValid,
+              let player = node.playerTime(forNodeTime: rendered), player.isSampleTimeValid,
+              player.sampleTime > 0, player.sampleRate > 0 else { return nil }
+        return Self.elapsed(
+            playerSeconds: Double(player.sampleTime) / player.sampleRate,
+            renderTick: rendered.hostTime, observationTick: mach_absolute_time(),
+            seconds: { AVAudioTime.seconds(forHostTime: $0) }
+        )
+    }
+    #endif
 
     var nodeSeconds: TimeInterval? {
         guard let playerNode,
@@ -190,6 +224,13 @@ final class LiveStreamingPlaybackEngine {
     /// has stopped itself and may have dropped what the node had queued. The
     /// owner decides how playback continues.
     var onConfigurationChange: (@MainActor () -> Void)?
+
+    #if os(iOS) && VOCELLO_INTERNAL_DIAGNOSTICS
+    var elapsedFromNodeOrigin: Double? {
+        guard scheduledCount > 0 else { return nil }
+        return (graph as? AVLivePreviewAudioGraph)?.elapsedFromNodeOrigin
+    }
+    #endif
 
     var isConfigured: Bool {
         graph != nil

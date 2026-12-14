@@ -377,6 +377,29 @@ The iPhone matrix keeps the shared short/medium/long ordering; its long script i
 comparability (the shipping single-take limit is 900, memory-qualified 2026-07-24). macOS retains
 the extended >220-character long corpus; the iPhone lane never bypasses the user-facing limit.
 
+For a local check of live preview timing, use the internal UI benchmark on an
+unlocked physical device. Keep its audio route fixed. Review the run's
+`telemetry-summary.txt`, `screenshots/index.json` and interruption evidence.
+
+```sh
+scripts/ui_test.sh --lead-only ios benchmark --modes custom,design --lengths medium,long --warm 1 --no-publish --retain-result
+```
+
+On iOS the UI test build uses `VOCELLO_INTERNAL_DIAGNOSTICS`. Its app rows
+record post-trim queued frames, sample rate and relative enqueue times. The
+first positive player-clock observation estimates the node's origin.
+Treat that estimate, scheduling, route latency and first audible sound as
+separate measurements. No device names or output samples are captured by this probe.
+
+The two-chunk replay doubles the later enqueue intervals and adds a 750 ms
+stall. A negative margin predicts a possible underrun. A positive margin
+still requires route-specific playback checks. Each summary identifies the
+run-local position, mode, length and warm state. It reports a reason when
+clock observations are missing, an interruption occurs, queue durations
+disagree or the engine and app chunk counts differ. For example, the last
+chunk can reach the app after generation completes. The replay does not
+change when playback starts.
+
 | Lane | Scope |
 | --- | --- |
 | Smoke | Four journeys. Standard: exact app launch, Studio mode and tab navigation, visible model and clone-reference readiness, one visible user cancellation, one run-scoped critical-memory cancellation with cancel-before-unload diagnostics, post-pressure engine reuse, no cancelled History rows, and one real completed Custom History row. Long-form: a >2,000-character script routes to a project, streams every segment with live narration, surfaces the joined output in the inline player, and History shows search-flattened rows plus the grouped project with its expandable per-segment map. Record then play (AUD-02): a clip recorded from Clone's reference plays to its end in the save sheet's review, and the sheet closes without saving. Dock layout (RF-24): each Studio mode, prepared with its benchmark setup, keeps an idle Generate just above the tab dock; nothing is generated |

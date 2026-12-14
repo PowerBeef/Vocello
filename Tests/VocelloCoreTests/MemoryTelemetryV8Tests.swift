@@ -867,6 +867,21 @@ final class MemoryTelemetryV8Tests: XCTestCase {
     }
 
     @MainActor
+    func testPreviewRenderClockHandlesBothTimestampOrders() {
+        func elapsed(_ player: Double, _ render: UInt64, _ observed: UInt64) -> Double? {
+            AVLivePreviewAudioGraph.elapsed(
+                playerSeconds: player, renderTick: render, observationTick: observed, seconds: { Double($0) / 8 }
+            )
+        }
+        XCTAssertEqual(elapsed(1, 4, 6), 1.25)
+        XCTAssertEqual(elapsed(1, 6, 4), 0.75)
+        XCTAssertEqual(elapsed(1, .max, .max), 1)
+        XCTAssertNil(elapsed(0.25, 6, 4))
+        XCTAssertNil(elapsed(0.125, 6, 4))
+        XCTAssertNil(elapsed(.nan, 5, 6))
+    }
+
+    @MainActor
     func testAppGenerationTimelineVerboseCompletionAndCancellationWriteAppSamples() async throws {
         let supportDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("vocello-app-timeline-\(UUID().uuidString)", isDirectory: true)
@@ -913,6 +928,17 @@ final class MemoryTelemetryV8Tests: XCTestCase {
 
         let completedID = UUID()
         await timeline.recordSubmitted(id: completedID, mode: "custom")
+        let key = completedID.uuidString
+        timeline.recordEnqueuedFrames(id: key, frames: 4_411, rate: 24_000)
+        timeline.recordEnqueuedFrames(id: key, frames: 7_919, rate: 24_000)
+        XCTAssertFalse(timeline.needsNodeTiming(id: key))
+        timeline.recordPlaybackScheduled(id: key, source: .liveStream, queuedChunks: 2, queuedAudioSeconds: 0.514)
+        timeline.recordPreviewRouteChange(id: key, activatingSameOutput: true)
+        XCTAssertTrue(timeline.needsNodeTiming(id: key))
+        timeline.recordNodeProgress(id: key, secondsFromOrigin: .nan, route: .other, outputLatency: 0, ioDuration: 0)
+        XCTAssertTrue(timeline.needsNodeTiming(id: key))
+        timeline.recordNodeProgress(id: key, secondsFromOrigin: 30, route: .speaker, outputLatency: 0.005, ioDuration: 0.01)
+        XCTAssertFalse(timeline.needsNodeTiming(id: key))
         await timeline.recordCompleted(
             id: completedID,
             mode: "custom",
@@ -923,6 +949,9 @@ final class MemoryTelemetryV8Tests: XCTestCase {
 
         let cancelledID = UUID()
         await timeline.recordSubmitted(id: cancelledID, mode: "clone")
+        timeline.recordEnqueuedFrames(id: cancelledID.uuidString, frames: 5, rate: 24_000)
+        timeline.recordPreviewRouteChange(id: cancelledID.uuidString, activatingSameOutput: false)
+        timeline.recordPreviewRouteChange(id: cancelledID.uuidString, activatingSameOutput: true)
         await timeline.recordFailed(id: cancelledID, finishReason: .cancelled)
 
         let appDir = supportDir
@@ -940,12 +969,21 @@ final class MemoryTelemetryV8Tests: XCTestCase {
 
         let completedRow = try XCTUnwrap(records.first { $0.generationID == completedID.uuidString })
         XCTAssertEqual(completedRow.layer, .app)
+        let frames = try XCTUnwrap(completedRow.notes["previewEnqueueNSFramesHzV1"])
+        XCTAssertEqual(frames.split(separator: "|").count, 2)
+        XCTAssertTrue(frames.hasSuffix(",7919,24000"))
+        XCTAssertEqual(completedRow.notes["previewRoute"], "speaker")
+        XCTAssertEqual(completedRow.notes["previewOutputLatencyUS"], "5000")
+        XCTAssertEqual(completedRow.notes["previewDiscontinuous"], "0")
+        XCTAssertNil(completedRow.notes["previewNodeOriginEstimateNS"], "Reject a time before play()")
         XCTAssertEqual(completedRow.finishReason, "completed")
         XCTAssertNotNil(completedRow.summary)
         XCTAssertNotNil(completedRow.memoryMetrics)
 
         let cancelledRow = try XCTUnwrap(records.first { $0.generationID == cancelledID.uuidString })
         XCTAssertEqual(cancelledRow.layer, .app)
+        XCTAssertEqual(cancelledRow.notes["previewDiscontinuous"], "1")
+        XCTAssertNil(cancelledRow.notes["previewRoute"])
         XCTAssertEqual(cancelledRow.finishReason, "cancelled")
         XCTAssertNotNil(cancelledRow.summary)
         XCTAssertNotNil(cancelledRow.memoryMetrics)

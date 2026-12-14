@@ -384,6 +384,11 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         registerRecordingObserver()
         #endif
         #if os(iOS)
+        #if VOCELLO_INTERNAL_DIAGNOSTICS
+        livePlayback.onConfigurationChange = { [weak self] in
+            AppGenerationTimeline.shared.invalidatePreviewTiming(id: self?.liveSessionID)
+        }
+        #endif
         registerAudioSessionObservers()
         // Its own observers pause it for a call or a lost output and resume a
         // file after the call (AUD-02), so the central handling leaves it alone.
@@ -531,11 +536,28 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             queue: .main
         ) { [weak self] notification in
             let reasonRaw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            #if VOCELLO_INTERNAL_DIAGNOSTICS
+            // Compare locally. Never retain a port identifier or device name.
+            let previous = notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+            let before = previous?.outputs ?? []
+            let after = AVAudioSession.sharedInstance().currentRoute.outputs
+            let activatingSameOutput = reasonRaw == AVAudioSession.RouteChangeReason.categoryChange.rawValue
+                && before.count == 1 && after.count == 1 && !before[0].uid.isEmpty
+                && before[0].uid == after[0].uid && before[0].portType == after[0].portType
+            MainActor.assumeIsolated {
+                AppGenerationTimeline.shared.recordPreviewRouteChange(
+                    id: self?.liveSessionID, activatingSameOutput: activatingSameOutput
+                )
+            }
+            #endif
             MainActor.assumeIsolated { self?.handleAudioRouteChange(reasonRaw: reasonRaw) }
         }
     }
 
     private func handleAudioSessionInterruption(typeRaw: UInt?, optionsRaw: UInt?) {
+        #if VOCELLO_INTERNAL_DIAGNOSTICS
+        AppGenerationTimeline.shared.invalidatePreviewTiming(id: liveSessionID)
+        #endif
         guard let typeRaw, let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
         switch type {
         case .began:
@@ -642,6 +664,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
 
     func play() {
         #if os(iOS)
+        #if VOCELLO_INTERNAL_DIAGNOSTICS
+        AppGenerationTimeline.shared.invalidatePreviewTiming(id: liveSessionID)
+        #endif
         shouldResumeAfterInterruption = false
         #endif
         // The only way out of a user or system hold (U04): later underruns,
@@ -676,6 +701,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
     /// pauses the node directly and keeps automatic resume.
     func pause() {
         #if os(iOS)
+        #if VOCELLO_INTERNAL_DIAGNOSTICS
+        AppGenerationTimeline.shared.invalidatePreviewTiming(id: liveSessionID)
+        #endif
         shouldResumeAfterInterruption = false
         #endif
         switch playbackMode {
@@ -1703,8 +1731,45 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
         ) { [weak self] sessionID in
             self?.handleLiveBufferPlaybackCompletion(sessionID: sessionID)
         }
+        #if os(iOS) && VOCELLO_INTERNAL_DIAGNOSTICS
+        if livePlayback.isConfigured {
+            AppGenerationTimeline.shared.recordEnqueuedFrames(
+                id: liveSessionID, frames: Int(buffer.frameLength), rate: buffer.format.sampleRate
+            )
+        } else {
+            AppGenerationTimeline.shared.invalidatePreviewTiming(id: liveSessionID)
+        }
+        #endif
         setLivePreviewQueueDepth(livePlayback.scheduledCount)
     }
+
+    #if os(iOS) && VOCELLO_INTERNAL_DIAGNOSTICS
+    private func observePreviewProgress() {
+        let timeline = AppGenerationTimeline.shared
+        guard timeline.needsNodeTiming(id: liveSessionID) else { return }
+        let session = AVAudioSession.sharedInstance()
+        let outputs = session.currentRoute.outputs
+        let route: AppGenerationTimeline.PreviewRoute
+        if outputs.count == 1, let port = outputs.first?.portType {
+            route = switch port {
+            case .builtInSpeaker: .speaker
+            case .builtInReceiver: .receiver
+            case .headphones, .usbAudio, .lineOut: .wired
+            case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE: .wireless
+            case .airPlay: .airplay
+            default: .other
+            }
+        } else {
+            route = .other
+        }
+        let latency = session.outputLatency
+        let buffer = session.ioBufferDuration
+        guard let elapsed = livePlayback.elapsedFromNodeOrigin else { return }
+        timeline.recordNodeProgress(
+            id: liveSessionID, secondsFromOrigin: elapsed, route: route, outputLatency: latency, ioDuration: buffer
+        )
+    }
+    #endif
 
     private func attemptLivePlay() {
         if liveFinalFilePath != nil, !isPlaying {
@@ -1791,6 +1856,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             // take's end, not an underrun; the next take starts.
             if promoteQueuedLiveSession() { return }
             liveUnderrunCount += 1
+            #if os(iOS) && VOCELLO_INTERNAL_DIAGNOSTICS
+            AppGenerationTimeline.shared.invalidatePreviewTiming(id: liveSessionID)
+            #endif
             AppPerformanceSignposts.emit("Live Preview Underrun")
             AppGenerationTimeline.shared.recordPlaybackUnderrun(id: liveSessionID)
             livePlayback.holdForUnderrun()
@@ -2247,6 +2315,9 @@ final class AudioPlayerViewModel: NSObject, AVAudioPlayerDelegate {
             }
         case .live:
             guard livePlayback.isConfigured else { return }
+            #if os(iOS) && VOCELLO_INTERNAL_DIAGNOSTICS
+            observePreviewProgress()
+            #endif
             if let heardTime = livePlayback.heardSeconds {
                 let nextTime = duration > 0 ? min(heardTime, duration) : heardTime
                 if nextTime != currentTime {

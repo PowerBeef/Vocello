@@ -20,10 +20,11 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 33 of 40.** Validate the compiled split projection
-  against the control in fixed requests and compare startup, first audio
-  and total wall time. Continue with live preview telemetry, memory,
-  batching and sustained device testing. Ask before using the phone.
+- **Metal 4 items 33–34 of 40.** Verify the bounded extension to measured
+  Clone lengths, then assess live preview only where post-trim queue
+  depths, node progress and route timing agree. No scheduling change.
+  Continue on the Mac with memory and batching. Ask for a wireless
+  window after the remaining code changes.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -370,6 +371,16 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   improved in each run. The candidate uses the latter path for wide
   quantized projections through 128 rows on Apple10 or newer. Preserve
   the original tile on a capability failure or outside those bounds.
+- **Item 33, integrated check.** At `8f71ff46`, all 107 installed
+  tests passed (`jhfdk6TY`). All 66 fixed requests and all 29 stage
+  comparisons (`1abd9a54`) matched. Against `e4c4ee99`, the nine
+  ordinary warm Built-in requests reached decoded audio a paired median
+  6.31 ms earlier. Per-run median CLI elapsed changes were −0.15%,
+  +0.44% and +0.29%. No general throughput claim. Against `1408f21f`,
+  all 16 eligible prefill timings in the 29-request set were faster
+  (median −9 ms). The other 13 had a zero median delta. The installed
+  tests also found gains on 200 and 263 rows. Test the extension through
+  eight full groups with a partial ninth. Keep full tiles beyond that.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

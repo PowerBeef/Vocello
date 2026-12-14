@@ -499,12 +499,88 @@ def _app_index(diag_dir, *, run_id="", generation_ids=None, strict=False, ignore
         gid = a.get("generationID")
         if gid is None:
             continue
+        notes = a.get("notes")
         index[gid] = {
             "timingsMS": a.get("timingsMS") or {},
             "counters": a.get("counters") or {},
             "frontendMetrics": a.get("frontendMetrics") or {},
+            "usedStreaming": a.get("usedStreaming"),
+            "notes": {k: v for k, v in notes.items() if k.startswith("preview")} if isinstance(notes, dict) else {},
         }
     return index
+
+
+def _preview_replay(app: dict, published: int) -> dict | None:
+    """Retrospective risk screen on enqueued frames, never a playback policy or first-sound claim."""
+    notes = app.get("notes")
+    if not isinstance(notes, dict) or "previewEnqueueNSFramesHzV1" not in notes:
+        return None
+
+    def unavailable(reason: str) -> dict:
+        return {"assessed": False, "reason": reason}
+
+    if published <= 0:
+        return unavailable("missing validated engine timeline")
+    if notes.get("previewDiscontinuous") != "0":
+        return unavailable("interrupted preview")
+    if not notes.get("previewNodeOriginEstimateNS") or not notes.get("previewNodeProgressObservedNS"):
+        return unavailable("missing player clock")
+    counts, frontend, times = app.get("counters"), app.get("frontendMetrics"), app.get("timingsMS")
+    if not isinstance(counts, dict) or not isinstance(frontend, dict) or not isinstance(times, dict):
+        return unavailable("missing app measurements")
+    route, raw = notes.get("previewRoute"), notes.get("previewEnqueueNSFramesHzV1")
+    if (route not in ("speaker", "receiver", "wired", "wireless", "airplay")
+            or app.get("usedStreaming") is not True
+            or frontend.get("playbackStartSource") != "liveStream"
+            or not isinstance(raw, str) or len(raw) > 24_576):
+        return unavailable("invalid playback route or source")
+    for key in ("playbackUnderruns", "playbackContinuityFailures"):
+        if type(counts.get(key)) is not int or counts.get(key) != 0:
+            return unavailable("playback continuity unavailable")
+    try:
+        if not re.fullmatch(r"\d{1,18},\d{1,9},\d{1,6}(?:\|\d{1,18},\d{1,9},\d{1,6}){2,383}", raw, re.ASCII):
+            return unavailable("invalid or too few audio chunks")
+        data = [tuple(map(int, row.split(","))) for row in raw.split("|")]
+        if (len(data) != published or type(counts.get("playbackChunksReceived")) is not int
+                or counts["playbackChunksReceived"] != published):
+            return unavailable("engine and app chunk counts differ")
+        for key in ("previewNodeOriginEstimateNS", "previewNodeProgressObservedNS",
+                    "previewIODurationUS", "previewOutputLatencyUS"):
+            if not isinstance(notes.get(key), str) or not re.fullmatch(r"\d{1,18}", notes[key], re.ASCII):
+                return unavailable("invalid node or route timing")
+        estimated = int(notes["previewNodeOriginEstimateNS"])
+        observed = int(notes["previewNodeProgressObservedNS"])
+        io = int(notes["previewIODurationUS"])
+        latency = int(notes["previewOutputLatencyUS"])
+        start, end = times["submitToPlaybackScheduledNS"], times["submitToCompletedNS"]
+        initial, queued = counts["playbackStartBufferedChunks"], times["playbackStartBufferedAudioMS"]
+    except (TypeError, KeyError, ValueError, OverflowError):
+        return unavailable("missing timing or queue measurements")
+    if (type(start) is not int or type(end) is not int or not 0 <= start <= estimated <= observed <= end < 10**18
+            or not 0 < io <= 1_000_000 or not 0 <= latency <= 10_000_000
+            or type(initial) is not int or not 1 <= initial <= len(data) or type(queued) is not int
+            or data[initial - 1][0] > start or data[-1][0] > end
+            or (initial < len(data) and data[initial][0] < start)
+            or any(frames <= 0 or rate != data[0][2] or rate < 8_000 for _, frames, rate in data)
+            or any(a[0] > b[0] for a, b in zip(data, data[1:]))):
+        return unavailable("invalid clock or queue sequence")
+    # Before the node starts, none of the enqueued audio could have drained.
+    # Cross-check the queue's independent, nearest-millisecond measurement.
+    hz = data[0][2]
+    if abs(queued * hz - 1_000 * sum(frames for _, frames, _ in data[:initial])) * 2 > hz:
+        return unavailable("inconsistent buffered duration")
+    # Replay every subsequent arrival against the accumulated post-trim
+    # duration. Apply the same doubled intervals and 750 ms stall used in
+    # the original audit. A positive margin cannot establish future safety.
+    audio_ms = 0.0
+    margins = []
+    for i, (when, frames, rate) in enumerate(data):
+        if i >= 2:
+            margins.append(audio_ms - 2 * (when - data[1][0]) / 1e6 - 750)
+        audio_ms += 1e3 * frames / rate
+    return {"assessed": True, "route": route, "chunks": len(data), "nodeEstimateMS": estimated / 1e6,
+            "observedMS": observed / 1e6, "ioMS": io / 1e3, "outputLatencyMS": latency / 1e3,
+            "twoChunkStressMarginMS": min(margins), "earlierArrivalMS": (start - data[1][0]) / 1e6}
 
 
 def _startup_spans(profile: dict) -> dict | None:
@@ -820,6 +896,11 @@ def _engine_run(e, app_lookup, *, cell_override=None):
         "qcFlags": qc.get("flags") or [],
     }
     chunks = rtf_semantics.preview_chunks(e)
+    # Completion can race the last app delivery. The app's queue and
+    # receipt counters alone cannot detect a dropped final handoff.
+    published = len(chunks) if (notes.get("streamDeliveryMeasurement") == rtf_semantics.PREVIEW_MEASUREMENT
+                                and type((e.get("counters") or {}).get("chunkCount")) is int) else 0
+    run["previewReplay"] = _preview_replay(a, published)
     if chunks:
         run["chunkCount"] = len(chunks)
         published = rtf_semantics.published_chunk_ms(e)
@@ -2611,6 +2692,11 @@ def main():
     ordered = sorted(cells, key=cell_sort)
     print_phase_timings(cells, ordered)
     print_metal_timings(runs)
+    for position, row in enumerate(runs, start=1):
+        if replay := row.get("previewReplay"):
+            print("Preview diagnostics, estimated node origin and two-chunk stress replay (ms)",
+                  position, row.get("mode"), row.get("lenBucket"), row.get("warmState"),
+                  replay if replay["assessed"] else "NOT_ASSESSED " + replay["reason"])
 
     # Streaming chunk timeline (cells that actually have chunkTimeline data).
     # Medians over cell: chunk count, first-chunk arrival, inter-chunk gap, and the

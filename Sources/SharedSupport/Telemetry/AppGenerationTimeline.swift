@@ -19,6 +19,38 @@ import QwenVoiceCore
 final class AppGenerationTimeline {
     static let shared = AppGenerationTimeline()
 
+    #if !os(iOS) || VOCELLO_INTERNAL_DIAGNOSTICS
+    enum PreviewRoute: String {
+        case speaker, receiver, wired, wireless, airplay, other
+    }
+
+    /// App-queue frames after trimming. These diagnostic observations neither
+    /// own audio buffers nor participate in deciding when playback starts.
+    private final class Preview {
+        var chunks: [String] = []
+        var interrupted = false
+        var observedNS: Int?
+        var estimatedNS: Int?
+        var route: PreviewRoute?
+        var outputLatencyUS: Int?
+        var ioDurationUS: Int?
+
+        var notes: [String: String] {
+            guard !chunks.isEmpty else { return [:] }
+            var result = [
+                "previewEnqueueNSFramesHzV1": chunks.joined(separator: "|"),
+                "previewDiscontinuous": interrupted ? "1" : "0",
+            ]
+            if let route { result["previewRoute"] = route.rawValue }
+            if let observedNS { result["previewNodeProgressObservedNS"] = String(observedNS) }
+            if let estimatedNS { result["previewNodeOriginEstimateNS"] = String(estimatedNS) }
+            if let outputLatencyUS { result["previewOutputLatencyUS"] = String(outputLatencyUS) }
+            if let ioDurationUS { result["previewIODurationUS"] = String(ioDurationUS) }
+            return result
+        }
+    }
+    #endif
+
     private struct Marks {
         let submittedAt: ContinuousClock.Instant
         /// Wall-clock twin of `submittedAt` (ms since 1970) so evidence recorded
@@ -35,6 +67,9 @@ final class AppGenerationTimeline {
         var playbackScheduledAt: ContinuousClock.Instant?
         var mode: String?
         var playbackHealth = PlaybackHealthAccumulator()
+        #if !os(iOS) || VOCELLO_INTERNAL_DIAGNOSTICS
+        let preview = Preview()
+        #endif
         let memorySampler: NativeTelemetrySampler?
         let telemetryMode: NativeTelemetryMode
     }
@@ -186,8 +221,7 @@ final class AppGenerationTimeline {
             summary: appMemorySummary,
             timingsMS: timingsMS,
             counters: counters,
-            notes: currentTaskQOSNotes()
-                .merging(marks?.benchNotes ?? BenchRunContext.telemetryNotes()) { current, _ in current },
+            notes: appNotes(marks),
             frontendMetrics: GenerationTelemetryCompatibilityAdapter.frontend(
                 timingsMS: timingsMS,
                 counters: counters,
@@ -227,6 +261,65 @@ final class AppGenerationTimeline {
             queuedAudioMS: Self.audioMilliseconds(queuedAudioSeconds)
         )
         marksByID[id] = marks
+    }
+
+    #if !os(iOS) || VOCELLO_INTERNAL_DIAGNOSTICS
+    func recordEnqueuedFrames(id: String?, frames: Int, rate: Double) {
+        guard let id, let marks = marksByID[id] else { return }
+        guard frames > 0, let hz = Int(exactly: rate), hz > 0, marks.preview.chunks.count < 384 else {
+            marks.preview.interrupted = true
+            return
+        }
+        let ns = Self.nanoseconds(from: marks.submittedAt, to: clock.now)
+        marks.preview.chunks.append("\(ns),\(frames),\(hz)")
+    }
+
+    func invalidatePreviewTiming(id: String?) {
+        if let id { marksByID[id]?.preview.interrupted = true }
+    }
+
+    func recordPreviewRouteChange(id: String?, activatingSameOutput: Bool) {
+        guard let id, let marks = marksByID[id] else { return }
+        // Claiming the session can deliver categoryChange between enqueue
+        // and the first player tick, even when the output did not change.
+        if activatingSameOutput, marks.preview.observedNS == nil { return }
+        marks.preview.interrupted = true
+    }
+
+    func needsNodeTiming(id: String?) -> Bool {
+        guard let id, let marks = marksByID[id] else { return false }
+        return marks.playbackHealth.startSource == .liveStream && !marks.preview.interrupted
+            && marks.preview.observedNS == nil && !marks.preview.chunks.isEmpty
+    }
+
+    /// Node origin is inferred from a positive render clock. Neither the host
+    /// clock nor the route latency establishes first audible sound.
+    func recordNodeProgress(
+        id: String?, secondsFromOrigin: Double, route: PreviewRoute, outputLatency: Double, ioDuration: Double
+    ) {
+        guard needsNodeTiming(id: id), let id, let marks = marksByID[id], let scheduled = marks.playbackScheduledAt,
+              let offset = Int(exactly: (secondsFromOrigin * 1e9).rounded()), offset > 0 else { return }
+        let now = Self.nanoseconds(from: marks.submittedAt, to: clock.now)
+        let preview = marks.preview
+        preview.observedNS = now
+        preview.route = route
+        if now - offset >= Self.nanoseconds(from: marks.submittedAt, to: scheduled) {
+            preview.estimatedNS = now - offset
+        }
+        if outputLatency >= 0 { preview.outputLatencyUS = Int(exactly: (outputLatency * 1e6).rounded()) }
+        if ioDuration > 0 { preview.ioDurationUS = Int(exactly: (ioDuration * 1e6).rounded()) }
+    }
+    #endif
+
+    private func appNotes(_ marks: Marks?) -> [String: String] {
+        let base = currentTaskQOSNotes()
+            .merging(marks?.benchNotes ?? BenchRunContext.telemetryNotes()) { current, _ in current }
+        #if !os(iOS) || VOCELLO_INTERNAL_DIAGNOSTICS
+        if let marks, !marks.preview.chunks.isEmpty {
+            return base.merging(marks.preview.notes) { _, value in value }
+        }
+        #endif
+        return base
     }
 
     func recordPlaybackChunk(
@@ -324,8 +417,7 @@ final class AppGenerationTimeline {
             }
         }
 
-        let notes = currentTaskQOSNotes()
-            .merging(marks?.benchNotes ?? BenchRunContext.telemetryNotes()) { current, _ in current }
+        let notes = appNotes(marks)
         let appMemorySummary = await finishAppMemoryCapture(
             marks: marks,
             generationID: key

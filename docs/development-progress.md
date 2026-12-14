@@ -20,12 +20,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 40 of 40.** Verify the opt-in wireless endurance
-  harness, then compare the final engine with the two registered
-  fixed-seed controls. Ask before the next wireless window. The paired
-  17 Pro can verify current behavior. The 15 Pro, designated regular
-  15, other supported devices, sustained service and distribution
-  checks remain independent requirements. Keep public eligibility.
+- **Metal 4, all 40 decisions recorded.** The final Mac comparison
+  passed on `13a0f724`. Keep the current hardware floor and all output
+  safeguards. Ask for a fresh unlocked wireless iPhone 17 Pro window to
+  compare cold speech and playback. The [endurance check](reference/ios-device-testing.md#local-endurance-measurements)
+  needs its own window. Repeat on a 15 Pro and a designated regular 15
+  before considering a lower tier. Full qualification remains open.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -493,6 +493,55 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   and +7.85 ms at the paired median. The five groups without leading
   idle rows also had slightly higher preview and lead times. Treat this
   as throughput evidence from two sequential runs on one Mac.
+- **Item 40, sustained use.** The diagnostic build at `13a0f724` compiled
+  separately and the shipping SDK build passed its executable scan. Opt in
+  to one cold and 40 warm requests on one paired phone. Check repeated
+  marked PCM, finish reason, request, code count, Fast QC, memory and peak
+  thermal readings. A missing or critical peak stops the sequence. Keep a
+  partial record even if the last WAV fails verification. The command
+  omits private inputs on timeout. Keep this workload separate from
+  routine checks. It provides no playback, energy or eligibility verdict.
+- **Fixed-seed comparison at `13a0f724`.** The optimized Mac executable
+  (`141abb33498d` prefix) matched the single-take controls at `161eee65`
+  and Clone at `833c8f95` on both seeds. For seed 40 both registered
+  screens returned `MATCH` (144 and 192). Across seeds 40 and 41, 671
+  outputs matched all 57,714 code groups, intermediate evidence, 109,202,400
+  marked samples and QC. Clone request 92 at seed 41 repeated the verified
+  generation-limit refusal. There was no replacement. The combined 336
+  primary comparisons took about 13 minutes after building. The second
+  seed added about 14 minutes. Score reuse for the primary seed verified
+  existing results without fresh scoring or a new evaluator receipt.
+  The original transcription errors and independent `NOT_ASSESSED` remain.
+- **Warning recount.** The long-form runner with segmentation disabled
+  had hidden warnings from single-take summaries. The underlying
+  versioned QC records were intact. Rechecking all six comparisons
+  preserved the 1,741 input files, every measured value outside warning
+  totals, and both candidate decisions. For each build the single panel
+  had 28 and 26 warned takes and Clone had two per seed. Preserve old
+  reports before [recomputing from retained evidence](reference/qc.md#exact-metal-4-comparisons).
+- **Combined result on M6.** The same CLI matched all seven checks
+  for 156 cases from the `a37fc04c` audit, including the 29 actually
+  forced iPhone-policy requests. The original flag-only run is excluded.
+  In order, final runs were `bc680e32`, `27c96f92`, `0006a75c`, `0b1f769b`,
+  `b353987d` and `563375d2`. All 54 warm streaming and 54 warm whole-file
+  pairs finished sooner. Paired median end-to-end times fell 6.42% and
+  6.62% respectively. For warm streaming the first decoded frame arrived
+  16.4 ms earlier at the paired median. Audible latency was not measured.
+  Across the streaming runs peak Metal allocation fell from 2,702 to
+  1,995 MiB, peak sampled footprint from 520 to 444 MiB and the kernel
+  peak from 522 to 476 MiB. These measurements overlap. All nine long
+  cases matched `40e12d04`, including the 49.28-second reference in
+  `04e6adf2`, `168d7fc5` and `ff0cdd87`. Keep estimates specific to this
+  Mac and workload. The two builds were measured in separate sessions.
+- **Cold start limit.** After explicit unload, Voice Design reached
+  first decoded audio 80.5 ms later at the median of two streaming
+  pairs. Its model load grew by 91.4 ms. In two more ordinary 11-take
+  trials (`e713196b`, `0cbe3e28`) it loaded in 282–284 ms, down from
+  348 ms in `27c96f92`. Three alternate feedback runs (`2bd7e42f`,
+  `fe2b7949`, `2999daf0`) spent 254–279 ms opening the tokenizer at
+  that boundary. All 55 extra requests matched. Avoid a general claim
+  about cold latency, task CPU or energy. Live switches have different
+  lifetimes from forced unloading.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

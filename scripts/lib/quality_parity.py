@@ -298,6 +298,12 @@ def bind(arm_dir: Path, plan: dict, rows: dict) -> None:
             if wav.resolve() != arm_dir.resolve() / "wav" / (take["takeID"] + ".wav"):
                 raise ParityError("unexpected WAV location")
             row["parity"] = evidence(record, row, wav.read_bytes(), take.get("mode") or plan["mode"])
+            # A single take routed through the long-form runner has no segments.
+            # Rebuild its warning fields from the same record bound into the QC
+            # digest. Keep the frozen take file, scored inputs and metric set intact.
+            qc = record["audioQC"]
+            row["fastQC"] = {**(row.get("fastQC") or {}), "verdict": qc["verdict"],
+                             "writtenOutputVerdict": qc["writtenOutputVerdict"], "flags": qc.get("flags")}
             row["boundRequest"] = request_key(record)
     except (OSError, AttributeError, KeyError, TypeError, json.JSONDecodeError) as error:
         raise ParityError("unreadable or incomplete per-take evidence") from error

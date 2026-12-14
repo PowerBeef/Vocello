@@ -670,6 +670,15 @@ WAV. The comparison checks each published file against its own sampling receipt,
 samples independently of creation time. This check does not detect a watermark by sound.
 Keep the private WAVs, per-take digests and request data local.
 
+The comparison counts each generated take with a Fast QC warning once,
+including warnings on the written file or any segment. Exact comparisons
+recover the warning verdicts from the verified engine records, including
+older single takes with no segment summary. If an older noise report counted
+zero warnings for those takes, preserve the report and rerun the noise
+comparison on the retained arms before comparing a candidate. The warning
+total must reproduce along with every other measured field. No new generation
+or scoring is needed for that correction.
+
 `MATCH` applies only to this hardware, toolchain and workload. Every refusal must recur
 on the same request. A difference rejects transparency even if the final waveform agrees.
 An operational error, missing evidence, inadequate metric coverage or excessive noise

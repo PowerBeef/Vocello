@@ -386,6 +386,21 @@ class LongFormTests(unittest.TestCase):
         self.assertEqual((configured["kind"], configured["longForm"], configured["variations"]),
                          ("long-form", "never", ["expressive"]))
 
+    def test_unsegmented_project_keeps_written_warning_even_without_flags(self):
+        plan = screen.build_long_form_plan(dict(self.SCREEN, longForm="never"), 1)
+        plan["takes"] = plan["takes"][:1]
+        result = {"audioQC": {"verdict": "pass", "writtenOutputVerdict": "warn", "flags": []}}
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(screen, "verify_arm_end"), \
+                mock.patch.object(screen, "invoke", return_value=(0, {"ok": True, "result": result})), \
+                mock.patch.object(screen, "pcm_digest", return_value="a" * 64), mock.patch("builtins.print"):
+            root = Path(temp)
+            (root / "wav").mkdir()
+            (root / "wav" / (plan["takes"][0]["takeID"] + ".wav")).touch()
+            screen.run_long_form_arm(mock.Mock(arm="trial"), plan, {"environment": {}}, root, Path("cli"), {}, [])
+            [take] = screen.read_json(root / "takes.json")["takes"]
+            self.assertEqual(take["fastQC"], result["audioQC"])
+            self.assertEqual(take["segments"]["count"], 0)
+
     def test_segments_report_how_they_ended_and_a_runaway_is_a_gross_failure(self):
         summary = screen.segment_summary({"longFormSegments": [
             {"finishReason": "end_of_sequence", "qcWarnings": [], "durationSeconds": 5.0},
@@ -560,6 +575,20 @@ class ErrorRateTests(unittest.TestCase):
 
 
 class CompareTests(unittest.TestCase):
+    def test_warnings_count_each_generated_take_once_across_sources(self):
+        plan = plan_of(voices=1, per_voice=6)
+        rows = {
+            "v0--s0": dict(row("v0--s0", flags=["old"]), segments={"warned": 2}),
+            "v0--s1": dict(row("v0--s1"), fastQC={"writtenOutputVerdict": "warn"}),
+            "v0--s2": dict(row("v0--s2"), fastQC={"verdict": "warn"}),
+            "v0--s3": dict(row("v0--s3"), segments={"warned": 3}),
+            "v0--s4": dict(row("v0--s4", outcome="refused"), fastQC={"flags": ["rejected"]}),
+            "v0--s5": row("v0--s5", flags=["legacy"]),
+        }
+        a, b = view(plan, {}, {}), view(plan, rows, {})
+        self.assertEqual(screen.summarize(plan, a, b)["fastQCWarned"], {"a": 0, "b": 5})
+        self.assertEqual(screen.summarize(plan, a, b, plan["takes"][3:])["fastQCWarned"], {"a": 0, "b": 2})
+
     def test_a_refused_take_counts_against_its_arm_and_leaves_the_pairs(self):
         plan = plan_of(voices=4, per_voice=2)
         scores = {take["takeID"]: score(0.7, 0.02, 0.01) for take in plan["takes"]}
@@ -990,7 +1019,7 @@ class ExactOutputTests(unittest.TestCase):
                 notes.pop(missing, None)
             record = {"generationID": name, "notes": notes, "modelID": "test", "requestReceipt": receipt,
                       "mode": "clone", "finishReason": "eos", "outputMetrics": {"atomicallyPublished": True},
-                      "audioQC": {"verdict": "pass", "writtenOutputVerdict": "pass"},
+                      "audioQC": {"verdict": "warn", "writtenOutputVerdict": "pass"},
                       "timingsMS": {"qwen_generated_code_count": 10},
                       "summary": {"runEnvironment": {"runtimeDebugProvenance": {"activeOverrideKeys": [switch]}}}}
             log = folder / "data/diagnostics/engine/generations.jsonl"
@@ -1015,6 +1044,19 @@ class ExactOutputTests(unittest.TestCase):
             output = first / "compare-base-vs-candidate.json"
             self.assertEqual(screen.main(compare), 0)
             self.assertEqual(screen.read_json(output)["verdict"], "MATCH")
+            self.assertEqual(screen.read_json(output)["summary"]["fastQCWarned"], {"a": 1, "b": 1})
+            # Long-form runner, segmentation disabled. The retained file has no Fast QC block.
+            retained = screen.read_json(first / "arms/base/takes.json")["takes"][0]
+            retained.pop("fastQC")
+            screen.parity.bind(first / "arms/base", plan_for(definition, 40), {"one": retained})
+            self.assertEqual(retained["fastQC"]["verdict"], "warn")
+            self.assertNotIn("trailingSilenceMS", retained["fastQC"])
+            proof = screen.read_json(floor)
+            self.assertEqual(proof["summary"]["fastQCWarned"], {"a": 1, "b": 1})
+            proof["summary"]["fastQCWarned"] = {"a": 0, "b": 0}
+            screen.write_json(floor, proof)
+            self.assertEqual(screen.main(compare), 2, "Rebuild stale warning totals from retained evidence")
+            self.assertEqual(screen.main([*command, "noise", "--b-run", str(second), "--expect", "noise"]), 0)
             folder = first / "arms" / "candidate"
             fast = [*compare, "--reuse-exact-scores"]
             self.assertEqual(screen.main(fast), 2, "Never hide an existing candidate score file")

@@ -198,7 +198,7 @@
         "iphone"
       ],
       "updated": "2026-12-14",
-      "notes": "Vocello 4.0.0 build 37 and draft notes are in place. Public stable stays 3.2.1. The Dec 12–13 review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. CI 49216768352 and rehearsal 49216768231 passed on 3e790918. The wireless comparisons belong to 1b16079d. Keep the iOS hardware floor. See docs/development-progress.md. Exact-source Mac and iPhone qualification, the purchase check after local StoreKitTest cleanup, authorized model delivery checks and independent QC calibration remain open. No release or tag approval. Items 1–39 have decisions. At 2475ac2e all 120 Mac batch rows matched the control. Paired median warm total time fell 2.13%. Verify the local sustained probe and final fixed-seed comparisons next."
+      "notes": "Vocello 4.0.0 build 37 and draft notes are in place. Public stable stays 3.2.1. The Dec 12–13 review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. CI 49216768352 and rehearsal 49216768231 passed on 3e790918. The wireless comparisons belong to 1b16079d. Keep the iOS hardware floor. See docs/development-progress.md. Exact-source Mac and iPhone qualification, the purchase check after local StoreKitTest cleanup, authorized model delivery checks and independent QC calibration remain open. No release or tag approval. All 40 Metal audit items have decisions. At 13a0f724 the Mac reproduced 671 exact outputs and one refusal. All 156 rechecked benchmark cases matched, with 6.42% shorter warm streaming time at the paired median. Cold Design was slower to first audio. Recheck wireless playback and sustained speech on physical devices."
     },
     {
       "id": "RF-06",

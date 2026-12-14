@@ -751,7 +751,8 @@ def run_arm(args: argparse.Namespace) -> Path:
                                durationSeconds=result.get("durationSeconds"), finishReason=result.get("finishReason"),
                                wallSeconds=result.get("wallSeconds"),
                                fastQC={key: quality.get(key) for key in (
-                                   "verdict", "flags", "trailingSilenceMS", "longestSilenceMS", "stepBurstPeakCount",
+                                   "verdict", "writtenOutputVerdict", "flags", "trailingSilenceMS", "longestSilenceMS",
+                                   "stepBurstPeakCount",
                                    "clickEventCount", "clippedSamples", "rmsDBFS", "instabilityVerdict")})
         rows.append(row)
         if index % 20 == 0 or index == len(plan["takes"]):
@@ -790,6 +791,8 @@ def run_long_form_arm(args: argparse.Namespace, plan: dict, arm: dict, arm_dir: 
                            generationID=result.get("generationID"), durationSeconds=result.get("durationSeconds"),
                            finishReason=result.get("finishReason"), wallSeconds=result.get("wallSeconds"),
                            segments=segment_summary(result))
+                if quality := result.get("audioQC"):
+                    row["fastQC"] = {key: quality.get(key) for key in ("verdict", "writtenOutputVerdict", "flags")}
         rows.append(row)
         if index % 10 == 0 or index == len(plan["takes"]):
             write_json(arm_dir / "takes.json", {"schemaVersion": SCHEMA_VERSION, "arm": args.arm, "takes": rows})
@@ -851,7 +854,8 @@ def run_custom_arm(args: argparse.Namespace, plan: dict, arm: dict, arm_dir: Pat
                            generationID=result.get("generationID"), durationSeconds=result.get("durationSeconds"),
                            finishReason=result.get("finishReason"), wallSeconds=result.get("wallSeconds"),
                            fastQC={key: quality.get(key) for key in (
-                               "verdict", "flags", "trailingSilenceMS", "longestSilenceMS", "rmsDBFS",
+                               "verdict", "writtenOutputVerdict", "flags", "trailingSilenceMS",
+                               "longestSilenceMS", "rmsDBFS",
                                "instabilityVerdict")})
         rows.append(row)
         if index % 20 == 0 or index == len(plan["takes"]):
@@ -1414,7 +1418,16 @@ def summarize(plan: dict, a: dict, b: dict, takes: list[dict] | None = None) -> 
         return count
 
     def warned(view: dict) -> int:
-        return sum(bool((view["rows"][take["takeID"]].get("fastQC") or {}).get("flags")) for take in takes)
+        count = 0
+        for take in takes:
+            row = view["rows"][take["takeID"]]
+            if row["outcome"] != "generated":
+                continue
+            qc = row.get("fastQC") or {}
+            if (qc.get("flags") or "warn" in (qc.get("verdict"), qc.get("writtenOutputVerdict"))
+                    or (row.get("segments") or {}).get("warned")):
+                count += 1
+        return count
 
     references = [(a["rows"][take["takeID"]].get("referenceAudioDigest"), b["rows"][take["takeID"]].get("referenceAudioDigest"))
                   for take in paired]
@@ -1741,7 +1754,7 @@ def compare_arms(args: argparse.Namespace) -> int:
     print(json.dumps({"verdict": report["verdict"], "report": str(out.relative_to(ROOT)) if out.is_relative_to(ROOT) else out.name,
                       **({"floorCheck": report["floorCheck"]} if "floorCheck" in report else {}),
                       **{key: summary[key] for key in ("planned", "outcomes", "paired", "identicalPCM", "sameDuration",
-                                                       "sameCodeCount", "grossFailures")}},
+                                                       "sameCodeCount", "grossFailures", "fastQCWarned")}},
                      indent=1))
     return code
 

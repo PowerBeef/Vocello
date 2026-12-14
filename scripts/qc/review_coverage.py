@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from pathlib import Path
+import unicodedata
 
 from qc import calibrate, detectors, fit, lanes, review_queue, runtime, store
 from qc.review_contract import MultimodalError
@@ -82,7 +83,67 @@ def _private_run(layout: store.Layout, name: str) -> None:
         raise MultimodalError("invalid private run")
 
 
-def summarize(layout: store.Layout, runs: list[str], *, explain: bool) -> dict:
+def _phrasing(text: str) -> str:
+    """Conservative source-only strata. Never infer intent from the rendered pauses."""
+    if not isinstance(text, str):
+        raise MultimodalError("missing source for pause review")
+    words = [i for i, char in enumerate(text) if char.isalnum()]
+    if not words:
+        return "unknown"
+    interior = text[words[0]:words[-1] + 1]
+    if any(char in ".!?…。！？।॥؟\r\n\u2028\u2029" for char in interior):
+        return "sentenceCandidate"
+    if any(char in ",;:—、，；：،؛" for char in interior):
+        return "phraseCandidate"
+    if any(unicodedata.category(char)[0] in "PS" for char in interior):
+        return "ambiguous"
+    return "unmarked"
+
+
+def _pause_plan(layout: store.Layout, name: str, flags: dict, rows: dict, minimum: float) -> dict:
+    """Report-only cross-tab. Rebind text and PCM to the frozen screen before grouping."""
+    manifest = store.load_takes(layout.runs / name / "takes.json")
+    inputs = lanes._indexed_takes(manifest)
+    if inputs.keys() != rows.keys():
+        raise MultimodalError("pause review input set changed")
+    context, binding = review_queue._screen_context(layout, manifest["takes"])
+    if context.keys() != rows.keys() or not binding:
+        raise MultimodalError("pause review needs a verified screen arm")
+    strata: dict[str, Counter] = {}
+    for take in flags["takes"]:
+        token = take["token"]
+        source = inputs[token]
+        if source["takeID"] != take["takeID"] or source["language"] != take["language"]:
+            raise MultimodalError("pause review identity mismatch")
+        item = take["assessment"].get("pause.anomalous")
+        if not item or not item["required"]:
+            continue
+        group = _phrasing(source["text"])
+        counts = strata.setdefault(group, Counter())
+        counts["required"] += 1
+        if item["inputStatus"] == "complete":
+            counts["completeInputs"] += 1
+            continue
+        route = _route("pause.anomalous", item, rows[token]["features"], minimum)
+        counts[route] += 1
+        if item["qualification"] != "qualified":
+            counts["alsoUnqualified"] += 1
+    return {"planSHA256": binding["planSHA256"], "strata": strata}
+
+
+def summarize(layout: store.Layout, runs: list[str], *, explain: bool, pause_plan: bool = False) -> dict:
+    if not explain and not pause_plan:
+        return _summarize(layout, runs, explain=False, pause_plan=False)
+    import quality_screen as screen
+
+    try:
+        with screen.screen_host("cache-only"), runtime.run_lock(layout):
+            return _summarize(layout, runs, explain=explain, pause_plan=pause_plan)
+    except (screen.ScreenError, runtime.LockBusy) as error:
+        raise MultimodalError("coverage replay host unavailable") from error
+
+
+def _summarize(layout: store.Layout, runs: list[str], *, explain: bool, pause_plan: bool) -> dict:
     if not runs or len(set(runs)) != len(runs):
         raise MultimodalError("supply distinct retained runs")
     config = detectors.load_config(layout)
@@ -99,6 +160,7 @@ def summarize(layout: store.Layout, runs: list[str], *, explain: bool) -> dict:
     reasons: Counter = Counter()
     cells: dict = {}
     sources = []
+    plans = []
     evaluation = None
     for name in runs:
         _private_run(layout, name)
@@ -113,6 +175,8 @@ def summarize(layout: store.Layout, runs: list[str], *, explain: bool) -> dict:
                 or (evaluation is not None and context["evaluationSHA256"] != evaluation)):
             raise MultimodalError("calibration or evaluation unavailable or changed")
         evaluation = context["evaluationSHA256"]
+        if pause_plan:
+            plans.append(_pause_plan(layout, name, flags, rows, config["params"]["excerptMinGapSeconds"]))
         data = review_queue.coverage({r["token"]: r for r in flags["takes"]}, rows,
                                      config["params"]["excerptMinGapSeconds"])
         totals.update(data["requiredDecisions"])
@@ -143,11 +207,8 @@ def summarize(layout: store.Layout, runs: list[str], *, explain: bool) -> dict:
               "unqualified": reasons, "partialPauseEvidence": pause, "missingInputRoutes": routes,
               "byLanguageAndDetector": cells}
     if explain:
-        import quality_screen as screen
-
-        try:
-            with screen.screen_host("cache-only"), runtime.run_lock(layout):
-                result["humanReference"] = _explain(layout, fitted, config, cells)
-        except (screen.ScreenError, runtime.LockBusy) as error:
-            raise MultimodalError("control replay host unavailable") from error
+        result["humanReference"] = _explain(layout, fitted, config, cells)
+    if pause_plan:
+        result["pausePlan"] = {"rule": "source-punctuation-v1", "neverGates": True,
+                               "excludedDecisions": 0, "runsInInputOrder": plans}
     return result

@@ -429,7 +429,7 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
     try:
         if args.action == "coverage":
             from qc import review_coverage
-            _print_json(review_coverage.summarize(layout, args.run, explain=args.explain))
+            _print_json(review_coverage.summarize(layout, args.run, explain=args.explain, pause_plan=args.pause_plan))
             return EXIT_OK
         if args.action == "bridge-panel":
             from qc import bridge_panel
@@ -718,6 +718,7 @@ def build_parser() -> argparse.ArgumentParser:
     mm_coverage = mm_actions.add_parser("coverage", help="explain gaps in retained quality screens without inference")
     mm_coverage.add_argument("--run", action="append", required=True)
     mm_coverage.add_argument("--explain", action="store_true", help="reproduce check rates from retained control features")
+    mm_coverage.add_argument("--pause-plan", action="store_true", help="group retained pause inputs by source punctuation without changing applicability")
     mm_pairs = mm_actions.add_parser("bridge-panel", help="local-only Japanese and French paired listening")
     mm_pairs.add_argument("--original", required=True)
     mm_pairs.add_argument("--followup", required=True)

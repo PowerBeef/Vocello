@@ -647,6 +647,16 @@ unqualified counts. Keep the strict gate outcome for each run separately.
   to retry. Never impute zero, clear a detection or mark that dimension
   assessed. A change to applicability requires a new scoring identity,
   calibration and independent evidence.
+- After checking host ownership, append `--pause-plan` to compare pause
+  coverage by source punctuation. It verifies the original screen plan,
+  local PCM and cached recognition. It groups the input text before
+  consulting the gap evidence. Interior sentence marks and line breaks
+  take precedence over phrase marks. Other punctuation or symbols go
+  into a separate ambiguous group. Unmarked text can still need a pause.
+  Treat decimals and abbreviations conservatively. Counts for unqualified
+  decisions overlap the missing-input groups. The rule excludes zero
+  decisions. Test any proposed exemption on separately graded examples of
+  natural continuous speech, legitimate pauses and missed required pauses.
 - After the host ownership check, append `--explain` to replay retained
   control features under the cache lock. It verifies the recorded split,
   model identities, control digest and the check rates and bounds for
@@ -1477,6 +1487,18 @@ rate for each recognizer. The second sentence spans a wider range
 across draws. For example, Qwen3-ASR spans 26.9% to 88.5%. A late-only
 failure does not explain the pattern. Review the whole recordings and
 their beginnings first. The alignments cannot establish an audible onset time.
+
+The same command returns `pairedErrorDirection` separately for discovery
+and fresh whole requests. A draw counts as higher only when the lowest
+candidate error exceeds the highest stable error for every one of the
+four recognizers, allowing every optimal cut. Lower uses the reverse rule.
+Ties, overlapping ranges and disagreement stay inconclusive. Missing
+recognition stays separate. Do not combine selected exceptions with fresh
+draws, isolated sentences or different scripts to estimate a failure rate.
+The two engines use different random streams. Establishing a sampling
+cause would require comparable prompt tokens, positions, logits and a
+controlled shared prefix or random variates. The recorded CLI outcomes
+do not contain those intermediate values.
 
 ### Versioned advisory evidence
 

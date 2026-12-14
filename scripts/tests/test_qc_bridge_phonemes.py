@@ -49,6 +49,23 @@ class PhoneBridgeTests(unittest.TestCase):
             ja.sentence_bounds(["a"], ["b"], [])
         self.assertGreater(ja.sentence_bounds(["a"], ["b"], list("xxxab"))["first"]["lower"], 1)
 
+    def test_directions_require_four_readers_on_the_same_draw_and_disjoint_bounds(self):
+        roles = (*ja.screen.ASR_MODELS, "phones", "phonesB")
+        def bounds(low, high):
+            return {s: {"lower": low, "upper": high} for s in ("first", "second")}
+        data = {arm: {role: {"a": bounds(.1, .2), "b": bounds(.4, .5),
+                             "c": bounds(.1, .3), "d": bounds(.1, .2)} for role in roles}
+                for arm in bp.ARMS}
+        for role in roles:
+            data["candidate"][role].update(a=bounds(.3, .6), b=bounds(0, .3), c=bounds(.4, .5))
+        data["candidate"]["phones"]["c"]["first"]["lower"] = .3
+        del data["stable"]["phonesB"]["d"]
+        result = ja._paired_directions(data, {"a", "b", "c", "d"})
+        self.assertEqual(result["matched"], 3)
+        self.assertEqual(result["missing"], 1)
+        self.assertEqual(result["first"], {"allHigher": 1, "allLower": 1, "mixedOrOverlapping": 1})
+        self.assertEqual(result["second"]["allHigher"], 2)
+
     def test_linked_sessions_require_composing_references_and_paired_scores(self):
         roles = ja.screen.ASR_MODELS
         registry = {m: {"kind": "asr"} for m in roles}
@@ -75,6 +92,7 @@ class PhoneBridgeTests(unittest.TestCase):
         with (patch.object(ja.screen, "scoring_identities", return_value=(registry, identities)),
               patch.object(store, "read_json", return_value=scores), patch.object(store, "read_result", side_effect=cached)):
             result = ja.sentence_comparison(store.Layout(), first, later)
+            self.assertEqual(result["whole"]["pairedErrorDirection"]["missing"], 1)
             stable = result["whole"]["arms"]["stable"]
             self.assertEqual(stable[roles[0]], {"planned": 1, "available": 1, "matchedPairs": 0})
             self.assertEqual(stable[roles[1]]["first"]["meanUpper"], 0)

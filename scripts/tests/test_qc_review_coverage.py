@@ -13,6 +13,36 @@ from qc import detectors, fit, review_coverage as coverage, store  # noqa: E402
 
 
 class CoverageTriageTests(unittest.TestCase):
+    def test_phrasing_is_source_only_and_keeps_uncertain_boundaries(self):
+        for text, label in (
+            ("One short line?!", "unmarked"), ("「一文。」", "unmarked"),
+            ("一。二。", "sentenceCandidate"), ("a\nb", "sentenceCandidate"),
+            ("1.5", "sentenceCandidate"), ("a，b", "phraseCandidate"),
+            ("a—b", "phraseCandidate"), ("a/b", "ambiguous"), ("...", "unknown"),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(coverage._phrasing(text), label)
+
+    def test_missing_pause_does_not_set_expectation_or_erase_an_alert(self):
+        item = {"required": True, "inputStatus": "partial", "qualification": "uncalibrated",
+                "decision": "not-assessed", "missingFeatures": ["pause.excerpt_phones", "pause.nonspeech_level_db"]}
+        source = {"takeID": "one", "token": "private", "text": "First. Second.", "language": "english"}
+        flags = {"takes": [{**source, "assessment": {"pause.anomalous": item}}]}
+        rows = {"private": {"features": {"pause.longest_gap_seconds": {"value": 0}}}}
+        with (patch.object(store, "load_takes", return_value={"takes": [source]}),
+              patch.object(coverage.review_queue, "_screen_context",
+                           return_value=({"private": {}}, {"planSHA256": "test"})) as context):
+            plan = coverage._pause_plan(store.Layout(), "test", flags, rows, 0.4)
+            self.assertEqual(plan["strata"]["sentenceCandidate"], {"required": 1, "noGap": 1, "alsoUnqualified": 1})
+            self.assertNotIn("private", str(plan))
+            self.assertNotIn("First", str(plan))
+            item["decision"] = "warn"
+            plan = coverage._pause_plan(store.Layout(), "test", flags, rows, 0.4)
+            self.assertEqual(plan["strata"]["sentenceCandidate"]["preserveDetection"], 1)
+            context.return_value = ({}, {})
+            with self.assertRaisesRegex(ValueError, "verified screen"):
+                coverage._pause_plan(store.Layout(), "test", flags, rows, 0.4)
+
     def test_short_and_absent_gaps_do_not_hide_detections_or_missing_features(self):
         item = {"decision": "not-assessed", "missingFeatures": ["pause.excerpt_phones"]}
         gap = {"value": 0.39, "start": 0, "end": 0.39}

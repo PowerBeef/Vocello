@@ -164,6 +164,29 @@ def sentence_bounds(first: list[str], second: list[str], heard: list[str]) -> di
             for name, values, size in (("first", left, len(first)), ("second", right, len(second)))}
 
 
+def _paired_directions(measured: dict, keys: set[str]) -> dict:
+    """Count only directions shared by all four readers under every optimal cut."""
+    roles = (*screen.ASR_MODELS, "phones", "phonesB")
+    matched = keys.intersection(*(set(measured[arm][role]) for arm in ("stable", "candidate") for role in roles))
+    result: dict[str, Any] = {"planned": len(keys), "matched": len(matched), "missing": len(keys - matched)}
+    for sentence in ("first", "second"):
+        counts = {"allHigher": 0, "allLower": 0, "mixedOrOverlapping": 0}
+        for key in matched:
+            deltas = []
+            for role in roles:
+                left = measured["stable"][role][key][sentence]
+                right = measured["candidate"][role][key][sentence]
+                deltas.append((right["lower"] - left["upper"], right["upper"] - left["lower"]))
+            if all(low > 0 for low, _ in deltas):
+                counts["allHigher"] += 1
+            elif all(high < 0 for _, high in deltas):
+                counts["allLower"] += 1
+            else:
+                counts["mixedOrOverlapping"] += 1
+        result[sentence] = counts
+    return result
+
+
 def sentence_comparison(layout: store.Layout, original: tuple, followup: tuple) -> dict:
     """Join retained first draws only. Use separate renders solely to verify the reference partition."""
     from qc import phones
@@ -191,7 +214,8 @@ def sentence_comparison(layout: store.Layout, original: tuple, followup: tuple) 
             raise MultimodalError("sentence evaluator or recording mismatch")
         group: dict[str, Any] = {"renderSHA256": summary["renderSHA256"], "arms": {}}
         roles = (*screen.ASR_MODELS, "phones", "phonesB")
-        planned = sum(p["case"] == name for p in analysis["pairs"].values())
+        keys = {k for k, p in analysis["pairs"].items() if p["case"] == name}
+        planned = len(keys)
         if not planned:
             raise MultimodalError("wrong Japanese session order")
         measured: dict[str, dict[str, dict]] = {arm: {k: {} for k in roles} for arm in ("stable", "candidate")}
@@ -223,6 +247,7 @@ def sentence_comparison(layout: store.Layout, original: tuple, followup: tuple) 
             for role, data in outputs.items():
                 paired = sorted(measured["stable"][role].keys() & measured["candidate"][role].keys())
                 group["arms"][arm][role] = _bounds_summary([data[k] for k in paired], planned, len(data))
+        group["pairedErrorDirection"] = _paired_directions(measured, keys)
         result[name] = group
     return result
 

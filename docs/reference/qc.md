@@ -262,7 +262,7 @@ All commands go through `python3 scripts/qc.py`.
 | `norms --takes <qc-takes runs…> [--min-count 100] [--dry-run]` | Measures per-language pause, pace and ending percentiles from the pool's audio and cached results, and writes `config/qc/norms-v<N>.json` (see [Per-language norms](#per-language-norms)). |
 | `controls build [--sources <corpus>:<language> …] [--per-language 200] [--per-speaker 5]` | Writes a takes manifest of human read speech from the speaker corpora, each take marked `control`; score it with `run --lane controls`. The [corpora per language](#calibration-on-human-controls) cover eight languages. |
 | `controls report --runs <controls runs…> [--generated <runs…>]` | Each detector's flag rate on the human controls (with bounds) beside the generated takes', and every feature's p50 and p90. |
-| `multimodal` | Use `plan`, `prepare`, `ballots`, `panel` and `bridge` for [local development review](#local-review-loop). The separate advisory path provides `prepare-screen`, `prepare-q1`, `prepare-q2`, `workflow`, `aggregate`, `qualify` and `report`. |
+| `multimodal` | Use `plan`, `prepare`, `ballots`, `panel`, `bridge`, `render-bridge` and `score-bridge` for [local development review](#local-review-loop). The separate advisory path provides `prepare-screen`, `prepare-q1`, `prepare-q2`, `workflow`, `aggregate`, `qualify` and `report`. |
 
 ## Models and runtimes
 
@@ -1057,6 +1057,15 @@ deltas mean more edits. Keep the per-family results alongside the better
 family, and report unavailable measurements separately. The enriched fixture
 mix does not estimate a population rate.
 
+Use `firstDrawCases` for the warning and recognition counts on each challenge
+without repeats. `firstDrawDigitGrouping` checks only the isolated numeric
+fixture. It compares normalized decimal units in order, preserving leading
+zeroes. Matching joined digits can explain a high edit rate even when unit
+boundaries differ. Words or an empty recognition need review. No category
+changes an error rate or certifies the spoken number. Compare whole, worst
+window and late Clone scores only where both versions supply that measure.
+A zero pair count leaves the change unknown.
+
 The stable release receipt and source tag alone do not supply a matching executable.
 Verify both builds, hardware, models, normalization, conditioning, format and
 evaluator before rendering. Preserve per-attempt refusals and failures, then
@@ -1064,6 +1073,37 @@ compare shared successes before and after marking. Separate phone evidence by
 device. A new independent study must hold out fresh speakers, scripts and
 references and preregister endpoints, margins and stop rules. Challenge items
 and historical labels are development evidence. No new release lane is implied.
+
+#### December 14 Mac comparison
+
+The M6 run used the signed 3.2.1 CLI (`1d0cd995`) and optimized 4.0 build 37
+(`043a622f`). Harness commits `f50f36a8` and `6c4440ec` rendered and scored
+the delivered audio. Each version produced 22 files and refused the same
+Korean long-form attempt and its repeat. All seven generated repeats per
+version matched their original PCM exactly. All 44 files had both ASR
+results. The first draws yielded 15 shared files from 16 requests per version.
+
+| Challenge | Paired first draws with audio | Both recognizers at or above 50% edits on 3.2.1 | On 4.0 |
+| --- | ---: | ---: | ---: |
+| Japanese Built-in | 2 | 0 | 2 |
+| French cross-language Clone | 4 | 3 | 3 |
+| French same-language Clone | 4 | 0 | 0 |
+| English Design | 2 | 0 | 0 |
+| Korean long-form | 1 | 0 | 0 |
+| Isolated digits | 2 | 1 | 2 |
+
+On those pairs the mean bounded error rate rose 7.27 percentage points for
+Qwen3-ASR, 16.64 for Whisper and 14.24 for the lower of the two rates per
+output. Whisper preserved all ten digits with different grouping on both
+4.0 outputs and one stable output. Treat numeric fidelity as unresolved.
+Japanese is the priority for blind review. Both 4.0 first draws also had Fast
+QC warnings, and neither stable draw did. This is one request at two seeds.
+The data cannot establish the cause or a language-wide effect.
+
+Across eight paired Clone outputs the mean whole-file cosine similarity
+change was +0.0016 and the mean worst-window change was −0.0057. No paired
+late windows were available. Independent listening, unmarked audio and
+population-wide non-regression remain unassessed.
 
 ### Versioned advisory evidence
 

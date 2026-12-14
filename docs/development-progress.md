@@ -25,12 +25,21 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   each included two blinded controls. Both ASR alignments were available
   on all 48 items. Strict coverage still has 922 unresolved decisions among
   2,352 required on 336 Mac takes. The v2 advisory rules cannot qualify a
-  judge from old labels. The frozen Mac challenge has eight requests and
-  24 attempts per arm. The published 3.2.1 CLI package matches the release receipt,
-  signed payload and model catalog. The optimized 4.0 executable matches
-  `043a622f`. The separate local render command is ready for the two arms.
-  Independent listening remains unassessed.
-  No phone or external service is needed for harness checks.
+  judge from old labels. Of 149 partial pause rows, 109 lacked only the
+  excerpt for a gap under 400 ms. Leave thresholds and gate exits intact.
+- **[Mac comparison](reference/qc.md#december-14-mac-comparison).** The verified
+  3.2.1 CLI and optimized 4.0 executable at `043a622f` matched all 24 output
+  or refusal outcomes. Each generated repeat matched its original PCM.
+  The local session holds 15 shared first draws. Use the lead-only check
+  and `scripts/dev.sh qc multimodal score-bridge --session mac-bridge-dec14-01 --cache-only`.
+  Both recognizers flagged the same Japanese Built-in request at two seeds
+  on 4.0 and neither on stable. Prioritize those pairs for blind review
+  (`BKL-101`), then cross-language French Clone on both versions. Check
+  digit grouping before attributing number errors to speech. Independent
+  listening and a representative holdout remain open. No phone is needed.
+- **CI.** The push through `82578fcd` reached `main`. In run `49364340185`
+  the macOS deterministic job never acquired a runner. The required check
+  remains unsatisfied. Leave the run as recorded and check the next authorized push.
 - **Metal 4, all 40 decisions recorded.** Mac `043a622f` matched
   672 outcomes and 165 performance controls. Wireless iPhone 17 Pro
   checks at `a29a6bae` covered all four cold cases, diagnostics, retained

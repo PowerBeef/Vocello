@@ -51,6 +51,33 @@ def _rates(score: dict) -> tuple[float, float] | None:
     return min(1.0, a), min(1.0, b)
 
 
+def _digit_grouping(expected: str, heard: str | None, language: str) -> str:
+    """Only for the isolated digit fixture. Never infer how words were spoken."""
+    if heard is None:
+        return "unavailable"
+    target = screen.normalized_units(expected, language)
+    result = screen.normalized_units(heard, language)
+    if not "".join(target).isdecimal() or not "".join(result).isdecimal():
+        return "needsReview"
+    if target == result:
+        return "sameUnits"
+    return "sameDigitsRegrouped" if "".join(target) == "".join(result) else "differentDigits"
+
+
+def digit_counts(layout: store.Layout, entries: list[dict], first: set[str],
+                 registry: dict, identities: dict) -> dict:
+    counts = {model: Counter() for model in screen.ASR_MODELS}
+    for take in entries:
+        if take["cell"] != "numeric-sequence" or take["takeID"] not in first:
+            continue
+        for model, tally in counts.items():
+            key = store.take_variant(registry[model], take)
+            cached = store.read_result(layout, model, take["audioSHA256"], key, identities[model])
+            heard = ((cached or {}).get("outputs") or {}).get("text")
+            tally[_digit_grouping(take["text"], heard, take["language"])] += 1
+    return counts
+
+
 def summary(rows: list[dict], scores: dict[str, dict], attempts: list[dict]) -> dict:
     counts: Counter[str] = Counter()
     first = {}
@@ -105,12 +132,30 @@ def paired_metrics(outcomes: dict[str, list[dict]], scores: dict[str, dict], att
                 "increased": sum(v > 0 for v in deltas), "decreased": sum(v < 0 for v in deltas)}
     changes = {model: change([b[i] - a[i] for a, b in complete]) for i, model in enumerate(screen.ASR_MODELS)}
     changes["betterFamily"] = change([min(b) - min(a) for a, b in complete])
-    def similarity(k: str, arm: str) -> float | None:
-        value = scores[arm][k].get("speakerSimilarity")
-        return float(value) if type(value) in (int, float) and math.isfinite(value) else None
-    speakers = [(similarity(k, "stable"), similarity(k, "candidate")) for k in eligible]
+    def similarity_change(field: str) -> dict:
+        deltas = []
+        for key in eligible:
+            a, b = (scores[arm][key].get(field) for arm in ("stable", "candidate"))
+            if all(type(v) in (int, float) and math.isfinite(v) for v in (a, b)):
+                deltas.append(b - a)
+        return change(deltas)
     return {"firstDraws": len(attempts) - repeats, "sharedGenerated": len(eligible),
-            "errorRate": changes, "cloneSimilarity": change([b - a for a, b in speakers if a is not None and b is not None])}
+            "errorRate": changes, "cloneSimilarity": similarity_change("speakerSimilarity"),
+            "cloneWorstWindow": similarity_change("speakerSimilarityWorstWindow"),
+            "cloneLate": similarity_change("speakerSimilarityLate")}
+
+
+def first_draw_cases(rows: list[dict], scores: dict, attempts: list[dict]) -> dict:
+    grouped: dict[str, list[int]] = {}
+    for i, item in enumerate(attempts):
+        if not item["repeat"]:
+            grouped.setdefault(item["case"], []).append(i)
+    fields = ("generated", "refused", "warned", "bothHigh", "split", "missingRecognition")
+    result = {}
+    for case, indices in grouped.items():
+        values = summary([rows[i] for i in indices], scores, [attempts[i] for i in indices])
+        result[case] = {k: values[k] for k in fields}
+    return result
 
 
 def score(layout: store.Layout, session: str, *, cache_only: bool = False) -> dict:
@@ -156,17 +201,23 @@ def score(layout: store.Layout, session: str, *, cache_only: bool = False) -> di
                     report = runtime.run_runner(model, list(unique.values()), layout=layout, echo=lambda _: None)
                     counts[model_id] = {"cached": report.cached, "ran": report.ran, "failed": len(report.failed)}
             scores = {}
+            digits = {}
             for arm, entries in takes.items():
                 arm_scores, _, runners = screen.cached_scores(entries, True)
                 if runners != identities:
                     raise MultimodalError("evaluator identity changed")
                 scores[arm] = arm_scores
+                first = {r["takeID"] for r, item in zip(outcomes[arm], attempts, strict=True) if not item["repeat"]}
+                digits[arm] = digit_counts(layout, entries, first, registry, identities)
             if screen.git_value("rev-parse", "HEAD") != checkpoint or screen.git_value("status", "--porcelain"):
                 raise MultimodalError("checkout changed during evaluation")
             result = {"status": "diagnostic-only", "neverGates": True, "independentEvaluation": "NOT_ASSESSED",
                       "renderSHA256": store.sha256_file(directory / "render.json"), "scoredAtCommit": checkpoint,
                       "evaluatorSHA256": identities, "pairedOutcomes": paired, "runnerCounts": counts,
                       "perArm": {arm: summary(rows, scores[arm], attempts) for arm, rows in outcomes.items()},
+                      "firstDrawDigitGrouping": digits,
+                      "firstDrawCases": {arm: first_draw_cases(rows, scores[arm], attempts)
+                                         for arm, rows in outcomes.items()},
                       "firstDrawComparison": paired_metrics(outcomes, scores, attempts)}
             if not cache_only:
                 store.write_json_atomic(directory / "scores.json", {"summary": result, "scores": scores})

@@ -72,6 +72,15 @@ class BridgeTests(unittest.TestCase):
 
 
 class BridgeAnalysisTests(unittest.TestCase):
+    def test_digit_grouping_keeps_leading_zeroes_and_abstains_on_words(self):
+        from qc.bridge_analysis import _digit_grouping
+
+        for heard, status in [(None, "unavailable"), ("0 1 2", "sameUnits"), ("012", "sameDigitsRegrouped"),
+                              ("12", "differentDigits"), ("021", "differentDigits"), ("", "needsReview"),
+                              ("zero 1 2", "needsReview")]:
+            with self.subTest(status=status):
+                self.assertEqual(_digit_grouping("0 1 2", heard, "english"), status)
+
     def test_refusals_and_repeats_do_not_inflate_pair_count(self):
         from qc import bridge_analysis as analysis
 
@@ -80,12 +89,18 @@ class BridgeAnalysisTests(unittest.TestCase):
                     {"case": "second", "seedSet": 41, "repeat": 0}]
         rows = [{"outcome": "generated", "pcmSHA256": "abc", "takeID": k} for k in ("one", "two", "three")]
         other = [*rows[:2], {"outcome": "refused", "takeID": "three"}]
-        left = {k: {"errorRate": dict.fromkeys(models, 0.2)} for k in ("one", "two", "three")}
-        right = {k: {"errorRate": dict(zip(models, [0.1, 0.9]))} for k in ("one", "two")}
+        left: dict[str, dict] = {k: {"errorRate": dict.fromkeys(models, 0.2)} for k in ("one", "two", "three")}
+        right: dict[str, dict] = {k: {"errorRate": dict(zip(models, [0.1, 0.9]))} for k in ("one", "two")}
         summary = analysis.summary(other, right, attempts)
         self.assertEqual(summary["exactRepeatPCM"], 1)
         self.assertEqual(summary["split"], 2)
         self.assertEqual(summary["refused"], 1)
+        cases = analysis.first_draw_cases(other, right, attempts)
+        self.assertEqual(cases["first"]["split"], 1)
+        self.assertEqual(cases["second"]["refused"], 1)
+        left["one"]["speakerSimilarityWorstWindow"] = 0.75
+        right["one"]["speakerSimilarityWorstWindow"] = 0.5
+        right["one"]["speakerSimilarityLate"] = 0.5
         result = analysis.paired_metrics({"stable": rows, "candidate": other},
                                          {"stable": left, "candidate": right}, attempts)
         self.assertEqual(result["firstDraws"], 2)
@@ -93,6 +108,9 @@ class BridgeAnalysisTests(unittest.TestCase):
         self.assertEqual(result["errorRate"]["betterFamily"]["n"], 1)
         self.assertEqual(result["errorRate"][models[1]]["increased"], 1)
         self.assertIsNone(result["cloneSimilarity"]["meanDelta"])
+        self.assertEqual(result["cloneWorstWindow"]["meanDelta"], -0.25)
+        self.assertEqual(result["cloneLate"]["n"], 0)
+        self.assertIsNone(result["cloneLate"]["meanDelta"])
         self.assertIsNone(analysis._rates({"errorRate": {models[0]: 0.2}}))
 
     def test_omitted_or_reseeded_attempts_are_invalid(self):

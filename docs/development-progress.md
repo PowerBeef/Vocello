@@ -20,11 +20,11 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 30 of 40.** Validate the opt-in model-switch fixture
-  under whole-module optimization. The CLI cold cells unload on purpose.
-  Keep them separate from adjacent live switches. Continue with pipeline
-  startup, page advice, prompt tails, preview, memory, batching and hardware
-  qualification. Ask for a fresh wireless iPhone window before device work.
+- **Metal 4 item 31 of 40.** Check first-library indexing and defer only
+  the ten states that have no single-request use. Verify every pipeline,
+  failure recovery, first batch setup and cache hits. Continue in order
+  with page advice, prompt tails, preview, memory, batching and physical
+  hardware qualification. Ask for a fresh wireless iPhone window.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -334,6 +334,16 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   below 1 ms. The initial switch fixture `S9AWNfWo` passed its twenty
   requests, including wake and explicit unload. Its development build
   (`-Onone`) verifies behavior only. Keep that run out of performance claims.
+- **Item 30, live transitions.** On `5b0a64ec`, the optimized Mac
+  test `owJcCKte` retained its `-O` receipt and all 20 requests in
+  `17c00b51` matched the control codes and unmarked PCM for their mode.
+  Across four pairs per mode, the first code arrived a median 252 ms
+  earlier for Custom and 254 ms earlier for Design with an uninterrupted
+  switch than after an explicit unload. Median live tokenizer checks took
+  3.2–3.3 ms, compared with 253–254 ms to reopen. A single wake after
+  hibernation took 21.5 ms. This actor fixture uses four groups and
+  excludes host validation, publication and playback. The cold CLI matrix
+  still unloads as designed. No new hardware eligibility follows.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

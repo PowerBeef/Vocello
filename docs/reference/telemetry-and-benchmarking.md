@@ -1909,6 +1909,12 @@ cannot identify a particular mapped file or quantify its resident size.
 The startup section is absent for legacy records or incomplete sequences.
 Confirm any timing change with instrumentation disabled.
 
+An optional `compilation` object counts pipeline cache hits and successful
+creations during synchronous weight setup. Its elapsed and longest times
+measure host work to create the states, including validation. They are
+already included in `weights`. No value means that scope recorded no
+lookups. Later batch setup and GPU execution are outside this interval.
+
 ### 6.8 Derived KPIs (`derivedMetrics`)
 
 Use `Metal4GenerationBridge.computeDerivedMetrics` for the candidate. It uses unrounded

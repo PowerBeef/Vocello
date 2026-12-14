@@ -152,6 +152,15 @@ public final class Metal4TalkerBatchSession {
     public private(set) var isHibernated: Bool = false
 
     private let engine: Metal4TalkerEngine
+    // Required only by batch dispatch. Compile and validate once per runtime,
+    // before opening any slots or submitting work for the first batch.
+    private let batchQKVGemvPipes: [any MTLComputePipelineState]
+    private let batchQKNormRopeKVPipe: any MTLComputePipelineState
+    private let batchGQASDPAPipe: any MTLComputePipelineState
+    private let batchGQASDPADecodePipe: any MTLComputePipelineState
+    private let batchSamplePipe: any MTLComputePipelineState
+    private let batchCPFusedAttnPipe: any MTLComputePipelineState
+    private let batchCPSampleAndEmbedPipe: any MTLComputePipelineState
     private var slotOffsets: [Int]
     private var hasValidNextCodecEmbed: [Bool]
     private(set) var kvCapacity: Int = 0
@@ -229,6 +238,14 @@ public final class Metal4TalkerBatchSession {
         self.hasValidNextCodecEmbed = Array(repeating: false, count: batchSize)
 
         let runtime = engine.runtime
+        self.batchQKVGemvPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_qkv_gemv_r\($0)_f32") }
+        self.batchQKNormRopeKVPipe = try runtime.pipeline(named: "vocello_talker_batch_qk_norm_rope_kv_f32")
+        self.batchGQASDPAPipe = try runtime.pipeline(named: "vocello_talker_batch_gqa_sdpa_f32")
+        self.batchGQASDPADecodePipe = try runtime.pipeline(named: "vocello_talker_batch_gqa_sdpa_decode_f32")
+        self.batchSamplePipe = try runtime.pipeline(named: "vocello_talker_batch_sample_and_introspect_f32")
+        self.batchCPFusedAttnPipe = try runtime.pipeline(named: "vocello_talker_batch_cp_fused_qk_rope_kv_sdpa_f32")
+        self.batchCPSampleAndEmbedPipe = try runtime.pipeline(named: "vocello_talker_batch_cp_sample_and_embed_f32")
+
         let cfg = engine.configuration
         let kvElemBytes = (cfg.kvCachePrecision == .fp32) ? 4 : 2
         let passCount = cfg.numCodeGroups - 1
@@ -1199,7 +1216,7 @@ public final class Metal4TalkerBatchSession {
                     args.setAddress(talkerKCaches[lIdx].gpuAddress, index: 5)
                     args.setAddress(talkerVCaches[lIdx].gpuAddress, index: 6)
                     args.setAddress(talkerQKParamBuf.gpuAddress, index: 7)
-                    encoder.setComputePipelineState(engine.batchQKNormRopeKVPipe)
+                    encoder.setComputePipelineState(batchQKNormRopeKVPipe)
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
                         threadgroupsPerGrid: MTLSize(width: cfg.numQHeads + cfg.numKVHeads, height: 1, depth: activeSpan),
@@ -1212,7 +1229,7 @@ public final class Metal4TalkerBatchSession {
                     args.setAddress(talkerVCaches[lIdx].gpuAddress, index: 2)
                     args.setAddress(sdpaBuf.gpuAddress, index: 3)
                     args.setAddress(talkerSDPAParamBuf.gpuAddress, index: 4)
-                    encoder.setComputePipelineState(engine.batchGQASDPADecodePipe)
+                    encoder.setComputePipelineState(batchGQASDPADecodePipe)
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
                         threadgroupsPerGrid: MTLSize(width: cfg.numQHeads, height: 1, depth: activeSpan),
@@ -1260,7 +1277,7 @@ public final class Metal4TalkerBatchSession {
                 args.setAddress(introspectOutBuf.gpuAddress, index: 3)
                 args.setAddress(talkerSampleSlotsBuf.gpuAddress, index: 4)
                 args.setAddress(talkerSampleMetaBuf.gpuAddress, index: 5)
-                encoder.setComputePipelineState(engine.batchSamplePipe)
+                encoder.setComputePipelineState(batchSamplePipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
                     threadgroupsPerGrid: MTLSize(width: activeSpan, height: 1, depth: 1),
@@ -1344,7 +1361,7 @@ public final class Metal4TalkerBatchSession {
                             args.setAddress(cpVCaches[lIdx].gpuAddress, index: 6)
                             args.setAddress(cpSDPABuf.gpuAddress, index: 7)
                             args.setAddress(cpFusedAttnParamBuf.gpuAddress + UInt64(passIdx * 64), index: 8)
-                            encoder.setComputePipelineState(engine.batchCPFusedAttnPipe)
+                            encoder.setComputePipelineState(batchCPFusedAttnPipe)
                             encoder.setArgumentTable(args)
                             encoder.dispatchThreadgroups(
                                 threadgroupsPerGrid: MTLSize(width: cfg.cpNumKVHeads, height: 1, depth: activeSpan),
@@ -1359,7 +1376,7 @@ public final class Metal4TalkerBatchSession {
                             args.setAddress(cpKCaches[lIdx].gpuAddress, index: 5)
                             args.setAddress(cpVCaches[lIdx].gpuAddress, index: 6)
                             args.setAddress(cpQKParamBuf.gpuAddress + UInt64(passIdx * 64), index: 7)
-                            encoder.setComputePipelineState(engine.batchQKNormRopeKVPipe)
+                            encoder.setComputePipelineState(batchQKNormRopeKVPipe)
                             encoder.setArgumentTable(args)
                             encoder.dispatchThreadgroups(
                                 threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads + cfg.cpNumKVHeads, height: seqPerRow, depth: activeSpan),
@@ -1372,7 +1389,7 @@ public final class Metal4TalkerBatchSession {
                             args.setAddress(cpVCaches[lIdx].gpuAddress, index: 2)
                             args.setAddress(cpSDPABuf.gpuAddress, index: 3)
                             args.setAddress(cpSDPAParamBuf.gpuAddress + UInt64(passIdx * 64), index: 4)
-                            encoder.setComputePipelineState(engine.batchGQASDPAPipe)
+                            encoder.setComputePipelineState(batchGQASDPAPipe)
                             encoder.setArgumentTable(args)
                             encoder.dispatchThreadgroups(
                                 threadgroupsPerGrid: MTLSize(width: cfg.cpNumQHeads, height: seqPerRow, depth: activeSpan),
@@ -1435,9 +1452,9 @@ public final class Metal4TalkerBatchSession {
                         args.setAddress(nextEmb.addr, index: 6)
                         args.setAddress(nextDst, index: 7)
                         args.setAddress(cpSampleEmbedParamBuf.gpuAddress + UInt64(nextEmb.isF32 ? 64 : 0), index: 8)
-                        encoder.setComputePipelineState(engine.batchCPSampleAndEmbedPipe)
+                        encoder.setComputePipelineState(batchCPSampleAndEmbedPipe)
                     } else {
-                        encoder.setComputePipelineState(engine.batchSamplePipe)
+                        encoder.setComputePipelineState(batchSamplePipe)
                     }
                     encoder.setArgumentTable(args)
                     encoder.dispatchThreadgroups(
@@ -1759,7 +1776,7 @@ public final class Metal4TalkerBatchSession {
             args.setAddress(kBuf.gpuAddress, index: 11)
             args.setAddress(vBuf.gpuAddress, index: 12)
             args.setAddress(fusedParamAddr, index: 13)
-            encoder.setComputePipelineState(engine.batchQKVGemvPipes[tile - 1])
+            encoder.setComputePipelineState(batchQKVGemvPipes[tile - 1])
             encoder.setArgumentTable(args)
             encoder.dispatchThreadgroups(
                 threadgroupsPerGrid: MTLSize(width: (totalOut + 15) / 16, height: (rows + tile - 1) / tile, depth: 1),

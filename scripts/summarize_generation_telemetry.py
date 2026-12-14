@@ -577,6 +577,21 @@ def _startup_spans(profile: dict) -> dict | None:
     }
 
 
+def _pipeline_summary(data: object) -> dict | None:
+    if not isinstance(data, dict):
+        return None
+    hits, created = data.get("hits"), data.get("created")
+    elapsed, longest = data.get("elapsedMS"), data.get("longestMS")
+    if (type(hits) is not int or type(created) is not int
+            or not 0 <= hits <= 2**63 - 1 or not 0 <= created <= 2**63 - 1 or hits + created == 0):
+        return None
+    if (not isinstance(elapsed, (float, int)) or not isinstance(longest, (float, int))
+            or isinstance(elapsed, bool) or isinstance(longest, bool)
+            or not 0 <= longest <= elapsed <= sys.float_info.max or (created == 0 and elapsed != 0)):
+        return None
+    return {"hits": hits, "created": created, "elapsedMS": elapsed, "longestMS": longest}
+
+
 def metal_submission_summary(profile):
     """Independent timings in ms. Report the set of *observed* submissions.
     GPU execution can overlap encoding and waiting. It is never added to either.
@@ -619,6 +634,7 @@ def metal_submission_summary(profile):
     return {
         "attempted": profile.get("attempted"), "observed": observed, "waits": waits,
         "startup": _startup_spans(profile),
+        "compilation": _pipeline_summary(profile.get("compilation")),
         "selected": profile.get("framesSelected"), "frames": frames,
         "complete": (observed > 0 and observed == profile.get("attempted") == profile.get("timed")
                      and profile.get("feedbackErrors") == 0
@@ -661,6 +677,8 @@ def print_metal_timings(runs):
         status = "complete" if profile["complete"] else "INCOMPLETE"
         print(f"GPU {profile['observed']}/{profile['attempted']}  waits {profile['waits']}  "
               f"frames {profile['frames']}/{profile['selected']}  {status}")
+        if profile.get("compilation"):
+            print("Pipeline creation during model load", profile["compilation"])
         if startup := profile.get("startup"):
             spans = " ".join(f"{k}={v:.2f}" for k, v in startup["inclusiveMS"].items())
             print(f"First code {startup['firstCodeMS']:.2f} ms from request, inclusive spans (ms) {spans}")

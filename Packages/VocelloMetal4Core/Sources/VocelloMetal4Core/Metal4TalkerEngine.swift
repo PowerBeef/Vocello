@@ -515,17 +515,10 @@ public final class Metal4TalkerEngine {
     // Weight-sharing B=1..4 batched decode pipelines (specialized for R = 1, 2, 3, 4; zero spills)
     let batchQ4GemvPipes: [any MTLComputePipelineState]
     let batchQ8GemvPipes: [any MTLComputePipelineState]
-    let batchQKVGemvPipes: [any MTLComputePipelineState]
     let batchDenseGemvPipes: [any MTLComputePipelineState]
     let batchQ4GateUpSwigluPipes: [any MTLComputePipelineState]
-    let batchQKNormRopeKVPipe: any MTLComputePipelineState
-    let batchGQASDPAPipe: any MTLComputePipelineState
-    let batchGQASDPADecodePipe: any MTLComputePipelineState
     let batchEmbedDensePipe: any MTLComputePipelineState
     let batchSumCodecEmbedsPipe: any MTLComputePipelineState
-    let batchSamplePipe: any MTLComputePipelineState
-    let batchCPFusedAttnPipe: any MTLComputePipelineState
-    let batchCPSampleAndEmbedPipe: any MTLComputePipelineState
 
     #if os(iOS)
     private static let maxPooledPrefillSeqLen = 256
@@ -659,17 +652,10 @@ public final class Metal4TalkerEngine {
 
         self.batchQ4GemvPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_q4_gemv_r\($0)_f32") }
         self.batchQ8GemvPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_q8_gemv_r\($0)_f32") }
-        self.batchQKVGemvPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_qkv_gemv_r\($0)_f32") }
         self.batchDenseGemvPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_dense_gemv_r\($0)_f32") }
         self.batchQ4GateUpSwigluPipes = try (1 ... 4).map { try runtime.pipeline(named: "vocello_talker_batch_q4_gate_up_swiglu_gemv_r\($0)_f32") }
-        self.batchQKNormRopeKVPipe = try runtime.pipeline(named: "vocello_talker_batch_qk_norm_rope_kv_f32")
-        self.batchGQASDPAPipe = try runtime.pipeline(named: "vocello_talker_batch_gqa_sdpa_f32")
-        self.batchGQASDPADecodePipe = try runtime.pipeline(named: "vocello_talker_batch_gqa_sdpa_decode_f32")
         self.batchEmbedDensePipe = try runtime.pipeline(named: "vocello_talker_batch_embed_dense_f32")
         self.batchSumCodecEmbedsPipe = try runtime.pipeline(named: "vocello_talker_batch_sum_codec_embeds_f32")
-        self.batchSamplePipe = try runtime.pipeline(named: "vocello_talker_batch_sample_and_introspect_f32")
-        self.batchCPFusedAttnPipe = try runtime.pipeline(named: "vocello_talker_batch_cp_fused_qk_rope_kv_sdpa_f32")
-        self.batchCPSampleAndEmbedPipe = try runtime.pipeline(named: "vocello_talker_batch_cp_sample_and_embed_f32")
 
         let baseAddr = mapped.buffer.gpuAddress
 

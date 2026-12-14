@@ -842,6 +842,41 @@ final class TalkerMetal4Tests: XCTestCase {
 
     // MARK: - Synthetic Fixture B (0.6B-Style No MTP + F32 Norms/Embeds/Biases)
 
+    func testMissingBatchOnlyKernelFailsOnSessionCreationAndLeavesSingleRequestsIntact() throws {
+        let missing = "vocello_talker_batch_cp_sample_and_embed_f32"
+        let runtime = try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") {
+            $0.replacingOccurrences(of: missing, with: "unavailable_batch_sample_and_embed_f32")
+        }
+        let url = try Self.writeSyntheticTalker(withMTP: false, seed: Self.synthBSeed)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let engine = try Metal4TalkerEngine(
+            weightsURL: url, runtime: runtime, mropeSection: [4, 2, 2],
+            codecEosTokenId: 50, codecVocabSize: 48, kvCachePrecision: .fp32
+        )
+        let input = try engine.embedTextProjected(tokenIDs: Self.textIDs)
+        let expected = try engine.talkerForward(inputEmbeddings: input, seqLen: Self.textIDs.count)
+        engine.resetState()
+        let profile = Metal4SubmissionProfile(originUptime: Metal4SubmissionProfile.now(), sampleFrames: false)
+        let before = runtime.attachedResidencySetCount
+        XCTAssertThrowsError(try runtime.observingCompilation(profile) {
+            try engine.makeBatchSession(batchSize: 2)
+        }) { error in
+            guard case Metal4Error.missingShaderFunction(let name) = error else {
+                return XCTFail("Expected missing batch shader")
+            }
+            XCTAssertEqual(name, missing)
+        }
+        let recorded = try XCTUnwrap(profile.snapshot().compilation)
+        XCTAssertEqual(recorded.created, 9)
+        XCTAssertEqual(runtime.attachedResidencySetCount, before)
+        XCTAssertFalse(runtime.hasInFlightSubmissions)
+        XCTAssertThrowsError(try engine.makeBatchSession(batchSize: 2))
+        XCTAssertEqual(profile.snapshot().compilation, recorded)
+        let actual = try engine.talkerForward(inputEmbeddings: input, seqLen: Self.textIDs.count)
+        XCTAssertEqual(actual.0.map(\.bitPattern), expected.0.map(\.bitPattern))
+        XCTAssertEqual(actual.1.map(\.bitPattern), expected.1.map(\.bitPattern))
+    }
+
     func testSyntheticTalkerWithoutMTPAndF32WeightsMatchesMLXCPUGolden() throws {
         let runtime = try TestMetal4Runtime.make()
         let url = try Self.writeSyntheticTalker(withMTP: false, seed: Self.synthBSeed)
@@ -1542,6 +1577,38 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertEqual(Array(frames.prefix(3)), expectedFirst3)
         XCTAssertEqual(frames.map { $0[0] }, [366, 509, 955, 955, 485, 485])
 
+        // Account for the cost moved to the first batch before claiming a
+        // single-request startup win. Keep setup separate from GPU inference.
+        for attempt in 0 ..< 3 {
+            try autoreleasepool {
+                let start = Metal4SubmissionProfile.now()
+                let profile = Metal4SubmissionProfile(originUptime: start, sampleFrames: false)
+                let session = try runtime.observingCompilation(profile) {
+                    try eng.makeBatchSession(batchSize: 2)
+                }
+                let elapsed = (Metal4SubmissionProfile.now() - start) * 1_000
+                let counts = try XCTUnwrap(profile.snapshot().compilation)
+                XCTAssertEqual(counts.created, attempt == 0 ? 10 : 0)
+                XCTAssertEqual(counts.hits, attempt == 0 ? 0 : 10)
+                XCTAssertLessThanOrEqual(counts.elapsedMS, elapsed)
+                for slot in 0 ..< 2 {
+                    let first = try session.prefillSlot(slot, inputEmbeddings: prefill, seqLen: 32, allowsEOS: false)
+                    XCTAssertEqual(first.codes, frames[0])
+                }
+                let step = try session.decodeBatchStep(inputs: [
+                    .init(nextTextEmbed: trailRows[0], talkerSampling: .greedy(), subtalkerSampling: .greedy(),
+                          stepIndex: 1, allowsEOS: false),
+                    .init(nextTextEmbed: trailRows[0], talkerSampling: .greedy(), subtalkerSampling: .greedy(),
+                          stepIndex: 1, allowsEOS: false),
+                ])
+                for result in step { XCTAssertEqual(try XCTUnwrap(result).codes, frames[1]) }
+                TestMetal4Runtime.writeRecord(
+                    "[BATCH_SETUP] index=\(attempt) created=\(counts.created) hits=\(counts.hits)"
+                        + " compileMS=\(counts.elapsedMS) totalMS=\(elapsed)"
+                )
+            }
+        }
+
         // Verify real 1.7B (headDim=128) 8-simdgroup Split-K FlashDecoding decode (totalKeys >= 64)
         // matches whole-sequence prefill logits within FP32 tolerance.
         eng.resetState()
@@ -1707,7 +1774,19 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertEqual(b1.codes, a1.codes, "Decode step with 8-byte-aligned F32 normW + odd vocab must match 16-byte-aligned")
 
         // Also verify B=2 batch path on 8-byte-aligned F32 weights + odd vocab.
-        let batch = try eng8.makeBatchSession(batchSize: 2, cacheMode: .linear)
+        let before = runtime.validatedPipelineCount
+        let profile = Metal4SubmissionProfile(originUptime: Metal4SubmissionProfile.now(), sampleFrames: false)
+        let batch = try runtime.observingCompilation(profile) {
+            try eng8.makeBatchSession(batchSize: 2, cacheMode: .linear)
+        }
+        XCTAssertEqual(runtime.validatedPipelineCount, before + 10)
+        XCTAssertEqual(profile.snapshot().compilation?.created, 10)
+        try runtime.observingCompilation(profile) {
+            _ = try eng8.makeBatchSession(batchSize: 3, cacheMode: .linear)
+        }
+        XCTAssertEqual(profile.snapshot().compilation?.hits, 10)
+        XCTAssertEqual(runtime.validatedPipelineCount, before + 10)
+        XCTAssertGreaterThan(try XCTUnwrap(profile.snapshot().compilation?.elapsedMS), 0)
         let pf0 = try batch.prefillSlot(0, inputEmbeddings: prompt, seqLen: 3, allowsEOS: false)
         _ = try batch.prefillSlot(1, inputEmbeddings: prompt, seqLen: 3, allowsEOS: false)
         XCTAssertEqual(pf0.codes, b0.codes)

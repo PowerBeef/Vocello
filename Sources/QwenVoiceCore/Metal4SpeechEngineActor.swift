@@ -271,12 +271,14 @@ actor Metal4SpeechEngineActor {
             audioSealWeightsURL: nil
         )
         timing?.mark(.weightsBegin)
-        let loaded = try Metal4Qwen3Synthesizer(
-            modelDirectory: desired.modelDirectory,
-            tokenizer: tokenizer,
-            runtime: rt,
-            options: options
-        )
+        let loaded = try rt.observingCompilation(timing) {
+            try Metal4Qwen3Synthesizer(
+                modelDirectory: desired.modelDirectory,
+                tokenizer: tokenizer,
+                runtime: rt,
+                options: options
+            )
+        }
         timing?.mark(.weightsEnd)
         do {
             try Task.checkCancellation()

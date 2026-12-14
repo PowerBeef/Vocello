@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-13
+reviewed: 2026-12-14
 summary: Swift 6 and Metal 4 performance on main, from host isolation, command submission and mapped weights to measurement, profiling, memory qualification and promotion.
 sourceOfTruth:
   - project.yml
@@ -113,6 +113,20 @@ owns the device, `MTL4CommandQueue`, shared event, residency sets and compute pi
 Products load `VocelloMetal4Shaders.bundle/default.metallib` compiled by the Xcode bundle
 target. An explicit shader directory is a standalone test facility. A missing product
 library is a packaging failure. Do not add a runtime source compiler to a product.
+
+On a model switch, the actor can lend the next load one live tokenizer.
+Reuse requires both the source digest and a verified v1 cache digest. A
+direct model tokenizer, a miss or repair, hibernation, unload and runtime
+retirement end that opportunity. Never change merge rules to save setup
+time. The role projection and the independent codec prefix lookup share a
+submission without changing the projection row count.
+
+The runtime indexes the first library owning each function. Ten compute
+states used only in batched decoding are requested when the first batch
+session is built. The single path still needs the small-row and embedding
+pipelines. Include first session creation when measuring batch startup.
+The package suite compiles every available supported pipeline. Its missing
+shader test also checks that a failed batch leaves single requests usable.
 
 ### Submission and resource lifetime
 

@@ -49,6 +49,20 @@ def test_metal_profiles_report_partial_coverage_and_overlap_without_summing():
     assert sgt.metal_submission_summary(None) is None
 
 
+def test_pipeline_summary_requires_whole_counts_and_bounded_durations():
+    sample = {"created": 10, "hits": 4, "elapsedMS": 1.4, "longestMS": 0.5}
+    p = {"submissions": [], "compilation": {**sample, "unrelated": 7}}
+    report = sgt.metal_submission_summary(p)
+    assert report is not None and report["compilation"] == sample
+    assert sgt._pipeline_summary(dict(sample, created=0, longestMS=0, elapsedMS=0)) is not None
+    for key, value in (("hits", False), ("created", 1.5), ("created", 0), ("created", -1),
+                       ("hits", 2**63), ("elapsedMS", 10**500), ("longestMS", 2), ("longestMS", -1),
+                       ("longestMS", float("inf")), ("elapsedMS", float("nan")), ("elapsedMS", False)):
+        assert sgt._pipeline_summary({**sample, key: value}) is None
+    for absent in (None, {}, [], {"created": 1}):
+        assert sgt._pipeline_summary(absent) is None
+
+
 def test_startup_reports_inclusive_intervals_and_rejects_bad_clocks():
     stamps = ["loadBegin", "tokenizerBegin", "tokenizerEnd", "weightsBegin", "weightsEnd", "residencyEnd",
               "loadEnd", "wakeBegin", "wakeEnd", "promptBegin", "tokenizeBegin", "tokenizeEnd",

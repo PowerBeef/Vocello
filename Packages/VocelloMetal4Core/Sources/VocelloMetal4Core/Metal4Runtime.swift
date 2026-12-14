@@ -80,6 +80,7 @@ public final class Metal4SubmissionProfile: Sendable {
 
     public struct Report: Hashable, Codable, Sendable {
         public fileprivate(set) var startup: [Startup]?
+        public fileprivate(set) var compilation: Compilation?
         public fileprivate(set) var submissions: [Submission] = []
         public fileprivate(set) var attempted = 0
         public fileprivate(set) var feedbackErrors = 0
@@ -88,6 +89,28 @@ public final class Metal4SubmissionProfile: Sendable {
         public fileprivate(set) var framesSelected = 0
         public fileprivate(set) var framesTimed = 0
         public let requestedTimestampHeap: Bool
+    }
+
+    public struct Compilation: Hashable, Codable, Sendable {
+        public fileprivate(set) var hits = 0
+        public fileprivate(set) var created = 0
+        public fileprivate(set) var elapsedMS = 0.0
+        public fileprivate(set) var longestMS = 0.0
+    }
+
+    fileprivate func recordPipeline(start: TimeInterval?) {
+        let elapsed = start.map { (Self.now() - $0) * 1_000 }
+        report.withLock { summary in
+            var counts = summary.compilation ?? Compilation()
+            if let elapsed {
+                counts.created += 1
+                counts.elapsedMS += elapsed
+                counts.longestMS = max(counts.longestMS, elapsed)
+            } else {
+                counts.hits += 1
+            }
+            summary.compilation = counts
+        }
     }
 
     private let origin: TimeInterval
@@ -454,7 +477,8 @@ public final class Metal4Runtime {
     private var slots: [SubmissionSlot]
     private var nextSlotIndex: Int = 0
     private let compiler: any MTL4Compiler
-    private let libraries: [any MTLLibrary]
+    private let functionOwners: [String: any MTLLibrary]
+    private var compilationObserver: Metal4SubmissionProfile?
     private let sharedEvent: any MTLSharedEvent
     private let feedbackTracker = CommitFeedbackTracker()
     private var eventValue: UInt64 = 0
@@ -508,7 +532,15 @@ public final class Metal4Runtime {
             precompiledLibraryURL: precompiledLibraryURL,
             shaderSourceDirectoryURL: shaderSourceDirectoryURL
         )
-        self.libraries = loadedLibraries.libraries
+        // Keep the same first-library precedence for duplicate names. Enumerating
+        // MTLLibrary.functionNames again on every pipeline miss is avoidable.
+        var owners: [String: any MTLLibrary] = [:]
+        for library in loadedLibraries.libraries {
+            for name in library.functionNames where owners[name] == nil {
+                owners[name] = library
+            }
+        }
+        self.functionOwners = owners
         self.shaderLibrarySource = loadedLibraries.source
 
         guard let event = resolvedDevice.makeSharedEvent() else {
@@ -539,11 +571,18 @@ public final class Metal4Runtime {
     }
 
     public func availableFunctionNames() -> [String] {
-        var names = Set<String>()
-        for lib in libraries {
-            names.formUnion(lib.functionNames)
-        }
-        return names.sorted()
+        functionOwners.keys.sorted()
+    }
+
+    /// Serial, synchronous scope. The async tokenizer load is outside this
+    /// interval and keeps no borrowed compiler observer across suspension.
+    public func observingCompilation<Result>(
+        _ observer: Metal4SubmissionProfile?, _ load: () throws -> Result
+    ) rethrows -> Result {
+        let previous = compilationObserver
+        compilationObserver = observer
+        defer { compilationObserver = previous }
+        return try load()
     }
 
     public func memorySnapshot() -> Metal4MemorySnapshot {
@@ -562,11 +601,13 @@ public final class Metal4Runtime {
 
     public func pipeline(named name: String) throws -> any MTLComputePipelineState {
         if let cached = pipelines[name] {
+            compilationObserver?.recordPipeline(start: nil)
             return cached
         }
-        guard let ownerLibrary = libraries.first(where: { $0.functionNames.contains(name) }) else {
+        guard let ownerLibrary = functionOwners[name] else {
             throw Metal4Error.missingShaderFunction(name)
         }
+        let start = compilationObserver == nil ? nil : Metal4SubmissionProfile.now()
         let fnDesc = MTL4LibraryFunctionDescriptor()
         fnDesc.library = ownerLibrary
         fnDesc.name = name
@@ -589,6 +630,7 @@ public final class Metal4Runtime {
         )
         peakStaticThreadgroupBytes = max(peakStaticThreadgroupBytes, state.staticThreadgroupMemoryLength)
         pipelines[name] = state
+        compilationObserver?.recordPipeline(start: start)
         return state
     }
 

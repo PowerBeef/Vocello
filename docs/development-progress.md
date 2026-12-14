@@ -20,7 +20,17 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 13, 2026 · `R400-09` remains in flight
 
-- **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. Local `main` carries
+- **Paused at Metal 4 item 20 of 40.** The checkpoint is `26a60575`.
+  Items 1–19 have results or documented limits. When development resumes,
+  compare the frame ownership and projection changes in `a44f76bc` against
+  `c76f1415` on a quiet Mac. Alternate three ordinary and three GPU feedback
+  runs using the same eleven requests and gate seed. Verify the audio and
+  generated work before comparing CPU profiles or keeping the changes.
+  Items 21–27 have test-only alternatives. Repeat the predictor rank test
+  first and verify any gain in complete requests. Items 28–40 remain open
+  for streaming history, startup, preview, weight mapping, batching and
+  physical device qualification. Ask for a fresh wireless testing window.
+- **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
   The local iOS purchase probe stopped on `preexistingLocalTransactions`. The maintainer owns
@@ -206,9 +216,9 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   Mac memory attempt (`a93be224`) passed Fast QC on all eleven requests but
   failed evidence validation. During a model-load boundary the uptime and
   elapsed clocks disagreed about sample order by 24,083 ns. Keep this run
-  excluded. Derive both timestamps from one reading. Verify a new run at the
-  same seed before drawing conclusions. Private CPU, Metal and memory
-  profiles now use the gate seed for controlled comparisons.
+  excluded. The sampler now derives both timestamps from one reading.
+  Private CPU, Metal and memory profiles now use the gate seed for
+  controlled comparisons.
 - **Clock repeat and long references at `c76f1415`.** The corrected sampling
   passed memory qualification (`030ca365`, `97ed5367`, `ea25e370`). All
   eleven requests per run matched the `40e12d04` control. The three feedback
@@ -222,12 +232,20 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   still exceeded its extraction peak.
 - **Decode experiments.** Time Profiler failed to finish writing `83c68493`.
   The repeat `4e5b00bc` verified the exact process and four fixed-seed takes
-  against the control. Of 829 sampled CPU milliseconds, 551 were below
-  tokenizer loading. These samples include cold startup. For decode, test
-  immutable frame owners by history generation and precompute fused projection
-  metadata. Compare full takes, feedback timings and the controls before
-  keeping either change. The ranking, normalization, attention, projection
-  and Mimi alternatives live in installed tests only.
+  against the control. Tokenizer loading accounted for 551 of 829 sampled
+  CPU milliseconds across one cold and three warm takes. At `a44f76bc`,
+  all 96 tests passed in `clzF7iZk`, but XCTest output split several
+  timing records and one digest. Exclude that log from comparisons.
+  At `26a60575`, each record is written in one operation. The repeat
+  `Qk3Ol5pq` passed 96 of 96 installed and synthetic tests. All 76 code
+  groups and six decoder schedules matched `40e12d04` (`E4wSM6Jk`),
+  including the restored tail. These results cover the package only.
+  The earlier wireless results apply to `1b16079d`. Keep the existing iOS
+  requirements and the independent QC limits.
+- **Local validation.** From `2c2d2863`, edits confined to the Metal package
+  Swift tests and their receipt use the full synthetic suite, lint, privacy
+  and contract checks. Engine source changes still run the host checks and
+  builds. Push CI is unchanged. See the [daily loop](reference/development-workflow.md#daily-loop).
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

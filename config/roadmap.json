@@ -180,12 +180,12 @@
     {
       "id": "R400-09",
       "plan": "release-4-0-2026-12",
-      "title": "Vocello 4.0.0 version bump, release notes, and full Mac + physical-iPhone promotion qualification",
+      "title": "Verify Metal 4 changes and qualify Vocello 4.0.0 build 37 on Mac and physical iPhone",
       "status": "in-flight",
       "blockedBy": [
         "R400-08"
       ],
-      "gate": "Remove the temporary v4.0 branch exception from commit lint, set 4.0.0 build 37, prepare docs/releases/v4.0.0.md and update candidateRelease in the public product facts. Complete deterministic and source-bound Mac and physical iPhone checks before requesting release tags. Require an authorized main push, green CI on the candidate and explicit tag approval. Validate promotion evidence for each exact tag before public Mac distribution or iOS App Review.",
+      "gate": "Confirm removal of the temporary v4.0 branch exception from commit lint, 4.0.0 build 37 in project.yml, release notes in docs/releases/v4.0.0.md and the matching candidateRelease version in the public product facts. Review the [Metal 4 checkpoint](development-progress.md#resume-now). Complete deterministic and source-bound checks on Mac and physical iPhone. Require an authorized main push, green CI on the candidate and explicit approval before tagging. Validate promotion evidence for each exact tag before public Mac distribution or iOS App Review.",
       "sourceOfTruth": [
         "project.yml",
         "config/public-product-facts.json",
@@ -198,7 +198,7 @@
         "iphone"
       ],
       "updated": "2026-12-13",
-      "notes": "Local main carries 4.0.0 (37) and draft release notes. Metal 4 and the FP16 Mimi v2 cache passed RF-57 (144/144). CI 48915651571 and earlier Mac and iPhone qualification apply to prior commits. The Dec 12–13 review addressed 55 of 56 findings locally. RF-57 rejected 96 additional tokenizer merges when gross failures rose from 26 to 85. 27298d3a retained the original tokenizer. Paired wireless iPhone probes passed at 3ed96b4c and 8126d3d1. Mac batch, recovery and long-form passed at b771e77f and 623c31ec. See docs/development-progress.md for receipts and remaining gates. Keep 4.0 on hold for exact-source qualification including purchases after maintainer cleanup of local StoreKitTest transactions and authorized model delivery checks. No release, push or tag authorized. After the clock repair, c76f1415 matched the 11 memory cases, 29 stage comparisons and three long Clone schedules. The 49.28 s reference reduced peak Metal allocations by another 203–267 MiB with a transcript on Apple10. Continue decode comparisons before retaining changes. Keep current hardware eligibility."
+      "notes": "Vocello 4.0.0 build 37 and its draft notes are in place. Public stable stays 3.2.1. The Dec 12–13 project review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. The later Metal 4 review reached item 20 of 40. At c76f1415 the 11 memory cases, 29 stage comparisons and three long Clone schedules matched. At 26a60575 all 96 installed and synthetic tests passed with exact codes and six decoder schedules. Next compare item 20 frame ownership and projection metadata against c76f1415 on Mac. Items 21–27 have test-only probes. Items 28–40 still need implementation decisions. Keep the iOS hardware floor unchanged. The four wireless iPhone comparisons belong to 1b16079d. See docs/development-progress.md for evidence and limits. Remaining gates include exact-source CI and Mac and iPhone qualification, purchase checks after maintainer cleanup of local StoreKitTest transactions, authorized model delivery checks and missing audio quality calibration. The checkpoint push does not approve a release or tag."
     },
     {
       "id": "RF-06",

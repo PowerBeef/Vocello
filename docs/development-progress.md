@@ -20,6 +20,24 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
+- **Audit follow-up.** At `619935de` the Mac host suites, CLI checks and
+  unsigned iOS build and executable scan passed. The 88 synthetic Metal
+  tests include direct attention checks at lengths 1–8 and more top-50
+  temperatures. Streaming already hands off marking to publication.
+  The serial GPU waiter is protected through signal consumption. Keep
+  the hardware and temperature dispatch gates. Verify the older families
+  on actual hardware before enabling the specialized paths.
+- **Cached QC at `9abf35a3`.** On the two selected Japanese draws, all
+  four recognizers reported higher error on 4.0 for both sentences even
+  across alternative optimal cuts. On eight fresh draws the first sentence
+  was higher once, lower three times and inconclusive four times. The
+  second was higher once and inconclusive seven times. Keep the original
+  draws separate. In the two original Mac screens the source punctuation
+  check found 47 missing pause excerpts on scripts with possible sentence
+  or phrase boundaries. Of the others, 85 had no interior punctuation
+  or symbols and 17 were ambiguous. No exemptions. The two Mac and one
+  iOS language gate still returned 4. Use the existing private listening
+  session before considering any calibration or sample changes.
 - **Next audio checks.** [Select the smallest check](reference/qc.md#choose-the-smallest-audio-check)
   for the change. The new coverage summary explains all 149 missing inputs
   without another model run. There were 143 short gaps and six without an
@@ -118,9 +136,11 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   longer than the first ten warm takes. iOS reported a serious thermal
   state during 22 takes, including all of the final 20. Replay locally with
   `python3 scripts/ios_endurance_report.py ios-engine-20261214-154712-b110b0e0`.
-  No further 17 Pro run is queued.
+  The marking interval increased by 0.20 s and prefill by 0.24 s versus
+  10.53 s more decode time. No further 17 Pro run is queued.
   Keep the playback schedule and the public hardware floor. The
-  iPhone 15 Pro and a designated regular iPhone 15 still need
+  supported minimum (iPhone 15 Pro) and the internal A16 experiment
+  (designated regular iPhone 15) still need
   separate physical evidence, including sustained runs, playback,
   pressure recovery, energy, quality and distribution checks.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
@@ -692,6 +712,14 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   15.28 ms for Talker, 0.095 ms for sampling and 13.27 ms for the
   predictor. The three instrumented takes reproduced the ordinary
   Built-in Voice output. Use ordinary runs for performance comparisons.
+- **Offline timing replay.** Both instrumented takes above cover 122
+  adjacent pairs of decode submissions. In feedback and counter order,
+  median uncovered queue time was 0.357 and 0.342 ms. For nine pairs
+  immediately following Mimi it was 3.084 and 3.038 ms, versus 0.336
+  and 0.334 ms for 112 pairs following another decode. One pair followed
+  prefill. Investigate the handoff at chunk boundaries before changing
+  submission depth. CPU wait includes GPU work. These two observations
+  do not support a general saving of 1.5–2.5 ms per frame.
 - **Retained memory.** All nine requests in `92a3e70b` passed.
   Both retention gates measured zero maximum positive growth relative
   to the first end reading in each mode. The highest sampled charge was

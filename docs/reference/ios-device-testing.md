@@ -231,6 +231,15 @@ on the same device. For comparison against a separate uninstrumented take,
 verify its request, final PCM and delivery independently. The diagnostic
 run alone cannot establish a speedup, energy saving or quality pass.
 
+For a retained feedback or counter take, run
+`python3 scripts/ios_endurance_report.py RUN_ID --submissions`.
+This rechecks the observation and its inputs offline. It sorts submissions
+by GPU start, then measures the gap between consecutive decode submissions
+after accounting for any earlier overlapping work. The time before commit
+is a subset of that gap. The report separates pairs immediately following
+Mimi from uninterrupted sequences of decode calls. Neither a queue gap
+nor CPU wait time measures recoverable time on the whole GPU.
+
 ### Local endurance measurements
 
 Run the short, unforced comparison first. Keep `--observe` off for endurance. Reserve a separate unlocked phone window
@@ -298,7 +307,8 @@ returns exit 2. Preserve the original files and check the recording
 revision if the validation rules have changed.
 
 The four blocks count warm takes from 1 through 40. RTF includes telemetry
-sync. Compare mean wall and decode times, time to first chunk, average
+sync. Compare mean wall, prefill and decode times, the interval between
+engine memory samples bracketing marking, time to first chunk, average
 peak process footprint and Metal allocation, and minimum headroom.
 Footprint and Metal allocation overlap. Do not add them. The thermal groups
 use each warm take's worst sampled state. Warning and pressure totals

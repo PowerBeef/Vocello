@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay one retained local iPhone endurance run without a phone or publication."""
+"""Replay a retained iPhone endurance or submission timing run without a phone or publication."""
 from __future__ import annotations
 
 import argparse
@@ -24,7 +24,7 @@ def require(condition: bool) -> None:
         raise ValueError("inconsistent endurance evidence")
 
 
-def replay(run_id: str) -> Record:
+def replay(run_id: str, *, submissions: bool = False) -> Record:
     """Reconstruct the measured values from the frozen inputs before grouping."""
     require(re.fullmatch(r"ios-engine-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}", run_id) is not None)
     base = RUNS / run_id
@@ -37,6 +37,7 @@ def replay(run_id: str) -> Record:
     proof = record["evidence"]
     source = record["source"]
     probe = manifest["localHardwareProbe"]
+    count = 1 if submissions else 41
     require(
         sentinel["runID"] == manifest["runID"] == run["id"] == run_id
         and sentinel["status"] == "ok" and manifest["status"] == run["status"] == "passed"
@@ -46,8 +47,8 @@ def replay(run_id: str) -> Record:
         and PROBE_MODELS[probe] == sentinel["machineIdentifier"] == record["hardware"]["modelIdentifier"]
         and proof["validatorPassed"] is True and proof["memoryQualified"] is True
         and proof["crashDeltaPassed"] is True and manifest["crashDeltaPassed"] is True
-        and manifest["expectedTakeCount"] == manifest["actualTakeCount"] == 41
-        and proof["expectedTakeCount"] == proof["actualTakeCount"] == 41
+        and manifest["expectedTakeCount"] == manifest["actualTakeCount"] == count
+        and proof["expectedTakeCount"] == proof["actualTakeCount"] == count
         and source == evidence.load_json(base / "benchmark-source.json")["source"]
         and source["dirty"] is False and source["fingerprintsMatch"] is True
         and re.fullmatch(r"[a-f0-9]{40}", source["commit"]) is not None
@@ -56,11 +57,16 @@ def replay(run_id: str) -> Record:
     require(evidence.digest_file(wav) == sentinel["outputEvidence"]["sha256"])
     inputs = evidence._ios_sentinel_takes(sentinel)
     ids = [item["generationID"] for item in inputs]
-    require(len(ids) == 41 and all(re.fullmatch(r"[a-fA-F0-9-]{36}", key) for key in ids))
+    require(len(ids) == count and all(re.fullmatch(r"[a-fA-F0-9-]{36}", key) for key in ids))
     rows = evidence.rows_by_generation(evidence.load_engine_rows(diag), ids)
-    for row in rows:
+    for item, row in zip(inputs, rows, strict=True):
         evidence.successful_row(row)
-    require(not evidence.uses_forced_memory_profile(rows) and not evidence.armed_runtime_overrides(rows))
+        # Single-take sentinels leave the warm state to the engine.
+        item["warmState"] = item.get("warmState") or row["warmState"]
+        item["modelID"] = row["modelID"]
+    expected = ["QWENVOICE_METAL4_TIMING"] if submissions else []
+    require(not evidence.uses_forced_memory_profile(rows)
+            and evidence.armed_runtime_overrides(rows) == manifest.get("armedRuntimeOverrideKeys", []) == expected)
     evidence.validate_probe_limits(probe, rows)
     evidence.verify_probe_conditioning(sentinel, rows, audio_only=False)
     apps = evidence.correlated_ios_app_rows(diagnostics=diag, engine_rows=rows, takes=inputs, run_id=run_id)
@@ -82,14 +88,69 @@ def replay(run_id: str) -> Record:
         for i, (item, row) in enumerate(zip(inputs, rows, strict=True), 1)
     ]
     evidence.apply_memory_qualification(takes, memory)
-    summary = evidence.endurance_observation(sentinel, rows, memory)
     for actual, saved in (
         (observations, evidence.load_json(base / "memory-observations.json")),
         (takes, record["takes"]),
-        (summary, evidence.load_json(base / "endurance.json")),
     ):
         require(evidence.canonical_bytes(actual) == evidence.canonical_bytes(saved))
-    return {"runID": run_id, "sourceCommit": source["commit"], "probe": probe, **breakdown(summary, takes)}
+    identity = {"runID": run_id, "sourceCommit": source["commit"], "probe": probe}
+    if submissions:
+        saved = manifest["localMetal4Observation"]
+        require(saved["kind"] in ("feedback", "counters"))
+        actual = evidence.probe_observation(saved["kind"], diag / "device-diagnostics-done.json", sentinel, rows)
+        require(evidence.canonical_bytes(actual) == evidence.canonical_bytes(saved))
+        return {**identity, "instrumentation": saved["kind"],
+                **submission_gaps(rows[0]["metal4SubmissionProfile"]["submissions"])}
+    summary = evidence.endurance_observation(sentinel, rows, memory)
+    require(evidence.canonical_bytes(summary) == evidence.canonical_bytes(evidence.load_json(base / "endurance.json")))
+    for take, row, item_memory in zip(takes, rows, memory, strict=True):
+        if item_memory.observations is None:
+            raise ValueError("missing memory timing boundaries")
+        take["metrics"].update(stage_times(row, item_memory.observations, take["durationSeconds"]))
+    return {**identity, **breakdown(summary, takes)}
+
+
+def stage_times(row: Record, observations: Record, seconds: float) -> Record:
+    boundaries = observations["boundaries"]
+    start, end = (boundaries[key] for key in ("before_marking", "after_marking"))
+    require(all(x["layer"] == "engine" and x["kind"] == "boundary"
+                and type(x["elapsedNS"]) is int for x in (start, end)))
+    require(0 <= start["elapsedNS"] <= end["elapsedNS"])
+    marking = (end["elapsedNS"] - start["elapsedNS"]) / 1_000_000
+    prefill = row["timingsMS"]["metal4_prefill_ms"]
+    require(type(prefill) is int and 0 <= prefill <= seconds * 1000 and marking <= seconds * 1000)
+    return {"markingMS": marking, "prefillMS": prefill}
+
+
+def submission_gaps(submissions: list[Record]) -> Record:
+    """Measure uncovered time between adjacent decode submissions on this queue only."""
+    gaps: list[float] = []
+    before_commit: list[float] = []
+    covered_until = 0.0
+    by_prior: dict[str, list[float]] = {}
+    ordered = sorted(submissions, key=lambda r: r["gpuStartMS"])
+    for i, row in enumerate(ordered):
+        commit, start, end = (row[k] for k in ("commitMS", "gpuStartMS", "gpuEndMS"))
+        require(all(type(x) in (float, int) and math.isfinite(x) for x in (commit, start, end)))
+        require(0 <= commit <= start < end)
+        if i and ordered[i - 1]["phase"] == row["phase"] == "decode":
+            # A preceding Mimi submission can still overlap the previous decode.
+            gaps.append(max(0.0, start - covered_until))
+            before_commit.append(max(0.0, commit - covered_until))
+            phase = ordered[i - 2]["phase"] if i > 1 else None
+            prior = phase if phase in ("mimi", "decode", "prefill") else "other"
+            by_prior.setdefault(prior, []).append(gaps[-1])
+        covered_until = max(covered_until, end)
+    require(bool(gaps))
+    return {
+        "schemaVersion": 1, "scope": "observed-submissions-only", "eligibleForPromotion": False,
+        "submissions": len(submissions), "adjacentDecodePairs": len(gaps),
+        "medianGapMS": median(gaps), "meanGapMS": mean(gaps),
+        "p95GapMS": sorted(gaps)[math.ceil(.95 * len(gaps)) - 1],
+        "medianBeforeCommitMS": median(before_commit), "meanBeforeCommitMS": mean(before_commit),
+        "byPhaseBeforePair": {phase: {"pairs": len(values), "medianGapMS": median(values)}
+                              for phase, values in by_prior.items()},
+    }
 
 
 def breakdown(summary: Record, takes: list[Record]) -> Record:
@@ -115,6 +176,7 @@ def breakdown(summary: Record, takes: list[Record]) -> Record:
             "meanRTF": mean(rtfs), "maxRTF": max(rtfs),
             "meanWallSeconds": mean(take["durationSeconds"] for take in group),
             "meanDecodeSeconds": mean(values("decodeWallSeconds")), "meanTTFCMS": mean(values("ttfcMS")),
+            "meanPrefillMS": mean(values("prefillMS")), "meanMarkingMS": mean(values("markingMS")),
             "meanPeakFootprintMiB": mean(values("peakPhysicalFootprintMB")),
             "meanPeakGPUAllocatedMiB": mean(values("peakGPUAllocatedMB")),
             "minimumHeadroomMiB": min(values("minimumHeadroomMB")),
@@ -138,12 +200,13 @@ def breakdown(summary: Record, takes: list[Record]) -> Record:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id")
+    parser.add_argument("--submissions", action="store_true", help="inspect a single feedback or counter probe")
     args = parser.parse_args(argv)
     try:
-        result = json.dumps(replay(args.run_id), allow_nan=False, indent=2)
+        result = json.dumps(replay(args.run_id, submissions=args.submissions), allow_nan=False, indent=2)
     except (OSError, ValueError, RuntimeError, LookupError, TypeError, AttributeError, ArithmeticError):
         # Validator exceptions can contain raw identifiers and local paths.
-        print("Cannot replay this run. Check the local endurance evidence for missing or inconsistent files.",
+        print("Cannot replay this run. Check the probe type and local files for missing or inconsistent evidence.",
               file=sys.stderr)
         return 2
     print(result)

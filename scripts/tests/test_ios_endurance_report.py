@@ -27,6 +27,7 @@ class EnduranceReportTests(unittest.TestCase):
         self.takes = [
             {"durationSeconds": seconds, "generationID": "private-id", "metrics": {
                 "rtf": .01, "audioSeconds": 50, "decodeWallSeconds": seconds - 1, "ttfcMS": seconds * 20,
+                "markingMS": seconds * 5, "prefillMS": seconds * 10,
                 "peakPhysicalFootprintMB": seconds + 300, "peakGPUAllocatedMB": 1900,
                 "minimumHeadroomMB": 6000 - seconds,
             }}
@@ -42,6 +43,8 @@ class EnduranceReportTests(unittest.TestCase):
         self.assertAlmostEqual(result["lastVsFirstMeanRTFPercent"], 100 * (45.5 / 15.5 - 1))
         self.assertEqual(blocks[-1]["meanDecodeSeconds"], 44.5)
         self.assertEqual(blocks[0]["meanTTFCMS"], 310)
+        self.assertEqual(blocks[0]["meanMarkingMS"], 77.5)
+        self.assertEqual(blocks[-1]["meanPrefillMS"], 455)
         self.assertEqual(blocks[0]["meanPeakFootprintMiB"], 315.5)
         self.assertEqual(blocks[-1]["minimumHeadroomMiB"], 5950)
         self.assertEqual(blocks[2]["worstThermalCounts"], {"serious": 10})
@@ -63,6 +66,37 @@ class EnduranceReportTests(unittest.TestCase):
             with self.subTest(value=bad), self.assertRaises(ValueError):
                 self.takes[-1]["metrics"]["decodeWallSeconds"] = bad
                 report.breakdown(self.summary, self.takes)
+
+    def test_stage_intervals_must_be_from_the_same_engine_clock(self) -> None:
+        row = {"timingsMS": {"metal4_prefill_ms": 25}}
+        start = {"layer": "engine", "kind": "boundary", "elapsedNS": 10_000_000}
+        end = {**start, "elapsedNS": 12_500_000}
+        observed = {"boundaries": {"before_marking": start, "after_marking": end}}
+        self.assertEqual(report.stage_times(row, observed, 1), {"prefillMS": 25, "markingMS": 2.5})
+        for bad in ({"layer": "app"}, {"elapsedNS": 9}, {"elapsedNS": True}, {"elapsedNS": 2_000_000_000}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                observed["boundaries"]["after_marking"] = {**end, **bad}
+                report.stage_times(row, observed, 1)
+
+    def test_adjacent_decode_gaps_subtract_overlap_and_do_not_bridge_other_phases(self) -> None:
+        def event(phase, commit, start, end):
+            return {"phase": phase, "commitMS": commit, "gpuStartMS": start, "gpuEndMS": end}
+
+        events = [
+            event("mimi", 0, 1, 12), event("decode", 2, 3, 8), event("decode", 13, 14, 18),
+            event("decode", 16, 17, 19), event("other", 20, 21, 22), event("decode", 23, 24, 30),
+        ]
+        result = report.submission_gaps(events[::-1])
+        self.assertEqual(result["adjacentDecodePairs"], 2)
+        self.assertEqual(result["medianGapMS"], 1)
+        self.assertEqual(result["meanBeforeCommitMS"], .5)
+        self.assertEqual(result["p95GapMS"], 2)
+        self.assertEqual(result["byPhaseBeforePair"]["mimi"], {"pairs": 1, "medianGapMS": 2})
+        self.assertFalse(result["eligibleForPromotion"])
+        for invalid in ([events[0]], events + [event("decode", 42, 40, 41)],
+                        events + [event("decode", 34, 35, float("inf"))]):
+            with self.assertRaises(ValueError):
+                report.submission_gaps(invalid)
 
     def test_rejects_paths_and_links_before_reading_evidence(self) -> None:
         run = "ios-engine-20261214-120000-1234abcd"

@@ -1979,6 +1979,7 @@ inline uint sdpa_logical_slot(uint idx, uint kEnd, uint kvKeep, uint kvWindow, b
 // Shared 8-simdgroup cooperative FlashDecoding Split-K body used identically by
 // BOTH `vocello_talker_gqa_sdpa_decode_f32` (B=1) and
 // `vocello_talker_batch_gqa_sdpa_decode_f32` (B=1..4) for 0-ULP bit-identity.
+template <bool TiledLinear>
 inline void sdpa_coop8_body(
     device const float* q,
     uint64_t qBase,
@@ -2017,10 +2018,25 @@ inline void sdpa_coop8_body(
     if (D == 128u) {
         float4 q4 = *(device const float4*)(q + qBase + uint64_t(lane * 4u));
         float4 acc4 = float4(0.0f);
-        for (uint idx = startIdx; idx < endIdx; ++idx) {
-            uint slot = sdpa_logical_slot(idx, kEnd, kvKeep, kvWindow, rotating);
-            if (slot < kvCapacity) {
-                sdpa_attend_slot_d128(slot, kvStride, kvh, lane, scale, kvIsFP32, kSlice, vSlice, q4, runningMax, runningSum, acc4);
+        if (TiledLinear) {
+            // Shift the base of the same contiguous cache every 512 positions.
+            // Split boundaries, logical positions and accumulation order stay fixed.
+            const uint limit = min(endIdx, kvCapacity);
+            for (uint pos = startIdx; pos < limit;) {
+                const uint64_t offset = uint64_t(pos & ~511u) * uint64_t(kvStride) * 2u;
+                device const uchar* keys = (device const uchar*)kSlice + offset;
+                device const uchar* values = (device const uchar*)vSlice + offset;
+                const uint stop = pos + min(limit - pos, 512u - (pos & 511u));
+                for (; pos < stop; ++pos) {
+                    sdpa_attend_slot_d128(pos & 511u, kvStride, kvh, lane, scale, false, keys, values, q4, runningMax, runningSum, acc4);
+                }
+            }
+        } else {
+            for (uint idx = startIdx; idx < endIdx; ++idx) {
+                uint slot = sdpa_logical_slot(idx, kEnd, kvKeep, kvWindow, rotating);
+                if (slot < kvCapacity) {
+                    sdpa_attend_slot_d128(slot, kvStride, kvh, lane, scale, kvIsFP32, kSlice, vSlice, q4, runningMax, runningSum, acc4);
+                }
             }
         }
         if (!useSplits) {
@@ -2140,10 +2156,37 @@ kernel void vocello_talker_gqa_sdpa_decode_f32(
     threadgroup float tgSum[8];
     threadgroup float tgAcc[8 * 128];
 
-    sdpa_coop8_body(
+    sdpa_coop8_body<false>(
         q, qBase, kCacheRaw, vCacheRaw, out, qBase,
         kvh, kvStride, D, p.posOffset + qIdx,
         p.kvCapacity, p.kvKeep, p.kvWindow, p.scale, (p.kvIsFP32 != 0u),
+        sgid, lane, tgMax, tgSum, tgAcc
+    );
+}
+
+// Single-row, linear, FP16 history. All reduction and softmax operations
+// use the same cooperative implementation as the general entry.
+kernel void vocello_talker_gqa_sdpa_linear_fp16(
+    device const float* q [[buffer(0)]],
+    device const void* kCacheRaw [[buffer(1)]],
+    device const void* vCacheRaw [[buffer(2)]],
+    device float* out [[buffer(3)]],
+    constant TalkerSDPAParams& p [[buffer(4)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    if (tgid.x >= 16u || tgid.y != 0u || p.seqLen != 1u || p.posOffset >= p.kvCapacity ||
+        p.numQHeads != 16u || p.numKVHeads != 8u || p.headDim != 128u ||
+        p.kvIsFP32 != 0u || p.kvKeep != 0u || p.kvWindow != 0u) return;
+    const uint64_t qBase = uint64_t(tgid.x * 128u);
+    threadgroup float tgMax[8];
+    threadgroup float tgSum[8];
+    threadgroup float tgAcc[8 * 128];
+    sdpa_coop8_body<true>(
+        q, qBase, kCacheRaw, vCacheRaw, out, qBase,
+        tgid.x / 2u, 1024u, 128u, p.posOffset,
+        p.kvCapacity, 0u, 0u, p.scale, false,
         sgid, lane, tgMax, tgSum, tgAcc
     );
 }
@@ -3464,7 +3507,7 @@ kernel void vocello_talker_batch_gqa_sdpa_decode_f32(
     threadgroup float tgSum[8];
     threadgroup float tgAcc[8 * 128];
 
-    sdpa_coop8_body(
+    sdpa_coop8_body<false>(
         q, qBase, kSlice, vSlice, out, qBase,
         kvh, kvStride, D, p.posOffsets[b] + t,
         p.kvCapacity, p.kvKeep, p.kvWindow, p.scale, kvIsFP32,

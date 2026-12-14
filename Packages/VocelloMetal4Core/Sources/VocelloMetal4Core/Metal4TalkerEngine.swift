@@ -520,6 +520,12 @@ public final class Metal4TalkerEngine {
     let qkNormRopeKVPipe: any MTLComputePipelineState
     let gqaSDPAPipe: any MTLComputePipelineState
     let gqaSDPADecodePipe: any MTLComputePipelineState
+    private let linearDecodePipe: (any MTLComputePipelineState)?
+
+    func decodeAttentionPipeline(for mode: KVCacheMode) -> any MTLComputePipelineState {
+        if mode == .linear, let linearDecodePipe { return linearDecodePipe }
+        return gqaSDPADecodePipe
+    }
     let samplePipe: any MTLComputePipelineState
     let cpFusedAttnPipe: any MTLComputePipelineState
     let cpSampleAndEmbedPipe: any MTLComputePipelineState
@@ -993,6 +999,19 @@ public final class Metal4TalkerEngine {
         }
         self.cpCodecEmbeddings = cpEmbeds
         self.cpLMHeads = cpHeads
+        if runtime.capabilities.supportsApple10, kvCachePrecision == .fp16,
+           numQHeads == 16, numKVHeads == 8, headDim == 128 {
+            self.linearDecodePipe = try Metal4Runtime.optionalPipelines {
+                let name = "vocello_talker_gqa_sdpa_linear_fp16"
+                let pipe = try runtime.pipeline(named: name)
+                guard pipe.threadExecutionWidth == 32, pipe.maxTotalThreadsPerThreadgroup >= 256 else {
+                    throw Metal4Error.pipelineCreationFailed(name: name, detail: "Requires eight 32-lane groups.")
+                }
+                return pipe
+            }
+        } else {
+            self.linearDecodePipe = nil
+        }
         if cpVocabSize == 2_048, runtime.capabilities.supportsApple10 {
             self.cpTop50 = try PredictorPipelines.load(runtime.pipeline(named:))
         } else {
@@ -2380,6 +2399,7 @@ public final class Metal4TalkerEngine {
         let cfg = configuration
         let linBase = tParams.linParamBuf.gpuAddress
         let normBase = tParams.normParamBuf.gpuAddress
+        let decodePipe = decodeAttentionPipeline(for: state.cacheMode)
 
         for (lIdx, layer) in talkerLayers.enumerated() {
             let offs = tParams.layerLinOffsets[lIdx]
@@ -2447,7 +2467,7 @@ public final class Metal4TalkerEngine {
             args.setAddress(sdpaBuf.gpuAddress, index: 3)
             args.setAddress(tParams.sdpaParamBuf.gpuAddress, index: 4)
             if seqLen == 1 {
-                encoder.setComputePipelineState(gqaSDPADecodePipe)
+                encoder.setComputePipelineState(decodePipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
                     threadgroupsPerGrid: MTLSize(width: cfg.numQHeads, height: 1, depth: 1),

@@ -20,12 +20,10 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 items 35–37 of 40.** Verify page-aligned tensor ownership
-  and fused offsets, measure text-table reopening against a held view
-  and compare append-only pages with the full linear attention cache.
-  Preserve the current production memory policies. Follow with streamed
-  audio, sparse batches and device qualification. Ask for a new wireless
-  window when the updated build is ready.
+- **Metal 4 item 37 of 40.** Check the Apple10 single-row FP16 linear
+  attention variant in the product and against the fallback. Next reduce
+  streamed audio retention, evaluate sparse batch tails and finish the
+  device tooling. Ask for a fresh wireless window before using the phone.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -399,6 +397,28 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   Both shipping and unsigned diagnostics SDK builds passed. Keep existing
   autoplay and buffering. The earlier stress replay lost margin in 14
   of 20 cases. A physical, fixed-route UI run is still needed.
+- **Items 35 and 36, mapped ownership.** On `4521559f`, all 111 installed
+  and synthetic tests passed in `sK09sEGN`. Each of the three backbones fit
+  three aligned views at a simulated 512 MiB per-buffer cap. All 16 fused
+  offsets on each remained inside the owning view. A 256 MiB cap is still too
+  small for one tensor. The mapped and staged `gpuAddress(for:)` overloads
+  taking a tensor descriptor now throw on incompatible offsets. The name
+  overloads and the production mapping policy are unchanged. Across 30 pairs
+  in that run, `jsFh1f5A` and `wzjeG6KN`, dropping the text table saved
+  315.31 MiB of idle Metal allocation. The median changes in physical footprint,
+  faults and page-ins were zero. Reopening was slower in every pair by a
+  median 2.75 ms for 64 token lookups. Keep the table.
+- **Item 37, attention experiments.** The transactional 512-row page test
+  checked rollback, address stability and full history through 4,096 keys.
+  The paired comparisons at `08f6a08f` and `ed062a37` separated page layout
+  from indexing. Fixed-shape FP16 indexing on continuous storage improved
+  16 of 17 lengths in all three runs. At `cea65954`, `cSvicint`,
+  `0b2Dngdz` and `0auiYKns` matched all 546 positions in two independent
+  28-layer Talker histories. The 504 timed pairs reduced GPU time by 1.68%
+  and elapsed time by 1.62% at the order-balanced median. This only measures
+  the Talker forward pass. Keep the current cache allocation, full history
+  and reduction order. No lower-tier memory qualification follows from
+  these tests.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

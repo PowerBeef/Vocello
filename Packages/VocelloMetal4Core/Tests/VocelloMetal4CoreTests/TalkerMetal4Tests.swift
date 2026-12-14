@@ -625,6 +625,14 @@ final class TalkerMetal4Tests: XCTestCase {
         let begin = try XCTUnwrap(source.range(of: "inline void sdpa_coop8_body(")).lowerBound
         let end = try XCTUnwrap(source[begin...].range(of: "\n}")).upperBound
         var body = String(source[begin ..< end])
+        // For the test-only comparison, extract just the generic loop. The
+        // specialized production kernel is tested separately, unmodified.
+        let branch = try XCTUnwrap(body.range(of: "        if (TiledLinear) {"))
+        let fallback = try XCTUnwrap(body[branch.upperBound...].range(of: "        } else {\n"))
+        let tail = try XCTUnwrap(body[fallback.upperBound...].range(of: "\n        }\n        if (!useSplits)"))
+        let suffix = try XCTUnwrap(body[tail.lowerBound...].range(of: "\n        if (!useSplits)"))
+        let loop = body[fallback.upperBound ..< tail.lowerBound].split(separator: "\n").map { $0.dropFirst(4) }
+        body.replaceSubrange(branch.lowerBound ..< suffix.lowerBound, with: loop.joined(separator: "\n"))
         let params = (0 ..< 8).map { "device const uchar* page\($0)" }
         let bindings = params.enumerated().map { "\($1) [[buffer(\($0 + 1))]]" }
         let inputs = (0 ..< 8).map { "page\($0)" }.joined(separator: ", ")
@@ -643,7 +651,7 @@ final class TalkerMetal4Tests: XCTestCase {
         try replace("p.kvCapacity, p.kvKeep, p.kvWindow,", "p.kvCapacity, 0u, 0u,", in: &direct)
         var bounded = direct
         try replace("vocello_check_direct_linear", "vocello_check_bounded_linear", in: &bounded)
-        try replace("sdpa_coop8_body", "check_bounded_split", in: &bounded)
+        try replace("sdpa_coop8_body<false>", "check_bounded_split", in: &bounded)
         var capped = body
         try replace("sdpa_coop8_body", "check_bounded_split", in: &capped)
         try replace("sdpa_coop8_body", "check_page_split", in: &body)
@@ -667,50 +675,17 @@ final class TalkerMetal4Tests: XCTestCase {
                 uint slot = pos & 511u;
         """
         let linear = "for (uint slot = startIdx; slot < min(endIdx, kvCapacity); ++slot) { {"
-        // Tiled indexing with no change to storage. All offsets are in bytes.
-        let tile = """
-        const uint limit = min(endIdx, kvCapacity);
-        for (uint pos = startIdx; pos < limit;) {
-            const uint64_t offset = uint64_t(pos & ~511u) * uint64_t(kvStride) * (kvIsFP32 ? 4u : 2u);
-            device const void* kSlice = (device const uchar*)allK + offset;
-            device const void* vSlice = (device const uchar*)allV + offset;
-            const uint stop = pos + min(limit - pos, 512u - (pos & 511u));
-            for (; pos < stop; ++pos) {
-                uint slot = pos & 511u;
-        """
-        var tiles = capped
-        var tiled = bounded
-        try replace("check_bounded_split", "check_tiled_split", in: &tiles)
-        try replace("check_bounded_split", "check_tiled_split", in: &tiled)
-        try replace("vocello_check_bounded_linear", "vocello_check_tiled_linear", in: &tiled)
-        try replace("device const void* kSlice,", "device const void* allK,", in: &tiles)
-        try replace("device const void* vSlice,", "device const void* allV,", in: &tiles)
-        try replace(original, tile, in: &tiles, count: 2)
-        func shaped(_ base: String, name: String, fp32: Bool) throws -> String {
-            var specialized = base
-            let kind = fp32 ? "f32" : "f16"
-            try replace("vocello_check_\(name)_linear", "vocello_check_\(name)_\(kind)", in: &specialized)
-            try replace("const uint D = p.headDim;", "const uint D = 128u;", in: &specialized)
-            try replace("const uint kvStride = p.numKVHeads * D;", "const uint kvStride = 1024u;", in: &specialized)
-            try replace("(p.kvIsFP32 != 0u)", fp32 ? "true" : "false", in: &specialized)
-            return specialized
-        }
         try replace(original, linear, in: &capped, count: 2)
         try replace(original, paged, in: &body, count: 2)
         try replace(name, "vocello_check_linear_pages", in: &entry)
         try replace("p.kvCapacity, p.kvKeep, p.kvWindow,", "p.kvCapacity, 0u, 0u,", in: &entry)
-        try replace("sdpa_coop8_body", "check_page_split", in: &entry)
+        try replace("sdpa_coop8_body<false>", "check_page_split", in: &entry)
         try replace("kCacheRaw, vCacheRaw,", inputs + ",", in: &entry)
         try replace("[[buffer(3)]]", "[[buffer(9)]]", in: &entry)
         try replace("[[buffer(4)]]", "[[buffer(10)]]", in: &entry)
         let kv = "device const void* kCacheRaw [[buffer(1)]],\n    device const void* vCacheRaw [[buffer(2)]],"
         try replace(kv, bindings.joined(separator: ", ") + ",", in: &entry)
-        var sources = [body, entry, direct, capped, bounded, tiles, tiled]
-        for fp32 in [false, true] {
-            sources.append(try shaped(bounded, name: "bounded", fp32: fp32))
-            sources.append(try shaped(tiled, name: "tiled", fp32: fp32))
-        }
-        return sources.joined(separator: "\n")
+        return [body, entry, direct, capped, bounded].joined(separator: "\n")
     }
 
 
@@ -755,6 +730,26 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertTrue(history.buffers.first === original)
     }
 
+    func testLinearHalfDecodePreservesEveryRowAcrossSplitAndTileBoundaries() throws {
+        // Also compile the comparison kernels here so the synthetic suite
+        // catches source-template drift before the installed benchmark.
+        let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal", Self.pageKernel)
+        let data = try attentionBuffers(runtime, keys: 4_096, width: 128, fp32: false, wrapped: false)
+        for n in [1, 36, 63, 64, 65, 511, 512, 513, 1_023, 1_024, 1_025, 1_504, 2_049, 4_096] {
+            let params = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerSDPAParams(
+                seqLen: 1, numQHeads: 16, numKVHeads: 8, headDim: 128, posOffset: UInt32(n - 1),
+                kvCapacity: 4_096, kvKeep: 0, kvWindow: 0, scale: 1 / sqrt(Float(128)), kvIsFP32: 0
+            ))
+            let fields = [data[0], data[1], data[2], data[3], params]
+            let a = try Pass(runtime, "vocello_talker_gqa_sdpa_decode_f32", fields, width: 16)
+            let b = try Pass(runtime, "vocello_talker_gqa_sdpa_linear_fp16", fields, width: 16)
+            try TestMetal4Runtime.compare(runtime, label: "linear_history_k\(n)", arms: [
+                Arm(name: "general", passes: [a], outputs: [data[3]]),
+                Arm(name: "tiled", passes: [b], outputs: [data[3]]),
+            ], repeats: 1, pairs: 0)
+        }
+    }
+
     func testPhase0MicrobenchPagedHistory() throws {
         let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal", Self.pageKernel)
         for fp32 in [false, true] {
@@ -783,19 +778,12 @@ final class TalkerMetal4Tests: XCTestCase {
                 let constant = Arm(name: "direct", passes: [direct], outputs: [data[3]])
                 let clamped = Arm(name: "bounded", passes: [bounded], outputs: [data[3]])
                 let paged = Arm(name: "pages", passes: [page], outputs: [data[3]])
-                let kind = fp32 ? "f32" : "f16"
-                func contiguous(_ arm: String, _ kernel: String) throws -> Arm {
-                    let pass = try Pass(runtime, "vocello_check_" + kernel, fields, width: 16)
-                    return Arm(name: arm, passes: [pass], outputs: [data[3]])
-                }
-                let tiled = try contiguous("tiled", "tiled_linear")
-                let fixed = try contiguous("fixed", "bounded_" + kind)
-                let fixedTile = try contiguous("fixedTile", "tiled_" + kind)
                 // Each comparison gets its own alternating orders and poisoned outputs.
-                let comparisons = [
-                    (current, constant), (current, clamped), (constant, clamped), (clamped, paged),
-                    (current, tiled), (current, fixed), (current, fixedTile), (tiled, paged),
-                ]
+                var comparisons = [(current, constant), (current, clamped), (constant, clamped), (clamped, paged)]
+                if !fp32 {
+                    let candidate = try Pass(runtime, "vocello_talker_gqa_sdpa_linear_fp16", fields, width: 16)
+                    comparisons.append((current, Arm(name: "tiled", passes: [candidate], outputs: [data[3]])))
+                }
                 for (a, b) in comparisons {
                     try TestMetal4Runtime.compare(
                         runtime, label: "pages_k\(n)_fp32\(fp32)_\(a.name)_\(b.name)",
@@ -815,17 +803,19 @@ final class TalkerMetal4Tests: XCTestCase {
         guard FileManager.default.isReadableFile(atPath: url.path) else { throw XCTSkip("Installed CustomVoice unavailable.") }
         let runtimes = try [false, true].map { candidate in
             try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") { source in
-                let extended = try source + "\n" + Self.pageKernel(source: source)
-                guard candidate else { return extended }
-                let name = "vocello_talker_gqa_sdpa_decode_f32"
-                let trial = "vocello_check_tiled_f16"
-                let baseline = try TestMetal4Runtime.kernel(name, in: extended)
-                let tiled = try TestMetal4Runtime.kernel(trial, in: extended)
-                return extended.replacingOccurrences(of: baseline, with: "")
-                    .replacingOccurrences(of: tiled, with: tiled.replacingOccurrences(of: trial, with: name))
+                guard !candidate else { return source }
+                let name = "vocello_talker_gqa_sdpa_linear_fp16"
+                let variant = try TestMetal4Runtime.kernel(name, in: source)
+                return source.replacingOccurrences(of: variant, with: "")
             }
         }
         let engines = try runtimes.map { try Metal4TalkerEngine(weightsURL: url, runtime: $0, kvCachePrecision: .fp16) }
+        XCTAssertTrue(engines[0].decodeAttentionPipeline(for: .linear) === engines[0].gqaSDPADecodePipe)
+        let rotating = Metal4TalkerEngine.KVCacheMode.rotating(keep: 4, window: 32)
+        XCTAssertTrue(engines[1].decodeAttentionPipeline(for: rotating) === engines[1].gqaSDPADecodePipe)
+        let usesTiled = engines[1].decodeAttentionPipeline(for: .linear) !== engines[1].gqaSDPADecodePipe
+        XCTAssertEqual(usesTiled, runtimes[1].capabilities.supportsApple10)
+        guard usesTiled else { return }
         for engine in engines {
             let cfg = engine.configuration
             guard cfg.numLayers == 28, cfg.hiddenSize == 2_048, cfg.numQHeads == 16,
@@ -834,6 +824,7 @@ final class TalkerMetal4Tests: XCTestCase {
             }
         }
         let inputs = try engines[0].embedTextProjected(tokenIDs: (0 ..< 1_600).map { Int32(($0 * 103) % 14_111) })
+        try verifyLinearAttentionDispatch(engines[0], input: Array(inputs.prefix(2_048)), weights: url)
         for length in [36, 128, 224, 480, 736, 992, 1_504] {
             let prefix = Array(inputs.prefix(length * 2_048))
             for engine in engines {
@@ -877,6 +868,35 @@ final class TalkerMetal4Tests: XCTestCase {
                 }
             }
         }
+    }
+
+    // Run a separate test-only library with the specialized output replaced.
+    // This verifies the actual encoder binding, independently of the selector.
+    private func verifyLinearAttentionDispatch(
+        _ fallback: Metal4TalkerEngine, input: [Float], weights: URL
+    ) throws {
+        let runtime = try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") { source in
+            let kernel = try TestMetal4Runtime.kernel("vocello_talker_gqa_sdpa_linear_fp16", in: source)
+            let start = try XCTUnwrap(kernel.firstIndex(of: "{"))
+            let marker = String(kernel[...start]) + """
+
+                if (tgid.x < 16u && tgid.y == 0u && sgid == 0u) {
+                    for (uint i = 0; i < 4u; ++i) out[tgid.x * 128u + lane * 4u + i] = 0.0f;
+                }
+            }
+            """
+            return source.replacingOccurrences(of: kernel, with: marker)
+        }
+        let marked = try Metal4TalkerEngine(weightsURL: weights, runtime: runtime, kvCachePrecision: .fp16)
+        for mode in [Metal4TalkerEngine.KVCacheMode.linear, .rotating(keep: 4, window: 32)] {
+            fallback.resetState()
+            marked.resetState()
+            let control = try fallback.talkerForward(inputEmbeddings: input, seqLen: 1, cacheMode: mode)
+            let result = try marked.talkerForward(inputEmbeddings: input, seqLen: 1, cacheMode: mode)
+            let equal = result.lastHidden.map(\.bitPattern) == control.lastHidden.map(\.bitPattern)
+            XCTAssertEqual(equal, mode != .linear)
+        }
+        fallback.resetState()
     }
 
     func testPhase0MicrobenchTwoQueryHeads() throws {
@@ -1971,6 +1991,7 @@ final class TalkerMetal4Tests: XCTestCase {
         }
 
         let eng = try Metal4TalkerEngine(weightsURL: cvURL, runtime: runtime, kvCachePrecision: .fp32)
+        XCTAssertTrue(eng.decodeAttentionPipeline(for: .linear) === eng.gqaSDPADecodePipe)
         XCTAssertEqual(eng.configuration.hiddenSize, 2_048)
         XCTAssertEqual(eng.configuration.numLayers, 28)
         XCTAssertEqual(eng.configuration.cpHiddenSize, 1_024)

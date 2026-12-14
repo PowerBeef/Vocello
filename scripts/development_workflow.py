@@ -733,10 +733,12 @@ def main(argv: list[str] | None = None) -> int:
     test.add_argument("--all", action="store_true")
     test.add_argument("--repeat", type=int, metavar="N",
                       help="with --only or --ios: run the selection up to N times, stopping at the first failure")
-    ios_parser = sub.add_parser("ios", help="generic device-SDK compile (incremental, --fast -Onone, or --ui bundles)")
+    ios_parser = sub.add_parser("ios", help="generic device-SDK compile (app, fast, UI bundles or diagnostics)")
     ios_mode = ios_parser.add_mutually_exclusive_group()
     ios_mode.add_argument("--fast", action="store_true", help="owned-only -Onone incremental compile in the fast dev arena")
     ios_mode.add_argument("--ui", action="store_true", help="compile the iOS XCUITest bundles without executing them")
+    ios_mode.add_argument("--diagnostics", action="store_true",
+                          help="compile the unsigned device diagnostics runner and internal hardware probe")
     sub.add_parser("build", help="dev-signed macOS app build (for running, not verification)")
     sub.add_parser("run", help="build and launch the macOS app")
     sub.add_parser("regen", help="regenerate derived artifacts and stale project inputs or membership")
@@ -847,7 +849,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 run_commands(swift_test_commands(changed_paths(), everything=args.all) or [["scripts/macos_test.sh", "test"]])
         elif command == "ios":
-            if args.ui:
+            if args.diagnostics:
+                run_commands([["./scripts/build_foundation_targets.sh", "ios-diagnostics"]])
+            elif args.ui:
                 run_commands([["./scripts/build_ui_test_bundles.sh", "ios"]])
             elif args.fast:
                 run_commands(

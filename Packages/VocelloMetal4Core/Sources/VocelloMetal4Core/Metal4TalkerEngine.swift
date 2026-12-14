@@ -445,6 +445,8 @@ public final class Metal4TalkerEngine {
 
     let runtime: Metal4Runtime
     let mapped: MappedSafetensors
+    public var weightFileBytes: Int { mapped.fileByteLength }
+    public var weightBufferBytes: Int { mapped.buffer.length }
     private let residencySet: any MTLResidencySet
     /// Pre-coalesced page-aligned byte spans for active Talker + Code Predictor weights
     /// (explicitly excluding the 315 MB `talker.model.text_embedding.*` table and

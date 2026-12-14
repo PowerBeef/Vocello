@@ -572,7 +572,17 @@ scripts/macos_test.sh profile --keep-trace custom:speed:
 
 # Low-perturbation timing witness: os_signpost only, on the gate bench's seed (audit #50).
 scripts/macos_test.sh profile --kind witness
+
+# Local timing witness with the raw trace and all checks, without a history entry
+scripts/macos_test.sh --lead-only profile --no-publish --kind witness
 ```
+
+Use `--no-publish` on any `profile` or `memory` run for private experiments.
+It performs the same preflight, evidence, qualification and record checks. The
+validated `benchmark-local-record.json` stays beside the evidence, outside
+tracked history. The history repair command rejects these runs. Every local
+profile keeps its raw trace and compact summary. A failed run still follows the
+failure retention rules. Check available space between captures.
 
 The memory profile captures one cold long take so Allocations/VM Tracker include model-load and
 sustained-generation peaks. It uses Apple's Allocations template, which contains both memory tracks
@@ -614,8 +624,16 @@ language, memory, and UI benchmark work. These are working-space floors, not cac
 Retained-memory qualification is a distinct non-Instruments lane:
 
 ```sh
-scripts/macos_test.sh memory --label retained-check
+scripts/macos_test.sh --lead-only memory --label retained-check
+scripts/macos_test.sh --lead-only memory --no-publish --label retained-probe
 ```
+
+The local run also saves `memory-observations.json`. Each selected sample
+keeps process footprint, resident bytes, Metal allocation, recommended
+working set and the last observed boundary together. The report uses MiB
+and relative time. Peak readings for different counters can occur at
+different times. A lifetime kernel peak is distinct from the current
+sample and a Metal allocation is distinct from resident memory.
 
 It runs the policy-owned Custom→Design→Clone medium sequence (contract variant `speed`, one hybrid
 model per mode since `RF-59`) with three canonically named

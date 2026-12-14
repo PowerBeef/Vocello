@@ -89,6 +89,25 @@ public final class MappedSafetensors {
     public private(set) var isAdvisedDontNeed: Bool = false
     private var needsDeferredDontNeed: Bool = false
 
+    /// The no-copy Metal object is page-rounded. A file that fits by a
+    /// handful of bytes can still need one page more than the device allows.
+    static func bufferLength(byteCount: Int, alignment: Int, deviceLimit: Int) throws -> Int {
+        guard byteCount > 0, alignment > 0 else {
+            throw Metal4Error.invalidSafetensors("Invalid weight buffer dimensions.")
+        }
+        let remainder = byteCount % alignment
+        let (length, overflow) = byteCount.addingReportingOverflow(remainder == 0 ? 0 : alignment - remainder)
+        guard !overflow else {
+            throw Metal4Error.invalidSafetensors("Aligned weight buffer size overflows Int.")
+        }
+        guard length <= deviceLimit else {
+            throw Metal4Error.resourceCreationFailed(
+                "Weight buffer needs \(length) bytes, exceeding maxBufferLength \(deviceLimit)."
+            )
+        }
+        return length
+    }
+
     public init(url: URL, device: any MTLDevice) throws {
         self.url = url
         let fileName = url.lastPathComponent
@@ -111,16 +130,9 @@ public final class MappedSafetensors {
         }
         self.fileByteLength = fileLen
 
-        let pageSize = max(1, Int(getpagesize()))
-        let (sumWithPad, padOverflow) = fileLen.addingReportingOverflow(pageSize - 1)
-        guard !padOverflow else {
-            throw Metal4Error.invalidSafetensors("\(fileName) size overflows page rounding.")
-        }
-        let pageCount = sumWithPad / pageSize
-        let (alignedLen, alignOverflow) = pageCount.multipliedReportingOverflow(by: pageSize)
-        guard !alignOverflow, alignedLen > 0 else {
-            throw Metal4Error.invalidSafetensors("\(fileName) page-aligned size overflows Int.")
-        }
+        let alignedLen = try Self.bufferLength(
+            byteCount: fileLen, alignment: Int(getpagesize()), deviceLimit: device.maxBufferLength
+        )
         self.mappedByteLength = alignedLen
 
         guard let mappedPtr = unsafe mmap(nil, alignedLen, PROT_READ, MAP_SHARED, fd, 0),
@@ -138,8 +150,11 @@ public final class MappedSafetensors {
         ) else {
             _ = unsafe munmap(mappedPtr, alignedLen)
             throw Metal4Error.resourceCreationFailed(
-                "makeBuffer(bytesNoCopy:) returned nil for \(fileName) (\(alignedLen) bytes)"
+                "Metal could not map the \(alignedLen)-byte weight buffer."
             )
+        }
+        guard mtlBuf.length >= alignedLen else {
+            throw Metal4Error.resourceCreationFailed("Mapped weight buffer is shorter than requested.")
         }
         mtlBuf.label = "Vocello.MappedSafetensors.\(fileName)"
         self.buffer = mtlBuf
@@ -514,14 +529,19 @@ public final class AlignedStagedSafetensors {
             cursor = nextCursor
         }
 
-        let totalBytes = max(alignment, try checkedAlignUp(cursor, to: alignment))
+        let totalBytes = try MappedSafetensors.bufferLength(
+            byteCount: max(alignment, cursor), alignment: alignment, deviceLimit: device.maxBufferLength
+        )
         guard let stagedBuf = device.makeBuffer(
             length: totalBytes,
             options: [.storageModeShared, .hazardTrackingModeUntracked]
         ) else {
             throw Metal4Error.resourceCreationFailed(
-                "Failed to allocate \(totalBytes)-byte aligned staging buffer for \(fileName)."
+                "Metal could not allocate the \(totalBytes)-byte weight staging buffer."
             )
+        }
+        guard stagedBuf.length >= totalBytes else {
+            throw Metal4Error.resourceCreationFailed("Staged weight buffer is shorter than requested.")
         }
         stagedBuf.label = "Vocello.StagedSafetensors.\(fileName)"
 

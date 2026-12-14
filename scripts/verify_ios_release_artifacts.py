@@ -39,6 +39,7 @@ PROHIBITED_RELEASE_STRING_PATTERNS = (
     re.compile(r"/Users/"),
     re.compile(r"/private/var/folders/"),
     re.compile(r"VOCELLO_INTERNAL_DIAGNOSTICS"),
+    re.compile(r"VocelloInternalPhoneProbe"),
     re.compile(r"QVOICE_"),
     re.compile(r"QWENVOICE_"),
     re.compile(r"IOSDeviceDiagnosticsRunner"),
@@ -569,6 +570,8 @@ def validate_bundle_contract(
     normalized_architectures = tuple(sorted(architectures))
     if normalized_architectures != ("arm64",):
         raise VerificationError(f"{label} architecture must be exactly arm64")
+    if "VocelloInternalPhoneProbe" in info:
+        raise VerificationError(f"{label} includes an internal hardware probe")
     required_device_capabilities = _string_tuple(info.get("UIRequiredDeviceCapabilities"))
     if required_device_capabilities != tuple(sorted(REQUIRED_DEVICE_CAPABILITIES)):
         raise VerificationError(

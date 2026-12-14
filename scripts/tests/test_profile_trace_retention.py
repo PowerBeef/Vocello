@@ -190,6 +190,38 @@ class ProfileTraceRetentionTests(unittest.TestCase):
             self.assertEqual(marker["retentionPolicy"], "summaryOnly")
             self.assertFalse(marker["rawTraceRetained"])
 
+    def test_local_success_requires_frozen_evidence_and_never_allows_deletion(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            run_id = "mac-cpu-profile-20260713-000000-cafebabe"
+            artifacts, trace = self.profile_artifacts(root, "macos", run_id)
+            summary, history = self.publication_proof(root, artifacts, trace, "keptExplicitly")
+            arguments = (
+                "finalize-success", "--platform", "macos", "--kind", "cpu", "--artifact-dir", str(artifacts),
+                "--trace", str(trace), "--summary-artifact", str(summary), "--local-only", "--policy",
+            )
+            proof = json.loads(history.read_text())
+            local = artifacts / "benchmark-local-record.json"
+            self.run_helper(root, *arguments, "keptExplicitly", expected=1)
+            history.unlink()
+            self.run_helper(root, *arguments, "keptExplicitly", expected=1)
+            local.write_text(json.dumps(proof))
+            self.run_helper(root, *arguments, "keptExplicitly", expected=1)
+            evidence = artifacts / "benchmark-evidence.json"
+            proof["evidence"]["manifestDigest"] = hashlib.sha256(evidence.read_bytes()).hexdigest()
+            local.write_text(json.dumps(proof))
+            self.run_helper(root, *arguments, "summaryOnly", expected=1)
+            self.assertTrue(trace.is_dir())
+            self.assertFalse((artifacts / "profile-retention.json").exists())
+            self.run_helper(root, *arguments, "keptExplicitly")
+            marker = json.loads((artifacts / "profile-retention.json").read_text())
+            self.assertEqual(marker["status"], "local")
+            self.assertTrue(marker["rawTraceRetained"])
+            (trace / "event.data").write_bytes(b"changed")
+            self.run_helper(root, *arguments, "keptExplicitly", expected=1)
+            self.assertTrue(trace.is_dir())
+            self.assertFalse(history.exists())
+
     def test_keep_trace_preserves_raw_trace_after_publication(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

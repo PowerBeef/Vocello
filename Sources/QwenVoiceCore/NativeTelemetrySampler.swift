@@ -140,6 +140,8 @@ public struct TelemetrySample: Hashable, Codable, Sendable {
     /// The kernel's `limit_bytes_remaining` from the same `task_vm_info` call
     /// as `physFootprintMB` (iPhone only, audit #68).
     public let processLimitRemainingMB: Double?
+    public let unclampedHeadroomMB: Double?
+    public let unclampedProcessLimitRemainingMB: Double?
     /// How long this capture took on the monotonic clock (audit #65): the
     /// probe's own cost, which boundary captures pay inline on the generation
     /// path. nil in rows written before 2026-09-25.
@@ -185,6 +187,8 @@ public struct TelemetrySample: Hashable, Codable, Sendable {
         kernelPhysFootprintPeakMB: Double? = nil,
         graphicsFootprintMB: Double? = nil,
         processLimitRemainingMB: Double? = nil,
+        unclampedHeadroomMB: Double? = nil,
+        unclampedProcessLimitRemainingMB: Double? = nil,
         captureDurationNS: UInt64? = nil,
         threads: Int,
         thermalState: String? = nil,
@@ -217,6 +221,8 @@ public struct TelemetrySample: Hashable, Codable, Sendable {
         self.kernelPhysFootprintPeakMB = kernelPhysFootprintPeakMB
         self.graphicsFootprintMB = graphicsFootprintMB
         self.processLimitRemainingMB = processLimitRemainingMB
+        self.unclampedHeadroomMB = unclampedHeadroomMB
+        self.unclampedProcessLimitRemainingMB = unclampedProcessLimitRemainingMB
         self.captureDurationNS = captureDurationNS
         self.threads = threads
         self.thermalState = thermalState
@@ -253,6 +259,8 @@ public struct TelemetrySample: Hashable, Codable, Sendable {
         case kernelPhysFootprintPeakMB
         case graphicsFootprintMB
         case processLimitRemainingMB
+        case unclampedHeadroomMB
+        case unclampedProcessLimitRemainingMB
         case captureDurationNS
         case threads
         case thermalState
@@ -291,6 +299,9 @@ public struct TelemetrySample: Hashable, Codable, Sendable {
         self.kernelPhysFootprintPeakMB = try container.decodeIfPresent(Double.self, forKey: .kernelPhysFootprintPeakMB)
         self.graphicsFootprintMB = try container.decodeIfPresent(Double.self, forKey: .graphicsFootprintMB)
         self.processLimitRemainingMB = try container.decodeIfPresent(Double.self, forKey: .processLimitRemainingMB)
+        self.unclampedHeadroomMB = try container.decodeIfPresent(Double.self, forKey: .unclampedHeadroomMB)
+        self.unclampedProcessLimitRemainingMB =
+            try container.decodeIfPresent(Double.self, forKey: .unclampedProcessLimitRemainingMB)
         self.captureDurationNS = try container.decodeIfPresent(UInt64.self, forKey: .captureDurationNS)
         self.threads = try container.decode(Int.self, forKey: .threads)
         self.thermalState = try container.decodeIfPresent(String.self, forKey: .thermalState)
@@ -326,6 +337,8 @@ public struct TelemetrySample: Hashable, Codable, Sendable {
         try container.encodeIfPresent(kernelPhysFootprintPeakMB, forKey: .kernelPhysFootprintPeakMB)
         try container.encodeIfPresent(graphicsFootprintMB, forKey: .graphicsFootprintMB)
         try container.encodeIfPresent(processLimitRemainingMB, forKey: .processLimitRemainingMB)
+        try container.encodeIfPresent(unclampedHeadroomMB, forKey: .unclampedHeadroomMB)
+        try container.encodeIfPresent(unclampedProcessLimitRemainingMB, forKey: .unclampedProcessLimitRemainingMB)
         try container.encodeIfPresent(captureDurationNS, forKey: .captureDurationNS)
         try container.encode(threads, forKey: .threads)
         try container.encodeIfPresent(thermalState, forKey: .thermalState)
@@ -1284,6 +1297,8 @@ public actor NativeTelemetrySampler {
             kernelPhysFootprintPeakMB: snapshot.kernelPhysFootprintPeakMB,
             graphicsFootprintMB: snapshot.graphicsFootprintMB,
             processLimitRemainingMB: snapshot.processLimitRemainingMB,
+            unclampedHeadroomMB: snapshot.unclampedHeadroomMB,
+            unclampedProcessLimitRemainingMB: snapshot.unclampedProcessLimitRemainingMB,
             captureDurationNS: captureDurationNS,
             threads: threadCapture?.count ?? 0,
             thermalState: ThermalStateSnapshot.string(for: ProcessInfo.processInfo.thermalState)

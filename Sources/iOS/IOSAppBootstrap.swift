@@ -258,10 +258,21 @@ extension QVoiceiOSApp {
 
 enum IOSDeviceSupport {
     static var isSupportedHardware: Bool {
-        IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier(
+        #if VOCELLO_IPHONE15_PROBE
+        #if !VOCELLO_INTERNAL_DIAGNOSTICS || !QVOICE_DEVICE_DIAGNOSTICS
+        #error("The iPhone 15 experiment requires an internal device diagnostics build")
+        #endif
+        // A probe binary only runs on the designated model. Development
+        // signing, the selected physical unit and the marker are also
+        // checked before installation. No launch argument changes eligibility.
+        return machineIdentifier() == "iPhone15,4"
+            && Bundle.main.object(forInfoDictionaryKey: "VocelloInternalPhoneProbe") as? String == "iPhone15,4"
+        #else
+        return IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier(
             machineIdentifier(),
             physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory
         )
+        #endif
     }
 
     /// Shown on hardware the guard refuses (devices below the iPhone 15 Pro / 8 GB+ iPad floor).
@@ -269,7 +280,7 @@ enum IOSDeviceSupport {
         IOSInterfaceText.unsupportedDeviceDetail(IOSDeviceEligibilityPolicy.minimumHardwareModel)
     }
 
-    private static func machineIdentifier() -> String {
+    static func machineIdentifier() -> String {
         var systemInfo = utsname()
         unsafe uname(&systemInfo)
         return withValuePointer(to: &systemInfo.machine) { pointer in

@@ -142,6 +142,7 @@ scripts/dev.sh test --metal              # synthetic Metal 4 package tests
 scripts/dev.sh build                     # warm incremental macOS build
 scripts/dev.sh run                       # build and launch
 scripts/dev.sh ios                       # generic device SDK, no phone
+scripts/dev.sh ios --diagnostics         # separate unsigned diagnostic runner and phone probe compile
 scripts/dev.sh regen                     # refresh generated files when inputs change
 ```
 
@@ -193,6 +194,12 @@ Lane notes:
   answers over the local network. Leave USB unplugged for normal builds, XCUITest, engine,
   language, memory and UI benchmarks. Keep the phone unlocked. Do not use iPhone Mirroring.
   Use `scripts/ios_device.sh --lead-only bench --no-publish` for a local one-take check.
+  Follow [hardware eligibility](docs/reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment)
+  for designated physical comparisons. An internal iPhone 15 build cannot change public eligibility.
+- **Private measurements.** Use `--no-publish` on the Mac and iPhone `memory` and `profile`
+  commands to retain a validated local record and any trace. History repair rejects these
+  records. For example, `scripts/macos_test.sh --lead-only profile --no-publish --kind witness`
+  captures local signpost timing without changing benchmark history.
 - **Only iPhone Instruments (`xctrace`) needs wired USB after pairing** (`scripts/ios_device.sh profile --kind
   cpu|memory|metal|witness`; Wi-Fi drops Instruments). For local UI benchmark and perf probes use
   `--no-publish`. Multi-run probes also need

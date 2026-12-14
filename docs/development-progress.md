@@ -66,6 +66,31 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   144 takes and requires both original control digests. Clone noise take 92 reached the
   generation limit before EOS. Its raw outcome is preserved. The exact reader verifies
   the refusal against the terminal record and the unchanged request without a rerun.
+- **Machine comparisons.** The Clone noise check at `161eee65` retained the original
+  `833c8f95` attempts. All 192 repeat pairs matched. Of 192 second-seed attempts, 191
+  produced audio and one was refused. The registered noise check passed, with two
+  gross failures in the first arm and four in the second. The upper confidence bound
+  for the paired transcription error change was 0.02765 against the 0.0284 limit.
+  Keep all four affected requests in `BKL-101`. At `161eee65`, the separate 144-take
+  replication reproduced both original controls, including their model scores. The checks
+  passed for the 142 original four-second pairs and all 144 endpoint and combined pairs.
+  The same Japanese request (take 54) had high transcription error under both seed sets.
+  These results establish repeatability and noise bounds for comparing a new build.
+- **Diagnostic overhead.** The iPhone mirror now indexes complete JSON lines by generation,
+  checks ownership including individual language cells and reopens rotated files.
+  Repeated exports preserve duplicate and failed rows. Keep the original failed trace
+  out of timing comparisons. Run a fresh phone control before drawing conclusions
+  about latency. Local Mac and iPhone memory and Instruments lanes accept
+  `--no-publish` and retain the validated record privately. Local profiles keep raw
+  traces. The iPhone Instruments route still needs USB.
+- **Hardware experiments.** The [wireless probe](reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment)
+  isolates the designated phone and records actual Metal buffer and pipeline limits.
+  Public eligibility is unchanged. The unsigned diagnostics build exercises this code
+  on the device SDK. The shipping build runs its separate executable scan.
+  [Memory readings](reference/performance-guide.md) keep the charged footprint,
+  resident pages, Metal allocations and remaining process budget separate. The
+  3,600 MiB clamp is a local admission-policy experiment only. Keep decisions about
+  other chips open until physical testing covers all modes.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.
@@ -143,6 +168,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   speaking-rate inputs. All eight roles completed. The gate returned 4 with 412 of 1,008
   required decisions incomplete, including 408 unqualified thresholds and five missing
   pause excerpts with one overlap. No failure-level flag was observed.
+  The 192-take Clone run `quality-screen-20261214-012226-c0f6` finished all eight
+  roles without evaluator errors. The gate returned 4 with 510 of 1,344 required
+  decisions incomplete. There were 400 unqualified thresholds and 144 unavailable
+  pause excerpts with 34 overlaps. The full replication run
+  `quality-screen-20261214-021456-bd5a` reproduced the 144-take pilot totals, including
+  39 warnings, 65 report-only flags, zero evaluator errors and the same incomplete gate.
   Keep the earlier thresholds and evidence. These checks establish neither
   listening quality nor watermark recovery. See [QC procedure](reference/qc.md#models-and-runtimes).
 - **Next.** Keep release qualification on a committed source. Use [testing routes](reference/testing-runbook.md)

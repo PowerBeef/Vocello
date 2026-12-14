@@ -6,6 +6,11 @@ summary: iOS physical-device testing — deterministic compile lanes, device pre
 sourceOfTruth:
   - Tests/VocelloiOSUITests/VocelloiOSSmokeUITests.swift
   - scripts/ios_device.sh
+  - scripts/ios_device_eligibility.py
+  - scripts/build_foundation_targets.sh
+  - scripts/verify_ios_release_artifacts.py
+  - Sources/iOS/IOSDeviceDiagnosticsRunner.swift
+  - Sources/iOSSupport/Services/IOSPullableDiagnosticsMirror.swift
   - scripts/lib/ios_coredevice_probe.py
   - scripts/ui_test.sh
   - scripts/farm_smoke.sh
@@ -54,6 +59,14 @@ tracking is unavailable declare `QVOICE_LEAD_ONLY=1` only after joining workers.
 `QVOICE_ALLOW_BUSY_HOST=1` preserves explicitly exploratory classification. No new large download,
 release or external write is implied. The shared project skills `vocello-ios-validation` and
 `vocello-device-diagnostics` call the scripts; `vocello-xcresult-triage` reads finished artifacts.
+
+Before reserving a device for diagnostic code changes, run `scripts/dev.sh ios --diagnostics`.
+It compiles the diagnostic runner and internal iPhone 15 branch against the generic
+device SDK with signing disabled. It checks the binary for both markers, keeps
+the ordinary hardware requirements and discards the scratch products. Logs and
+the build receipt stay in the foundation artifacts under `ios-diagnostics/`.
+This command cannot install or launch anything. Keep `scripts/dev.sh ios` as
+the ordinary app and logic compile with the release exclusion scan.
 
 ### Host toolchain prerequisite
 
@@ -121,6 +134,95 @@ The ordinary `bench` command records history on success. A lost
 connection is a failed or incomplete attempt. Keep its evidence and explain a new run ID before
 trying again. Use USB for [Instruments profiles](#instruments-profiles), where this project has
 observed network disconnects. Routine testing and benchmarking do not use Instruments.
+
+### Hardware eligibility for the lower-floor experiment
+
+Distribution still requires `arm64` and `iphone-performance-gaming-tier`.
+[Apple's capability list](https://developer.apple.com/documentation/bundleresources/information-property-list/uirequireddevicecapabilities)
+offers no exact A16 and memory filter. App updates can only keep or relax these
+requirements. Replacing the gaming tier with `metal` or the A12 performance
+key would also admit families that cannot execute Metal 4. A successful
+experiment on a single A16 phone cannot justify that change.
+
+The [iOS 26](https://support.apple.com/guide/iphone/iphe3fa5df43/26/ios/26)
+and [iPadOS 26](https://support.apple.com/guide/ipad/ipad213a25b2/26/ipados/26)
+minimum versions would expose the following additional families to review.
+Include Wi-Fi and cellular variants and check the latest [store inventory](https://developer.apple.com/support/required-device-capabilities/)
+again at any distribution decision. The app remains iPhone-targeted.
+
+| Additional family | Examples and variants | Decision |
+|---|---|---|
+| A12 through A13 | iPhone 11 family, SE 2, iPad 8/9, Air 3, mini 5, 11-inch Pro 1/2 and 12.9-inch Pro 3/4 | No [Metal 4 family](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=2) |
+| A14 | iPhone 12 family, iPad 10 and Air 4 | Apple7, no capacity or sustained-speed proof |
+| A15 | iPhone 13 family, SE 3, iPhone 14 and 14 Plus, mini 6 | Apple8, qualify each memory and cooling configuration separately |
+| A16 | iPhone 14 Pro and Pro Max, iPhone 15 and 15 Plus, iPad (A16) | Apple8, only the [regular iPhone 15](https://support.apple.com/en-us/111831) is the initial internal candidate |
+
+The development route requires a designated physical unit, development
+entitlements including the increased memory limit, and an optimized build.
+Only that build takes a temporary app plist under owned scratch. The separate
+compilation condition requires both diagnostics flags and checks the model
+and internal plist marker at runtime. The archive and export verifier rejects
+the marker even if a later step restores the public capabilities. Keep the
+existing 15 Pro baseline, 17 Pro reference and any A16 results separate.
+
+Designate one test phone privately via `QVOICE_IOS_DEVICE_ID` in the
+maintainer's terminal. The probes refuse automatic selection, a different
+product type, a locked or absent device, a dirty tree and simulated limits.
+Use only the matching command on an approved, unlocked unit. The optional
+`prepare-floor-probe iphone15` installs a development app for ordinary model
+setup and explicit voice consent. It does not install models or grant consent.
+
+```sh
+scripts/ios_device.sh --lead-only prepare-floor-probe iphone15
+scripts/ios_device.sh --lead-only bench --no-publish --floor-probe iphone15
+scripts/ios_device.sh --lead-only bench --no-publish --floor-probe iphone15pro
+scripts/ios_device.sh --lead-only bench --no-publish --floor-probe iphone17pro
+```
+
+Local probes join the app's product type, reported physical memory, OS and
+executable digest to the designated device and build receipt. The validated
+manifest remains under the local engine run with `localHardwareProbe`, no
+canonical profile ID and no history repair route. Ordinary installs reject a
+cached probe build. Run an ordinary device build before returning to normal
+testing. Do not treat a one-take check as qualification. The comparison needs
+unchanged fixtures across Custom, Design, both Clone paths, cold and warm
+starts, long sessions, interruption recovery, playback, pressure and energy.
+Repeat this on more than one physical unit before revisiting eligibility.
+
+Each local hardware probe requests seed `19790615`. For Clone, supply the
+enrolled synthetic fixture with `--voice-id` and set both
+`QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256` and
+`QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_TRANSCRIPT_SHA256` privately
+from its verified enrollment receipt. The app checks the saved reference before
+inference. Stop on any mismatch. Never use personal audio.
+
+Exercise Clone twice with the same synthetic voice, text and seed. The default
+uses the saved transcript. Append `--audio-only` to exercise Studio's explicit
+audio-only request. Both probes verify the enrolled files without editing
+them. The host checks the actual audio digest, conditioning mode, transcript
+source, character count and digest for every take. The option requires a
+local Clone probe and cannot be inherited from the shell.
+
+Keep the same two private digest variables set for a local nine-take
+`memory --no-publish --voice-id "$VOICE_ID"` check. The app rejects a
+replaced fixture before Clone generation and the validator checks all three
+saved-voice requests. A partial pair or a request to publish with these
+variables set fails before build. This check uses the shipping memory policy.
+
+For a separate instrumented take, append one of these options to the matching
+local probe above. Leave the option off for ordinary performance measurements.
+
+| Option | Required observation |
+| --- | --- |
+| `--observe parity` | Match the WAV bytes, PCM and AudioSeal declaration to the telemetry and retain the per-stage digests. |
+| `--observe feedback` | Collect encode and GPU intervals for every recorded submission. |
+| `--observe counters` | Also collect every selected Talker, sampling and predictor interval. |
+
+Only a complete local single take with the selected observation and fixed
+harness keys can produce `localMetal4Observation`. Compare like-for-like runs
+on the same device. For comparison against a separate uninstrumented take,
+verify its request, final PCM and delivery independently. The diagnostic
+run alone cannot establish a speedup, energy saving or quality pass.
 
 ### Development-device preflight
 
@@ -761,6 +863,17 @@ cannot authorize a passing lane or a resume token.
 
 ## Headless device diagnostics
 
+The pullable diagnostics mirror indexes complete JSONL records by generation
+ID. It resumes at a newline, checks the previous tail when the file grows and
+starts over on replacement or truncation. Each export preserves the number
+of matching records, including duplicates and failures. Repeating the export
+adds no extra copies. Language rows bind the exact child launch, parent run
+and cell, including the cohort seed suffix. If a later row makes ownership
+ambiguous, the mirror moves any previous sample copy out of the qualifying
+path. The original stays intact. Qualification reads the source independently so duplicates
+and conflicting run identities still fail validation. Indexed byte ranges stay
+in memory and have a fixed limit. Files exceeding the index limit are rescanned.
+
 ### Device gate (`scripts/ios_device.sh gate`)
 
 ```sh
@@ -802,7 +915,38 @@ Generation lanes write `device-diagnostics-done.json`; `speech-assets` writes it
 `speech-assets-done.json` completion barrier. The runner never drives or inspects the app UI. Clone
 diagnostics require the exact prepared voice ID, and `--memory-profile` can apply a
 smaller-device memory budget while retaining the connected phone's real GPU and thermals. These
-operations are diagnostics, not a second frontend acceptance stack.
+operations exercise the headless engine.
+
+Engine and language benchmarks keep their diagnostic pulls in the individual
+run's `device-diagnostics/` directory. Crash pulls have individual directories
+under `build/artifacts/diagnostics/ios/crashes/`. These lanes leave the default
+manual pull directory intact for later inspection and memory field reports.
+
+The named budget probes require an optimized internal diagnostics build,
+enabled automatically by the benchmark, and `--no-publish`. They cannot run
+alongside a physical floor probe or an explicit process-limit override.
+
+```sh
+scripts/ios_device.sh --lead-only bench --no-publish
+scripts/ios_device.sh --lead-only bench --no-publish --memory-profile iphone15pro
+scripts/ios_device.sh --lead-only bench --no-publish --memory-profile iphone14pro
+```
+
+The named limits are 5,000 and 3,600 MiB respectively. Compare the unforced
+control first. The validator checks every engine receipt and the original and
+effective headroom in each app and engine sample. A lower real limit always
+wins. `readingsLimitedByClamp` counts actual reductions, so a configured limit
+that never bound the run cannot be mistaken for a pressure event.
+
+Local `bench` and `memory` results include `memory-observations.json`. It
+selects complete, timestamped readings at the sampled footprint, resident,
+Metal allocation and Metal ratio peaks, at minimum headroom and at named
+boundaries. Each reading uses the latest observed boundary for context.
+App and engine share one process. The readings overlap and must not be
+added. `kernelPhysFootprintPeakMB` is a process lifetime high-water mark
+as of that reading. It can include activity before this take or an unsampled
+spike. The report cannot assign the time of that spike. The GPU's recommended
+working set and maximum size of one buffer remain separate constraints.
 
 `speech-assets` is an explicit, non-generation bootstrap for the language-output prerequisite. It
 resolves `de_DE`, `es_419`, `ja_JP`, and `zh_CN` through
@@ -1018,7 +1162,14 @@ drops `xctrace` immediately on iOS 27.2.1), use the Instruments profile kinds:
 scripts/ios_device.sh profile --kind memory custom:speed:
 scripts/ios_device.sh profile --kind metal custom:speed:
 scripts/ios_device.sh profile --kind witness custom:speed:
+scripts/ios_device.sh --lead-only profile --no-publish --kind witness custom:speed:
 ```
+
+For a local-only profile add `--no-publish`. It still requires wired USB, the
+same disk preflights, exact target, trace, telemetry and record validation.
+All profile kinds retain the trace and compact summary in this mode. Failure
+retention is unchanged. The validated `benchmark-local-record.json` stays
+beside the evidence and cannot be promoted using the history repair command.
 
 `--kind memory` keeps CPU Profiler and correlated `os_signpost` data while adding Allocations and
 VM Tracker in the same exact-PID trace through Apple's Allocations template, whose VM Tracker takes
@@ -1053,7 +1204,7 @@ the 5 GB floor device's limit sits below 5,200 MiB. A take also publishes
 history publication the memory profile keeps its raw trace by default (retention policy
 `keptByDefault`), because xctrace cannot export its allocation and VM tables and the trace is its only
 memory evidence; its digest/settings/extracted summary and retention status remain in compact
-evidence. A CPU profile discards its raw trace unless `--keep-trace` opts into local retention.
+evidence. A published CPU profile discards its raw trace unless `--keep-trace` opts into retention.
 Raw traces and sample rows remain untracked.
 
 Host-side working-space floors for device builds, diagnostics, UI lanes, and the control audit are
@@ -1067,8 +1218,12 @@ tracer-stage 5/15 GiB CPU/memory checks alongside the device-build floor.
 Retained-memory qualification is separate from Instruments:
 
 ```sh
-scripts/ios_device.sh memory --voice-id <exact-prepared-saved-voice-id> --label retained-check
+scripts/ios_device.sh --lead-only memory --voice-id <exact-prepared-saved-voice-id> --label retained-check
+scripts/ios_device.sh --lead-only memory --no-publish --voice-id <exact-prepared-saved-voice-id> --label retained-probe
 ```
+
+This lane works over Wi-Fi. The local `--no-publish` form runs the same checks
+and retains the validated result outside history.
 
 One persistent app/engine process executes three medium takes (contract variant `speed`, one hybrid
 model per mode since `RF-59`) for Custom, then Design, then Clone (nine total). The terminal

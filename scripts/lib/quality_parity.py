@@ -15,6 +15,7 @@ from typing import Any, Iterator
 
 
 SWITCH = "QWENVOICE_METAL4_PARITY"
+AUDIO_ONLY = "QVOICE_IOS_CLONE_AUDIO_ONLY"
 FIELDS = ("prompt", "reference", "codes", "introspection", "decoder", "unmarked")
 REQUEST = (
     "modelID", "modelArtifactVersion", "modelIntegrityManifestDigest", "speechTokenizerDigest",
@@ -102,12 +103,27 @@ def verify_wav(data: bytes, *, file_digest: str, pcm_digest: str, model: str, mo
     return len(samples[0]) // 2
 
 
-def evidence(record: dict, row: dict, wav: bytes, mode: str) -> dict:
+def probe_keys(mode: str, instrument: str, *, audio_only: bool = False) -> list[str]:
+    """Only the fixed single-take phone harness and its one selected observation."""
+    keys = [instrument, "QVOICE_IOS_DEVICE_RUN_ID", "QVOICE_IOS_DEVICE_DIAGNOSTICS_SPEC",
+            "QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED", "QVOICE_MAC_BENCH_RUN_ID", "QVOICE_MAC_BENCH_CELL",
+            "QVOICE_MAC_BENCH_TAKE_INDEX", "QWENVOICE_NATIVE_TELEMETRY_MODE"]
+    if mode == "clone":
+        if audio_only:
+            keys.append(AUDIO_ONLY)
+        keys.extend(["QVOICE_IOS_DEVICE_DIAGNOSTICS_CLONE_VOICE_ID",
+                     "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256",
+                     "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_TRANSCRIPT_SHA256"])
+    return sorted(keys)
+
+
+def evidence(record: dict, row: dict, wav: bytes, mode: str, *, phone: bool = False, audio_only: bool = False) -> dict:
     receipt, notes = record.get("requestReceipt") or {}, record.get("notes") or {}
     qc = record.get("audioQC") or {}
     provenance = ((record.get("summary") or {}).get("runEnvironment") or {}).get("runtimeDebugProvenance") or {}
     codes = (record.get("timingsMS") or {}).get("qwen_generated_code_count")
-    if (notes.get("metal4Parity") != "v1" or provenance.get("activeOverrideKeys") != [SWITCH]
+    expected = probe_keys(mode, SWITCH, audio_only=audio_only) if phone else [SWITCH]
+    if (notes.get("metal4Parity") != "v1" or provenance.get("activeOverrideKeys") != expected
             or notes.get("inferenceBackend") != "metal4" or notes.get("deviceClassForced") != "false"
             or not notes.get("deviceClass") or record.get("mode") != mode
             or record.get("finishReason") != "eos" or row.get("finishReason") != "eos"

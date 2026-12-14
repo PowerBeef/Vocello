@@ -45,6 +45,55 @@ class IOSDeviceEligibilityTests(unittest.TestCase):
             ["arm64", "iphone-performance-gaming-tier"],
         )
 
+    def test_candidate_plist_is_scoped_and_does_not_change_distribution(self) -> None:
+        temporary, root = self.fixture()
+        self.addCleanup(temporary.cleanup)
+        root = root.resolve()
+        original = (root / module.INFO_PLIST).read_bytes()
+        module.write_probe_plist(root)
+        self.assertEqual((root / module.INFO_PLIST).read_bytes(), original)
+        public = plistlib.loads(original)
+        probe = plistlib.loads((root / module.PROBE_PLIST).read_bytes())
+        self.assertEqual(probe, {**public, "UIRequiredDeviceCapabilities": ["arm64", "metal"],
+                                 "VocelloInternalPhoneProbe": "iPhone15,4"})
+        signed = {"get-task-allow": True, "com.apple.developer.kernel.increased-memory-limit": True}
+        module.verify_probe_app(probe, "iphone15", signed)
+        module.verify_probe_app(public, "iphone15pro", signed)
+        module.verify_probe_app(public, None, {})
+        for info, target, receipt in (
+            (probe, None, signed), (probe, "iphone15pro", signed), (public, "iphone15", signed),
+            (probe, "iphone15", {**signed, "get-task-allow": False}),
+            (probe, "iphone15", {"get-task-allow": True}),
+            ({**probe, "VocelloInternalPhoneProbe": "iPhone15,5"}, "iphone15", signed),
+            ({**public, "VocelloInternalPhoneProbe": "iPhone15,4"}, None, signed),
+            ({**public, "UIRequiredDeviceCapabilities": {"arm64": True}}, None, signed),
+        ):
+            with self.assertRaises(module.EligibilityError):
+                module.verify_probe_app(info, target, receipt)
+        (root / module.INFO_PLIST).write_bytes(plistlib.dumps({**public, module.PROBE_MARKER: ""}))
+        with self.assertRaisesRegex(module.EligibilityError, "internal probe marker"):
+            module.validate(root)
+
+    def test_internal_plist_refuses_a_redirected_scratch_directory(self) -> None:
+        temporary, root = self.fixture()
+        self.addCleanup(temporary.cleanup)
+        root = root.resolve()
+        (root / "build").symlink_to(root / "Sources", target_is_directory=True)
+        with self.assertRaisesRegex(module.EligibilityError, "owned scratch"):
+            module.write_probe_plist(root)
+
+    def test_probe_requires_the_exact_unlocked_phone(self) -> None:
+        device = {"identifier": "fixture", "productType": "iPhone15,4", "pairingState": "paired",
+                  "reachable": True, "lock": {"deviceLocked": False}}
+        module.require_destination("iphone15", "fixture", device)
+        for change in ({"productType": "iPhone15,5"}, {"productType": "iPhone16,1"},
+                       {"identifier": "other"}, {"pairingState": "unknown"}, {"reachable": False},
+                       {"lock": {}}, {"lock": {"deviceLocked": True}}):
+            with self.assertRaises(module.EligibilityError):
+                module.require_destination("iphone15", "fixture", {**device, **change})
+        with self.assertRaises(module.EligibilityError):
+            module.require_destination("iphone15", "", device)
+
     def test_missing_or_extra_capability_fails_closed(self) -> None:
         for capabilities in [
             ["arm64"],
@@ -140,6 +189,11 @@ class IOSDeviceEligibilityTests(unittest.TestCase):
         with self.assertRaisesRegex(module.EligibilityError, "VocelloiOSPolicies|both host"):
             module.validate(root)
 
+        shutil.copy2(module.ROOT / module.PROJECT, project)
+        project.write_text(project.read_text(encoding="utf-8").replace("          - Info.plist\n", "", 1),
+                           encoding="utf-8")
+        with self.assertRaisesRegex(module.EligibilityError, "shipping hardware policy"):
+            module.validate(root)
         shutil.copy2(module.ROOT / module.PROJECT, project)
         verifier = root / module.RELEASE_VERIFIER
         verifier.write_text(

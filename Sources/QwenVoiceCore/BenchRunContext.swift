@@ -129,7 +129,19 @@ public enum BenchRunContext {
 
     private static func notesFromEnvironment(intendedWarmState: String?) -> [String: String] {
         var notes: [String: String] = [:]
-        if let runID = trimmedEnv(runIDKey) { notes["benchRunID"] = runID }
+        if let runID = trimmedEnv(runIDKey) {
+            notes["benchRunID"] = runID
+            #if os(iOS)
+            // A language cohort launches a fresh process for each seed of the same cell.
+            // Preserve the planner's child identity on both layers, including failures.
+            if (runID.hasPrefix("ios-lang-bench-") || runID.hasPrefix("ios-lang-cohort-")),
+               let child = trimmedEnv("QVOICE_IOS_DEVICE_RUN_ID"), child.hasPrefix(runID + "--"),
+               child.utf8.count <= 160,
+               child.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) {
+                notes["benchLaunchID"] = child
+            }
+            #endif
+        }
         if let take = trimmedEnv(takeIndexKey) { notes["benchTakeIndex"] = take }
         if let cell = trimmedEnv(cellKey) { notes["benchCell"] = cell }
         if let warm = intendedWarmState ?? trimmedEnv(warmStateKey) {

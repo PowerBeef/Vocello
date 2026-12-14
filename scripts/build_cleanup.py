@@ -744,6 +744,9 @@ def compact_profile_failures(
                     continue
                 failed.setdefault(kind, []).append((capture, run, trace, marker))
                 continue
+            if marker.get("status") == "local" and marker.get("retentionPolicy") == "keptExplicitly":
+                print(f"profile-retained: path={trace} reason=kept-local")
+                continue
             if marker.get("status") != "published":
                 print(f"profile-retained: path={trace} reason=invalid-retention-state")
                 continue

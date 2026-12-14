@@ -193,6 +193,16 @@ final class MemoryTelemetryV8Tests: XCTestCase {
         XCTAssertEqual(summary.graphicsFootprintEndMB, samples.last?.graphicsFootprintMB)
     }
 
+    func testSimulatedLimitCannotRaiseRealHeadroomOrOverflow() {
+        XCTAssertNil(IOSMemorySnapshot.explicitLimitBytes("0"))
+        XCTAssertNil(IOSMemorySnapshot.explicitLimitBytes(String(UInt64.max)))
+        XCTAssertEqual(IOSMemorySnapshot.explicitLimitBytes("3600"), 3_600 * 1_048_576)
+        XCTAssertNil(IOSMemorySnapshot.clampedRemaining(real: nil, footprint: 500, limit: 3_600))
+        XCTAssertEqual(IOSMemorySnapshot.clampedRemaining(real: 200, footprint: 500, limit: 3_600), 200)
+        XCTAssertEqual(IOSMemorySnapshot.clampedRemaining(real: .max, footprint: 500, limit: 3_600), 3_100)
+        XCTAssertEqual(IOSMemorySnapshot.clampedRemaining(real: .max, footprint: .max, limit: 3_600), 0)
+    }
+
     func testKernelLedgersRoundTripThroughTheRawSampleAndSummary() throws {
         let first = TelemetrySample(
             tMS: 0,
@@ -224,6 +234,8 @@ final class MemoryTelemetryV8Tests: XCTestCase {
             gpuRecommendedWorkingSetMB: 100,
             kernelPhysFootprintPeakMB: 400,
             graphicsFootprintMB: 9,
+            unclampedHeadroomMB: 5_100,
+            unclampedProcessLimitRemainingMB: 5_110,
             threads: 4
         )
         let decoded = try JSONDecoder().decode(
@@ -232,6 +244,11 @@ final class MemoryTelemetryV8Tests: XCTestCase {
         )
         XCTAssertEqual(decoded.kernelPhysFootprintPeakMB, 400)
         XCTAssertEqual(decoded.graphicsFootprintMB, 9)
+        XCTAssertEqual(decoded.unclampedHeadroomMB, 5_100)
+        XCTAssertEqual(decoded.unclampedProcessLimitRemainingMB, 5_110)
+        let original = try JSONDecoder().decode(TelemetrySample.self, from: JSONEncoder().encode(first))
+        XCTAssertNil(original.unclampedHeadroomMB)
+        XCTAssertNil(original.unclampedProcessLimitRemainingMB)
 
         let summary = NativeTelemetrySampler.summarize(
             samples: [first, last],

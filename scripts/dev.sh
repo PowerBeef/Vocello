@@ -73,7 +73,8 @@ usage: scripts/dev.sh <command>
                            macOS XCTest bundles (--ios: all iOS logic tests on macOS host)
   test --metal [--only C[/t]]
                            Metal 4 SwiftPM XCTest without installed-weight tests
-  ios [--fast | --ui]      generic device-SDK compile (--fast: owned -Onone; --ui: iOS XCUITest bundles)
+  ios [--fast | --ui | --diagnostics]
+                           generic SDK compile, fast compile, UI bundles or unsigned device runner
   build | run              dev-signed macOS app build / launch
   regen                    regenerate derived artifacts
   ci                       every gate push CI runs, serially

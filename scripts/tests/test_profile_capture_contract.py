@@ -241,6 +241,44 @@ def only_profile(shell: LaneShell, platform: str) -> Path:
     return artifacts
 
 
+class LocalProfileTests(unittest.TestCase):
+    def test_local_profiles_retain_raw_and_validated_evidence_without_publication(self) -> None:
+        for runner, command in ((mac_profile, "profile"), (ios_profile, "ios-profile")):
+            with self.subTest(command=command):
+                completed, shell = runner(self, "--allow-dirty", "--no-publish")
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(len(shell.calls_to(RETENTION, "preflight")), 2)
+                [frozen] = shell.calls_to(PUBLISHER, command)
+                self.assertIn("--defer-record", frozen)
+                self.assertEqual(option(frozen, "--retention-policy"), "keptExplicitly")
+                order = [shell.index(PUBLISHER, command), shell.index(SUMMARIZER),
+                         shell.index(HISTORY, "validate-local"), shell.index(RETENTION, "finalize-success")]
+                self.assertEqual(order, sorted(order))
+                self.assertEqual(shell.calls_to(HISTORY, "record"), [])
+                [finalized] = shell.calls_to(RETENTION, "finalize-success")
+                self.assertEqual(option(finalized, "--policy"), "keptExplicitly")
+                self.assertIn("--local-only", finalized)
+                self.assertNotIn("--history-record", finalized)
+                self.assertEqual(shell.calls_to(RETENTION, "mark-failure"), [])
+
+    def test_local_profile_failures_preserve_the_failed_capture(self) -> None:
+        for runner in (mac_profile, ios_profile):
+            for helper, command, phase in (
+                (HISTORY, "validate-local", "local-validation"),
+                (RETENTION, "finalize-success", "retention-finalization"),
+            ):
+                with self.subTest(runner=runner.__name__, phase=phase):
+                    completed, shell = runner(self, "--allow-dirty", "--no-publish",
+                                              helpers={helper: fails_on(command)})
+                    self.assertNotEqual(completed.returncode, 0)
+                    self.assertEqual(shell.calls_to(HISTORY, "record"), [])
+                    [marked] = shell.calls_to(RETENTION, "mark-failure")
+                    self.assertEqual(option(marked, "--phase"), phase)
+                    if runner is ios_profile:
+                        self.assertEqual(len(shell.calls_to("xcrun", "devicectl", "device",
+                                                            "process", "terminate")), 1)
+
+
 class MacProfileTests(unittest.TestCase):
     def test_history_publishes_before_retention_and_disk_is_checked_around_the_build(self) -> None:
         completed, shell = mac_profile(self, "--allow-dirty")
@@ -705,14 +743,17 @@ class MemoryQualificationTests(unittest.TestCase):
                 self.assertEqual(completed.returncode, 1)
                 self.assertNotIn("cmd_memory", shell.names())
 
-    def mac_memory(self, **helpers: str) -> tuple[subprocess.CompletedProcess[str], LaneShell]:
+    def mac_memory(
+        self, *, local: bool = False, helpers: dict[str, str] | None = None
+    ) -> tuple[subprocess.CompletedProcess[str], LaneShell]:
         shell = LaneShell(self, "macos_test.sh")
         shell.executable("scripts/build.sh")
         shell.executable("build/vocello", VOCELLO.format(started=quote(shell.path / "target-started"),
                                                           behaviour=WRITES_BENCH_RESULTS))
         for relative in (PUBLISHER, SUMMARIZER, HISTORY, "scripts/check_marking_peak_equality.py"):
-            shell.helper(relative, helpers.get(relative, "exit 0"))
-        completed = shell.run(MAC_STUBS + "cmd_memory --label fixture-memory\n")
+            shell.helper(relative, (helpers or {}).get(relative, "exit 0"))
+        flag = " --no-publish" if local else ""
+        completed = shell.run(MAC_STUBS + f"cmd_memory --label fixture-memory{flag}\n")
         return completed, shell
 
     def test_mac_memory_runs_one_seeded_retained_sequence_and_publishes_after_its_checks(self) -> None:
@@ -744,7 +785,7 @@ class MemoryQualificationTests(unittest.TestCase):
         self.assertNotIn("xcrun", shell.names(), "memory qualification records no Instruments trace")
 
     def test_mac_memory_publishes_nothing_when_marking_raised_the_peak(self) -> None:
-        completed, shell = self.mac_memory(**{"scripts/check_marking_peak_equality.py": "exit 1"})
+        completed, shell = self.mac_memory(helpers={"scripts/check_marking_peak_equality.py": "exit 1"})
         self.assertEqual(completed.returncode, 1)
         self.assertIn("marking peak-equality assertion failed", completed.stderr)
         self.assertEqual(shell.calls_to(HISTORY), [])
@@ -753,6 +794,8 @@ class MemoryQualificationTests(unittest.TestCase):
         self,
         sentinel: dict | None,
         *,
+        local: bool = False,
+        pins: dict[str, str] | None = None,
         wait_status: int = 0,
         helpers: dict[str, str] | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], LaneShell]:
@@ -772,9 +815,9 @@ class MemoryQualificationTests(unittest.TestCase):
             '  mkdir -p "$3/$1"; cp "$QV_SANDBOX/sentinel.json" "$3/$1/memory-qualification-result.json"\n'
             '  printf \'%s\\n\' "$3/$1/memory-qualification-result.json"\n'
             "}\n"
-            "cmd_memory --voice-id fixture-voice --label fixture-memory\n"
+            "cmd_memory --voice-id fixture-voice --label fixture-memory" + (" --no-publish" if local else "") + "\n"
         )
-        return shell.run(body), shell
+        return shell.run(body, env=pins or {}), shell
 
     @staticmethod
     def nine_takes() -> dict:
@@ -784,6 +827,41 @@ class MemoryQualificationTests(unittest.TestCase):
             {"mode": cell.split("/")[0], "takeIndex": index, "cell": cell}
             for index, cell in enumerate(cells, start=1)
         ]}
+
+    def test_ios_memory_pins_stay_local_and_require_both_enrollment_digests(self) -> None:
+        audio = "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256"
+        transcript = "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_TRANSCRIPT_SHA256"
+        pair = {audio: "a" * 64, transcript: "b" * 64}
+        for local, pins in ((False, pair), (True, {audio: pair[audio]}), (True, {transcript: pair[transcript]}),
+                            (True, {**pair, audio: ""})):
+            completed, shell = self.ios_memory(self.nine_takes(), local=local, pins=pins)
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertNotIn("cmd_build", shell.names())
+        completed, shell = self.ios_memory(self.nine_takes(), local=True, pins=pair)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        [launch] = shell.calls_to("xcrun", "devicectl", "device", "process", "launch")
+        env = json.loads(option(launch, "-e"))
+        self.assertEqual({key: env.get(key) for key in pair}, pair)
+        self.assertNotIn("QVOICE_IOS_DEVICE_ID", env)
+        self.assertEqual(shell.calls_to(HISTORY, "record"), [])
+
+    def test_memory_local_only_keeps_both_gates_and_validates_before_success(self) -> None:
+        for platform in ("macos", "ios"):
+            for fail in (False, True):
+                with self.subTest(platform=platform, fail=fail):
+                    helpers = {HISTORY: fails_on("validate-local")} if fail else {}
+                    completed, shell = (
+                        self.mac_memory(local=True, helpers=helpers) if platform == "macos"
+                        else self.ios_memory(self.nine_takes(), local=True, helpers=helpers)
+                    )
+                    self.assertEqual(completed.returncode, int(fail), completed.stderr)
+                    [frozen] = shell.calls_to(PUBLISHER, "memory-qualification")
+                    self.assertIn("--defer-record", frozen)
+                    self.assertIn("--memory-observations", frozen)
+                    end = shell.index(HISTORY, "validate-local")
+                    self.assertLess(shell.index(SUMMARIZER), end)
+                    self.assertLess(shell.index("scripts/check_marking_peak_equality.py"), end)
+                    self.assertEqual(shell.calls_to(HISTORY, "record"), [])
 
     def test_ios_memory_launches_one_process_and_publishes_only_its_nine_take_pass(self) -> None:
         completed, shell = self.ios_memory(self.nine_takes())

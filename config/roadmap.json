@@ -198,7 +198,7 @@
         "iphone"
       ],
       "updated": "2026-12-13",
-      "notes": "Local main carries 4.0.0 (37) and draft release notes. Metal 4 and the FP16 Mimi v2 cache passed RF-57 (144/144). CI 48915651571 and earlier Mac and iPhone qualification apply to prior commits. The Dec 12–13 review addressed 55 of 56 findings locally. RF-57 rejected 96 additional tokenizer merges when gross failures rose from 26 to 85. 27298d3a retained the original tokenizer. Paired wireless iPhone probes passed at 3ed96b4c and 8126d3d1. Mac batch, recovery and long-form passed at b771e77f and 623c31ec. See docs/development-progress.md for receipts and remaining gates. Keep 4.0 on hold for exact-source qualification including purchases after maintainer cleanup of local StoreKitTest transactions and authorized model delivery checks. No release, push or tag authorized. Metal 4 measurement fixes cover forced memory policy, marking and opt-in GPU timing. Same-seed controls matched 336/336 at 833c8f95. Two short clips held the original single-take speaker floor. Retain the Clone generation-limit refusal. Verify both floors before candidates. Strict offline gates remain NOT_ASSESSED. Keep the current iOS minimum."
+      "notes": "Local main carries 4.0.0 (37) and draft release notes. Metal 4 and the FP16 Mimi v2 cache passed RF-57 (144/144). CI 48915651571 and earlier Mac and iPhone qualification apply to prior commits. The Dec 12–13 review addressed 55 of 56 findings locally. RF-57 rejected 96 additional tokenizer merges when gross failures rose from 26 to 85. 27298d3a retained the original tokenizer. Paired wireless iPhone probes passed at 3ed96b4c and 8126d3d1. Mac batch, recovery and long-form passed at b771e77f and 623c31ec. See docs/development-progress.md for receipts and remaining gates. Keep 4.0 on hold for exact-source qualification including purchases after maintainer cleanup of local StoreKitTest transactions and authorized model delivery checks. No release, push or tag authorized. The 336 original requests passed both repeatability and noise checks. Preserve the Clone limit refusal. Strict offline QC remains NOT_ASSESSED. Local profiles and memory probes keep history unchanged. Test the physical iPhone limits and whole outputs before expanding support. The public hardware floor remains unchanged."
     },
     {
       "id": "RF-06",
@@ -1858,7 +1858,7 @@
       ],
       "updated": "2026-12-13",
       "unparkWhen": "During authorized work on underlying speech accuracy.",
-      "notes": "At 833c8f95 both fixed seed sets produced high transcription error on one Japanese Built-in Voice request. Clone noise take 92 reached the generation limit before EOS. Neither observation establishes a cause."
+      "notes": "At 833c8f95 both fixed seed sets produced high transcription error on one Japanese Built-in Voice request. Clone noise take 92 reached the generation limit before EOS. Neither observation establishes a cause. In the Clone panel, seed set 40 had high machine transcription error on takes 4 and 92. Set 41 flagged 4, 32 and 90 alongside the refusal at 92. Preserve all four requests."
     },
     {
       "id": "ER-01",

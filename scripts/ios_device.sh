@@ -27,6 +27,10 @@
 #   scripts/ios_device.sh pull DEST --subtree NAME... [--optional-subtree NAME...]
 #                                                 # pull only those diagnostics subtrees
 #   scripts/ios_device.sh bench [spec] [--no-publish] [--label RUN_ID] [--memory-profile PROFILE]
+#   scripts/ios_device.sh bench [spec] --no-publish --floor-probe iphone15|iphone15pro|iphone17pro
+#                              [--observe parity|feedback|counters]
+#                              [--audio-only]  # pinned local Clone probe only
+#   scripts/ios_device.sh prepare-floor-probe iphone15  # install the explicitly selected internal test build
 #                               [--voice-id SAVED_VOICE_ID]
 #   scripts/ios_device.sh lang-bench [--subset quick|full] [--label RUN_ID]
 #                               [--diagnostic-cohort[=PATH]]
@@ -45,9 +49,9 @@
 #   scripts/ios_device.sh debug [spec]             # attached launch + LLDB attach guidance (get-task-allow build)
 #   scripts/ios_device.sh logs [spec] [--voice-id SAVED_VOICE_ID]
 #                                                 # attached launch teeing stdout → build/artifacts/diagnostics/ios/logs/<run>.log
-#   scripts/ios_device.sh profile [--kind cpu|memory|metal|witness] [--keep-trace] [spec]
+#   scripts/ios_device.sh profile [--kind cpu|memory|metal|witness] [--no-publish] [--keep-trace] [spec]
 #                                                 # exact-PID Instruments diagnostic generation
-#   scripts/ios_device.sh memory --voice-id SAVED_VOICE_ID [--label ID]
+#   scripts/ios_device.sh memory --voice-id SAVED_VOICE_ID [--no-publish] [--label ID]
 #                                                 # one-process retained-memory qualification
 #   scripts/ios_device.sh clone-conditioning [--label ID]
 #                                                 # local-only transcript-backed vs x-vector proof
@@ -98,6 +102,9 @@ APP_GROUP="group.com.patricedery.vocello.shared"
 # always written below build/artifacts instead of being mixed into this tree.
 DERIVED="$QVOICE_XCODE_IOS_DERIVED"
 APP_PATH="$DERIVED/Build/Products/Release-iphoneos/Vocello.app"
+# Only the explicit local commands below may set this dynamically scoped value.
+# Never inherit an experiment from the user's environment.
+IOS_FLOOR_PROBE=""
 PROJECT="$ROOT_DIR/QwenVoice.xcodeproj"
 PROFILES_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 
@@ -436,6 +443,10 @@ cmd_build() {
     'generic/platform=iOS'
   local dev; dev="$(resolve_device)"
   local producer="scripts/ios_device.sh build"
+  if [[ -n "$IOS_FLOOR_PROBE" ]]; then
+    (( optimized_build && diagnostics_build )) || die "hardware experiments require optimized device diagnostics"
+    producer+=" --floor-probe $IOS_FLOOR_PROBE"
+  fi
   (( diagnostics_build == 0 )) || producer+=" --device-diagnostics"
   local swift_optimization="-Onone" optimization_label="Onone" compilation_mode="incremental"
   if (( optimized_build )); then
@@ -468,6 +479,12 @@ cmd_build() {
       # (PA-03); distribution archives never set it.
       QVOICE_DEVICE_DIAGNOSTICS_SWIFT_FLAG=-DQVOICE_DEVICE_DIAGNOSTICS
     )
+    if [[ "$IOS_FLOOR_PROBE" == iphone15 ]]; then
+      command+=(
+        "QVOICE_IOS_APP_INFO_PLIST=$QVOICE_SCRATCH_TRANSIENT/iphone15-probe/Info.plist"
+        QVOICE_IOS_PROBE_SWIFT_FLAG=-DVOCELLO_IPHONE15_PROBE
+      )
+    fi
     if (( diagnostics_build )); then
       command+=(
         QVOICE_INTERNAL_DIAGNOSTICS_SWIFT_FLAG=-DVOCELLO_INTERNAL_DIAGNOSTICS
@@ -537,6 +554,13 @@ cmd_build() {
 cmd_install() {
   [[ -d "$APP_PATH" ]] || die "no built app at $APP_PATH (run: $0 build)"
   local dev; dev="$(resolve_device)"
+  local -a install_args=(check-install --app "$APP_PATH")
+  if [[ -n "$IOS_FLOOR_PROBE" ]]; then
+    [[ "$dev" == "${QVOICE_IOS_DEVICE_ID:-}" ]] || die "the designated iPhone changed before installation"
+    install_args+=(--probe "$IOS_FLOOR_PROBE")
+  fi
+  python3 "$ROOT_DIR/scripts/ios_device_eligibility.py" "${install_args[@]}" \
+    || die "refusing installation of a mismatched device build"
   note "installing on $(redact_device_id "$dev")"
   xcrun devicectl device install app --device "$dev" "$APP_PATH"
 }
@@ -1506,12 +1530,12 @@ cmd_lang_bench() {
   local plan="$artifacts/language-run-plan.json"
   local started_at
   started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  local dest="$QVOICE_ARTIFACTS_DIAGNOSTICS/ios/device-diagnostics"
+  local dest="$artifacts/device-diagnostics"
   # Three bounded 45-second Speech passes occur after generation. The outer bound leaves
   # enough room for a genuine cold model load without changing the fast success path.
   local cell_timeout="${QVOICE_IOS_LANG_BENCH_CELL_TIMEOUT:-360}"
   mkdir -p "$artifacts"
-  rm -rf "$dest"
+  [[ ! -e "$dest" && ! -L "$dest" ]] || die "language diagnostics already exist"
 
   local -a plan_args=(
     plan --run-id "$run_id" --matrix "$matrix" --corpus "$corpus"
@@ -2163,10 +2187,39 @@ PY
   note "voice-reliability PASS · $artifacts"
 }
 
+prepare_floor_probe() {
+  case "$IOS_FLOOR_PROBE" in
+    iphone15|iphone15pro|iphone17pro) ;;
+    *) die "expected iphone15, iphone15pro or iphone17pro" ;;
+  esac
+  [[ -n "${QVOICE_IOS_DEVICE_ID:-}" ]] || die "designate one iPhone with QVOICE_IOS_DEVICE_ID"
+  [[ -z "${QVOICE_IOS_MEMORY_PROFILE:-}${QVOICE_IOS_SIMULATED_PROCESS_LIMIT_MB:-}" ]] \
+    || die "a hardware experiment cannot use a simulated memory limit"
+  local source_status
+  source_status="$(git -C "$ROOT_DIR" status --porcelain=v1 --untracked-files=all)" \
+    || die "hardware experiment could not verify the source checkpoint"
+  [[ -z "$source_status" ]] \
+    || die "hardware experiments require a clean, committed checkpoint"
+  python3 "$ROOT_DIR/scripts/ios_device_eligibility.py" prepare-probe --probe "$IOS_FLOOR_PROBE" \
+    || die "designated iPhone is not ready for the hardware experiment"
+}
+
+cmd_prepare_floor_probe() {
+  [[ $# == 1 && "$1" == iphone15 ]] || die "only the designated iPhone 15 needs a development install"
+  local IOS_FLOOR_PROBE=iphone15
+  prepare_floor_probe
+  cmd_build --optimized --device-diagnostics
+  cmd_install
+  note "test app installed; prepare fixtures and consent using the real app controls"
+}
+
 cmd_bench() {
   require_team
   note "bench requires Built-in Voice (Speed) on device — confirm it in Settings → Models & Files → Voice Models before generation"
-  local spec="custom:speed:" label="" no_publish=0
+  local spec="custom:speed:" label="" no_publish=0 IOS_FLOOR_PROBE=""
+  local -a hardware_args=()
+  local observation="" audio_only=0
+  local memory_profile="${QVOICE_IOS_MEMORY_PROFILE:-}" raw_limit="${QVOICE_IOS_SIMULATED_PROCESS_LIMIT_MB:-}"
   # parse: first non-flag arg = spec; --label RUN_ID; --memory-profile <profile>;
   # --voice-id <saved-voice-id> is mandatory for clone diagnostics.
   while [[ $# -gt 0 ]]; do
@@ -2174,19 +2227,89 @@ cmd_bench() {
       --label) label="${2:-}"; shift 2 ;;
       --label=*) label="${1#*=}"; shift ;;
       --no-publish) no_publish=1; shift ;;
+      --audio-only) (( audio_only == 0 )) || die "duplicate --audio-only"; audio_only=1; shift ;;
+      --observe)
+        [[ -z "$observation" && -n "${2:-}" ]] || die "use one --observe parity|feedback|counters"
+        case "$2" in
+          parity|feedback|counters) observation="$2"; shift 2 ;;
+          *) die "unknown Metal observation" ;;
+        esac ;;
+      --floor-probe)
+        [[ -n "${2:-}" && -z "$IOS_FLOOR_PROBE" ]] || die "specify one --floor-probe model"
+        IOS_FLOOR_PROBE="$2"; shift 2 ;;
       # Restriction simulation (memory dimension only): forwards
       # QVOICE_IOS_MEMORY_PROFILE so the app clamps its effective per-process
       # limit to the profile's entitled budget (iphone15pro → 5000 MB,
       # iphone14pro → 3600 MB: the 6 GB device class for floor feasibility).
       # Rows self-stamp notes.memoryProfile; GPU/thermal are NOT simulated.
-      --memory-profile) export QVOICE_IOS_MEMORY_PROFILE="${2:-}"; shift 2 ;;
-      --memory-profile=*) export QVOICE_IOS_MEMORY_PROFILE="${1#*=}"; shift ;;
+      --memory-profile|--memory-profile=*)
+        [[ -z "$memory_profile" ]] || die "memory profile is already set"
+        if [[ "$1" == --memory-profile ]]; then
+          memory_profile="${2:-}"; shift
+        else
+          memory_profile="${1#*=}"
+        fi
+        [[ -n "$memory_profile" ]] || die "missing memory profile"
+        shift ;;
       --voice-id) export QVOICE_IOS_DEVICE_DIAGNOSTICS_CLONE_VOICE_ID="${2:-}"; shift 2 ;;
       --voice-id=*) export QVOICE_IOS_DEVICE_DIAGNOSTICS_CLONE_VOICE_ID="${1#*=}"; shift ;;
+      -*) die "unknown bench option" ;;
       *) spec="$1"; shift ;;
     esac
   done
   validate_benchmark_label "$label"
+  if [[ -n "$memory_profile$raw_limit" ]]; then
+    (( no_publish )) || die "simulated budgets require --no-publish"
+    [[ -z "$IOS_FLOOR_PROBE" ]] || die "physical hardware experiments require an unforced process budget"
+    if [[ -n "$memory_profile" ]]; then
+      [[ -z "$raw_limit" ]] || die "cannot combine a named memory profile and an explicit process limit"
+      case "$memory_profile" in
+        iphone14pro|iphone15pro) ;;
+        *) die "memory profile must be iphone14pro or iphone15pro" ;;
+      esac
+      export QVOICE_IOS_MEMORY_PROFILE="$memory_profile"
+      hardware_args=(--expected-memory-profile "$memory_profile")
+    else
+      [[ "$raw_limit" =~ ^[1-9][0-9]{0,13}$ && "$raw_limit" -le 17592186044415 ]] \
+        || die "explicit process limit must be a representable positive MiB count"
+      hardware_args=(--expected-limit-mb "$raw_limit")
+    fi
+  fi
+  [[ -z "${QVOICE_IOS_CLONE_AUDIO_ONLY+x}" ]] || die "select local Clone conditioning with --audio-only"
+  if (( audio_only )); then
+    [[ -n "$IOS_FLOOR_PROBE" && "$spec" == clone:speed:* ]] \
+      || die "--audio-only requires a local clone:speed: hardware probe"
+  fi
+  if [[ -n "$observation" && -z "$IOS_FLOOR_PROBE" ]]; then
+    die "--observe requires a local --floor-probe"
+  fi
+  if [[ -n "$IOS_FLOOR_PROBE" ]]; then
+    (( no_publish )) || die "--floor-probe requires --no-publish"
+    [[ -z "${QWENVOICE_METAL4_PARITY:-}${QWENVOICE_METAL4_TIMING:-}" ]] \
+      || die "select Metal instrumentation explicitly with --observe"
+    [[ "${QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED:-19790615}" == 19790615 ]] || die "hardware probes have a fixed seed"
+    local -x QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED=19790615
+    if [[ "$spec" == clone:* ]]; then
+      [[ "${QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256:-}" =~ ^[a-f0-9]{64}$ &&
+         "${QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_TRANSCRIPT_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] \
+        || die "provide both verified enrollment digests for a Clone hardware probe"
+    fi
+    prepare_floor_probe
+    hardware_args=(--floor-probe "$IOS_FLOOR_PROBE")
+    if (( audio_only )); then
+      local -x QVOICE_IOS_CLONE_AUDIO_ONLY=1
+      hardware_args+=(--audio-only)
+    fi
+    if [[ -n "$observation" ]]; then
+      hardware_args+=(--observe "$observation")
+      if [[ "$observation" == parity ]]; then
+        local -x QWENVOICE_METAL4_PARITY=1
+      else
+        local -x QWENVOICE_METAL4_TIMING="$observation"
+      fi
+    fi
+  fi
+  (( no_publish == 0 )) || hardware_args+=(--memory-observations)
   [[ "$spec" == *:* ]] || spec="custom:speed:$spec"   # bare text → custom:speed:<text>
   require_diagnostic_clone_voice "$spec"
   local run_id
@@ -2198,9 +2321,15 @@ cmd_bench() {
   python3 "$ROOT_DIR/scripts/lib/ios_coredevice_probe.py" status --device "$selected" >&2 \
     || die "the iPhone must answer before a benchmark"
   local artifacts="$QVOICE_ARTIFACTS_IOS/engine-bench/$run_id"
+  local dest="$artifacts/device-diagnostics"
+  [[ ! -e "$dest" && ! -L "$dest" ]] || die "engine diagnostics already exist"
   mkdir -p "$artifacts"
 
-  QVOICE_IOS_BUILD_LOG_MIRROR="$artifacts/device-build.log" cmd_build --optimized
+  if [[ -n "$IOS_FLOOR_PROBE$memory_profile$raw_limit" ]]; then
+    QVOICE_IOS_BUILD_LOG_MIRROR="$artifacts/device-build.log" cmd_build --optimized --device-diagnostics
+  else
+    QVOICE_IOS_BUILD_LOG_MIRROR="$artifacts/device-build.log" cmd_build --optimized
+  fi
   cmd_install
   capture_benchmark_source "$artifacts"
   snapshot_device_process_exit_baseline "$artifacts/system-crashes-before"
@@ -2225,8 +2354,6 @@ cmd_bench() {
     || { warn "bench launch returned no exact PID; an early process exit is detected only at the timeout"; target_pid=""; }
 
   local timeout="${QVOICE_IOS_BENCH_TIMEOUT:-300}"
-  local dest="$QVOICE_ARTIFACTS_DIAGNOSTICS/ios/device-diagnostics"
-  rm -rf "$dest"
   note "waiting for device-diagnostics sentinel (runID=$run_id, timeout=${timeout}s)…"
   local sentinel="" wait_status=0
   sentinel="$({ wait_device_diagnostics_sentinel "$run_id" "$timeout" "$dest" "$dev" "$target_pid"; })" \
@@ -2277,7 +2404,7 @@ PY
   python3 "$ROOT_DIR/scripts/publish_benchmark_history.py" ios-engine \
     --artifact-dir "$artifacts" --snapshot "$artifacts/benchmark-source.json" \
     --run-id "$run_id" --sentinel "$sentinel" --diagnostics "$diag" --crash-diagnostics "$artifacts/crash-after" \
-    --defer-record ${label:+--label "$label"} \
+    ${hardware_args[@]+"${hardware_args[@]}"} --defer-record ${label:+--label "$label"} \
     || die "device benchmark passed but evidence validation failed; artifacts are preserved in $artifacts"
   python3 "$ROOT_DIR/scripts/summarize_generation_telemetry.py" "$diag" \
     --run-id "$run_id" --evidence-manifest "$artifacts/benchmark-evidence.json" \
@@ -2319,8 +2446,9 @@ cmd_crashes() {
     sleep 6
   fi
 
-  local dest="$QVOICE_ARTIFACTS_DIAGNOSTICS/ios/device-diagnostics"
-  rm -rf "$dest"
+  local dest
+  dest="$QVOICE_ARTIFACTS_DIAGNOSTICS/ios/crashes/$(date -u +%Y%m%d-%H%M%S)-$(benchmark_nonce)"
+  [[ ! -e "$dest" && ! -L "$dest" ]] || die "crash diagnostics already exist"
   pull_app_crash_reports "$dest" || die "could not pull crash reports"
   local crash_dir="$dest/crashes"
   local new_app_crashes=0
@@ -2522,7 +2650,7 @@ record_until_take_ends() {
   return "$tracer_status"
 }
 
-# profile [--kind cpu|memory|metal|witness] [--keep-trace] [--allow-dirty] [--voice-id ID] [--seed N] [spec]:
+# profile [--kind cpu|memory|metal|witness] [--no-publish] [--keep-trace] [--allow-dirty] [--voice-id ID] [--seed N] [spec]:
 # record an Instruments/xctrace trace while device diagnostics runs on-device (burns-in safe —
 # headless, screen dark). Mirrors macOS `macos_test.sh profile`: clean tree required unless
 # --allow-dirty, quiet Mac host required, multi-take defaults (1c+3w for cpu/witness, 1c+1w for
@@ -2531,19 +2659,20 @@ record_until_take_ends() {
 cmd_profile() {
   local kind="cpu"
   local spec=""
-  local keep_trace=0 allow_dirty=0
+  local keep_trace=0 allow_dirty=0 no_publish=0
   local profile_seed=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --kind) kind="${2:-}"; shift 2 ;;
       --kind=*) kind="${1#*=}"; shift ;;
       --keep-trace) keep_trace=1; shift ;;
+      --no-publish) no_publish=1; keep_trace=1; shift ;;
       --allow-dirty) allow_dirty=1; shift ;;
       --voice-id) export QVOICE_IOS_DEVICE_DIAGNOSTICS_CLONE_VOICE_ID="${2:-}"; shift 2 ;;
       --voice-id=*) export QVOICE_IOS_DEVICE_DIAGNOSTICS_CLONE_VOICE_ID="${1#*=}"; shift ;;
       --seed) profile_seed="${2:-}"; shift 2 ;;
       --seed=*) profile_seed="${1#*=}"; shift ;;
-      -*) die "unknown profile flag: $1 (try --kind cpu|memory|metal|witness [--keep-trace] [--allow-dirty] [--voice-id ID] [--seed N])" ;;
+      -*) die "unknown profile flag: $1 (try --kind cpu|memory|metal|witness [--no-publish] [--keep-trace] [--allow-dirty] [--voice-id ID] [--seed N])" ;;
       *) [[ -z "$spec" ]] || die "profile accepts one generation spec"; spec="$1"; shift ;;
     esac
   done
@@ -2763,16 +2892,25 @@ PY
     --run-id "$run_id" --evidence-manifest "$artifacts/benchmark-evidence.json" \
     --engine-only --label "$profile_label" >&2 \
     || die "profile evidence was valid but its frozen telemetry summary failed"
-  PROFILE_TRACE_PHASE="history-publication"
-  record_benchmark_history "$artifacts" >/dev/null \
-    || die "profile history publication failed"
-  PROFILE_TRACE_PUBLISHED=1
+  local -a proof_args=(--history-record "$history_record")
+  if (( no_publish )); then
+    PROFILE_TRACE_PHASE="local-validation"
+    python3 "$ROOT_DIR/scripts/benchmark_history.py" validate-local --artifact-dir "$artifacts" >/dev/null \
+      || die "profile local validation failed"
+    proof_args=(--local-only)
+  else
+    PROFILE_TRACE_PHASE="history-publication"
+    record_benchmark_history "$artifacts" >/dev/null \
+      || die "profile history publication failed"
+    PROFILE_TRACE_PUBLISHED=1
+  fi
   PROFILE_TRACE_PHASE="retention-finalization"
   python3 "$ROOT_DIR/scripts/lib/profile_trace_retention.py" finalize-success \
     --root "$ROOT_DIR" --platform ios --kind "$kind" \
     --artifact-dir "$artifacts" --trace "$trace" --policy "$retention_policy" \
-    --summary-artifact "$profile_summary" --history-record "$history_record" \
-    || die "profile was published but raw-trace retention finalization failed; run routine cleanup"
+    --summary-artifact "$profile_summary" "${proof_args[@]}" \
+    || die "profile raw-trace retention finalization failed; inspect the retained evidence"
+  (( no_publish == 0 )) || note "validated local profile, history unchanged · $artifacts"
   eval "$cleanup_command"
   trap - EXIT
   PROFILE_TRACE_ACTIVE=0
@@ -2788,24 +2926,36 @@ PY
   fi
 }
 
-# memory --voice-id ID [--label ID]: one persistent physical-device process executes the
+# memory --voice-id ID [--no-publish] [--label ID]: one persistent physical-device process executes the
 # fixed Custom→Design→Clone Speed/medium plan, three retained takes per mode. This is a
 # retention/pressure qualification record, not an Instruments trace; use `profile --kind memory`
 # for Allocations + VM Tracker. The runner writes one terminal sentinel only after all nine takes.
 cmd_memory() {
+  local no_publish=0
   require_team
   local label="memory-qualification" voice_id=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --no-publish) no_publish=1; shift ;;
       --label) label="${2:-}"; shift 2 ;;
       --label=*) label="${1#*=}"; shift ;;
       --voice-id) voice_id="${2:-}"; shift 2 ;;
       --voice-id=*) voice_id="${1#*=}"; shift ;;
-      *) die "memory accepts only --voice-id SAVED_VOICE_ID and --label ID" ;;
+      *) die "memory accepts only --voice-id SAVED_VOICE_ID, --label ID and --no-publish" ;;
     esac
   done
   validate_benchmark_label "$label"
   [[ -n "$voice_id" ]] || die "memory qualification requires --voice-id <exact-prepared-saved-voice-id>"
+  if [[ -n "${QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256+x}${QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_TRANSCRIPT_SHA256+x}" ]]; then
+    (( no_publish )) || die "pinned local memory observations require --no-publish"
+    [[ "${QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256:-}" =~ ^[a-f0-9]{64}$ &&
+       "${QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_TRANSCRIPT_SHA256:-}" =~ ^[a-f0-9]{64}$ ]] \
+      || die "set both verified enrollment digests for a pinned memory run"
+  fi
+  local dev env_json
+  dev="$(resolve_device)" || die "cannot select the memory qualification iPhone"
+  [[ -n "$dev" ]] || die "memory qualification requires a reachable iPhone"
+  local -x QVOICE_IOS_DEVICE_ID="$dev"
   local policy="$ROOT_DIR/config/memory-qualification-policy.json"
   [[ -f "$policy" ]] || die "memory qualification policy is missing: $policy"
   local run_id
@@ -2815,6 +2965,7 @@ cmd_memory() {
   local launch_json="$artifacts/launch.json"
   local timeout="${QVOICE_IOS_MEMORY_TIMEOUT:-900}"
   [[ "$timeout" =~ ^[1-9][0-9]*$ ]] || die "QVOICE_IOS_MEMORY_TIMEOUT must be a positive whole number of seconds"
+  [[ ! -e "$artifacts" && ! -L "$artifacts" ]] || die "memory results already exist"
   mkdir -p "$artifacts"
   local plan_json
   plan_json="$(python3 -c '
@@ -2829,9 +2980,6 @@ print(json.dumps(plan, sort_keys=True, separators=(",", ":")))' "$policy" "$run_
   cmd_build --optimized
   cmd_install >/dev/null
   capture_benchmark_source "$artifacts"
-  rm -rf "$dest"
-  local dev env_json
-  dev="$(resolve_device)"
   export QVOICE_IOS_DEVICE_MEMORY_QUALIFICATION_SPEC="$plan_json"
   export QVOICE_IOS_DEVICE_DIAGNOSTICS_CLONE_VOICE_ID="$voice_id"
   export QVOICE_IOS_DEVICE_RUN_ID="$run_id"
@@ -2847,6 +2995,10 @@ keys = (
     "QWENVOICE_NATIVE_TELEMETRY_MODE",
 )
 env = {"QWENVOICE_DEBUG": "1", **{key: os.environ[key] for key in keys}}
+for key in ("QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256",
+            "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_TRANSCRIPT_SHA256"):
+    if key in os.environ:
+        env[key] = os.environ[key]
 print(json.dumps(env, sort_keys=True))')"
   note "memory qualification: one process, Custom→Design→Clone, 3 retained takes per mode"
   snapshot_device_process_exit_baseline "$artifacts/system-crashes-before"
@@ -2898,10 +3050,12 @@ PY
   local diag; diag="$(run_diagnostics_dir "$dest" "$sentinel")"
   local output_dir
   output_dir="$(dirname "$sentinel")/outputs"
+  local -a optional_evidence=()
+  (( no_publish == 0 )) || optional_evidence+=(--memory-observations)
   python3 "$ROOT_DIR/scripts/publish_benchmark_history.py" memory-qualification \
     --artifact-dir "$artifacts" --snapshot "$artifacts/benchmark-source.json" \
     --platform ios --run-id "$run_id" --results "$sentinel" --diagnostics "$diag" \
-    --output-dir "$output_dir" --label "$label" --defer-record \
+    --output-dir "$output_dir" --label "$label" --defer-record ${optional_evidence[@]+"${optional_evidence[@]}"} \
     || die "memory sequence passed but qualification failed; artifacts are preserved in $artifacts"
   python3 "$ROOT_DIR/scripts/check_marking_peak_equality.py" \
     "$artifacts/benchmark-evidence.json" --require-metal4-events --sidecar-dir "$diag/engine" \
@@ -2911,8 +3065,14 @@ PY
     --run-id "$run_id" --evidence-manifest "$artifacts/benchmark-evidence.json" \
     --engine-only --label "$label" >"$artifacts/summary.txt" 2>&1 \
     || die "memory qualification evidence was valid but its frozen summary failed"
-  record_benchmark_history "$artifacts" >/dev/null \
-    || die "memory qualification history publication failed"
+  if (( no_publish )); then
+    python3 "$ROOT_DIR/scripts/benchmark_history.py" validate-local --artifact-dir "$artifacts" >/dev/null \
+      || die "memory qualification local validation failed"
+    note "validated local memory result, history unchanged · $artifacts"
+  else
+    record_benchmark_history "$artifacts" >/dev/null \
+      || die "memory qualification history publication failed"
+  fi
   eval "$cleanup_command"
   trap - EXIT
   note "memory qualification PASS · $artifacts"
@@ -3356,6 +3516,10 @@ main() {
     console) cmd_console "$@" ;;
     device-state) cmd_device_state "$@" ;;
     pull)    cmd_pull "$@" ;;
+    prepare-floor-probe)
+      require_quiet_host ios-bench || die "setup needs a quiet host"
+      cmd_prepare_floor_probe "$@"
+      ;;
     bench)
       require_build_free_space memory-qualification || die "iOS benchmark storage preflight failed"
       require_quiet_host ios-bench || die "iOS benchmark needs a quiet Mac host"
@@ -3405,7 +3569,7 @@ main() {
       ;;
     help|-h|--help)
       sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' >&2 ;;
-    *) die "unknown subcommand '$sub' (try: connection|doctor|build|install|launch|console|device-state|pull|bench|lang-bench|delivery-reliability|voice-reliability|voice-reliability-export|speech-assets|enroll-clone-fixture|crashes|debug|logs|profile|memory|clone-conditioning|memory-field-report|preflight|gate|help)" ;;
+    *) die "unknown subcommand '$sub' (try: connection|doctor|build|install|launch|console|device-state|pull|bench|prepare-floor-probe|lang-bench|delivery-reliability|voice-reliability|voice-reliability-export|speech-assets|enroll-clone-fixture|crashes|debug|logs|profile|memory|clone-conditioning|memory-field-report|preflight|gate|help)" ;;
   esac
 }
 

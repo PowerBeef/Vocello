@@ -1,11 +1,12 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-12
+reviewed: 2026-12-13
 summary: Swift 6 and Metal 4 performance on main, from host isolation, command submission and mapped weights to measurement, profiling, memory qualification and promotion.
 sourceOfTruth:
   - project.yml
   - Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift
+  - Sources/QwenVoiceCore/IOSMemorySnapshot.swift
   - Sources/QwenVoiceCore/Metal4MemoryAllocatorBackend.swift
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
   - Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift
@@ -15,6 +16,7 @@ sourceOfTruth:
   - config/toolchain.json
   - scripts/macos_test.sh
   - scripts/ios_device.sh
+  - scripts/benchmark_memory.py
 ---
 # Swift and Metal performance guide
 
@@ -169,8 +171,11 @@ things. Do not sum the app and engine in a single process.
 
 | Signal | Interpretation |
 | --- | --- |
-| Kernel footprint and headroom | Process cost and remaining device margin. Check capture success, pressure events and observation gaps. |
-| `MTLDevice.currentAllocatedSize` | Metal allocation at observation time. Clean mapped buffers may still appear here. |
+| Kernel `phys_footprint` | Memory charged to the process. Clean read-only file pages can be evicted and fetched again. They can affect response time even when the charge is low. See [Apple's overview of memory pages](https://developer.apple.com/videos/play/wwdc2018/416/). |
+| Resident size (RSS) | The kernel's resident-size reading for the task. File-backed and compressed pages are accounted for differently from the footprint. Either reading can be higher. |
+| [App headroom](https://developer.apple.com/documentation/os/os_proc_available_memory) | Estimated bytes left under the current process limit. Recheck on device with pressure and gap counts. It gives no guarantee that an individual resource will fit. |
+| [Metal allocated size](https://developer.apple.com/documentation/metal/mtldevice/currentallocatedsize) | GPU resource allocations, including buffers backed by mapped files. This value can greatly exceed the process footprint. |
+| [Recommended working set](https://developer.apple.com/documentation/metal/mtldevice/recommendedmaxworkingsetsize) and [maximum buffer length](https://developer.apple.com/documentation/metal/mtldevice/maxbufferlength) | The first guides aggregate performance. The second bounds one resource. Also verify actual allocation, residency, required pipelines and completion. |
 | `NativeMLXMemorySnapshot` | Compatibility schema populated by [the Metal allocator backend](../../Sources/QwenVoiceCore/Metal4MemoryAllocatorBackend.swift). The peak is observed since reset, the cache field is zero and recorded limits do not impose an allocator cap. |
 | End-of-take growth | Compare like modes after warmup using the retained-memory policy. Inspect cache hits, pending submissions, row count and recent pressure events. |
 
@@ -180,6 +185,33 @@ Measure a first build and reuse separately. For pressure tests distinguish soft 
 wake and [full unload](../ARCHITECTURE.md#45-memory-policy). Verify desktop lease release on
 idle and foreground behavior on iOS. Check device thermal state, app headroom, interruption
 and capture coverage before attributing a slowdown to a kernel.
+
+### Reading one memory sample
+
+For a local memory run, inspect `memory-observations.json` next to the evidence.
+Each selected point preserves the readings in one sample, its source, elapsed
+time and most recent boundary. The counters are read in sequence within the
+capture interval. `lastBoundary` supplies context for a periodic sample.
+
+The [historical iPhone 17 Pro run](../../benchmarks/runs/memory-qualification/ios-memory-qualification-20261211-213016-cfe68b41.json)
+on `07b1e85d` illustrates the difference. Replaying the verified sidecars gave
+the following values in MiB, rounded to the nearest MiB. The first two rows
+belong to the **same cold Built-in Voice take**.
+
+| Selected sample | Footprint | RSS | Metal allocated | Headroom |
+| --- | ---: | ---: | ---: | ---: |
+| Cold, highest sampled Metal allocation | 72 | 142 | 2,325 | 6,072 |
+| Cold, highest sampled footprint | 243 | 150 | 1,822 | 5,901 |
+| First warm take, highest sampled footprint | 341 | 256 | 1,856 | 5,803 |
+
+Use the footprint and remaining budget to assess process pressure. Keep the
+Metal and residency measurements alongside them. The views overlap on a
+unified-memory system. Adding them double-counts some resources, and the
+maxima may occur at different times. A sampled maximum can also miss a short
+peak. Check allocation events and the kernel high-water mark separately.
+The [iOS budget probe](ios-device-testing.md) can exercise admission logic.
+Only a physical target can establish actual allocation, page traffic, thermal
+behavior and sustained performance on that hardware.
 
 ## Measurement and promotion
 

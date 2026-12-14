@@ -1436,7 +1436,6 @@
 		337C17E3BE32876B52547343 /* IOSGenerationOwnershipAuthorityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSGenerationOwnershipAuthorityTests.swift; sourceTree = "<group>"; };
 		338B8E3C86494E9BC6E3F5AE /* IOSMetricKitMemoryReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSMetricKitMemoryReporter.swift; sourceTree = "<group>"; };
 		33E66221ABA374C99DB32CE0 /* Metal4TokenizerSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Metal4TokenizerSupport.swift; sourceTree = "<group>"; };
-		33E704D5D6C77D41E645B647 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		3478E3A8E9F184D8664B9967 /* VoiceBankCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceBankCatalog.swift; sourceTree = "<group>"; };
 		3498E2CBEBF0240D236BF8D8 /* AudioPreparation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPreparation.swift; sourceTree = "<group>"; };
 		34F0F4D661758EB422FF78F5 /* EngineStartupSweepTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineStartupSweepTests.swift; sourceTree = "<group>"; };
@@ -3042,7 +3041,6 @@
 		E112DF6EA427AC71D7FF65EF /* iOS */ = {
 			isa = PBXGroup;
 			children = (
-				33E704D5D6C77D41E645B647 /* Info.plist */,
 				69F4509BC714C507240ECA63 /* InfoPlist.xcstrings */,
 				317A521F9CE0D2ECD068EFB5 /* IOSAccessibility.swift */,
 				2FE367F46BFE099824CE22FC /* IOSAccessibilityIdentifiers.swift */,
@@ -5037,7 +5035,7 @@
 				DEVELOPMENT_TEAM = "$(QWENVOICE_DEVELOPMENT_TEAM)";
 				EXECUTABLE_NAME = Vocello;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = Sources/iOS/Info.plist;
+				INFOPLIST_FILE = "$(QVOICE_IOS_APP_INFO_PLIST)";
 				INFOPLIST_KEY_CFBundleDisplayName = Vocello;
 				INFOPLIST_KEY_QVoiceModelCatalogURL = "$(QVOICE_IOS_DEFAULT_MODEL_CATALOG_URL)";
 				INFOPLIST_KEY_QVoiceSharedAppGroupIdentifier = "$(QVOICE_IOS_APP_GROUP_IDENTIFIER)";
@@ -5047,12 +5045,13 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				OTHER_SWIFT_FLAGS = "$(inherited) $(QVOICE_DEVICE_DIAGNOSTICS_SWIFT_FLAG) $(QVOICE_INTERNAL_DIAGNOSTICS_SWIFT_FLAG)";
+				OTHER_SWIFT_FLAGS = "$(inherited) $(QVOICE_DEVICE_DIAGNOSTICS_SWIFT_FLAG) $(QVOICE_INTERNAL_DIAGNOSTICS_SWIFT_FLAG) $(QVOICE_IOS_PROBE_SWIFT_FLAG)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.patricedery.vocello;
 				PRODUCT_MODULE_NAME = QVoiceiOS;
 				PRODUCT_NAME = Vocello;
 				QVOICE_IOS_APP_ENTITLEMENTS = Sources/iOS/VocelloiOS.entitlements;
 				QVOICE_IOS_APP_GROUP_IDENTIFIER = group.com.patricedery.vocello.shared;
+				QVOICE_IOS_APP_INFO_PLIST = Sources/iOS/Info.plist;
 				QVOICE_IOS_DEFAULT_MODEL_CATALOG_URL = "bundle://vocello/ios/catalog/v1/models.json";
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;

@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-12
+reviewed: 2026-12-13
 summary: Local-first privacy and on-disk storage layout on both platforms — app transfers, operating-system backups, deletion semantics, diagnostics, and the repository's build-output ownership.
 sourceOfTruth:
   - Sources/SharedSupport
@@ -628,8 +628,13 @@ checked-in `VocelloCLI` and `VocelloiOSLogic` templates; project-input validatio
 or stale result. Supported commands therefore use explicit schemes and managed DerivedData rather
 than leaking state through scheme-less `-target` invocations.
 
-Successful CPU and witness profiles publish compact evidence and discard the raw trace unless `--keep-trace` is
-explicit. Memory (`--kind memory`) and Metal (`--kind metal`) profiles keep theirs by default (`keptByDefault`), because `xctrace` cannot export allocation/VM tables or Metal GPU shader tables and the trace is their only evidence, and an exact-PID Allocations or Metal System Trace document can grow by multiple gigabytes during one run: prune kept traces by hand. Use
+Published CPU and witness profiles discard the raw trace unless `--keep-trace` is
+explicit. All `profile --no-publish` runs retain the raw trace. Private profile and
+memory qualification records stay beside their evidence as `benchmark-local-record.json`.
+Memory and Metal profiles keep their traces by default (`keptByDefault`) because
+`xctrace` cannot export allocation, VM or Metal GPU shader tables. An exact-PID
+Allocations or Metal System Trace document can grow by multiple gigabytes in one
+run. Review retained traces before any manual pruning. Use
 `scripts/clean_build_caches.sh` for a read-only inventory and `--routine --dry-run` for the bounded
 cleanup preview. Inventory reports filesystem free space, automatically eligible bytes, blocked
 evidence, and failed-profile bytes that require explicit acknowledgement. `--routine` removes

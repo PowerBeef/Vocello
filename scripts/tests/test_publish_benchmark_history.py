@@ -1206,6 +1206,42 @@ class PublisherTests(unittest.TestCase):
                     run_id=run_id,
                 )
 
+    def test_requested_iphone_memory_clamp_requires_matching_per_take_proof(self) -> None:
+        args = SimpleNamespace(defer_record=True, memory_observations=True, expected_memory_profile="iphone14pro")
+        good = {"notes": {"simulatedProcessLimitMB": "3600", "memoryProfile": "iphone14pro"}}
+        self.assertEqual(publisher.requested_memory_limit(args, [good]), 3600)
+        for bad in ({}, {"memoryProfile": "iphone14pro"}, {"simulatedProcessLimitMB": "3600"},
+                    {"memoryProfile": "iphone14pro", "simulatedProcessLimitMB": "5000"}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(publisher.PublicationError, "exact requested"):
+                publisher.requested_memory_limit(args, [good, {"notes": bad}])
+        args.expected_limit_mb = 3600
+        with self.assertRaisesRegex(publisher.PublicationError, "conflicting"):
+            publisher.requested_memory_limit(args, [good])
+        args.expected_memory_profile = None
+        raw = {"notes": {"simulatedProcessLimitMB": "3600"}}
+        self.assertEqual(publisher.requested_memory_limit(args, [raw]), 3600)
+        args.defer_record = False
+        with self.assertRaises(publisher.PublicationError):
+            publisher.requested_memory_limit(args, [raw])
+        args.expected_limit_mb = None
+        self.assertIsNone(publisher.requested_memory_limit(args, [{}]))
+        with self.assertRaises(publisher.PublicationError):
+            publisher.requested_memory_limit(args, [good])
+
+    def test_paired_observations_are_local_and_bound_to_the_sidecars(self) -> None:
+        args = SimpleNamespace(defer_record=True, memory_observations=True, run_id="fixture", artifact_dir=self.root)
+        qualified, _ = qualified_memory_fixture(["one"])
+        qualified[0].observations = {"readingCount": 5}
+        publisher.write_memory_observations(args, qualified)
+        report = json.loads((self.root / "memory-observations.json").read_text())
+        self.assertEqual(report["runID"], "fixture")
+        self.assertEqual(report["takes"], [{
+            "takeIndex": 1, "sidecarDigest": qualified[0].sidecar_digest, "observations": {"readingCount": 5},
+        }])
+        args.defer_record = False
+        with self.assertRaises(publisher.PublicationError):
+            publisher.write_memory_observations(args, qualified)
+
     def test_ios_headless_binds_app_row_into_layers_and_evidence_digest(self) -> None:
         run_id = "ios-headless-run"
         generation_id = "ios-headless-generation"
@@ -1261,6 +1297,29 @@ class PublisherTests(unittest.TestCase):
             write_patch,
         ):
             publisher.ios_engine_command(args)
+
+            args.floor_probe = "iphone15"
+            with self.assertRaisesRegex(publisher.PublicationError, "executed app"):
+                publisher.ios_engine_command(args)
+            payload = json.loads(sentinel_path.read_text())
+            payload["executableSHA256"] = "a" * 64
+            sentinel_path.write_text(json.dumps(payload))
+            with self.assertRaisesRegex(publisher.PublicationError, "Metal hardware evidence"):
+                publisher.ios_engine_command(args)
+            ordinary = captured["manifest"]
+            original_notes = engine["notes"].copy()
+            engine["notes"].update(self.probe_limits())
+            with mock.patch.object(publisher, "verify_probe_hardware",
+                                   return_value={"modelIdentifier": "iPhone15,4", "memoryBytes": 6_000_000_000}):
+                publisher.ios_engine_command(args)
+            self.assertEqual(captured["manifest"]["localHardwareProbe"], "iphone15")
+            self.assertNotIn("profileID", captured["manifest"]["historyRecord"]["hardware"])
+            self.assertEqual(captured["manifest"]["historyRecord"]["run"]["classification"], "exploratory")
+            args.defer_record = False
+            with self.assertRaisesRegex(publisher.PublicationError, "local and unforced"):
+                publisher.ios_engine_command(args)
+            captured["manifest"] = ordinary
+            engine["notes"] = original_notes
 
         record = captured["manifest"]["historyRecord"]
         self.assertEqual(record["takes"][0]["layers"], ["engine", "app"])
@@ -1754,6 +1813,169 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 1)
         self.assertIn("QwenVoice.xcodeproj (run ./scripts/regenerate_project.sh)", completed.stderr)
         self.assertLess(sandbox.index(name, "verify-hardware"), sandbox.index("mac_test_clone_fixture_current"))
+
+    @staticmethod
+    def probe_limits() -> dict[str, str]:
+        catalog = json.loads((SCRIPT.parent.parent / "Sources/Resources/qwenvoice_production_model_catalog.json")
+                             .read_text(encoding="utf-8"))
+        source = next(file["sizeBytes"] for model in catalog["artifacts"] if model["modelID"] == "pro_custom"
+                      for file in model["files"] if file["relativePath"] == "model.safetensors")
+        return {
+            "metal4TalkerSourceBytes": str(source), "metal4TalkerBufferBytes": str((source + 16383) // 16384 * 16384),
+            "metal4MaxBufferBytes": "2147483648", "metal4RecommendedWorkingSetBytes": "3221225472",
+            "metal4MaxThreadgroupBytes": "32768", "metal4StaticThreadgroupPeakAtStart": "29568",
+            "metal4ValidatedPipelinesAtStart": "67", "metal4AppleFamily": "8", "metal4MatrixBackend": "simdgroupFP32",
+        }
+
+    @staticmethod
+    def assisted_probe(instrument):
+        keys = publisher.quality_parity.probe_keys("clone", instrument)
+        sentinel = {"generationID": "take", "mode": "clone", "seed": 19790615, "finishReason": "eos"}
+        row = {"generationID": "take", "mode": "clone", "finishReason": "eos", "modelID": "test",
+               "requestReceipt": {"seed": 19790615, "seedSource": "requested"},
+               "summary": {"runEnvironment": {"runtimeDebugProvenance": {"activeOverrideKeys": keys}}}}
+        return sentinel, row
+
+    def test_probe_checks_both_clone_reference_paths_for_each_take(self) -> None:
+        audio, text = "1" * 64, "2" * 64
+        sentinel = {"mode": "clone", "fixtureDigest": audio}
+        with mock.patch.dict(os.environ, {
+            "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256": audio,
+            "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_TRANSCRIPT_SHA256": text,
+        }):
+            for audio_only in (False, True):
+                receipt = {"referenceAudioDigest": audio, "normalizedReferenceAudioDigest": "3" * 64,
+                           "conditioningMode": "clone_audio_only" if audio_only else "clone_transcript_backed",
+                           "referenceTranscriptSource": "none" if audio_only else "sidecar",
+                           "referenceTranscriptCharacters": 0 if audio_only else 10}
+                if not audio_only:
+                    receipt["referenceTranscriptDigest"] = text
+                keys = publisher.quality_parity.probe_keys("clone", publisher.quality_parity.SWITCH,
+                                                          audio_only=audio_only)
+                row = {"mode": "clone", "requestReceipt": receipt,
+                       "runtimeDebugProvenance": {"activeOverrideKeys": keys}}
+                publisher.verify_probe_conditioning(sentinel, [row, row], audio_only=audio_only)
+                for key, value in (("referenceAudioDigest", "0" * 64), ("referenceTranscriptDigest", "4" * 64),
+                                   ("referenceTranscriptSource", "inline"), ("referenceTranscriptCharacters", None),
+                                   ("conditioningMode", "unknown"), ("normalizedReferenceAudioDigest", "")):
+                    with self.subTest(field=key, audio=audio_only), self.assertRaises(publisher.PublicationError):
+                        bad = {**row, "requestReceipt": {**receipt, key: value}}
+                        publisher.verify_probe_conditioning(sentinel, [row, bad], audio_only=audio_only)
+                with self.assertRaises(publisher.PublicationError):
+                    publisher.verify_probe_conditioning(sentinel, [row], audio_only=not audio_only)
+                with self.assertRaises(publisher.PublicationError):
+                    publisher.verify_probe_conditioning({**sentinel, "fixtureDigest": ""}, [row], audio_only=audio_only)
+
+    def test_probe_binds_marked_audio_to_the_single_pinned_phone_take(self) -> None:
+        from test_quality_screen import ExactOutputTests
+
+        source = self.root / "done.json"
+        sentinel, row = self.assisted_probe(publisher.quality_parity.SWITCH)
+        path = self.root / "output.wav"
+        pcm = b"\x00\x01" * 24
+        data = ExactOutputTests.wav(pcm)
+        path.write_bytes(data)
+        sha = hashlib.sha256(data).hexdigest()
+        audio = {"artifactRelativePath": path.name, "sha256": sha, "byteCount": len(data),
+                 "frameCount": 24, "sampleRate": 24000, "channelCount": 1}
+        sentinel["outputEvidence"] = audio
+        row["requestReceipt"].update(samplingPolicy={"effectiveSeed": 19790615}, modelID="test",
+                                     normalizedTargetTextDigest="a" * 64, normalizedReferenceAudioDigest="b" * 64,
+                                     speechTokenizerDigest="c" * 64, modelIntegrityManifestDigest="d" * 64)
+        notes = {"metal4Parity": "v1", "samplingSeedAgreement": "matched", "samplingObservedSeed": "19790615",
+                 "metal4PrefillRows": "27", "metal4TargetTokens": "2", "metal4ReferenceFrames": "12",
+                 "samplingPlannedSeed": "19790615", "samplingAlgorithmVersion": "2", "deviceClass": "fixture",
+                 "deviceClassForced": "false", "inferenceBackend": "metal4", "samplingWAVDigest": sha}
+        for key in publisher.quality_parity.FIELDS:
+            notes[f"metal4{key.title()}SHA256"] = "f" * 64
+        row.update(notes=notes, timingsMS={"qwen_generated_code_count": 10},
+                   outputMetrics={"atomicallyPublished": True},
+                   audioQC={"verdict": "pass", "writtenOutputVerdict": "pass"})
+
+        def observe():
+            return publisher.probe_observation("parity", source, sentinel, [row])
+
+        evidence = observe()["parity"]
+        self.assertEqual(evidence["pcm"], hashlib.sha256(pcm).hexdigest())
+        self.assertEqual(evidence["codeCount"], 10)
+        provenance = row["summary"]["runEnvironment"]["runtimeDebugProvenance"]
+        extra = provenance["activeOverrideKeys"] + ["QWENVOICE_METAL4_TIMING"]
+        for obj, key, value in ((sentinel, "seed", 3), (row, "generationID", "different"),
+                                (audio, "sha256", "0" * 64), (audio, "frameCount", 42),
+                                (notes, "metal4CodesSHA256", None), (sentinel, "finishReason", "limit"),
+                                (provenance, "activeOverrideKeys", extra),
+                                (row, "metal4SubmissionProfile", {})):
+            with self.subTest(field=key), mock.patch.dict(obj, {key: value}), self.assertRaises(publisher.PublicationError):
+                observe()
+        path.write_bytes(data.replace(pcm, b"\x00\x02" * 24))
+        with self.assertRaises(publisher.PublicationError):
+            observe()
+        path.unlink()
+        with self.assertRaises(publisher.PublicationError):
+            observe()
+
+    def test_probe_requires_every_timing_and_the_requested_timestamp_mode(self) -> None:
+        source = self.root / "done.json"
+        sentinel, row = self.assisted_probe("QWENVOICE_METAL4_TIMING")
+        for counters in (False, True):
+            option = "counters" if counters else "feedback"
+            packet = {"phase": "decode", "encodeStartMS": 0, "commitMS": 1, "gpuStartMS": 2, "gpuEndMS": 4}
+            if counters:
+                packet.update(frame={"talkerMS": 1, "sampleMS": 0.1, "predictorMS": 0.9})
+            profile = {"attempted": 1, "timed": 1, "submissions": [packet], "feedbackErrors": 0,
+                       "framesSelected": int(counters), "framesTimed": int(counters),
+                       "requestedTimestampHeap": counters}
+            row["metal4SubmissionProfile"] = profile
+            summary = publisher.probe_observation(option, source, sentinel, [row])["timings"]
+            self.assertTrue(summary["complete"])
+            self.assertEqual(summary["phases"]["decode"]["gpuMS"], 2)
+            for key, value in (("requestedTimestampHeap", not counters), ("requestedTimestampHeap", int(counters)),
+                               ("timed", 0), ("feedbackErrors", 1), ("submissions", [packet, {}]),
+                               ("submissions", [dict(packet, gpuEndMS=0)])):
+                with self.subTest(field=key, counters=counters), mock.patch.dict(profile, {key: value}), \
+                        self.assertRaises(publisher.PublicationError):
+                    publisher.probe_observation(option, source, sentinel, [row])
+
+    def test_probe_checks_actual_metal_limits_on_every_take(self) -> None:
+        notes = self.probe_limits()
+        row = {"modelID": "pro_custom", "notes": notes}
+        publisher.validate_probe_limits("iphone15", [row])
+        for key, value in (("AppleFamily", "9"), ("MatrixBackend", "mppNAX"), ("TalkerSourceBytes", "5"),
+                           ("TalkerBufferBytes", "1"), ("MaxBufferBytes", "1000"),
+                           ("StaticThreadgroupPeakAtStart", "32769"), ("ValidatedPipelinesAtStart", "0"),
+                           ("RecommendedWorkingSetBytes", "NaN")):
+            with self.subTest(field=key), self.assertRaises(publisher.PublicationError):
+                bad = {**row, "notes": {**notes, f"metal4{key}": value}}
+                publisher.validate_probe_limits("iphone15", [row, bad])
+
+    def test_physical_probe_joins_the_selected_phone_without_assigning_a_history_profile(self) -> None:
+        from lib import ios_coredevice_probe
+
+        phone = {"hardwareProperties": {"platform": "iOS", "productType": "iPhone15,4", "reality": "physical"},
+                 "deviceProperties": {"osVersionNumber": "26.5"},
+                 "connectionProperties": {"pairingState": "paired", "tunnelState": "connected"},
+                 "identifier": "selected-phone"}
+        sentinel = {"deviceModel": "iPhone", "systemName": "iOS", "systemVersion": "26.5",
+                    "machineIdentifier": "iPhone15,4", "physicalMemoryBytes": 6_000_000_000}
+        with (
+            mock.patch.dict(publisher.os.environ, {"QVOICE_IOS_DEVICE_ID": "selected-phone"}),
+            mock.patch.object(ios_coredevice_probe, "list_devices_json", return_value={"result": {"devices": [
+                {**phone, "identifier": "second"}, phone,
+            ]}}),
+        ):
+            self.assertEqual(publisher.verify_probe_hardware("iphone15", sentinel),
+                             {"modelIdentifier": "iPhone15,4", "memoryBytes": 6_000_000_000})
+            for override in ({"physicalMemoryBytes": True}, {"physicalMemoryBytes": 0},
+                             {"machineIdentifier": "iPhone15,5"}, {"systemVersion": "27.0"}):
+                with self.assertRaises(publisher.PublicationError):
+                    publisher.verify_probe_hardware("iphone15", {**sentinel, **override})
+            with self.assertRaises(publisher.PublicationError):
+                publisher.verify_probe_hardware("iphone15pro", sentinel)
+            phone["hardwareProperties"]["reality"] = "simulated"
+            with self.assertRaises(publisher.PublicationError):
+                publisher.verify_probe_hardware("iphone15", sentinel)
+        with self.assertRaises(publisher.PublicationError):
+            publisher.write_and_record(self.root, {"localHardwareProbe": "iphone15"})
 
     def test_ios_hardware_profile_binds_sentinel_to_one_exact_coredevice(self) -> None:
         product_type = "iPhone18,1"

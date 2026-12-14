@@ -662,6 +662,77 @@ class TakeMemoryEvidence:
     sidecar_digest: str
     sidecar_digests: dict[str, str]
     metrics: dict[str, float | int]
+    observations: dict[str, Any] | None = None
+
+
+def paired_memory_observations(
+    layers: list[LayerEvidence], *, simulated_limit_mb: int | None = None
+) -> dict[str, Any]:
+    """Select whole rows at extrema. Do not add layers or combine unrelated peaks."""
+    allowed = {"before_marking", "after_marking"}
+    for requirements in (ENGINE_BOUNDARY_REQUIREMENTS, APP_BOUNDARY_REQUIREMENTS):
+        for labels in requirements.values():
+            allowed.update(labels)
+    # As for the qualified process series, the engine wins equal-uptime ties.
+    unique: dict[int, tuple[str, dict[str, Any]]] = {}
+    for layer in layers:
+        for reading in layer.samples:
+            for raw, effective in (
+                ("unclampedHeadroomMB", "headroomMB"),
+                ("unclampedProcessLimitRemainingMB", LIMIT_REMAINING_SAMPLE_KEY),
+            ):
+                if simulated_limit_mb is None:
+                    if reading.get(raw) is not None:
+                        raise MemoryEvidenceError("unrequested simulated memory readings")
+                    continue
+                if effective == LIMIT_REMAINING_SAMPLE_KEY and reading.get(effective) is None and reading.get(raw) is None:
+                    continue
+                actual = _finite(reading.get(raw), raw)
+                observed = _finite(reading.get(effective), effective)
+                expected = min(actual, max(0.0, simulated_limit_mb - reading["physFootprintMB"]))
+                if not math.isclose(observed, expected, rel_tol=0, abs_tol=1 / 1_048_576):
+                    raise MemoryEvidenceError("observed process headroom differs from the requested memory clamp")
+            unique.setdefault(int(reading["capturedUptimeNS"]), (layer.layer, reading))
+    if not unique:
+        raise MemoryEvidenceError("no synchronized memory observations")
+    origin = min(unique)
+    latest = "start"
+    timeline: list[dict[str, Any]] = []
+    boundaries: dict[str, dict[str, Any]] = {}
+    for uptime, (owner, sample) in sorted(unique.items()):
+        boundary = sample.get("boundary")
+        if sample["kind"] == "boundary" and isinstance(boundary, str) and boundary in allowed:
+            latest = boundary
+        point: dict[str, Any] = {
+            "elapsedNS": uptime - origin, "layer": owner, "kind": sample["kind"], "lastBoundary": latest,
+        }
+        for key in (
+            "physFootprintMB", "residentMB", "compressedMB", "headroomMB", LIMIT_REMAINING_SAMPLE_KEY,
+            "unclampedHeadroomMB", "unclampedProcessLimitRemainingMB", GRAPHICS_SAMPLE_KEY, KERNEL_PEAK_SAMPLE_KEY,
+            "gpuAllocatedMB", "gpuRecommendedWorkingSetMB", "gpuWorkingSetUsageRatio", "captureDurationNS",
+        ):
+            if sample.get(key) is not None:
+                point[key] = _finite(sample[key], key)
+        if sample.get("thermalState") in ("nominal", "fair", "serious", "critical"):
+            point["thermalState"] = sample["thermalState"]
+        timeline.append(point)
+        if sample["kind"] == "boundary" and boundary == latest:
+            boundaries[latest] = point
+    result: dict[str, Any] = {
+        "readingCount": len(timeline), "boundaries": boundaries,
+        "atPeakSampledFootprint": max(timeline, key=lambda item: item["physFootprintMB"]),
+        "atPeakResident": max(timeline, key=lambda item: item["residentMB"]),
+        "atPeakMetal": max(timeline, key=lambda item: item["gpuAllocatedMB"]),
+        "atPeakMetalRatio": max(timeline, key=lambda item: item["gpuWorkingSetUsageRatio"]),
+    }
+    if all("headroomMB" in item for item in timeline):
+        result["atMinimumHeadroom"] = min(timeline, key=lambda item: item["headroomMB"])
+    if simulated_limit_mb is not None:
+        result["simulatedProcessLimitMB"] = simulated_limit_mb
+        result["readingsLimitedByClamp"] = sum(
+            item["headroomMB"] < item["unclampedHeadroomMB"] for item in timeline
+        )
+    return result
 
 
 def _validate_layer(
@@ -1248,6 +1319,8 @@ def qualify_take_memory(
     platform: str,
     app_row: dict[str, Any] | None = None,
     require_app_layer: bool = False,
+    observations: bool = False,
+    simulated_limit_mb: int | None = None,
 ) -> TakeMemoryEvidence:
     if platform not in {"ios", "macos"}:
         raise MemoryEvidenceError(f"unsupported memory-evidence platform {platform!r}")
@@ -1405,6 +1478,8 @@ def qualify_take_memory(
         sidecar_digest=combined_digest,
         sidecar_digests=sidecar_digests,
         metrics=metrics,
+        observations=paired_memory_observations(layers, simulated_limit_mb=simulated_limit_mb)
+        if observations or simulated_limit_mb is not None else None,
     )
 
 
@@ -1415,6 +1490,8 @@ def qualify_memory_rows(
     platform: str,
     app_rows: Iterable[dict[str, Any]] | None = None,
     require_app_layer: bool = False,
+    observations: bool = False,
+    simulated_limit_mb: int | None = None,
 ) -> tuple[list[TakeMemoryEvidence], dict[str, Any]]:
     selected = list(rows)
     app_by_id = {
@@ -1428,6 +1505,8 @@ def qualify_memory_rows(
             platform=platform,
             app_row=app_by_id.get(row.get("generationID")),
             require_app_layer=require_app_layer,
+            observations=observations,
+            simulated_limit_mb=simulated_limit_mb,
         )
         for row in selected
     ]

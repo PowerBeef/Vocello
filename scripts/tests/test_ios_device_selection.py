@@ -180,6 +180,61 @@ class ResolveDeviceTests(unittest.TestCase):
 
 
 class WirelessBenchmarkTests(unittest.TestCase):
+    def test_hardware_probe_has_no_automatic_or_publishable_route(self) -> None:
+        for arguments, environment in (
+            ("--floor-probe iphone15", {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
+            ("--no-publish --floor-probe iphone15", {"QVOICE_IOS_DEVICE_ID": ""}),
+            ("--no-publish --floor-probe iphone15 --memory-profile iphone14pro",
+             {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
+            ("--no-publish --floor-probe other", {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
+            ("--no-publish --observe parity", {}),
+            ("--no-publish --audio-only clone:speed:example", {}),
+            ("--no-publish --floor-probe iphone15 --audio-only", {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
+            ("--no-publish --floor-probe iphone15", {"QVOICE_IOS_CLONE_AUDIO_ONLY": "1"}),
+            ("--no-publish --floor-probe iphone15 --observe bogus", {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
+            ("--no-publish --floor-probe iphone15 --observe feedback --observe counters", {}),
+            ("--no-publish --floor-probe iphone15 --observe parity", {"QWENVOICE_METAL4_TIMING": "feedback"}),
+            ("--no-publish --floor-probe iphone15", {"QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED": "1"}),
+            ("clone:speed: --voice-id example --no-publish --floor-probe iphone15", {}),
+            ("--memory-profile iphone14pro", {}),
+            ("--no-publish --memory-profile iphone15", {}),
+            ("--no-publish --memory-profile=", {}),
+            ("--no-publish --memory-profile iphone14pro --memory-profile iphone15pro", {}),
+            ("--no-publish --memory-profile iphone14pro", {"QVOICE_IOS_SIMULATED_PROCESS_LIMIT_MB": "2048"}),
+            ("--no-publish", {"QVOICE_IOS_SIMULATED_PROCESS_LIMIT_MB": "18446744073709551615"}),
+        ):
+            with self.subTest(arguments=arguments):
+                shell = LaneShell(self, "ios_device.sh")
+                result = shell.run(
+                    "qv_stub require_team\nqv_stub cmd_build\nqv_stub cmd_install\ncmd_bench " + arguments,
+                    env=environment,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("cmd_build", shell.names())
+                self.assertNotIn("cmd_install", shell.names())
+                self.assertNotIn("xcrun", shell.names())
+
+    def test_explicit_probe_checks_the_product_before_app_installation(self) -> None:
+        for status in (0, 1):
+            with self.subTest(status=status):
+                shell = LaneShell(self, "ios_device.sh")
+                shell.tool("git", "exit 0")
+                shell.tool("xcrun", "exit 0")
+                check = "scripts/ios_device_eligibility.py"
+                shell.helper(check, f'if [[ "$1" == check-install ]]; then exit {status}; fi')
+                result = shell.run(
+                    'resolve_device() { echo test-phone; }\n'
+                    'cmd_build() { mkdir -p "$APP_PATH"; qv_record cmd_build "$@"; }\n'
+                    'cmd_prepare_floor_probe iphone15',
+                    env={"QVOICE_IOS_DEVICE_ID": "test-phone"},
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(shell.calls_to("cmd_build"), [["--optimized", "--device-diagnostics"]])
+                self.assertLess(shell.index(check, "prepare-probe"), shell.index("cmd_build"))
+                [install] = shell.calls_to(check, "check-install")
+                self.assertEqual(install[-2:], ["--probe", "iphone15"])
+                self.assertEqual("xcrun" in shell.names(), not status)
+
     def test_mirroring_is_not_a_device_command(self) -> None:
         shell = LaneShell(self, "ios_device.sh")
         result = shell.run("main mirroring stop")
@@ -212,12 +267,25 @@ printf 'report\n' >"$out/report.json"
                 self.assertEqual((shell.path / "snapshot/crashes/report.json").exists(), not reason)
 
     def test_local_mode_keeps_validation_but_does_not_record_history(self) -> None:
-        for args, publish in (("--no-publish", False), ("", True)):
+        for args, publish in (("--no-publish", False), ("", True),
+                              ("--no-publish --memory-profile=iphone14pro", False),
+                              ("--no-publish --memory-profile iphone15pro", False),
+                              ("--no-publish --floor-probe iphone15", False),
+                              ("clone:speed:example --voice-id prepared --no-publish --floor-probe iphone15"
+                               " --audio-only --observe parity", False),
+                              ("--no-publish --floor-probe iphone17pro --observe parity", False),
+                              ("--no-publish --floor-probe iphone15pro --observe counters", False),
+                              ("--no-publish --floor-probe iphone15 --observe feedback", False)):
             with self.subTest(args=args):
                 shell = LaneShell(self, "ios_device.sh")
+                shell.tool("git", "exit 0")
+                shell.helper("scripts/ios_device_eligibility.py", "exit 0")
                 shell.helper("scripts/lib/ios_coredevice_probe.py", "exit 0")
                 shell.helper("scripts/publish_benchmark_history.py", "exit 0")
                 shell.helper("scripts/summarize_generation_telemetry.py", "exit 0")
+                previous = shell.build / "artifacts/diagnostics/ios/device-diagnostics/previous.json"
+                previous.parent.mkdir(parents=True, exist_ok=True)
+                previous.write_text("retain")
                 sentinel = shell.file("take/done.json", '{"status":"ok"}')
                 shell.file("take/engine/generations.jsonl", "{}\n")
                 result = shell.run(r"""
@@ -225,11 +293,37 @@ for step in require_team cmd_build cmd_install capture_benchmark_source pull_app
         snapshot_device_process_exit_baseline report_clone_consent_advice record_benchmark_history
 do qv_stub "$step"; done
 resolve_device() { echo 'test-phone'; }
-cmd_launch() { printf '%s\n' "$QVOICE_LAUNCH_RUN_ID"; }
+cmd_launch() {
+  printf '%s' "${QVOICE_IOS_CLONE_AUDIO_ONLY:-}" >"$QV_SANDBOX/audio-only"
+  printf '%s|%s|%s' "$QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED" "$QWENVOICE_METAL4_PARITY" "$QWENVOICE_METAL4_TIMING" >"$TEST_OBSERVE"
+  printf '%s\n' "$QVOICE_LAUNCH_RUN_ID"
+}
 read_devicectl_launch_pid() { echo 1234; }
 wait_device_diagnostics_sentinel() { printf '%s\n' "$TEST_SENTINEL"; }
-cmd_bench """ + args, env={"TEST_SENTINEL": str(sentinel)})
+cmd_bench """ + args, env={"TEST_SENTINEL": str(sentinel), "QVOICE_IOS_DEVICE_ID": "test-phone",
+                           "TEST_OBSERVE": str(shell.path / "observe"), "QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED": "",
+                           "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256": "a" * 64,
+                           "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_TRANSCRIPT_SHA256": "b" * 64,
+                           "QWENVOICE_METAL4_PARITY": "", "QWENVOICE_METAL4_TIMING": ""})
                 self.assertEqual(result.returncode, 0, result.stderr)
+                [build] = shell.calls_to("cmd_build")
+                self.assertEqual("--device-diagnostics" in build, "--floor-probe" in args or "--memory-profile" in args)
+                [validation] = shell.calls_to("scripts/publish_benchmark_history.py", "ios-engine")
+                self.assertEqual(previous.read_text(), "retain")
+                self.assertEqual("--floor-probe" in validation, "--floor-probe" in args)
+                self.assertEqual("--audio-only" in validation, "--audio-only" in args)
+                self.assertEqual((shell.path / "audio-only").read_text(), "1" if "--audio-only" in args else "")
+                observed = args.partition("--observe ")[-1]
+                self.assertEqual("--observe" in validation, bool(observed))
+                if observed:
+                    self.assertEqual(validation[validation.index("--observe") + 1], observed)
+                expected = "19790615" if "--floor-probe" in args else ""
+                expected += "|1|" if observed == "parity" else "||" + observed
+                self.assertEqual((shell.path / "observe").read_text(), expected)
+                self.assertEqual("--memory-observations" in validation, not publish)
+                self.assertEqual("--expected-memory-profile" in validation, "--memory-profile" in args)
+                if "--memory-profile" in args:
+                    self.assertIn(validation[validation.index("--expected-memory-profile") + 1], args)
                 self.assertIn("scripts/summarize_generation_telemetry.py", shell.names())
                 self.assertIn("--defer-record", shell.calls()[shell.index("scripts/publish_benchmark_history.py")])
                 self.assertEqual("record_benchmark_history" in shell.names(), publish)

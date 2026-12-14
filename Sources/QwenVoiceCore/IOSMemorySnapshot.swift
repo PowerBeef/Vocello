@@ -60,6 +60,10 @@ public struct IOSMemorySnapshot: Hashable, Codable, Sendable {
     /// without that limit); clamped like the headroom under a simulated
     /// process limit. nil when unavailable.
     public let processLimitRemainingBytes: UInt64?
+    /// Preserve the actual readings alongside the simulated policy inputs
+    /// only during a clamp experiment. They never feed admission or trim.
+    public let unclampedHeadroomBytes: UInt64?
+    public let unclampedProcessLimitRemainingBytes: UInt64?
 
     public init(
         processRole: IOSMemoryProcessRole = .currentProcess,
@@ -75,7 +79,9 @@ public struct IOSMemorySnapshot: Hashable, Codable, Sendable {
         hasUnifiedMemory: Bool?,
         kernelPhysFootprintPeakBytes: UInt64? = nil,
         graphicsFootprintBytes: UInt64? = nil,
-        processLimitRemainingBytes: UInt64? = nil
+        processLimitRemainingBytes: UInt64? = nil,
+        unclampedHeadroomBytes: UInt64? = nil,
+        unclampedProcessLimitRemainingBytes: UInt64? = nil
     ) {
         self.processRole = processRole
         self.pid = pid
@@ -91,7 +97,12 @@ public struct IOSMemorySnapshot: Hashable, Codable, Sendable {
         self.kernelPhysFootprintPeakBytes = kernelPhysFootprintPeakBytes
         self.graphicsFootprintBytes = graphicsFootprintBytes
         self.processLimitRemainingBytes = processLimitRemainingBytes
+        self.unclampedHeadroomBytes = unclampedHeadroomBytes
+        self.unclampedProcessLimitRemainingBytes = unclampedProcessLimitRemainingBytes
     }
+
+    public var unclampedHeadroomMB: Double? { Self.bytesToMB(unclampedHeadroomBytes) }
+    public var unclampedProcessLimitRemainingMB: Double? { Self.bytesToMB(unclampedProcessLimitRemainingBytes) }
 
     public var processLimitRemainingMB: Double? {
         Self.bytesToMB(processLimitRemainingBytes)
@@ -166,8 +177,8 @@ public struct IOSMemorySnapshot: Hashable, Codable, Sendable {
             for: "QVOICE_IOS_SIMULATED_PROCESS_LIMIT_MB",
             environment: environment
         ),
-           let megabytes = UInt64(raw), megabytes > 0 {
-            return megabytes * 1_048_576
+           let limit = explicitLimitBytes(raw) {
+            return limit
         }
         switch RuntimeDebugGate.value(
             for: "QVOICE_IOS_MEMORY_PROFILE",
@@ -193,6 +204,16 @@ public struct IOSMemorySnapshot: Hashable, Codable, Sendable {
 
     private static let defaultMetalDevice = MTLCreateSystemDefaultDevice()
 
+    static func explicitLimitBytes(_ megabytes: String) -> UInt64? {
+        guard let value = UInt64(megabytes), value > 0 else { return nil }
+        let (bytes, overflow) = value.multipliedReportingOverflow(by: 1_048_576)
+        return overflow ? nil : bytes
+    }
+
+    static func clampedRemaining(real: UInt64?, footprint: UInt64, limit: UInt64) -> UInt64? {
+        real.map { min($0, limit > footprint ? limit - footprint : 0) }
+    }
+
     public static func capture(
         role: IOSMemoryProcessRole = .currentProcess,
         device: MTLDevice? = nil
@@ -205,16 +226,12 @@ public struct IOSMemorySnapshot: Hashable, Codable, Sendable {
         #else
         var limitRemaining: UInt64? = nil
         #endif
+        let actualHeadroom = headroom
+        let actualRemaining = limitRemaining
         if let simLimit = simulatedProcessLimitBytes,
            let footprint = metrics.physFootprintBytes {
-            if let realHeadroom = headroom {
-                let effectiveLimit = min(footprint + realHeadroom, simLimit)
-                headroom = effectiveLimit > footprint ? effectiveLimit - footprint : 0
-            }
-            if let realRemaining = limitRemaining {
-                let effectiveLimit = min(footprint + realRemaining, simLimit)
-                limitRemaining = effectiveLimit > footprint ? effectiveLimit - footprint : 0
-            }
+            headroom = clampedRemaining(real: actualHeadroom, footprint: footprint, limit: simLimit)
+            limitRemaining = clampedRemaining(real: actualRemaining, footprint: footprint, limit: simLimit)
         }
         // A Mac emulating the 8 GB floor (`QWENVOICE_SIMULATED_PHYSICAL_MEMORY_GB`,
         // audit #11) reports the emulated RAM and Metal working set, so the
@@ -235,7 +252,9 @@ public struct IOSMemorySnapshot: Hashable, Codable, Sendable {
             hasUnifiedMemory: device?.hasUnifiedMemory,
             kernelPhysFootprintPeakBytes: metrics.kernelPhysFootprintPeakBytes,
             graphicsFootprintBytes: metrics.graphicsFootprintBytes,
-            processLimitRemainingBytes: limitRemaining
+            processLimitRemainingBytes: limitRemaining,
+            unclampedHeadroomBytes: simulatedProcessLimitBytes == nil ? nil : actualHeadroom,
+            unclampedProcessLimitRemainingBytes: simulatedProcessLimitBytes == nil ? nil : actualRemaining
         )
     }
 

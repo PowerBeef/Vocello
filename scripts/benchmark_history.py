@@ -4628,17 +4628,28 @@ def refuse_armed_manifest(outer: Any) -> None:
         )
 
 
-def record_manifest(artifact_dir: Path) -> Path:
+def record_manifest(artifact_dir: Path, *, local_only: bool = False) -> Path:
     manifest_path = artifact_dir / "benchmark-evidence.json"
     if not manifest_path.is_file():
         raise HistoryError(f"missing benchmark evidence manifest: {manifest_path}")
-    refuse_armed_manifest(load_json(manifest_path))
+    manifest = load_json(manifest_path)
+    refuse_armed_manifest(manifest)
+    if "localHardwareProbe" in manifest:
+        raise HistoryError("a hardware probe must stay outside the benchmark registry")
+    local_path = artifact_dir / "benchmark-local-record.json"
+    published_path = artifact_dir / "benchmark-history-record.json"
+    if local_only:
+        if (published_path.exists() or published_path.is_symlink() or local_path.is_symlink()
+                or (local_path.exists() and not local_path.is_file())):
+            raise HistoryError("local validation requires a dedicated local artifact directory")
+    elif local_path.exists() or local_path.is_symlink():
+        raise HistoryError("a local-only run cannot be published or repaired into history")
     existing_records = read_all_records()
     # Freeze publication-time enrichment beside the raw artifacts. This makes a
     # delayed/idempotent repair use the run's original hardware, toolchain,
     # binary, model and input identities instead of whatever happens to be
     # installed when the repair is attempted later.
-    resolved_path = artifact_dir / "benchmark-history-record.json"
+    resolved_path = local_path if local_only else published_path
     if resolved_path.is_file():
         record = load_json(resolved_path)
         if record.get("evidence", {}).get("manifestDigest") != file_digest(manifest_path):
@@ -4648,9 +4659,12 @@ def record_manifest(artifact_dir: Path) -> Path:
         record = build_record(manifest_path)
         apply_comparison_baseline(record, existing_records)
         validate_record(record)
-        atomic_json_write(resolved_path, record)
+        if not local_only:
+            atomic_json_write(resolved_path, record)
     destination = record_path(record)
     if destination.exists():
+        if local_only:
+            raise HistoryError(f"run ID already exists: {record['run']['id']}")
         existing = load_json(destination)
         # Runtime enrichment (for example free storage or load average) may
         # legitimately differ when the operator retries publication after an
@@ -4670,6 +4684,12 @@ def record_manifest(artifact_dir: Path) -> Path:
             raise HistoryError(f"run ID already exists: {path}")
         if existing.get("evidence", {}).get("selectedEvidenceDigest") == record["evidence"]["selectedEvidenceDigest"]:
             raise HistoryError(f"evidence is already registered by {path}")
+    if local_only:
+        # Retain the same validated record without touching a tracked path or
+        # rebuilding the index, including on repeat validation.
+        if not resolved_path.exists():
+            atomic_json_write(resolved_path, record)
+        return resolved_path
     atomic_json_write(destination, record)
     try:
         rebuild_index()
@@ -4793,6 +4813,8 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
 
     record_parser = subparsers.add_parser("record", help="publish one successful evidence manifest")
     record_parser.add_argument("--artifact-dir", type=Path, required=True)
+    local_parser = subparsers.add_parser("validate-local", help="freeze a validated, unpublishable local result")
+    local_parser.add_argument("--artifact-dir", type=Path, required=True)
 
     validate_parser = subparsers.add_parser("validate", help="validate one record or the full registry")
     validate_group = validate_parser.add_mutually_exclusive_group(required=True)
@@ -4835,8 +4857,8 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_arguments(argv if argv is not None else sys.argv[1:])
     try:
-        if args.command == "record":
-            destination = record_manifest(args.artifact_dir.resolve())
+        if args.command in ("record", "validate-local"):
+            destination = record_manifest(args.artifact_dir.resolve(), local_only=args.command == "validate-local")
             # Advisory only, on stderr: callers read the record path from stdout.
             if warning := sampled_peak_warning(sampled_peak_misses(load_json(destination))):
                 print(warning, file=sys.stderr)

@@ -636,6 +636,8 @@ enum IOSDeviceDiagnosticsRunner {
             languageHintSource: languageHintSource(for: uiLanguageHint),
             executableSHA256: executableSHA256(),
             deviceModel: device.model,
+            machineIdentifier: IOSDeviceSupport.machineIdentifier(),
+            physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory,
             systemName: device.systemName,
             systemVersion: device.systemVersion,
             bundleVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
@@ -1089,12 +1091,11 @@ enum IOSDeviceDiagnosticsRunner {
     private static func telemetryRecords(generationID: UUID) -> [GenerationTelemetryRecord] {
         let url = AppPaths.appSupportDir
             .appendingPathComponent("diagnostics/engine/generations.jsonl", isDirectory: false)
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        guard let rows = try? IOSPullableDiagnosticsMirror.generationRows(at: url, generationID: generationID)
+        else { return [] }
         let decoder = JSONDecoder()
-        return text.split(separator: "\n").compactMap { line in
-            guard line.contains(generationID.uuidString),
-                  let data = line.data(using: .utf8),
-                  let record = try? decoder.decode(GenerationTelemetryRecord.self, from: data),
+        return rows.compactMap { data in
+            guard let record = try? decoder.decode(GenerationTelemetryRecord.self, from: data),
                   record.layer == .engine,
                   record.generationID == generationID.uuidString else { return nil }
             return record
@@ -1738,11 +1739,29 @@ enum IOSDeviceDiagnosticsRunner {
                     + (voices.isEmpty ? "; no saved voices are installed" : "; \(voices.count) saved voice(s) are installed")
                 )
             }
+            // An ID alone can name a re-enrolled voice. Check both parts of
+            // the benchmark fixture before starting a measured request.
+            let audioOnly = RuntimeDebugGate.value(for: "QVOICE_IOS_CLONE_AUDIO_ONLY")
+            guard audioOnly == nil || audioOnly == "1" else {
+                throw DiagnosticsError("invalid Clone conditioning choice")
+            }
+            if audioOnly != nil
+                || trimmedEnvironmentValue(expectedCloneAudioSHA256EnvironmentKey) != nil
+                || trimmedEnvironmentValue(expectedCloneTranscriptSHA256EnvironmentKey) != nil {
+                guard let audio = validatedSHA256EnvironmentValue(expectedCloneAudioSHA256EnvironmentKey),
+                      let text = validatedSHA256EnvironmentValue(expectedCloneTranscriptSHA256EnvironmentKey),
+                      let transcript = try voice.loadTranscript(), !transcript.isEmpty,
+                      try sha256Hex(for: URL(fileURLWithPath: voice.audioPath)) == audio,
+                      sha256Hex(forText: transcript) == text else {
+                    throw DiagnosticsError("the saved clone fixture does not match the measured inputs")
+                }
+            }
             return .clone(
                 reference: CloneReference(
                     audioPath: voice.audioPath,
                     transcript: nil,
-                    preparedVoiceID: voice.id
+                    preparedVoiceID: voice.id,
+                    ignoresStoredTranscript: audioOnly != nil
                 )
             )
         }
@@ -1863,20 +1882,15 @@ enum IOSDeviceDiagnosticsRunner {
             .appendingPathComponent("diagnostics", isDirectory: true)
             .appendingPathComponent("engine", isDirectory: true)
         let rowsURL = engineDirectory.appendingPathComponent("generations.jsonl", isDirectory: false)
-        guard let text = try? String(contentsOf: rowsURL, encoding: .utf8) else {
+        guard FileManager.default.fileExists(atPath: rowsURL.path),
+              let rows = try? IOSPullableDiagnosticsMirror.generationRows(at: rowsURL, generationID: generationID)
+        else {
             throw QualificationTelemetryValidationError.telemetryUnavailable
         }
         let decoder = JSONDecoder()
-        let matches = text.split(separator: "\n").compactMap { line -> GenerationTelemetryRecord? in
-            guard line.contains(generationID.uuidString),
-                  let data = line.data(using: .utf8),
-                  let row = try? decoder.decode(GenerationTelemetryRecord.self, from: data),
-                  row.generationID == generationID.uuidString else {
-                return nil
-            }
-            return row
-        }
-        guard matches.count == 1, let row = matches.first else {
+        guard rows.count == 1, let data = rows.first,
+              let row = try? decoder.decode(GenerationTelemetryRecord.self, from: data),
+              row.generationID == generationID.uuidString else {
             throw QualificationTelemetryValidationError.rowCountInvalid
         }
         guard row.schemaVersion >= 8,
@@ -2733,7 +2747,8 @@ enum IOSDeviceDiagnosticsRunner {
         IOSPullableDiagnosticsMirror.syncGenerationTelemetry(
             generationID: record.generationID,
             from: AppPaths.appSupportDir.appendingPathComponent("diagnostics", isDirectory: true),
-            into: pullableRoot
+            into: pullableRoot,
+            runID: runID
         )
         writeData(data, to: pullableRoot.appendingPathComponent(runID, isDirectory: true)
                     .appendingPathComponent("device-diagnostics-done.json", isDirectory: false),
@@ -3040,6 +3055,8 @@ enum IOSDeviceDiagnosticsRunner {
         /// `IOSInterruptionRecorder`) — explains doomed runs. Omitted when clean.
         var interruptions: [IOSInterruptionRecorder.Event]?
         let deviceModel: String
+        let machineIdentifier: String
+        let physicalMemoryBytes: UInt64
         let systemName: String
         let systemVersion: String
         let bundleVersion: String?

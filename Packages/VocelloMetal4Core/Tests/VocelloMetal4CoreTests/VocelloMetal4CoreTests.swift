@@ -139,6 +139,71 @@ final class VocelloMetal4CoreTests: XCTestCase {
         XCTAssertEqual(events.withLock { $0.map(\.0) }, [.entry, .created, .completed, .entry])
     }
 
+    func testMetalWeightBufferLimitIncludesAlignmentAndChecksOverflow() throws {
+        let cloneMapping = 1_533_689_856
+        for page in [4_096, 16_384] {
+            for size in [cloneMapping - page + 1, cloneMapping - 1, cloneMapping] {
+                XCTAssertEqual(try MappedSafetensors.bufferLength(
+                    byteCount: size, alignment: page, deviceLimit: cloneMapping
+                ), cloneMapping)
+                XCTAssertThrowsError(try MappedSafetensors.bufferLength(
+                    byteCount: size, alignment: page, deviceLimit: cloneMapping - 1
+                )) { error in
+                    guard case Metal4Error.resourceCreationFailed(let detail) = error else {
+                        return XCTFail("Expected a device limit error")
+                    }
+                    XCTAssertTrue(detail.contains("maxBufferLength"))
+                    XCTAssertFalse(detail.contains("/"))
+                }
+            }
+        }
+        for (bytes, alignment) in [(0, 1), (1, 0), (Int.max, 16_384), (-1, 16)] {
+            XCTAssertThrowsError(try MappedSafetensors.bufferLength(
+                byteCount: bytes, alignment: alignment, deviceLimit: .max
+            ))
+        }
+    }
+
+    func testPipelineLimitsMatchLiveDispatchSizes() throws {
+        let cases = [
+            ("vocello_mimi_rope_and_kv_write_f32", 16),
+            ("vocello_mimi_sdpa_f32", 32),
+            ("vocello_talker_batch_gqa_sdpa_f32", 32),
+            ("vocello_mimi_conv1d_nax_f32_w16", 128),
+            ("vocello_talker_q4_gemm_tiled_f32", 128),
+            ("vocello_mimi_output_conv_96to1_f32", 256),
+            ("vocello_talker_gqa_sdpa_decode_f32", 256),
+        ]
+        for (name, threads) in cases {
+            try Metal4Capabilities.validatePipeline(
+                name, width: 32, maximumThreads: threads, staticBytes: 29_568, memoryLimit: 29_568
+            )
+            for (width, maximum, budget) in [(16, threads, 29_568), (32, threads - 1, 29_568), (32, threads, 29_567)] {
+                XCTAssertThrowsError(try Metal4Capabilities.validatePipeline(
+                    name, width: width, maximumThreads: maximum, staticBytes: 29_568, memoryLimit: budget
+                ))
+            }
+        }
+    }
+
+    func testEveryAvailableComputePipelineFitsTheActualDevice() throws {
+        let runtime = try requireMetal4Runtime()
+        let names = runtime.availableFunctionNames().filter {
+            $0.hasPrefix("vocello_") && (runtime.capabilities.supportsApple10
+                || (!$0.contains("_nax_") && !$0.hasPrefix("vocello_mpp_")))
+        }
+        XCTAssertFalse(names.isEmpty)
+        for name in names {
+            let state = try runtime.pipeline(named: name)
+            XCTAssertEqual(state.threadExecutionWidth, 32, name)
+            XCTAssertGreaterThanOrEqual(state.maxTotalThreadsPerThreadgroup, Metal4Capabilities.requiredThreads(name))
+            XCTAssertLessThanOrEqual(state.staticThreadgroupMemoryLength, runtime.device.maxThreadgroupMemoryLength)
+        }
+        XCTAssertEqual(runtime.validatedPipelineCount, names.count)
+        XCTAssertGreaterThan(runtime.peakStaticThreadgroupBytes, 0)
+        XCTAssertEqual(runtime.capabilities.maxBufferLength, runtime.device.maxBufferLength)
+    }
+
     func testMetal4RuntimeCompilesBundledShadersAndHandlesErrors() throws {
         let runtime = try requireMetal4Runtime()
         let names = runtime.availableFunctionNames()

@@ -694,6 +694,7 @@ targets:
     sources:
       - path: Sources/iOS
         excludes:
+          - Info.plist
           - InfoPlist.xcstrings
       - path: Sources/iOS/InfoPlist.xcstrings
         buildPhase: resources
@@ -770,7 +771,10 @@ targets:
         SWIFT_VERSION: "6"
         IPHONEOS_DEPLOYMENT_TARGET: "26.0"
         GENERATE_INFOPLIST_FILE: NO
-        INFOPLIST_FILE: Sources/iOS/Info.plist
+        # Only the physical iPhone 15 experiment overrides the app plist.
+        # Never pass INFOPLIST_FILE globally to frameworks or SwiftPM targets.
+        QVOICE_IOS_APP_INFO_PLIST: Sources/iOS/Info.plist
+        INFOPLIST_FILE: $(QVOICE_IOS_APP_INFO_PLIST)
         CODE_SIGN_ENTITLEMENTS: $(QVOICE_IOS_APP_ENTITLEMENTS)
         INFOPLIST_KEY_UILaunchStoryboardName: LaunchScreen
         ASSETCATALOG_COMPILER_APPICON_NAME: VocelloIOSIcon
@@ -780,7 +784,7 @@ targets:
         # Device and internal diagnostics live only in owned targets. Do not
         # pass their compile conditions through global OTHER_SWIFT_FLAGS; that
         # invalidates the complete package graph before every focused device run.
-        OTHER_SWIFT_FLAGS: "$(inherited) $(QVOICE_DEVICE_DIAGNOSTICS_SWIFT_FLAG) $(QVOICE_INTERNAL_DIAGNOSTICS_SWIFT_FLAG)"
+        OTHER_SWIFT_FLAGS: "$(inherited) $(QVOICE_DEVICE_DIAGNOSTICS_SWIFT_FLAG) $(QVOICE_INTERNAL_DIAGNOSTICS_SWIFT_FLAG) $(QVOICE_IOS_PROBE_SWIFT_FLAG)"
     dependencies:
       - package: GRDB
       - target: QwenVoiceCore

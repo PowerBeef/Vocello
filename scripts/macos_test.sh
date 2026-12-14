@@ -29,9 +29,9 @@
 #   scripts/macos_test.sh crashes [--test]          # collect + xcsym-symbolicate .ips (app)
 #   scripts/macos_test.sh debug                     # LLDB attach guidance (app PID)
 #   scripts/macos_test.sh logs                      # retained os_log → build/artifacts/macos/logs/<run>.log
-#   scripts/macos_test.sh profile [--kind cpu|memory|metal|witness] [--keep-trace] [--allow-dirty] [spec]
+#   scripts/macos_test.sh profile [--kind cpu|memory|metal|witness] [--no-publish] [--keep-trace] [--allow-dirty] [spec]
 #                                                    # exact-PID xctrace vocello bench
-#   scripts/macos_test.sh memory [--label ID]        # retained-memory qualification sequence
+#   scripts/macos_test.sh memory [--no-publish] [--label ID]        # retained-memory qualification sequence
 #   scripts/macos_test.sh gate                      # inputs → build_foundation → test → crashes
 #                                                    # optional: QWENVOICE_GATE_BENCH=1 adds a bench preflight
 #                                                    # and a bounded, seeded vocello bench compared with the
@@ -487,7 +487,7 @@ require_profile_instruments() {
   done
 }
 
-# profile [--kind cpu|memory|witness] [--keep-trace] [--allow-dirty] [spec]: Instruments/xctrace trace
+# profile [--kind cpu|memory|metal|witness] [--no-publish] [--keep-trace] [--allow-dirty] [spec]: Instruments/xctrace trace
 # of a headless generation via the `vocello` CLI (engine in-process, the same engine code the
 # app runs). The engine emits os_signpost intervals under subsystem com.qwenvoice.engine
 # (categories 'runtime' and 'generation': the take-correlated prepare and generation-stream
@@ -505,19 +505,20 @@ require_profile_instruments() {
 # controls the capture window (seconds, default 90); QVOICE_MAC_MEMORY_PROFILE_DURATION
 # overrides the memory safety cap (default 180). QVOICE_MAC_PROFILE_GRACE_TIMEOUT bounds target/tracer
 # shutdown after the requested capture window (default 30 seconds for CPU, 60 for memory).
-# Produces build/artifacts/macos/profiles/<run-id>/<run-id>.trace. (To profile the app
-# path, launch the app, 'xctrace record --attach Vocello', and generate via the UI.)
+# Produces build/artifacts/macos/profiles/<run-id>/<run-id>.trace.
+# --no-publish keeps the validated record and raw trace under that directory.
 cmd_profile() {
   local kind="cpu"
   local spec=""
-  local keep_trace=0 allow_dirty=0
+  local keep_trace=0 allow_dirty=0 no_publish=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --kind) kind="${2:-}"; shift 2 ;;
       --kind=*) kind="${1#*=}"; shift ;;
       --keep-trace) keep_trace=1; shift ;;
+      --no-publish) no_publish=1; keep_trace=1; shift ;;
       --allow-dirty) allow_dirty=1; shift ;;
-      -*) die "unknown profile flag: $1 (try --kind cpu|memory|metal|witness [--keep-trace] [--allow-dirty])" ;;
+      -*) die "unknown profile flag: $1 (try --kind cpu|memory|metal|witness [--no-publish] [--keep-trace] [--allow-dirty])" ;;
       *) [[ -z "$spec" ]] || die "profile accepts one generation spec"; spec="$1"; shift ;;
     esac
   done
@@ -742,16 +743,25 @@ cmd_profile() {
     --run-id "$run_id" --evidence-manifest "$artifacts/benchmark-evidence.json" \
     --engine-only --label "$profile_label" >&2 \
     || die "profile evidence was valid but its frozen telemetry summary failed"
-  PROFILE_TRACE_PHASE="history-publication"
-  record_benchmark_history "$artifacts" >/dev/null \
-    || die "profile history publication failed"
-  PROFILE_TRACE_PUBLISHED=1
+  local -a proof_args=(--history-record "$history_record")
+  if (( no_publish )); then
+    PROFILE_TRACE_PHASE="local-validation"
+    python3 "$ROOT_DIR/scripts/benchmark_history.py" validate-local --artifact-dir "$artifacts" >/dev/null \
+      || die "profile local validation failed"
+    proof_args=(--local-only)
+  else
+    PROFILE_TRACE_PHASE="history-publication"
+    record_benchmark_history "$artifacts" >/dev/null \
+      || die "profile history publication failed"
+    PROFILE_TRACE_PUBLISHED=1
+  fi
   PROFILE_TRACE_PHASE="retention-finalization"
   python3 "$SCRIPT_DIR/lib/profile_trace_retention.py" finalize-success \
     --root "$ROOT_DIR" --platform macos --kind "$kind" \
     --artifact-dir "$artifacts" --trace "$trace" --policy "$retention_policy" \
-    --summary-artifact "$profile_summary" --history-record "$history_record" \
-    || die "profile was published but raw-trace retention finalization failed; run routine cleanup"
+    --summary-artifact "$profile_summary" "${proof_args[@]}" \
+    || die "profile raw-trace retention finalization failed; inspect the retained evidence"
+  (( no_publish == 0 )) || note "validated local profile, history unchanged · $artifacts"
   trap - EXIT
   PROFILE_TRACE_ACTIVE=0
   if [[ "$retention_policy" != "summaryOnly" ]]; then
@@ -761,21 +771,22 @@ cmd_profile() {
     note "validated summary → $profile_summary"
     note "raw trace removed after successful history publication (use --keep-trace to retain one)"
   fi
-  note "App-path profile: launch the app, 'xctrace record --attach Vocello', generate via the UI."
 }
 
-# memory [--label ID]: retained-memory qualification, separate from Instruments.
+# memory [--no-publish] [--label ID]: retained-memory qualification, separate from Instruments.
 # Runs one in-process Custom→Design→Clone Speed/medium sequence with three retained takes per
 # mode (plus the CLI's real cold Custom/Design takes), then publishes only when telemetry-v8
 # sidecars and the versioned within-mode retention policy pass. Use `profile --kind memory`
 # when allocation stacks or VM maps are needed instead.
 cmd_memory() {
+  local no_publish=0
   local label="memory-qualification"
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --no-publish) no_publish=1; shift ;;
       --label) label="${2:-}"; shift 2 ;;
       --label=*) label="${1#*=}"; shift ;;
-      *) die "memory accepts only --label ID; its mode order and take counts are policy-owned" ;;
+      *) die "memory accepts only --label ID and --no-publish; its mode order and take counts are policy-owned" ;;
     esac
   done
   validate_benchmark_label "$label"
@@ -814,11 +825,13 @@ cmd_memory() {
     || die "memory qualification generation sequence failed (see $artifacts/bench.log)"
   local results="$runtime/diagnostics/bench-results.json"
   [[ -s "$results" ]] || die "memory qualification did not produce bench-results.json"
+  local -a optional_evidence=()
+  (( no_publish == 0 )) || optional_evidence+=(--memory-observations)
   python3 "$SCRIPT_DIR/publish_benchmark_history.py" memory-qualification \
     --artifact-dir "$artifacts" --snapshot "$artifacts/benchmark-source.json" \
     --platform macos --run-id "$run_id" --results "$results" \
     --diagnostics "$runtime/diagnostics" --output-dir "$runtime/outputs/bench" \
-    --label "$label" --defer-record \
+    --label "$label" --defer-record ${optional_evidence[@]+"${optional_evidence[@]}"} \
     || die "memory sequence passed but qualification failed; artifacts are preserved in $artifacts"
   python3 "$SCRIPT_DIR/summarize_generation_telemetry.py" "$runtime/diagnostics" \
     --run-id "$run_id" --evidence-manifest "$artifacts/benchmark-evidence.json" \
@@ -833,8 +846,14 @@ cmd_memory() {
   python3 "$SCRIPT_DIR/check_marking_peak_equality.py" \
     "$artifacts/benchmark-evidence.json" --require-metal4-events \
     || die "marking peak-equality assertion failed; the qualification record was not published"
-  record_benchmark_history "$artifacts" >/dev/null \
-    || die "memory qualification history publication failed"
+  if (( no_publish )); then
+    python3 "$ROOT_DIR/scripts/benchmark_history.py" validate-local --artifact-dir "$artifacts" >/dev/null \
+      || die "memory qualification local validation failed"
+    note "validated local memory result, history unchanged · $artifacts"
+  else
+    record_benchmark_history "$artifacts" >/dev/null \
+      || die "memory qualification history publication failed"
+  fi
   note "memory qualification PASS · $artifacts"
 }
 

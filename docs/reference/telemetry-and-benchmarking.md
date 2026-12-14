@@ -946,12 +946,15 @@ scripts/clean_build_caches.sh --compact-profile-failure <run-id> --dry-run
 scripts/clean_build_caches.sh --compact-profile-failure <run-id>
 ```
 
-The profiler launches or attaches to the exact target PID, requires a successful tracer exit, and
-validates the trace through `xctrace export --toc`; there is no blind startup sleep. For the app path,
-attach to the exact `Vocello` PID while generating via UI. Traces remain untracked. On
-success the registry retains the digest, settings, extracted summary, original ephemeral path, and
-retention policy, then the runner removes a CPU profile's raw trace; pass `--keep-trace` to retain
-it explicitly. Memory and Metal profiles keep their raw traces by default (`keptByDefault`): `xctrace`
+The repository profiler targets the exact process, requires a successful tracer exit
+and validates the trace through `xctrace export --toc`. Use `scripts/ui_test.sh` for
+app UI measurements. Traces remain untracked. On either platform the `profile` and
+`memory` commands accept `--no-publish`. They retain a validated local record beside
+the evidence, outside history and its repair route. Local profiles always keep the
+raw trace. For published CPU and witness profiles the registry retains the digest,
+settings, extracted summary, original ephemeral path and retention policy. The runner
+then removes the raw trace unless given `--keep-trace`. Memory and Metal profiles keep
+their raw traces by default (`keptByDefault`) because `xctrace`
 cannot export a memory profile's allocation and VM tables or a Metal System Trace's GPU shader
 tables, so the trace is their primary evidence. The same complete
 retention validation applies to schema-v2 records and quality-bearing

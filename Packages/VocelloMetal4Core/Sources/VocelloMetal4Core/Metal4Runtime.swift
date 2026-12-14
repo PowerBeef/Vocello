@@ -401,6 +401,8 @@ public final class Metal4Runtime {
     private var inFlightSubmissions: [RetainedInFlightSubmission] = []
     private var pendingDetachResidencySets: [(targetEvent: UInt64, set: any MTLResidencySet)] = []
     private var pipelines: [String: any MTLComputePipelineState] = [:]
+    public var validatedPipelineCount: Int { pipelines.count }
+    public private(set) var peakStaticThreadgroupBytes = 0
     private var attachedResidencySets: [ObjectIdentifier: any MTLResidencySet] = [:]
     /// Set once a GPU submission times out or reports a Metal driver commit-feedback fault,
     /// preventing reuse of an un-reset command allocator or wedged queue until the host
@@ -510,6 +512,11 @@ public final class Metal4Runtime {
         } catch {
             throw Metal4Error.pipelineCreationFailed(name: name, detail: Self.sanitizedErrorTag(error))
         }
+        try Metal4Capabilities.validatePipeline(
+            name, width: state.threadExecutionWidth, maximumThreads: state.maxTotalThreadsPerThreadgroup,
+            staticBytes: state.staticThreadgroupMemoryLength, memoryLimit: capabilities.maxThreadgroupMemoryLength
+        )
+        peakStaticThreadgroupBytes = max(peakStaticThreadgroupBytes, state.staticThreadgroupMemoryLength)
         pipelines[name] = state
         return state
     }

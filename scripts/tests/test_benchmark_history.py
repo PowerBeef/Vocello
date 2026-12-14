@@ -479,6 +479,56 @@ class BenchmarkHistoryTests(unittest.TestCase):
         self.assertIn("macos-bench-20260712-120000", self.index.read_text())
         self.assertFalse(any(path.name.startswith(".") for path in first.parent.iterdir()))
 
+    def test_private_validation_refuses_non_file_or_ambiguous_destinations(self) -> None:
+        directory = self.write_manifest({"historyRecord": record_fixture()})
+        local = directory / "benchmark-local-record.json"
+        local.mkdir()
+        with self.assertRaisesRegex(history.HistoryError, "dedicated"):
+            history.record_manifest(directory, local_only=True)
+        self.assertTrue(local.is_dir())
+        local.rmdir()
+        (directory / "benchmark-history-record.json").symlink_to("missing")
+        with self.assertRaisesRegex(history.HistoryError, "dedicated"):
+            history.record_manifest(directory, local_only=True)
+        self.assertFalse(local.exists())
+
+    def test_local_record_reuses_validation_and_cannot_be_promoted_by_repair(self) -> None:
+        directory = self.write_manifest({"historyRecord": record_fixture()})
+        local = history.record_manifest(directory, local_only=True)
+        self.assertEqual(local, directory / "benchmark-local-record.json")
+        history.validate_record(json.loads(local.read_text()))
+        self.assertEqual(history.record_manifest(directory, local_only=True), local)
+        with self.assertRaisesRegex(history.HistoryError, "local-only"):
+            history.record_manifest(directory)
+        self.assertFalse(self.index.exists())
+        self.assertEqual(history.all_record_paths(), [])
+        self.assertFalse((directory / "benchmark-history-record.json").exists())
+        (directory / "benchmark-evidence.json").write_text("{}")
+        with self.assertRaisesRegex(history.HistoryError, "does not match"):
+            history.record_manifest(directory, local_only=True)
+
+    def test_probe_records_cannot_be_repaired_into_canonical_history(self) -> None:
+        directory = self.write_manifest({"historyRecord": record_fixture(), "localHardwareProbe": "iphone15"})
+        for local in (True, False):
+            with self.assertRaisesRegex(history.HistoryError, "hardware probe"):
+                history.record_manifest(directory, local_only=local)
+        self.assertFalse(self.index.exists())
+
+    def test_local_record_checks_overrides_and_run_collisions(self) -> None:
+        directory = self.write_manifest({
+            "historyRecord": record_fixture(), history.ARMED_RUNTIME_OVERRIDES_FIELD: ["QWENVOICE_TEST_OVERRIDE"],
+        })
+        with self.assertRaisesRegex(history.HistoryError, "armed"):
+            history.record_manifest(directory, local_only=True)
+        self.assertFalse((directory / "benchmark-local-record.json").exists())
+        self.publish(record_fixture(), "published")
+        previous = self.index.read_bytes()
+        duplicate = self.write_manifest({"historyRecord": record_fixture()}, "duplicate")
+        with self.assertRaisesRegex(history.HistoryError, "already exists"):
+            history.record_manifest(duplicate, local_only=True)
+        self.assertFalse((duplicate / "benchmark-local-record.json").exists())
+        self.assertEqual(self.index.read_bytes(), previous)
+
     def test_record_refuses_a_run_armed_with_runtime_overrides(self) -> None:
         """BKL-22: the publisher names the armed overrides of a run's engine
         rows; the registry refuses it and writes nothing, naming the keys."""

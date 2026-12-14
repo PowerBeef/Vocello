@@ -254,6 +254,7 @@ scripts/dev.sh build                 # warm incremental build, use scripts/dev.s
 npm --prefix website run check       # the website's lint, tests, build and browser tests
 scripts/hooks/commit_lint.sh --staged  # the commit safeguard, callable directly
 scripts/dev.sh ios                   # generic device SDK, optional --fast or --ui
+scripts/dev.sh ios --diagnostics     # separate unsigned check of the device runner and internal probe
 scripts/dev.sh regen                 # regenerate roadmap render, docs index, catalog, inventories, charts, attributions
 scripts/dev.sh ci                    # serial replay of the local equivalents of push checks
 ```

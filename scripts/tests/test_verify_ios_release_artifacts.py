@@ -136,6 +136,12 @@ class IOSReleaseArtifactVerificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(module.VerificationError, "device capabilities"):
                     self.snapshot(info=info)
 
+    def test_internal_probe_is_refused_even_with_original_capabilities(self) -> None:
+        with self.assertRaisesRegex(module.VerificationError, "internal hardware probe"):
+            self.snapshot(info=dict(self.info, VocelloInternalPhoneProbe="iPhone15,4"))
+        self.assertTrue(any(pattern.search("VocelloInternalPhoneProbe")
+                            for pattern in module.PROHIBITED_RELEASE_STRING_PATTERNS))
+
     def test_the_bundle_must_opt_out_of_game_mode(self) -> None:
         missing = {key: value for key, value in self.info.items() if key != "LSSupportsGameMode"}
         for info in [missing, dict(self.info, LSSupportsGameMode=True)]:

@@ -40,7 +40,7 @@ RETAINED_TRACE_POLICIES = frozenset({"keptExplicitly", "keptByDefault"})
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-from lib import rtf as rtf_semantics  # noqa: E402
+from lib import quality_parity, rtf as rtf_semantics  # noqa: E402
 from lib import trace_cpu  # noqa: E402
 from lib import trace_intervals  # noqa: E402
 from lib.build_provenance import ProvenanceError, load_build_provenance  # noqa: E402
@@ -57,6 +57,7 @@ from delivery_quality_gate import CELL_ADHERENCE_ALGORITHM  # noqa: E402
 from benchmark_memory import (  # noqa: E402
     MLX_END_OF_TAKE_STAGES,
     MemoryEvidenceError,
+    TakeMemoryEvidence,
     UNOBSERVED_GAP_POLICY_KEY,
     qualify_memory_rows,
 )
@@ -264,6 +265,63 @@ def verify_canonical_hardware(
             f"({observed_model!r})"
         )
     return {"profileID": str(profile["id"])}
+
+
+def validate_probe_limits(probe: str, rows: list[dict[str, Any]]) -> None:
+    """Agree with the shipping artifact, actual Metal buffer and loaded pipelines."""
+    families = {"iphone15": 8, "iphone15pro": 9, "iphone17pro": 10}
+    if probe not in families or not rows:
+        raise PublicationError("the physical hardware probe has no recognized device or rows")
+    catalog = load_json(ROOT / "Sources/Resources/qwenvoice_production_model_catalog.json")
+    sizes = {
+        key: file["sizeBytes"]
+        for artifact in catalog["artifacts"]
+        for file in artifact["files"] if file["relativePath"] == "model.safetensors"
+        for key in (artifact["modelID"], f"{artifact['modelID']}_{artifact['variantID']}")
+    }
+    family = families[probe]
+    for row in rows:
+        notes = _as_dict(row.get("notes"))
+
+        def metric(key: str) -> int:
+            value = notes.get(f"metal4{key}")
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,20}", value):
+                raise PublicationError(f"missing or invalid Metal hardware evidence for {key}")
+            return int(value)
+
+        source = metric("TalkerSourceBytes")
+        if (metric("AppleFamily") != family
+                or notes.get("metal4MatrixBackend") != ("mppNAX" if family >= 10 else "simdgroupFP32")
+                or sizes.get(row.get("modelID")) != source
+                or not 0 < source <= metric("TalkerBufferBytes") <= metric("MaxBufferBytes")
+                or metric("RecommendedWorkingSetBytes") <= 0
+                or metric("ValidatedPipelinesAtStart") <= 0
+                or not 0 < metric("StaticThreadgroupPeakAtStart") <= metric("MaxThreadgroupBytes")):
+            raise PublicationError("hardware probe did not establish the required Metal limits")
+
+
+def verify_probe_hardware(probe: str, sentinel: dict[str, Any]) -> dict[str, Any]:
+    """Cross-check a designated test unit without assigning a canonical profile."""
+    from ios_device_eligibility import PROBE_MODELS
+    from lib.ios_coredevice_probe import list_devices_json, pick_device
+
+    selected = os.environ.get("QVOICE_IOS_DEVICE_ID")
+    if not selected or probe not in PROBE_MODELS:
+        raise PublicationError("a hardware probe needs one explicitly designated iPhone")
+    device = pick_device(list_devices_json(), selected)
+    model = PROBE_MODELS[probe]
+    memory = sentinel.get("physicalMemoryBytes")
+    if (not device
+            or device.get("hardwareProperties", {}).get("platform") != "iOS"
+            or device.get("hardwareProperties", {}).get("productType") != model
+            or device.get("connectionProperties", {}).get("pairingState") != "paired"
+            or sentinel.get("deviceModel") != "iPhone" or sentinel.get("systemName") != "iOS"
+            or sentinel.get("machineIdentifier") != model
+            or not isinstance(sentinel.get("systemVersion"), str) or not sentinel["systemVersion"]
+            or device.get("deviceProperties", {}).get("osVersionNumber") != sentinel["systemVersion"]
+            or type(memory) is not int or memory <= 0):
+        raise PublicationError("the physical iPhone, OS or memory evidence does not match the experiment")
+    return {"modelIdentifier": model, "memoryBytes": memory}
 
 
 def ios_run_hardware_evidence(diagnostics: Path, run_id: str) -> list[dict[str, Any]]:
@@ -1820,6 +1878,7 @@ def record_shell(
     runtime_policy: dict[str, Any] | None = None,
     toolchain_identity: dict[str, Any] | None = None,
     engine_rows: Iterable[dict[str, Any]] | None = None,
+    local_probe: str | None = None,
 ) -> dict[str, Any]:
     effective_label = label or run_id
     if ttfc_definition is not None and ttfc_definition not in rtf_semantics.TTFC_DEFINITIONS:
@@ -1829,12 +1888,19 @@ def record_shell(
             "benchmark label must be an opaque 1-96 character identifier"
         )
     source = source_from_snapshot(snapshot)
-    verified_hardware = verify_canonical_hardware(
-        platform, ios_evidence=hardware_evidence
-    )
     runtime_hardware = dict(hardware or {})
     supplied_profile = runtime_hardware.pop("profileID", None)
-    if supplied_profile is not None and supplied_profile != verified_hardware["profileID"]:
+    if local_probe is not None:
+        proof = list(hardware_evidence or [])
+        if (platform != "ios" or kind != "engine-generation" or len(proof) != 1
+                or classification != "exploratory" or supplied_profile is not None or optimization != "-O"):
+            raise PublicationError("hardware probes require optimized, exploratory iOS engine evidence")
+        verified_hardware = verify_probe_hardware(local_probe, proof[0])
+        if any(key in runtime_hardware for key in verified_hardware):
+            raise PublicationError("runtime context shadows the verified hardware")
+    else:
+        verified_hardware = verify_canonical_hardware(platform, ios_evidence=hardware_evidence)
+    if supplied_profile is not None and supplied_profile != verified_hardware.get("profileID"):
         raise PublicationError("supplied hardware profile conflicts with live hardware evidence")
     warnings = sorted({warning for take in takes for warning in take.get("warnings", [])})
     status = "passedWithWarnings" if warnings else "passed"
@@ -1906,6 +1972,8 @@ def record_shell(
         "historyRecord": history_record,
     }
     outer["optimization"] = optimization
+    if local_probe is not None:
+        outer["localHardwareProbe"] = local_probe
     if executable_paths is not None:
         outer["executableRelativePaths"] = executable_paths
     # BKL-22: only an armed run's manifest names its keys, so an unarmed run
@@ -1921,6 +1989,8 @@ def write_and_record(
     *,
     defer_record: bool = False,
 ) -> Path:
+    if "localHardwareProbe" in manifest and not defer_record:
+        raise PublicationError("a local hardware probe cannot publish history")
     manifest_path = artifact_dir / "benchmark-evidence.json"
     atomic_json(manifest_path, manifest)
     if defer_record:
@@ -2035,6 +2105,42 @@ def expected_identity_command(args: argparse.Namespace) -> Path:
     return args.output
 
 
+def write_memory_observations(args: argparse.Namespace, evidence: list[TakeMemoryEvidence]) -> None:
+    if not getattr(args, "memory_observations", False):
+        return
+    if not args.defer_record or not evidence or any(take.observations is None for take in evidence):
+        raise PublicationError("local memory observations require complete frozen sidecars and deferred recording")
+    atomic_json(args.artifact_dir / "memory-observations.json", {
+        "schemaVersion": 1, "runID": args.run_id, "unit": "MiB",
+        "takes": [
+            {"takeIndex": index, "sidecarDigest": item.sidecar_digest, "observations": item.observations}
+            for index, item in enumerate(evidence, start=1)
+        ],
+    })
+
+
+def requested_memory_limit(args: argparse.Namespace, rows: list[dict[str, Any]]) -> int | None:
+    """Require the policy the benchmark requested, including unforced control runs."""
+    profile = getattr(args, "expected_memory_profile", None)
+    limit = getattr(args, "expected_limit_mb", None)
+    if profile is not None:
+        budgets = {"iphone14pro": 3600, "iphone15pro": 5000}
+        if limit is not None or profile not in budgets:
+            raise PublicationError("unknown or conflicting memory profile")
+        limit = budgets[profile]
+    if limit is not None and (not args.defer_record or not getattr(args, "memory_observations", False)
+                              or type(limit) is not int or not 0 < limit <= (2**64 - 1) // 1_048_576):
+        raise PublicationError("a memory clamp requires a valid local limit and observed readings")
+    if not rows:
+        raise PublicationError("no engine rows to verify the requested process budget")
+    for row in rows:
+        notes = _as_dict(row.get("notes"))
+        expected = str(limit) if limit is not None else None
+        if notes.get("memoryProfile") != profile or notes.get("simulatedProcessLimitMB") != expected:
+            raise PublicationError("engine did not apply the exact requested memory profile and process limit")
+    return limit
+
+
 def engine_command(args: argparse.Namespace, *, kind: str = "engine-generation", trace: dict[str, Any] | None = None) -> Path:
     results = load_json(args.results)
     if results.get("schemaVersion") != 1 or results.get("runID") != args.run_id:
@@ -2111,6 +2217,7 @@ def engine_command(args: argparse.Namespace, *, kind: str = "engine-generation",
             platform=args.platform,
             app_rows=selected_app if args.platform == "ios" else None,
             require_app_layer=(args.platform == "ios"),
+            observations=bool(getattr(args, "memory_observations", False)),
         )
     except MemoryEvidenceError as error:
         raise PublicationError(str(error)) from error
@@ -2170,6 +2277,15 @@ def engine_command(args: argparse.Namespace, *, kind: str = "engine-generation",
     if not isinstance(fixture_digests, dict):
         raise PublicationError("bench-results fixtureDigests must be an object")
     require_fixture_cross_check(takes, fixture_digests, source="bench-results")
+    if kind == "memory-qualification" and args.platform == "ios" and any(
+        f"QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_{field}_SHA256" in os.environ for field in ("AUDIO", "TRANSCRIPT")
+    ):
+        if not args.defer_record or not getattr(args, "memory_observations", False):
+            raise PublicationError("pinned memory observations must remain local")
+        verify_probe_conditioning(
+            {"mode": "clone", "fixtureDigest": fixture_digests.get("clone")},
+            [row for row in selected if row.get("mode") == "clone"], audio_only=False,
+        )
     if args.platform == "macos":
         executed = results.get("executableSHA256")
         if not isinstance(executed, str) or len(executed) != 64:
@@ -2228,6 +2344,7 @@ def engine_command(args: argparse.Namespace, *, kind: str = "engine-generation",
         runtime_policy=runtime_policy_provenance(selected),
         engine_rows=selected,
     )
+    write_memory_observations(args, qualified_memory)
     return write_and_record(
         args.artifact_dir, manifest,
         defer_record=bool(getattr(args, "defer_record", False)),
@@ -2326,6 +2443,92 @@ def _ios_sentinel_takes(sentinel: dict[str, Any]) -> list[dict[str, Any]]:
     }]
 
 
+def verify_probe_conditioning(sentinel: dict[str, Any], rows: list[dict[str, Any]], *, audio_only: bool) -> None:
+    """A saved voice must resolve to the selected, pinned fixture on every measured request."""
+    if sentinel.get("mode") != "clone":
+        if audio_only or any(row.get("mode") == "clone" for row in rows):
+            raise PublicationError("unexpected Clone hardware probe")
+        return
+    audio = os.environ.get("QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256")
+    text = os.environ.get("QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_TRANSCRIPT_SHA256")
+    if (not rows or not quality_parity.sha(audio) or not quality_parity.sha(text)
+            or sentinel.get("fixtureDigest") != audio):
+        raise PublicationError("hardware probe lacks the pinned enrollment fixture")
+    for row in rows:
+        receipt = _as_dict(row.get("requestReceipt"))
+        keys = active_runtime_override_keys(row)
+        if (row.get("mode") != "clone" or (quality_parity.AUDIO_ONLY in keys) != audio_only
+                or receipt.get("referenceAudioDigest") != audio
+                or not quality_parity.sha(receipt.get("normalizedReferenceAudioDigest"))):
+            raise PublicationError("hardware probe used another Clone reference or conditioning policy")
+        size = receipt.get("referenceTranscriptCharacters")
+        if audio_only:
+            matches = (receipt.get("conditioningMode") == "clone_audio_only" and size == 0
+                       and receipt.get("referenceTranscriptDigest") is None
+                       and receipt.get("referenceTranscriptSource") == "none")
+        else:
+            matches = (receipt.get("conditioningMode") == "clone_transcript_backed" and isinstance(size, int)
+                       and size > 0 and receipt.get("referenceTranscriptDigest") == text
+                       and receipt.get("referenceTranscriptSource") == "sidecar")
+        if type(size) is not int or not matches:
+            raise PublicationError("hardware probe did not use the requested Clone transcript policy")
+
+
+def probe_observation(
+    option: str, source: Path, sentinel: dict[str, Any], rows: list[dict[str, Any]], *, audio_only: bool = False
+) -> dict[str, Any]:
+    """Local, single-take observations. The armed keys still prevent later publication."""
+    from summarize_generation_telemetry import metal_submission_summary
+
+    if option not in ("parity", "feedback", "counters") or len(rows) != 1 or sentinel.get("takes"):
+        raise PublicationError("Metal observation requires exactly one hardware probe take")
+    row = rows[0]
+    mode = sentinel.get("mode")
+    switch = quality_parity.SWITCH if option == "parity" else "QWENVOICE_METAL4_TIMING"
+    receipt = _as_dict(row.get("requestReceipt"))
+    if (mode not in ("custom", "design", "clone") or mode != row.get("mode")
+            or not row.get("generationID") or row.get("generationID") != sentinel.get("generationID")
+            or row.get("finishReason") != "eos" or sentinel.get("finishReason") != "eos"
+            or sentinel.get("seed") != 19790615 or receipt.get("seed") != sentinel["seed"]
+            or receipt.get("seedSource") != "requested"
+            or sorted(active_runtime_override_keys(row)) != quality_parity.probe_keys(mode, switch, audio_only=audio_only)):
+        raise PublicationError("unexpected phone input, seed or Metal observation environment")
+    profile = row.get("metal4SubmissionProfile")
+    if option != "parity":
+        summary = metal_submission_summary(profile)
+        if (not summary or not summary["complete"] or not isinstance(profile, dict)
+                or profile.get("requestedTimestampHeap") is not (option == "counters")
+                or len(profile["submissions"]) != summary["observed"]
+                or (summary["frames"] > 0) != (option == "counters")
+                or _as_dict(row.get("notes")).get("metal4Parity")):
+            raise PublicationError("requested GPU timing did not cover the complete take")
+        return {"kind": option, "timings": summary}
+
+    audio = _as_dict(sentinel.get("outputEvidence"))
+    path = source.parent / "output.wav"
+    if (profile is not None or audio.get("artifactRelativePath") != "output.wav"
+            or path.is_symlink() or not path.is_file() or path.stat().st_size != audio.get("byteCount")
+            or not 0 < path.stat().st_size <= 256 * 1024 * 1024
+            or audio.get("sha256") != _as_dict(row.get("notes")).get("samplingWAVDigest")):
+        raise PublicationError("missing or inconsistent marked device output")
+    try:
+        import io
+        data = path.read_bytes()
+        with wave.open(io.BytesIO(data), "rb") as stream:
+            pcm = stream.readframes(stream.getnframes())
+        evidence = quality_parity.evidence(row, {
+            "finishReason": sentinel.get("finishReason"), "seed": sentinel["seed"],
+            "generatedCodeCount": _as_dict(row.get("timingsMS")).get("qwen_generated_code_count"),
+            "pcmSHA256": hashlib.sha256(pcm).hexdigest(),
+        }, data, mode, phone=True, audio_only=audio_only)
+    except (quality_parity.ParityError, wave.Error, OSError, EOFError, ValueError, TypeError) as error:
+        raise PublicationError("incomplete Metal parity evidence on the phone") from error
+    if (audio.get("frameCount") != evidence["frames"] or audio.get("sampleRate") != 24000
+            or audio.get("channelCount") != 1):
+        raise PublicationError("the sentinel and measured output disagree")
+    return {"kind": option, "parity": evidence}
+
+
 def ios_engine_command(
     args: argparse.Namespace,
     *,
@@ -2340,6 +2543,25 @@ def ios_engine_command(
     rows = rows_by_generation(load_engine_rows(args.diagnostics), generation_ids)
     for row in rows:
         successful_row(row)
+
+    local_probe = getattr(args, "floor_probe", None)
+    audio_only = getattr(args, "audio_only", False)
+    if audio_only and not local_probe:
+        raise PublicationError("audio-only measurements require a local physical probe")
+    limit = requested_memory_limit(args, rows)
+    observe = getattr(args, "observe", None)
+    if observe and not local_probe:
+        raise PublicationError("instrumentation requires a designated local probe")
+    if local_probe is not None:
+        expected = [quality_parity.SWITCH if observe == "parity" else "QWENVOICE_METAL4_TIMING"] if observe else []
+        if audio_only:
+            expected.append(quality_parity.AUDIO_ONLY)
+        if not args.defer_record or uses_forced_memory_profile(rows) or armed_runtime_overrides(rows) != sorted(expected):
+            raise PublicationError("hardware probes must be local and unforced")
+        if not re.fullmatch(r"[a-f0-9]{64}", str(sentinel.get("executableSHA256", ""))):
+            raise PublicationError("hardware probe did not identify the executed app")
+        validate_probe_limits(local_probe, rows)
+        verify_probe_conditioning(sentinel, rows, audio_only=audio_only)
 
     take_sources: list[dict[str, Any]] = []
     fixture_digests: dict[str, str] = {}
@@ -2380,6 +2602,8 @@ def ios_engine_command(
             platform="ios",
             app_rows=selected_app,
             require_app_layer=True,
+            observations=bool(getattr(args, "memory_observations", False)),
+            simulated_limit_mb=limit,
         )
     except MemoryEvidenceError as error:
         raise PublicationError(str(error)) from error
@@ -2429,12 +2653,18 @@ def ios_engine_command(
         optimization=validated_ios_app_optimization(
             executed_sha256=executed_sha if isinstance(executed_sha, str) and executed_sha else None,
         ),
-        classification=engine_record_classification(kind, "ios", takes, rows),
+        classification="exploratory" if local_probe else engine_record_classification(kind, "ios", takes, rows),
+        local_probe=local_probe,
         ttfc_definition=engine_ttfc_definition("ios", takes, rows),
         memory_evidence=compact_memory_evidence(memory_run),
         runtime_policy=runtime_policy_provenance(rows),
         engine_rows=rows,
     )
+    if observe:
+        manifest["localMetal4Observation"] = probe_observation(
+            observe, args.sentinel, sentinel, rows, audio_only=audio_only
+        )
+    write_memory_observations(args, qualified_memory)
     return write_and_record(
         args.artifact_dir, manifest,
         defer_record=bool(getattr(args, "defer_record", False)),
@@ -5098,6 +5328,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "memory-qualification", help="publish a retained-memory qualification run"
     )
     add_engine(memory)
+    memory.add_argument("--memory-observations", action="store_true")
 
     ios_engine = subparsers.add_parser("ios-engine", help="publish one physical-iPhone headless run")
     add_snapshot(ios_engine)
@@ -5107,6 +5338,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ios_engine.add_argument("--crash-diagnostics", type=Path)
     ios_engine.add_argument("--label", default="")
     ios_engine.add_argument("--defer-record", action="store_true")
+    ios_engine.add_argument("--floor-probe", choices=("iphone15", "iphone15pro", "iphone17pro"))
+    ios_engine.add_argument("--audio-only", action="store_true")
+    ios_engine.add_argument("--observe", choices=("parity", "feedback", "counters"))
+    ios_engine.add_argument("--memory-observations", action="store_true")
+    expected = ios_engine.add_mutually_exclusive_group()
+    expected.add_argument("--expected-memory-profile", choices=("iphone14pro", "iphone15pro"))
+    expected.add_argument("--expected-limit-mb", type=int)
 
     language = subparsers.add_parser("language", help="publish a gated language matrix")
     add_snapshot(language)

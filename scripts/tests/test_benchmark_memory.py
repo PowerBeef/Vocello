@@ -1121,6 +1121,37 @@ class MemoryEvidenceTests(unittest.TestCase):
                 platform="macos", require_app_layer=True,
             )
 
+    def test_observations_preserve_simultaneous_values_and_check_both_headroom_readings(self) -> None:
+        readings = samples(role="engine", boundaries=["before_marking", "private-label"], ios=True,
+                           footprint=300, headroom=3300)
+        for sample in readings:
+            sample.update({
+                "unclampedHeadroomMB": 5_000, "unclampedProcessLimitRemainingMB": 5_010,
+                "processLimitRemainingMB": sample["headroomMB"],
+            })
+        readings[1]["gpuAllocatedMB"] = 2_700
+        readings[1]["gpuWorkingSetUsageRatio"] = 0.54
+        readings[2]["headroomMB"] = readings[2]["unclampedHeadroomMB"] = 800
+        layer = benchmark_memory.LayerEvidence(
+            layer="engine", digest="a" * 64, samples=tuple(readings), metrics={}, warnings=(),
+        )
+        joined = benchmark_memory.paired_memory_observations([layer], simulated_limit_mb=3600)
+        self.assertEqual(joined["atPeakMetal"]["physFootprintMB"], 301)
+        self.assertEqual(joined["atPeakMetal"]["lastBoundary"], "before_marking")
+        self.assertEqual(joined["atPeakMetal"]["elapsedNS"], 40_000_000)
+        self.assertEqual(joined["atPeakSampledFootprint"]["gpuAllocatedMB"], 2_004)
+        self.assertEqual(joined["atMinimumHeadroom"]["physFootprintMB"], 302)
+        self.assertEqual(joined["readingsLimitedByClamp"], len(readings) - 1)
+        self.assertNotIn("private-label", json.dumps(joined))
+        with self.assertRaisesRegex(MemoryEvidenceError, "unrequested"):
+            benchmark_memory.paired_memory_observations([layer])
+        for key in ("headroomMB", "processLimitRemainingMB", "unclampedHeadroomMB"):
+            original = readings[0][key]
+            readings[0][key] = 5
+            with self.subTest(key=key), self.assertRaisesRegex(MemoryEvidenceError, "clamp"):
+                benchmark_memory.paired_memory_observations([layer], simulated_limit_mb=3600)
+            readings[0][key] = original
+
     def test_ios_app_layer_memory_qualification_merges_and_validates_pid(self) -> None:
         generation_id = "generation-ios-app-layer"
         engine_samples = samples(
@@ -1136,9 +1167,14 @@ class MemoryEvidenceTests(unittest.TestCase):
         self.write_sidecar("app", generation_id, app_samples)
         qualified, _ = qualify_memory_rows(
             rows=[engine], app_rows=[app], diagnostics=self.root,
-            platform="ios", require_app_layer=True,
+            platform="ios", require_app_layer=True, observations=True,
         )
         self.assertEqual(len(qualified), 1)
+        observed = qualified[0].observations
+        assert observed is not None
+        self.assertEqual(observed["readingCount"], len(engine_samples) + len(app_samples))
+        self.assertEqual(observed["atPeakSampledFootprint"]["layer"], "app")
+        self.assertEqual(observed["atPeakMetal"]["layer"], "engine")
         self.assertGreaterEqual(qualified[0].metrics["peakPhysicalFootprintMB"], 2650.0)
         # Missing app row fails when require_app_layer=True on iOS.
         with self.assertRaisesRegex(MemoryEvidenceError, "missing matching iOS app row"):

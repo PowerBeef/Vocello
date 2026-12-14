@@ -309,7 +309,7 @@ class BuildOutputPolicyTests(unittest.TestCase):
         self.assertGreater(status["filesystem"]["totalBytes"], 0)
 
     def test_memory_profile_trace_kept_by_default_is_retained_not_invalid(self) -> None:
-        def profile(run_id: str, kind: str, policy: str) -> None:
+        def profile(run_id: str, kind: str, policy: str, state: str = "published") -> None:
             run = self.root / "build/artifacts/macos/profiles" / run_id
             trace = run / f"{run_id}.trace"
             trace.mkdir(parents=True)
@@ -319,7 +319,7 @@ class BuildOutputPolicyTests(unittest.TestCase):
                 "runID": run_id,
                 "platform": "macos",
                 "profileKind": kind,
-                "status": "published",
+                "status": state,
                 "retentionPolicy": policy,
                 "rawTraceRetained": True,
                 "captureTime": "2026-07-13T00:00:0%sZ" % run_id[-1],
@@ -328,8 +328,10 @@ class BuildOutputPolicyTests(unittest.TestCase):
 
         profile("mac-memory-profile-20260713-000001-00000001", "memory", "keptByDefault")
         profile("mac-cpu-profile-20260713-000002-00000002", "cpu", "keptByDefault")
+        profile("mac-cpu-profile-20260713-000003-00000003", "cpu", "keptExplicitly", "local")
         status = POLICY._profile_retention_status(POLICY.load_policy(self.root, self.manifest))
         reasons = {run["runID"]: (run["action"], run["reason"]) for run in status["runs"]}
+        self.assertEqual(reasons["mac-cpu-profile-20260713-000003-00000003"], ("retain", "kept-local"))
         self.assertEqual(
             reasons["mac-memory-profile-20260713-000001-00000001"], ("retain", "kept-by-default")
         )

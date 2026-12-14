@@ -922,6 +922,9 @@ def _profile_retention_status(policy: LoadedPolicy) -> dict[str, Any]:
                 reason="resume-interrupted-profile-compaction",
             )
             continue
+        if marker.get("status") == "local" and marker.get("retentionPolicy") == "keptExplicitly":
+            candidate.update(action="retain", reason="kept-local")
+            continue
         if marker.get("status") == "published":
             if marker.get("retentionPolicy") == "keptExplicitly":
                 candidate.update(action="retain", reason="kept-explicitly")

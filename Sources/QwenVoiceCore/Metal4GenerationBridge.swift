@@ -526,6 +526,7 @@ enum Metal4GenerationBridge {
 
     final class AllocatorStageTracker: Sendable {
         private let enabled: Bool
+        let deviceLimits: [String: String]
         private let snapshotProvider: @Sendable () -> NativeMLXMemorySnapshot
         private struct State: Sendable {
             var stages: [String: NativeMLXMemorySnapshot] = [:]
@@ -535,11 +536,13 @@ enum Metal4GenerationBridge {
 
         init(
             enabled: Bool,
+            deviceLimits: [String: String] = [:],
             snapshotProvider: @escaping @Sendable () -> NativeMLXMemorySnapshot = {
                 NativeMemoryPolicyResolver.stageSnapshot()
             }
         ) {
             self.enabled = enabled
+            self.deviceLimits = enabled ? deviceLimits : [:]
             self.snapshotProvider = snapshotProvider
         }
 
@@ -1076,7 +1079,7 @@ enum Metal4GenerationBridge {
                 "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
             )
         }
-        let sampleRate = await actor.sampleRate()
+        let (sampleRate, limits) = await actor.renderContext(captureLimits: item.telemetry.workPlan.writesSink)
         let outputURL = URL(fileURLWithPath: item.request.outputPath)
         let previewDataPolicy = NativeStreamingPreviewDataPolicy.current()
         let itemStreams = item.synthesisRequest.streaming
@@ -1084,7 +1087,7 @@ enum Metal4GenerationBridge {
             || previewDataPolicy == .skip
             || item.request.suppressStreamingPreview == true
         let telemetryTerminalGate = NativeTelemetryTerminalGate()
-        let allocatorStages = AllocatorStageTracker(enabled: item.telemetry.workPlan.writesSink)
+        let allocatorStages = AllocatorStageTracker(enabled: item.telemetry.workPlan.writesSink, deviceLimits: limits)
 
         do {
             try FileManager.default.createDirectory(
@@ -1292,11 +1295,13 @@ enum Metal4GenerationBridge {
                 closeBatchStreamSignpost(at: idx)
             }
         }
-        let sampleRate = await actor.sampleRate()
+        let (sampleRate, limits) = await actor.renderContext(
+            captureLimits: items.contains { $0.telemetry.workPlan.writesSink }
+        )
         let previewDataPolicy = NativeStreamingPreviewDataPolicy.current()
         let terminalGates = items.map { _ in NativeTelemetryTerminalGate() }
         let allocatorStageTrackers = items.map {
-            AllocatorStageTracker(enabled: $0.telemetry.workPlan.writesSink)
+            AllocatorStageTracker(enabled: $0.telemetry.workPlan.writesSink, deviceLimits: limits)
         }
         var handledIndices: Set<Int> = []
         var slotErrors: [Int: any Error] = [:]
@@ -1897,6 +1902,7 @@ enum Metal4GenerationBridge {
         )
 
         var successNotes = telemetryMetadata.baseSuccessNotes
+        successNotes.merge(allocatorStages.deviceLimits) { _, actual in actual }
         #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
         if let parity { successNotes.merge(parity) { _, new in new } }
         #endif
@@ -2216,6 +2222,7 @@ enum Metal4GenerationBridge {
         var failureNotes = item.telemetry.workPlan.writesSink && reason == .failed
             ? GenerationTelemetryPrivacy.failureNotes(message: error.localizedDescription)
             : [:]
+        failureNotes.merge(allocatorStages.deviceLimits) { _, actual in actual }
         failureNotes["inferenceBackend"] = NativeInferenceBackend.metal4.rawValue
         if reason == .failed, let runtimeError = error as? NativeRuntimeError {
             failureNotes.merge(runtimeError.telemetryNotes) { current, _ in current }

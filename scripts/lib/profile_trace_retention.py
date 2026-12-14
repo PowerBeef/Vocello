@@ -435,15 +435,24 @@ def cmd_finalize_success(args: argparse.Namespace) -> int:
         raise RetentionError(f"unexpected compact profile summary path: {summary}")
     if not summary.is_file():
         raise RetentionError("compact profile summary is missing; refusing raw trace deletion")
-    history = args.history_record.resolve()
-    expected_history = (
+    tracked_path = (
         root / "benchmarks" / "runs" / "instrument-profile" / f"{artifact_dir.name}.json"
     ).resolve()
-    if history != expected_history:
-        raise RetentionError(f"unexpected profile history record path: {history}")
+    if args.local_only:
+        if args.policy != "keptExplicitly" or tracked_path.exists():
+            raise RetentionError("a local profile must retain its trace and have no published record")
+        history = artifact_dir / "benchmark-local-record.json"
+        if history.is_symlink():
+            raise RetentionError("a local validation record must be a regular file")
+    else:
+        history = args.history_record.resolve()
+        if history != tracked_path:
+            raise RetentionError(f"unexpected profile history record path: {history}")
     if not history.is_file():
         raise RetentionError("matching history record is missing; refusing raw trace deletion")
     history_value = load_json(history)
+    if args.local_only and (history_value.get("evidence") or {}).get("manifestDigest") != digest_file(evidence_path):
+        raise RetentionError("local record does not match the evidence manifest")
     if (history_value.get("run") or {}).get("id") != artifact_dir.name:
         raise RetentionError("history record does not match the profile run ID")
     evidence_value = load_json(evidence_path)
@@ -502,7 +511,7 @@ def cmd_finalize_success(args: argparse.Namespace) -> int:
         retained = True
     manifest = retention_manifest(
         root=root, artifact_dir=artifact_dir, trace=args.trace,
-        platform=args.platform, kind=args.kind, status="published",
+        platform=args.platform, kind=args.kind, status="local" if args.local_only else "published",
         policy=args.policy, retained=retained, trace_bytes=trace_bytes,
         summary_artifact=summary,
     )
@@ -660,7 +669,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--policy", choices=SUCCESS_RETENTION_POLICIES, required=True
     )
     finalize.add_argument("--summary-artifact", type=Path, required=True)
-    finalize.add_argument("--history-record", type=Path, required=True)
+    proof = finalize.add_mutually_exclusive_group(required=True)
+    proof.add_argument("--history-record", type=Path)
+    proof.add_argument("--local-only", action="store_true")
     finalize.set_defaults(handler=cmd_finalize_success)
 
     failure = subparsers.add_parser("mark-failure")

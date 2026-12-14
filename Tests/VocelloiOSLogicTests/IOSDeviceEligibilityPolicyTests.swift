@@ -18,6 +18,13 @@ final class IOSDeviceEligibilityPolicyTests: XCTestCase {
     }
 
     func testOlderAndMalformedIdentifiersAreRejected() {
+        // A dedicated development build must never change shipping eligibility,
+        // even with the RAM of a newer phone.
+        for model in ["iPhone15,2", "iPhone15,3", "iPhone15,4"] {
+            XCTAssertFalse(IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier(
+                model, physicalMemoryBytes: 8_000_000_000
+            ))
+        }
         XCTAssertFalse(IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier("iPhone15,5"))
         XCTAssertFalse(IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier("iPhone16,3"))
         XCTAssertFalse(IOSDeviceEligibilityPolicy.isSupportedMachineIdentifier("iPhone16,4"))

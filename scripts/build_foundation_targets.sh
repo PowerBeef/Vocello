@@ -6,7 +6,7 @@ INCREMENTAL=0
 if [[ "${2:-}" == "--incremental" ]]; then
   INCREMENTAL=1
 elif [[ -n "${2:-}" ]]; then
-  echo "usage: ./scripts/build_foundation_targets.sh [macos|ios|all] [--incremental]" >&2
+  echo "usage: ./scripts/build_foundation_targets.sh [macos|ios|ios-diagnostics|all] [--incremental]" >&2
   exit 2
 fi
 
@@ -66,12 +66,18 @@ if [[ -n "${QVOICE_FOUNDATION_MIGRATION_SETTINGS:-}" ]]; then
   done
 fi
 FOUNDATION_DERIVED_ROOT="$QVOICE_SCRATCH_FOUNDATION"
+if [[ "$MODE" == ios-diagnostics ]]; then
+  # Never replace a shipping app, the release scan or the device-install build.
+  FOUNDATION_BUILD_ROOT="$QVOICE_ARTIFACTS_FOUNDATION/ios-diagnostics"
+  FOUNDATION_DERIVED_ROOT="$QVOICE_SCRATCH_FOUNDATION/ios-diagnostics"
+fi
 SOURCE_PACKAGES_DIR="$QVOICE_XCODE_SOURCE_PACKAGES"
 
 usage() {
   cat >&2 <<'EOF'
-usage: ./scripts/build_foundation_targets.sh [macos|ios|all] [--incremental]
+usage: ./scripts/build_foundation_targets.sh [macos|ios|ios-diagnostics|all] [--incremental]
 
+  ios-diagnostics  disposable unsigned device-runner and hardware-probe compile only
   --incremental  iOS only: reuse the governed ios-device DerivedData and
                  Release optimization settings (local checkpoint and the
                  cached CI lane). The default keeps a disposable clean tree.
@@ -112,6 +118,8 @@ summary = {
         "iosLogic": "vocello-ios-logic-generic-build.xcresult",
     },
 }
+if summary["mode"] == "ios-diagnostics":
+    summary["result_bundles"] = {"iosDiagnostics": summary["result_bundles"]["ios"]}
 summary_path.write_text(json.dumps(summary, indent=2) + "\n")
 PY
 }
@@ -194,6 +202,9 @@ build_ios() {
   local provenance_optimization="Onone"
 
   local optimization="$IOS_OPTIMIZATION"
+  if [[ "$MODE" == ios-diagnostics ]]; then
+    optimization="-O"
+  fi
   if (( INCREMENTAL == 1 )); then
     derived_data_path="$QVOICE_XCODE_IOS_DERIVED"
     optimization="$IOS_INCREMENTAL_OPTIMIZATION"
@@ -214,6 +225,13 @@ build_ios() {
     QVOICE_OWNED_SWIFT_OPTIMIZATION="$optimization"
     QVOICE_OWNED_SWIFT_COMPILATION_MODE="$compilation_mode"
   )
+  if [[ "$MODE" == ios-diagnostics ]]; then
+    swift_settings+=(
+      QVOICE_DEVICE_DIAGNOSTICS_SWIFT_FLAG=-DQVOICE_DEVICE_DIAGNOSTICS
+      QVOICE_INTERNAL_DIAGNOSTICS_SWIFT_FLAG=-DVOCELLO_INTERNAL_DIAGNOSTICS
+      QVOICE_IOS_PROBE_SWIFT_FLAG=-DVOCELLO_IPHONE15_PROBE
+    )
+  fi
   if [[ "$optimization" == "-Onone" ]]; then
     swift_settings+=(QVOICE_OWNED_GCC_OPTIMIZATION=0)
   fi
@@ -243,6 +261,30 @@ build_ios() {
     "${swift_settings[@]}" \
     ${QVOICE_PATH_MAP_SETTINGS[@]+"${QVOICE_PATH_MAP_SETTINGS[@]}"} \
     build
+
+  if [[ "$MODE" == ios-diagnostics ]]; then
+    # Positive control for the flags. The ordinary distribution plist stays unchanged.
+    python3 - "$derived_data_path/Build/Products/Release-iphoneos/Vocello.app" <<'PYTHON'
+import plistlib
+import sys
+from pathlib import Path
+
+app = Path(sys.argv[1])
+info = plistlib.loads((app / "Info.plist").read_bytes())
+binary = (app / "Vocello").read_bytes()
+if ("VocelloInternalPhoneProbe" in info
+        or "iphone-performance-gaming-tier" not in info["UIRequiredDeviceCapabilities"]
+        or b"VocelloInternalPhoneProbe" not in binary
+        or b"QVOICE_IOS_DEVICE_DIAGNOSTICS_SPEC" not in binary):
+    raise SystemExit("missing diagnostics code or changed distribution capabilities")
+PYTHON
+    write_build_provenance "$FOUNDATION_BUILD_ROOT/last-build.json" \
+      "scripts/build_foundation_targets.sh ios-diagnostics" VocelloiOS Release \
+      "generic/platform=iOS" arm64 "$provenance_optimization" disabled \
+      "$derived_data_path" "$SOURCE_PACKAGES_DIR"
+    echo "Unsigned iOS diagnostic code compiled. No installable artifact retained."
+    return 0
+  fi
 
   # The same scan the signed IPA gets: no absolute path or enabled diagnostic in
   # the executable, so a regression fails here, not on release day.
@@ -299,7 +341,7 @@ build_ios() {
 }
 
 case "$MODE" in
-  macos|ios|all) ;;
+  macos|ios|ios-diagnostics|all) ;;
   *)
     usage
     exit 2
@@ -316,7 +358,7 @@ if (( ${#MIGRATION_SETTINGS[@]} > 0 )) && [[ "$MODE" != "macos" ]]; then
   exit 2
 fi
 
-if [[ "$MODE" == "ios" || "$MODE" == "all" ]]; then
+if [[ "$MODE" == "ios" || "$MODE" == "ios-diagnostics" || "$MODE" == "all" ]]; then
   require_ios_xcode_platform \
     || { echo "error: iOS foundation compile blocked by the selected Xcode toolchain" >&2; exit 1; }
 fi
@@ -328,7 +370,7 @@ ensure_project_regenerated
 
 case "$MODE" in
   macos) build_macos ;;
-  ios) build_ios ;;
+  ios|ios-diagnostics) build_ios ;;
   all)
     build_macos
     build_ios

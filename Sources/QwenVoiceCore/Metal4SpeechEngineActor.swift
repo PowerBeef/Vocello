@@ -115,8 +115,23 @@ actor Metal4SpeechEngineActor {
         synthesizer?.isHibernated ?? false
     }
 
-    func sampleRate() -> Int {
-        synthesizer?.config.sampleRate ?? 24_000
+    func renderContext(captureLimits: Bool) -> (sampleRate: Int, limits: [String: String]) {
+        let rate = synthesizer?.config.sampleRate ?? 24_000
+        guard captureLimits, let synth = synthesizer else { return (rate, [:]) }
+        let runtime = synth.runtime
+        let caps = runtime.capabilities
+        var notes = [
+            "metal4MaxBufferBytes": String(caps.maxBufferLength),
+            "metal4RecommendedWorkingSetBytes": String(caps.recommendedMaxWorkingSetBytes),
+            "metal4TalkerSourceBytes": String(synth.talker.weightFileBytes),
+            "metal4TalkerBufferBytes": String(synth.talker.weightBufferBytes),
+            "metal4ValidatedPipelinesAtStart": String(runtime.validatedPipelineCount),
+            "metal4MaxThreadgroupBytes": String(caps.maxThreadgroupMemoryLength),
+            "metal4StaticThreadgroupPeakAtStart": String(runtime.peakStaticThreadgroupBytes),
+            "metal4MatrixBackend": caps.matrixBackend.rawValue,
+        ]
+        if let family = caps.appleFamily { notes["metal4AppleFamily"] = String(family) }
+        return (rate, notes)
     }
 
     func attachedResidencySetCount() -> Int {

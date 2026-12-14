@@ -753,12 +753,20 @@ for index, row in enumerate(rows):
     }
 
     func testMetal4AllocatorStageTrackerCapturesRequiredRetainedMemoryStages() async {
-        let disabled = Metal4GenerationBridge.AllocatorStageTracker(enabled: false) {
+        let limits = ["metal4MaxBufferBytes": "4096"]
+        let disabled = Metal4GenerationBridge.AllocatorStageTracker(enabled: false, deviceLimits: limits) {
             XCTFail("disabled tracker must not query allocator snapshot")
             return NativeMLXMemorySnapshot(activeMB: 0, cacheMB: 0, peakMB: 0)
         }
         disabled.record("before_stream")
         XCTAssertNil(disabled.snapshot())
+        XCTAssertTrue(disabled.deviceLimits.isEmpty)
+        let tracker = Metal4GenerationBridge.AllocatorStageTracker(enabled: true, deviceLimits: limits)
+        XCTAssertEqual(tracker.deviceLimits, limits)
+        let unloaded = Metal4SpeechEngineActor()
+        let context = await unloaded.renderContext(captureLimits: true)
+        XCTAssertTrue(context.limits.isEmpty)
+        XCTAssertEqual(context.sampleRate, 24_000)
 
         let step = OSAllocatedUnfairLock(initialState: 0)
         let enabled = Metal4GenerationBridge.AllocatorStageTracker(enabled: true) {

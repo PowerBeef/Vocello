@@ -500,6 +500,12 @@ class PythonSelectionTests(unittest.TestCase):
         with mock.patch.object(MODULE, "run_commands") as run:
             self.assertEqual(MODULE.main(["ios", "--ui"]), 0)
             run.assert_called_once_with([["./scripts/build_ui_test_bundles.sh", "ios"]])
+        with mock.patch.object(MODULE, "run_commands") as run:
+            self.assertEqual(MODULE.main(["ios", "--diagnostics"]), 0)
+            run.assert_called_once_with([["./scripts/build_foundation_targets.sh", "ios-diagnostics"]])
+        with mock.patch.object(MODULE, "run_commands") as run:
+            self.assertEqual(MODULE.main(["ios"]), 0)
+            run.assert_called_once_with([["./scripts/build_foundation_targets.sh", "ios", "--incremental"]])
 
         # dev.sh test --ios runs all VocelloiOSLogicTests classes via core-test --only.
         ios_classes = MODULE.all_ios_logic_test_classes(ROOT)

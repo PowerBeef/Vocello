@@ -2,7 +2,7 @@
 status: active
 owner: release-qa
 summary: Repository checks, CI, release tooling, offline audio QC, benchmark and evidence rules for Codex and Antigravity.
-reviewed: 2026-12-12
+reviewed: 2026-12-13
 sourceOfTruth:
   - scripts/development_workflow.py
   - scripts/lib/contract_gate.py
@@ -133,13 +133,16 @@ rules they enforce:
   screenshots, xcresult and traces stay untracked; publication never stages, commits or pushes.
   The `benchmark` and `perf` lanes of `scripts/ui_test.sh` (macOS and iPhone) say in one line when they start that a
   passing run writes a tracked record and rewrites `benchmarks/HISTORY.md` (a perf run only on the
-  canonical hardware profile). `--no-publish` keeps the run local: the artifacts and the verdict
-  stay, no file under `benchmarks/` changes, the run directory holds `publication-skipped.json`, and
-  `python3 scripts/benchmark_history.py record --artifact-dir <run-dir>` publishes it later; no
-  other lane accepts the flag. Successful profiles
-  publish their digest and summary first; a CPU or witness profile's raw trace is then deleted
-  (`--keep-trace` is explicit), while memory (`--kind memory`) and Metal (`--kind metal`) profiles
-  keep their traces by default (`keptByDefault`).
+  canonical hardware profile). With `--no-publish`, these UI lanes keep the artifacts,
+  verdict and `publication-skipped.json`. A later authorized `record` may publish a qualifying
+  UI run. Add `--retain-result` for multi-run UI probes. An iPhone `bench --no-publish`
+  keeps its validated evidence locally.
+- **Private profiling and memory qualification.** On either platform, `profile --no-publish`
+  and `memory --no-publish` validate a separate `benchmark-local-record.json` and leave
+  tracked history untouched. History repair rejects these records. All local profiles
+  retain their raw traces. For published CPU and witness profiles the runner deletes the
+  raw trace after publication unless given `--keep-trace`. Memory and Metal profiles
+  retain the trace by default.
 - **Records measure what they claim.** `rtf` is wall ÷ audio (lower is faster) and every RTF-bearing
   record since 2026-09-12 declares `run.rtfDefinition` (`ui-perf` publishes no RTF); legacy records
   are never rewritten and never share a comparison key with new ones. A comparison key names what its

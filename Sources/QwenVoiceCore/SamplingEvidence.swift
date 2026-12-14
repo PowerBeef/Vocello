@@ -116,6 +116,50 @@ public struct SamplingTakeEvidence: Codable, Hashable, Sendable {
     public static func sha256FileDigest(at url: URL) throws -> String {
         try FileStreamIO.sha256Hex(of: url)
     }
+
+#if !os(iOS) || QVOICE_DEVICE_DIAGNOSTICS
+    /// Preserve the completed take in the partial result even if opening or verifying its WAV throws.
+    public static func recordCompletedTake<Take>(
+        _ take: Take, in takes: inout [Take], verify: (inout Take) throws -> Void
+    ) rethrows {
+        takes.append(take)
+        try verify(&takes[takes.count - 1])
+    }
+
+    /// The file digest must match this take's receipt. Compare only marked speech between
+    /// takes because the LIST/INFO date can differ. Read both from one open descriptor.
+    public static func publishedAudioDigests(at url: URL, frames: Int64) throws -> (pcm: String, file: String) {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let layout = try WAVDataLayout(handle: handle)
+        guard frames > 0, layout.sampleCount == frames else {
+            throw MLXTTSEngineError.generationFailed("Endurance output has inconsistent frame counts.")
+        }
+        try handle.seek(toOffset: 0)
+        let pcmEnd = layout.dataOffset + UInt64(layout.sampleCount) * 2
+        var offset: UInt64 = 0
+        var file = SHA256()
+        var pcm = SHA256()
+        while let block = try handle.read(upToCount: FileStreamIO.defaultChunkSize), !block.isEmpty {
+            file.update(data: block)
+            let end = offset + UInt64(block.count)
+            let lower = max(layout.dataOffset, offset)
+            let upper = min(pcmEnd, end)
+            if lower < upper {
+                let startIndex = block.startIndex + Int(lower - offset)
+                pcm.update(data: block[startIndex ..< (startIndex + Int(upper - lower))])
+            }
+            offset = end
+        }
+        guard offset >= pcmEnd else {
+            throw MLXTTSEngineError.generationFailed("Endurance output has truncated PCM.")
+        }
+        func hex(_ hash: SHA256) -> String {
+            hash.finalize().map { unsafe String(format: "%02x", $0) }.joined()
+        }
+        return (hex(pcm), hex(file))
+    }
+#endif
 }
 
 /// Versioned, domain-separated sub-seed derivation for later long-form and

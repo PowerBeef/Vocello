@@ -668,6 +668,14 @@ enum IOSDeviceDiagnosticsRunner {
             let seed = try diagnosticsSeed()
             try validateDiagnosticsVariation()
             let warmTakes = try diagnosticsWarmTakes()
+            let endurance = warmTakes == 40
+            if endurance {
+                guard seed == 19_790_615, (600...900).contains(spec.text.count),
+                      runID.hasPrefix("ios-engine-"), ProcessInfo.processInfo.thermalState == .nominal,
+                      !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+                    throw DiagnosticsError("Endurance requires a cool, full-power, fixed-seed long benchmark.")
+                }
+            }
             record.seed = seed
             record.samplingVariation = Qwen3SamplingVariation.expressive.rawValue
             let loadedModelID = engine.loadState.currentModelID
@@ -691,10 +699,33 @@ enum IOSDeviceDiagnosticsRunner {
                 var lastWall = 0.0
                 var lastRTF = 0.0
 
+                // Use the same foreground activity owner as long-form Studio.
+                // Keep the app awake across the short file checks between takes.
+                let sequenceStart = ContinuousClock.now
+                if endurance { engine.beginSustainedPerformanceActivity() }
+                defer {
+                    if endurance {
+                        engine.endSustainedPerformanceActivity()
+                        if record.enduranceSeconds == nil {
+                            record.enduranceSeconds = sequenceStart.elapsedSeconds
+                            record.takes = takeRecords
+                        }
+                    }
+                }
                 for takeIndex in 1...totalTakes {
+                    if endurance {
+                        try Task.checkCancellation()
+                        guard ProcessInfo.processInfo.thermalState != .critical,
+                              !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+                            throw DiagnosticsError("Endurance stopped for power or thermal state.")
+                        }
+                    }
                     let takeGenerationID = takeIndex == 1 ? generationID : UUID()
                     activeGenerationID = takeGenerationID
                     let actualWarmState = engine.loadState.currentModelID == model.id ? "warm" : "cold"
+                    if endurance, actualWarmState != (takeIndex == 1 ? "cold" : "warm") {
+                        throw DiagnosticsError("Endurance requires one cold load and uninterrupted warm reuse.")
+                    }
                     let cell = takeIndex == 1
                         ? "\(spec.mode.rawValue)/\(spec.variant.rawValue)/\(lengthLabel)/cold#0"
                         : "\(spec.mode.rawValue)/\(spec.variant.rawValue)/\(lengthLabel)/warm#\(takeIndex - 2)"
@@ -763,7 +794,7 @@ enum IOSDeviceDiagnosticsRunner {
                     lastResult = result
                     lastWall = wall
                     lastRTF = rtf
-                    takeRecords.append(
+                    try SamplingTakeEvidence.recordCompletedTake(
                         SentinelTakeRecord(
                             takeIndex: takeIndex,
                             generationID: takeGenerationID.uuidString,
@@ -777,15 +808,54 @@ enum IOSDeviceDiagnosticsRunner {
                             wallSeconds: wall,
                             realtimeFactor: rtf,
                             finishReason: result.finishReason?.rawValue,
-                            fixtureDigest: resolvedFixtureDigest
+                            fixtureDigest: resolvedFixtureDigest,
+                            repeatProof: nil
+                        ),
+                        in: &takeRecords
+                    ) { take in
+                        guard endurance else { return }
+                        let url = URL(fileURLWithPath: result.audioPath)
+                        let audio = try AVAudioFile(forReading: url)
+                        guard audio.fileFormat.sampleRate == 24_000, audio.fileFormat.channelCount == 1 else {
+                            throw DiagnosticsError("Endurance output has unexpected audio metadata.")
+                        }
+                        let digests = try SamplingTakeEvidence.publishedAudioDigests(at: url, frames: audio.length)
+                        take.repeatProof = RepeatProof(
+                            pcmSHA256: digests.pcm, fileSHA256: digests.file, frames: audio.length,
+                            thermalState: thermalStateLabel(ProcessInfo.processInfo.thermalState),
+                            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled
                         )
-                    )
+                    }
+                    if endurance {
+                        // Keep the offending take in the partial sentinel. Once a fixed
+                        // control changes, additional repeats cannot qualify this run.
+                        try Task.checkCancellation()
+                        let receipt = RequestReceiptObservation(stringFlags: result.diagnosticStringFlags)
+                        guard result.usedStreaming, let characters = receipt.targetTextCharacters,
+                              (600...900).contains(characters), let digest = receipt.targetTextDigest,
+                              digest.count == 64, takeIndex == 1 || digest == record.requestReceipt?.targetTextDigest else {
+                            throw DiagnosticsError("Endurance needs the same long, normalized streaming request.")
+                        }
+                        if takeIndex == 1 { record.requestReceipt = receipt }
+                        guard let repeatProof = takeRecords.last?.repeatProof, let first = takeRecords.first?.repeatProof,
+                              result.finishReason == .eos, repeatProof.frames == first.frames,
+                              repeatProof.pcmSHA256 == first.pcmSHA256 else {
+                            throw DiagnosticsError("Endurance output or end-of-sequence changed.")
+                        }
+                        let allowedStates = ["nominal", "fair", "serious"]
+                        guard !repeatProof.lowPower, allowedStates.contains(repeatProof.thermalState),
+                              let peak = result.telemetrySummary?.thermalState?.worst,
+                              allowedStates.contains(peak) else {
+                            throw DiagnosticsError("Endurance stopped for power or thermal state.")
+                        }
+                    }
                     let finishLabel = result.finishReason?.rawValue ?? "?"
                     logger.info(
                         "profile take \(takeIndex)/\(totalTakes) done audio=\(result.durationSeconds, format: .fixed(precision: 2))s rtf=\(rtf, format: .fixed(precision: 2)) finish=\(finishLabel, privacy: .public)"
                     )
                 }
 
+                if endurance { record.enduranceSeconds = sequenceStart.elapsedSeconds }
                 record.status = "ok"
                 record.takes = takeRecords
                 if let lastResult {
@@ -1795,8 +1865,9 @@ enum IOSDeviceDiagnosticsRunner {
 
     private static func diagnosticsWarmTakes() throws -> Int? {
         guard let raw = trimmedEnvironmentValue(warmTakesEnvKey) else { return nil }
+        if raw == "endurance40" { return 40 }
         guard let count = Int(raw), (0...8).contains(count) else {
-            throw DiagnosticsError("\(warmTakesEnvKey) must be a whole number from 0 to 8")
+            throw DiagnosticsError("\(warmTakesEnvKey) must be 0 to 8 or the dedicated endurance40 selection")
         }
         return count
     }
@@ -2988,6 +3059,14 @@ enum IOSDeviceDiagnosticsRunner {
         var vocelloLegacyReady: Bool?
     }
 
+    private struct RepeatProof: Codable {
+        let pcmSHA256: String
+        let fileSHA256: String
+        let frames: Int64
+        let thermalState: String
+        let lowPower: Bool
+    }
+
     private struct SentinelTakeRecord: Codable {
         let takeIndex: Int
         let generationID: String
@@ -3002,6 +3081,7 @@ enum IOSDeviceDiagnosticsRunner {
         let realtimeFactor: Double
         let finishReason: String?
         let fixtureDigest: String?
+        var repeatProof: RepeatProof?
     }
 
     private struct SentinelRecord: Codable {
@@ -3035,6 +3115,7 @@ enum IOSDeviceDiagnosticsRunner {
         var fixtureDigest: String?
         var executableSHA256: String?
         var takes: [SentinelTakeRecord]?
+        var enduranceSeconds: Double?
         var outputEvidence: OutputEvidence?
         var durationSeconds: Double?
         var wallSeconds: Double?

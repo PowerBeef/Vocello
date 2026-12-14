@@ -20,11 +20,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 39 of 40.** Verify the production Mac batch interval
-  using the same 120 natural stops and seeded single controls. Compare
-  all digests, completion order and timings to `c4a4c285`. Next prepare
-  the sustained iPhone probe. Keep the public hardware floor, hardware
-  requirements and release gate unchanged.
+- **Metal 4 item 40 of 40.** Verify the opt-in wireless endurance
+  harness, then compare the final engine with the two registered
+  fixed-seed controls. Ask before the next wireless window. The paired
+  17 Pro can verify current behavior. The 15 Pro, designated regular
+  15, other supported devices, sustained service and distribution
+  checks remain independent requirements. Keep public eligibility.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -477,6 +478,21 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   dispatched row steps across 25 groups, with five unchanged. This is a
   direct engine fixture. The host text pipeline, watermark and RF-57
   comparisons have separate controls.
+- **Item 39, production batch.** The public path on `2475ac2e`
+  runs the interval between the first and last active slots, preserving
+  gaps and the original Talker history. The trial switches are gone.
+  All 113 installed and synthetic tests passed in `iGBmxdzu`. The 87
+  synthetic tests in `YF8WqDdr` include every nonempty mask, both cache
+  precisions, growth, rotating rollback and the exact lead stream for
+  two, three, four and six requests. The optimized `2LxwkVnH` run
+  (`90be1a14`) matched `AG2sc8sD` on all 120 natural stops, codes,
+  sampling diagnostics, raw samples and callback order. After the first
+  group, 23 of 24 affected groups finished faster. Across all 29 warm
+  groups the paired median total time fell 2.13% and the sum fell from
+  145.31 s to 142.11 s. First audio and lead completion moved by +0.52 ms
+  and +7.85 ms at the paired median. The five groups without leading
+  idle rows also had slightly higher preview and lead times. Treat this
+  as throughput evidence from two sequential runs on one Mac.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

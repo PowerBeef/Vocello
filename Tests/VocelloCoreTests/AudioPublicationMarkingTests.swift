@@ -33,6 +33,42 @@ final class AudioPublicationMarkingTests: XCTestCase {
         return url
     }
 
+    func testEnduranceDigestIgnoresDatedProvenanceButChecksEveryPCMByte() throws {
+        let count = 524_289
+        let first = try makeWAV(samples: [Int16](repeating: 9, count: count))
+        defer { try? FileManager.default.removeItem(at: first) }
+        let frames = Int64(count)
+        let original = try SamplingTakeEvidence.publishedAudioDigests(at: first, frames: frames)
+        XCTAssertEqual(original.pcm, "6830e77db22825edbab91c657d0f6a21cc3f9960ddb480828f50014e10fa78c6")
+        XCTAssertEqual(original.file, try SamplingTakeEvidence.sha256FileDigest(at: first))
+        try WAVProvenanceChunk.append(toWAVAt: first, software: "Vocello", comment: "dated")
+        let dated = try SamplingTakeEvidence.publishedAudioDigests(at: first, frames: frames)
+        XCTAssertEqual(dated.pcm, original.pcm)
+        XCTAssertNotEqual(dated.file, original.file)
+        XCTAssertEqual(dated.file, try SamplingTakeEvidence.sha256FileDigest(at: first))
+        XCTAssertThrowsError(try SamplingTakeEvidence.publishedAudioDigests(at: first, frames: frames - 1))
+        let second = try makeWAV(samples: [Int16](repeating: 9, count: count - 1) + [10])
+        defer { try? FileManager.default.removeItem(at: second) }
+        XCTAssertNotEqual(try SamplingTakeEvidence.publishedAudioDigests(at: second, frames: frames).pcm, original.pcm)
+        let handle = try FileHandle(forWritingTo: second)
+        try handle.truncate(atOffset: 44 + UInt64(count * 2) - 1)
+        try handle.close()
+        struct Take {
+            let index: Int
+            var pcm: String?
+        }
+        var completed: [Take] = []
+        func record(_ index: Int, _ url: URL) throws {
+            try SamplingTakeEvidence.recordCompletedTake(Take(index: index), in: &completed) { take in
+                take.pcm = try SamplingTakeEvidence.publishedAudioDigests(at: url, frames: frames).pcm
+            }
+        }
+        try record(1, first)
+        XCTAssertThrowsError(try record(2, second))
+        XCTAssertEqual(completed.map(\.index), [1, 2])
+        XCTAssertEqual(completed.map(\.pcm), [original.pcm, nil])
+    }
+
     private var configuration: AudioMarkingConfiguration {
         AudioMarkingConfiguration(
             weightsURL: URL(fileURLWithPath: "/nonexistent/for-transform-tests"),

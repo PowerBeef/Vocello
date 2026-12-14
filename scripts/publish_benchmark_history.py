@@ -2529,6 +2529,125 @@ def probe_observation(
     return {"kind": option, "parity": evidence}
 
 
+def endurance_observation(
+    sentinel: dict[str, Any], rows: list[dict[str, Any]], memory: list[TakeMemoryEvidence]
+) -> dict[str, Any]:
+    """Single local engine process only. No render, energy or eligibility verdict."""
+    from lib.quality_parity import REQUEST, sha
+
+    takes = sentinel.get("takes")
+    length = sentinel.get("promptCharacters")
+    model = sentinel.get("modelID")
+    if (not isinstance(takes, list) or len(takes) != 41 or len(rows) != 41 or len(memory) != 41
+            or type(sentinel.get("seed")) is not int or sentinel["seed"] != 19790615
+            or not isinstance(model, str) or not model or sentinel.get("variant") != "speed"
+            or type(length) is not int or not 600 <= length <= 900):
+        raise PublicationError("endurance requires the complete fixed-seed sequence and long input")
+
+    def positive(value: Any) -> float:
+        if type(value) not in (float, int) or value <= 0 or value > 86400 or not math.isfinite(value):
+            raise PublicationError("invalid endurance duration")
+        return float(value)
+
+    warm: list[float] = []
+    sequence = positive(sentinel.get("enduranceSeconds"))
+    cold = seconds = cold_seconds = audio = 0.0
+    codes = normalized = 0
+    process = _row_process_id(rows[0])
+    previous_uptime = 0.0
+    starts: list[str] = []
+    peaks: list[str] = []
+    stages: list[str] = []
+    identity: tuple[Any, ...] | None = None
+    for i, (raw, row, measurement) in enumerate(zip(takes, rows, memory, strict=True)):
+        take = _as_dict(raw)
+        expected = "warm" if i else "cold"
+        proof = _as_dict(take.get("repeatProof"))
+        receipt = _as_dict(row.get("requestReceipt"))
+        notes = _as_dict(row.get("notes"))
+        output = _as_dict(row.get("outputMetrics"))
+        qc = _as_dict(row.get("audioQC"))
+        summary = _as_dict(row.get("summary"))
+        env = _as_dict(summary.get("runEnvironment"))
+        peak = _as_dict(summary.get("thermalState")).get("worst")
+        frames = proof.get("frames")
+        codes = _as_dict(row.get("timingsMS")).get("qwen_generated_code_count")
+        thermal = proof.get("thermalState")
+        normalized = receipt.get("normalizedTargetTextCharacters")
+        seed = _as_dict(receipt.get("samplingPolicy")).get("effectiveSeed")
+        uptime = finite_number(env.get("uptimeSeconds"))
+        if (type(take.get("takeIndex")) is not int or take["takeIndex"] != i + 1
+                or process is None or _row_process_id(row) != process
+                or uptime is None or uptime <= previous_uptime
+                or row.get("generationID") != take.get("generationID")
+                or row.get("generationID") != measurement.generation_id
+                or row.get("mode") not in ("custom", "design", "clone") or row["mode"] != sentinel.get("mode")
+                or row["mode"] != take.get("mode") or take.get("length") != "long"
+                or take.get("variant") != "speed" or take.get("modelID") != model
+                or row.get("modelID") != model or receipt.get("modelID") != model
+                or row.get("warmState") != expected or take.get("warmState") != expected
+                or row.get("finishReason") != "eos" or take.get("finishReason") != "eos"
+                or type(codes) is not int or codes <= 0
+                or type(normalized) is not int or not 600 <= normalized <= 900
+                or row.get("usedStreaming") is not True or receipt.get("streaming") is not True
+                or type(seed) is not int or seed != 19790615
+                or notes.get("samplingSeedAgreement") != "matched"
+                or any(notes.get(name) != "19790615" for name in ("samplingPlannedSeed", "samplingObservedSeed"))
+                or not all(sha(receipt.get(key)) for key in (
+                    "normalizedTargetTextDigest", "modelIntegrityManifestDigest", "speechTokenizerDigest"))
+                or (row["mode"] == "clone" and not sha(receipt.get("normalizedReferenceAudioDigest")))
+                or not sha(proof.get("fileSHA256")) or notes.get("samplingWAVDigest") != proof["fileSHA256"]
+                or not sha(proof.get("pcmSHA256")) or type(frames) is not int or not 0 < frames <= 86400 * 24000
+                or output.get("readableWAV") is not True or output.get("atomicallyPublished") is not True
+                or qc.get("verdict") not in ("pass", "warn") or qc.get("writtenOutputVerdict") not in ("pass", "warn")
+                or thermal not in ("nominal", "fair", "serious") or proof.get("lowPower") is not False
+                or peak not in ("nominal", "fair", "serious")
+                or env.get("thermalState") not in ("nominal", "fair", "serious")
+                or env.get("lowPowerModeEnabled") is not False):
+            raise PublicationError(f"endurance evidence missing or inconsistent at take {i + 1}")
+        current = (tuple(receipt.get(key) for key in REQUEST), normalized, codes, frames, proof["pcmSHA256"])
+        if identity is not None and identity != current:
+            raise PublicationError(f"endurance request, code count or published audio changed at take {i + 1}")
+        identity = current
+        wall = positive(take.get("wallSeconds"))
+        audio = frames / 24000
+        if (abs(positive(take.get("durationSeconds")) - audio) > 1 / 24000
+                or abs(positive(output.get("durationSeconds")) - audio) > 1 / 24000):
+            raise PublicationError("endurance duration disagrees with the published output")
+        starts.append(env["thermalState"])
+        peaks.append(peak)
+        stages.append(thermal)
+        previous_uptime = uptime
+        if i:
+            warm.append(wall / audio)
+            seconds += wall
+        else:
+            cold = wall / audio
+            cold_seconds = wall
+    if sequence < cold_seconds + seconds:
+        raise PublicationError("endurance sequence is shorter than the sum of its takes")
+    last = _as_dict(sentinel.get("outputEvidence"))
+    final_proof = _as_dict(takes[-1].get("repeatProof"))
+    if (last.get("sha256") != final_proof.get("fileSHA256") or last.get("frameCount") != final_proof.get("frames")
+            or last.get("sampleRate") != 24000 or type(last.get("channelCount")) is not int or last["channelCount"] != 1):
+        raise PublicationError("endurance final output disagrees with the repeated file evidence")
+    return {
+        "schemaVersion": 1, "runID": sentinel["runID"], "scope": "headless-engine-only",
+        "normalizedTargetTextCharacters": normalized, "codesPerTake": codes, "audioSecondsPerTake": audio,
+        "sequenceSeconds": sequence, "betweenTakesAndVerificationSeconds": sequence - (cold_seconds + seconds),
+        "eligibleForPromotion": False, "warmCount": len(warm), "coldRTF": cold, "warmSeconds": seconds,
+        "warmP95RTF": sorted(warm)[37], "warmMaximumRTF": max(warm),
+        "firstTenMeanRTF": sum(warm[:10]) / 10, "lastTenMeanRTF": sum(warm[-10:]) / 10,
+        "perTakeStartThermal": starts, "perTakeWorstThermal": peaks, "perTakeEndThermal": stages,
+        "perWarmRTF": warm,
+        "memoryWarningTakes": sum(bool(entry.warnings) for entry in memory),
+        "pressureEvents": sum(entry.metrics["memoryPressureEventCount"] for entry in memory),
+        "fastQCWarningTakes": sum("warn" in (entry["audioQC"]["verdict"], entry["audioQC"]["writtenOutputVerdict"])
+                                   for entry in rows),
+        "sentinelSHA256": digest_bytes(canonical_bytes(sentinel)),
+    }
+
+
 def ios_engine_command(
     args: argparse.Namespace,
     *,
@@ -2548,10 +2667,17 @@ def ios_engine_command(
     audio_only = getattr(args, "audio_only", False)
     if audio_only and not local_probe:
         raise PublicationError("audio-only measurements require a local physical probe")
+    endurance = getattr(args, "endurance", False)
+    if endurance and (not local_probe or kind != "engine-generation" or not args.memory_observations):
+        raise PublicationError("endurance requires a local physical probe with memory observations")
+    if not endurance and ("enduranceSeconds" in sentinel or any(
+        "repeatProof" in take for take in sentinel.get("takes") or [] if isinstance(take, dict)
+    )):
+        raise PublicationError("unexpected endurance evidence in a regular benchmark")
     limit = requested_memory_limit(args, rows)
     observe = getattr(args, "observe", None)
-    if observe and not local_probe:
-        raise PublicationError("instrumentation requires a designated local probe")
+    if observe and (not local_probe or endurance):
+        raise PublicationError("instrumentation requires a single-take designated local probe")
     if local_probe is not None:
         expected = [quality_parity.SWITCH if observe == "parity" else "QWENVOICE_METAL4_TIMING"] if observe else []
         if audio_only:
@@ -2664,6 +2790,12 @@ def ios_engine_command(
         manifest["localMetal4Observation"] = probe_observation(
             observe, args.sentinel, sentinel, rows, audio_only=audio_only
         )
+    if endurance:
+        observation = endurance_observation(sentinel, rows, qualified_memory)
+        atomic_json(args.artifact_dir / "endurance.json", observation)
+        print(f"Local endurance: {observation['warmCount']} warm takes, p95 RTF {observation['warmP95RTF']:.3f}, "
+              f"{observation['pressureEvents']} pressure events, {observation['fastQCWarningTakes']} QC warnings",
+              file=sys.stderr)
     write_memory_observations(args, qualified_memory)
     return write_and_record(
         args.artifact_dir, manifest,
@@ -5340,7 +5472,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     ios_engine.add_argument("--defer-record", action="store_true")
     ios_engine.add_argument("--floor-probe", choices=("iphone15", "iphone15pro", "iphone17pro"))
     ios_engine.add_argument("--audio-only", action="store_true")
-    ios_engine.add_argument("--observe", choices=("parity", "feedback", "counters"))
+    activity = ios_engine.add_mutually_exclusive_group()
+    activity.add_argument("--observe", choices=("parity", "feedback", "counters"))
+    activity.add_argument("--endurance", action="store_true")
     ios_engine.add_argument("--memory-observations", action="store_true")
     expected = ios_engine.add_mutually_exclusive_group()
     expected.add_argument("--expected-memory-profile", choices=("iphone14pro", "iphone15pro"))

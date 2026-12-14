@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -1298,6 +1299,15 @@ class PublisherTests(unittest.TestCase):
         ):
             publisher.ios_engine_command(args)
 
+            args.endurance = True
+            with self.assertRaisesRegex(publisher.PublicationError, "endurance requires a local physical probe"):
+                publisher.ios_engine_command(args)
+            args.endurance = False
+            original = sentinel_path.read_text()
+            sentinel_path.write_text(json.dumps({**json.loads(original), "enduranceSeconds": 100}))
+            with self.assertRaisesRegex(publisher.PublicationError, "unexpected endurance"):
+                publisher.ios_engine_command(args)
+            sentinel_path.write_text(original)
             args.floor_probe = "iphone15"
             with self.assertRaisesRegex(publisher.PublicationError, "executed app"):
                 publisher.ios_engine_command(args)
@@ -1935,6 +1945,85 @@ class PublisherTests(unittest.TestCase):
                 with self.subTest(field=key, counters=counters), mock.patch.dict(profile, {key: value}), \
                         self.assertRaises(publisher.PublicationError):
                     publisher.probe_observation(option, source, sentinel, [row])
+
+    def test_endurance_requires_all_warm_takes_same_output_and_complete_power_state(self) -> None:
+        entries, rows, memory = [], [], []
+        for i in range(41):
+            warm = "warm" if i else "cold"
+            common = {"generationID": f"g{i}", "finishReason": "eos", "warmState": warm, "mode": "custom",
+                      "modelID": "custom-model", "variant": "speed"}
+            per_take = {"pcmSHA256": "a" * 64, "frames": 1200000, "thermalState": "nominal" if i < 20 else "fair",
+                        "lowPower": False, "fileSHA256": f"{i:064x}"}
+            entries.append({**common, "takeIndex": i + 1, "durationSeconds": 50, "length": "long",
+                            "wallSeconds": (10 + i if i else 51), "repeatProof": per_take})
+            rows.append({
+                **common, "usedStreaming": True, "processIdentifier": 77,
+                "summary": {"thermalState": {"worst": "serious" if i == 12 else "nominal"},
+                            "runEnvironment": {"thermalState": "nominal", "lowPowerModeEnabled": False,
+                                               "uptimeSeconds": 240000 + i * 30}},
+                "notes": {"samplingWAVDigest": per_take["fileSHA256"], "samplingSeedAgreement": "matched",
+                          "samplingPlannedSeed": "19790615", "samplingObservedSeed": "19790615"},
+                "requestReceipt": {"streaming": True, "samplingPolicy": {"effectiveSeed": 19790615},
+                                   "normalizedTargetTextCharacters": 789, "modelID": "custom-model",
+                                   "modelIntegrityManifestDigest": "c" * 64, "speechTokenizerDigest": "d" * 64,
+                                   "normalizedTargetTextDigest": "e" * 64},
+                "timingsMS": {"qwen_generated_code_count": 600},
+                "audioQC": {"verdict": "pass", "writtenOutputVerdict": "pass"},
+                "outputMetrics": {"atomicallyPublished": True, "readableWAV": True, "durationSeconds": 50},
+            })
+            memory.append(SimpleNamespace(generation_id=f"g{i}", metrics={"memoryPressureEventCount": 0}, warnings=()))
+        sentinel = {"runID": "soak", "promptCharacters": 790, "mode": "custom", "seed": 19790615, "takes": entries,
+                    "modelID": "custom-model", "variant": "speed", "enduranceSeconds": 1281,
+                    "outputEvidence": {"sampleRate": 24000, "channelCount": 1, "frameCount": 1200000,
+                                       "sha256": entries[-1]["repeatProof"]["fileSHA256"]}}
+        report = publisher.endurance_observation(sentinel, rows, memory)
+        self.assertFalse(report["eligibleForPromotion"])
+        self.assertEqual(report["warmCount"], 40)
+        self.assertEqual(report["warmP95RTF"], 0.96)
+        self.assertEqual(report["warmSeconds"], 1220)
+        self.assertEqual(report["sequenceSeconds"], 1281)
+        self.assertEqual(report["betweenTakesAndVerificationSeconds"], 10)
+        self.assertEqual(report["audioSecondsPerTake"], 50)
+        self.assertEqual(report["codesPerTake"], 600)
+        self.assertEqual(report["normalizedTargetTextCharacters"], 789)
+        self.assertEqual(report["perTakeStartThermal"], ["nominal"] * 41)
+        self.assertEqual(report["perTakeWorstThermal"], ["nominal"] * 12 + ["serious"] + ["nominal"] * 28)
+        self.assertEqual(report["perTakeEndThermal"], ["nominal"] * 20 + ["fair"] * 21)
+        self.assertEqual(report["coldRTF"], 1.02)
+        self.assertLess(report["firstTenMeanRTF"], report["lastTenMeanRTF"])
+        self.assertNotIn("pcmSHA256", json.dumps(report))
+        with self.assertRaises(publisher.PublicationError):
+            publisher.endurance_observation(sentinel, rows[:-1], memory)
+        for target, key, bad in (
+            (entries[0], "warmState", "warm"), (entries[4], "wallSeconds", math.nan),
+            (sentinel, "seed", 19790615.0), (sentinel, "enduranceSeconds", 1270),
+            (rows[0], "processIdentifier", None), (rows[30], "processIdentifier", 80),
+            (rows[31]["summary"]["runEnvironment"], "uptimeSeconds", 240001),
+            (rows[0]["summary"]["runEnvironment"], "uptimeSeconds", True),
+            (rows[0]["summary"]["runEnvironment"], "uptimeSeconds", None),
+            (rows[40]["summary"]["runEnvironment"], "uptimeSeconds", float("inf")),
+            (sentinel["outputEvidence"], "sha256", "a" * 64),
+            (entries[3], "modelID", "other"), (entries[2], "variant", "quality"),
+            (rows[9]["requestReceipt"]["samplingPolicy"], "effectiveSeed", 19790615.0),
+            (rows[10]["requestReceipt"], "normalizedTargetTextCharacters", 590),
+            (rows[10]["requestReceipt"], "normalizedTargetTextCharacters", 790),
+            (rows[12]["requestReceipt"], "modelID", None), (rows[5], "usedStreaming", False),
+            (entries[5]["repeatProof"], "lowPower", True), (entries[8]["repeatProof"], "frames", 0),
+            (entries[40]["repeatProof"], "pcmSHA256", "b" * 64),
+            (rows[1]["notes"], "samplingObservedSeed", "19790616"),
+            (rows[5]["timingsMS"], "qwen_generated_code_count", 601),
+            (rows[14]["audioQC"], "verdict", "fail"),
+            (rows[12]["requestReceipt"], "normalizedTargetTextDigest", "a" * 64),
+            (rows[18]["summary"]["runEnvironment"], "thermalState", "critical"),
+            (rows[12]["summary"]["thermalState"], "worst", "critical"),
+            (rows[12]["summary"]["thermalState"], "worst", None),
+            (rows[12]["summary"], "thermalState", {}),
+            (rows[20]["outputMetrics"], "durationSeconds", 4),
+        ):
+            with self.subTest(field=key), mock.patch.dict(target, {key: bad}), self.assertRaises(
+                publisher.PublicationError
+            ):
+                publisher.endurance_observation(sentinel, rows, memory)
 
     def test_probe_checks_actual_metal_limits_on_every_take(self) -> None:
         notes = self.probe_limits()

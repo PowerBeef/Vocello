@@ -230,6 +230,60 @@ on the same device. For comparison against a separate uninstrumented take,
 verify its request, final PCM and delivery independently. The diagnostic
 run alone cannot establish a speedup, energy saving or quality pass.
 
+### Local endurance measurements
+
+Run the short, unforced comparison first. Keep `--observe` off for endurance. Reserve a separate unlocked phone window
+for each sustained workload. One process runs a cold request and 40 immediately
+following warm requests on the same model. The run uses the existing benchmark
+seed `19790615`. Provide an approved, nonpersonal 600–900 character fixture in
+`FIXTURE` that remains in that range after normalization. Reuse its exact
+text across builds, and set `PROBE` to the designated
+product above. Clone requires the prepared, consented synthetic voice ID.
+
+```sh
+scripts/ios_device.sh --lead-only bench --no-publish --floor-probe "$PROBE" --endurance "custom:speed:$FIXTURE"
+scripts/ios_device.sh --lead-only bench --no-publish --floor-probe "$PROBE" --endurance "design:speed:$FIXTURE"
+scripts/ios_device.sh --lead-only bench --no-publish --floor-probe "$PROBE" --endurance "clone:speed:$FIXTURE" --voice-id "$VOICE_ID"
+```
+
+Start at nominal temperature with Low Power Mode off. Low Power Mode, a
+critical reading or missing peak thermal evidence stops further takes. This
+includes a critical sample that clears before the file check. The default
+timeout is 5,400 seconds.
+Leave Auto-Lock enabled. The app holds its existing long-form activity
+through the repeat sequence and releases it on success, error or cancellation.
+The system setting stays unchanged.
+Each take includes publication and telemetry sync. The monotonic
+`sequenceSeconds` includes preparation and file checks between takes.
+`warmSeconds` only counts the 40 warm requests. Check `audioSecondsPerTake`,
+`codesPerTake` and `normalizedTargetTextCharacters` for the work completed.
+Keep failed or refused attempts, partial telemetry and the original seed. Never
+insert a substitute. A missing take or changed request, generated group count,
+end-of-sequence outcome or published PCM invalidates the repeat comparison.
+The app stops early on an unexpected reload, changed or out-of-range normalized
+input, missing end of sequence or changed PCM. It keeps completed takes in the
+partial result for diagnosis, even when the last file cannot be verified.
+Host validation checks all rows independently after an uninterrupted run.
+
+Every generation must report the same app process and increasing system uptime.
+Inspect `endurance.json` beside the validated local record, original per-take
+telemetry and `memory-observations.json`. Warm p95 is the 38th of 40 sorted
+wall-time/audio-time ratios. Inspect the first and last ten, start, sampled
+worst and end thermal readings for each take,
+pressure events, QC warnings and worst case separately. The local evidence
+validator checks completeness and repeatability. Even a valid run can be slow.
+Compare the same fixture's digests across builds as well.
+
+For the proposed lower tier, target warm p95 at or below 0.8 in repeated
+20–30 minute sessions and require positive playback margins. Check actual
+duration and code group counts before counting a session toward that target.
+A shorter session or a prematurely ended long input leaves that question open.
+This is a headless diagnostic. It cannot measure speaker output, establish
+energy per valid second or exercise UI scheduling. Use real playback, pressure
+and recovery checks plus separately authorized energy collection on the same
+hardware. Keep the public floor unchanged until the full matrix and distribution
+requirements are satisfied.
+
 ### Development-device preflight
 
 ```sh

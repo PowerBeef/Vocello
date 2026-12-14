@@ -64,6 +64,18 @@ class DiagnosticsLaunchEnvironmentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_launch_notes_keep_the_diagnostics_fixture_out_of_the_console(self) -> None:
+        for command in ("cmd_launch", "cmd_console"):
+            with self.subTest(command=command):
+                shell = LaneShell(self, "ios_device.sh")
+                shell.tool("xcrun", "exit 0")
+                spec = "custom:speed:" + "fixture-marker-" * 45
+                result = shell.run("resolve_device() { echo test-phone; }\n" + command + " " + quote(spec))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("fixture-marker", result.stdout + result.stderr)
+                [call] = shell.calls_to("xcrun")
+                self.assertEqual(json.loads(call[call.index("-e") + 1])["QVOICE_IOS_DEVICE_DIAGNOSTICS_SPEC"], spec)
+
     def test_forwards_the_tuning_prefixes_and_the_three_named_mlx_keys(self) -> None:
         environment = self.launch_environment({
             "QWENVOICE_TALKER_TEMP": "0.8",
@@ -182,6 +194,16 @@ class ResolveDeviceTests(unittest.TestCase):
 class WirelessBenchmarkTests(unittest.TestCase):
     def test_hardware_probe_has_no_automatic_or_publishable_route(self) -> None:
         for arguments, environment in (
+            ("--endurance", {}),
+            ("--no-publish --floor-probe iphone15 --endurance --observe parity custom:speed:" + "x" * 650,
+             {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
+            ("--no-publish --endurance", {}),
+            ("--no-publish --floor-probe iphone15 --endurance", {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
+            ("--no-publish --floor-probe iphone15 --endurance custom:speed:" + "x" * 599,
+             {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
+            ("--no-publish --floor-probe iphone15 --endurance custom:speed:" + "x" * 901,
+             {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
+            ("--no-publish", {"QVOICE_IOS_DEVICE_DIAGNOSTICS_WARM_TAKES": "endurance40"}),
             ("--floor-probe iphone15", {"QVOICE_IOS_DEVICE_ID": "test-phone"}),
             ("--no-publish --floor-probe iphone15", {"QVOICE_IOS_DEVICE_ID": ""}),
             ("--no-publish --floor-probe iphone15 --memory-profile iphone14pro",
@@ -266,8 +288,33 @@ printf 'report\n' >"$out/report.json"
                 self.assertEqual(args[args.index("--source") + 1], source)
                 self.assertEqual((shell.path / "snapshot/crashes/report.json").exists(), not reason)
 
+    def test_endurance_timeout_omits_prompt_and_clone_identifier(self) -> None:
+        shell = LaneShell(self, "ios_device.sh")
+        shell.tool("git", "exit 0")
+        shell.helper("scripts/ios_device_eligibility.py", "exit 0")
+        shell.helper("scripts/lib/ios_coredevice_probe.py", "exit 0")
+        result = shell.run(r"""
+for step in require_team cmd_build cmd_install capture_benchmark_source pull_app_crash_reports \
+        snapshot_device_process_exit_baseline report_clone_consent_advice
+do qv_stub "$step"; done
+resolve_device() { echo test-phone; }
+cmd_launch() { echo "$QVOICE_LAUNCH_RUN_ID"; }
+read_devicectl_launch_pid() { echo 1234; }
+wait_device_diagnostics_sentinel() { return 1; }
+cmd_bench --no-publish --floor-probe iphone17pro --endurance --voice-id private-voice clone:speed:""" +
+                           "private-marker" * 48, env={
+                               "QVOICE_IOS_DEVICE_ID": "test-phone",
+                               "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_AUDIO_SHA256": "a" * 64,
+                               "QVOICE_IOS_DEVICE_DIAGNOSTICS_EXPECTED_CLONE_TRANSCRIPT_SHA256": "b" * 64,
+                           })
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No diagnostics sentinel", result.stderr)
+        self.assertNotIn("private-marker", result.stdout + result.stderr)
+        self.assertNotIn("private-voice", result.stdout + result.stderr)
+
     def test_local_mode_keeps_validation_but_does_not_record_history(self) -> None:
         for args, publish in (("--no-publish", False), ("", True),
+                              ("--no-publish --floor-probe iphone17pro --endurance custom:speed:" + "x" * 650, False),
                               ("--no-publish --memory-profile=iphone14pro", False),
                               ("--no-publish --memory-profile iphone15pro", False),
                               ("--no-publish --floor-probe iphone15", False),
@@ -296,6 +343,7 @@ resolve_device() { echo 'test-phone'; }
 cmd_launch() {
   printf '%s' "${QVOICE_IOS_CLONE_AUDIO_ONLY:-}" >"$QV_SANDBOX/audio-only"
   printf '%s|%s|%s' "$QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED" "$QWENVOICE_METAL4_PARITY" "$QWENVOICE_METAL4_TIMING" >"$TEST_OBSERVE"
+  printf '%s\n' "${QVOICE_IOS_DEVICE_DIAGNOSTICS_WARM_TAKES:-}:${QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED:-}" >"$QV_SANDBOX/warm"
   printf '%s\n' "$QVOICE_LAUNCH_RUN_ID"
 }
 read_devicectl_launch_pid() { echo 1234; }
@@ -320,6 +368,10 @@ cmd_bench """ + args, env={"TEST_SENTINEL": str(sentinel), "QVOICE_IOS_DEVICE_ID
                 expected = "19790615" if "--floor-probe" in args else ""
                 expected += "|1|" if observed == "parity" else "||" + observed
                 self.assertEqual((shell.path / "observe").read_text(), expected)
+                self.assertEqual("--endurance" in validation, "--endurance" in args)
+                self.assertEqual((shell.path / "warm").read_text().strip(),
+                                 ("endurance40" if "--endurance" in args else "") + ":"
+                                 + ("19790615" if "--floor-probe" in args else ""))
                 self.assertEqual("--memory-observations" in validation, not publish)
                 self.assertEqual("--expected-memory-profile" in validation, "--memory-profile" in args)
                 if "--memory-profile" in args:

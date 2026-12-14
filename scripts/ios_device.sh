@@ -30,6 +30,7 @@
 #   scripts/ios_device.sh bench [spec] --no-publish --floor-probe iphone15|iphone15pro|iphone17pro
 #                              [--observe parity|feedback|counters]
 #                              [--audio-only]  # pinned local Clone probe only
+#   scripts/ios_device.sh bench SPEC --no-publish --floor-probe MODEL --endurance  # 1 cold + 40 warm
 #   scripts/ios_device.sh prepare-floor-probe iphone15  # install the explicitly selected internal test build
 #                               [--voice-id SAVED_VOICE_ID]
 #   scripts/ios_device.sh lang-bench [--subset quick|full] [--label RUN_ID]
@@ -805,7 +806,7 @@ cmd_launch() {
   if [[ -n "$spec" ]]; then
     require_diagnostic_clone_voice "$spec"
     local run_id="${QVOICE_LAUNCH_RUN_ID:-ios-$(date +%Y%m%d-%H%M%S)}"
-    note "launching device diagnostics ($spec), runID=$run_id"
+    note "launching device diagnostics, runID=$run_id"
     local env_json
     # Benchmark A/B passthrough: any caller-set tuning key that
     # config/runtime-debug-knobs.json registers (e.g. QWENVOICE_STREAMING_PREVIEW_DATA=off,
@@ -844,7 +845,7 @@ cmd_console() {
   local dev; dev="$(resolve_device)"
   local run_id
   run_id="ios-console-$(date +%Y%m%d-%H%M%S)"
-  note "attached launch ($spec), runID=$run_id — Ctrl-C to detach"
+  note "attached launch, runID=$run_id — Ctrl-C to detach"
   local env_json
   env_json="$(device_diagnostics_env_json "$spec" "$run_id")"
   xcrun devicectl device process launch --device "$dev" --console --terminate-existing \
@@ -2216,7 +2217,7 @@ cmd_prepare_floor_probe() {
 cmd_bench() {
   require_team
   note "bench requires Built-in Voice (Speed) on device — confirm it in Settings → Models & Files → Voice Models before generation"
-  local spec="custom:speed:" label="" no_publish=0 IOS_FLOOR_PROBE=""
+  local spec="custom:speed:" label="" no_publish=0 IOS_FLOOR_PROBE="" endurance=0 bench_timeout=300
   local -a hardware_args=()
   local observation="" audio_only=0
   local memory_profile="${QVOICE_IOS_MEMORY_PROFILE:-}" raw_limit="${QVOICE_IOS_SIMULATED_PROCESS_LIMIT_MB:-}"
@@ -2234,6 +2235,7 @@ cmd_bench() {
           parity|feedback|counters) observation="$2"; shift 2 ;;
           *) die "unknown Metal observation" ;;
         esac ;;
+      --endurance) (( endurance == 0 )) || die "duplicate --endurance"; endurance=1; shift ;;
       --floor-probe)
         [[ -n "${2:-}" && -z "$IOS_FLOOR_PROBE" ]] || die "specify one --floor-probe model"
         IOS_FLOOR_PROBE="$2"; shift 2 ;;
@@ -2258,6 +2260,30 @@ cmd_bench() {
     esac
   done
   validate_benchmark_label "$label"
+  [[ -z "${QVOICE_IOS_DEVICE_DIAGNOSTICS_WARM_TAKES:-}" ]] \
+    || die "bench manages its own warm takes; use profile for instrumented repetitions"
+  if (( endurance )); then
+    [[ -z "$observation" ]] || die "run submission or parity observations separately from endurance"
+    [[ "$no_publish" == 1 && -n "$IOS_FLOOR_PROBE" ]] \
+      || die "--endurance requires --floor-probe and --no-publish"
+    [[ -z "${QVOICE_IOS_DEVICE_DIAGNOSTICS_SEED:-}" ]] || die "endurance has a fixed seed"
+    case "$spec" in
+      custom:speed:?*|design:speed:?*|clone:speed:?*) ;;
+      *) die "endurance needs an explicit mode:speed:long-text fixture" ;;
+    esac
+    # Reject obvious length mistakes before building or touching a device. The app
+    # checks extended grapheme clusters. The host verifies the normalized count.
+    if ! QV_FIXTURE="${spec#*:speed:}" python3 - <<'PY'
+import os
+text = os.environ["QV_FIXTURE"].rstrip().replace("\r\n", "\n")
+raise SystemExit(0 if len(text) >= 600 and (not text.isascii() or len(text) <= 900) else 1)
+PY
+    then
+      die "endurance requires a 600–900 character fixture"
+    fi
+    local -x QVOICE_IOS_DEVICE_DIAGNOSTICS_WARM_TAKES=endurance40
+    bench_timeout=5400
+  fi
   if [[ -n "$memory_profile$raw_limit" ]]; then
     (( no_publish )) || die "simulated budgets require --no-publish"
     [[ -z "$IOS_FLOOR_PROBE" ]] || die "physical hardware experiments require an unforced process budget"
@@ -2308,6 +2334,7 @@ cmd_bench() {
         local -x QWENVOICE_METAL4_TIMING="$observation"
       fi
     fi
+    (( endurance == 0 )) || hardware_args+=(--endurance)
   fi
   (( no_publish == 0 )) || hardware_args+=(--memory-observations)
   [[ "$spec" == *:* ]] || spec="custom:speed:$spec"   # bare text → custom:speed:<text>
@@ -2353,7 +2380,7 @@ cmd_bench() {
   [[ "$target_pid" =~ ^[0-9]+$ ]] \
     || { warn "bench launch returned no exact PID; an early process exit is detected only at the timeout"; target_pid=""; }
 
-  local timeout="${QVOICE_IOS_BENCH_TIMEOUT:-300}"
+  local timeout="${QVOICE_IOS_BENCH_TIMEOUT:-$bench_timeout}"
   note "waiting for device-diagnostics sentinel (runID=$run_id, timeout=${timeout}s)…"
   local sentinel="" wait_status=0
   sentinel="$({ wait_device_diagnostics_sentinel "$run_id" "$timeout" "$dest" "$dev" "$target_pid"; })" \
@@ -2361,12 +2388,8 @@ cmd_bench() {
   if (( wait_status == 27 )); then
     die "bench process $target_pid exited without writing its sentinel ($(describe_device_process_exit "$artifacts" "$artifacts/system-crashes-before")); partial diagnostics in $dest"
   fi
-  local diagnostic_hint="$0 console \"$spec\""
-  if [[ "$spec" == clone:* ]]; then
-    diagnostic_hint+=" --voice-id \"$QVOICE_IOS_DEVICE_DIAGNOSTICS_CLONE_VOICE_ID\""
-  fi
   (( wait_status == 0 )) && [[ -n "$sentinel" && -f "$sentinel" ]] \
-    || die "no sentinel after ${timeout}s — device diagnostics did not write. Device state: $(probe_device_state 2>/dev/null || echo unknown). Diagnose live with: $diagnostic_hint"
+    || die "No diagnostics sentinel after ${timeout}s (run $run_id). Check the connection and review partial evidence before retrying."
 
   if [[ ! -f "$(dirname "$sentinel")/engine/generations.jsonl" ]]; then
     ( cmd_pull "$dest" --subtree engine --subtree app ) >/dev/null \
@@ -2384,13 +2407,14 @@ def num(x): return x if isinstance(x, (int, float)) else 0.0
 print("  status   :", r.get("status"))
 print("  mode     :", r.get("mode"), "/", r.get("variant"))
 print("  model    :", r.get("modelID"))
+if r.get("enduranceSeconds") is not None:
+    print("  completed: %d takes in %.1fs" % (len(r.get("takes") or []), num(r.get("enduranceSeconds"))))
 if r.get("status") == "ok":
     print("  audio    : %.2fs   wall %.2fs   rtf %.2f (wall/audio, lower is faster)"
           % (num(r.get("durationSeconds")), num(r.get("wallSeconds")), num(r.get("realtimeFactor"))))
     print("  finish   :", r.get("finishReason"))
-    print("  out      :", r.get("audioPath"))
 else:
-    print("  error    :", r.get("error"))
+    print("  failure  :", r.get("failureCode") or "see local diagnostics")
 for e in r.get("interruptions") or []:
     print("  ⚠ interruption: %s at t=%.1fs" % (e.get("type"), (e.get("atMS") or 0) / 1000.0))
 print("  device   :", r.get("deviceModel"), r.get("systemName"), r.get("systemVersion"))
@@ -2524,7 +2548,7 @@ cmd_debug() {
   note "  (lldb) process attach --name Vocello --device $dev"
   note "  (or Xcode → Debug → Attach to Process)"
   if [[ -n "$spec" ]]; then
-    note "attached launch ($spec) — Ctrl-C to detach"
+    note "attached launch — Ctrl-C to detach"
     cmd_console "$spec"
   else
     note "attached launch (console) — Ctrl-C to detach"

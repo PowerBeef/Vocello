@@ -49,26 +49,43 @@ def _votes(template: dict[str, Any], ballot: dict[str, Any]) -> dict[str, str]:
     return votes
 
 
+def _agreement(tallies: list[Counter[str]]) -> dict:
+    """Fleiss' kappa for three nominal responses, including uncertain as its own category."""
+    total = 3 * len(tallies)
+    marginals = sum(tallies, Counter())
+    # Each item has three unordered listener pairs.
+    observed = sum(n * (n - 1) // 2 for counts in tallies for n in counts.values()) / total
+    expected = sum((n / total) ** 2 for n in marginals.values())
+    return {"items": len(tallies), "votes": dict(marginals), "pairAgreement": observed,
+            "fleissKappa": (observed - expected) / (1 - expected) if expected < 1 else None}
+
+
 def summarize(items: dict[str, Any], votes: list[dict[str, str]]) -> dict[str, Any]:
     """Compare two frozen ASR triage rules on identical, independently rated development items."""
-    if len(votes) != 3 or any(set(v) != set(items) for v in votes):
+    if not items or len(votes) != 3 or any(set(v) != set(items) or any(c not in CHOICES for c in v.values())
+                                          for v in votes):
         raise MultimodalError("three complete ballots required")
     strata: dict[str, Any] = {}
     for token, meta in items.items():
         reason = meta["selection"]["reason"]
         group = ("controls" if reason in ("control", "blind-control") else
                  "surveillance" if reason.startswith("random-") and reason != "random-fill" else "focused-or-fill")
-        bucket = strata.setdefault(group, {"ratings": Counter(), "bothHigh": Counter(), "eitherHigh": Counter()})
+        bucket = strata.setdefault(group, {"ratings": Counter(), "bothHigh": Counter(), "eitherHigh": Counter(),
+                                           "tallies": [], "additionalReviews": Counter()})
         labels = Counter(v[token] for v in votes)
+        bucket["tallies"].append(labels)
+        signal = (meta.get("screen") or {}).get("asr")
         consensus, count = labels.most_common(1)[0]
         bucket["ratings"]["planned"] += 1
         bucket["ratings"]["nonunanimous"] += int(count < 3)
+        if signal == "split":
+            verdict = consensus if count >= 2 and consensus != "uncertain" else "unresolved"
+            bucket["additionalReviews"][verdict] += 1
         if count < 2 or consensus == "uncertain":
             bucket["ratings"]["unresolved"] += 1
             continue
         bad = consensus == "objectionable"
         bucket["ratings"][consensus] += 1
-        signal = (meta.get("screen") or {}).get("asr")
         for rule in ("bothHigh", "eitherHigh"):
             if signal not in ("both-high", "split", "lower", "divergent"):
                 bucket[rule]["abstainedObjectionable" if bad else "abstainedAcceptable"] += 1
@@ -76,6 +93,8 @@ def summarize(items: dict[str, Any], votes: list[dict[str, str]]) -> dict[str, A
             flagged = signal == "both-high" or (rule == "eitherHigh" and signal == "split")
             bucket[rule][("tp" if bad else "fp") if flagged else ("fn" if bad else "tn")] += 1
     for bucket in strata.values():
+        bucket["agreement"] = _agreement(bucket.pop("tallies"))
+        bucket["additionalReviews"]["total"] = sum(bucket["additionalReviews"].values())
         for rule in ("bothHigh", "eitherHigh"):
             data = bucket[rule]
             bucket[rule] = {"counts": dict(data),

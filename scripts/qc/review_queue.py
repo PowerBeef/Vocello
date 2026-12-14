@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import random
 from collections import Counter
 from pathlib import Path
@@ -16,6 +15,8 @@ DEFAULT_LIMIT = 24
 
 def pause_scope(features: dict[str, Any], *, minimum: float = 0.4) -> str:
     """Shadow applicability only. No imputation and no modification of calibrated features."""
+    if not assessment_lib.finite(minimum) or minimum <= 0:
+        raise MultimodalError("invalid pause excerpt minimum")
     gap = features.get("pause.longest_gap_seconds") or {}
     seconds = gap.get("value")
     if seconds is None or not assessment_lib.finite(seconds) or seconds < 0:
@@ -30,9 +31,13 @@ def pause_scope(features: dict[str, Any], *, minimum: float = 0.4) -> str:
         return "level-unavailable"
     if seconds < minimum:
         return "below-excerpt-minimum"
-    phones = (features.get("pause.excerpt_phones") or {}).get("value")
+    excerpt = features.get("pause.excerpt_phones") or {}
+    phones = excerpt.get("value")
     if phones is None or not assessment_lib.finite(phones) or phones < 0 or not float(phones).is_integer():
         return "required-excerpt-unavailable"
+    if any(k in excerpt and (not assessment_lib.finite(excerpt[k]) or abs(excerpt[k] - gap[k]) > 0.001)
+           for k in ("start", "end")):
+        return "excerpt-timing-mismatch"
     return "measured"
 
 
@@ -41,6 +46,7 @@ def coverage(flags: dict[str, Any], features: dict[str, Any], minimum: float = 0
     by_detector: dict[str, Counter[str]] = {}
     scopes = {k: pause_scope(r["features"], minimum=minimum) for k, r in features.items()}
     review: Counter[str] = Counter()
+    causes: Counter[str] = Counter()
     for token, row in flags.items():
         for name, item in row.get("assessment", {}).items():
             if not item["required"]:
@@ -48,6 +54,11 @@ def coverage(flags: dict[str, Any], features: dict[str, Any], minimum: float = 0
             stats = by_detector.setdefault(name, Counter())
             missing = item["inputStatus"] != "complete"
             unqualified = item["qualification"] != "qualified"
+            unresolved = item["decision"] not in ("pass", "warn", "fail")
+            if missing or unresolved:
+                cause = ("unqualifiedMissing" if missing and unqualified else "unqualifiedComplete" if unqualified
+                         else "qualifiedMissing" if missing else "qualifiedUnresolved")
+                causes[cause] += 1
             if name == "pause.anomalous" and missing:
                 if item["decision"] in ("warn", "fail"):
                     review["preserveDetection"] += 1
@@ -56,6 +67,9 @@ def coverage(flags: dict[str, Any], features: dict[str, Any], minimum: float = 0
                 elif (item["missingFeatures"] == ["pause.excerpt_phones"]
                       and scopes.get(token) == "below-excerpt-minimum"):
                     review["shortGapOnly"] += 1
+                elif (item["missingFeatures"] == ["pause.excerpt_phones", "pause.nonspeech_level_db"]
+                      and scopes.get(token) == "no-gap"):
+                    review["noInteriorGap"] += 1
                 else:
                     review["otherMissing"] += 1
             for bucket in (counts, stats):
@@ -63,14 +77,45 @@ def coverage(flags: dict[str, Any], features: dict[str, Any], minimum: float = 0
                 bucket["missing"] += int(missing)
                 bucket["unqualified"] += int(unqualified)
                 bucket["both"] += int(missing and unqualified)
-                bucket["unresolved"] += int(item["decision"] in ("not-assessed", "uncertain"))
+                bucket["unresolved"] += int(unresolved)
+                bucket["strictIncomplete"] += int(missing or unresolved)
                 if missing and not unqualified and item["missingFeatures"] == ["pause.excerpt_phones"]:
                     bucket["onlyExcerptMissing"] += 1
     return {"requiredDecisions": dict(counts), "byDetector": by_detector, "shadowPauseScope": Counter(scopes.values()),
-            "partialPauseEvidence": review, "excerptMinimumSeconds": minimum}
+            "partialPauseEvidence": review, "excerptMinimumSeconds": minimum, "incompleteCauses": causes}
 
 
-def _screen_context(takes: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+def _screen_groups(plan: dict, planned: dict, rows: dict) -> tuple[dict, dict]:
+    """Keep every planned outcome, even when the QC run is a subset of generated files."""
+    from lib.language_metrics import PRODUCT_LANGUAGES
+
+    groups: dict[str, dict] = {}
+    by_id = {}
+    for tid, request in planned.items():
+        language = request["language"]
+        mode = request.get("mode") or plan.get("mode")
+        if language not in PRODUCT_LANGUAGES or mode not in ("custom", "design", "clone"):
+            raise MultimodalError("invalid screen language or mode")
+        if mode == "clone":
+            cross = request.get("crossLanguage")
+            if (request.get("referenceLanguage") not in PRODUCT_LANGUAGES or type(cross) is not bool
+                    or cross != (request["referenceLanguage"] != language)):
+                raise MultimodalError("inconsistent screen language pairing")
+            mode = "clone-cross" if cross else "clone-same"
+        bucket = groups.setdefault(f"{language}/{mode}", {name: Counter() for name in
+                                   ("attempts", "modelLanguage", "recognizerLabels", "edits")})
+        outcome = rows[tid]["outcome"]
+        if outcome not in ("generated", "refused", "failed") or rows[tid]["seed"] != request["seed"]:
+            raise MultimodalError("invalid screen outcome or seed")
+        bucket["attempts"][outcome] += 1
+        if outcome == "generated":
+            routed = rows[tid].get("finalModelLanguage")
+            bucket["modelLanguage"]["unknown" if not routed else "target" if routed == language else "other"] += 1
+        by_id[tid] = bucket
+    return groups, by_id
+
+
+def _screen_context(layout: store.Layout, takes: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Read existing RF-57 sidecars when the source is a scored screen arm. No model calls."""
     import quality_screen as screen
 
@@ -82,34 +127,66 @@ def _screen_context(takes: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[s
         return {}, {}
     try:
         plan = screen.checked_plan(arm.parent.parent / "plan.json")
+        registry, identities = screen.scoring_identities(False)
     except screen.ScreenError as error:
-        raise MultimodalError("invalid screen plan") from error
+        raise MultimodalError("invalid screen plan or unavailable evaluator identity") from error
     planned = {r["takeID"]: r for r in plan["takes"]}
+    voices = {v["voice"]: v for v in plan["voices"]}
     scores = store.read_json(arm / "scores.json")
-    records = store.read_json(arm / "takes.json")["takes"]
+    manifest = store.read_json(arm / "takes.json")
+    records = manifest["takes"]
     rows = {r["takeID"]: r for r in records}
     generated = {k for k, r in rows.items() if r["outcome"] == "generated"}
-    if (scores["arm"] != arm.name or scores["planSHA256"] != plan["planSHA256"]
+    if (manifest["arm"] != arm.name or scores["arm"] != arm.name or scores["planSHA256"] != plan["planSHA256"]
             or scores["takesSHA256"] != store.sha256_file(arm / "takes.json")
+            or any(scores["runners"].get(k) != identities[k] for k in screen.ASR_MODELS)
             or len(rows) != len(records) or set(rows) != set(planned) or set(scores["scores"]) != generated):
         raise MultimodalError("screen score binding mismatch")
+    groups, by_id = _screen_groups(plan, planned, rows)
+    if len({t["takeID"] for t in takes}) != len(takes):
+        raise MultimodalError("duplicate screen take")
     contexts = {}
     for take in takes:
         tid = take["takeID"]
         path = Path(take["audio"]).resolve()
-        if (tid not in generated or path != (arm / rows[tid]["wav"]).resolve()
+        if (tid not in generated or not path.is_relative_to(arm) or path != (arm / rows[tid]["wav"]).resolve()
                 or screen.pcm_digest(path) != rows[tid]["pcmSHA256"]
-                or rows[tid]["seed"] != planned[tid]["seed"]):
+                or any(take.get(k) != planned[tid][k] for k in ("seed", "language", "text", "voice"))
+                or take.get("mode") != (planned[tid].get("mode") or plan.get("mode"))
+                or take.get("family") != planned[tid]["scriptID"]):
             raise MultimodalError("screen source mismatch")
+        voice = voices.get(take["voice"]) or {}
+        if (take.get("referenceSHA256") != voice.get("audioSHA256")
+                or take.get("referenceText") != voice.get("transcript")):
+            raise MultimodalError("screen conditioning mismatch")
         rates = scores["scores"][tid].get("errorRate") or {}
-        pair: list[Any] = [rates.get(name) for name in screen.ASR_MODELS]
+        pair, labels = [], []
+        for name in screen.ASR_MODELS:
+            key = store.take_variant(registry[name], take)
+            result = store.read_result(layout, name, take["audioSHA256"], key, identities[name])
+            output = (result or {}).get("outputs") or {}
+            labels.append(output.get("language"))
+            text = output.get("text")
+            if not isinstance(text, str):
+                continue
+            rate = screen.error_rate(take["text"], text, take["language"])
+            if rate != rates.get(name) or type(rates.get(name)) is bool:
+                raise MultimodalError("screen edits do not reproduce from cached recognition")
+            if rate is not None:
+                pair.append(rate)
         conflict = "unavailable"
-        if all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in pair):
+        if len(pair) == 2:
             conflict = ("both-high" if min(pair) >= screen.GROSS_ERROR_RATE else
                         "split" if max(pair) >= screen.GROSS_ERROR_RATE else
                         "divergent" if abs(pair[0] - pair[1]) >= 0.1 else "lower")
-        contexts[take["token"]] = {"asr": conflict, "errorRate": rates, "cross": planned[tid].get("crossLanguage") is True}
-    return contexts, {"outcomes": Counter(r["outcome"] for r in records), "planSHA256": plan["planSHA256"],
+        matches = labels.count(take["language"])
+        by_id[tid]["recognizerLabels"][("neitherTarget", "oneTarget", "bothTarget")[matches]
+                                       if all(labels) else "unknown"] += 1
+        by_id[tid]["edits"][conflict] += 1
+        contexts[take["token"]] = {"asr": conflict, "errorRate": rates if len(pair) == 2 else {},
+                                   "cross": planned[tid].get("crossLanguage") is True}
+    return contexts, {"outcomes": Counter(r["outcome"] for r in records), "screenGroups": groups,
+                      "planSHA256": plan["planSHA256"],
                       "scoresSHA256": store.sha256_file(arm / "scores.json")}
 
 
@@ -239,7 +316,7 @@ def plan(layout: store.Layout, run_id: str, limit: int, seed: int, controls_run:
             raise MultimodalError("stale scoring or evaluator identity")
     elif tables["flags"]:
         raise MultimodalError("missing source features for flag evidence")
-    contexts, screen = _screen_context(takes)
+    contexts, screen = _screen_context(layout, takes)
     rng = random.Random(f"vocello.qc.queue/2:{run_id}:{seed}")
     chosen, summary = select(takes, tables["flags"], tables["events"], contexts, rng, limit - len(controls))
     reasons = summary.pop("selectedByToken")

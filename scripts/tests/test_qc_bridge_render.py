@@ -95,8 +95,76 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["partialPauseEvidence"],
                          {"shortGapOnly": 1, "preserveDetection": 1, "unqualified": 1, "otherMissing": 1})
         self.assertEqual(result["requiredDecisions"]["missing"], 4)
+        self.assertEqual(result["requiredDecisions"]["strictIncomplete"], 4)
+        self.assertEqual(result["incompleteCauses"], {"qualifiedMissing": 3, "unqualifiedMissing": 1})
         self.assertEqual(review_queue.pause_scope(feature(float("nan"))["features"]), "segmentation-unavailable")
         self.assertEqual(review_queue.pause_scope(feature(True)["features"]), "segmentation-unavailable")
+
+    def test_no_interior_gap_is_distinct_from_an_unmeasured_excerpt(self):
+        missing = ["pause.excerpt_phones", "pause.nonspeech_level_db"]
+        decision = {"required": True, "qualification": "qualified", "decision": "not-assessed",
+                    "inputStatus": "partial", "missingFeatures": missing}
+        flags = {"t": {"assessment": {"pause.anomalous": decision}}}
+        features = {"t": {"features": {"pause.longest_gap_seconds": {"value": 0.0}}}}
+        result = review_queue.coverage(flags, features)
+        self.assertEqual(result["partialPauseEvidence"], {"noInteriorGap": 1})
+        self.assertEqual(result["requiredDecisions"]["strictIncomplete"], 1)
+        self.assertEqual(decision["decision"], "not-assessed")
+        gap = {"pause.longest_gap_seconds": {"value": 0.4, "start": 0.1, "end": 0.5},
+               "pause.nonspeech_level_db": {"value": -30}}
+        self.assertEqual(review_queue.pause_scope(gap), "required-excerpt-unavailable")
+        gap["pause.excerpt_phones"] = {"value": 0, "start": 0.2, "end": 0.6}
+        self.assertEqual(review_queue.pause_scope(gap), "excerpt-timing-mismatch")
+        with self.assertRaises(ValueError):
+            review_queue.pause_scope(gap, minimum=float("nan"))
+
+    def test_cloned_speech_groups_separate_model_route_and_recognition(self):
+        source = {"language": "french", "seed": 3, "referenceLanguage": "english", "crossLanguage": True}
+        plan = {"a": source, "b": dict(source, referenceLanguage="french", crossLanguage=False)}
+        rows = {"a": {"seed": 3, "outcome": "generated", "finalModelLanguage": "french"},
+                "b": {"seed": 3, "outcome": "refused"}}
+        groups, _ = review_queue._screen_groups({"mode": "clone"}, plan, rows)
+        self.assertEqual(groups["french/clone-cross"]["modelLanguage"], {"target": 1})
+        self.assertEqual(groups["french/clone-cross"]["recognizerLabels"], {})
+        self.assertEqual(groups["french/clone-same"]["attempts"], {"refused": 1})
+        with self.assertRaisesRegex(ValueError, "pairing"):
+            review_queue._screen_groups({"mode": "clone"}, {"a": dict(source, crossLanguage=False)}, rows)
+
+    def test_screen_edits_require_the_same_input_model_and_cached_transcript(self):
+        import quality_screen as screen
+
+        models = dict.fromkeys(screen.ASR_MODELS, "locked")
+        with tempfile.TemporaryDirectory() as folder:
+            layout = store.Layout(Path(folder))
+            arm = layout.root / "arms/base"
+            example = {"takeID": "a", "language": "english", "mode": "custom", "voice": "one",
+                       "scriptID": "s", "seed": 1, "text": "a"}
+            plan = {"takes": [example], "planSHA256": "p", "voices": []}
+            take = dict(example, token="test", family="s", audio=str(arm / "wav/a.wav"), audioSHA256="sha")
+            store.write_json_atomic(arm / "takes.json", {"arm": "base", "takes": [
+                {"takeID": "a", "seed": 1, "outcome": "generated", "pcmSHA256": "pcm", "wav": "wav/a.wav"}]})
+            scores = {"arm": "base", "runners": models, "planSHA256": "p",
+                      "takesSHA256": store.sha256_file(arm / "takes.json"),
+                      "scores": {"a": {"errorRate": dict.fromkeys(models, 0.0)}}}
+            store.write_json_atomic(arm / "scores.json", scores)
+            with (patch.object(screen, "checked_plan", return_value=plan),
+                  patch.object(screen, "scoring_identities", return_value=(models, models)),
+                  patch.object(screen, "pcm_digest", return_value="pcm"), patch.object(store, "take_variant"),
+                  patch.object(store, "read_result", return_value={"outputs": {"text": "a"}}) as cached):
+                def read(row):
+                    return review_queue._screen_context(layout, [row])[0]["test"]["asr"]
+                self.assertEqual(read(take), "lower")
+                cached.return_value = None
+                self.assertEqual(read(take), "unavailable")
+                cached.return_value = {"outputs": {"text": "b"}}
+                with self.assertRaisesRegex(ValueError, "edits"):
+                    read(take)
+                for change in ({"seed": 2}, {"text": "b"}, {"language": "french"}, {"referenceText": "other"}):
+                    with self.assertRaisesRegex(ValueError, "source|conditioning"):
+                        read(dict(take, **change))
+                store.write_json_atomic(arm / "scores.json", dict(scores, runners=dict.fromkeys(models, "different")))
+                with self.assertRaisesRegex(ValueError, "binding"):
+                    read(take)
 
 
 class JapaneseReadoutTests(unittest.TestCase):
@@ -105,7 +173,7 @@ class JapaneseReadoutTests(unittest.TestCase):
 
         models = detail.screen.ASR_MODELS
         generated = {"takeID": "chosen", "outcome": "generated", "durationSeconds": 8.5,
-                     "fastQC": {"writtenOutputVerdict": "warn"}}
+                     "fastQC": {"writtenOutputVerdict": "pass", "instabilityVerdict": "warn", "verdict": "warn"}}
         refused = {"takeID": "other", "outcome": "refused"}
         item = {"request": {"language": "japanese"}, "case": "example", "repeat": 0}
         data = [{"audio": "mock.wav", "takeID": "chosen", "audioSHA256": "a" * 64, "text": "private original"}]
@@ -128,6 +196,8 @@ class JapaneseReadoutTests(unittest.TestCase):
         for arm in ("stable", "candidate"):
             self.assertEqual(group[arm]["firstDraws"], 2)
             self.assertEqual(group[arm]["bothHighByFastQC"], {"warn": 1})
+            self.assertEqual(group[arm]["writtenOutput"], {"pass": 1})
+            self.assertEqual(group[arm]["instability"], {"warn": 1})
             self.assertEqual(group[arm]["models"][models[0]]["kana"]["mean"], 0.1)
             self.assertIsNone(group[arm]["models"][models[1]]["ipa"]["mean"])
             self.assertEqual(group[arm]["models"][models[1]]["language"], {"missing": 1})

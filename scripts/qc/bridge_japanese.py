@@ -77,6 +77,8 @@ def _group(rows: list[dict]) -> dict:
                                           ("aboveFloorSeconds", "longestInteriorSeconds",
                                            "interiorAtLeast350ms", "interiorAtLeast600ms")},
             "fastQC": Counter(r["qc"] for r in generated),
+            "writtenOutput": Counter(r["written"] for r in generated),
+            "instability": Counter(r["instability"] for r in generated),
             "bothHighByFastQC": Counter(r["qc"] for r in generated if r["status"] == "bothHigh"),
             "models": models}
 
@@ -104,7 +106,12 @@ def details(layout: store.Layout, attempts: list[dict], outcomes: dict, takes: d
             samples, rate = read_wav_mono_float(take["audio"])
             row["duration"] = samples.size / rate
             row["activity"] = frame_activity(samples, rate)
-            row["qc"] = qc.get("writtenOutputVerdict") or qc.get("verdict") or "unavailable"
+            # The shipping verdict is the worse of the two sub-verdicts.
+            # A clean file can still contain a slow or unstable generation.
+            for key, field in (("qc", "verdict"), ("instability", "instabilityVerdict"),
+                               ("written", "writtenOutputVerdict")):
+                value = qc.get(field)
+                row[key] = value if value in ("pass", "warn", "fail") else "unavailable"
             valid = _rates(scores[arm][take["takeID"]])
             for index_in_pair, model in enumerate(screen.ASR_MODELS):
                 key = store.take_variant(registry[model], take)

@@ -213,8 +213,22 @@ class LocalReviewTests(unittest.TestCase):
         self.assertEqual(result["strata"]["surveillance"]["bothHigh"]["counts"], {"fn": 1})
         self.assertEqual(result["strata"]["controls"]["bothHigh"]["counts"], {"abstainedAcceptable": 1})
         self.assertEqual(result["strata"]["focused-or-fill"]["ratings"]["unresolved"], 1)
+        self.assertEqual(result["strata"]["surveillance"]["additionalReviews"], {"objectionable": 1, "total": 1})
+        self.assertIsNone(result["strata"]["controls"]["agreement"]["fleissKappa"])
+        self.assertAlmostEqual(result["strata"]["focused-or-fill"]["agreement"]["fleissKappa"], -0.5)
         with self.assertRaises(ValueError):
             review_panel.summarize(items, answers[:2])
+
+    def test_panel_agreement_includes_uncertain_votes_and_unresolved_work(self) -> None:
+        items = {k: {"selection": {"reason": "split"}, "screen": {"asr": "split"}} for k in ("a", "b", "c")}
+        votes = [{"a": "acceptable", "b": "objectionable", "c": vote} for vote in review_panel.CHOICES]
+        report = review_panel.summarize(items, votes)["strata"]["focused-or-fill"]
+        self.assertEqual(report["additionalReviews"], {"acceptable": 1, "objectionable": 1, "unresolved": 1, "total": 3})
+        self.assertAlmostEqual(report["agreement"]["pairAgreement"], 2 / 3)
+        self.assertAlmostEqual(report["agreement"]["fleissKappa"], (54 - 33) / (81 - 33))
+        votes[0]["a"] = "other"
+        with self.assertRaises(ValueError):
+            review_panel.summarize(items, votes)
 
 
 class PrivacyAndBlindingTests(unittest.TestCase):

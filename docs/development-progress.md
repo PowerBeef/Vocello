@@ -25,8 +25,10 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   each included two blinded controls. Both ASR alignments were available
   on all 48 items. Strict coverage still has 922 unresolved decisions among
   2,352 required on 336 Mac takes. The v2 advisory rules cannot qualify a
-  judge from old labels. Of 149 partial pause rows, 109 lacked only the
-  excerpt for a gap under 400 ms. Leave thresholds and gate exits intact.
+  judge from old labels. Of 922 incomplete decisions, 773 lacked a qualified
+  boundary despite complete inputs and 35 also lacked inputs. The remaining
+  114 were qualified pause dimensions. On 109 the gap was under 400 ms.
+  Five had no interior gap. Leave thresholds and gate exits intact.
 - **[Mac comparison](reference/qc.md#december-14-mac-comparison).** The verified
   3.2.1 CLI and optimized 4.0 executable at `043a622f` matched all 24 output
   or refusal outcomes. Each generated repeat matched its original PCM.

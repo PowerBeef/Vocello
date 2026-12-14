@@ -999,8 +999,17 @@ scripts/dev.sh qc multimodal panel --session SESSION
   600 ms. A long gap counts in both totals. With fewer than two active
   frames interior timing is unavailable. Activity includes noise. These
   diagnostics cannot establish true peak, speech presence or audibility.
-- Bound screen scores expose both ASR families. A split straddles the RF-57
-  0.50 boundary. A lower disagreement of at least 0.10 also gets attention.
+- For a scored RF-57 arm, check the plan, voice, reference, text, language,
+  seed and audio against the source. The queue reproduces both edit rates
+  from current-identity cached recognition. A changed input, evaluator or
+  rate stops selection. Missing recognition leaves that prediction unavailable.
+  A split straddles the RF-57 0.50 boundary. A lower disagreement of at
+  least 0.10 also gets attention. `screenGroups` counts planned outcomes
+  by target language and mode, separating cross-language and same-language
+  Clone. `modelLanguage` describes routing on generated outputs.
+  `recognizerLabels` counts whole-file labels matching the target on the
+  reviewed source run, before queue sampling. Two non-target labels may
+  disagree with each other. These counts do not replace the language gate.
   Review Japanese Built-in repeats and cross-language French Clone first.
   Cached alignments keep literal and screen-normalized edits, substitutions,
   omissions, suffix length and digit sequences. A digit mismatch needs review
@@ -1009,9 +1018,11 @@ scripts/dev.sh qc multimodal panel --session SESSION
   similarity separately. Missing values stay unavailable.
 - `shadowPauseScope` separates no gap, unreliable timing, an unavailable
   level, a gap below 400 ms, a missing required excerpt and a measurement.
-  `partialPauseEvidence` counts qualified short gaps with only a missing
-  excerpt separately from detections, unqualified rules and other missing
-  evidence. It never imputes zero. An applicability change needs a new scoring identity,
+  `incompleteCauses` counts each incomplete decision once, separating
+  unqualified dimensions with complete and missing inputs from missing
+  evidence for a qualified detector. `partialPauseEvidence` separates
+  qualified short gaps, no interior gap, detections, unqualified rules
+  and other missing evidence. It never imputes zero. An applicability change needs a new scoring identity,
   refitted thresholds and independent controls. All existing gate exits stand.
 - The 16 kHz mono review copy uses padded FFT resampling. Excess reconstruction
   peak is attenuated. Gain controls need headroom. Keep original files for
@@ -1023,7 +1034,12 @@ scripts/dev.sh qc multimodal panel --session SESSION
   and its opaque WAVs. Record one listed vote per row without changing metadata.
   The loader checks every token and digest. It cannot authenticate people.
   Majority decisions compare both-high and either-high ASR triage on the same
-  examples. Report disagreement, unresolved votes and unavailable predictions.
+  examples. `additionalReviews` counts the extra items flagged by using
+  either recognizer, including unresolved votes. This comparison can change
+  review volume. It does not establish an advantage at equal cost. Report
+  observed pair agreement and nominal Fleiss' kappa separately by stratum,
+  including uncertain as a third choice. Kappa is unavailable when every
+  vote in a stratum falls in a single category.
   Keep the random, focused and control results separate. Blind acceptability
   alone cannot establish script fidelity, delivery compliance or speaker identity.
   Use the existing event qualification command with independently labelled
@@ -1134,6 +1150,9 @@ distances compare two text-derived readings, divided by the expected
 unit count. Insertions can take them above one. These auxiliary measures
 are separate from the bounded character error rate and QC v2 phonetic
 calibration. They cannot verify accent or pronunciation by ear.
+The `fastQC` count uses the overall native verdict. `writtenOutput` and
+`instability` are separate. A file can pass the former while slow speech
+warns on the latter.
 
 - Primary comparison uses the original whole request on eight new draws
   (42–49). Count both recognizers at or above 50% character edits, one at

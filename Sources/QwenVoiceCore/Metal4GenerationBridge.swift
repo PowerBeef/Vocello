@@ -147,7 +147,8 @@ private struct Metal4ParityDigest {
 
 /// One observation stream per generation. The model calls from its dedicated
 /// queue and the preview consumer calls after handoff. Neither waits on an
-/// actor, writes a file or retains PCM on the model queue.
+/// actor or writes a file on the model queue. Only the opt-in diagnostic
+/// comparison retains raw PCM until the decoder hash is collected.
 final class Metal4SynthesisDiagnostics: Sendable {
     private struct State: Sendable {
         var marks: [NativeTelemetryStageMark] = []
@@ -164,6 +165,7 @@ final class Metal4SynthesisDiagnostics: Sendable {
         var ranges: [StartupReliabilityCodecFrameRange] = []
         var rejectionNotes: [String: String] = [:]
         var promptDigest: String?
+        var decoderSamples: [Float] = []
         var historyChanges: [String] = []
         var referencePeakBytes: Int?
         var referenceAllocations = 0
@@ -281,6 +283,14 @@ final class Metal4SynthesisDiagnostics: Sendable {
         #endif
     }
 
+    /// Only the registered diagnostic screen retains a copy of the streamed
+    /// samples, so its raw decoder hash stays comparable with a collected take.
+    func observeRawPCM(_ samples: [Float]) {
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+        if compareSamples { state.withLock { $0.decoderSamples.append(contentsOf: samples) } }
+        #endif
+    }
+
     /// Run once after the staging writer has closed, before AudioSeal or
     /// metadata is added. Missing evidence must hold a comparison, without
     /// changing the product's refusal, cancellation or publication policy.
@@ -291,6 +301,11 @@ final class Metal4SynthesisDiagnostics: Sendable {
         #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
         guard compareSamples else { return [:] }
         let missing = ["metal4Parity": "incomplete"]
+        let raw = result.audio.isEmpty ? state.withLock { current in
+            let samples = current.decoderSamples
+            current.decoderSamples = []
+            return samples
+        } : result.audio
         guard let prompt = state.withLock({ $0.promptDigest }),
               result.prefillSeqLen > 0, result.targetTokenCount >= 0,
               !result.codes.isEmpty, result.codes.allSatisfy({ $0.count == 16 }),
@@ -299,7 +314,7 @@ final class Metal4SynthesisDiagnostics: Sendable {
               result.eosProbabilities.count == result.entropies.count,
               result.entropies.allSatisfy(\.isFinite), result.eosProbabilities.allSatisfy(\.isFinite),
               result.eosSuppressionStartFrame.map({ (0...result.codes.count).contains($0) }) ?? true,
-              result.sampleRate == 24_000, !result.audio.isEmpty, result.audio.allSatisfy(\.isFinite),
+              result.sampleRate == 24_000, !raw.isEmpty, raw.count == result.decodedSampleCount, raw.allSatisfy(\.isFinite),
               let unmarked = try? SamplingTakeEvidence.sha256FileDigest(at: stagingURL) else { return missing }
         var codes = Metal4ParityDigest("codes")
         for group in result.codes { codes.append(group) }
@@ -310,7 +325,7 @@ final class Metal4SynthesisDiagnostics: Sendable {
         introspection.append(result.eosProbabilities)
         introspection.append(result.eosSuppressionStartFrame.map { $0 + 1 } ?? 0)
         var audio = Metal4ParityDigest("decoder")
-        audio.append(result.audio)
+        audio.append(raw)
         var notes = [
             "metal4Parity": "v1", "metal4PromptSHA256": prompt,
             "metal4PrefillRows": String(result.prefillSeqLen),
@@ -651,6 +666,7 @@ enum Metal4GenerationBridge {
         var runawaySilence = RunawaySilenceTracker()
         var previewRejection: NativeRuntimeError?
         var totalFramesWritten: Int64 = 0
+        var receivedSamples = 0
         var chunkSequence: UInt64 = 0
         var seamFrameOffsets: [Int] = []
         var pcmScratch: [Int16] = []
@@ -1179,26 +1195,29 @@ enum Metal4GenerationBridge {
             await item.telemetry.telemetryRecorder?.mark(
                 stage: GenerationStartupBoundary.engineOpened.telemetryStage
             )
+            let retainAudio = !item.synthesisRequest.streaming || item.synthesisRequest.applyWatermark
             let synthResult = try await preview.run(ingress: cancellationIngress) { @concurrent in
                 try await actor.synthesizeSingle(
                     item.synthesisRequest,
                     onAudioChunk: { rawChunk in
                         guard !rawChunk.isEmpty else { return }
+                        if !retainAudio { item.telemetry.observations?.observeRawPCM(rawChunk) }
                         let emittedChunk: GenerationChunk? = try streamStateLock.withLock { state in
                             guard var current = state else { return nil }
+                            // Give the callback sole ownership of the scratch
+                            // arrays, including when the writer throws.
+                            state = nil
+                            defer { state = current }
+                            current.receivedSamples += rawChunk.count
                             current.scratchBuffer.convertLimited(rawChunk, into: &current.pcmScratch)
                             if let runaway = current.runawaySilence.observeChunk(
                                 current.pcmScratch,
                                 streaming: itemStreams,
                                 sampleRate: sampleRate
                             ) {
-                                state = current
                                 throw runaway
                             }
-                            guard !current.pcmScratch.isEmpty else {
-                                state = current
-                                return nil
-                            }
+                            guard !current.pcmScratch.isEmpty else { return nil }
                             if current.totalFramesWritten > 0 {
                                 current.seamFrameOffsets.append(Int(current.totalFramesWritten))
                             }
@@ -1207,7 +1226,7 @@ enum Metal4GenerationBridge {
                             current.totalFramesWritten += Int64(current.pcmScratch.count)
                             let seq = current.chunkSequence
                             current.chunkSequence &+= 1
-                            let chunk = Self.makeStreamingChunk(
+                            return Self.makeStreamingChunk(
                                 generationID: item.generationID,
                                 requestID: item.requestID,
                                 mode: item.request.mode.rawValue,
@@ -1221,13 +1240,12 @@ enum Metal4GenerationBridge {
                                 itemStreams: itemStreams,
                                 suppressesPreview: suppressesPreview
                             )
-                            state = current
-                            return chunk
                         }
                         if let emittedChunk {
                             try preview.send(.chunk(emittedChunk))
                         }
                     },
+                    retainAudio: retainAudio,
                     observer: item.telemetry.observations?.observer(tracking: allocatorStages),
                     bufferObserver: AllocatorStageTracker.bufferObserver([allocatorStages], marking: false),
                     timing: item.telemetry.observations?.timing,
@@ -1251,6 +1269,10 @@ enum Metal4GenerationBridge {
                 throw MLXTTSEngineError.generationFailed("Metal 4 output writer state missing.")
             }
             defer { finalState.writer.discard() }
+
+            guard finalState.receivedSamples == synthResult.decodedSampleCount else {
+                throw MLXTTSEngineError.generationFailed("Decoded and received audio lengths differ.")
+            }
 
             guard finalState.totalFramesWritten > 0 else {
                 if finalState.scratchBuffer.leadingSilenceMetrics.suppressedAllAudio {
@@ -1822,18 +1844,15 @@ enum Metal4GenerationBridge {
                                 "runID=\(signpostCorrelation.runID, privacy: .public) generationID=\(signpostCorrelation.generationID, privacy: .public) takeIndex=\(signpostCorrelation.takeIndex, privacy: .public) cell=\(signpostCorrelation.cell, privacy: .public)"
                             )
                         }
-                        let layout = try WAVDataLayout(contentsOf: stagingURL)
-                        let rawPCM = try layout.readSamples(from: stagingURL)
-                        let markedPCM = try await actor.markPCM(
-                            rawPCM, weightsURL: config.weightsURL,
-                            bufferObserver: AllocatorStageTracker.bufferObserver([allocatorStages], marking: true)
-                        )
-                        try cancellationIngress.checkCancellation()
-                        try AudioPublicationMarker.markStagedWAV(
-                            at: stagingURL,
-                            configuration: config,
-                            transform: { _ in markedPCM }
-                        )
+                        try await AudioPublicationMarker.markWithActor(
+                            at: stagingURL, configuration: config,
+                            checkCancellation: { try cancellationIngress.checkCancellation() }
+                        ) { rawPCM in
+                            try await actor.markPCM(
+                                rawPCM, weightsURL: config.weightsURL,
+                                bufferObserver: AllocatorStageTracker.bufferObserver([allocatorStages], marking: true)
+                            )
+                        }
                     }
                     NativeMemoryPolicyResolver.clearAllocatorCache()
                     allocatorStages.record("after_marking")

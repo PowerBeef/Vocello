@@ -1113,6 +1113,14 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             laterChunkFrames: 3,
             applyWatermark: true
         )
+        // This fixture actually has AudioSeal loaded. Reject stream-only
+        // delivery before the first callback when marking is inline.
+        XCTAssertThrowsError(try synth.synthesize(
+            iclReq, onAudioChunk: { _ in XCTFail("Unexpected unmarked delivery") }, retainAudio: false
+        )) { error in
+            guard case Metal4Error.invalidInput(let reason) = error else { return XCTFail("Missing consumer guard") }
+            XCTAssertTrue(reason.contains("host-side marking"))
+        }
         // Cancel after the first 25 reference frames have committed but before
         // the next priming step. No later take may be needed to release that state.
         let longPrompt = Metal4Qwen3VoiceClonePrompt(
@@ -1993,6 +2001,38 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         XCTAssertEqual(overlapped.audio, nonStream.audio, "Overlapped streaming synthesis must be bit-exact vs non-streaming")
         XCTAssertEqual(streamChunks.count, 4, "Expected 4 streaming chunks (2+2+2+1)")
         XCTAssertEqual(streamChunks.flatMap { $0 }, nonStream.audio)
+        let streamedRequest = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: "Overlap parity", language: "english", mode: .customVoice(speaker: "ryan", instruct: nil),
+            talkerSampling: .greedy(), subtalkerSampling: .greedy(), maxNewTokens: 7, minimumFramesBeforeEOS: 7,
+            streaming: true, firstChunkFrames: 2, laterChunkFrames: 2, applyWatermark: false
+        )
+        var sink: [[Float]] = []
+        let delivered = try synth.synthesize(streamedRequest, onAudioChunk: { sink.append($0) }, retainAudio: false)
+        XCTAssertEqual(sink.map { $0.map(\.bitPattern) }, streamChunks.map { $0.map(\.bitPattern) })
+        XCTAssertTrue(delivered.audio.isEmpty)
+        XCTAssertEqual(delivered.decodedSampleCount, nonStream.audio.count)
+        XCTAssertEqual(delivered.codes, overlapped.codes)
+        XCTAssertEqual(delivered.finishReason, overlapped.finishReason)
+        XCTAssertEqual(delivered.entropies, overlapped.entropies)
+        XCTAssertEqual(delivered.eosProbabilities, overlapped.eosProbabilities)
+        XCTAssertThrowsError(try synth.synthesize(streamedRequest, retainAudio: false))
+        let offline = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: streamedRequest.text, language: streamedRequest.language, mode: streamedRequest.mode,
+            streaming: false, applyWatermark: false
+        )
+        XCTAssertThrowsError(try synth.synthesize(
+            offline, onAudioChunk: { _ in XCTFail("Unexpected delivery") }, retainAudio: false
+        )) { error in
+            guard case Metal4Error.invalidInput(let reason) = error else { return XCTFail("Missing consumer guard") }
+            XCTAssertTrue(reason.contains("stream consumer"))
+        }
+        var callbacks = 0
+        XCTAssertThrowsError(try synth.synthesize(streamedRequest, onAudioChunk: { _ in
+            callbacks += 1
+            if callbacks == 2 { throw CancellationError() }
+        }, retainAudio: false)) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(callbacks, 2)
+        XCTAssertEqual(try synth.synthesize(streamedRequest).audio, nonStream.audio)
 
         // 2. Cancellation firing right after step 4's Talker decode while step 3's pendingMimi is in flight
         // MUST throw CancellationError, discard pendingMimi cleanly, and emit ZERO late chunk past chunk 0!

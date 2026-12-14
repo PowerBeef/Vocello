@@ -182,7 +182,10 @@ public final class Metal4Qwen3Synthesizer {
     }
 
     public struct SynthesisResult: Sendable, Equatable {
+        /// Full waveform by default. Empty for delivery through a stream-only consumer.
         public let audio: [Float]
+        /// Includes every raw frame delivered before any host limiter or leading trim.
+        public let decodedSampleCount: Int
         public let sampleRate: Int
         public let codes: [[Int32]]
         public let entropies: [Float]
@@ -199,6 +202,7 @@ public final class Metal4Qwen3Synthesizer {
 
         public init(
             audio: [Float],
+            decodedSampleCount: Int? = nil,
             sampleRate: Int,
             codes: [[Int32]],
             entropies: [Float],
@@ -214,6 +218,7 @@ public final class Metal4Qwen3Synthesizer {
             totalMilliseconds: Double
         ) {
             self.audio = audio
+            self.decodedSampleCount = decodedSampleCount ?? audio.count
             self.sampleRate = sampleRate
             self.codes = codes
             self.entropies = entropies
@@ -640,15 +645,22 @@ public final class Metal4Qwen3Synthesizer {
 
     /// Synthesizes one take end-to-end (prompt assembly -> Talker + 15-pass CodePredictor -> Mimi
     /// decode -> optional AudioSeal marking).
+    /// Set `retainAudio` to false only when `onAudioChunk` consumes every decoded
+    /// sample, including the tail, and the host handles publication marking.
+    /// The result still reports `decodedSampleCount` and all sampling outcomes.
     public func synthesize(
         _ request: SynthesisRequest,
         onAudioChunk: (([Float]) throws -> Void)? = nil,
+        retainAudio: Bool = true,
         observer: SynthesisObserver? = nil,
         cloneCache: CloneCacheContext? = nil,
         isCancelled: (() -> Bool)? = nil
     ) throws -> SynthesisResult {
         try validateRequest(request)
         if isCancelled?() == true { throw CancellationError() }
+        guard retainAudio || (request.streaming && onAudioChunk != nil && !request.applyWatermark) else {
+            throw Metal4Error.invalidInput("A complete stream consumer and host-side marking are required.")
+        }
 
         let totalStart = ContinuousClock.now
         let stepLog = Metal4Qwen3Signposts.makeStepLog()
@@ -729,6 +741,11 @@ public final class Metal4Qwen3Synthesizer {
         var pendingStreamFrames = 0
         var emittedFirstChunk = false
         var audio: [Float] = []
+        var decodedSamples = 0
+        func collect(_ chunk: [Float]) {
+            decodedSamples += chunk.count
+            if retainAudio { audio.append(contentsOf: chunk) }
+        }
         var prefillDuration = Duration.zero
         var decodeDuration = Duration.zero
         var finishReason: FinishReason = .maximumTokens
@@ -743,7 +760,7 @@ public final class Metal4Qwen3Synthesizer {
             }
             mimiDuration += mStart.elapsed
             observer?.onDecode(codes.count, chunk.count)
-            audio.append(contentsOf: chunk)
+            collect(chunk)
             try onAudioChunk?(chunk)
         }
 
@@ -826,7 +843,7 @@ public final class Metal4Qwen3Synthesizer {
                         }
                         mimiDuration += mStart.elapsed
                         observer?.onDecode(codes.count, chunk.count)
-                        audio.append(contentsOf: chunk)
+                        collect(chunk)
                         pendingStreamFlat.removeAll(keepingCapacity: true)
                         pendingStreamFrames = 0
                         emittedFirstChunk = true
@@ -847,7 +864,7 @@ public final class Metal4Qwen3Synthesizer {
                 }
                 mimiDuration += mStart.elapsed
                 observer?.onDecode(codes.count, tail.count)
-                audio.append(contentsOf: tail)
+                collect(tail)
                 try onAudioChunk?(tail)
             }
         } else if !codes.isEmpty {
@@ -889,6 +906,7 @@ public final class Metal4Qwen3Synthesizer {
         }
         return SynthesisResult(
             audio: audio,
+            decodedSampleCount: request.streaming ? decodedSamples : audio.count,
             sampleRate: config.sampleRate,
             codes: codes,
             entropies: entropies,

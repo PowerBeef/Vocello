@@ -414,6 +414,7 @@ actor Metal4SpeechEngineActor {
     func synthesizeSingle(
         _ request: Metal4Qwen3Synthesizer.SynthesisRequest,
         onAudioChunk: (@Sendable ([Float]) throws -> Void)? = nil,
+        retainAudio: Bool = true,
         observer: Metal4Qwen3Synthesizer.SynthesisObserver? = nil,
         bufferObserver: Metal4Runtime.BufferObserver? = nil,
         timing: Metal4SubmissionProfile? = nil,
@@ -445,6 +446,7 @@ actor Metal4SpeechEngineActor {
             try synth.synthesize(
                 request,
                 onAudioChunk: onAudioChunk,
+                retainAudio: retainAudio,
                 observer: observer,
                 cloneCache: cache,
                 isCancelled: isCancelled

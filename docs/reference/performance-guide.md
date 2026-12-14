@@ -12,6 +12,9 @@ sourceOfTruth:
   - Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/MappedSafetensors.swift
   - config/memory-qualification-policy.json
   - config/toolchain.json
   - scripts/macos_test.sh
@@ -174,6 +177,13 @@ share mixed-precision weights. Inspect prefill and autoregressive decode separat
 The predictor runs 15 steps per audio frame. Measure actual bandwidth, occupancy or CPU
 submission gaps before changing fusion, precision, threadgroup shape or the number of waits.
 
+On Apple10 and newer, single-row Talker decode can use the linear FP16
+specialization for 16 query heads and eight key and value heads of width 128.
+It advances the base address every 512 positions while reading the same
+contiguous history. The eight-way split, accumulation order and all earlier
+positions are preserved. Rotating caches, FP32, batches, other shapes and
+unavailable pipelines retain the general path.
+
 For a kernel edit check dtype, dimensions, offsets, tails, alignment, bounds and resource
 lifetime. Include partial tiles and nonuniform row completion. Compare a single row to that
 same row in a batch with fixed seed and prompt. Run the smallest applicable test first.
@@ -185,12 +195,34 @@ scripts/dev.sh test --metal --only MimiCodecMetal4Tests
 scripts/dev.sh test --metal --only AudioSealMetal4Tests
 ```
 
+After the [measurement preflight](#measurement-and-promotion), use the focused
+installed test to compare the actual specialized entry with a library lacking
+that entry. The test checks encoder selection with a separate altered shader,
+then compares logits and hidden states at each position. For timing, omit the
+first two rounds of each prefix and pair opposite launch orders. This measures
+only the 28-layer forward pass. Keep ordinary generation timings separate.
+
+```sh
+scripts/macos_test.sh --lead-only metal-test --installed --only TalkerMetal4Tests/testPhase0MicrobenchInstalledLinearHistory
+```
+
 ## Memory and device behavior
 
 [`MappedSafetensors`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/MappedSafetensors.swift)
 wraps read-only `MAP_SHARED` mappings without copying weights into new dirty buffers. Mapped
 size, GPU residency, allocated Metal bytes and process `phys_footprint` measure different
 things. Do not sum the app and engine in a single process.
+
+Use tensor names or descriptors obtained from the destination buffer.
+The `gpuAddress(for:)` overloads on mapped and aligned staged tensors both
+throw for incompatible descriptors. A file-relative offset can differ from
+the offset in a page-aligned view. Validate fused offsets in that view too.
+
+For streamed single takes the host counts decoded samples and writes them
+directly to staging. [Exact comparisons](qc.md#exact-metal-4-comparisons) may
+retain the raw waveform for its digest. Measure the ordinary path with parity
+off. The eliminated array holds four bytes per decoded sample. Its logical
+size cannot predict the sampled change in physical footprint.
 
 | Signal | Interpretation |
 | --- | --- |

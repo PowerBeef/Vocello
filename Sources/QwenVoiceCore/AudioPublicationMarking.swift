@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 internal import VocelloMetal4Core
 import VocelloQwen3Core
@@ -89,30 +90,108 @@ public enum AudioPublicationMarker {
             return false
         }
 
-        let layout = try WAVDataLayout(contentsOf: url)
-        let pcm = try layout.readSamples(from: url)
+        let stage = try StagedPCM(at: url)
+        defer { try? stage.handle.close() }
         let marked: [Float]
         if let transform {
-            marked = try transform(pcm)
+            marked = try transform(stage.samples)
         } else {
             marked = try VocelloQwen3AudioMarking.markedPCM(
-                pcm,
+                stage.samples,
                 weightsURL: configuration.weightsURL
             )
         }
-        try layout.writeMarkedSamples(marked, replacing: pcm, to: url)
-
-        try WAVProvenanceChunk.append(
-            toWAVAt: url,
-            software: WAVProvenanceChunk.generatorSoftware(),
-            comment: WAVProvenanceChunk.comment(
-                modelID: configuration.modelID,
-                mode: configuration.mode,
-                createdAt: Date(),
-                watermarkPayload: VocelloQwen3AudioMarking.payload
-            )
-        )
+        try stage.commit(marked, configuration: configuration)
         return true
+    }
+
+    /// Keep exactly one original across the asynchronous actor hop. Nothing
+    /// is written until the complete PCM16 replacement passes every window.
+    @discardableResult
+    static func markWithActor(
+        at url: URL, configuration: AudioMarkingConfiguration,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        checkCancellation: @Sendable () throws -> Void,
+        transform: @Sendable ([Float]) async throws -> [Float]
+    ) async throws -> Bool {
+        guard AudioMarkingPolicy.resolvedEnabled(environment: environment) else { return false }
+        try checkCancellation()
+        let stage = try StagedPCM(at: url)
+        defer { try? stage.handle.close() }
+        let marked = try await transform(stage.samples)
+        try checkCancellation()
+        try stage.commit(marked, configuration: configuration, checkCancellation: checkCancellation)
+        return true
+    }
+
+    private struct StagedPCM {
+        let handle: FileHandle
+        let url: URL
+        let original: stat
+        let layout: WAVDataLayout
+        let samples: [Float]
+
+        init(at url: URL) throws {
+            let fd = unsafe Darwin.open(url.path, O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+            guard fd >= 0 else { throw Self.invalid }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            do {
+                let original = try Self.verified(handle, url)
+                let layout = try WAVDataLayout(handle: handle)
+                guard original.st_size > 0,
+                      layout.dataOffset + UInt64(layout.sampleCount) * 2 <= UInt64(original.st_size) else {
+                    throw Self.invalid
+                }
+                self.handle = handle
+                self.url = url
+                self.original = original
+                self.layout = layout
+                self.samples = try layout.readSamples(from: handle)
+            } catch {
+                try? handle.close()
+                throw error
+            }
+        }
+
+        private static var invalid: MLXTTSEngineError {
+            .generationFailed("The staging WAV is missing, changed or no longer uniquely owned.")
+        }
+
+        private static func verified(_ handle: FileHandle, _ url: URL) throws -> stat {
+            var file = stat()
+            var path = stat()
+            guard unsafe Darwin.fstat(handle.fileDescriptor, &file) == 0,
+                  unsafe Darwin.lstat(url.path, &path) == 0,
+                  file.st_mode & S_IFMT == S_IFREG, file.st_nlink == 1,
+                  file.st_dev == path.st_dev, file.st_ino == path.st_ino,
+                  file.st_size == path.st_size else { throw invalid }
+            return file
+        }
+
+        func commit(
+            _ marked: [Float], configuration: AudioMarkingConfiguration,
+            checkCancellation: @Sendable () throws -> Void = {}
+        ) throws {
+            let raw = try layout.markedBytes(marked, replacing: samples)
+            try checkCancellation()
+            let current = try Self.verified(handle, url)
+            guard current.st_size == original.st_size,
+                  current.st_mtimespec.tv_sec == original.st_mtimespec.tv_sec,
+                  current.st_mtimespec.tv_nsec == original.st_mtimespec.tv_nsec,
+                  current.st_ctimespec.tv_sec == original.st_ctimespec.tv_sec,
+                  current.st_ctimespec.tv_nsec == original.st_ctimespec.tv_nsec else { throw Self.invalid }
+            try handle.seek(toOffset: layout.dataOffset)
+            try handle.write(contentsOf: raw)
+            // Append and synchronize both updates on the same descriptor.
+            try WAVProvenanceChunk.append(
+                to: handle, software: WAVProvenanceChunk.generatorSoftware(),
+                comment: WAVProvenanceChunk.comment(
+                    modelID: configuration.modelID, mode: configuration.mode,
+                    createdAt: Date(), watermarkPayload: VocelloQwen3AudioMarking.payload
+                )
+            )
+            _ = try Self.verified(handle, url)
+        }
     }
 
     /// Appends only the provenance chunk (long-form assembly: the joined PCM
@@ -154,6 +233,11 @@ struct WAVDataLayout {
     init(contentsOf url: URL) throws {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        try self.init(handle: handle)
+    }
+
+    init(handle: FileHandle) throws {
+        try handle.seek(toOffset: 0)
         guard let preamble = try handle.read(upToCount: 12), preamble.count == 12,
               preamble[0 ..< 4].elementsEqual("RIFF".utf8),
               preamble[8 ..< 12].elementsEqual("WAVE".utf8) else {
@@ -194,6 +278,10 @@ struct WAVDataLayout {
     func readSamples(from url: URL) throws -> [Float] {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        return try readSamples(from: handle)
+    }
+
+    func readSamples(from handle: FileHandle) throws -> [Float] {
         try handle.seek(toOffset: dataOffset)
         guard let raw = try handle.read(upToCount: sampleCount * 2),
               raw.count == sampleCount * 2 else {
@@ -211,7 +299,7 @@ struct WAVDataLayout {
 
     /// Validate the exact bytes that will be published. A nonzero Float
     /// delta can disappear when the marker is quantized back to PCM16.
-    func writeMarkedSamples(_ samples: [Float], replacing original: [Float], to url: URL) throws {
+    func markedBytes(_ samples: [Float], replacing original: [Float]) throws -> Data {
         guard sampleCount > 0, samples.count == sampleCount, original.count == sampleCount else {
             throw MLXTTSEngineError.generationFailed("Audio marking requires a complete nonempty waveform.")
         }
@@ -240,10 +328,6 @@ struct WAVDataLayout {
             }
             withValueBytes(of: quantized.littleEndian) { unsafe raw.append(contentsOf: $0) }
         }
-        let handle = try FileHandle(forUpdating: url)
-        defer { try? handle.close() }
-        try handle.seek(toOffset: dataOffset)
-        try handle.write(contentsOf: raw)
-        try handle.synchronize()
+        return raw
     }
 }

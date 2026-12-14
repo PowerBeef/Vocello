@@ -650,7 +650,8 @@ for index, row in enumerate(rows):
         func notes(
             debug: String = "1", enabled: String = "1", prompt: Float? = 1, speaker: Float = 2,
             code: Int32 = 0, audio: Float = 0, width: Int = 16, reference: Int32? = nil,
-            entropy: [Float] = [1, 2], eos: [Float] = [0, 1], suppressedAt: Int? = nil
+            entropy: [Float] = [1, 2], eos: [Float] = [0, 1], suppressedAt: Int? = nil,
+            chunks: [[Float]]? = nil, expectedSamples: Int = 3
         ) -> [String: String] {
             let diagnostics = Metal4SynthesisDiagnostics(
                 clock: .init(), captureRequested: false,
@@ -669,19 +670,26 @@ for index, row in enumerate(rows):
                     prefixCacheHit: false
                 ))
             }
-            return diagnostics.parityNotes(
-                result: .init(
-                    audio: [audio], sampleRate: 24_000, codes: [Array(repeating: code, count: width)],
-                    entropies: entropy, eosProbabilities: eos, finishReason: .endOfSequence, prefillSeqLen: 1,
-                    targetTokenCount: 1, eosSuppressionStartFrame: suppressedAt, prefillMilliseconds: 0, decodeMilliseconds: 0,
-                    mimiMilliseconds: 0, watermarkMilliseconds: 0, totalMilliseconds: 0
-                ),
-                mode: .voiceClone(.init(
-                    speakerEmbedding: [speaker], refCodes: reference.map { Array(repeating: $0, count: 16) },
-                    refFrameCount: reference == nil ? 0 : 1, refText: reference == nil ? nil : "Fixture",
-                    iclMode: reference != nil
-                )), stagingURL: stage
+            for chunk in chunks ?? [] { diagnostics.observeRawPCM(chunk) }
+            let result = Metal4Qwen3Synthesizer.SynthesisResult(
+                audio: chunks == nil ? [audio, -0.5, 0.25] : [],
+                decodedSampleCount: chunks == nil ? nil : expectedSamples,
+                sampleRate: 24_000, codes: [Array(repeating: code, count: width)],
+                entropies: entropy, eosProbabilities: eos, finishReason: .endOfSequence, prefillSeqLen: 1,
+                targetTokenCount: 1, eosSuppressionStartFrame: suppressedAt, prefillMilliseconds: 0, decodeMilliseconds: 0,
+                mimiMilliseconds: 0, watermarkMilliseconds: 0, totalMilliseconds: 0
             )
+            let mode = Metal4Qwen3Synthesizer.SynthesisMode.voiceClone(.init(
+                speakerEmbedding: [speaker], refCodes: reference.map { Array(repeating: $0, count: 16) },
+                refFrameCount: reference == nil ? 0 : 1, refText: reference == nil ? nil : "Fixture",
+                iclMode: reference != nil
+            ))
+            let first = diagnostics.parityNotes(result: result, mode: mode, stagingURL: stage)
+            if chunks != nil, first["metal4Parity"] == "v1" {
+                let second = diagnostics.parityNotes(result: result, mode: mode, stagingURL: stage)
+                XCTAssertEqual(second, ["metal4Parity": "incomplete"])
+            }
+            return first
         }
         XCTAssertEqual(notes(debug: "0"), [:])
         XCTAssertEqual(notes(enabled: "0"), [:])
@@ -697,6 +705,13 @@ for index, row in enumerate(rows):
         XCTAssertEqual(original["metal4ReferenceMetalPeakBytes"], "3072")
         XCTAssertEqual(original["metal4ReferenceMetalAllocations"], "2")
         XCTAssertEqual(notes(), original)
+        let fragments: [[Float]] = [[0, -0.5], [0.25]]
+        XCTAssertEqual(notes(chunks: fragments), original)
+        XCTAssertEqual(notes(enabled: "0", chunks: fragments), [:])
+        XCTAssertNotEqual(notes(chunks: [[0.25], [0, -0.5]])["metal4DecoderSHA256"], original["metal4DecoderSHA256"])
+        for invalid in [notes(chunks: []), notes(chunks: [[0, -0.5]]), notes(chunks: fragments, expectedSamples: 2)] {
+            XCTAssertEqual(invalid, ["metal4Parity": "incomplete"])
+        }
         for invalid in [notes(prompt: nil), notes(prompt: .nan), notes(speaker: .nan),
                         notes(entropy: [1]), notes(eos: [0]), notes(entropy: [1, .infinity]),
                         notes(eos: [0, .nan]), notes(suppressedAt: -1), notes(suppressedAt: 2),

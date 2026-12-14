@@ -20,10 +20,10 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 37 of 40.** Check the Apple10 single-row FP16 linear
-  attention variant in the product and against the fallback. Next reduce
-  streamed audio retention, evaluate sparse batch tails and finish the
-  device tooling. Ask for a fresh wireless window before using the phone.
+- **Metal 4 item 38 of 40.** Check stream-only PCM delivery with a full
+  consumer, a single staged original through AudioSeal, cancellation and
+  exact output. Then evaluate sparse batch tails and device endurance.
+  Ask for a new wireless testing window when the final build is ready.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -419,6 +419,20 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   the Talker forward pass. Keep the current cache allocation, full history
   and reduction order. No lower-tier memory qualification follows from
   these tests.
+- **Item 37, specialized linear attention.** All 113 tests passed on
+  `97cbc99a` in `U08CAi6b`. The production and fallback shaders also ran
+  in `dcUIDpXw` and `ddn4srGn`. All 546 logits and hidden-state comparisons
+  matched. In 504 timed pairs the median change was −1.57% on the GPU and
+  −1.53% elapsed, balancing the two launch orders. At 1,504 positions the
+  changes were −4.10% and −4.01%. The dispatch test selected the specialized
+  entry only for single-row linear FP16 on Apple10 or newer with the measured
+  layout. All 66 ordinary and instrumented requests matched. Against
+  `2185922a`, the three ordinary sets changed by +0.45%, +0.01% and −0.06%
+  in paired median CLI elapsed time. All 29 warm checks in `1515be4d`
+  matched. The three long Clone cases matched both controls at unchanged
+  observed Metal peaks. Ordinary request times moved by −2.69%, −1.77%
+  and +1.47% versus the earlier long controls on `1408f21f`. Keep the
+  bounded specialization. Avoid a general throughput claim.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

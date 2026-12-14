@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-12
+reviewed: 2026-12-14
 summary: System architecture — pure Swift 6 + Metal 4 engine core, the in-process request lifecycle on macOS and iOS, model management, telemetry layers, and the engine invariants each surface must preserve.
 sourceOfTruth:
   - project.yml
@@ -10,6 +10,9 @@ sourceOfTruth:
   - Packages/VocelloMetal4Core/Package.swift
   - Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
+  - Sources/QwenVoiceCore/AudioPublicationMarking.swift
+  - Sources/QwenVoiceCore/WAVProvenanceChunk.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
   - Sources/QwenVoiceCore/NativeCloneSupport.swift
   - Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift
 ---
@@ -513,6 +516,22 @@ trims coalesce so the pressure monitor can process a critical cancellation while
 preview audio. Batch streaming is for the first row. Later rows still write their own audio.
 `QWENVOICE_STREAMING_PREVIEW_DATA=off` requires the internal diagnostics capability and
 `QWENVOICE_DEBUG`. Output is 24 kHz mono Int16 PCM WAV.
+
+For a streamed single take with host-side marking, the bridge consumes every
+decoder callback and requests `retainAudio: false`. Before finalization it checks
+the raw sample count, including the last partial chunk, against
+`SynthesisResult.decodedSampleCount`. The count precedes limiting and leading
+trim. Fast QC checks the staged frame count separately. With parity diagnostics
+enabled the observer keeps the raw samples until it calculates the decoder
+digest. Offline synthesis, inline watermarking and batch results still return
+the waveform. The package defaults to retaining it.
+
+The [publication marker](../Sources/QwenVoiceCore/AudioPublicationMarking.swift)
+keeps one original array and one open descriptor across the AudioSeal actor
+call. It rejects changed, linked or replaced staging files and checks for a
+real PCM16 change in every marking window before writing. It appends provenance
+and synchronizes the same file. The bridge still requires Fast QC and a final
+cancellation check before atomic publication.
 
 ### 4.7 Prewarm
 

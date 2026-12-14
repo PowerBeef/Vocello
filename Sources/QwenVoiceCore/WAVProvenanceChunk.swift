@@ -64,7 +64,10 @@ public enum WAVProvenanceChunk {
     ) throws {
         let handle = try FileHandle(forUpdating: url)
         defer { try? handle.close() }
+        try append(to: handle, software: software, comment: comment)
+    }
 
+    static func append(to handle: FileHandle, software: String, comment: String) throws {
         // Validate the RIFF/WAVE preamble before touching anything.
         try handle.seek(toOffset: 0)
         guard let preamble = try handle.read(upToCount: 12), preamble.count == 12,

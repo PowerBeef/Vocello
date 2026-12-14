@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import XCTest
 
 @testable import QwenVoiceCore
@@ -38,6 +39,94 @@ final class AudioPublicationMarkingTests: XCTestCase {
             modelID: "pro_custom_speed",
             mode: "custom"
         )
+    }
+
+    @MainActor
+    func testMarkingKeepsOneStagedOriginalAcrossSuspension() async throws {
+        let samples = (0..<4_800).map { Int16(truncatingIfNeeded: $0 &* 7) }
+        let first = try makeWAV(samples: samples)
+        let second = try makeWAV(samples: samples)
+        defer {
+            try? FileManager.default.removeItem(at: first)
+            try? FileManager.default.removeItem(at: second)
+        }
+        let reference = try AudioPublicationMarker.markStagedWAV(
+            at: first, configuration: configuration, environment: [:], transform: { $0.map { $0 * 0.5 } }
+        )
+        let asynchronous = try await AudioPublicationMarker.markWithActor(
+            at: second, configuration: configuration, environment: [:], checkCancellation: {}
+        ) { original in
+            await Task.yield()
+            return original.map { $0 * 0.5 }
+        }
+        XCTAssertTrue(reference && asynchronous)
+        let a = try WAVDataLayout(contentsOf: first).readSamples(from: first)
+        let b = try WAVDataLayout(contentsOf: second).readSamples(from: second)
+        XCTAssertEqual(a.map(\.bitPattern), b.map(\.bitPattern))
+        XCTAssertEqual(WAVProvenanceChunk.generationMode(fromWAVAt: second), "custom")
+    }
+
+    @MainActor
+    func testStagingChangesAndCancellationDuringMarkingAbortTheWrite() async throws {
+        for action in ["replaced", "truncated", "sameSize", "cancel"] {
+            let url = try makeWAV(samples: Array(repeating: 100, count: 4_800))
+            defer { try? FileManager.default.removeItem(at: url) }
+            var target = try Data(contentsOf: url)
+            if action == "truncated" { target.removeLast(2) }
+            if action == "sameSize" { target[target.count - 1] ^= 1 }
+            let expected = target
+            let cancel = Mutex(false)
+            do {
+                try await AudioPublicationMarker.markWithActor(
+                    at: url, configuration: configuration, environment: [:],
+                    checkCancellation: { if cancel.withLock({ $0 }) { throw CancellationError() } }
+                ) { samples in
+                    await Task.yield()
+                    switch action {
+                    case "cancel": cancel.withLock { $0 = true }
+                    case "replaced": try expected.write(to: url, options: .atomic)
+                    case "sameSize":
+                        let handle = try FileHandle(forUpdating: url)
+                        defer { try? handle.close() }
+                        try handle.write(contentsOf: expected)
+                        try handle.synchronize()
+                    default: try expected.write(to: url)
+                    }
+                    return samples.map { $0 * 0.5 }
+                }
+                XCTFail("Unexpected mark after \(action)")
+            } catch {
+                XCTAssertEqual(error is CancellationError, action == "cancel")
+            }
+            XCTAssertEqual(try Data(contentsOf: url), expected)
+        }
+    }
+
+    func testMarkingRequiresAnUnsharedRegularStagingFile() throws {
+        let fm = FileManager.default
+        let original = try makeWAV(samples: Array(repeating: 128, count: 4_800))
+        defer { try? fm.removeItem(at: original) }
+        let bytes = try Data(contentsOf: original)
+        let alias = original.appendingPathExtension("alias")
+        let link = original.appendingPathExtension("link")
+        defer {
+            try? fm.removeItem(at: alias)
+            try? fm.removeItem(at: link)
+        }
+        func assertRejected(_ url: URL) {
+            XCTAssertThrowsError(try AudioPublicationMarker.markStagedWAV(
+                at: url, configuration: configuration, environment: [:]
+            ) { samples in
+                XCTFail("A shared staging path reached the transform.")
+                return samples.map { $0 * 0.5 }
+            })
+        }
+        try fm.createSymbolicLink(at: alias, withDestinationURL: original)
+        assertRejected(alias)
+        try fm.linkItem(at: original, to: link)
+        assertRejected(original)
+        assertRejected(link)
+        XCTAssertEqual(try Data(contentsOf: original), bytes)
     }
 
     func testMarksDataChunkThroughTransformAndAppendsProvenance() throws {

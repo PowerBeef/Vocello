@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal reserve-text|ballots|panel|bridge|render-bridge|score-bridge|phonemes|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -427,6 +427,10 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
     from qc import multimodal, multimodal_workflow, review_bridge, review_panel, review_queue
 
     try:
+        if args.action == "bridge-panel":
+            from qc import bridge_panel
+            _print_json(bridge_panel.run(layout, args.original, args.followup, args.step, args.session))
+            return EXIT_OK
         if args.action == "phonemes":
             from qc import bridge_phonemes
             _print_json(bridge_phonemes.analyze(layout, args.session, fill=args.fill_missing,
@@ -707,6 +711,11 @@ def build_parser() -> argparse.ArgumentParser:
     mm = commands.add_parser("multimodal", help="offline report-only multimodal audio QC complement (RF-72)")
     mm_actions = mm.add_subparsers(dest="action", required=True)
     mm_reserve = mm_actions.add_parser("reserve-text", help="screen cached CC0 text without scoring or synthesis")
+    mm_pairs = mm_actions.add_parser("bridge-panel", help="local-only Japanese and French paired listening")
+    mm_pairs.add_argument("--original", required=True)
+    mm_pairs.add_argument("--followup", required=True)
+    mm_pairs.add_argument("--step", choices=("plan", "blind", "fidelity", "report"), default="plan")
+    mm_pairs.add_argument("--session", help="private listening session, omit for plan")
     mm_phones = mm_actions.add_parser("phonemes", help="compare Japanese and French phone sequences on the Mac bridge")
     mm_phones.add_argument("--session", required=True)
     phone_operation = mm_phones.add_mutually_exclusive_group()

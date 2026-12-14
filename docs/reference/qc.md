@@ -18,6 +18,7 @@ sourceOfTruth:
   - scripts/qc/review_bridge.py
   - scripts/qc/bridge_render.py
   - scripts/qc/bridge_analysis.py
+  - scripts/qc/bridge_panel.py
   - scripts/qc/bridge_japanese.py
   - scripts/qc/bridge_phonemes.py
   - config/qc/review-bridge-v1.json
@@ -1214,6 +1215,39 @@ Across eight paired Clone outputs the mean whole-file cosine similarity
 change was +0.0016 and the mean worst-window change was −0.0057. No paired
 late windows were available. Independent listening, unmarked audio and
 population-wide non-regression remain unassessed.
+
+#### Paired local listening
+
+After the host ownership check on a clean commit, run a cache-only preview.
+
+```sh
+scripts/dev.sh qc multimodal bridge-panel --original mac-bridge-dec14-01 --followup mac-japanese-dec14-01
+```
+
+It verifies both renders, all outcomes and current cached scores. For the
+two original Japanese pairs, eight fresh whole requests and both four-pair
+French groups it counts recordings with a three-unit sequence shared by
+both ASRs but absent from the intended text. Units are normalized Japanese
+characters or French words. For Clone, check if the shared sequence also
+appears in the reference transcript. Short or absent hypotheses abstain.
+Equivalent readings, chance overlap and correlated ASR errors are possible.
+Absence of a match cannot exclude copying or a wrong language.
+
+For an authorized private study append `--step blind --session NAME`.
+This creates a fresh local directory in `build/private/qc/bridge-panels/`.
+It contains 24 metadata-free native WAVs, the private key and three
+independently shuffled ballots. Playback paths are relative to the study
+root. Only present a listener's ballot and its audio. Keep the key,
+summaries and Clone audio private. Never send this material to a judge.
+Include both versions of the original Japanese draws, fresh whole sets
+42 and 43, and all eight French pairs. No repeats or substitutions.
+Use listeners competent in both languages. Budget two passes per person.
+
+Once all three blind ballots are complete, reuse the session with
+`--step fidelity` to reveal the script. Use `--step report` after all
+three second ballots. The report compares majorities in stable/candidate
+order within each group and retains unresolved votes. Listener identities
+are unverified. The panel is exploratory and cannot qualify a release.
 
 #### Japanese follow-up
 

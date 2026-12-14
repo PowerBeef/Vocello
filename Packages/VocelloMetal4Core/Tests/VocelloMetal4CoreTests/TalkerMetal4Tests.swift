@@ -770,17 +770,17 @@ final class TalkerMetal4Tests: XCTestCase {
             XCTAssertThrowsError(try Tails.load(kind) { _ in throw CancellationError() }) {
                 XCTAssertTrue($0 is CancellationError)
             }
-            for n in [4, 17, 31, 32, 49, 128, 129, 135, 257] {
+            for n in [4, 17, 31, 32, 49, 128, 212, 273, 288, 289, 300] {
                 XCTAssertNil(tails.finalGroup(rows: n, width: width, columns: columns))
             }
             XCTAssertNil(tails.finalGroup(rows: 8, width: 512, columns: columns))
             XCTAssertNil(tails.finalGroup(rows: 9, width: width, columns: 512))
             let matrix = try packedMatrix(runtime, width: width, columns: columns, q8: kind == "q8", seed: 713)
-            for rows in [5, 9, 32, 33, 40, 41, 48, 49, 100, 129] {
+            for rows in [5, 9, 32, 33, 40, 41, 48, 49, 100, 129, 200, 263, 272, 273, 289] {
                 let active = tails.finalGroup(rows: rows, width: width, columns: columns)
-                if [5, 33, 40, 100].contains(rows) {
+                if [5, 33, 40, 100, 129, 200, 263].contains(rows) {
                     XCTAssertTrue(active === tails.last8)
-                } else if [9, 41, 48].contains(rows) {
+                } else if [9, 41, 48, 272].contains(rows) {
                     XCTAssertTrue(active === tails.last16)
                 } else {
                     XCTAssertNil(active)

@@ -499,8 +499,9 @@ public final class Metal4TalkerEngine {
         }
 
         func finalGroup(rows: Int, width: Int, columns: Int) -> (any MTLComputePipelineState)? {
-            // Bound dispatch overhead to short, wide quantized projections.
-            guard (5 ... 128).contains(rows), width >= 1_024, columns >= 1_024 else { return nil }
+            // Up to eight full groups before the tail. This includes the
+            // measured Clone prefixes without extrapolating to long contexts.
+            guard rows > 4, rows / 32 <= 8, width >= 1_024, columns >= 1_024 else { return nil }
             switch rows % 32 {
             case 1 ... 8: return last8
             case 9 ... 16: return last16

@@ -707,6 +707,108 @@ final class TalkerMetal4Tests: XCTestCase {
         }
     }
 
+    /// Build a test-only second entry point from the same K loop. For <=8
+    /// live rows each SIMD group owns an 8x8 result. For <=16 it owns 8x16.
+    /// All threads still participate in both tile loads and all barriers.
+    private static func promptTail(_ source: String, kind: String) throws -> String {
+        let name = "vocello_talker_\(kind)_gemm_tiled_f32"
+        let original = try TestMetal4Runtime.kernel(name, in: source).replacingOccurrences(of: name, with: name + "_tail")
+        var edits = 0
+        let lines = original.components(separatedBy: "\n").map { line -> String in
+            if line.contains("const uint sgRow =") {
+                edits += 1
+                return """
+                    const uint rowsLeft = p.rows - rowBase;
+                    const uint sgRow = rowsLeft <= 8u ? 0u : (sgid >> 1) * (rowsLeft <= 16u ? 8u : 16u);
+                """
+            }
+            if line.contains("const uint sgCol =") {
+                edits += 1
+                return "    const uint sgCol = rowsLeft <= 8u ? sgid * 8u : (sgid & 1u) * 16u;"
+            }
+            guard line.contains("simdgroup_") else { return line }
+            if line.contains("(a1,") || line.contains("(acc10,") || line.contains("(acc11,") {
+                edits += 1
+                return "if (rowsLeft > 16u) " + line
+            }
+            if line.contains("(b1,") || line.contains("(acc01,") {
+                edits += 1
+                return "if (rowsLeft > 8u) " + line
+            }
+            return line
+        }
+        guard edits == 10 else { throw Metal4Error.invalidInput("Unrecognized tiled linear kernel.") }
+        let dynamic = lines.joined(separator: "\n")
+        // Also try a separate final group. The base dispatch covers only
+        // complete rows. These two entry points have no per-tile branch.
+        let split = try [8, 16].map { height in
+            let row = "const uint rowBase = tgid.y * 32u;"
+            let last = "const uint rowsLeft = p.rows - rowBase;"
+            guard dynamic.contains(row), dynamic.contains(last) else {
+                throw Metal4Error.invalidInput("Missing row bounds for split projection.")
+            }
+            return dynamic
+                .replacingOccurrences(of: name + "_tail", with: name + "_last\(height)")
+                .replacingOccurrences(of: row, with: "const uint rowBase = (p.rows / 32u) * 32u;")
+                .replacingOccurrences(of: last, with: "constexpr uint rowsLeft = \(height)u;")
+        }
+        return ([dynamic] + split).joined(separator: "\n")
+    }
+
+    func testPhase0MicrobenchPromptTail() throws {
+        let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { source in
+            try ["q4", "q8"].map { try Self.promptTail(source, kind: $0) }.joined(separator: "\n")
+        }
+        for (width, columns, q8) in [(2_048, 2_048, true), (6_144, 2_048, false), (1_024, 1_013, false)] {
+            let matrix = try packedMatrix(runtime, width: width, columns: columns, q8: q8, seed: 717)
+            let kind = q8 ? "q8" : "q4"
+            let name = "vocello_talker_\(kind)_gemm_tiled_f32"
+            let edge = !columns.isMultiple(of: 32)
+            let bias = try runtime.makeSharedBuffer(copying: (0..<columns).map { Float($0 % 5) / 128 })
+            // Includes all nine first-frame shapes observed in the 29-request
+            // matrix, plus boundaries on either side of each proposed cut.
+            for rows in [5, 8, 9, 16, 17, 31, 32, 33, 36, 37, 40, 41, 48, 49, 64, 65, 80, 97, 99, 100, 200, 212, 257, 263] {
+                try autoreleasepool {
+                    let x = try runtime.makeSharedBuffer(copying: (0..<(width * rows)).map { Float(($0 * 67) % 331 - 163) / 64 })
+                    let residual = try runtime.makeSharedBuffer(copying: (0..<(columns * rows)).map { Float($0 % 11) / 128 })
+                    let y = try runtime.makeSharedBuffer(byteCount: columns * rows * 4)
+                    let params = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerLinearParams(
+                        rows: UInt32(rows), inFeatures: UInt32(width), outFeatures: UInt32(columns),
+                        groupSize: 64, flags: edge ? 13 : 8
+                    ))
+                    let fields: [any MTLBuffer] = [x] + matrix + [bias, y, residual, params]
+                    var arms = try ["", "_tail"].map { suffix in
+                        let pass = try Pass(runtime, name + suffix, fields, width: (columns + 31) / 32,
+                                            rows: (rows + 31) / 32, threads: 128)
+                        return Arm(name: suffix.isEmpty ? "full" : "tail", passes: [pass], outputs: [y])
+                    }
+                    let remaining = rows % 32
+                    if (1 ... 16).contains(remaining) {
+                        let groups = (columns + 31) / 32
+                        var passes: [Pass] = []
+                        if rows >= 32 {
+                            passes.append(try Pass(runtime, name, fields, width: groups, rows: rows / 32, threads: 128))
+                        }
+                        let last = name + (remaining <= 8 ? "_last8" : "_last16")
+                        // Disjoint output rows. Preserve the barrier at the beginning of each repeat.
+                        passes.append(try Pass(runtime, last, fields, width: groups, threads: 128,
+                                               barrierBefore: passes.isEmpty))
+                        arms.append(Arm(name: "split", passes: passes, outputs: [y]))
+                    }
+                    // Each alternative must run both before and after the
+                    // reference. A three-way reversal fixes the middle arm.
+                    for arm in arms.dropFirst() {
+                        try TestMetal4Runtime.compare(
+                            runtime, label: "tile_\(arm.name)_\(kind)_\(width)x\(columns)_\(rows)",
+                            arms: [arms[0], arm],
+                            repeats: edge ? 1 : max(2, 16 / ((rows + 31) / 32)), pairs: edge ? 1 : 5
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Synthetic Fixture A (1.7B-Style Hybrid Q8/Q4 + MTP + BF16)
 
     func testSyntheticTalkerWithMTPMatchesMLXCPUGoldenAndAQ04() throws {

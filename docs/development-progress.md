@@ -20,10 +20,10 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 32 of 40.** Compare bounded first-projection advice
-  against demand paging in counterbalanced pairs. Account for the cost of
-  the hint and consumer. Keep host policy unchanged until the evidence
-  supports it. Next are prompt tails, preview, memory, batching and device
+- **Metal 4 item 33 of 40.** Measure a smaller final tile and a separate
+  final dispatch against the existing 32-row kernel. Preserve all real
+  rows, K ordering, bias, residual and activation. Use observed lengths and
+  boundary cases, then continue with preview, memory, batching and hardware
   qualification. Ask for a fresh wireless phone window.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
@@ -354,6 +354,15 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   single path. The 66 fixed Mac requests matched. Paired median elapsed
   changes were within 0.33% and first audio varied by direction. Count
   fewer unused states on single requests without claiming a startup gain.
+- **Item 32, no additional page advice.** `71b627bb` compared 24
+  counterbalanced fresh mappings on the Mac in `e8agZX60`, `kX2w2XtH` and
+  `DaCfVITd`. A 4,734,976-byte hint for the first projections saved time
+  on 12 of 24 pairs. The median paired cost to first generated code grew
+  by 0.17 ms. Task faults rose by 289 at the median with no fall in page-ins.
+  All first codes matched. All 27 hinted trials including warmups used the
+  projections. The existing wake already covers these ranges. Keep new
+  mappings demand-paged. This shared file-cache test cannot establish
+  cold-boot cost, energy or behavior on a lower-tier device.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

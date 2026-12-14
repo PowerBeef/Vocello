@@ -198,7 +198,7 @@
         "iphone"
       ],
       "updated": "2026-12-14",
-      "notes": "Vocello 4.0.0 build 37 and draft notes are in place. Public stable stays 3.2.1. The Dec 12–13 review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. CI 49216768352 and rehearsal 49216768231 passed on 3e790918. The wireless comparisons belong to 1b16079d. Keep the iOS hardware floor. See docs/development-progress.md. Exact-source Mac and iPhone qualification, the purchase check after local StoreKitTest cleanup, authorized model delivery checks and independent QC calibration remain open. No release or tag approval. Item 31 at e4c4ee99 now delays ten verified batch-only states. All 66 requests matched with no clear startup change. Item 32 measures the cost, benefit and safety of a selective projection hint on fresh mappings."
+      "notes": "Vocello 4.0.0 build 37 and draft notes are in place. Public stable stays 3.2.1. The Dec 12–13 review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. CI 49216768352 and rehearsal 49216768231 passed on 3e790918. The wireless comparisons belong to 1b16079d. Keep the iOS hardware floor. See docs/development-progress.md. Exact-source Mac and iPhone qualification, the purchase check after local StoreKitTest cleanup, authorized model delivery checks and independent QC calibration remain open. No release or tag approval. Item 32 at 71b627bb ruled out extra first-projection advice on this Mac. Preserve demand paging. Item 33 compares smaller tiles using actual prefill lengths before preview, memory and hardware checks."
     },
     {
       "id": "RF-06",

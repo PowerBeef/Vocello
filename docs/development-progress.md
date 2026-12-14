@@ -20,18 +20,19 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4, all 40 decisions recorded.** The optimized Mac build
-  at `043a622f` matched all 672 outcomes and the 165 benchmark and
-  long-input controls. The next device work needs a fresh wireless
-  iPhone 17 Pro window. Check the same four cold cases, parity and
-  [playback margins](reference/ios-device-testing.md#live-preview-timing).
-  Reserve the [endurance run](reference/ios-device-testing.md#local-endurance-measurements)
-  separately. Leave Auto-Lock on. Use a fresh iOS UI generation baseline
-  at measurement version 5 because the playback probe runs during the
-  measured interval. The local endurance and tokenizer checks leave
-  the published headless measurements unchanged. The 15 Pro, a designated regular
-  15, playback, pressure recovery, energy and distribution still need
-  independent evidence. Keep the public hardware floor unchanged.
+- **Metal 4, all 40 decisions recorded.** Mac `043a622f` matched
+  672 outcomes and 165 performance controls. Wireless iPhone 17 Pro
+  checks at `a29a6bae` covered all four cold cases, diagnostics, retained
+  memory, [speaker playback](reference/ios-device-testing.md#live-preview-timing)
+  and one [sustained sequence](reference/ios-device-testing.md#local-endurance-measurements).
+  All 63 requests completed. The 41 long takes repeated the same
+  marked audio. Warm p95 RTF was 0.729. The final ten took 33.3%
+  longer than the first ten warm takes. iOS reported a serious thermal
+  state during 22 takes. No further 17 Pro run is queued.
+  Keep the playback schedule and the public hardware floor. The
+  iPhone 15 Pro and a designated regular iPhone 15 still need
+  separate physical evidence, including sustained runs, playback,
+  pressure recovery, energy, quality and distribution checks.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -583,6 +584,64 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   footprint from 520 to 468 MiB and kernel peak from 522 to 500 MiB.
   These are overlapping measures. No acoustic, energy, release or new
   physical device qualification follows from this Mac comparison.
+- **Wireless iPhone 17 Pro at `a29a6bae`.** The four ordinary cold
+  cases were Built-in Voice `df706f11`, Voice Design `8f3ed481`,
+  transcript Clone `76685163` and speaker-only Clone `36af9ae1`. Both
+  Clone cases used the same synthetic enrollment. All four agreed with
+  `1c7e8ef9` and `1b16079d` on the request, group count, 1,120,320
+  marked samples in total, Fast QC and EOS. Peak sampled process charges
+  were 205, 211, 243 and 206 MiB. Metal peaks were 1,784, 1,790, 1,962
+  and 1,808 MiB. These measures overlap. The first Built-in Voice preview
+  arrived at 2,475 ms versus 2,321 ms on the original build. The other
+  three arrived earlier. One cold take per case cannot establish a trend.
+- **On-device diagnostics.** All ten parity fields in `bd9d27e0`
+  matched `31ddfca6`. Feedback `83669ee5` and counters `06928a1a`
+  covered 148 of 148 submissions each and all ten selected counter
+  frames. Median decode GPU time was 28.56 ms with feedback. The
+  28.81 ms CPU wait overlaps GPU work. The counter medians were
+  15.28 ms for Talker, 0.095 ms for sampling and 13.27 ms for the
+  predictor. The three instrumented takes reproduced the ordinary
+  Built-in Voice output. Use ordinary runs for performance comparisons.
+- **Retained memory.** All nine requests in `92a3e70b` passed.
+  Both retention gates measured zero maximum positive growth relative
+  to the first end reading in each mode. The highest sampled charge was
+  314.19 MiB on warm Clone. It ended at 184.11 MiB. The peak Metal
+  allocation across the run was 2,001.36 MiB. There were no pressure
+  events. `BKL-97` records the remaining transfer overhead.
+- **Live speaker playback.** In focused XCUITest `6d1d16a9`, the six
+  Built-in Voice and Voice Design streams together queued all 44
+  published chunks with zero reported underruns or continuity failures.
+  All four named screenshots were reviewed. In the
+  [stress replay](reference/ios-device-testing.md#live-preview-timing),
+  two chunks would start playback 570–589 ms earlier. Five margins were
+  negative and the sixth was just +1.4 ms. Applying the same stress
+  from each actual three-chunk schedule left 1,323–1,336 ms. Keep the
+  start policy. The simulations do not measure audible onset. Use a
+  new measurement version 5 baseline for future published iOS UI
+  generation comparisons. This focused result stayed local.
+- **Sustained Built-in Voice.** Local run `b110b0e0` completed one
+  cold and 40 consecutive warm requests in 1,598.64 seconds with
+  Auto-Lock enabled. Each 900-character request produced 766 groups
+  and identical marked PCM (1,470,720 samples, 61.28 s). All reached
+  EOS and passed Fast QC. The device recorded each output digest and
+  the Mac verified the final retained WAV. All 63 wireless requests passed
+  the marking peak checks. There were no memory pressure events.
+  No result was published.
+- **Sustained timing.** The request clock includes generation and
+  telemetry sync. Warm median, p95 and maximum RTF were 0.656, 0.729
+  and 0.742. The first and last ten warm takes averaged 33.03 s and
+  44.02 s. Decode accounted for 10.53 s of the 10.99 s increase.
+  Peak thermal states were nominal for seven takes, fair for twelve
+  and serious for 22. There was no critical reading. Peak sampled
+  process charge was 394.27 MiB. Minimum reported headroom was
+  5,749.73 MiB. This single headless sequence establishes neither
+  energy cost nor sustained speaker performance on older devices.
+- **Cross-device limit.** Mac control `32f36a30` at `043a622f` and the
+  last phone WAV matched on length, generated group count, chunk
+  count, EOS and both Fast QC verdicts. The model identifiers and
+  manifest digests differed. Sixteen of 1,470,720 signed PCM16 samples
+  differed by one step each. Keep this observation outside same-device
+  parity and independent accuracy qualification.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

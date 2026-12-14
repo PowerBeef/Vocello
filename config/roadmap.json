@@ -198,7 +198,7 @@
         "iphone"
       ],
       "updated": "2026-12-14",
-      "notes": "Vocello 4.0.0 build 37 and draft notes are in place. Public stable stays 3.2.1. The Dec 12–13 review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. CI 49216768352 and rehearsal 49216768231 passed on 3e790918. The wireless comparisons belong to 1b16079d. Keep the iOS hardware floor. See docs/development-progress.md. Exact-source Mac and iPhone qualification, the purchase check after local StoreKitTest cleanup, authorized model delivery checks and independent QC calibration remain open. No release or tag approval. All 40 Metal audit items have decisions. On the M6 at 043a622f both primary comparisons passed. Two seeds reproduced 671 exact outputs, 58 warnings and one verified refusal. All 165 Mac benchmark and long cases matched. Warm streaming and whole-file elapsed times fell 6.87% and 7.23% at the paired median. Cold Design starts were mixed. Next verify the current wireless engine, playback and endurance in agreed device windows."
+      "notes": "Vocello 4.0.0 build 37 and draft notes are in place. Stable stays 3.2.1. The Dec 12–13 review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. CI 49216768352 and rehearsal 49216768231 passed on 3e790918. All 40 Metal items have decisions. On M6 at 043a622f two seeds reproduced 671 exact outputs, 58 warnings and one refusal. All 165 Mac benchmark and long cases matched. Warm streaming and whole-file median paired times fell 6.87% and 7.23%. Wireless iPhone 17 Pro at a29a6bae completed 63 takes. Cold outputs matched both controls. Keep current playback. Five of six two-chunk simulations ran short. Sustained b110b0e0 repeated the same audio 41 times in 26 min 39 s. Warm p95 RTF was 0.729. The final ten took 33.3% longer than the first ten warm requests. iOS reported serious thermal state on 22 takes. Keep the hardware floor. See docs/development-progress.md. Exact-source qualification, older devices, pressure recovery, energy, independent QC, purchase after StoreKitTest cleanup and authorized model delivery checks remain open. No release or tag approval."
     },
     {
       "id": "RF-06",
@@ -1771,10 +1771,10 @@
     {
       "id": "BKL-97",
       "plan": "post-3-0-backlog-2026-10",
-      "title": "Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench",
+      "title": "Limit wireless benchmark transfers to required diagnostics",
       "status": "parked",
       "blockedBy": [],
-      "gate": "scripts/ios_device.sh cmd_bench pulls --subtree engine --subtree app after the diagnostics sentinel (matching cmd_lang_bench), covered by a unit test and verified on a physical iPhone bench run.",
+      "gate": "Test both the per-run mirror and the engine and app fallback in ios_device.sh cmd_bench. In memory qualification, transfer only the current run and its required dependencies. Verify all nine rows, outputs, sidecars and failure evidence on a physical iPhone.",
       "sourceOfTruth": [
         "scripts/ios_device.sh"
       ],
@@ -1782,9 +1782,9 @@
         "mac",
         "iphone"
       ],
-      "updated": "2026-12-09",
-      "unparkWhen": "After 3.2.1 closes, before the next iPhone engine qualification pass.",
-      "notes": "Found 2026-12-09 during exact-tag v3.2.1-ios.3 qualification: IOSDeviceDiagnosticsRunner writes engine/generations.jsonl to pullableRoot/engine/ while cmd_bench only pulled the run directory; cmd_lang_bench already pulls both subtrees."
+      "updated": "2026-12-14",
+      "unparkWhen": "With the next change to wireless benchmark collection.",
+      "notes": "The missing telemetry pull found during 3.2.1 qualification was added in 16e192f0. With the current mirror, cmd_bench uses the rows beside the sentinel and falls back to the shared engine and app subtrees when engine rows are absent. Wireless df706f11 at a29a6bae exercised the mirror. Memory run 92a3e70b retrieved 140.78 MiB for a 3.45 MiB run directory. Preserve the shared data required to validate the run and retain failures."
     },
     {
       "id": "BKL-98",

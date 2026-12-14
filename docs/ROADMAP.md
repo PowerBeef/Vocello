@@ -66,7 +66,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: At the keyboard)
 - `BKL-95` (parked) Replace residual try! default decodes and as! layer casts in VocelloQwen3Core
 - `BKL-96` (parked) Modularize publish_benchmark_history.py and benchmark_history.py
-- `BKL-97` (parked) Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench (also: iPhone)
+- `BKL-97` (parked) Limit wireless benchmark transfers to required diagnostics (also: iPhone)
 - `BKL-98` (parked) Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest
 - `BKL-99` (parked) Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad (also: iPhone)
 - `BKL-100` (parked) Show the complete iPhone pacing advisory beside Generate again (also: iPhone)
@@ -151,7 +151,7 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `BKL-60` (parked) Studio's install request is dropped while the model's status is still checking
 - `BKL-69` (parked) The iPhone frame-health lane's player scenarios open whatever take is newest in History
 - `BKL-89` (parked) The iPhone Settings reveal cannot scroll a page whose only free text is its title
-- `BKL-97` (parked) Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench (also: Mac, remotely)
+- `BKL-97` (parked) Limit wireless benchmark transfers to required diagnostics (also: Mac, remotely)
 - `BKL-99` (parked) Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad (also: Mac, remotely)
 - `BKL-100` (parked) Show the complete iPhone pacing advisory beside Generate again (also: Mac, remotely)
 - `BT-06` (parked) Timing attribution, profiles and device-lane observers (also: Mac, remotely)
@@ -587,7 +587,7 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-93` | parked | Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads | — |
 | `BKL-95` | parked | Replace residual try! default decodes and as! layer casts in VocelloQwen3Core | — |
 | `BKL-96` | parked | Modularize publish_benchmark_history.py and benchmark_history.py | — |
-| `BKL-97` | parked | Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench | — |
+| `BKL-97` | parked | Limit wireless benchmark transfers to required diagnostics | — |
 | `BKL-98` | parked | Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest | — |
 | `BKL-99` | parked | Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad | — |
 | `BKL-100` | parked | Show the complete iPhone pacing advisory beside Generate again | — |
@@ -700,9 +700,9 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
   gate: scripts/publish_benchmark_history.py (~5,205 lines) and scripts/benchmark_history.py (~4,803 lines) are split into focused tested modules under scripts/lib/ with no schema or output drift and their full pytest suites passing.
   unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock.
 
-- **`BKL-97`** (parked) — Pull engine and app diagnostic subtrees in ios_device.sh cmd_bench.
-  gate: scripts/ios_device.sh cmd_bench pulls --subtree engine --subtree app after the diagnostics sentinel (matching cmd_lang_bench), covered by a unit test and verified on a physical iPhone bench run.
-  unparkWhen: After 3.2.1 closes, before the next iPhone engine qualification pass.
+- **`BKL-97`** (parked) — Limit wireless benchmark transfers to required diagnostics.
+  gate: Test both the per-run mirror and the engine and app fallback in ios_device.sh cmd_bench. In memory qualification, transfer only the current run and its required dependencies. Verify all nine rows, outputs, sidecars and failure evidence on a physical iPhone.
+  unparkWhen: With the next change to wireless benchmark collection.
 
 - **`BKL-98`** (parked) — Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest.
   gate: .github/workflows/promote-release.yml runs on ubuntu-latest (pinned Python and gh, no Xcode dependency), passes scripts/supply_chain_contract.py and scripts/release_source_contract.py, and promotes a rehearsal or release cleanly.

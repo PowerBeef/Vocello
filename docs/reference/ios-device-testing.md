@@ -1,7 +1,7 @@
 ---
 status: active
 owner: ios
-reviewed: 2026-12-13
+reviewed: 2026-12-14
 summary: iOS physical-device testing — deterministic compile lanes, device preparation, explicit XCUITest lanes (smoke, candidate rows, purchase, control audit, perf), pause and resume, headless diagnostics and retained evidence.
 sourceOfTruth:
   - Tests/VocelloiOSUITests/VocelloiOSSmokeUITests.swift
@@ -253,9 +253,14 @@ timeout is 5,400 seconds.
 Leave Auto-Lock enabled. The app holds its existing long-form activity
 through the repeat sequence and releases it on success, error or cancellation.
 The system setting stays unchanged.
-Each take includes publication and telemetry sync. The monotonic
-`sequenceSeconds` includes preparation and file checks between takes.
-`warmSeconds` only counts the 40 warm requests. Check `audioSecondsPerTake`,
+
+Use the device's `wallSeconds` for endurance RTF. The clock starts just
+before the generation call and includes publication, timeline completion
+and telemetry sync. Divide by that take's audio duration. The ordinary
+[engine RTF](performance-guide.md) removes model load and mode preparation
+and ends at the final WAV write. Keep the two series separate.
+`sequenceSeconds` spans the full loop, including the output checks between
+takes. `warmSeconds` only counts the 40 warm requests. Check `audioSecondsPerTake`,
 `codesPerTake` and `normalizedTargetTextCharacters` for the work completed.
 Keep failed or refused attempts, partial telemetry and the original seed. Never
 insert a substitute. A missing take or changed request, generated group count,
@@ -272,7 +277,11 @@ wall-time/audio-time ratios. Inspect the first and last ten, start, sampled
 worst and end thermal readings for each take,
 pressure events, QC warnings and worst case separately. The local evidence
 validator checks completeness and repeatability. Even a valid run can be slow.
-Compare the same fixture's digests across builds as well.
+For example, a rise in the last ten takes can accompany a change in thermal
+state while the p95 stays under the target. Report both. The app records
+per-take file and PCM digests. The local run retains only the last WAV.
+Compare the same fixture's digests across builds as well. Check model and
+manifest identity before making an exact comparison.
 
 For the proposed lower tier, target warm p95 at or below 0.8 in repeated
 20–30 minute sessions and require positive playback margins. Check actual

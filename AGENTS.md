@@ -115,6 +115,9 @@ version. `config/roadmap.json` and `config/roadmap-archive.json` own work (`road
   RF-72 Gemini 4 Neon is a separate report-only protocol outside Fast QC and `SCORING_SOURCES`.
   Block personal audio. Never substitute a Codex judgment for its receipts or claim human
   listening from automated scores. See [Audio QA](docs/reference/tooling-and-evidence.md).
+  For an exact Metal 4 comparison, [verified score reuse](docs/reference/qc.md#exact-metal-4-comparisons)
+  avoids rerunning evaluators on unchanged audio. Regenerate every candidate take.
+  Scope release evidence with [the testing runbook](docs/reference/testing-runbook.md#keep-the-feedback-loop-short).
 - **Website** (`website/`): React 19 + Vite SSR/prerender, Playwright acceptance, Vercel Git deploy
   (`website/AGENTS.md`).
 

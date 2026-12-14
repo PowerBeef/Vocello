@@ -1,7 +1,8 @@
+import CryptoKit
 import Foundation
 import Metal
 import Synchronization
-import VocelloMetal4Core
+@testable import VocelloMetal4Core
 import XCTest
 
 final class Qwen3SynthesizerMetal4Tests: XCTestCase {
@@ -70,6 +71,153 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             throw XCTSkip("Metal 4 GPU device unavailable in this environment.")
         }
         return try TestMetal4Runtime.make(device: device)
+    }
+
+    /// Installed weights, deterministic synthetic tokens, sampled frames and the production FP16
+    /// matrix + FP32 auxiliary decoder. This is a shape control, never a speech-quality result.
+    func testRealInstalledProductionMimiAndPredictorReplay() throws {
+        let model = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/QwenVoice/models/Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn")
+        guard FileManager.default.isReadableFile(atPath: model.appendingPathComponent("model.safetensors").path) else {
+            throw XCTSkip("Installed CustomVoice stack unavailable.")
+        }
+        let runtime = try requireMetal4Runtime()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let precision = Metal4MimiDecoder.WeightPrecision.derivedFP16Cache(directoryURL: dir)
+        try autoreleasepool {
+            let cold = try Metal4MimiDecoder(
+                weightsURL: model.appendingPathComponent("speech_tokenizer/model.safetensors"),
+                runtime: runtime, weightPrecision: precision
+            )
+            XCTAssertFalse(cold.derivedFP16CacheHit)
+        }
+        let synth = try Metal4Qwen3Synthesizer(
+            modelDirectory: model, tokenizer: SyntheticChatTokenizer(vocabSize: 64), runtime: runtime,
+            options: .init(kvCachePrecision: .fp16, mimiDecoderWeightPrecision: precision)
+        )
+        XCTAssertTrue(synth.mimiDecoder.derivedFP16CacheHit)
+        XCTAssertFalse(synth.mimiDecoder.retainsSourceMapping)
+        let cache = try XCTUnwrap(synth.mimiDecoder.derivedFP16CacheFileURL)
+        XCTAssertTrue(cache.lastPathComponent.hasPrefix("mimi-dec-fp16-v2-"))
+        let seed: UInt64 = 19_790_615
+        let request = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: String(repeating: "0123456789", count: 4), language: "english",
+            mode: .customVoice(speaker: "ryan", instruct: nil),
+            talkerSampling: .init(seed: seed),
+            subtalkerSampling: .init(seed: seed &+ 0x9E37_79B9_7F4A_7C15),
+            maxNewTokens: 76, minimumFramesBeforeEOS: 76,
+            streaming: true, firstChunkFrames: 7, laterChunkFrames: 14
+        )
+        let result = try synth.synthesize(request)
+        XCTAssertEqual(result.finishReason, .maximumTokens)
+        guard result.codes.count == 76, result.codes.allSatisfy({ $0.count == 16 }) else {
+            return XCTFail("Expected 76 complete generated groups.")
+        }
+        let flat = result.codes.flatMap { $0 }
+        print("[PRODUCTION_CODES] frames=76 width=16 seed=\(seed) sha256=\(digest(flat))")
+        try checkPredictor(synth, request: request, fused: result.codes[0])
+        try checkProductionDecoder(synth, codes: flat, streamed: result.audio)
+    }
+
+    private func digest<T: BitwiseCopyable>(_ values: [T]) -> String {
+        var hasher = SHA256()
+        values.withUnsafeBytes { bytes in
+            unsafe hasher.update(bufferPointer: bytes)
+        }
+        return hasher.finalize().map { byte in
+            (byte < 16 ? "0" : "") + String(byte, radix: 16)
+        }.joined()
+    }
+
+    private func checkPredictor(
+        _ synth: Metal4Qwen3Synthesizer, request: Metal4Qwen3Synthesizer.SynthesisRequest, fused: [Int32]
+    ) throws {
+        let prompt = try synth.promptAssembler.assembleCustomVoice(
+            text: request.text, language: request.language, speaker: "ryan", instruct: nil,
+            textConditioningMode: request.textConditioningMode
+        )
+        let talker = synth.talker
+        talker.resetState()
+        defer { talker.resetState() }
+        let forward = try talker.talkerForward(inputEmbeddings: prompt.inputEmbeddings, seqLen: prompt.seqLen)
+        func predict() throws -> [Int32] {
+            try talker.runCodePredictor(
+                talkerHidden: forward.lastHidden, code0: fused[0], sampling: request.subtalkerSampling, stepIndex: 0
+            )
+        }
+        let oracle = Array(fused.dropFirst())
+        XCTAssertEqual(try predict(), oracle)
+        var timings: [Duration] = []
+        for _ in 0 ..< 16 {
+            let start = ContinuousClock.now
+            let codes = try predict()
+            timings.append(start.duration(to: .now))
+            XCTAssertEqual(codes, oracle)
+        }
+        // Includes host copies, validation, submission and wait. Never subtract from the fused frame.
+        print("[PREDICTOR_ISOLATED] passes=15 policy=sampled step=0 repeats=16 wallUpperMedian=\(timings.sorted()[8])")
+    }
+
+    private func checkProductionDecoder(
+        _ synth: Metal4Qwen3Synthesizer, codes: [Int32], streamed: [Float]
+    ) throws {
+        let decoder = synth.mimiDecoder
+        let samples = decoder.configuration.totalUpsample
+        XCTAssertEqual(samples, 1_920)
+        defer { decoder.resetStreamingState() }
+        func measure(_ label: String, _ operation: () throws -> [Float]) throws -> [Float] {
+            let peak = Mutex<Int>(0)
+            let start = ContinuousClock.now
+            let pcm = try synth.runtime.observingBuffers({ _, bytes in
+                peak.withLock { $0 = max($0, bytes) }
+            }, during: operation)
+            let elapsed = start.duration(to: .now)
+            XCTAssertTrue(pcm.allSatisfy(\.isFinite))
+            XCTAssertTrue(pcm.contains { $0 != 0 })
+            print("[MIMI_V2] schedule=\(label) samples=\(pcm.count) wall=\(elapsed) " +
+                  "metalBytes=\(peak.withLock { $0 }) sha256=\(digest(pcm))")
+            return pcm
+        }
+        func replay(_ schedule: [Int], from start: Int = 0) throws -> [Float] {
+            var offset = start
+            var out = [Float]()
+            out.reserveCapacity(schedule.reduce(0, +) * samples)
+            for count in schedule {
+                let slice = Array(codes[(offset * 16) ..< ((offset + count) * 16)])
+                out += try decoder.streamingStep(codes: slice, frameCount: count)
+                offset += count
+            }
+            return out
+        }
+        func exact(_ a: [Float], _ b: [Float], frames: Int) {
+            XCTAssertEqual(a.count, frames * samples)
+            XCTAssertTrue(a.elementsEqual(b) { $0.bitPattern == $1.bitPattern })
+        }
+        let whole = try measure("whole") { try decoder.decodeWhole(codes: codes, frameCount: 76) }
+        for (name, chunks) in [("7/14", [7, 14, 14, 14, 14, 13]), ("25", [25, 25, 25, 1])] {
+            decoder.resetStreamingState()
+            let pcm = try measure(name) { try replay(chunks) }
+            if name == "7/14" { exact(streamed, pcm, frames: 76) }
+            decoder.resetStreamingState()
+            exact(pcm, try replay(chunks), frames: 76)
+            let error = try MimiParity.maximumError(whole, pcm, expected: 76 * samples)
+            XCTAssertLessThan(error, 1e-4, "Different chunk shapes")
+        }
+        decoder.resetStreamingState()
+        let prefix = try measure("prime25+1") { try replay([25, 1]) }
+        XCTAssertEqual(prefix.count, 26 * samples)
+        let snapshot = try XCTUnwrap(decoder.snapshotStreamingState())
+        let tail = [7, 14, 14, 14, 1]
+        let uninterrupted = try measure("continued") { try replay(tail, from: 26) }
+        let error = try MimiParity.maximumError(whole, prefix + uninterrupted, expected: 76 * samples)
+        XCTAssertLessThan(error, 1e-4, "One-frame prime tail followed by streaming")
+        decoder.resetStreamingState()
+        let restored = try measure("restore+tail") {
+            try decoder.restoreStreamingState(snapshot)
+            return try replay(tail, from: 26)
+        }
+        exact(uninterrupted, restored, frames: 50)
     }
 
     private func makeSyntheticConfig(ttsModelSize: String = "1b7", ttsModelType: String = "custom_voice") -> Metal4Qwen3Config {

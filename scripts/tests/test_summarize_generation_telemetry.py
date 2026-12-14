@@ -659,6 +659,33 @@ def test_default_table_without_variance(monkeypatch):
         text = out.getvalue()
         assert "RTF_IQR" not in text
         assert "physFoot_IQR" not in text
+        assert "RTF = request wall ÷ audio" in text
+        assert "RTF = audioSeconds / wallSeconds" not in text
+        assert "LAZY MLX" not in text
+
+
+def test_native_phase_timings_are_separate_from_legacy_and_gpu_measurements():
+    key = ("custom", "model", "warm", "short")
+    acc = sgt.CellAccumulator(key=key)
+    for ms in (10, 20, 90):
+        run = sgt._engine_run({"mode": "custom", "timingsMS": {
+            "metal4_prefill_ms": 0, "metal4_decode_ms": ms, "metal4_mimi_ms": False,
+            "metal4_total_ms": -5}}, {})
+        assert run["metalTimings"] is None and run["decodeLoopMS"] is None
+        acc.add_run(run)
+    summary = acc.finalize()
+    assert summary["metalWallMS"] == {"prefill": 0, "decode": 20}
+    assert not summary["decodeStages"]
+    out = io.StringIO()
+    with redirect_stdout(out):
+        sgt.print_phase_timings({key: summary}, [key])
+    assert "Metal 4 host timings" in out.getvalue() and "Legacy" not in out.getvalue()
+    legacy = sgt._engine_run({"timingsMS": {"qwen_token_loop_total": 23}}, {})
+    assert legacy["decodeStages"] == {"other": 23} and not legacy["metalWallMS"]
+    out = io.StringIO()
+    with redirect_stdout(out):
+        sgt.print_phase_timings({key: legacy}, [key])
+    assert "Legacy decode breakdown" in out.getvalue() and "Metal 4 host" not in out.getvalue()
 
 
 def test_chunk_timeline_first_chunk_arrival():

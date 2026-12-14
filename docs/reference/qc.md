@@ -650,6 +650,17 @@ QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py score --run "$BASE" --arm "$C
   --rule transparent --repeat repeat --floor "$BASE/compare-base-vs-noise.json" --noise-run "$NOISE"
 ```
 
+For a transparent candidate on the same plan, you can omit **only the candidate
+score command** and add `--reuse-exact-scores` to the compare command above. Still
+generate every take on the new build. Keep the scored control, repeated arm, scored
+noise arm, evaluator outputs and original WAVs. This path checks the control scores
+against the locked evaluator results, compares the generation stages and verifies
+the WAV bytes except for the validated creation timestamp. It fails closed on a
+different input, result, evaluator or other byte. It neither runs inference again
+for the evaluators nor creates a candidate score table. Keep the separate QC v2
+gate and release requirements. For any change to samples use the preregistered
+paired procedure below and score the new audio.
+
 The driver enables `QWENVOICE_METAL4_PARITY=1` as the sole override for these internal
 builds. The bridge hashes the assembled prompt, Clone speaker embedding and reference
 codes, complete groups of 16 generated codes, entropy and EOS probability through the

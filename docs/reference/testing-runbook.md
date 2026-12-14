@@ -41,6 +41,21 @@ weaknesses within their existing owner, then retire the obsolete execution path.
 | Release / submission programme | [Release-first plan](release-first-execution-2026-09.md) | Implementation, candidate verification, publication approval are separate |
 | Gate or contract changes | [Development workflow](development-workflow.md), `docs/reference/tooling-and-evidence.md` | Add a check only for a product invariant; prove rejection as well as success; never assert another file's wording |
 
+### Keep the feedback loop short
+
+| When | Smallest useful work |
+| --- | --- |
+| Editing | Preview with `scripts/dev.sh check --dry-run --json`, then run the affected test class with `scripts/dev.sh test --only CLASS` or `scripts/dev.sh test --metal --only CLASS`. |
+| Committing | Run `scripts/dev.sh check` once for the scoped change. Batch related edits before the optimized rebuild. |
+| Changing inference | Check a fixed-seed witness first. If it passes, run the applicable [registered comparison](qc.md#exact-metal-4-comparisons) on the committed build. Keep timing and diagnostic collection separate. |
+| Considering promotion | On a clean committed tree run `python3 scripts/quality_promotion.py classify --base PREVIOUS_TAG --platform PLATFORM`. Choose the last public tag for that platform and use `macos` or `ios`. Run the required [promotion evidence](quality-promotion.md) on the exact candidate. |
+
+Human-control calibration is an evaluator qualification task. Revisit it when the
+detector, evaluator identity, controls or thresholds change. An ordinary release
+does not call for repeating the entire optimization study. Exact audio comparison
+can reuse verified scores only under the conditions in the QC guide. It cannot
+satisfy another build's release gate.
+
 ## Metal 4 package tests
 
 Run `scripts/dev.sh test --metal` for synthetic kernel, sampling, codec and audio tests. Use

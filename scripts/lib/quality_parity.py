@@ -10,6 +10,7 @@ import re
 import struct
 import subprocess
 import wave
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -78,6 +79,28 @@ def _chunks(data: bytes) -> Iterator[tuple[bytes, bytes]]:
         if offset > len(data):
             raise ParityError("truncated WAV chunk")
         yield tag, data[start:start + count]
+
+
+def same_scoring_audio(control: bytes, candidate: bytes) -> bool:
+    """Both files already passed verify_wav. Only the UTC creation time can differ."""
+    def normalized(data: bytes) -> bytes:
+        comments = [body for tag, chunk in _chunks(data[12:]) if tag == b"LIST" and chunk[:4] == b"INFO"
+                    for field, body in _chunks(chunk[4:]) if field == b"ICMT"]
+        if len(comments) != 1 or not comments[0] or data.count(comments[0]) != 1:
+            raise ParityError("score reuse needs a unique INFO comment")
+        comment = comments[0]
+        stamp = rb"(?<=; created=)[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z(?=; marking=)"
+        match = re.search(stamp, comment)
+        if match is None or comment.count(b"; created=") != 1:
+            raise ParityError("score reuse needs one creation time")
+        try:
+            datetime.strptime(match.group().decode("ascii"), "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError as error:
+            raise ParityError("score reuse needs a valid UTC creation time") from error
+        canonical = comment[:match.start()] + b"0" * 20 + comment[match.end():]
+        return data.replace(comment, canonical, 1)
+
+    return normalized(control) == normalized(candidate)
 
 
 def verify_wav(data: bytes, *, file_digest: str, pcm_digest: str, model: str, mode: str) -> int:

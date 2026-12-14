@@ -1001,15 +1001,10 @@ def scoring_identities(speaker_scored: bool) -> tuple[dict, dict]:
     return registry, identities
 
 
-def score_arm(args: argparse.Namespace) -> Path:
-    run_dir = Path(args.run)
-    plan = checked_plan(run_dir / "plan.json")
-    arm_dir = run_dir / "arms" / args.arm
-    takes = arm_view(run_dir, args.arm, plan, read_scores=False)["rows"]
+def scoring_inputs(arm_dir: Path, name: str, plan: dict, takes: dict) -> list[dict]:
+    """Derive QC inputs from the verified plan, references and generated files."""
     planned = {take["takeID"]: take for take in plan["takes"]}
     voices = {voice["voice"]: voice for voice in plan["voices"]}
-    # The custom screens compare words without a reference voice.
-    speaker_scored = plan.get("kind") != "custom"
     store = qc_store()
     manifest_takes = []
     for take_id, row in takes.items():
@@ -1020,7 +1015,7 @@ def score_arm(args: argparse.Namespace) -> Path:
             raise ScreenError(f"{take_id}: generated audio no longer matches the arm")
         voice = voices.get(take["voice"])
         entry = {
-            "takeID": take_id, "token": store.take_token(f"{plan['planSHA256'][:12]}-{args.arm}", take_id),
+            "takeID": take_id, "token": store.take_token(f"{plan['planSHA256'][:12]}-{name}", take_id),
             "audio": str(audio), "audioSHA256": store.audio_sha256(audio), "language": take["language"],
             "text": take["text"], "mode": take.get("mode") or plan["mode"], "voice": take["voice"],
             "cell": plan["screen"], "finishReason": row.get("finishReason"), "seed": row["seed"],
@@ -1029,18 +1024,11 @@ def score_arm(args: argparse.Namespace) -> Path:
             entry.update(reference=voice["audio"], referenceSHA256=store.audio_sha256(Path(voice["audio"])),
                          referenceText=voice["transcript"])
         manifest_takes.append(entry)
-    manifest_path = arm_dir / "qc-takes.json"
-    write_json(manifest_path, {"schema": store.TAKES_SCHEMA, "source": f"quality-screen-{args.arm}", "takes": manifest_takes})
-    if not args.cache_only:
-        python = subprocess.run([sys.executable, str(ROOT / "scripts/select_python.py")],
-                                text=True, capture_output=True, check=True).stdout.strip()
-        completed = subprocess.run(
-            [python, str(ROOT / "scripts/qc.py"), "run", "--takes", str(manifest_path), "--lane", "quality-screen",
-             "--models", ",".join((*ASR_MODELS, SPEAKER_MODEL) if speaker_scored else ASR_MODELS)],
-            cwd=ROOT, check=False)
-        if completed.returncode != 0:
-            raise ScreenError(f"QC scoring failed (exit {completed.returncode}); nothing was scored for this arm")
+    return manifest_takes
 
+
+def cached_scores(manifest_takes: list[dict], speaker_scored: bool) -> tuple[dict, dict, dict]:
+    store = qc_store()
     layout = store.Layout()
     registry, identities = scoring_identities(speaker_scored)
 
@@ -1074,6 +1062,58 @@ def score_arm(args: argparse.Namespace) -> Path:
             # script, counted as a gross failure rather than dropped.
             score["tooShortToScore"] = True
         scores[take["takeID"]] = score
+    return scores, registry, identities
+
+
+def reuse_exact_scores(run_dir: Path, plan: dict, screen: dict, a: dict, b: dict) -> dict:
+    """For an exact comparison only. No cache writes or new evaluation receipts."""
+    left, right = arm_identity(a, plan), arm_identity(b, plan)
+    parity.require_context(screen, left, right)
+    if (left["commit"] == right["commit"] or left["executableSHA256"] == right["executableSHA256"]
+            or b["scores"] or b["runners"] or not a["scores"]):
+        raise ScreenError("score reuse requires a scored control and a distinct, unscored candidate")
+    differences = parity.compare(plan["takes"], a, b)
+    if differences or not matching_outcomes(plan["takes"], a, b):
+        raise ScreenError(f"score reuse refused, changed outcomes or intermediate results: {differences}")
+    original = run_dir / "arms" / left["arm"]
+    candidate = run_dir / "arms" / right["arm"]
+    for key, row in a["rows"].items():
+        if row["outcome"] != "generated":
+            continue
+        control = (original / row["wav"]).read_bytes()
+        current = (candidate / b["rows"][key]["wav"]).read_bytes()
+        if not parity.same_scoring_audio(control, current):
+            raise ScreenError("score reuse requires identical WAV bytes except for the provenance creation time")
+    inputs = scoring_inputs(original, left["arm"], plan, a["rows"])
+    replay, registry, identities = cached_scores(inputs, True)
+    if screen.get("speakerEnds"):
+        add_endpoint_scores(original, plan, a["rows"], replay, registry[SPEAKER_MODEL], identities[SPEAKER_MODEL], run=False)
+    if identities != a["runners"] or replay != a["scores"]:
+        raise ScreenError("original scores do not reproduce from current evaluator results")
+    return {**b, "scores": replay, "runners": identities}
+
+
+def score_arm(args: argparse.Namespace) -> Path:
+    run_dir = Path(args.run)
+    plan = checked_plan(run_dir / "plan.json")
+    arm_dir = run_dir / "arms" / args.arm
+    takes = arm_view(run_dir, args.arm, plan, read_scores=False)["rows"]
+    speaker_scored = plan.get("kind") != "custom"
+    store = qc_store()
+    manifest_takes = scoring_inputs(arm_dir, args.arm, plan, takes)
+    manifest_path = arm_dir / "qc-takes.json"
+    write_json(manifest_path, {"schema": store.TAKES_SCHEMA, "source": f"quality-screen-{args.arm}", "takes": manifest_takes})
+    if not args.cache_only:
+        python = subprocess.run([sys.executable, str(ROOT / "scripts/select_python.py")],
+                                text=True, capture_output=True, check=True).stdout.strip()
+        completed = subprocess.run(
+            [python, str(ROOT / "scripts/qc.py"), "run", "--takes", str(manifest_path), "--lane", "quality-screen",
+             "--models", ",".join((*ASR_MODELS, SPEAKER_MODEL) if speaker_scored else ASR_MODELS)],
+            cwd=ROOT, check=False)
+        if completed.returncode != 0:
+            raise ScreenError(f"QC scoring failed (exit {completed.returncode}); nothing was scored for this arm")
+
+    scores, registry, identities = cached_scores(manifest_takes, speaker_scored)
     if plan["screen"] == "metal4-parity-single-ends":
         definition = load_screen(plan["screen"])
         require_parity_plan(definition, plan)
@@ -1557,6 +1597,9 @@ def compare_arms(args: argparse.Namespace) -> int:
         require_parity_plan(screen, plan)
     if strict and plan != build_plan(screen, plan["seedSet"]):
         raise ScreenError("this screen requires the complete registered plan")
+    reuse = getattr(args, "reuse_exact_scores", False)
+    if reuse and (not exact or args.rule != "transparent" or args.expect or args.b_run):
+        raise ScreenError("--reuse-exact-scores is limited to a transparent candidate on the same plan")
     read_scores = args.expect != "identical"
     a = arm_view(run_dir, args.a, plan, read_scores=read_scores)
     if args.expect == "noise" and not args.b_run:
@@ -1576,6 +1619,8 @@ def compare_arms(args: argparse.Namespace) -> int:
     else:
         other_plan = plan
         b = arm_view(run_dir, args.b, plan, read_scores=read_scores)
+        if reuse:
+            b = reuse_exact_scores(run_dir, plan, screen, a, b)
     summary = summarize(plan, a, b)
     # Report-only strata: a decision reads the whole population.
     layouts = {voice["voice"]: voice.get("channelLayout") for voice in plan["voices"]}
@@ -1604,6 +1649,9 @@ def compare_arms(args: argparse.Namespace) -> int:
     report = {"schemaVersion": SCHEMA_VERSION, "screen": plan["screen"], "planSHA256": plan["planSHA256"],
               "screenVersion": plan["screenVersion"], "a": left, "b": right, "summary": summary,
               "runners": a["runners"], "seedSet": plan["seedSet"], "otherSeedSet": other_plan["seedSet"]}
+    if reuse:
+        report["scoreReuse"] = {"sourceArm": args.a, "verifiedWAVs": len(b["scores"]),
+                               "allowedDifference": "ICMT.created", "freshEvaluatorRun": False}
     population_name = rule.get("population") if rule else (screen.get("noisePopulation") if args.expect == "noise" else None)
     if population_name:
         members = population_takes(plan, a, b, population_name)
@@ -1791,6 +1839,8 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("--floor", help="with --rule: this screen's noise-floor report, when the rule requires one")
     compare.add_argument("--repeat", help="the independent baseline repeat arm required by a self-tested rule")
     compare.add_argument("--noise-run", help="parity only: verify the floor against the second seed set's source arm")
+    compare.add_argument("--reuse-exact-scores", action="store_true",
+                         help="transparent only: replay verified baseline results when only WAV creation time differs")
     mode = compare.add_mutually_exclusive_group(required=True)
     mode.add_argument("--expect", choices=("identical", "noise"))
     mode.add_argument("--rule")

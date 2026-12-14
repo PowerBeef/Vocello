@@ -916,7 +916,7 @@ class ExactOutputTests(unittest.TestCase):
     def wav(pcm: bytes, *, declared: bool = True) -> bytes:
         def chunk(name, body):
             return name + struct.pack("<I", len(body)) + body + b"\x00" * (len(body) % 2)
-        info = b"AI-generated audio; generator=Vocello; engine=Qwen3-TTS; model=test; mode=clone"
+        info = b"AI-generated audio; generator=Vocello; engine=Qwen3-TTS; model=test; mode=clone; created=2026-12-13T22:00:00Z"
         if declared:
             info += b"; marking=AudioSeal:0x56C0"
         fmt = struct.pack("<HHIIHH", 1, 1, 24000, 48000, 2, 16)
@@ -933,6 +933,19 @@ class ExactOutputTests(unittest.TestCase):
                      self.wav(payload).replace(b"model=test", b"model=else")):
             with self.assertRaises(screen.parity.ParityError):
                 verify(data)
+
+    def test_only_creation_time_may_change_for_an_exact_score_replay(self):
+        wav = self.wav(b"ab")
+        self.assertTrue(screen.parity.same_scoring_audio(wav, wav))
+        later = wav.replace(b"2026-12-13T22:00:00Z", b"2026-12-14T02:34:56Z")
+        self.assertTrue(screen.parity.same_scoring_audio(wav, later))
+        for different in [self.wav(b"ac"), later.replace(b"mode=clone", b"mode=other"),
+                          later.replace(b"56C0", b"0000"), later.replace(b"Vocello", b"Another")]:
+            self.assertFalse(screen.parity.same_scoring_audio(wav, different))
+        for bad in (later.replace(b"created=", b"missing="), later.replace(b"02:34:56Z", b"not-a-utc"),
+                    later.replace(b"02:34:56Z", b"24:00:00Z"), later.replace(b"12-14T", b"02-31T")):
+            with self.assertRaises(screen.parity.ParityError):
+                screen.parity.same_scoring_audio(wav, bad)
 
     def test_parity_rejects_changed_code_with_equal_audio_and_rechecks_its_floor(self):
         definition = screen.load_screen("metal4-parity-clone")
@@ -1003,6 +1016,34 @@ class ExactOutputTests(unittest.TestCase):
             self.assertEqual(screen.main(compare), 0)
             self.assertEqual(screen.read_json(output)["verdict"], "MATCH")
             folder = first / "arms" / "candidate"
+            fast = [*compare, "--reuse-exact-scores"]
+            self.assertEqual(screen.main(fast), 2, "Never hide an existing candidate score file")
+            self.assertEqual(screen.main([*command, "repeat", "--expect", "identical", "--reuse-exact-scores"]), 2)
+            cached = ({"one": score(.8, .1, .2)}, {}, runners)
+            with mock.patch.object(screen, "scoring_inputs", return_value=[]), \
+                    mock.patch.object(screen, "cached_scores", return_value=cached) as replay:
+                scores_file = folder / "scores.json"
+                original = scores_file.read_bytes()
+                scores_file.unlink()
+                self.assertEqual(screen.main(fast), 0)
+                report = screen.read_json(output)
+                self.assertEqual(report["verdict"], "MATCH")
+                self.assertEqual(report["scoreReuse"], {"sourceArm": "base", "verifiedWAVs": 1,
+                                 "allowedDifference": "ICMT.created", "freshEvaluatorRun": False})
+                self.assertFalse(scores_file.exists())
+                self.assertFalse((folder / "qc-takes.json").exists())
+                replay.return_value = ({"one": score(.7, .1, .2)}, {}, runners)
+                self.assertEqual(screen.main(fast), 2, "Changed cached results invalidate replay")
+                replay.return_value = (cached[0], {}, {"wrong": "identity"})
+                self.assertEqual(screen.main(fast), 2)
+                replay.return_value = cached
+                put(first, "candidate", build="b", changed="codes")
+                scores_file.unlink()
+                replay.reset_mock()
+                self.assertEqual(screen.main(fast), 2, "A changed code group must stop before score replay")
+                replay.assert_not_called()
+                put(first, "candidate", build="b")
+                self.assertEqual(scores_file.read_bytes(), original)
             log = folder / "data/diagnostics/engine/generations.jsonl"
             screen.parity.preserve_records(folder, 48)
             record = log.read_bytes()

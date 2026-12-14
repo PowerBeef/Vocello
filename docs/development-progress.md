@@ -76,13 +76,22 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   passed for the 142 original four-second pairs and all 144 endpoint and combined pairs.
   The same Japanese request (take 54) had high transcription error under both seed sets.
   These results establish repeatability and noise bounds for comparing a new build.
+- **Faster comparisons.** The optimized Metal tests exercise the production v2 Mimi cache,
+  76 generated groups, isolated first-frame prediction, 7/14 and 25-group streaming
+  and restoration after a 25+1 prime. For a transparent change regenerate each take,
+  then [reuse verified scores](reference/qc.md#exact-metal-4-comparisons) only if the
+  control scores reproduce and every stage and WAV agrees apart from creation time.
+  The full QC v2 gate remains `NOT_ASSESSED` for both retained panels (412 of 1,008
+  and 510 of 1,344 required pairs incomplete). Keep score reuse separate from
+  threshold qualification, listening and [promotion](reference/quality-promotion.md).
 - **Diagnostic overhead.** The iPhone mirror now indexes complete JSON lines by generation,
   checks ownership including individual language cells and reopens rotated files.
   Repeated exports preserve duplicate and failed rows. Keep the original failed trace
-  out of timing comparisons. Run a fresh phone control before drawing conclusions
-  about latency. Local Mac and iPhone memory and Instruments lanes accept
+  out of timing comparisons. Local Mac and iPhone memory and Instruments lanes accept
   `--no-publish` and retain the validated record privately. Local profiles keep raw
-  traces. The iPhone Instruments route still needs USB.
+  traces. On `1c7e8ef9` the Mac witness `00dea726` verified the trace, summary,
+  local record and manifest with all 497 benchmark files unchanged. The iPhone
+  Instruments route still needs USB.
 - **Hardware experiments.** The [wireless probe](reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment)
   isolates the designated phone and records actual Metal buffer and pipeline limits.
   Public eligibility is unchanged. The unsigned diagnostics build exercises this code
@@ -91,6 +100,16 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   resident pages, Metal allocations and remaining process budget separate. The
   3,600 MiB clamp is a local admission-policy experiment only. Keep decisions about
   other chips open until physical testing covers all modes.
+- **Wireless controls at `1c7e8ef9`.** Five local cold iPhone 17 Pro runs used the same
+  executable and fixed seed. Built-in Voice (`709f2ba4`), the instrumented repeat
+  (`31ddfca6`), Voice Design (`5c49628a`), transcript-backed Clone (`32b4853f`) and
+  speaker-only Clone (`a3130f4c`) reached EOS and passed Fast QC without warnings.
+  The repeat matched the request, 133 generated groups by count, all 255,360 marked
+  samples and Fast QC. The Clone buffer covered 1,533,689,856 bytes on a device with a
+  6 GiB single-buffer limit. Peak sampled Metal allocations were 2,325, 2,325, 2,611
+  and 2,496 MiB for the four ordinary takes. Corresponding peak sampled footprints
+  were 234, 244, 360 and 234 MiB. These controls establish a baseline for the phone.
+  They do not establish a speed gain or qualify other devices.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

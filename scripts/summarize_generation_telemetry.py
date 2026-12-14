@@ -557,6 +557,29 @@ def metal_submission_summary(profile):
     }
 
 
+def print_phase_timings(cells, ordered):
+    """Display host durations independently from GPU diagnostics and legacy rows."""
+    for key, title, phases in (
+        ("metalWallMS", "Metal 4 host timings", ("prefill", "decode", "mimi", "total")),
+        ("decodeStages", "Legacy decode breakdown",
+         ("talker", "sampCB0", "codePred", "code2wav", "stepEval", "tokRead", "sink", "other")),
+    ):
+        rows = [cell for cell in ordered if cells[cell].get(key)]
+        if not rows:
+            continue
+        print(f"\n{title} (median ms per cell)\n")
+        print(f"{'mode':<8} {'model':<26} {'state':<5} {'len':<6} " + " ".join(f"{p:>8}" for p in phases))
+        for cell in rows:
+            mode, model, state, length = cell
+            values = cells[cell][key]
+            fields = " ".join(f"{fmt(values.get(p), 0):>8}" for p in phases)
+            print(f"{mode:<8} {short_model(model):<26} {state:<5} {length:<6} {fields}")
+        if key == "metalWallMS":
+            print("Host spans can overlap. Use measured GPU submissions for GPU time.")
+        else:
+            print("Legacy decode ms uses qwen_token_loop_total. The other column includes the remainder.")
+
+
 def print_metal_timings(runs):
     profiles = [(r["mode"], r["metalTimings"]) for r in runs if r.get("metalTimings")]
     if not profiles:
@@ -611,6 +634,10 @@ def _engine_run(e, app_lookup, *, cell_override=None):
         "warmState": e.get("warmState") or "?",
         "finishReason": e.get("finishReason"),
         "metalTimings": metal_submission_summary(e.get("metal4SubmissionProfile")),
+        "metalWallMS": {
+            phase: value for phase in ("prefill", "decode", "mimi", "total")
+            if type(value := timings.get(f"metal4_{phase}_ms")) is int and value >= 0
+        },
         # Standard RTF (request wall ÷ audio, lower is faster) and the decode-loop
         # speedup (audio ÷ decode seconds, higher is faster) that older summaries
         # printed under the RTF heading.
@@ -783,6 +810,7 @@ class CellAccumulator:
     mimi_decoder_values: dict = field(default_factory=lambda: defaultdict(list))
     gpu_by_stage: dict = field(default_factory=lambda: defaultdict(list))
     decode_stages: dict = field(default_factory=lambda: defaultdict(list))
+    metal_wall_ms: dict = field(default_factory=lambda: defaultdict(list))
 
     def add_run(self, run: dict) -> None:
         """Ingest one run into the accumulator's lists."""
@@ -843,6 +871,8 @@ class CellAccumulator:
         for label, values in (run.get("gpuByStage") or {}).items():
             if values is not None:
                 self.gpu_by_stage[label].append(values)
+        for phase, value in (run.get("metalWallMS") or {}).items():
+            self.metal_wall_ms[phase].append(value)
         for label, value in (run.get("decodeStages") or {}).items():
             if value is not None:
                 self.decode_stages[label].append(value)
@@ -918,6 +948,7 @@ class CellAccumulator:
             "gpuByStage": {
                 label: med(values) for label, values in self.gpu_by_stage.items()
             },
+            "metalWallMS": {phase: med(values) for phase, values in self.metal_wall_ms.items()},
             "decodeStages": {
                 label: med(values) for label, values in self.decode_stages.items()
             },
@@ -2401,7 +2432,7 @@ def main():
             f"{fmt(summary.get('decodeSpeedupX')):>6} "
             f"{fmt(summary['tokps']):>7} "
             f"{fmt(summary['ttfcMS'], 0):>8} "
-            f"{fmt(summary['decodeLoopMS'], 0):>9} "
+            f"{fmt(summary.get('metalWallMS', {}).get('decode', summary['decodeLoopMS']), 0):>9} "
             f"{fmt(summary['peakGpuMB'], 0):>8} "
             f"{fmt(summary['physFootMB'], 0):>8} "
             f"{fmt(summary.get('headMinMB'), 0):>8} "
@@ -2441,7 +2472,7 @@ def main():
                 f"{fmt(summary['rtf']):>6} "
                 f"{fmt(summary.get('decodeSpeedupX')):>6} "
                 f"{fmt(summary['tokps']):>7} "
-                f"{fmt(summary['decodeLoopMS'], 0):>9} "
+                f"{fmt(summary.get('metalWallMS', {}).get('decode', summary['decodeLoopMS']), 0):>9} "
                 f"{fmt(summary['physFootMB'], 0):>8} "
                 f"{cell_qc(summary):<12}"
             )
@@ -2478,34 +2509,9 @@ def main():
             f"{fmt(gpu.get('trim'), 0):>8}"
         )
 
-    # Decode-loop breakdown (ms per stage; median over cell) — from timingsMS. Answers
-    # WHERE decode wall time goes: Talker forward vs the autoregressive 15× Code Predictor
-    # loop vs the Code2Wav audio decoder vs the frame-boundary eval flush. Named stages +
-    # "other" sum to the decode ms column (qwen_token_loop_total).
-    dec_header = (
-        f"{'mode':<8} {'model':<26} {'state':<5} {'len':<6} "
-        f"{'talker':>7} {'sampCB0':>7} {'codePred':>8} {'code2wav':>8} {'stepEval':>8} "
-        f"{'tokRead':>7} {'sink':>6} {'other':>7}"
-    )
-    print("\nDecode breakdown (ms; median over cell) — timingsMS (named + other ≈ decode ms)\n")
-    print(dec_header)
-    print("-" * len(dec_header))
-    for key in sorted(cells.keys(), key=cell_sort):
-        mode, model_id, state, lb = key
-        summary = cells[key]
-        dec = summary.get("decodeStages") or {}
-        print(
-            f"{mode:<8} {short_model(model_id):<26} {state:<5} {lb:<6} "
-            f"{fmt(dec.get('talker'), 0):>7} "
-            f"{fmt(dec.get('sampCB0'), 0):>7} "
-            f"{fmt(dec.get('codePred'), 0):>8} "
-            f"{fmt(dec.get('code2wav'), 0):>8} "
-            f"{fmt(dec.get('stepEval'), 0):>8} "
-            f"{fmt(dec.get('tokRead'), 0):>7} "
-            f"{fmt(dec.get('sink'), 0):>6} "
-            f"{fmt(dec.get('other'), 0):>7}"
-        )
-
+    # Preserve historical timings without inventing a legacy token loop for Metal.
+    ordered = sorted(cells, key=cell_sort)
+    print_phase_timings(cells, ordered)
     print_metal_timings(runs)
 
     # Streaming chunk timeline (cells that actually have chunkTimeline data).
@@ -2571,34 +2577,14 @@ def main():
             )
 
     print(
-        "\nRTF = audioSeconds / wallSeconds (>1 faster than realtime). "
-        "tok/s = codec tokens/s. TTFC = submit→first chunk. "
-        "decode ms = qwen_token_loop_total. peakGPU/physFoot/GPU-stage = MB."
+        "\nRTF = request wall ÷ audio (lower is faster). xRT = audio ÷ decode seconds (higher is faster). "
+        "tok/s = codec tokens/s. TTFC = submit to first chunk. Memory values use MiB. "
+        "Decode ms shows Metal 4 host decode steps or the legacy token loop."
     )
     print(
-        "Decode breakdown (ms, median): talker = qwen_talker_forward_total · "
-        "sampCB0 = qwen_sample_first_codebook_total · codePred = qwen_code_predictor_total "
-        "(15× loop) · code2wav = qwen_stream_decoder_total (audio decoder) · "
-        "stepEval = qwen_stream_step_eval_total · tokRead = qwen_stream_step_token_read_total "
-        "(the step's GPU wait under the pipelined policy) · sink = "
-        "qwen_token_loop_sink_handoff_total (awaited in-loop sink hand-offs) · "
-        "other = remainder (codec-embedding "
-        "assembly + EOS read + audio-chunk eval + unattributed). Named + other ≈ decode ms."
-    )
-    print(
-        "⚠ These are Swift-side wall-clock timers around LAZY MLX ops, not per-stage GPU "
-        "compute. talker/codePred measure graph-BUILD time; the fused compute of "
-        "Talker+CodePredictor+sampling lands in stepEval under a synchronous eval and in "
-        "tokRead under the default pipelined policy. code2wav≈0 because the "
-        "decoder is asyncEval'd (Phase 2c) and overlaps the token loop — pipelined, not free. "
-        "To attribute compute per stage, capture the os_signpost intervals (Talker Forward / "
-        "Code Predictor Loop / Step Eval Flush / Token Read / Audio Decoder) under Instruments "
-        "xctrace."
-    )
-    print(
-        "physFoot = phys_footprint peak (the figure Jetsam judges — the OOM-relevant "
-        "peak; peakRSS + headMin are in the records too). trims = median memory_trim "
-        "count [worst level]; raw kernel pressure also recorded as memory_pressure marks."
+        "physFoot is the sampled process footprint. Metal allocations, resident pages and "
+        "headroom are separate readings. Their peaks may occur at different times. "
+        "trims shows the median memory trim count and worst level."
     )
     print(
         "QC = reference-free audio defect verdict (pass / warn / fail:flags — "

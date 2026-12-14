@@ -20,11 +20,11 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 29 of 40.** Measure request-relative stages through the
-  first code group. Compare fresh, resumed and warm requests separately,
-  including preparation and cache behavior. Use matched ordinary and
-  feedback runs. Then test tokenizer and prompt reuse, pipeline startup,
-  page advice and prompt tails before preview, memory, batching and
+- **Metal 4 item 30 of 40.** Compare first-use setup and prompt work on
+  matched cold and warm requests. Check every token ID, ordered merge,
+  special token and decoded cache field. Keep the v1 reader and test
+  invalidation, teardown and direct model files. Continue with pipeline
+  startup, page advice, prompt tails, preview, memory, batching and
   hardware qualification. Ask for a fresh wireless phone window.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
@@ -308,6 +308,17 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   in median Metal allocation compared with `2b5867c5`. All 29 warm stage
   comparisons and three long Clone cases matched. The latter retained the
   same Metal peaks, including through watermark publication.
+- **Item 29, time to first code.** On `7aafabd3`, all 66 ordinary and
+  instrumented requests matched the marked control audio. All 33 startup
+  traces in `7079f565`, `5ffc1409` and `e9212997` agreed with the existing
+  first-code mark to within 1 ms. In this fixed Mac order, median tokenizer
+  setup took 726 ms on first use and 248 and 252 ms when switching models.
+  The corresponding weight setup spans took 11, 5 and 7 ms. Median warm
+  first-code times were 71 ms for Custom, 70 ms for Design and 202 ms for
+  Clone. The first Clone take spent 241 ms priming the decoder. Startup
+  faults belong to the whole task. The median load recorded no page-ins in
+  this file-cache state. The parser covers resume intervals, but these
+  traces did not include a hibernation cycle.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

@@ -13,7 +13,8 @@ public final class Metal4SubmissionProfile: Sendable {
     }
 
     public enum Boundary: String, Codable, Sendable {
-        case loadBegin, tokenizerBegin, tokenizerEnd, weightsBegin, weightsEnd, residencyEnd, loadEnd
+        case loadBegin, tokenizerBegin, tokenizerOpened, tokenizerReused, tokenizerEnd
+        case weightsBegin, weightsEnd, residencyEnd, loadEnd
         case resumeBegin, resumeEnd, modeBegin, modeEnd
         case wakeBegin, wakeEnd, promptBegin, promptEnd, tokenizeBegin, tokenizeEnd
         case projectBegin, projectEnd, codecBegin, codecEnd, primeBegin, primeEnd, prefillBegin, firstCode

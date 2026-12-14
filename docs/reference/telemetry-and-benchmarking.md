@@ -1871,9 +1871,13 @@ The optional `metal4SubmissionProfile.startup` array records up to 64
 boundaries between model preparation and the first complete audio code
 group. A cancellation or end of sequence before the first group leaves the
 sequence incomplete. `firstCodeMS` is relative to the request clock. It
-precedes decoded audio, publication and playback. A cold load can include tokenizer setup,
-weight setup and residency. A hibernated model can resume instead. A warm
-hit need not perform either operation.
+precedes decoded audio, publication and playback. A cold load can include
+tokenizer setup, weight setup and residency. `tokenizerReused` is true for a
+verified live adapter from the preceding model, false when opening a new
+adapter and absent or null without an explicit observation. A hibernated
+model can resume instead. A warm hit need not perform either operation.
+When a projection also looks up the codec prefix, both use the same
+submission and are counted together in `project`.
 
 The summarizer reports inclusive intervals. For example, prompt preparation
 can include text tokenization, projections and codec work. Each projection

@@ -525,6 +525,7 @@ def _startup_spans(profile: dict) -> dict | None:
     last_root = -1
     previous_stage = ""
     previous = 0.0
+    tokenizer_reused = None
 
     def counters(first: dict, last: dict) -> dict[str, int]:
         a, b = first.get("process"), last.get("process")
@@ -559,6 +560,10 @@ def _startup_spans(profile: dict) -> dict | None:
             durations[phase] = durations.get(phase, 0.0) + (time - start)
             if phase in roots and (delta := counters(begin, event)):
                 changes[phase] = delta
+        elif stage in ("tokenizerOpened", "tokenizerReused") and previous_stage == "tokenizerBegin":
+            if tokenizer_reused is not None:
+                return None
+            tokenizer_reused = stage == "tokenizerReused"
         elif stage == "residencyEnd" and previous_stage == "weightsEnd":
             durations["residency"] = time - previous
         else:
@@ -567,7 +572,7 @@ def _startup_spans(profile: dict) -> dict | None:
     if pending or previous_stage != "firstCode" or not {"wake", "prompt", "prefill"} <= durations.keys():
         return None
     return {
-        "firstCodeMS": previous, "inclusiveMS": durations,
+        "firstCodeMS": previous, "inclusiveMS": durations, "tokenizerReused": tokenizer_reused,
         "taskDeltas": counters(events[0], events[-1]), "taskDeltasByPhase": changes,
     }
 
@@ -659,6 +664,8 @@ def print_metal_timings(runs):
         if startup := profile.get("startup"):
             spans = " ".join(f"{k}={v:.2f}" for k, v in startup["inclusiveMS"].items())
             print(f"First code {startup['firstCodeMS']:.2f} ms from request, inclusive spans (ms) {spans}")
+            if startup["tokenizerReused"] is not None:
+                print("Live tokenizer", "reused" if startup["tokenizerReused"] else "opened")
             if startup["taskDeltas"]:
                 print("Task-wide counter changes", startup["taskDeltas"])
             for phase, changes in startup["taskDeltasByPhase"].items():

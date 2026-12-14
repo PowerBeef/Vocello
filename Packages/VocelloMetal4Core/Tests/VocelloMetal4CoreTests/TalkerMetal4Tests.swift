@@ -751,6 +751,21 @@ final class TalkerMetal4Tests: XCTestCase {
         }
 
         let codecEmbs = try engF32.embedCodec(tokenIDs: Self.codecIDs)
+        for n in [0, 1, 3, 8] {
+            let role = Array(Self.textIDs.prefix(n))
+            let expected = try engF32.embedTextProjected(tokenIDs: role)
+            let profile = Metal4SubmissionProfile(originUptime: Metal4SubmissionProfile.now(), sampleFrames: false)
+            let paired = try runtime.observingBuffers(nil, timing: profile) {
+                try engF32.projectPrefix(tokenIDs: role, codecIDs: Self.codecIDs)
+            }
+            XCTAssertEqual(paired.text.map(\.bitPattern), expected.map(\.bitPattern))
+            XCTAssertEqual(paired.codec.map(\.bitPattern), codecEmbs.map(\.bitPattern))
+            XCTAssertEqual(profile.snapshot().attempted, 1)
+        }
+        XCTAssertThrowsError(try engF32.projectPrefix(tokenIDs: Self.textIDs, codecIDs: [-1]))
+        XCTAssertThrowsError(try engF32.projectPrefix(tokenIDs: [-1], codecIDs: Self.codecIDs))
+        let empty = try engF32.projectPrefix(tokenIDs: [], codecIDs: [])
+        XCTAssertTrue(empty.text.isEmpty && empty.codec.isEmpty)
         let prefill = zip(proj, codecEmbs).map(+)
         let trailFlat = try engF32.embedTextProjected(tokenIDs: Self.trailIDs)
         let trailRows: [[Float]] = (0 ..< Self.trailIDs.count).map { i in

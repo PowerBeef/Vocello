@@ -1774,6 +1774,14 @@ for index, row in enumerate(rows):
         )
         let afterFiles = Set(try FileManager.default.contentsOfDirectory(atPath: modelDir.path))
         XCTAssertEqual(beforeFiles, afterFiles, "Verified model directory must remain untouched")
+        XCTAssertFalse(tokenizer.reused)
+        let shared = try await Metal4TokenizerLoader.load(
+            fromModelDirectory: modelDir, cacheDirectory: cacheDir, reusing: tokenizer
+        )
+        XCTAssertTrue(shared.reused)
+        for text in ["hello", "hel lo", "hello\nhello", "hello!"] {
+            XCTAssertEqual(shared.encode(text: text), tokenizer.encode(text: text))
+        }
 
         let cachedFiles = try FileManager.default.contentsOfDirectory(
             atPath: cacheDir.appendingPathComponent("metal4_tokenizers").path
@@ -1785,6 +1793,29 @@ for index, row in enumerate(rows):
         XCTAssertEqual(try Data(contentsOf: checksum), Data(SHA256.hash(data: original)))
         var invalidObject = try XCTUnwrap(try JSONSerialization.jsonObject(with: original) as? [String: Any])
         var model = try XCTUnwrap(invalidObject["model"] as? [String: Any])
+        XCTAssertEqual(model["merges"] as? [String], ["h e", "l l", "he ll", "hell o"])
+        XCTAssertEqual(model["vocab"] as? [String: Int], try JSONSerialization.jsonObject(with: Data(vocabJSON.utf8)) as? [String: Int])
+        XCTAssertTrue(model["unk_token"] is NSNull)
+        XCTAssertTrue(invalidObject["normalizer"] is NSNull)
+        let split = try XCTUnwrap(invalidObject["pre_tokenizer"] as? [String: Any])
+        let steps = try XCTUnwrap(split["pretokenizers"] as? [[String: Any]])
+        XCTAssertEqual(steps.compactMap { $0["type"] as? String }, ["Split", "ByteLevel"])
+        XCTAssertEqual(steps.last?["add_prefix_space"] as? Bool, false)
+        XCTAssertEqual(steps.last?["use_regex"] as? Bool, false)
+        XCTAssertEqual(tokenizer.encode(text: "<|im_start|>hello"), [9, 8])
+
+        // Even a valid cache with a matching sidecar must match the live
+        // byte identity. An older v1 writer may use a different key order.
+        var alternate = original
+        alternate.append(0x0a)
+        try alternate.write(to: cached, options: .atomic)
+        try Data(SHA256.hash(data: alternate)).write(to: checksum, options: .atomic)
+        let reopened = try await Metal4TokenizerLoader.load(
+            fromModelDirectory: modelDir, cacheDirectory: cacheDir, reusing: tokenizer
+        )
+        XCTAssertFalse(reopened.reused)
+        XCTAssertEqual(reopened.encode(text: "hello"), [8])
+        XCTAssertEqual(try Data(contentsOf: cached), alternate)
         model["merges"] = [["single"]]
         invalidObject["model"] = model
         let invalidPair = try JSONSerialization.data(withJSONObject: invalidObject)
@@ -1794,17 +1825,46 @@ for index, row in enumerate(rows):
                 // Simulate a prior producer with a good digest but invalid data.
                 try Data(SHA256.hash(data: damage)).write(to: checksum, options: .atomic)
             }
-            let repaired = try await Metal4TokenizerLoader.load(fromModelDirectory: modelDir, cacheDirectory: cacheDir)
+            let repaired = try await Metal4TokenizerLoader.load(
+                fromModelDirectory: modelDir, cacheDirectory: cacheDir, reusing: tokenizer
+            )
+            XCTAssertFalse(repaired.reused)
             XCTAssertEqual(repaired.encode(text: "hello"), [8])
             XCTAssertEqual(try Data(contentsOf: cached), original)
             XCTAssertEqual(try Data(contentsOf: checksum), Data(SHA256.hash(data: original)))
             XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: modelDir.path)), beforeFiles)
         }
+        let changedConfig = modelDir.appendingPathComponent("tokenizer_config.json")
+        try Data((configJSON + " ").utf8).write(to: changedConfig, options: .atomic)
+        let reset = try await Metal4TokenizerLoader.load(
+            fromModelDirectory: modelDir, cacheDirectory: cacheDir, reusing: tokenizer
+        )
+        XCTAssertFalse(reset.reused)
+        XCTAssertEqual(reset.encode(text: "hello"), tokenizer.encode(text: "hello"))
+        // The cache is now populated. Its JSON is identical because only
+        // whitespace in the source changed, but the source digest differs.
+        let repopulated = try await Metal4TokenizerLoader.load(
+            fromModelDirectory: modelDir, cacheDirectory: cacheDir, reusing: tokenizer
+        )
+        XCTAssertFalse(repopulated.reused)
+        let matching = try await Metal4TokenizerLoader.load(
+            fromModelDirectory: modelDir, cacheDirectory: cacheDir, reusing: reset
+        )
+        XCTAssertTrue(matching.reused)
+
         let direct = modelDir.appendingPathComponent("tokenizer.json")
+        try original.write(to: direct)
+        let supplied = try await Metal4TokenizerLoader.load(
+            fromModelDirectory: modelDir, cacheDirectory: cacheDir, reusing: tokenizer
+        )
+        XCTAssertFalse(supplied.reused)
+        XCTAssertEqual(supplied.encode(text: "hello"), [8])
         let invalid = invalidPair
         try invalid.write(to: direct)
         do {
-            _ = try await Metal4TokenizerLoader.load(fromModelDirectory: modelDir, cacheDirectory: cacheDir)
+            _ = try await Metal4TokenizerLoader.load(
+                fromModelDirectory: modelDir, cacheDirectory: cacheDir, reusing: tokenizer
+            )
             XCTFail("A model-supplied tokenizer cannot fall back to the cache")
         } catch {
             XCTAssertEqual(try Data(contentsOf: direct), invalid)
@@ -1813,6 +1873,32 @@ for index, row in enumerate(rows):
 
         let encoded = tokenizer.encode(text: "hello")
         XCTAssertEqual(encoded, [8])
+    }
+
+    func testMetal4TokenizerSnapshotSurvivesAConcurrentCacheReplacement() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let file = root.appendingPathComponent("tokenizer.json")
+        let config = root.appendingPathComponent("tokenizer_config.json")
+        let original = Data("original".utf8)
+        let digest = Data(SHA256.hash(data: original))
+        try original.write(to: file)
+        try Data("first".utf8).write(to: config)
+        let scratch = try Metal4TokenizerLoader.withVerifiedSnapshot(
+            file: file, checksum: digest, config: Data(contentsOf: config)
+        ) { copiedFile, copiedConfig in
+            try Data("other".utf8).write(to: file, options: .atomic)
+            try Data("second".utf8).write(to: config, options: .atomic)
+            XCTAssertEqual(try Data(contentsOf: copiedFile), original)
+            XCTAssertEqual(try Data(contentsOf: copiedConfig), Data("first".utf8))
+            return copiedFile.deletingLastPathComponent()
+        }
+        XCTAssertFalse(fm.fileExists(atPath: scratch.path))
+        XCTAssertThrowsError(try Metal4TokenizerLoader.withVerifiedSnapshot(
+            file: file, checksum: digest, config: Data(contentsOf: config)
+        ) { _, _ in XCTFail("Changed bytes must not be parsed under a prior digest") })
     }
 
     func testMetal4GenerationBridgeValidatesCloneCapabilityAndCodecBudget() throws {

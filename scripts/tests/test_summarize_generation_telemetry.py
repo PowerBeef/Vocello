@@ -61,6 +61,14 @@ def test_startup_reports_inclusive_intervals_and_rejects_bad_clocks():
     assert result["taskDeltasByPhase"]["prompt"] == {"faults": 7}
     assert result["inclusiveMS"]["residency"] == 2
     assert result["taskDeltasByPhase"]["prefill"] == {"faults": 1}
+    assert result["tokenizerReused"] is None
+    for label, flag in (("tokenizerOpened", False), ("tokenizerReused", True)):
+        mark = {"stage": label, "offsetMS": 3}
+        tagged = sgt._startup_spans({"startup": [*events[:2], mark, *events[2:]]})
+        assert tagged is not None
+        assert tagged["tokenizerReused"] is flag and tagged["inclusiveMS"]["tokenizer"] == 2
+        assert sgt._startup_spans({"startup": [*events[:2], mark, mark, *events[2:]]}) is None
+        assert sgt._startup_spans({"startup": [events[0], dict(mark, offsetMS=0), *events[1:]]}) is None
     for invalid in (events[:-1], events[::-1], events[:12] + events[13:], events[5:], [{"stage": "firstCode"}]):
         assert sgt._startup_spans({"startup": invalid}) is None
     for bad in (False, -1, float("nan"), float("inf"), 10**500, "2"):

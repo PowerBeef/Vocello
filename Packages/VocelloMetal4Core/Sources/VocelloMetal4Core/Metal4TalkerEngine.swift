@@ -1222,9 +1222,15 @@ public final class Metal4TalkerEngine {
     /// Looks up text embeddings via zero-residency `text_embedding` and projects them through
     /// `text_projection` (`ResizeMLP`: `fc1 -> SiLU -> fc2`) in one single Metal 4 command buffer.
     public func embedTextProjected(tokenIDs: [Int32]) throws -> [Float] {
+        try projectPrefix(tokenIDs: tokenIDs, codecIDs: []).text
+    }
+
+    /// Two independent lookups share a submission. The role projection keeps
+    /// its exact row count, affine parameters, arithmetic and two barriers.
+    func projectPrefix(tokenIDs: [Int32], codecIDs: [Int32]) throws -> (text: [Float], codec: [Float]) {
+        guard !tokenIDs.isEmpty else { return ([], try embedCodec(tokenIDs: codecIDs)) }
         runtime.markStartup(.projectBegin)
         defer { runtime.markStartup(.projectEnd) }
-        guard !tokenIDs.isEmpty else { return [] }
         for tok in tokenIDs {
             guard tok >= 0 && Int(tok) < textEmbedding.vocabSize else {
                 throw Metal4Error.invalidInput("Text token ID \(tok) out of bounds [0, \(textEmbedding.vocabSize)).")
@@ -1244,17 +1250,22 @@ public final class Metal4TalkerEngine {
             makeLinearParams(rows: count, w: textProjFC2),
         ], label: "Talker.TextProjLinP")
 
+        let codec = codecIDs.isEmpty ? nil : try codecLookup(codecIDs)
+        var buffers = [tokBuf, rawBuf, midBuf, outBuf, embPBuf, linPBuf]
+        if let codec { buffers += codec.buffers }
         try runtime.submitAndWait(
-            temporaryBuffers: [tokBuf, rawBuf, midBuf, outBuf, embPBuf, linPBuf],
+            temporaryBuffers: buffers,
             retainedBuffers: [mapped.buffer]
         ) { encoder, args in
+            if let codec { encodeCodecLookup(codec, encoder, args) }
             encodeEmbedLookup(encoder, args, emb: textEmbedding, tokenBuf: tokBuf, outBuf: rawBuf, paramAddr: embPBuf.gpuAddress, count: count)
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             encodeLinear(encoder, args, inBuf: rawBuf, w: textProjFC1, outBuf: midBuf, rows: count, paramAddr: linPBuf.gpuAddress)
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             encodeLinear(encoder, args, inBuf: midBuf, w: textProjFC2, outBuf: outBuf, rows: count, paramAddr: linPBuf.gpuAddress + 64)
         }
-        return try readFiniteFloats(from: outBuf, count: outElems, label: "text_projection")
+        let text = try readFiniteFloats(from: outBuf, count: outElems, label: "text_projection")
+        return (text, try codec.map(readCodecLookup) ?? [])
     }
 
     /// Looks up Talker codec embeddings (`talker.model.codec_embedding`).
@@ -1262,6 +1273,23 @@ public final class Metal4TalkerEngine {
         runtime.markStartup(.codecBegin)
         defer { runtime.markStartup(.codecEnd) }
         guard !tokenIDs.isEmpty else { return [] }
+        let codec = try codecLookup(tokenIDs)
+        try runtime.submitAndWait(temporaryBuffers: codec.buffers, retainedBuffers: [mapped.buffer]) { encoder, args in
+            encodeCodecLookup(codec, encoder, args)
+        }
+        return try readCodecLookup(codec)
+    }
+
+    private struct CodecLookup {
+        let input: any MTLBuffer
+        let output: any MTLBuffer
+        let params: any MTLBuffer
+        let count: Int
+        let elements: Int
+        var buffers: [any MTLBuffer] { [input, output, params] }
+    }
+
+    private func codecLookup(_ tokenIDs: [Int32]) throws -> CodecLookup {
         for tok in tokenIDs {
             guard tok >= 0 && Int(tok) < codecEmbedding.vocabSize else {
                 throw Metal4Error.invalidInput("Codec token ID \(tok) out of bounds [0, \(codecEmbedding.vocabSize)).")
@@ -1273,10 +1301,18 @@ public final class Metal4TalkerEngine {
         let tokBuf = try runtime.makeSharedBuffer(copying: tokenIDs, label: "Talker.CodecIDs")
         let outBuf = try runtime.makeSharedBuffer(byteCount: try checkedFloatBytes(outElems, label: "Talker.CodecOut"), label: "Talker.CodecOut")
         let paramBuf = try makeEmbedParamBuffer(emb: codecEmbedding, count: count)
-        try runtime.submitAndWait(temporaryBuffers: [tokBuf, outBuf, paramBuf], retainedBuffers: [mapped.buffer]) { encoder, args in
-            encodeEmbedLookup(encoder, args, emb: codecEmbedding, tokenBuf: tokBuf, outBuf: outBuf, paramAddr: paramBuf.gpuAddress, count: count)
-        }
-        return try readFiniteFloats(from: outBuf, count: outElems, label: "codec_embedding")
+        return CodecLookup(input: tokBuf, output: outBuf, params: paramBuf, count: count, elements: outElems)
+    }
+
+    private func encodeCodecLookup(
+        _ lookup: CodecLookup, _ encoder: any MTL4ComputeCommandEncoder, _ args: any MTL4ArgumentTable
+    ) {
+        encodeEmbedLookup(encoder, args, emb: codecEmbedding, tokenBuf: lookup.input, outBuf: lookup.output,
+                          paramAddr: lookup.params.gpuAddress, count: lookup.count)
+    }
+
+    private func readCodecLookup(_ lookup: CodecLookup) throws -> [Float] {
+        try readFiniteFloats(from: lookup.output, count: lookup.elements, label: "codec_embedding")
     }
 
     /// Sums all `numCodeGroups` codec embeddings (`talker.model.codec_embedding` for codebook 0 plus

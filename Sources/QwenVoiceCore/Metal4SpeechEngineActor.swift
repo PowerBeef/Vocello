@@ -62,6 +62,7 @@ actor Metal4SpeechEngineActor {
     private var runtimeFaultEpoch: UInt64 = 0
     private var synthesizer: Metal4Qwen3Synthesizer?
     private var loadedKey: LoadKey?
+    private var liveTokenizer: Metal4TokenizerLoader.Loaded?
     private var standaloneAudioSeal: (url: URL, generator: Metal4AudioSealGenerator)?
     /// A few device-policy slots, oldest first. A UI check never promotes a slot
     /// and never retains its prompt past eviction or a trim.
@@ -158,6 +159,7 @@ actor Metal4SpeechEngineActor {
         standaloneAudioSeal = nil
         synthesizer?.hibernate()
         synthesizer = nil
+        liveTokenizer = nil
         loadedKey = nil
         clonePromptCache.clear()
         if !drained {
@@ -222,6 +224,8 @@ actor Metal4SpeechEngineActor {
 
         // Release any prior mapped model before opening the new checkpoint so
         // peak footprint never stacks two models simultaneously.
+        let reusable = runtime?.isPoisoned == false ? liveTokenizer : nil
+        liveTokenizer = nil
         lifecycleEpoch &+= 1
         let loadEpoch = lifecycleEpoch
         if let existing = runtime, existing.isPoisoned {
@@ -244,8 +248,10 @@ actor Metal4SpeechEngineActor {
         timing?.mark(.tokenizerBegin)
         let tokenizer = try await Metal4TokenizerLoader.load(
             fromModelDirectory: desired.modelDirectory,
-            cacheDirectory: hubCacheDirectory
+            cacheDirectory: hubCacheDirectory,
+            reusing: reusable
         )
+        timing?.mark(tokenizer.reused ? .tokenizerReused : .tokenizerOpened)
         timing?.mark(.tokenizerEnd)
         // Guard against reentrant `unload()`, `hibernate()`, or a newer load
         // that occurred while tokenizer loading was suspended.
@@ -283,6 +289,7 @@ actor Metal4SpeechEngineActor {
             throw error
         }
         synthesizer = loaded
+        liveTokenizer = tokenizer
         loadedKey = desired
         return true
     }
@@ -296,6 +303,7 @@ actor Metal4SpeechEngineActor {
     @discardableResult
     func hibernate() -> Bool {
         lifecycleEpoch &+= 1
+        liveTokenizer = nil
         pruneRetiringRuntimes()
         if let rt = runtime {
             _ = rt.drainAllInFlightSubmissions(timeoutMS: 100)
@@ -317,6 +325,7 @@ actor Metal4SpeechEngineActor {
     /// next request starts on a clean command queue and allocator.
     func unload() {
         lifecycleEpoch &+= 1
+        liveTokenizer = nil
         pruneRetiringRuntimes()
         if let rt = runtime {
             _ = rt.drainAllInFlightSubmissions(timeoutMS: 100)

@@ -517,6 +517,18 @@ public final class Metal4Qwen3PromptAssembler {
         ]
     }
 
+    private func projectAssistant(_ codec: [Int32]) throws -> (text: [Float], codec: [Float]) {
+        let assistantTokens = tokenize("<|im_start|>assistant\n")
+        guard assistantTokens.count == 3 else {
+            throw Metal4Error.invalidInput(
+                "Qwen assistant prefix tokenization produced \(assistantTokens.count) tokens (expected 3)."
+            )
+        }
+        return try talker.projectPrefix(
+            tokenIDs: checkedInt32Array(assistantTokens, label: "assistant_prefix"), codecIDs: codec
+        )
+    }
+
     private func buildConditioningPrefix(
         language: String,
         speaker: String?,
@@ -540,18 +552,8 @@ public final class Metal4Qwen3PromptAssembler {
         }
         codecTokens.append(try checkedInt32(tc.codecPadId, label: "codec_pad_id"))
         codecTokens.append(try checkedInt32(tc.codecBosId, label: "codec_bos_id"))
-        let codecPrefixFlat = try talker.embedCodec(tokenIDs: codecTokens)
+        let (roleEmbed, codecPrefixFlat) = try projectAssistant(codecTokens)
         let codecLen = codecTokens.count
-
-        let assistantTokens = tokenize("<|im_start|>assistant\n")
-        guard assistantTokens.count == 3 else {
-            throw Metal4Error.invalidInput(
-                "Qwen assistant prefix tokenization produced \(assistantTokens.count) tokens (expected 3)."
-            )
-        }
-        let roleEmbed = try talker.embedTextProjected(
-            tokenIDs: try checkedInt32Array(assistantTokens, label: "assistant_prefix")
-        )
 
         let instructEmbed: [Float]?
         let instructLen: Int
@@ -605,7 +607,7 @@ public final class Metal4Qwen3PromptAssembler {
         let langId = resolvedLanguageIdentifier(language: language, speaker: nil)
 
         let prefillTokens = try codecPrefillTokens(languageId: langId)
-        let prefillEmbed = try talker.embedCodec(tokenIDs: prefillTokens)
+        let (roleEmbed, prefillEmbed) = try projectAssistant(prefillTokens)
         let (codecPad, codecLast) = try embedSpecialCodecTokens()
 
         let codecLen = prefillTokens.count + 1 + 2
@@ -615,16 +617,6 @@ public final class Metal4Qwen3PromptAssembler {
         codecPrefixFlat.append(contentsOf: speakerEmbedding)
         codecPrefixFlat.append(contentsOf: codecPad)
         codecPrefixFlat.append(contentsOf: codecLast)
-
-        let assistantTokens = tokenize("<|im_start|>assistant\n")
-        guard assistantTokens.count == 3 else {
-            throw Metal4Error.invalidInput(
-                "Qwen assistant prefix tokenization produced \(assistantTokens.count) tokens (expected 3)."
-            )
-        }
-        let roleEmbed = try talker.embedTextProjected(
-            tokenIDs: try checkedInt32Array(assistantTokens, label: "assistant_prefix")
-        )
 
         let combinedLen = codecLen - 1
         let padCount = codecLen - 2
@@ -802,7 +794,9 @@ public final class Metal4Qwen3PromptAssembler {
             // Language ID (ICL looks up language directly without speaker dialect table).
             let langId: Int? = (normLang != "auto") ? tc.codecLanguageId[normLang] : nil
             let prefillTokens = try codecPrefillTokens(languageId: langId)
-            let prefillCodecFlat = try talker.embedCodec(tokenIDs: prefillTokens)
+            let (roleEmbed, prefillCodecFlat) = try talker.projectPrefix(
+                tokenIDs: checkedInt32Array(roleIDs, label: "icl_role"), codecIDs: prefillTokens
+            )
 
             let codecPrefixLen = prefillTokens.count + (speakerEmbedding != nil ? 1 : 0) + 2
             var codecPrefixFlat: [Float] = []
@@ -813,10 +807,6 @@ public final class Metal4Qwen3PromptAssembler {
             }
             codecPrefixFlat.append(contentsOf: codecPad)
             codecPrefixFlat.append(contentsOf: codecBos)
-
-            let roleEmbed = try talker.embedTextProjected(
-                tokenIDs: try checkedInt32Array(roleIDs, label: "icl_role")
-            )
 
             let combinedPrefixLen = codecPrefixLen - 1
             let padCount = codecPrefixLen - 2

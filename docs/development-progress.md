@@ -20,11 +20,10 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 33 of 40.** Measure a smaller final tile and a separate
-  final dispatch against the existing 32-row kernel. Preserve all real
-  rows, K ordering, bias, residual and activation. Use observed lengths and
-  boundary cases, then continue with preview, memory, batching and hardware
-  qualification. Ask for a fresh wireless phone window.
+- **Metal 4 item 33 of 40.** Validate the compiled split projection
+  against the control in fixed requests and compare startup, first audio
+  and total wall time. Continue with live preview telemetry, memory,
+  batching and sustained device testing. Ask before using the phone.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -363,6 +362,14 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   projections. The existing wake already covers these ranges. Keep new
   mappings demand-paged. This shared file-cache test cannot establish
   cold-boot cost, energy or behavior on a lower-tier device.
+- **Item 33, prompt tails.** At `a450048a`, `9qGIhO6d`, `4ZqACzsx` and
+  `cNT8R22M` compared 1,386 paired GPU timings. All tested output bytes
+  matched. A branch in every tile increased median time by 13.62% across
+  18 observed length and matrix combinations. A separate final dispatch
+  cut the median by 12.90% across 14 eligible combinations. Thirteen
+  improved in each run. The candidate uses the latter path for wide
+  quantized projections through 128 rows on Apple10 or newer. Preserve
+  the original tile on a capability failure or outside those bounds.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

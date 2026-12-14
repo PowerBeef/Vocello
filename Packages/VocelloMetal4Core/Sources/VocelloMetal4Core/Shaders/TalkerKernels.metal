@@ -1360,37 +1360,38 @@ kernel void vocello_talker_sum_codec_embeds_f32(
 //     conflicts), float4 x loads, and single-word Q4 dequantization (8 weights
 //     per thread per K tile -> 2x fewer global Q4 reads & 2x fewer barriers).
 // ---------------------------------------------------------------------------
-kernel void vocello_talker_q4_gemm_tiled_f32(
-    device const float* x [[buffer(0)]],
-    device const uint32_t* wPacked [[buffer(1)]],
-    device const bfloat* scales [[buffer(2)]],
-    device const bfloat* biases [[buffer(3)]],
-    device const void* addBias [[buffer(4)]],
-    device float* y [[buffer(5)]],
-    device const float* residual [[buffer(6)]],
-    constant TalkerLinearParams& p [[buffer(7)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint tid [[thread_index_in_threadgroup]],
-    uint sgid [[simdgroup_index_in_threadgroup]]
+// Complete 32-row groups and the optional last 8/16-row group write
+// disjoint rows. All 128 threads load each K tile and take every barrier.
+// Only the number of independent 8x8 products per SIMD group varies.
+template <bool Q8, uint R>
+inline void talker_quantized_gemm(
+    device const float* x,
+    device const uint32_t* wPacked,
+    device const bfloat* scales,
+    device const bfloat* biases,
+    device const void* addBias,
+    device float* y,
+    device const float* residual,
+    constant TalkerLinearParams& p,
+    uint2 tgid,
+    uint tid,
+    uint sgid,
+    threadgroup float* xTile, threadgroup float* wTile, threadgroup float* outTile
 ) {
     const uint colBase = tgid.x * 32u;
-    const uint rowBase = tgid.y * 32u;
+    const uint rowBase = (R == 32u ? tgid.y : p.rows / 32u) * 32u;
     const uint K = p.inFeatures;
-    const uint packedCols = K >> 3;
+    const uint packedCols = K >> (Q8 ? 2 : 3);
     const uint numGroups = K / p.groupSize;
     constexpr uint TILE_STRIDE = 33u;
-
-    threadgroup float xTile[32 * TILE_STRIDE];
-    threadgroup float wTile[32 * TILE_STRIDE];
-    threadgroup float outTile[32 * 32];
 
     simdgroup_float8x8 acc00 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
     simdgroup_float8x8 acc01 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
     simdgroup_float8x8 acc10 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
     simdgroup_float8x8 acc11 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
 
-    const uint sgRow = (sgid >> 1) * 16u;
-    const uint sgCol = (sgid & 1u) * 16u;
+    const uint sgRow = R == 8u ? 0u : (sgid >> 1) * (R / 2u);
+    const uint sgCol = R == 8u ? sgid * 8u : (sgid & 1u) * 16u;
     const uint loadRow = tid >> 2;
     const uint loadCol8 = (tid & 3u) << 3;
     const uint rLoad = rowBase + loadRow;
@@ -1428,16 +1429,30 @@ kernel void vocello_talker_q4_gemm_tiled_f32(
             uint groupIdx = k / p.groupSize;
             float sc = float(scales[gRowBase + uint64_t(groupIdx)]);
             float bi = float(biases[gRowBase + uint64_t(groupIdx)]);
-            uint32_t packed = wPacked[wRowBase + uint64_t(k >> 3)];
-            uint wBase = loadCol8 * TILE_STRIDE + loadRow;
-            wTile[wBase + 0u * TILE_STRIDE] = float((packed >>  0u) & 0xFu) * sc + bi;
-            wTile[wBase + 1u * TILE_STRIDE] = float((packed >>  4u) & 0xFu) * sc + bi;
-            wTile[wBase + 2u * TILE_STRIDE] = float((packed >>  8u) & 0xFu) * sc + bi;
-            wTile[wBase + 3u * TILE_STRIDE] = float((packed >> 12u) & 0xFu) * sc + bi;
-            wTile[wBase + 4u * TILE_STRIDE] = float((packed >> 16u) & 0xFu) * sc + bi;
-            wTile[wBase + 5u * TILE_STRIDE] = float((packed >> 20u) & 0xFu) * sc + bi;
-            wTile[wBase + 6u * TILE_STRIDE] = float((packed >> 24u) & 0xFu) * sc + bi;
-            wTile[wBase + 7u * TILE_STRIDE] = float((packed >> 28u) & 0xFu) * sc + bi;
+            if (Q8) {
+                uint32_t p0 = wPacked[wRowBase + uint64_t(k >> 2)];
+                uint32_t p1 = wPacked[wRowBase + uint64_t((k >> 2) + 1u)];
+                uint wBase = loadCol8 * TILE_STRIDE + loadRow;
+                wTile[wBase + 0u * TILE_STRIDE] = float((p0 >>  0u) & 0xFFu) * sc + bi;
+                wTile[wBase + 1u * TILE_STRIDE] = float((p0 >>  8u) & 0xFFu) * sc + bi;
+                wTile[wBase + 2u * TILE_STRIDE] = float((p0 >> 16u) & 0xFFu) * sc + bi;
+                wTile[wBase + 3u * TILE_STRIDE] = float((p0 >> 24u) & 0xFFu) * sc + bi;
+                wTile[wBase + 4u * TILE_STRIDE] = float((p1 >>  0u) & 0xFFu) * sc + bi;
+                wTile[wBase + 5u * TILE_STRIDE] = float((p1 >>  8u) & 0xFFu) * sc + bi;
+                wTile[wBase + 6u * TILE_STRIDE] = float((p1 >> 16u) & 0xFFu) * sc + bi;
+                wTile[wBase + 7u * TILE_STRIDE] = float((p1 >> 24u) & 0xFFu) * sc + bi;
+            } else {
+                uint32_t packed = wPacked[wRowBase + uint64_t(k >> 3)];
+                uint wBase = loadCol8 * TILE_STRIDE + loadRow;
+                wTile[wBase + 0u * TILE_STRIDE] = float((packed >>  0u) & 0xFu) * sc + bi;
+                wTile[wBase + 1u * TILE_STRIDE] = float((packed >>  4u) & 0xFu) * sc + bi;
+                wTile[wBase + 2u * TILE_STRIDE] = float((packed >>  8u) & 0xFu) * sc + bi;
+                wTile[wBase + 3u * TILE_STRIDE] = float((packed >> 12u) & 0xFu) * sc + bi;
+                wTile[wBase + 4u * TILE_STRIDE] = float((packed >> 16u) & 0xFu) * sc + bi;
+                wTile[wBase + 5u * TILE_STRIDE] = float((packed >> 20u) & 0xFu) * sc + bi;
+                wTile[wBase + 6u * TILE_STRIDE] = float((packed >> 24u) & 0xFu) * sc + bi;
+                wTile[wBase + 7u * TILE_STRIDE] = float((packed >> 28u) & 0xFu) * sc + bi;
+            }
         } else {
             for (uint u = 0; u < 8u; ++u) {
                 uint ku = k + u;
@@ -1446,8 +1461,10 @@ kernel void vocello_talker_q4_gemm_tiled_f32(
                     uint groupIdx = ku / p.groupSize;
                     float sc = float(scales[gRowBase + uint64_t(groupIdx)]);
                     float bi = float(biases[gRowBase + uint64_t(groupIdx)]);
-                    uint32_t packed = wPacked[wRowBase + uint64_t(ku >> 3)];
-                    val = float((packed >> ((ku & 7u) * 4u)) & 0xFu) * sc + bi;
+                    constexpr uint shift = Q8 ? 2u : 3u;
+                    constexpr uint bits = Q8 ? 8u : 4u;
+                    uint32_t packed = wPacked[wRowBase + uint64_t(ku >> shift)];
+                    val = float((packed >> ((ku & ((1u << shift) - 1u)) * bits)) & ((1u << bits) - 1u)) * sc + bi;
                 }
                 wTile[(loadCol8 + u) * TILE_STRIDE + loadRow] = val;
             }
@@ -1458,24 +1475,24 @@ kernel void vocello_talker_q4_gemm_tiled_f32(
         for (uint ki = 0; ki < 32u; ki += 8u) {
             simdgroup_float8x8 a0, a1, b0, b1;
             simdgroup_load(a0, xTile + sgRow * TILE_STRIDE + ki, TILE_STRIDE);
-            simdgroup_load(a1, xTile + (sgRow + 8u) * TILE_STRIDE + ki, TILE_STRIDE);
+            if (R == 32u) simdgroup_load(a1, xTile + (sgRow + 8u) * TILE_STRIDE + ki, TILE_STRIDE);
             simdgroup_load(b0, wTile + ki * TILE_STRIDE + sgCol, TILE_STRIDE);
-            simdgroup_load(b1, wTile + ki * TILE_STRIDE + (sgCol + 8u), TILE_STRIDE);
+            if (R >= 16u) simdgroup_load(b1, wTile + ki * TILE_STRIDE + (sgCol + 8u), TILE_STRIDE);
             simdgroup_multiply_accumulate(acc00, a0, b0, acc00);
-            simdgroup_multiply_accumulate(acc01, a0, b1, acc01);
-            simdgroup_multiply_accumulate(acc10, a1, b0, acc10);
-            simdgroup_multiply_accumulate(acc11, a1, b1, acc11);
+            if (R >= 16u) simdgroup_multiply_accumulate(acc01, a0, b1, acc01);
+            if (R == 32u) simdgroup_multiply_accumulate(acc10, a1, b0, acc10);
+            if (R == 32u) simdgroup_multiply_accumulate(acc11, a1, b1, acc11);
         }
     }
 
     threadgroup_barrier(mem_flags::mem_threadgroup);
     simdgroup_store(acc00, outTile + sgRow * 32u + sgCol, 32);
-    simdgroup_store(acc01, outTile + sgRow * 32u + (sgCol + 8u), 32);
-    simdgroup_store(acc10, outTile + (sgRow + 8u) * 32u + sgCol, 32);
-    simdgroup_store(acc11, outTile + (sgRow + 8u) * 32u + (sgCol + 8u), 32);
+    if (R >= 16u) simdgroup_store(acc01, outTile + sgRow * 32u + (sgCol + 8u), 32);
+    if (R == 32u) simdgroup_store(acc10, outTile + (sgRow + 8u) * 32u + sgCol, 32);
+    if (R == 32u) simdgroup_store(acc11, outTile + (sgRow + 8u) * 32u + (sgCol + 8u), 32);
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    for (uint idx = tid; idx < 1024u; idx += 128u) {
+    for (uint idx = tid; idx < R * 32u; idx += 128u) {
         uint row = idx >> 5;
         uint col = idx & 31u;
         uint r = rowBase + row;
@@ -1490,136 +1507,34 @@ kernel void vocello_talker_q4_gemm_tiled_f32(
     }
 }
 
-kernel void vocello_talker_q8_gemm_tiled_f32(
-    device const float* x [[buffer(0)]],
-    device const uint32_t* wPacked [[buffer(1)]],
-    device const bfloat* scales [[buffer(2)]],
-    device const bfloat* biases [[buffer(3)]],
-    device const void* addBias [[buffer(4)]],
-    device float* y [[buffer(5)]],
-    device const float* residual [[buffer(6)]],
-    constant TalkerLinearParams& p [[buffer(7)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
-    uint tid [[thread_index_in_threadgroup]],
-    uint sgid [[simdgroup_index_in_threadgroup]]
-) {
-    const uint colBase = tgid.x * 32u;
-    const uint rowBase = tgid.y * 32u;
-    const uint K = p.inFeatures;
-    const uint packedCols = K >> 2;
-    const uint numGroups = K / p.groupSize;
-    constexpr uint TILE_STRIDE = 33u;
-
-    threadgroup float xTile[32 * TILE_STRIDE];
-    threadgroup float wTile[32 * TILE_STRIDE];
-    threadgroup float outTile[32 * 32];
-
-    simdgroup_float8x8 acc00 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
-    simdgroup_float8x8 acc01 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
-    simdgroup_float8x8 acc10 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
-    simdgroup_float8x8 acc11 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
-
-    const uint sgRow = (sgid >> 1) * 16u;
-    const uint sgCol = (sgid & 1u) * 16u;
-    const uint loadRow = tid >> 2;
-    const uint loadCol8 = (tid & 3u) << 3;
-    const uint rLoad = rowBase + loadRow;
-    const uint cLoad = colBase + loadRow;
-    const bool rValid = (rLoad < p.rows);
-    const bool cValid = (cLoad < p.outFeatures);
-    const bool kAligned4 = ((K & 3u) == 0u);
-    const uint64_t xRowBase = rValid ? (uint64_t(rLoad) * uint64_t(K)) : 0ULL;
-    const uint64_t wRowBase = cValid ? (uint64_t(cLoad) * uint64_t(packedCols)) : 0ULL;
-    const uint64_t gRowBase = cValid ? (uint64_t(cLoad) * uint64_t(numGroups)) : 0ULL;
-
-    for (uint kBase = 0; kBase < K; kBase += 32u) {
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        uint k = kBase + loadCol8;
-        uint xIdx = loadRow * TILE_STRIDE + loadCol8;
-        if (rValid && (k + 7u < K) && kAligned4) {
-            device const float4* xp4 = (device const float4*)(x + xRowBase + uint64_t(k));
-            float4 v0 = xp4[0];
-            float4 v1 = xp4[1];
-            xTile[xIdx + 0u] = v0.x;
-            xTile[xIdx + 1u] = v0.y;
-            xTile[xIdx + 2u] = v0.z;
-            xTile[xIdx + 3u] = v0.w;
-            xTile[xIdx + 4u] = v1.x;
-            xTile[xIdx + 5u] = v1.y;
-            xTile[xIdx + 6u] = v1.z;
-            xTile[xIdx + 7u] = v1.w;
-        } else {
-            for (uint u = 0; u < 8u; ++u) {
-                xTile[xIdx + u] = (rValid && (k + u) < K) ? x[xRowBase + uint64_t(k + u)] : 0.0f;
-            }
-        }
-
-        if (cValid && (k + 7u < K)) {
-            uint groupIdx = k / p.groupSize;
-            float sc = float(scales[gRowBase + uint64_t(groupIdx)]);
-            float bi = float(biases[gRowBase + uint64_t(groupIdx)]);
-            uint32_t p0 = wPacked[wRowBase + uint64_t(k >> 2)];
-            uint32_t p1 = wPacked[wRowBase + uint64_t((k >> 2) + 1u)];
-            uint wBase = loadCol8 * TILE_STRIDE + loadRow;
-            wTile[wBase + 0u * TILE_STRIDE] = float((p0 >>  0u) & 0xFFu) * sc + bi;
-            wTile[wBase + 1u * TILE_STRIDE] = float((p0 >>  8u) & 0xFFu) * sc + bi;
-            wTile[wBase + 2u * TILE_STRIDE] = float((p0 >> 16u) & 0xFFu) * sc + bi;
-            wTile[wBase + 3u * TILE_STRIDE] = float((p0 >> 24u) & 0xFFu) * sc + bi;
-            wTile[wBase + 4u * TILE_STRIDE] = float((p1 >>  0u) & 0xFFu) * sc + bi;
-            wTile[wBase + 5u * TILE_STRIDE] = float((p1 >>  8u) & 0xFFu) * sc + bi;
-            wTile[wBase + 6u * TILE_STRIDE] = float((p1 >> 16u) & 0xFFu) * sc + bi;
-            wTile[wBase + 7u * TILE_STRIDE] = float((p1 >> 24u) & 0xFFu) * sc + bi;
-        } else {
-            for (uint u = 0; u < 8u; ++u) {
-                uint ku = k + u;
-                float val = 0.0f;
-                if (cValid && ku < K) {
-                    uint groupIdx = ku / p.groupSize;
-                    float sc = float(scales[gRowBase + uint64_t(groupIdx)]);
-                    float bi = float(biases[gRowBase + uint64_t(groupIdx)]);
-                    uint32_t packed = wPacked[wRowBase + uint64_t(ku >> 2)];
-                    val = float((packed >> ((ku & 3u) * 8u)) & 0xFFu) * sc + bi;
-                }
-                wTile[(loadCol8 + u) * TILE_STRIDE + loadRow] = val;
-            }
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-
-        #pragma unroll
-        for (uint ki = 0; ki < 32u; ki += 8u) {
-            simdgroup_float8x8 a0, a1, b0, b1;
-            simdgroup_load(a0, xTile + sgRow * TILE_STRIDE + ki, TILE_STRIDE);
-            simdgroup_load(a1, xTile + (sgRow + 8u) * TILE_STRIDE + ki, TILE_STRIDE);
-            simdgroup_load(b0, wTile + ki * TILE_STRIDE + sgCol, TILE_STRIDE);
-            simdgroup_load(b1, wTile + ki * TILE_STRIDE + (sgCol + 8u), TILE_STRIDE);
-            simdgroup_multiply_accumulate(acc00, a0, b0, acc00);
-            simdgroup_multiply_accumulate(acc01, a0, b1, acc01);
-            simdgroup_multiply_accumulate(acc10, a1, b0, acc10);
-            simdgroup_multiply_accumulate(acc11, a1, b1, acc11);
-        }
-    }
-
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    simdgroup_store(acc00, outTile + sgRow * 32u + sgCol, 32);
-    simdgroup_store(acc01, outTile + sgRow * 32u + (sgCol + 8u), 32);
-    simdgroup_store(acc10, outTile + (sgRow + 8u) * 32u + sgCol, 32);
-    simdgroup_store(acc11, outTile + (sgRow + 8u) * 32u + (sgCol + 8u), 32);
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-
-    for (uint idx = tid; idx < 1024u; idx += 128u) {
-        uint row = idx >> 5;
-        uint col = idx & 31u;
-        uint r = rowBase + row;
-        uint c = colBase + col;
-        if (r < p.rows && c < p.outFeatures) {
-            float val = outTile[idx] + load_bias_val(addBias, c, p.flags);
-            if ((p.flags & 4u) != 0u) val = talker_silu(val);
-            uint64_t outIdx = uint64_t(r) * uint64_t(p.outFeatures) + uint64_t(c);
-            if ((p.flags & 8u) != 0u) val += residual[outIdx];
-            y[outIdx] = val;
-        }
-    }
+#define DEFINE_QUANTIZED_GEMM(NAME, Q8, R) \
+kernel void NAME( \
+    device const float* x [[buffer(0)]], \
+    device const uint32_t* wPacked [[buffer(1)]], \
+    device const bfloat* scales [[buffer(2)]], \
+    device const bfloat* biases [[buffer(3)]], \
+    device const void* addBias [[buffer(4)]], \
+    device float* y [[buffer(5)]], \
+    device const float* residual [[buffer(6)]], \
+    constant TalkerLinearParams& p [[buffer(7)]], \
+    uint2 tgid [[threadgroup_position_in_grid]], \
+    uint tid [[thread_index_in_threadgroup]], \
+    uint sgid [[simdgroup_index_in_threadgroup]] \
+) { \
+    threadgroup float xTile[32 * 33]; \
+    threadgroup float wTile[32 * 33]; \
+    threadgroup float outTile[R * 32]; \
+    talker_quantized_gemm<Q8, R>(x, wPacked, scales, biases, addBias, y, residual, p, \
+                                  tgid, tid, sgid, xTile, wTile, outTile); \
 }
+
+DEFINE_QUANTIZED_GEMM(vocello_talker_q4_gemm_tiled_f32, false, 32)
+DEFINE_QUANTIZED_GEMM(vocello_talker_q4_gemm_tiled_f32_last8, false, 8)
+DEFINE_QUANTIZED_GEMM(vocello_talker_q4_gemm_tiled_f32_last16, false, 16)
+DEFINE_QUANTIZED_GEMM(vocello_talker_q8_gemm_tiled_f32, true, 32)
+DEFINE_QUANTIZED_GEMM(vocello_talker_q8_gemm_tiled_f32_last8, true, 8)
+DEFINE_QUANTIZED_GEMM(vocello_talker_q8_gemm_tiled_f32_last16, true, 16)
+#undef DEFINE_QUANTIZED_GEMM
 
 kernel void vocello_talker_dense_gemm_tiled_f32(
     device const float* x [[buffer(0)]],

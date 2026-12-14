@@ -58,7 +58,9 @@ public struct Metal4Capabilities: Sendable, Equatable {
              "vocello_talker_batch_qk_norm_rope_kv_f32":
             return 32
         case "vocello_talker_dense_gemm_tiled_f32", "vocello_talker_q4_gemm_tiled_f32",
-             "vocello_talker_q8_gemm_tiled_f32", "vocello_ecapa_conv1d_tiled_f32_bf16",
+             "vocello_talker_q8_gemm_tiled_f32", "vocello_talker_q4_gemm_tiled_f32_last8",
+             "vocello_talker_q4_gemm_tiled_f32_last16", "vocello_talker_q8_gemm_tiled_f32_last8",
+             "vocello_talker_q8_gemm_tiled_f32_last16", "vocello_ecapa_conv1d_tiled_f32_bf16",
              "vocello_ecapa_linear_gemv_f32_bf16", "vocello_audioseal_conv1d_tiled_f32_w16",
              "vocello_audioseal_conv_transpose1d_tiled_f32_w16", "vocello_audioseal_lstm_project_ih_f32_w16",
              "vocello_mimi_linear_nax_f32", "vocello_mimi_linear_nax_f32_w16",

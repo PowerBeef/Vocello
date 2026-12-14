@@ -707,58 +707,108 @@ final class TalkerMetal4Tests: XCTestCase {
         }
     }
 
-    /// Build a test-only second entry point from the same K loop. For <=8
-    /// live rows each SIMD group owns an 8x8 result. For <=16 it owns 8x16.
-    /// All threads still participate in both tile loads and all barriers.
-    private static func promptTail(_ source: String, kind: String) throws -> String {
-        let name = "vocello_talker_\(kind)_gemm_tiled_f32"
-        let original = try TestMetal4Runtime.kernel(name, in: source).replacingOccurrences(of: name, with: name + "_tail")
-        var edits = 0
-        let lines = original.components(separatedBy: "\n").map { line -> String in
-            if line.contains("const uint sgRow =") {
-                edits += 1
-                return """
-                    const uint rowsLeft = p.rows - rowBase;
-                    const uint sgRow = rowsLeft <= 8u ? 0u : (sgid >> 1) * (rowsLeft <= 16u ? 8u : 16u);
-                """
+    func testLinearDispatchUsesOnlyTheExpectedFinalGroupAndHandlesMissingVariant() throws {
+        let url = try Self.writeSyntheticTalker(withMTP: true, seed: Self.synthASeed)
+        defer { try? FileManager.default.removeItem(at: url) }
+        for missing in [false, true] {
+            let runtime = try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") { source in
+                // Tag every written row with both the actual precision and tile size.
+                let start = try XCTUnwrap(source.range(of: "inline void talker_quantized_gemm(")).upperBound
+                let store = try XCTUnwrap(source[start...].range(of: "y[outIdx] = val;"))
+                var marked = source
+                marked.replaceSubrange(store, with: "y[outIdx] = float((Q8 ? 800u : 400u) + R);")
+                if missing {
+                    marked = marked.replacingOccurrences(of: "vocello_talker_q4_gemm_tiled_f32_last16", with: "missing_last16")
+                }
+                return marked
             }
-            if line.contains("const uint sgCol =") {
-                edits += 1
-                return "    const uint sgCol = rowsLeft <= 8u ? sgid * 8u : (sgid & 1u) * 16u;"
+            let engine = try Metal4TalkerEngine(
+                weightsURL: url, runtime: runtime, mropeSection: [4, 2, 2], codecEosTokenId: 50, codecVocabSize: 48
+            )
+            let size = 1_024
+            let matrix = try packedMatrix(runtime, width: size, columns: size, q8: true, seed: 709)
+            let (w, s, b) = (matrix[0].gpuAddress, matrix[1].gpuAddress, matrix[2].gpuAddress)
+            for q8 in [false, true] {
+                let weights = Metal4TalkerEngine.LinearWeights(
+                    encoding: q8 ? .q8(weightAddr: w, scalesAddr: s, biasesAddr: b, groupSize: 64)
+                        : .q4(weightAddr: w, scalesAddr: s, biasesAddr: b, groupSize: 64),
+                    addBiasAddr: 0, addBiasIsBF16: false, inFeatures: size, outFeatures: size
+                )
+                for rows in [33, 41, 49] {
+                    let count = size * rows
+                    let x = try runtime.makeSharedBuffer(copying: [Float](repeating: 1, count: count))
+                    let y = try runtime.makeSharedBuffer(copying: [Float](repeating: -1, count: count))
+                    let params = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerLinearParams(
+                        rows: UInt32(rows), inFeatures: UInt32(size), outFeatures: UInt32(size), groupSize: 64, flags: 0
+                    ))
+                    try runtime.submitAndWait(temporaryBuffers: matrix + [x, y, params]) { encoder, args in
+                        engine.encodeLinear(encoder, args, inBuf: x, w: weights, outBuf: y, rows: rows, paramAddr: params.gpuAddress)
+                    }
+                    let enabled = runtime.capabilities.supportsApple10 && (q8 || !missing)
+                    let height = enabled && rows < 49 ? (rows == 33 ? 8 : 16) : 32
+                    let ptr = unsafe y.contents().bindMemory(to: Float.self, capacity: count)
+                    let values = unsafe Array(UnsafeBufferPointer(start: ptr, count: count))
+                    let base = q8 ? 800 : 400
+                    XCTAssertTrue(values.prefix(32 * size).allSatisfy { $0 == Float(base + 32) })
+                    XCTAssertTrue(values.dropFirst(32 * size).allSatisfy { $0 == Float(base + height) })
+                }
             }
-            guard line.contains("simdgroup_") else { return line }
-            if line.contains("(a1,") || line.contains("(acc10,") || line.contains("(acc11,") {
-                edits += 1
-                return "if (rowsLeft > 16u) " + line
-            }
-            if line.contains("(b1,") || line.contains("(acc01,") {
-                edits += 1
-                return "if (rowsLeft > 8u) " + line
-            }
-            return line
         }
-        guard edits == 10 else { throw Metal4Error.invalidInput("Unrecognized tiled linear kernel.") }
-        let dynamic = lines.joined(separator: "\n")
-        // Also try a separate final group. The base dispatch covers only
-        // complete rows. These two entry points have no per-tile branch.
-        let split = try [8, 16].map { height in
-            let row = "const uint rowBase = tgid.y * 32u;"
-            let last = "const uint rowsLeft = p.rows - rowBase;"
-            guard dynamic.contains(row), dynamic.contains(last) else {
-                throw Metal4Error.invalidInput("Missing row bounds for split projection.")
+    }
+
+    func testProductionPromptTailsRetainInPlaceResidualAndFallback() throws {
+        typealias Tails = Metal4TalkerEngine.PromptTails
+        let runtime = try TestMetal4Runtime.make()
+        let width = 1_024, columns = 1_029
+        for kind in ["q4", "q8"] {
+            let full = try runtime.pipeline(named: "vocello_talker_\(kind)_gemm_tiled_f32")
+            let tails = try XCTUnwrap(Tails.load(kind, pipeline: runtime.pipeline(named:)))
+            XCTAssertNil(try Tails.load(kind) { name in
+                if name.hasSuffix("_last8") { return tails.last8 }
+                throw Metal4Error.missingShaderFunction(name)
+            })
+            XCTAssertThrowsError(try Tails.load(kind) { _ in throw CancellationError() }) {
+                XCTAssertTrue($0 is CancellationError)
             }
-            return dynamic
-                .replacingOccurrences(of: name + "_tail", with: name + "_last\(height)")
-                .replacingOccurrences(of: row, with: "const uint rowBase = (p.rows / 32u) * 32u;")
-                .replacingOccurrences(of: last, with: "constexpr uint rowsLeft = \(height)u;")
+            for n in [4, 17, 31, 32, 49, 128, 129, 135, 257] {
+                XCTAssertNil(tails.finalGroup(rows: n, width: width, columns: columns))
+            }
+            XCTAssertNil(tails.finalGroup(rows: 8, width: 512, columns: columns))
+            XCTAssertNil(tails.finalGroup(rows: 9, width: width, columns: 512))
+            let matrix = try packedMatrix(runtime, width: width, columns: columns, q8: kind == "q8", seed: 713)
+            for rows in [5, 9, 32, 33, 40, 41, 48, 49, 100, 129] {
+                let active = tails.finalGroup(rows: rows, width: width, columns: columns)
+                if [5, 33, 40, 100].contains(rows) {
+                    XCTAssertTrue(active === tails.last8)
+                } else if [9, 41, 48].contains(rows) {
+                    XCTAssertTrue(active === tails.last16)
+                } else {
+                    XCTAssertNil(active)
+                }
+                let x = try runtime.makeSharedBuffer(copying: (0..<(width * rows)).map { Float($0 % 199 - 107) / 64 })
+                let params = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerLinearParams(
+                    rows: UInt32(rows), inFeatures: UInt32(width), outFeatures: UInt32(columns), groupSize: 64, flags: 8
+                ))
+                func run(_ route: Tails?) throws -> Data {
+                    let y = try runtime.makeSharedBuffer(copying: (0..<(columns * rows)).map { Float($0 % 13) / 128 })
+                    let fields: [any MTLBuffer] = [x] + matrix + [y, y, y, params]
+                    try runtime.submitAndWait(temporaryBuffers: [x] + matrix + [y, params]) { encoder, args in
+                        for (slot, buffer) in fields.enumerated() {
+                            args.setAddress(buffer.gpuAddress, index: slot)
+                        }
+                        Metal4TalkerEngine.encodeQuantizedTiles(
+                            encoder, args, full, route, width: width, columns: columns, rows: rows
+                        )
+                    }
+                    return unsafe Data(bytes: y.contents(), count: y.length)
+                }
+                XCTAssertTrue(try run(nil) == run(tails), "\(kind) \(rows) in-place rows")
+            }
         }
-        return ([dynamic] + split).joined(separator: "\n")
     }
 
     func testPhase0MicrobenchPromptTail() throws {
-        let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { source in
-            try ["q4", "q8"].map { try Self.promptTail(source, kind: $0) }.joined(separator: "\n")
-        }
+        let runtime = try TestMetal4Runtime.make()
         for (width, columns, q8) in [(2_048, 2_048, true), (6_144, 2_048, false), (1_024, 1_013, false)] {
             let matrix = try packedMatrix(runtime, width: width, columns: columns, q8: q8, seed: 717)
             let kind = q8 ? "q8" : "q4"
@@ -777,12 +827,10 @@ final class TalkerMetal4Tests: XCTestCase {
                         groupSize: 64, flags: edge ? 13 : 8
                     ))
                     let fields: [any MTLBuffer] = [x] + matrix + [bias, y, residual, params]
-                    var arms = try ["", "_tail"].map { suffix in
-                        let pass = try Pass(runtime, name + suffix, fields, width: (columns + 31) / 32,
-                                            rows: (rows + 31) / 32, threads: 128)
-                        return Arm(name: suffix.isEmpty ? "full" : "tail", passes: [pass], outputs: [y])
-                    }
                     let remaining = rows % 32
+                    let full = try Pass(runtime, name, fields, width: (columns + 31) / 32,
+                                        rows: (rows + 31) / 32, threads: 128)
+                    var arms = [Arm(name: "full", passes: [full], outputs: [y])]
                     if (1 ... 16).contains(remaining) {
                         let groups = (columns + 31) / 32
                         var passes: [Pass] = []
@@ -795,15 +843,11 @@ final class TalkerMetal4Tests: XCTestCase {
                                                barrierBefore: passes.isEmpty))
                         arms.append(Arm(name: "split", passes: passes, outputs: [y]))
                     }
-                    // Each alternative must run both before and after the
-                    // reference. A three-way reversal fixes the middle arm.
-                    for arm in arms.dropFirst() {
-                        try TestMetal4Runtime.compare(
-                            runtime, label: "tile_\(arm.name)_\(kind)_\(width)x\(columns)_\(rows)",
-                            arms: [arms[0], arm],
-                            repeats: edge ? 1 : max(2, 16 / ((rows + 31) / 32)), pairs: edge ? 1 : 5
-                        )
-                    }
+                    try TestMetal4Runtime.compare(
+                        runtime, label: "tile_split_\(kind)_\(width)x\(columns)_\(rows)", arms: arms,
+                        repeats: edge || arms.count == 1 ? 1 : max(2, 16 / ((rows + 31) / 32)),
+                        pairs: arms.count == 1 ? 0 : (edge ? 1 : 5)
+                    )
                 }
             }
         }

@@ -483,6 +483,34 @@ public final class Metal4TalkerEngine {
     let q4GemmTiledPipe: any MTLComputePipelineState
     let q8GemmTiledPipe: any MTLComputePipelineState
     let denseGemmTiledPipe: any MTLComputePipelineState
+    struct PromptTails {
+        let last8: any MTLComputePipelineState
+        let last16: any MTLComputePipelineState
+
+        static func load(
+            _ kind: String, pipeline: (String) throws -> any MTLComputePipelineState
+        ) throws -> Self? {
+            try Metal4Runtime.optionalPipelines {
+                try Self(
+                    last8: pipeline("vocello_talker_\(kind)_gemm_tiled_f32_last8"),
+                    last16: pipeline("vocello_talker_\(kind)_gemm_tiled_f32_last16")
+                )
+            }
+        }
+
+        func finalGroup(rows: Int, width: Int, columns: Int) -> (any MTLComputePipelineState)? {
+            // Bound dispatch overhead to short, wide quantized projections.
+            guard (5 ... 128).contains(rows), width >= 1_024, columns >= 1_024 else { return nil }
+            switch rows % 32 {
+            case 1 ... 8: return last8
+            case 9 ... 16: return last16
+            default: return nil
+            }
+        }
+    }
+
+    private let q4PromptTails: PromptTails?
+    private let q8PromptTails: PromptTails?
     let rmsNormPipe: any MTLComputePipelineState
     let swigluPipe: any MTLComputePipelineState
     let vecAddPipe: any MTLComputePipelineState
@@ -638,6 +666,13 @@ public final class Metal4TalkerEngine {
         self.q4GemmTiledPipe = try runtime.pipeline(named: "vocello_talker_q4_gemm_tiled_f32")
         self.q8GemmTiledPipe = try runtime.pipeline(named: "vocello_talker_q8_gemm_tiled_f32")
         self.denseGemmTiledPipe = try runtime.pipeline(named: "vocello_talker_dense_gemm_tiled_f32")
+        if runtime.capabilities.supportsApple10 {
+            self.q4PromptTails = try PromptTails.load("q4", pipeline: runtime.pipeline(named:))
+            self.q8PromptTails = try PromptTails.load("q8", pipeline: runtime.pipeline(named:))
+        } else {
+            self.q4PromptTails = nil
+            self.q8PromptTails = nil
+        }
         self.rmsNormPipe = try runtime.pipeline(named: "vocello_talker_rmsnorm_f32")
         self.swigluPipe = try runtime.pipeline(named: "vocello_talker_swiglu_f32")
         self.vecAddPipe = try runtime.pipeline(named: "vocello_talker_vec_add_f32")
@@ -3132,6 +3167,32 @@ public final class Metal4TalkerEngine {
 
     // MARK: - Low-Level Dispatch Encoders
 
+    static func encodeQuantizedTiles(
+        _ encoder: any MTL4ComputeCommandEncoder, _ args: any MTL4ArgumentTable,
+        _ full: any MTLComputePipelineState, _ tails: PromptTails?, width: Int, columns: Int, rows: Int
+    ) {
+        let last = tails?.finalGroup(rows: rows, width: width, columns: columns)
+        let groups = last == nil ? (rows + 31) / 32 : rows / 32
+        let columnGroups = (columns + 31) / 32
+        let threads = MTLSize(width: 128, height: 1, depth: 1)
+        if groups > 0 {
+            encoder.setComputePipelineState(full)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: columnGroups, height: groups, depth: 1), threadsPerThreadgroup: threads
+            )
+        }
+        if let last {
+            // Same immutable inputs. Only the final partial row group is
+            // written here, even when the residual aliases the destination.
+            encoder.setComputePipelineState(last)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: columnGroups, height: 1, depth: 1), threadsPerThreadgroup: threads
+            )
+        }
+    }
+
     func encodeLinear(
         _ encoder: any MTL4ComputeCommandEncoder,
         _ args: any MTL4ArgumentTable,
@@ -3178,11 +3239,9 @@ public final class Metal4TalkerEngine {
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
             } else {
-                encoder.setComputePipelineState(q4GemmTiledPipe)
-                encoder.setArgumentTable(args)
-                encoder.dispatchThreadgroups(
-                    threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 31) / 32, height: (rows + 31) / 32, depth: 1),
-                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                Self.encodeQuantizedTiles(
+                    encoder, args, q4GemmTiledPipe, q4PromptTails,
+                    width: w.inFeatures, columns: w.outFeatures, rows: rows
                 )
             }
 
@@ -3204,11 +3263,9 @@ public final class Metal4TalkerEngine {
                     threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                 )
             } else {
-                encoder.setComputePipelineState(q8GemmTiledPipe)
-                encoder.setArgumentTable(args)
-                encoder.dispatchThreadgroups(
-                    threadgroupsPerGrid: MTLSize(width: (w.outFeatures + 31) / 32, height: (rows + 31) / 32, depth: 1),
-                    threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1)
+                Self.encodeQuantizedTiles(
+                    encoder, args, q8GemmTiledPipe, q8PromptTails,
+                    width: w.inFeatures, columns: w.outFeatures, rows: rows
                 )
             }
 

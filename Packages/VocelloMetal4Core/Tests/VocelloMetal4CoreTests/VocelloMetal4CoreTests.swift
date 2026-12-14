@@ -186,6 +186,10 @@ final class VocelloMetal4CoreTests: XCTestCase {
             ("vocello_talker_batch_gqa_sdpa_f32", 32),
             ("vocello_mimi_conv1d_nax_f32_w16", 128),
             ("vocello_talker_q4_gemm_tiled_f32", 128),
+            ("vocello_talker_q4_gemm_tiled_f32_last8", 128),
+            ("vocello_talker_q4_gemm_tiled_f32_last16", 128),
+            ("vocello_talker_q8_gemm_tiled_f32_last8", 128),
+            ("vocello_talker_q8_gemm_tiled_f32_last16", 128),
             ("vocello_mimi_output_conv_96to1_f32", 256),
             ("vocello_talker_gqa_sdpa_decode_f32", 256),
         ]

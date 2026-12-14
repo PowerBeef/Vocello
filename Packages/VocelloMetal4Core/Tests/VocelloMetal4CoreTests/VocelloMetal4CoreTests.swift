@@ -409,6 +409,27 @@ final class VocelloMetal4CoreTests: XCTestCase {
         )
     }
 
+    func testSerialFeedbackWaitReuseUnderDeadlineStress() {
+        let tracker = Metal4Runtime.CommitFeedbackTracker()
+        let callbacks = DispatchQueue(label: "test.metal.feedback")
+        for sequence in UInt64(1)...64 {
+            callbacks.async { tracker.recordFeedback(sequence: sequence, error: nil) }
+            // Either result is valid at the deadline. The next wait must
+            // never consume a signal from this callback.
+            let outcome = tracker.waitForCompletion(target: sequence, deadline: .now())
+            XCTAssertTrue(outcome == .timedOut || outcome == .completed(error: nil))
+            callbacks.sync {}
+            XCTAssertEqual(tracker.completedSequence, sequence)
+        }
+        callbacks.asyncAfter(deadline: .now() + .milliseconds(10)) {
+            tracker.recordFeedback(sequence: 65, error: "late fault")
+        }
+        XCTAssertEqual(
+            tracker.waitForCompletion(target: 65, deadline: .now() + .seconds(2)),
+            .completed(error: "late fault")
+        )
+    }
+
     func testMetal4RuntimeDrainFastPathAndPoisonedRefusal() throws {
         let runtime = try requireMetal4Runtime()
         XCTAssertFalse(runtime.isPoisoned)

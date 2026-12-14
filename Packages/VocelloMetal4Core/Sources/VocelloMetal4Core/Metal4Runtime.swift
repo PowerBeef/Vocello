@@ -269,6 +269,8 @@ public final class Metal4Runtime {
             var firstFailure: (sequence: UInt64, tag: String)?
             var faultsBySeq: [UInt64: String] = [:]
             var waiter: DispatchSemaphore?
+            // Nonzero until the waiting owner consumes or drains the signal.
+            // The callback can clear waiter before the signal has been sent.
             var waiterTargetSeq: UInt64 = 0
         }
 
@@ -329,6 +331,7 @@ public final class Metal4Runtime {
 
         /// Reading a result is idempotent. Runtime waits cover the entire prefix
         /// through the ticket. The diagnostic view isolates individual callbacks.
+        /// Only the serial owner may block. Callbacks may arrive on any queue.
         func waitForCompletion(
             target: UInt64, deadline: DispatchTime, includingEarlierFailures: Bool = false
         ) -> WaitOutcome {
@@ -344,6 +347,7 @@ public final class Metal4Runtime {
                 if st.completedSeq >= target {
                     return (true, failure(in: st))
                 }
+                precondition(st.waiterTargetSeq == 0, "Only one submission wait may be pending")
                 st.waiter = semaphore
                 st.waiterTargetSeq = target
                 return (false, nil)
@@ -370,6 +374,7 @@ public final class Metal4Runtime {
             }
 
             return state.withLock { st in
+                st.waiterTargetSeq = 0
                 if st.completedSeq >= target {
                     return .completed(error: failure(in: st))
                 }

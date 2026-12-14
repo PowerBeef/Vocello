@@ -574,6 +574,12 @@ enum Metal4GenerationBridge {
         let telemetry: TelemetryContext
     }
 
+    /// Publication marks the staged WAV. Only an in-synthesizer mark needs
+    /// the original waveform retained in addition to the streamed chunks.
+    static func retainsSingleTakeAudio(for request: Metal4Qwen3Synthesizer.SynthesisRequest) -> Bool {
+        !request.streaming || request.applyWatermark
+    }
+
     struct PrimedClone: Sendable, Equatable {
         let uiIdentityKey: String
         let promptIdentity: Metal4SpeechEngineActor.ClonePromptIdentity
@@ -1195,7 +1201,7 @@ enum Metal4GenerationBridge {
             await item.telemetry.telemetryRecorder?.mark(
                 stage: GenerationStartupBoundary.engineOpened.telemetryStage
             )
-            let retainAudio = !item.synthesisRequest.streaming || item.synthesisRequest.applyWatermark
+            let retainAudio = retainsSingleTakeAudio(for: item.synthesisRequest)
             let synthResult = try await preview.run(ingress: cancellationIngress) { @concurrent in
                 try await actor.synthesizeSingle(
                     item.synthesisRequest,

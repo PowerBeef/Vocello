@@ -89,12 +89,15 @@ final class AudioPublicationMarkingTests: XCTestCase {
         let reference = try AudioPublicationMarker.markStagedWAV(
             at: first, configuration: configuration, environment: [:], transform: { $0.map { $0 * 0.5 } }
         )
+        let transformCalls = Mutex(0)
         let asynchronous = try await AudioPublicationMarker.markWithActor(
             at: second, configuration: configuration, environment: [:], checkCancellation: {}
         ) { original in
+            transformCalls.withLock { $0 += 1 }
             await Task.yield()
             return original.map { $0 * 0.5 }
         }
+        XCTAssertEqual(transformCalls.withLock { $0 }, 1)
         XCTAssertTrue(reference && asynchronous)
         let a = try WAVDataLayout(contentsOf: first).readSamples(from: first)
         let b = try WAVDataLayout(contentsOf: second).readSamples(from: second)

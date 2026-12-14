@@ -500,6 +500,21 @@ final class SharedModelComponentStoreTests: XCTestCase {
         XCTAssertThrowsError(try fixture.store.repair(modelFolder: fixture.model.lastPathComponent) { _ in })
     }
 
+    func testRepairRejectsSameSizeChangeOutsideCacheFingerprintSamples() throws {
+        var payload = Data(repeating: 0xA5, count: 65_536)
+        let fixture = try migratedFixture(label: "unsampled", bytes: payload)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let blob = try fixture.store.blobURL(for: fixture.file.sha256)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: blob.path)
+        // Leave the first, middle and final 4 KiB unchanged.
+        payload[16_384] ^= 1
+        try payload.write(to: blob)
+        let folder = fixture.model.lastPathComponent
+        let audit = try fixture.store.audit(modelFolder: folder)
+        XCTAssertEqual(audit.corruptBlobDigests, [fixture.file.sha256])
+        XCTAssertThrowsError(try fixture.store.repair(modelFolder: folder) { _ in })
+    }
+
     func testCorruptInstalledManifestPreventsPruning() throws {
         let fixture = try migratedFixture(label: "manifest")
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -1324,11 +1339,11 @@ final class SharedModelComponentStoreTests: XCTestCase {
         let file: SharedComponentFileIdentity
     }
 
-    private func migratedFixture(label: String) throws -> MigratedFixture {
+    private func migratedFixture(label: String, bytes supplied: Data? = nil) throws -> MigratedFixture {
         let root = try temporaryDirectory(label)
         let models = root.appendingPathComponent("models", isDirectory: true)
         let model = models.appendingPathComponent("model-\(label)", isDirectory: true)
-        let bytes = Data("shared-\(label)".utf8)
+        let bytes = supplied ?? Data("shared-\(label)".utf8)
         try write(bytes, to: model.appendingPathComponent("codec/shared.bin"))
         try write(Data("unique".utf8), to: model.appendingPathComponent("unique.bin"))
         let file = try identity(path: "codec/shared.bin", bytes: bytes)

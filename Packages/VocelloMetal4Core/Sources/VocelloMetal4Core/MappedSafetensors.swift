@@ -190,6 +190,9 @@ final class SafetensorsFile: SafetensorsSource {
 /// buffers. Callers must ensure all GPU submissions referencing `buffer` have completed
 /// (and `residencySet` has been detached from any `MTL4CommandQueue`) before releasing
 /// `MappedSafetensors`.
+/// Keep the mapping and all its resident owners in one isolation domain.
+/// The owner serializes retain, release and deferred advice with queue drains.
+/// Completion handlers must report to the runtime, never change residency.
 public final class MappedSafetensors: SafetensorsSource {
     public let url: URL
     /// File byte range represented by this view, excluding trailing page padding.

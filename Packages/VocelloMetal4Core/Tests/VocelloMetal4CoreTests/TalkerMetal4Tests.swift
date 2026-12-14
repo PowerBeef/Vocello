@@ -136,7 +136,14 @@ final class TalkerMetal4Tests: XCTestCase {
         var state: UInt64 = 0x3C83_F334_2769_08E9
         for i in 0 ..< count {
             let shape = varied ? i % 13 : 0
-            let temperature: Float = !varied || i % 3 != 0 ? 0.9 : 1
+            let temperature: Float
+            if varied && i >= 260 {
+                // Retain the original 260 comparisons. Each additional block
+                // exercises all 13 shapes at a temperature outside dispatch.
+                temperature = [0.01, 0.75, 2, 100][((i - 260) / 13) % 4]
+            } else {
+                temperature = !varied || i % 3 != 0 ? 0.9 : 1
+            }
             let offset = UInt32(1 + i % 15)
             for j in 0 ..< 2_048 {
                 state = state &* 6_364_136_223_846_793_005 &+ 1
@@ -171,7 +178,7 @@ final class TalkerMetal4Tests: XCTestCase {
 
     func testPredictorTop50ThresholdWeightsEmbeddingsAndDrawAreExact() throws {
         let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { _ in Self.sampleChecks }
-        let input = predictorPanel(count: 260, varied: true)
+        let input = predictorPanel(count: 260 + 4 * 13, varied: true)
         let a = try samplePanel(runtime, "vocello_check_general_weights", logits: input.logits, rows: input.rows, captureWeights: true, useF32: true)
         let b = try samplePanel(runtime, "vocello_check_ranked_weights", logits: input.logits, rows: input.rows, captureWeights: true, useF32: true)
         XCTAssertTrue(a.codes == b.codes)
@@ -257,6 +264,9 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertEqual(try predict(.init()), expected)
         XCTAssertEqual(try predict(.greedy()), general)
         XCTAssertEqual(try predict(.init(topK: 49)), general)
+        XCTAssertEqual(try predict(.init(temperature: 0.75)), general)
+        XCTAssertEqual(try predict(.init(topP: 0.95)), general)
+        XCTAssertEqual(try predict(.init(minP: 0.01)), general)
         XCTAssertEqual(try predict(.init()), expected)
     }
 
@@ -735,7 +745,7 @@ final class TalkerMetal4Tests: XCTestCase {
         // catches source-template drift before the installed benchmark.
         let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal", Self.pageKernel)
         let data = try attentionBuffers(runtime, keys: 4_096, width: 128, fp32: false, wrapped: false)
-        for n in [1, 36, 63, 64, 65, 511, 512, 513, 1_023, 1_024, 1_025, 1_504, 2_049, 4_096] {
+        for n in Array(1...8) + [36, 63, 64, 65, 511, 512, 513, 1_023, 1_024, 1_025, 1_504, 2_049, 4_096] {
             let params = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerSDPAParams(
                 seqLen: 1, numQHeads: 16, numKVHeads: 8, headDim: 128, posOffset: UInt32(n - 1),
                 kvCapacity: 4_096, kvKeep: 0, kvWindow: 0, scale: 1 / sqrt(Float(128)), kvIsFP32: 0

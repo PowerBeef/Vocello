@@ -2372,6 +2372,7 @@ for index, row in enumerate(rows):
         XCTAssertEqual(zeroItem.synthesisRequest.minimumFramesBeforeEOS, 2)
         XCTAssertEqual(zeroItem.synthesisRequest.eosSuppressionFrames, 0)
         XCTAssertFalse(zeroItem.synthesisRequest.streaming, "S-02: streamingOverride must control synthesis streaming")
+        XCTAssertTrue(Metal4GenerationBridge.retainsSingleTakeAudio(for: zeroItem.synthesisRequest))
 
         // B-04: verify all populated GenerationRequestReceipt provenance fields.
         let receipt = zeroItem.requestReceipt
@@ -2500,6 +2501,15 @@ for index, row in enumerate(rows):
             operationGeneration: 8
         )
         XCTAssertEqual(holdItem.synthesisRequest.minimumFramesBeforeEOS, 2)
+        XCTAssertTrue(holdItem.synthesisRequest.streaming)
+        XCTAssertNotNil(holdItem.markingConfiguration)
+        XCTAssertFalse(holdItem.synthesisRequest.applyWatermark)
+        XCTAssertFalse(Metal4GenerationBridge.retainsSingleTakeAudio(for: holdItem.synthesisRequest))
+        let internalMark = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: holdItem.synthesisRequest.text, mode: holdItem.synthesisRequest.mode,
+            streaming: true, applyWatermark: true
+        )
+        XCTAssertTrue(Metal4GenerationBridge.retainsSingleTakeAudio(for: internalMark))
         XCTAssertEqual(holdItem.synthesisRequest.eosSuppressionFrames, 5)
         XCTAssertEqual(holdItem.requestReceipt.samplingEOSSuppressionFrames, 5)
     }

@@ -656,6 +656,12 @@ for index, row in enumerate(rows):
                 clock: .init(), captureRequested: false,
                 environment: ["QWENVOICE_DEBUG": debug, "QWENVOICE_METAL4_PARITY": enabled]
             )
+            let extraction = diagnostics.referenceObserver
+            if debug == "0" || enabled == "0" { XCTAssertNil(extraction) }
+            extraction?(.entry, 128)
+            extraction?(.created, 3_072)
+            extraction?(.created, 2_048)
+            extraction?(.completed, 256)
             if let prompt {
                 diagnostics.recordPrompt(.init(
                     inputEmbeddings: [prompt], seqLen: 1, trailingTextEmbeddings: [[0]],
@@ -688,6 +694,8 @@ for index, row in enumerate(rows):
         XCTAssertEqual(original["metal4PrefillRows"], "1")
         XCTAssertEqual(original["metal4TargetTokens"], "1")
         XCTAssertEqual(original["metal4ReferenceFrames"], "0")
+        XCTAssertEqual(original["metal4ReferenceMetalPeakBytes"], "3072")
+        XCTAssertEqual(original["metal4ReferenceMetalAllocations"], "2")
         XCTAssertEqual(notes(), original)
         for invalid in [notes(prompt: nil), notes(prompt: .nan), notes(speaker: .nan),
                         notes(entropy: [1]), notes(eos: [0]), notes(entropy: [1, .infinity]),

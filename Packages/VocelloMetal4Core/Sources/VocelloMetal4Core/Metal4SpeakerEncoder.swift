@@ -462,7 +462,10 @@ public final class Metal4SpeakerEncoder {
     public func encode(
         melFeatures: [Float], frameCount: Int, beforeSubmit: () throws -> Void = {}
     ) throws -> [Float] {
-        try encode(melFeatures: melFeatures, frameCount: frameCount, compactPooling: false, beforeSubmit: beforeSubmit)
+        try encode(
+            melFeatures: melFeatures, frameCount: frameCount,
+            compactPooling: runtime.capabilities.supportsApple10 && frameCount >= 256, beforeSubmit: beforeSubmit
+        )
     }
 
     func encode(

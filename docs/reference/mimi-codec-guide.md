@@ -105,16 +105,25 @@ planner follows the destination after each residual, stride and final projection
 including the edge-padded downsample. The installed-weight encoder test checks
 both maxima at every input length from one sample through 60 seconds.
 
-The installed encoder test can also split the first three strides into
-92,160-sample blocks with 7,680 real samples of preceding context. At the
+On Apple10 and later, the production encoder splits references longer than
+184,320 samples (7.68 seconds) into 92,160-sample blocks with 7,680
+real samples of preceding context for the first three strides. At the
 200 Hz join, it discards 64 rows of overlap. The fourth stride, final convolution,
-transformer and quantizer still see the complete sequence. This is an internal
-comparison. The public entry point uses the whole reference. Compare the ten
-layer outputs on both sides of each join and all 16 final codes per frame, then
-repeat without readback barriers. Test both convolution routes on their target
-devices before adopting this path. At one minute, the calculated combined
+transformer and quantizer still see the complete sequence. Shorter inputs
+and other architectures keep the whole-reference route. The installed test
+compares ten layer outputs on both sides of each join and all 16 final
+codes per frame. It repeats without readback barriers, with both SIMD and
+accelerated convolution on supported Macs. At one minute, the calculated combined
 activation capacity is 60 MiB including the join, versus 527.34 MiB for the
 individually sized full buffers. Process footprint must be measured separately.
+
+The speaker encoder can also present the feature, mean and deviation as
+one logical input without materializing the repeated statistics. On Apple10
+and later, 256 or more mel frames use this view if channels are aligned and
+the intermediate state fits. The attention passes reuse two completed buffers
+behind dispatch barriers. Smaller windows and other families retain the
+original path. Test the embedding bits and the five eliminated allocations
+on either side of the routing boundary when changing this implementation.
 
 Clone priming keeps the usual newest-snapshot exception in healthy conditions.
 For guarded or critical iPhone requests and the floor Mac class, the single-take

@@ -889,7 +889,7 @@ final class MimiCodecMetal4Tests: XCTestCase {
             throw CancellationError()
         }) { XCTAssertTrue($0 is CancellationError) }
 
-        for count in [core - 1, core, core + 1, core * 2 + 119, 1_182_720, 1_440_000] {
+        for count in [core - 1, core, core + 1, 2 * core - 1, 2 * core, 2 * core + 1, 2 * core + 119, 1_182_720, 1_440_000] {
             // Deterministic transients on both sides of every join, plus a padded tail.
             var input = [Float](repeating: 0, count: count)
             for i in 0 ..< count where count < 1_440_000 || i < count - 24_000 {
@@ -910,14 +910,28 @@ final class MimiCodecMetal4Tests: XCTestCase {
                     XCTAssertTrue(tiled.0 == plain.0, label)
                     // Probe barriers can mask a missing production dependency.
                     let pairs = count == 1_182_720 ? 4 : 1
+                    var created: [Bool: Int] = [:]
                     for pair in 0 ..< pairs {
                         for useTiles in [!pair.isMultiple(of: 2), pair.isMultiple(of: 2)] {
                             let id = "mimi \(label) pair=\(pair) candidate=\(useTiles)"
-                            let result = try TestMetal4Runtime.workspace(runtime, id) {
+                            let result = try TestMetal4Runtime.workspace(runtime, id, created: { created[useTiles] = $0 }) {
                                 try encoder.encode(monoPCM: input, tiled: useTiles, useNAX: useNAX)
                             }
                             XCTAssertTrue(result == plain.0, id)
                         }
+                    }
+                    if useNAX {
+                        if count > core {
+                            // Exactly one joined activation, regardless of the number of tiles.
+                            XCTAssertEqual(try XCTUnwrap(created[true]) - XCTUnwrap(created[false]), 1)
+                        }
+                        let selected = runtime.capabilities.supportsApple10 && count > core * 2
+                        var actual = 0
+                        let routed = try TestMetal4Runtime.workspace(runtime, label, report: false, created: { actual = $0 }) {
+                            try encoder.encode(monoPCM: input)
+                        }
+                        XCTAssertEqual(actual, try XCTUnwrap(created[selected]))
+                        XCTAssertTrue(routed == plain.0, label)
                     }
                     print("[MIMI_JOIN] \(label) frames=\(tiled.0.frameCount) seams=\((count - 1) / core)")
                 }

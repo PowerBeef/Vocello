@@ -352,7 +352,8 @@ actor Metal4SpeechEngineActor {
         trailingSilenceSamples: Int,
         referenceAudioDigest: String? = nil,
         normalizedReferenceAudioDigest: String? = nil,
-        admission: ProactiveModelAdmission? = nil
+        admission: ProactiveModelAdmission? = nil,
+        bufferObserver: Metal4Runtime.BufferObserver? = nil
     ) throws -> CachedClonePromptEntry {
         try Task.checkCancellation()
         try admission?.check()
@@ -366,17 +367,19 @@ actor Metal4SpeechEngineActor {
         try Task.checkCancellation()
         try admission?.check()
         defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
-        let prompt = try synth.extractVoiceClonePrompt(
-            referenceAudio24kHz: referenceAudio24kHz,
-            refText: refText,
-            iclMode: iclMode,
-            trimAndFadeEdges: trimAndFadeEdges,
-            trailingSilenceSamples: trailingSilenceSamples,
-            beforeSubmit: {
-                try Task.checkCancellation()
-                try admission?.check()
-            }
-        )
+        let prompt = try synth.runtime.observingBuffers(bufferObserver) {
+            try synth.extractVoiceClonePrompt(
+                referenceAudio24kHz: referenceAudio24kHz,
+                refText: refText,
+                iclMode: iclMode,
+                trimAndFadeEdges: trimAndFadeEdges,
+                trailingSilenceSamples: trailingSilenceSamples,
+                beforeSubmit: {
+                    try Task.checkCancellation()
+                    try admission?.check()
+                }
+            )
+        }
         try Task.checkCancellation()
         try admission?.check()
         let entry = CachedClonePromptEntry(

@@ -186,6 +186,20 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   routes before changing their defaults. Under pressure the single-take
   host accounts for voice and prefix arrays when admitting decoder snapshots.
   See the [codec guide](reference/mimi-codec-guide.md) for the exact limits.
+- **Clone workspaces at `38aa3abb`.** All 88 installed and synthetic tests
+  passed (`IkT97wdc`). Splitting the two buffer sizes saved 144.375 MiB on
+  the 49.28-second input. The memory test (`14ea6724`) matched all eleven
+  controls. In `3997ce52`, all 29 outputs matched and eight of nine Clone
+  requests reused both the embedding prefix and decoder snapshot. The three long-reference schedules matched with and without
+  stage instrumentation. Streaming with 616 reference frames retained about
+  55 MiB across the reference, prefix and snapshot on the healthy Mac. The
+  snapshot alone used about 45 MiB. Guarded iOS admission considers all three.
+  The smaller speaker workspace removed five allocations with identical
+  embedding bits. Across 60 tested seams, tiling matched ten layer outputs
+  and the final codes. At 49.28 seconds the isolated accelerated encoder
+  used 87 instead of 465 MiB of temporary Metal allocation, with about 2%
+  more wall time. These Mac results support testing the guarded routes in
+  complete requests. Keep older GPU families on the whole-reference paths.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

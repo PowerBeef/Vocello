@@ -165,6 +165,8 @@ final class Metal4SynthesisDiagnostics: Sendable {
         var rejectionNotes: [String: String] = [:]
         var promptDigest: String?
         var historyChanges: [String] = []
+        var referencePeakBytes: Int?
+        var referenceAllocations = 0
         #endif
     }
 
@@ -217,6 +219,22 @@ final class Metal4SynthesisDiagnostics: Sendable {
             onCodeGroup: generated,
             onDecode: { [self] end, count in decoded(end: end, sampleCount: count, tracking: stages) }
         )
+    }
+
+    // Reference extraction precedes synthesis. A brief encoder allocation can
+    // fall between sampler ticks. Never add this peak to the marking baseline.
+    var referenceObserver: Metal4Runtime.BufferObserver? {
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+        guard compareSamples else { return nil }
+        return { [self] event, bytes in
+            state.withLock {
+                $0.referencePeakBytes = max($0.referencePeakBytes ?? 0, bytes)
+                if case .created = event { $0.referenceAllocations += 1 }
+            }
+        }
+        #else
+        return nil
+        #endif
     }
 
     private func recordHistory(_ stage: String, _ rows: Int, _ capacity: Int) {
@@ -303,6 +321,11 @@ final class Metal4SynthesisDiagnostics: Sendable {
             clone.append(referenceCodes)
             notes["metal4ReferenceSHA256"] = clone.finish()
             notes["metal4ReferenceFrames"] = String(reference.refFrameCount)
+            let extraction = state.withLock { ($0.referencePeakBytes, $0.referenceAllocations) }
+            if let peak = extraction.0 {
+                notes["metal4ReferenceMetalPeakBytes"] = String(peak)
+                notes["metal4ReferenceMetalAllocations"] = String(extraction.1)
+            }
         }
         return notes
         #else
@@ -684,7 +707,8 @@ enum Metal4GenerationBridge {
         audioPreparationService: any AudioPreparationService,
         normalizedCloneReferenceDirectory: URL,
         parityOptions: ReferenceParityOptions,
-        admission: ProactiveModelAdmission? = nil
+        admission: ProactiveModelAdmission? = nil,
+        bufferObserver: Metal4Runtime.BufferObserver? = nil
     ) async throws -> ResolvedClonePreparation {
         try Task.checkCancellation()
         try admission?.check()
@@ -759,7 +783,8 @@ enum Metal4GenerationBridge {
             trailingSilenceSamples: parityOptions.referenceTrailingSilenceSamples,
             referenceAudioDigest: referenceAudioDigest,
             normalizedReferenceAudioDigest: normalizedReferenceAudioDigest,
-            admission: admission
+            admission: admission,
+            bufferObserver: bufferObserver
         )
         return ResolvedClonePreparation(
             promptIdentity: entry.identity,
@@ -852,6 +877,13 @@ enum Metal4GenerationBridge {
         var normalizedReferenceAudioDigest: String?
         var clonePromptCacheHit: Bool?
         var clonePrompt: Metal4Qwen3VoiceClonePrompt?
+        let observations = telemetryRecorder.map {
+            Metal4SynthesisDiagnostics(
+                clock: $0.clock,
+                captureRequested: request.captureCodecTrace == true && diagnosticAppSupportBox != nil,
+                captureRejectedAudio: request.captureRejectedAudio == true && diagnosticAppSupportBox != nil
+            )
+        }
 
         if case .clone(let reference) = request.payload {
             if !skipOneOffValidation {
@@ -871,7 +903,8 @@ enum Metal4GenerationBridge {
                 actor: actor,
                 audioPreparationService: audioPreparationService,
                 normalizedCloneReferenceDirectory: normalizedCloneReferenceDirectory,
-                parityOptions: parityOptions
+                parityOptions: parityOptions,
+                bufferObserver: observations?.referenceObserver
             )
             resolvedCloneTranscript = clonePreparation.resolvedTranscript
             resolvedTranscriptMode = clonePreparation.transcriptMode
@@ -1046,13 +1079,7 @@ enum Metal4GenerationBridge {
             retryAttempt: retryAttempt,
             clonePromptCacheHit: clonePromptCacheHit,
             resolvedPromptAssemblyDigest: resolvedPromptAssemblyDigest,
-            observations: telemetryRecorder.map {
-                Metal4SynthesisDiagnostics(
-                    clock: $0.clock,
-                    captureRequested: request.captureCodecTrace == true && diagnosticAppSupportBox != nil,
-                    captureRejectedAudio: request.captureRejectedAudio == true && diagnosticAppSupportBox != nil
-                )
-            }
+            observations: observations
         )
         return PreparedSynthesisItem(
             request: request,

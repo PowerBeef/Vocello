@@ -159,6 +159,17 @@ final class SpeakerEncoderMetal4Tests: XCTestCase {
                     }
                     // The view eliminates separate mean, std, ASP input, hidden and logits allocations.
                     XCTAssertEqual(try XCTUnwrap(allocations[false]) - XCTUnwrap(allocations[true]), 5)
+                    if pair == 0 {
+                        var actual = 0
+                        let routed = try TestMetal4Runtime.workspace(
+                            runtime, "speaker", report: false, created: { actual = $0 }
+                        ) {
+                            try model.encode(melFeatures: features, frameCount: length)
+                        }
+                        let selected = runtime.capabilities.supportsApple10 && length >= 256
+                        XCTAssertEqual(actual, try XCTUnwrap(allocations[selected]))
+                        XCTAssertTrue(routed.map(\.bitPattern) == reference)
+                    }
                 }
             }
         }
@@ -279,7 +290,7 @@ final class SpeakerEncoderMetal4Tests: XCTestCase {
         XCTAssertEqual(enc.configuration.hiddenChannels, 512)
         XCTAssertEqual(enc.configuration.mfaChannels, 1_536)
         XCTAssertEqual(enc.configuration.embeddingDimension, 2_048)
-        try comparePooling(enc, lengths: [5, 31, 32, 33, 100, 256, 4_620, 5_625], runtime: runtime)
+        try comparePooling(enc, lengths: [5, 31, 32, 33, 100, 255, 256, 257, 4_620, 5_625], runtime: runtime)
 
         let sigA: [Float] = (0 ..< 48_000).map { i in
             let t = Float(i) / 24_000.0

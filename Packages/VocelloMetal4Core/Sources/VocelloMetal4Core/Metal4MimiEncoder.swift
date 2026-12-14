@@ -510,7 +510,11 @@ public final class Metal4MimiEncoder {
     /// Encodes 24 kHz mono PCM into 12.5 Hz Split-RVQ codec tokens (`[frameCount, validNumQuantizers]`).
     /// Allocates and immediately releases all transient activation and KV buffers per call (A-08).
     public func encode(monoPCM: [Float], beforeSubmit: () throws -> Void = {}) throws -> EncodedCodes {
-        try encode(monoPCM: monoPCM, tiled: false, beforeSubmit: beforeSubmit)
+        // The joined activation is only an advantage for longer references.
+        // Preserve the existing whole-reference route for smaller inputs and
+        // device families still awaiting physical verification.
+        let tiled = runtime.capabilities.supportsApple10 && monoPCM.count > 2 * FrontEnd.core
+        return try encode(monoPCM: monoPCM, tiled: tiled, beforeSubmit: beforeSubmit)
     }
 
     /// Internal differential check. Samples are read back only by the installed codec tests.

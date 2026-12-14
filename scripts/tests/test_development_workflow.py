@@ -73,6 +73,32 @@ class CheckPlanTests(unittest.TestCase):
             run.assert_called_once_with(plan["commands"])
             self.assertEqual(MODULE.changed_paths(), plan["changedPaths"])
 
+    def test_metal_package_test_edits_use_the_full_package_gate_and_keep_other_inputs(self) -> None:
+        tests = "Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift"
+        receipt = MODULE.METAL_RECEIPT
+        cli = " ".join(MODULE.CLI_BUILD)
+        host = "scripts/macos_test.sh test"
+        for paths, record in (([tests], True), ([tests, "README.md"], False), ([receipt], False)):
+            with self.subTest(paths=paths, record=record):
+                plan = MODULE.check_plan(paths, record_metal_receipt=record)
+                self.assertTrue(plan["lanes"]["swift"])
+                native = [c for c in commands(plan) if c.startswith("scripts/macos_test.sh ")]
+                self.assertEqual(native, ["scripts/macos_test.sh metal-test" + (" --record-receipt" if record else "")])
+                self.assertNotIn(cli, commands(plan))
+                self.assertIn("./scripts/check_project_inputs.sh --local", commands(plan))
+
+        for path in ("Sources/QwenVoiceCore/TimingExtensions.swift", "Packages/VocelloMetal4Core/Package.swift",
+                     "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift"):
+            with self.subTest(product=path):
+                mixed = commands(MODULE.check_plan([tests, path, receipt]))
+                self.assertIn(host, mixed)
+                self.assertIn(cli, mixed)
+                self.assertIn("scripts/macos_test.sh metal-test", mixed)
+        mixed = commands(MODULE.check_plan([tests, receipt, "Tests/VocelloCoreTests/WordErrorRateTests.swift"]))
+        self.assertIn("scripts/macos_test.sh core-test --only WordErrorRateTests", mixed)
+        self.assertIn("scripts/macos_test.sh metal-test", mixed)
+        self.assertNotIn(cli, mixed)
+
     def test_prose_only_change_runs_no_native_lane(self) -> None:
         plan = MODULE.check_plan(["docs/reference/cli.md", "README.md", "CLAUDE.md",
                                   "docs/reference/native-engineering.md", ".claude/skills/vocello-ios-validation/SKILL.md"])

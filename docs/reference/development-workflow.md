@@ -272,6 +272,12 @@ checks the result with the other changes. Review and include the receipt with th
 change so CI can account for an unavailable GPU. The ordinary `check` remains
 read-only with respect to that receipt.
 
+For local changes confined to Swift files in the Metal package test target
+and its receipt, the full synthetic Metal suite covers the native code.
+The local plan keeps lint, privacy and contract checks. It omits unrelated
+host XCTest and CLI builds. Mixed edits retain their usual checks, including
+host and CLI validation for engine sources. Push CI is unchanged.
+
 `scripts/dev.sh check` compiles the affected XCUITest bundles through
 `scripts/build_ui_test_bundles.sh`. Mixed Mac and iOS edits, shared UI helpers and
 `project.yml` select `all`. Single-platform edits select that platform, including the StoreKit

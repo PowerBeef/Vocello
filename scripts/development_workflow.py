@@ -551,12 +551,18 @@ def check_plan(paths: list[str], *, scoped: bool = False, record_metal_receipt: 
         commands.append(["scripts/macos_test.sh", "metal-test", "--record-receipt"])
     commands.extend(lint_commands(paths, scoped=scoped))
     commands.append(["./scripts/check_project_inputs.sh", "--local"])
-    if lanes["swift"]:
-        # A swift lane that schedules nothing verifies nothing: fall back to the whole lane.
-        commands.extend(swift_test_commands(paths) or [[*MACOS_TESTS]])
+    # The package tests and their receipt are owned by metal-test. Neither
+    # the host XCTest targets nor the CLI link the SwiftPM test target.
+    # Keep every other Swift input, including the package manifest, on its
+    # usual route. Classify the full set above for lint, contracts and CI.
+    host_paths = [p for p in paths if p != METAL_RECEIPT and not (
+        p.startswith("Packages/VocelloMetal4Core/Tests/") and p.endswith(".swift")
+    )]
+    if lanes["swift"] and (host_paths == paths or lanes_for(host_paths)["swift"]):
+        commands.extend(swift_test_commands(host_paths) or [[*MACOS_TESTS]])
     if metal and not record_metal_receipt:
         commands.append(["scripts/macos_test.sh", "metal-test"])
-    if builds_cli(paths):
+    if builds_cli(host_paths):
         commands.append(list(CLI_BUILD))
     if lanes["ios"]:
         commands.append(["./scripts/build_foundation_targets.sh", "ios", "--incremental"])

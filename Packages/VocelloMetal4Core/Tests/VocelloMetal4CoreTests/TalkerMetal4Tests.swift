@@ -807,13 +807,32 @@ final class TalkerMetal4Tests: XCTestCase {
     /// Compare the candidate inside all 28 installed layers. Interleave two
     /// independent histories at the exact same positions. No timed growth.
     func testPhase0MicrobenchInstalledLinearHistory() throws {
+        try compareInstalledLinearHistory(forced: false)
+    }
+
+    /// Exercise the exact tiled shader even on a family that does not select
+    /// it in production. This test library is valid only for linear FP16 B=1.
+    func testPhase0MicrobenchForcedLinearHistory() throws {
+        try compareInstalledLinearHistory(forced: true)
+    }
+
+    private static func forceLinearKernel(in source: String) throws -> String {
+        let linear = "vocello_talker_gqa_sdpa_linear_fp16"
+        let general = "vocello_talker_gqa_sdpa_decode_f32"
+        let candidate = try TestMetal4Runtime.kernel(linear, in: source)
+        let baseline = try TestMetal4Runtime.kernel(general, in: source)
+        return source.replacingOccurrences(of: candidate, with: "")
+            .replacingOccurrences(of: baseline, with: candidate.replacingOccurrences(of: linear, with: general))
+    }
+
+    private func compareInstalledLinearHistory(forced: Bool) throws {
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/QwenVoice/models")
             .appendingPathComponent("Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn/model.safetensors")
         guard FileManager.default.isReadableFile(atPath: url.path) else { throw XCTSkip("Installed CustomVoice unavailable.") }
         let runtimes = try [false, true].map { candidate in
             try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") { source in
-                guard !candidate else { return source }
+                if candidate { return forced ? try Self.forceLinearKernel(in: source) : source }
                 let name = "vocello_talker_gqa_sdpa_linear_fp16"
                 let variant = try TestMetal4Runtime.kernel(name, in: source)
                 return source.replacingOccurrences(of: variant, with: "")
@@ -824,8 +843,12 @@ final class TalkerMetal4Tests: XCTestCase {
         let rotating = Metal4TalkerEngine.KVCacheMode.rotating(keep: 4, window: 32)
         XCTAssertTrue(engines[1].decodeAttentionPipeline(for: rotating) === engines[1].gqaSDPADecodePipe)
         let usesTiled = engines[1].decodeAttentionPipeline(for: .linear) !== engines[1].gqaSDPADecodePipe
-        XCTAssertEqual(usesTiled, runtimes[1].capabilities.supportsApple10)
-        guard usesTiled else { return }
+        XCTAssertEqual(usesTiled, !forced && runtimes[1].capabilities.supportsApple10)
+        guard forced || usesTiled else { return }
+        let pipe = engines[1].decodeAttentionPipeline(for: .linear)
+        guard pipe.threadExecutionWidth == 32, pipe.maxTotalThreadsPerThreadgroup >= 256 else {
+            return XCTFail("Linear attention requires eight 32-lane groups.")
+        }
         for engine in engines {
             let cfg = engine.configuration
             guard cfg.numLayers == 28, cfg.hiddenSize == 2_048, cfg.numQHeads == 16,
@@ -834,7 +857,8 @@ final class TalkerMetal4Tests: XCTestCase {
             }
         }
         let inputs = try engines[0].embedTextProjected(tokenIDs: (0 ..< 1_600).map { Int32(($0 * 103) % 14_111) })
-        try verifyLinearAttentionDispatch(engines[0], input: Array(inputs.prefix(2_048)), weights: url)
+        try verifyLinearAttentionDispatch(engines[0], input: Array(inputs.prefix(2_048)), weights: url, forced: forced)
+        let record = forced ? "FORCED_HISTORY_PAIR" : "HISTORY_PAIR"
         for length in [36, 128, 224, 480, 736, 992, 1_504] {
             let prefix = Array(inputs.prefix(length * 2_048))
             for engine in engines {
@@ -866,6 +890,9 @@ final class TalkerMetal4Tests: XCTestCase {
                     XCTAssertTrue(gpu.isFinite && gpu > 0)
                     XCTAssertEqual(engines[i].currentPositionOffset, length + round + 1)
                     XCTAssertEqual(engines[i].allocatedKVCapacity, capacity[i])
+                    guard logits.allSatisfy(\.isFinite), hidden.allSatisfy(\.isFinite) else {
+                        return XCTFail("Nonfinite output in linear history comparison.")
+                    }
                     let bits = (logits + hidden).map(\.bitPattern)
                     if let reference {
                         XCTAssertTrue(bits == reference)
@@ -873,7 +900,7 @@ final class TalkerMetal4Tests: XCTestCase {
                         reference = bits
                     }
                     TestMetal4Runtime.writeRecord(
-                        "[HISTORY_PAIR] prefix=\(length) round=\(round) tiled=\(i) gpu=\(gpu) wall=\(wall)"
+                        "[\(record)] prefix=\(length) round=\(round) tiled=\(i) gpu=\(gpu) wall=\(wall)"
                     )
                 }
             }
@@ -883,7 +910,7 @@ final class TalkerMetal4Tests: XCTestCase {
     // Run a separate test-only library with the specialized output replaced.
     // This verifies the actual encoder binding, independently of the selector.
     private func verifyLinearAttentionDispatch(
-        _ fallback: Metal4TalkerEngine, input: [Float], weights: URL
+        _ fallback: Metal4TalkerEngine, input: [Float], weights: URL, forced: Bool
     ) throws {
         let runtime = try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") { source in
             let kernel = try TestMetal4Runtime.kernel("vocello_talker_gqa_sdpa_linear_fp16", in: source)
@@ -895,10 +922,12 @@ final class TalkerMetal4Tests: XCTestCase {
                 }
             }
             """
-            return source.replacingOccurrences(of: kernel, with: marker)
+            let modified = source.replacingOccurrences(of: kernel, with: marker)
+            return forced ? try Self.forceLinearKernel(in: modified) : modified
         }
         let marked = try Metal4TalkerEngine(weightsURL: weights, runtime: runtime, kvCachePrecision: .fp16)
-        for mode in [Metal4TalkerEngine.KVCacheMode.linear, .rotating(keep: 4, window: 32)] {
+        let modes: [Metal4TalkerEngine.KVCacheMode] = forced ? [.linear] : [.linear, .rotating(keep: 4, window: 32)]
+        for mode in modes {
             fallback.resetState()
             marked.resetState()
             let control = try fallback.talkerForward(inputEmbeddings: input, seqLen: 1, cacheMode: mode)

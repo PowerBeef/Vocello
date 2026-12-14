@@ -477,6 +477,8 @@ public final class Metal4MimiDecoder {
     /// prefetches unused Mimi `encoder.*` pages via `MADV_WILLNEED`.
     internal let wakePrefetchByteRanges: [Range<Int>]
     private var streamingScratchPool: StreamingScratchPool?
+    var streamingScratchBytes: Int { streamingScratchPool?.allBuffers.reduce(0) { $0 + $1.length } ?? 0 }
+    var scratchIdentityForTesting: ObjectIdentifier? { streamingScratchPool.map(ObjectIdentifier.init) }
 
     private let rvqFirstOutProj: LinearWeights
     private let rvqRestOutProj: LinearWeights
@@ -510,6 +512,10 @@ public final class Metal4MimiDecoder {
     private let sdpaPipe: any MTLComputePipelineState
 
     private var streamState: StreamingState?
+    var historyPlan: Metal4HistoryPlan?
+    func observeHistory(_ stage: String) {
+        historyPlan?.observe?(stage, streamState?.transformerOffset ?? 0, allocatedStreamingKVCapacity)
+    }
     var allocatedStreamingKVCapacity: Int { streamState?.kvCapacity ?? 0 }
     var kvResidencyForTesting: (any MTLResidencySet)? { streamState?.kvResidency }
     var kvBuffersForTesting: [any MTLBuffer] {
@@ -1194,6 +1200,11 @@ public final class Metal4MimiDecoder {
         }
     }
 
+    func trimIdleStreamingScratch() {
+        guard activePendingStep == nil, streamState == nil, (try? runtime.requireIdle()) != nil else { return }
+        releaseScratchPool()
+    }
+
     /// Releases streaming state, detaches GPU weight residency, and advises `MADV_DONTNEED`
     /// when no sibling engine shares residency on the underlying mapping.
     public func hibernate() {
@@ -1302,6 +1313,12 @@ public final class Metal4MimiDecoder {
     /// ring without blocking the caller, returning a `PendingStreamingStep` that MUST be completed
     /// via `finishStreamingStep(_:)` or torn down via `discardPendingStreamingStep(_:)`.
     public func beginStreamingStep(codes: [Int32], frameCount: Int) throws -> PendingStreamingStep {
+        // Release retired histories independently of the caller's pool. The
+        // pending step and runtime keep the submission alive across this boundary.
+        try autoreleasepool { try beginStepInPool(codes: codes, frameCount: frameCount) }
+    }
+
+    private func beginStepInPool(codes: [Int32], frameCount: Int) throws -> PendingStreamingStep {
         try validateCodes(codes, frameCount: frameCount)
         if frameCount == 0 {
             return PendingStreamingStep(
@@ -1348,6 +1365,10 @@ public final class Metal4MimiDecoder {
     /// Waits for an asynchronously submitted `PendingStreamingStep`, validates finite output, and
     /// commits updated streaming conv histories and KV offset.
     public func finishStreamingStep(_ pending: PendingStreamingStep) throws -> [Float] {
+        try autoreleasepool { try finishStepInPool(pending) }
+    }
+
+    private func finishStepInPool(_ pending: PendingStreamingStep) throws -> [Float] {
         guard pending.generation === streamGeneration else {
             throw Metal4Error.invalidInput("Mimi PendingStreamingStep belongs to a different decoder or a reset stream.")
         }
@@ -1405,8 +1426,13 @@ public final class Metal4MimiDecoder {
         }
     }
 
-    /// Clears all streaming KV cache and convolutional histories, releasing GPU KV buffers immediately.
+    /// Ends a stream, clearing the request's allocation hint and its histories.
     public func resetStreamingState() {
+        historyPlan = nil
+        discardStreamingStorage()
+    }
+
+    private func discardStreamingStorage() {
         streamGeneration = StreamGeneration()
         if let pending = activePendingStep {
             pending.isConsumed = true
@@ -1547,10 +1573,11 @@ public final class Metal4MimiDecoder {
                 requiredExistingSlots = ringSlots
                 freshAllocSlots = ringSlots
             } else {
-                // Reuse any existing linear KV buffer that fits the snapshot without spurious reallocation;
-                // reserve +128 frame headroom only when allocating fresh linear KV buffers.
+                // Reuse linear storage that fits. On a fresh allocation prefer the
+                // request's plan, falling back to the standalone decoder's headroom.
                 requiredExistingSlots = snapshot.transformerOffset
-                freshAllocSlots = min(configuration.maxPositionEmbeddings, max(512, snapshot.transformerOffset + 128))
+                let slots = historyPlan?.slots ?? max(512, snapshot.transformerOffset + 128)
+                freshAllocSlots = min(configuration.maxPositionEmbeddings, max(snapshot.transformerOffset, slots))
             }
         } else {
             requiredExistingSlots = 0
@@ -1625,7 +1652,9 @@ public final class Metal4MimiDecoder {
             // Restoring a snapshot invalidates handles even when storage was reused.
             streamGeneration = StreamGeneration()
         } else {
-            resetStreamingState()
+            // This is the same request. Its plan and observation must survive
+            // replacing storage, just as they do on the in-place restore path.
+            discardStreamingStorage()
             self.streamState = state
         }
     }
@@ -1662,7 +1691,7 @@ public final class Metal4MimiDecoder {
             let baseRing = max(requiredSlots, (configuration.slidingWindow ?? 0) + 16)
             newCap = min(configuration.maxPositionEmbeddings, max(baseRing, state.kvCapacity))
         } else {
-            newCap = min(configuration.maxPositionEmbeddings, max(512, state.kvCapacity))
+            newCap = min(configuration.maxPositionEmbeddings, max(historyPlan?.slots ?? 512, state.kvCapacity))
             while newCap < requiredSlots {
                 newCap = min(configuration.maxPositionEmbeddings, newCap * 2)
             }
@@ -1712,6 +1741,7 @@ public final class Metal4MimiDecoder {
         state.vCaches = newV
         state.kvCapacity = newCap
         state.kvResidency = newRes
+        historyPlan?.observe?("decoder", requiredSlots, newCap)
     }
 
     private func checkedFloatBytes(_ elements: Int, label: String) throws -> Int {
@@ -2055,8 +2085,10 @@ public final class Metal4MimiDecoder {
         let normParamBytes = max(slotStride, normParams.count * slotStride)
         let dimsParamBytes = max(slotStride, dimsParams.count * slotStride)
         let countParamBytes = max(slotStride, countParams.count * slotStride)
-        let histInBytes = max(16, histInData.count)
         let histOutBytes = max(16, histOutByteTotal)
+        // The first step starts with no history. Its output already describes the
+        // largest subsequent input. Avoid replacing all activations on step two.
+        let histInBytes = max(16, histInData.count)
 
         let codesBuf: any MTLBuffer
         let rvqFirstBuf: any MTLBuffer
@@ -2082,12 +2114,13 @@ public final class Metal4MimiDecoder {
 
         if state != nil && T <= Self.maxPooledStreamingFrames {
             let pool = try acquireStreamingScratchPool(
+                frames: T,
                 actBytes: actBytes,
                 codesBytes: codesBytes,
                 rvqBytes: rvqBytes,
                 deBytes: deBytes,
                 fBytes: fBytes,
-                histInBytes: histInBytes,
+                histInBytes: max(histInBytes, histOutBytes),
                 histOutBytes: histOutBytes,
                 convParamBytes: convParamBytes,
                 convTParamBytes: convTParamBytes,
@@ -2718,6 +2751,7 @@ public final class Metal4MimiDecoder {
     }
 
     private func acquireStreamingScratchPool(
+        frames: Int,
         actBytes: Int,
         codesBytes: Int,
         rvqBytes: Int,
@@ -2775,6 +2809,7 @@ public final class Metal4MimiDecoder {
             runtime.detachResidencySet(prev.residencySet)
         }
         streamingScratchPool = newPool
+        historyPlan?.observe?("decoderNewBytes", frames, streamingScratchBytes)
         return newPool
     }
 

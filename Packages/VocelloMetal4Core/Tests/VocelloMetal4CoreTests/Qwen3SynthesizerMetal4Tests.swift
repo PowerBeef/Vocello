@@ -11,6 +11,8 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         private let ranges = Mutex<[Int]>([])
         private let capacities = Mutex<[Int]>([])
         private let prompts = Mutex<[Int]>([])
+        private let history = Mutex<[String: Int]>([:])
+        var slots: [String: Int] { history.withLock { $0 } }
         var promptLengths: [Int] { prompts.withLock { $0 } }
         var liveReleases: [Int] { capacities.withLock { $0 } }
         var codes: [[Int32]] { groups.withLock { $0 } }
@@ -19,6 +21,8 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         func observer(all: Bool = true) -> Metal4Qwen3Synthesizer.SynthesisObserver {
             .init(allCodeGroups: all, onPrompt: { prompt in
                 self.prompts.withLock { $0.append(prompt.seqLen) }
+            }, onHistory: { stage, _, capacity in
+                self.history.withLock { $0[stage] = capacity }
             }, beforeStateRelease: { capacity in
                 self.capacities.withLock { $0.append(capacity) }
             }, onCodeGroup: { frame in
@@ -71,6 +75,31 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             throw XCTSkip("Metal 4 GPU device unavailable in this environment.")
         }
         return try TestMetal4Runtime.make(device: device)
+    }
+
+    func testHistoryReservationBoundaries() {
+        XCTAssertEqual(Metal4HistoryPlan.reserve(tokens: 1, limit: 8), 8)
+        XCTAssertEqual(Metal4HistoryPlan.reserve(tokens: 0, limit: 2_048), 96)
+        // A real 39-row prompt with 28 target tokens produced 252 frames. Reserving
+        // six frames per token would have forced a second Talker allocation.
+        let reserve = Metal4HistoryPlan.reserve(tokens: 28, limit: 2_048)
+        XCTAssertEqual(Metal4HistoryPlan(known: 39, reserve: reserve).slots, 512)
+        XCTAssertEqual(Metal4HistoryPlan(known: 0, reserve: reserve).slots, 256)
+        XCTAssertEqual(Metal4HistoryPlan.reserve(tokens: 68, limit: Int.max), 508)
+        XCTAssertEqual(Metal4HistoryPlan.reserve(tokens: 69, limit: Int.max), 512)
+        XCTAssertEqual(Metal4HistoryPlan.reserve(tokens: Int.max, limit: Int.max), 512)
+        let short = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: "Test", mode: .customVoice(speaker: "test"), maxNewTokens: 1, minimumFramesBeforeEOS: 8
+        )
+        XCTAssertEqual(Metal4HistoryPlan(referenceFrames: 511, tokens: 10, request: short).slots, 512)
+        XCTAssertEqual(Metal4HistoryPlan(referenceFrames: 512, tokens: 10, request: short).slots, 1_024)
+        for (known, reserve, expected) in [
+            (32, 96, 128), (33, 96, 256), (160, 96, 256), (161, 96, 512),
+            (400, 512, 512), (512, 0, 512), (513, 0, 1_024), (750, 128, 1_024),
+            (1_024, 0, 1_024), (1_025, 0, 2_048),
+        ] {
+            XCTAssertEqual(Metal4HistoryPlan(known: known, reserve: reserve).slots, expected)
+        }
     }
 
     /// Installed weights, deterministic synthetic tokens, sampled frames and the production FP16
@@ -833,10 +862,22 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         XCTAssertEqual(streamed.ends, [2, 5, 6], "exclude reference priming and include the overlapped decoder tail")
         XCTAssertEqual(streamed.liveReleases.count, 1)
         XCTAssertGreaterThan(try XCTUnwrap(streamed.liveReleases.first), 0)
+        let planned = Metal4HistoryPlan(referenceFrames: iclPrompt.refFrameCount, tokens: 1, request: iclReq)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(streamed.slots["talker"]), iclCold.prefillSeqLen)
+        XCTAssertEqual(streamed.slots["restored"], planned.slots)
+        XCTAssertEqual(streamed.slots["decoderDone"], planned.slots)
+        XCTAssertNil(synth.talker.historyPlan)
+        XCTAssertNil(synth.mimiDecoder.historyPlan)
         XCTAssertEqual(synth.primedDecoderCacheHitCount, 1, "Second ICL call must hit primedDecoderCache")
         XCTAssertEqual(iclCold.codes.count, 6)
         XCTAssertEqual(iclWarm.codes, iclCold.codes)
         XCTAssertEqual(iclWarm.audio, iclCold.audio, "A-26 cached decoder priming must be bit-exact")
+        let cachedCount = synth.primedDecoderCacheEntryCount
+        XCTAssertGreaterThan(synth.mimiDecoder.streamingScratchBytes, 0)
+        synth.trimIdleScratch()
+        XCTAssertEqual(synth.mimiDecoder.streamingScratchBytes, 0)
+        XCTAssertEqual(synth.talker.prefillScratchBytes, 0)
+        XCTAssertEqual(synth.primedDecoderCacheEntryCount, cachedCount)
 
         // Ground-truth parity: non-streaming incremental 25-frame ICL decode must match unwatermarked primed streaming!
         let iclStreamUnmarked = try synth.synthesize(.init(

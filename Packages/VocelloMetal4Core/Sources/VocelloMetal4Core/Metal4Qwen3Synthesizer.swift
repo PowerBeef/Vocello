@@ -18,6 +18,43 @@ private enum Metal4Qwen3Signposts {
     }
 }
 
+/// A hint for the first linear allocation only. Time, EOS and attention bounds never
+/// read this value. Large estimates retain the previous default. Only known frames
+/// can request more than 512 slots up front (for example a long Clone reference).
+struct Metal4HistoryPlan {
+    let slots: Int
+    let observe: Metal4Qwen3Synthesizer.HistoryObserver?
+
+    init(known: Int, reserve: Int, observe: Metal4Qwen3Synthesizer.HistoryObserver? = nil) {
+        let actual = max(0, known)
+        let estimate = min(actual, 512) + min(512, max(0, reserve))
+        let needed = max(actual, min(512, estimate))
+        var capacity = 128
+        while capacity < needed, capacity <= Int.max / 2 { capacity *= 2 }
+        slots = max(needed, capacity)
+        self.observe = observe
+    }
+
+    static func reserve(tokens: Int, limit: Int) -> Int {
+        // Keep at least 96 frames of runway unless the request itself asks for less.
+        // Saturate before multiplying, even for an invalid external token count.
+        let target = min(69, max(0, tokens))
+        return min(max(0, limit), min(512, max(96, 32 + 7 * target)))
+    }
+
+    init(
+        referenceFrames: Int, tokens: Int, request: Metal4Qwen3Synthesizer.SynthesisRequest,
+        observe: Metal4Qwen3Synthesizer.HistoryObserver? = nil
+    ) {
+        let prime = request.primeCloneDecoder ? max(0, referenceFrames) : 0
+        // The EOS floor is part of the known demand even when the reference
+        // alone fills a whole bucket. Never count those frames twice.
+        let minimum = min(max(0, request.minimumFramesBeforeEOS), max(0, request.maxNewTokens), Int.max - prime)
+        let estimate = Self.reserve(tokens: tokens, limit: request.maxNewTokens)
+        self.init(known: prime + minimum, reserve: max(0, estimate - minimum), observe: observe)
+    }
+}
+
 /// End-to-end native Metal 4 Qwen3-TTS synthesizer coordinating zero-copy shared-mapping weights
 /// (`Metal4TalkerEngine`, `Metal4MimiDecoder`, optional `Metal4MimiEncoder` & `Metal4SpeakerEncoder`,
 /// and optional `Metal4AudioSealGenerator`), single-stream synthesis, `B = 1..4` continuous-batching
@@ -27,6 +64,8 @@ private enum Metal4Qwen3Signposts {
 /// Intentionally non-`Sendable` so hosts hold it inside a single Swift 6 `actor` (zero locks on hot
 /// loops, zero `@unchecked Sendable` escapes).
 public final class Metal4Qwen3Synthesizer {
+    public typealias HistoryObserver = @Sendable (_ stage: String, _ rows: Int, _ capacity: Int) -> Void
+
     public enum SynthesisMode: Sendable, Equatable {
         case customVoice(speaker: String, instruct: String? = nil)
         case voiceDesign(voiceDescription: String)
@@ -410,6 +449,13 @@ public final class Metal4Qwen3Synthesizer {
         primedDecoderCacheTotalBytes = 0
     }
 
+    /// Reclaim the retained high-water allocations only at a host trim boundary.
+    /// Repeated normal takes continue reusing their existing pools.
+    public func trimIdleScratch() {
+        talker.trimIdlePrefillScratch()
+        mimiDecoder.trimIdleStreamingScratch()
+    }
+
     // MARK: - Voice Clone Conditioning Extraction (G-07 + ECAPA + Mimi Encoder)
 
     /// Cached and speaker-only requests never enter this method. A successful encode has
@@ -515,6 +561,7 @@ public final class Metal4Qwen3Synthesizer {
     /// completion. Frame indices and decoded ranges exclude reference priming.
     public struct SynthesisObserver: Sendable {
         let allCodeGroups: Bool
+        let onHistory: HistoryObserver?
         let onPrompt: (@Sendable (Metal4Qwen3PromptInputs) -> Void)?
         let onCodeGroup: @Sendable ([Int32]) -> Void
         let onDecode: @Sendable (_ frameEndExclusive: Int, _ sampleCount: Int) -> Void
@@ -523,12 +570,14 @@ public final class Metal4Qwen3Synthesizer {
         public init(
             allCodeGroups: Bool = false,
             onPrompt: (@Sendable (Metal4Qwen3PromptInputs) -> Void)? = nil,
+            onHistory: HistoryObserver? = nil,
             beforeStateRelease: (@Sendable (_ decoderKVCapacity: Int) -> Void)? = nil,
             onCodeGroup: @escaping @Sendable ([Int32]) -> Void,
             onDecode: @escaping @Sendable (Int, Int) -> Void
         ) {
             self.allCodeGroups = allCodeGroups
             self.onPrompt = onPrompt
+            self.onHistory = onHistory
             self.beforeStateRelease = beforeStateRelease
             self.onCodeGroup = onCodeGroup
             self.onDecode = onDecode
@@ -567,6 +616,8 @@ public final class Metal4Qwen3Synthesizer {
 
         talker.resetState()
         defer { talker.resetState() }
+        let reserve = Metal4HistoryPlan.reserve(tokens: prompt.targetTokenCount, limit: request.maxNewTokens)
+        talker.historyPlan = .init(known: prompt.seqLen, reserve: reserve, observe: observer?.onHistory)
 
         // Priming can throw after a partial reference. Dispose pending GPU
         // work before resetting the streaming state on every exit.
@@ -583,6 +634,10 @@ public final class Metal4Qwen3Synthesizer {
         var mimiDuration = Duration.zero
         if request.streaming {
             mimiDecoder.resetStreamingState()
+            mimiDecoder.historyPlan = .init(
+                referenceFrames: prompt.refFrameCount, tokens: prompt.targetTokenCount,
+                request: request, observe: observer?.onHistory
+            )
             if request.primeCloneDecoder, let refCodes = prompt.refCodes, prompt.refFrameCount > 0 {
                 let mimiStart = ContinuousClock.now
                 try Metal4Qwen3Signposts.measure("Audio Decoder", log: stepLog) {
@@ -753,7 +808,12 @@ public final class Metal4Qwen3Synthesizer {
             watermarkDuration = wmStart.elapsed
         }
 
-        if request.streaming { observer?.beforeStateRelease?(mimiDecoder.allocatedStreamingKVCapacity) }
+        observer?.onHistory?("talkerDone", talker.currentPositionOffset, talker.allocatedKVCapacity)
+        if request.streaming {
+            mimiDecoder.observeHistory("decoderDone")
+            observer?.onHistory?("decoderRetainedBytes", codes.count, mimiDecoder.streamingScratchBytes)
+            observer?.beforeStateRelease?(mimiDecoder.allocatedStreamingKVCapacity)
+        }
         return SynthesisResult(
             audio: audio,
             sampleRate: config.sampleRate,
@@ -877,6 +937,7 @@ public final class Metal4Qwen3Synthesizer {
                     state.seg0PendingFrames = 0
                     try onSegment0AudioChunk?(tail)
                 }
+                mimiDecoder.observeHistory("decoderDone")
                 observer(for: state.segmentIndex)?.beforeStateRelease?(mimiDecoder.allocatedStreamingKVCapacity)
                 mimiDecoder.resetStreamingState()
                 seg0StreamingOpen = false
@@ -957,6 +1018,10 @@ public final class Metal4Qwen3Synthesizer {
 
                 if segIdx == 0 && req.streaming {
                     mimiDecoder.resetStreamingState()
+                    mimiDecoder.historyPlan = .init(
+                        referenceFrames: prompt.refFrameCount, tokens: prompt.targetTokenCount,
+                        request: req, observe: observer(for: segIdx)?.onHistory
+                    )
                     if req.primeCloneDecoder, let refCodes = prompt.refCodes, prompt.refFrameCount > 0 {
                         let mStart = ContinuousClock.now
                         try primeStreamingDecoderReusingCache(
@@ -1234,6 +1299,8 @@ public final class Metal4Qwen3Synthesizer {
         let digest = Self.refCodesDigest(refCodes)
         if let cached = primedDecoderCache[digest] {
             try mimiDecoder.restoreStreamingState(cached.snapshot)
+            mimiDecoder.observeHistory("restored")
+            mimiDecoder.historyPlan?.observe?("restoredBytes", refFrameCount, mimiDecoder.streamingScratchBytes)
             touchPrimedDecoderKey(digest)
             primedDecoderCacheHitCount += 1
             return
@@ -1248,6 +1315,8 @@ public final class Metal4Qwen3Synthesizer {
             _ = try mimiDecoder.streamingStep(codes: slice, frameCount: count)
             offset += count
         }
+        mimiDecoder.observeHistory("primed")
+        mimiDecoder.historyPlan?.observe?("primedBytes", refFrameCount, mimiDecoder.streamingScratchBytes)
         if let snapshot = mimiDecoder.snapshotStreamingState() {
             storePrimedDecoderSnapshot(snapshot, for: digest)
         }
@@ -1265,6 +1334,11 @@ public final class Metal4Qwen3Synthesizer {
     ) throws -> [Float] {
         mimiDecoder.resetStreamingState()
         defer { mimiDecoder.resetStreamingState() }
+        let reference = primeCloneDecoder ? max(0, refFrameCount) : 0
+        let limit = mimiDecoder.configuration.maxPositionEmbeddings
+        mimiDecoder.historyPlan = .init(
+            known: min(reference, limit) + min(codes.count, limit), reserve: 0, observe: observer?.onHistory
+        )
         if primeCloneDecoder, let refCodes, refFrameCount > 0 {
             try primeStreamingDecoderReusingCache(
                 refCodes: refCodes,
@@ -1291,6 +1365,7 @@ public final class Metal4Qwen3Synthesizer {
             offset = end
             isFirst = false
         }
+        mimiDecoder.observeHistory("decoderDone")
         observer?.beforeStateRelease?(mimiDecoder.allocatedStreamingKVCapacity)
         return audio
     }
@@ -1309,6 +1384,11 @@ public final class Metal4Qwen3Synthesizer {
     ) throws -> [Float] {
         mimiDecoder.resetStreamingState()
         defer { mimiDecoder.resetStreamingState() }
+        let reference = primeCloneDecoder ? max(0, refFrameCount) : 0
+        let limit = mimiDecoder.configuration.maxPositionEmbeddings
+        mimiDecoder.historyPlan = .init(
+            known: min(reference, limit) + min(codes.count, limit), reserve: 0, observe: observer?.onHistory
+        )
         if primeCloneDecoder, let refCodes, refFrameCount > 0 {
             try primeStreamingDecoderReusingCache(
                 refCodes: refCodes,
@@ -1334,6 +1414,7 @@ public final class Metal4Qwen3Synthesizer {
             audio.append(contentsOf: chunk)
             offset = end
         }
+        mimiDecoder.observeHistory("decoderDone")
         observer?.beforeStateRelease?(mimiDecoder.allocatedStreamingKVCapacity)
         return audio
     }

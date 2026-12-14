@@ -323,10 +323,11 @@ actor Metal4SpeechEngineActor {
         clonePromptCache.clear()
     }
 
-    /// Clears only transient clone caches while keeping weights mapped.
+    /// Clears transient Clone caches and idle prefill/decoder scratch while keeping weights mapped.
     func clearTransientCaches() {
         synthesizer?.promptAssembler.clearPrefixCache()
         synthesizer?.clearPrimedDecoderCache()
+        synthesizer?.trimIdleScratch()
         clonePromptCache.clear()
     }
 

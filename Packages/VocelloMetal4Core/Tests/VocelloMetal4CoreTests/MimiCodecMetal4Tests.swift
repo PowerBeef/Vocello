@@ -451,6 +451,37 @@ final class MimiCodecMetal4Tests: XCTestCase {
             whole, streamed, expected: length * decoder.configuration.totalUpsample
         )
         XCTAssertLessThan(maximum, 1e-5)
+        func replay(_ plan: Metal4HistoryPlan?) throws -> [Float] {
+            decoder.resetStreamingState()
+            decoder.historyPlan = plan
+            var out: [Float] = []
+            var offset = 0
+            for (end, slots) in [(8, 128), (128, 128), (129, 256), (256, 256), (257, 512), (512, 512), (525, 1_024)] {
+                out += try append(offset ..< end)
+                if plan != nil { XCTAssertEqual(decoder.allocatedStreamingKVCapacity, slots) }
+                offset = end
+            }
+            return out
+        }
+        let reference = try replay(nil)
+        let grown = try replay(.init(known: 0, reserve: 96))
+        XCTAssertTrue(reference.elementsEqual(grown) { $0.bitPattern == $1.bitPattern })
+
+        // The 512-frame prime fits exactly, but even a one-frame continuation
+        // needs a larger allocation. Restore it directly into final storage.
+        decoder.resetStreamingState()
+        let request = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: "Test", mode: .customVoice(speaker: "test"), maxNewTokens: length - initial
+        )
+        decoder.historyPlan = .init(referenceFrames: initial, tokens: 1, request: request)
+        try decoder.restoreStreamingState(before)
+        let restored = decoder.kvBuffersForTesting.map(ObjectIdentifier.init)
+        XCTAssertEqual(decoder.allocatedStreamingKVCapacity, 1_024)
+        let tail = try append(initial ..< length)
+        XCTAssertEqual(decoder.kvBuffersForTesting.map(ObjectIdentifier.init), restored)
+        let expected = (length - initial) * decoder.configuration.totalUpsample
+        XCTAssertEqual(tail.count, expected)
+        XCTAssertTrue(streamed.suffix(expected).elementsEqual(tail) { $0.bitPattern == $1.bitPattern })
     }
 
     func testSyntheticMimiDecoderFailClosedValidationAndNaNGuard() throws {
@@ -534,6 +565,23 @@ final class MimiCodecMetal4Tests: XCTestCase {
         XCTAssertEqual(runtime.attachedResidencySetCount, resAfterGrow, "In-place restoreStreamingState must reuse existing KV residency")
         let replayTail = try poolDec.streamingStep(codes: Array(codes6[(2 * 4) ..< (6 * 4)]), frameCount: 4)
         XCTAssertEqual(replayTail, refTail, "In-place restored streaming tail must be bit-identical")
+        poolDec.resetStreamingState()
+        poolDec.trimIdleStreamingScratch()
+        XCTAssertEqual(poolDec.streamingScratchBytes, 0)
+        let first = try poolDec.beginStreamingStep(codes: Array(codes6.prefix(8)), frameCount: 2)
+        let original = try XCTUnwrap(poolDec.scratchIdentityForTesting)
+        poolDec.trimIdleStreamingScratch()
+        XCTAssertEqual(poolDec.scratchIdentityForTesting, original)
+        let earlier = try poolDec.finishStreamingStep(first)
+        _ = try poolDec.streamingStep(codes: Array(codes6[8 ..< 16]), frameCount: 2)
+        XCTAssertEqual(poolDec.scratchIdentityForTesting, original, "Incoming histories must fit the first allocation")
+        poolDec.trimIdleStreamingScratch()
+        XCTAssertEqual(poolDec.scratchIdentityForTesting, original)
+        poolDec.resetStreamingState()
+        poolDec.trimIdleStreamingScratch()
+        XCTAssertNil(poolDec.scratchIdentityForTesting)
+        let again = try poolDec.streamingStep(codes: Array(codes6.prefix(8)), frameCount: 2)
+        XCTAssertEqual(again, earlier)
         poolDec.hibernate()
         XCTAssertEqual(runtime.attachedResidencySetCount, baseRes, "MimiDecoder hibernate must detach StreamingScratchPool residency")
     }

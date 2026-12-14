@@ -164,6 +164,7 @@ final class Metal4SynthesisDiagnostics: Sendable {
         var ranges: [StartupReliabilityCodecFrameRange] = []
         var rejectionNotes: [String: String] = [:]
         var promptDigest: String?
+        var historyChanges: [String] = []
         #endif
     }
 
@@ -209,12 +210,23 @@ final class Metal4SynthesisDiagnostics: Sendable {
         .init(
             allCodeGroups: captureRequested && runID != nil,
             onPrompt: compareSamples ? recordPrompt : nil,
+            onHistory: compareSamples ? recordHistory : nil,
             beforeStateRelease: { capacity in
                 if capacity > 0 { stages.record("before_state_release") }
             },
             onCodeGroup: generated,
             onDecode: { [self] end, count in decoded(end: end, sampleCount: count, tracking: stages) }
         )
+    }
+
+    private func recordHistory(_ stage: String, _ rows: Int, _ capacity: Int) {
+        #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
+        state.withLock { state in
+            if state.historyChanges.count < 32 {
+                state.historyChanges.append("\(stage)/\(rows)/\(capacity)")
+            }
+        }
+        #endif
     }
 
     func recordPrompt(_ prompt: Metal4Qwen3PromptInputs) {
@@ -270,6 +282,7 @@ final class Metal4SynthesisDiagnostics: Sendable {
         var notes = [
             "metal4Parity": "v1", "metal4PromptSHA256": prompt,
             "metal4PrefillRows": String(result.prefillSeqLen),
+            "metal4HistoryRows": state.withLock { $0.historyChanges.joined(separator: ",") },
             "metal4TargetTokens": String(result.targetTokenCount),
             "metal4ReferenceFrames": "0",
             "metal4IntrospectionSHA256": introspection.finish(),

@@ -554,7 +554,10 @@ public final class Metal4TalkerEngine {
     }
 
     private var decodeState: DecodeState?
+    var historyPlan: Metal4HistoryPlan?
     private var prefillScratchPool: PrefillScratchPool?
+    var pooledPrefillRows: Int { prefillScratchPool?.capacitySeqLen ?? 0 }
+    var prefillScratchBytes: Int { prefillScratchPool?.buffers.reduce(0) { $0 + $1.length } ?? 0 }
     private var lastSubmittedEvent: UInt64 = 0
 
     public convenience init(
@@ -1059,12 +1062,21 @@ public final class Metal4TalkerEngine {
         }
     }
 
+    func trimIdlePrefillScratch() {
+        guard decodeState == nil, (try? runtime.requireIdle()) != nil else { return }
+        releasePrefillScratch()
+    }
+
     private func acquirePrefillScratch(seqLen: Int) throws -> PrefillScratchPool {
         if let existing = prefillScratchPool, existing.capacitySeqLen >= seqLen {
+            historyPlan?.observe?("prefillReuseBytes", seqLen, prefillScratchBytes)
             return existing
         }
         let maxCap = min(Self.maxPooledPrefillSeqLen, configuration.maxPositionEmbeddings)
-        var targetCap = min(256, maxCap)
+        guard seqLen > 0, seqLen <= maxCap else {
+            throw Metal4Error.invalidInput("Prefill is outside the scratch pool range.")
+        }
+        var targetCap = min(64, maxCap)
         while targetCap < seqLen {
             let (doubled, ovf) = targetCap.multipliedReportingOverflow(by: 2)
             targetCap = ovf ? maxCap : min(maxCap, doubled)
@@ -1087,11 +1099,13 @@ public final class Metal4TalkerEngine {
         )
         releasePrefillScratch()
         prefillScratchPool = newPool
+        historyPlan?.observe?("prefillNewBytes", seqLen, prefillScratchBytes)
         return newPool
     }
 
     /// Releases all persistent KV caches, decode scratch buffers, and repetition state immediately.
     public func resetState() {
+        historyPlan = nil
         if let state = decodeState {
             if let kvRes = state.kvResidency {
                 runtime.detachResidencySet(kvRes)
@@ -1506,6 +1520,23 @@ public final class Metal4TalkerEngine {
         stepIndex: Int = 0,
         allowsEOS: Bool = true,
         suppressFirstEOS: Bool = false
+    ) throws -> FrameResult {
+        // Drain temporary Objective-C owners between frames. The runtime retains
+        // submitted buffers until both the event and command feedback complete.
+        try autoreleasepool {
+            try generateFrameInPool(
+                inputEmbeddings: inputEmbeddings, seqLen: seqLen, nextTextEmbed: nextTextEmbed,
+                positionIDs3D: positionIDs3D, cacheMode: cacheMode, talkerSampling: talkerSampling,
+                subtalkerSampling: subtalkerSampling, stepIndex: stepIndex, allowsEOS: allowsEOS,
+                suppressFirstEOS: suppressFirstEOS
+            )
+        }
+    }
+
+    private func generateFrameInPool(
+        inputEmbeddings: [Float]?, seqLen: Int, nextTextEmbed: [Float]?, positionIDs3D: [Int32]?,
+        cacheMode: KVCacheMode, talkerSampling: SamplingConfig, subtalkerSampling: SamplingConfig,
+        stepIndex: Int, allowsEOS: Bool, suppressFirstEOS: Bool
     ) throws -> FrameResult {
         let cfg = configuration
         try validateSampling(talkerSampling)
@@ -3215,8 +3246,10 @@ public final class Metal4TalkerEngine {
             if requiredTotalFrames <= state.kvCapacity && !state.talkerKCaches.isEmpty {
                 return
             }
-            let minDesired = min(cfg.maxPositionEmbeddings, max(512, requiredTotalFrames + 128))
-            var cap = max(512, state.kvCapacity)
+            let initial = min(512, historyPlan?.slots ?? 512)
+            let reserve = initial < 512 && requiredTotalFrames <= 512 ? 0 : 128
+            let minDesired = min(cfg.maxPositionEmbeddings, max(initial, requiredTotalFrames + reserve))
+            var cap = max(initial, state.kvCapacity)
             while cap < minDesired {
                 cap = min(cfg.maxPositionEmbeddings, cap * 2)
             }
@@ -3266,6 +3299,7 @@ public final class Metal4TalkerEngine {
         state.talkerVCaches = newV
         state.kvCapacity = targetSlots
         state.kvResidency = newRes
+        historyPlan?.observe?("talker", requiredTotalFrames, targetSlots)
     }
 
     // MARK: - Param Builders & Validation

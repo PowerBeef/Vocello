@@ -72,6 +72,25 @@ codec replay request that mapping. A cached prompt and speaker-only extraction
 skip it. Normal completion releases the encoder after the last submission.
 The descriptor stays with the loaded model so a changed source can be rejected.
 
+Single-request linear history starts at 128 or 256 slots for shorter prompts
+and references when the initial estimate fits. Larger requests keep the
+512-slot default or reserve the next sufficient power of two for known frames.
+Streaming reserves seven frames per target token plus 32, with a minimum of
+96 and a maximum of 512, capped by the request limit. The decoder counts
+the minimum output before EOS as known demand, even if priming alone fills
+a bucket. That minimum also respects the request limit. Once codes are known
+the decoder uses their exact count plus any priming frames. A miss grows and
+copies all live rows. The estimate never sets a generation or context limit.
+The parity diagnostic records each allocation and the final used and allocated
+rows in `metal4HistoryRows`. Ring windows are unchanged.
+
+The same diagnostic reports scratch sizes with stage names ending in
+`Bytes`. The Talker prefill pool starts at 64 rows and grows to fit. Mimi
+reserves room for its next incoming histories on the first chunk. Normal
+requests reuse the buffers. The host's soft memory trim releases both pools
+when idle. An unfinished decoder step or an active history prevents reuse
+of its storage by another owner.
+
 [`Metal4MimiDerivedWeightsCache`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDerivedWeightsCache.swift)
 writes a unique temporary file and renames it into the backup-excluded `Vocello/DerivedWeights`
 cache. It maps the result read-only. Source identity, layout, bounds, metadata and tensor

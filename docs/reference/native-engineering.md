@@ -74,7 +74,8 @@ physical-device or macOS XCUITest lane at a coherent checkpoint.
   tests. Its reservation, duplicate-abort and epoch-bound handle rules still apply there.
   Never treat the injected non-Metal test path as a second shipping engine.
 - **Pressure and idle.** `MLXTTSEngine` controls admission and quiescence. The Metal 4 soft
-  trim clears prefix, primed decoder and clone caches. A hard trim asks the actor to hibernate,
+  trim clears prefix, primed decoder and Clone caches and detaches idle Talker prefill
+  and Mimi streaming scratch. A hard trim asks the actor to hibernate,
   drain outstanding submissions, release residency and keep metadata when safe. A poisoned
   runtime retires. Full unload drops the synthesizer and load key and advances the host unload
   epoch. Ordinary Mac idle expiry unloads to release the host lease. The iOS phone tier can

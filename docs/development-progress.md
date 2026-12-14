@@ -136,11 +136,26 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 - **History witness.** At `5ab6e776`, the installed test `7n7RYZQD` failed twice
   on the same reset assumption. Reset kept four residency sets. Two own the
   model weights and two own reusable scratch. The retired history handles did
-  all clear after the outer pool drained. Verify that hibernation detaches
-  the scratch sets and wake restores the original two weight sets. In the
+  all clear after the outer pool drained. In the
   synthetic `Iqc8LCQ2` probe only the queue case retained buffers past the
   first drain. The handles cleared after reuse of all three command slots.
-  Keep the original failed result and the repeat separate.
+  At `d1ea7e05`, all 84 installed and synthetic tests passed (`C0NmYODF`),
+  including hibernation and wake. After growth and three more submissions,
+  200 MiB of detached history buffers were still live with a request-wide
+  pool. Draining per step released them with identical generated codes and
+  samples. The Mac memory (`4b5c4510`) and engine (`616ff0cc`) runs matched
+  all 11 and 29 controls. In the latter, peak Metal allocation fell from
+  2,702 to 2,051 MiB. Peak kernel footprint stayed near 480 MiB.
+  The 49.28-second Clone reference matched its earlier stage digests in all
+  three schedules. Peak Metal allocation fell by 436 MiB for transcript-backed
+  Clone and 651 MiB for speaker-only Clone. Long Voice Design peaks were unchanged.
+- **History and scratch.** Single requests now reserve smaller linear histories
+  when the prompt and estimated output fit. Growth preserves all keys and values.
+  See the [allocation rules](reference/mimi-codec-guide.md). Per-step pools
+  release transient owners. Memory pressure can trim idle scratch. The new
+  warm Clone test in `cnegzApH` caught the loss of the request plan when
+  restoring a snapshot into fresh storage. Separating storage disposal from
+  reset preserved the plan. All 74 synthetic tests passed in `vhSodBHi`.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

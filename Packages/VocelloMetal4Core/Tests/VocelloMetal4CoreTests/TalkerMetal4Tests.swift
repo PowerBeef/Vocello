@@ -299,6 +299,40 @@ final class TalkerMetal4Tests: XCTestCase {
 
     // MARK: - Rotating Pinned-Prefix KV Wraparound & Linear KV Growth
 
+    func testUnderestimatedPrefillCanGrowPastBothSmallHistoryBuckets() throws {
+        let runtime = try TestMetal4Runtime.make()
+        let url = try Self.writeSyntheticTalker(withMTP: false, seed: Self.synthBSeed, numTalkerLayers: 1)
+        defer { try? FileManager.default.removeItem(at: url) }
+        for precision in [Metal4TalkerEngine.KVCachePrecision.fp32, .fp16] {
+            func engine() throws -> Metal4TalkerEngine {
+                try Metal4TalkerEngine(
+                    weightsURL: url, runtime: runtime, mropeSection: [4, 2, 2],
+                    codecEosTokenId: 50, codecVocabSize: 48, kvCachePrecision: precision
+                )
+            }
+            let dynamic = try engine()
+            let control = try engine()
+            dynamic.historyPlan = .init(known: 8, reserve: 96)
+            var position = 0
+            for (count, capacity) in [(8, 128), (120, 128), (1, 256), (127, 256), (1, 512), (255, 512), (1, 1_024)] {
+                let width = dynamic.configuration.hiddenSize
+                let inputs = (0 ..< count * width).map { Float(($0 + position) % 37 - 18) / 128 }
+                let a = try control.talkerForward(inputEmbeddings: inputs, seqLen: count)
+                let b = try dynamic.talkerForward(inputEmbeddings: inputs, seqLen: count)
+                position += count
+                XCTAssertEqual(dynamic.allocatedKVCapacity, capacity)
+                XCTAssertEqual(dynamic.currentPositionOffset, position)
+                XCTAssertTrue(a.lastLogits.elementsEqual(b.lastLogits) { $0.bitPattern == $1.bitPattern })
+                XCTAssertTrue(a.lastHidden.elementsEqual(b.lastHidden) { $0.bitPattern == $1.bitPattern })
+                func prefix(_ model: Metal4TalkerEngine) throws -> [Data] {
+                    try Self.kvPrefix(model.kvBuffersForTesting, config: model.configuration,
+                                      capacity: model.allocatedKVCapacity, rows: position)
+                }
+                XCTAssertEqual(try prefix(dynamic), try prefix(control))
+            }
+        }
+    }
+
     func testRotatingPinnedPrefixKVCacheWraparoundAndLinearGrowth() throws {
         let runtime = try TestMetal4Runtime.make()
         // Use a 1-layer model so wrapped rotating KV state [0..3] U [8..13] has an exact closed-form
@@ -873,17 +907,34 @@ final class TalkerMetal4Tests: XCTestCase {
         }
         XCTAssertLessThan(maxRotDiff, 2e-3, "Synthetic D=128 rotating Split-K wraparound diverged: \(maxRotDiff)")
 
-        // 3. PrefillScratchPool growth (seqLen 20 -> 260) and oversized (>512) transient fallback + hibernate residency detach.
+        // 3. PrefillScratchPool growth on both platforms, transient fallback and hibernation.
         let tok520: [Int32] = (0 ..< 520).map { Int32($0 % 64) }
         let emb520 = try eng.embedTextProjected(tokenIDs: tok520)
         eng.resetState()
         let f20 = try eng.generateFrame(inputEmbeddings: Array(emb520.prefix(20 * hidden)), seqLen: 20, allowsEOS: false)
         XCTAssertEqual(f20.codes.count, 4)
+        XCTAssertEqual(eng.pooledPrefillRows, 64)
+        let smallPool = eng.prefillScratchBytes
+        XCTAssertGreaterThan(smallPool, 0)
+        eng.trimIdlePrefillScratch()
+        XCTAssertEqual(eng.prefillScratchBytes, smallPool, "Do not trim an active request")
         let resAfter20 = runtime.attachedResidencySetCount
 
         eng.resetState()
+        let f200 = try eng.generateFrame(inputEmbeddings: Array(emb520.prefix(200 * hidden)), seqLen: 200, allowsEOS: false)
+        XCTAssertEqual(f200.codes.count, 4)
+        XCTAssertEqual(eng.pooledPrefillRows, 256)
+        XCTAssertEqual(eng.prefillScratchBytes, smallPool * 4)
+        eng.resetState()
         let f260 = try eng.generateFrame(inputEmbeddings: Array(emb520.prefix(260 * hidden)), seqLen: 260, allowsEOS: false)
         XCTAssertEqual(f260.codes.count, 4)
+        #if os(iOS)
+        XCTAssertEqual(eng.pooledPrefillRows, 256)
+        XCTAssertEqual(eng.prefillScratchBytes, smallPool * 4)
+        #else
+        XCTAssertEqual(eng.pooledPrefillRows, 512)
+        XCTAssertEqual(eng.prefillScratchBytes, smallPool * 8)
+        #endif
         XCTAssertEqual(runtime.attachedResidencySetCount, resAfter20, "Resizing PrefillScratchPool must detach old residency set")
 
         eng.resetState()
@@ -891,6 +942,12 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertEqual(f520.codes.count, 4)
         XCTAssertEqual(runtime.attachedResidencySetCount, resAfter20, "Oversized prefill must use transient buffers without pinning residency")
 
+        eng.resetState()
+        eng.trimIdlePrefillScratch()
+        XCTAssertEqual(eng.prefillScratchBytes, 0)
+        let smallAgain = try eng.generateFrame(inputEmbeddings: Array(emb520.prefix(20 * hidden)), seqLen: 20, allowsEOS: false)
+        XCTAssertEqual(smallAgain.codes, f20.codes)
+        XCTAssertEqual(eng.pooledPrefillRows, 64)
         eng.hibernate()
         XCTAssertEqual(runtime.attachedResidencySetCount, baselineResSets, "hibernate must detach PrefillScratchPool residency")
     }

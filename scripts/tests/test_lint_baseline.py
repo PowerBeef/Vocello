@@ -213,6 +213,22 @@ class LintBaselineTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("::error file=scripts/b.py,line=1,col=8,title=ruff F401::50%25 of%0Ait", stdout)
 
+    def test_local_python_additions_preserve_tool_scope_and_cannot_edit_the_baseline(self):
+        added = ("scripts/new file.py", "site.py", "scripts/b.py")
+        for name in added[:2]:
+            self.write(name, "pass\n")
+        (self.root / "linked.py").symlink_to(self.root / "site.py")
+        completed = subprocess.CompletedProcess([], 0, stdout=b"scripts/b.py\0")
+        with mock.patch.object(MODULE.subprocess, "run", return_value=completed):
+            self.assertEqual(MODULE.tracked_files(self.root, "ruff", include_python=added), sorted(added))
+            self.assertEqual(MODULE.tracked_files(self.root, "pyright", include_python=added),
+                             ["scripts/b.py", "scripts/new file.py"])
+            for invalid in ("../other.py", "-arg.py", "linked.py", str(self.root / "site.py")):
+                with self.assertRaises(MODULE.LintBaselineError):
+                    MODULE.tracked_files(self.root, "ruff", include_python=(invalid,))
+        with self.assertRaises(SystemExit):
+            self.main("ruff", "--include-python=site.py", "--update")
+
     def test_tracked_files_select_each_tools_sources(self) -> None:
         self.write("scripts/lib/python-bin/python3", "#!/usr/bin/env bash\nexec python3 \"$@\"\n")
         self.write("scripts/tool", "#!/usr/bin/env python3\nprint(1)\n")

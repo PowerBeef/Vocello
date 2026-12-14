@@ -309,7 +309,13 @@ scripts and their imports, `scripts/lib/`, build and toolchain configs, project 
 and a record that only a helper without a test class or the owned runtime package's tests read (the
 Qwen3 facade tests run together). A `swift` lane that would schedule nothing runs it too.
 
-The Python selection follows the import graph CI builds (`scripts/ci/classify_changes.py`) in
+The Python baseline checks include tracked sources plus any selected untracked
+Python additions before staging. Pyright keeps its `scripts/` scope. Ruff
+also covers Python elsewhere. A scoped check leaves unrelated new files
+out. This extension cannot update a baseline. For audio changes use the
+[QC test selection guide](qc.md#choose-the-smallest-audio-check).
+
+The Python test selection follows the import graph CI builds (`scripts/ci/classify_changes.py`) in
 reverse: a changed module reaches every file that imports it, transitively, and a module inside a
 package such as `scripts/qc/` reaches every importer of the package. A test module runs when it is
 one of those files, or names the changed file or one of them by file name or repository path. Name

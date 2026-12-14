@@ -8350,6 +8350,24 @@
         "file:config/tsan-policy.json",
         "file:scripts/tests/test_runtime_security_contract.py"
       ]
+    },
+    {
+      "id": "BKL-103",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Include newly created Python files in the local lint checks",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "Run Ruff and Pyright on selected new Python files before staging. Preserve the tracked baseline and scope of each tool.",
+      "sourceOfTruth": [
+        "scripts/development_workflow.py",
+        "scripts/lint_baseline.py"
+      ],
+      "updated": "2026-12-14",
+      "notes": "A passing check before staging missed new paired-review code. Rechecking after commit found three new typing diagnostics. The local command now includes selected untracked Python files in both baseline comparisons.",
+      "evidence": [
+        "file:scripts/tests/test_development_workflow.py",
+        "file:scripts/tests/test_lint_baseline.py"
+      ]
     }
   ]
 }

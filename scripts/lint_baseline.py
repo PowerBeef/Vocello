@@ -303,7 +303,7 @@ def swiftlint_matches(relative: str, scope: tuple[tuple[str, ...], tuple[str, ..
             and (not included or any(_under(relative, entry) for entry in included)))
 
 
-def tracked_files(root: Path, tool: str) -> list[str]:
+def tracked_files(root: Path, tool: str, *, include_python: tuple[str, ...] = ()) -> list[str]:
     scope = swiftlint_scope(root) if tool == "swiftlint" else ((), ())
     try:
         listing = subprocess.run(
@@ -311,8 +311,16 @@ def tracked_files(root: Path, tool: str) -> list[str]:
         ).stdout.decode("utf-8")
     except (OSError, subprocess.CalledProcessError) as error:
         raise LintBaselineError(f"could not list tracked files: {error}") from error
+    candidates = set(listing.split("\0")) - {""}
+    for relative in include_python:
+        path = root / relative
+        if (tool not in ("ruff", "pyright") or not relative.endswith(".py") or relative.startswith("-")
+                or path.is_symlink() or not path.is_file() or path.resolve() != root.resolve() / relative
+                or Path(relative).is_absolute() or ".." in Path(relative).parts):
+            raise LintBaselineError("expected a repository-relative Python source")
+        candidates.add(relative)
     selected = []
-    for relative in sorted(path for path in listing.split("\0") if path):
+    for relative in sorted(candidates):
         path = root / relative
         if not path.is_file():  # deleted in the working tree
             continue
@@ -467,10 +475,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--baseline", type=Path, help="default: config/lint-baseline/<tool>.json under --root")
     parser.add_argument("--input", type=Path, help="the tool's saved JSON output, instead of running it")
+    parser.add_argument("--include-python", action="append", default=[], help="also check a new local Python source")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--update", action="store_true", help="remove baseline entries that no longer occur")
     mode.add_argument("--seed", action="store_true", help="write the baseline from today's findings if none exists")
     args = parser.parse_args(argv)
+    if args.include_python and (args.seed or args.update or args.input):
+        parser.error("--include-python is only for live checks without baseline edits")
     root = args.root.resolve()
     baseline_path = args.baseline or root / "config/lint-baseline" / f"{args.tool}.json"
     try:
@@ -482,7 +493,7 @@ def main(argv: list[str] | None = None) -> int:
             outputs = [args.input.read_text(encoding="utf-8")]
         else:
             check_version(root, args.tool)
-            outputs = run_tool(root, args.tool, tracked_files(root, args.tool))
+            outputs = run_tool(root, args.tool, tracked_files(root, args.tool, include_python=tuple(args.include_python)))
         findings = [finding for output in outputs for finding in parse_findings(args.tool, output, root)]
         if args.seed:
             counts = Counter(key for key, _ in keyed(findings, root))

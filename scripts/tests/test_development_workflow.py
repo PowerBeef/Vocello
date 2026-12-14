@@ -363,6 +363,16 @@ class LintTests(unittest.TestCase):
             joined = [" ".join(command) for command in MODULE.lint_commands([swift])]
         return joined, stderr.getvalue()
 
+    def test_new_python_sources_follow_check_scope_before_staging(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(MODULE, "ROOT", Path(directory)):
+            for name in ("new file.py", "other.py", "tracked.py"):
+                (Path(directory) / name).touch()
+            with mock.patch.object(MODULE, "_which", return_value=True), \
+                    mock.patch.object(MODULE, "_git", return_value=b"new file.py\0other.py\0"):
+                commands = MODULE.lint_commands(["new file.py", "tracked.py"], scoped=True)
+            checks = [c[2:] for c in commands if "scripts/lint_baseline.py" in c]
+            self.assertEqual(checks, [[tool, "--include-python=new file.py"] for tool in ("ruff", "pyright")])
+
     def test_a_missing_swiftlint_is_reported(self) -> None:
         joined, stderr = self.lint(installed=False)
         self.assertFalse(any(c.startswith("swiftlint") for c in joined), joined)

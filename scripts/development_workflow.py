@@ -321,10 +321,15 @@ def lint_commands(paths: list[str], *, scoped: bool = False) -> list[list[str]]:
         )
     # 2026-11-13 (RF-59): three pyright findings reached push CI through passing local checks.
     # A changed Python file runs CI's own baseline gates (new findings fail) for each tool present.
-    if any(p.endswith(".py") and (ROOT / p).is_file() for p in paths):
+    python_paths = {p for p in present if p.endswith(".py") and (ROOT / p).is_file()}
+    if python_paths:
+        # Baselines normally enumerate only the index. Include selected new
+        # files before staging, without widening --paths to other local work.
+        untracked = {os.fsdecode(p) for p in _git("ls-files", "--others", "--exclude-standard", "-z").split(b"\0")}
+        additions = [f"--include-python={p}" for p in sorted(python_paths & untracked)]
         for tool in ("ruff", "pyright"):
             if _which(tool):
-                commands.append(["python3", "scripts/lint_baseline.py", tool])
+                commands.append(["python3", "scripts/lint_baseline.py", tool, *additions])
     swift = [p for p in present if p.endswith(".swift") and (ROOT / p).is_file()]
     if swift:
         import lint_baseline

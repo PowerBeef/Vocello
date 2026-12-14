@@ -59,9 +59,10 @@ case "${1:-}" in
     cat >&2 <<'EOF'
 usage: scripts/dev.sh <command>
 
-  check [--dry-run [--json]] [--paths P...] [--since REF]
+  check [--dry-run [--json]] [--paths P...] [--since REF] [--record-metal-receipt]
                            lint, contracts, selected tests, native lanes the dirty tree touches
                            (--since: also everything committed since REF, e.g. origin/main)
+                           (--record-metal-receipt: run the selected full synthetic suite first and refresh its receipt)
   lint                     git diff --check, privacy scan, shellcheck and SwiftLint on changed files
   contracts                product and repository contracts
   py [--all | --lane product|research | tests...]

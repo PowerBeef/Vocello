@@ -82,9 +82,13 @@ imports a previous run's parity status. Keep the Metal run directory name when
 copying evidence. Offline triage verifies that the verdict, receipt and summary
 belong to that run. Older receipts lack this extra binding.
 
-The full local synthetic lane requires every test to pass. Run
-`scripts/macos_test.sh metal-test --record-receipt` on an Apple10+ Mac with the pinned Xcode
-and Swift after changing the package. Review and stage `config/metal4-synthetic-receipt.json`
+The full local synthetic lane requires every test to pass. On an Apple10+ Mac with the
+pinned Xcode and Swift, use `scripts/dev.sh check --record-metal-receipt` for a package
+change. It runs `scripts/macos_test.sh metal-test --record-receipt` once before lint,
+contracts and the other selected lanes. This option requires a path that selects the
+synthetic suite. With `--paths`, it adds the receipt to the scope. Preview the plan with
+`--dry-run --json`. The standalone command remains available to refresh only the receipt.
+Review and stage `config/metal4-synthetic-receipt.json`
 with the change. The receipt binds package sources, shaders, tests, manifest, toolchain,
 test names and counts. The command checks for input drift during the run. Focused and
 installed-model runs cannot update it.

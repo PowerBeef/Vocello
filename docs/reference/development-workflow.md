@@ -264,10 +264,13 @@ Stage explicit assigned paths, check the staged diff, run the commit lint and co
 
 `scripts/ci/classify_changes.py` supplies shared routing. The local router adds a synthetic
 `metal-test` for changes to `.swift`, `.metal` or `.h` under `Packages/VocelloMetal4Core/`.
-The static `scripts/dev.sh ci` sequence and the required Mac push job also run it. After
-package changes run `scripts/macos_test.sh metal-test --record-receipt` on an Apple10+ Mac
-using the pinned Xcode. Include the [source-bound receipt](testing-runbook.md#metal-4-package-tests)
-with the change so CI can account for an unavailable GPU.
+The static `scripts/dev.sh ci` sequence and the required Mac push job also run it.
+On an Apple10+ Mac with pinned Xcode, use `scripts/dev.sh check --record-metal-receipt`
+after a package edit. This runs the selected synthetic tests first, updates the
+[source-bound receipt](testing-runbook.md#metal-4-package-tests) on success and
+checks the result with the other changes. Review and include the receipt with the
+change so CI can account for an unavailable GPU. The ordinary `check` remains
+read-only with respect to that receipt.
 
 `scripts/dev.sh check` compiles the affected XCUITest bundles through
 `scripts/build_ui_test_bundles.sh`. Mixed Mac and iOS edits, shared UI helpers and

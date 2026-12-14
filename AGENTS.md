@@ -135,6 +135,7 @@ scripts/dev.sh qc runtimes verify        # installed evaluator environments only
 
 ```sh
 scripts/dev.sh check                     # dirty tree, including untracked paths
+scripts/dev.sh check --record-metal-receipt # package edit on a pinned Apple10+ host
 scripts/dev.sh check --since origin/main # include the local batch of commits
 scripts/dev.sh check --paths AGENTS.md   # focus while unrelated work waits
 scripts/dev.sh py scripts/tests/test_agent_hooks.py::CodexHooksTests
@@ -186,8 +187,9 @@ Lane notes:
   [Long-form smoke](docs/reference/macos-testing.md#long-form-evidence) isolates History and
   the installed model copy. Report timing for the first join. Verify both joined WAVs.
 - **For CI without full GPU support**, refresh `config/metal4-synthetic-receipt.json` after Metal
-  package changes with `scripts/macos_test.sh metal-test --record-receipt` on an Apple10+ Mac
-  using the pinned toolchain. See [Metal 4 tests](docs/reference/testing-runbook.md#metal-4-package-tests).
+  package changes on an Apple10+ Mac using the pinned toolchain. Use
+  `scripts/dev.sh check --record-metal-receipt` to run the full synthetic suite once
+  and include the receipt in validation. See [Metal 4 tests](docs/reference/testing-runbook.md#metal-4-package-tests).
 - **Refused benchmark takes stand** as product outcomes; seeds never move (2026-11-15).
 - **Website checks** run `npm --prefix website run check` with Chromium and WebKit. Inspect
   `doctor` first. Browser downloads need approval. Follow the [project-local setup](website/README.md#commands).

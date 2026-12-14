@@ -44,6 +44,35 @@ class CheckPlanTests(unittest.TestCase):
             self.assertEqual(MODULE.main(["test", "--metal", "--only", "MimiCodecMetal4Tests"]), 0)
             run.assert_called_once_with([["scripts/macos_test.sh", "metal-test", "--only", "MimiCodecMetal4Tests"]])
 
+    def test_record_metal_receipt_runs_once_before_validation_and_preserves_the_host_checks(self):
+        source = "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift"
+        receipt = "config/metal4-synthetic-receipt.json"
+        plain = MODULE.check_plan([source, receipt], scoped=True)
+        plan = MODULE.check_plan([source], scoped=True, record_metal_receipt=True)
+        self.assertEqual(plan["changedPaths"], [source, receipt])
+        normal = "scripts/macos_test.sh metal-test"
+        record = normal + " --record-receipt"
+        self.assertEqual(commands(plan), [record, *(c for c in commands(plain) if c != normal)])
+        self.assertTrue(any("privacy_scan.py" in cmd and receipt in cmd for cmd in commands(plan)))
+        self.assertIn("scripts/macos_test.sh test", commands(plan))
+        self.assertNotIn(record, commands(plain))
+        with self.assertRaisesRegex(ValueError, "requires a change"):
+            MODULE.check_plan(["README.md"], record_metal_receipt=True)
+
+    def test_record_metal_receipt_dry_run_and_scoped_execution_agree(self):
+        source = "Packages/VocelloMetal4Core/Tests/XCTest.swift"
+        output = io.StringIO()
+        args = ["check", "--record-metal-receipt", "--paths", source]
+        with mock.patch.dict(os.environ), mock.patch.object(MODULE, "run_commands") as run:
+            with redirect_stdout(output):
+                self.assertEqual(MODULE.main([*args, "--dry-run", "--json"]), 0)
+            run.assert_not_called()
+            plan = json.loads(output.getvalue())
+            self.assertEqual(plan["changedPaths"], [source, MODULE.METAL_RECEIPT])
+            self.assertEqual(MODULE.main(args), 0)
+            run.assert_called_once_with(plan["commands"])
+            self.assertEqual(MODULE.changed_paths(), plan["changedPaths"])
+
     def test_prose_only_change_runs_no_native_lane(self) -> None:
         plan = MODULE.check_plan(["docs/reference/cli.md", "README.md", "CLAUDE.md",
                                   "docs/reference/native-engineering.md", ".claude/skills/vocello-ios-validation/SKILL.md"])

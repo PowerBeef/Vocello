@@ -530,20 +530,31 @@ def project_generation_status(paths: list[str]) -> dict | None:
     return generation.status(ROOT)
 
 
-def check_plan(paths: list[str], *, scoped: bool = False) -> dict:
+METAL_RECEIPT = "config/metal4-synthetic-receipt.json"
+
+
+def check_plan(paths: list[str], *, scoped: bool = False, record_metal_receipt: bool = False) -> dict:
+    metal = any((p.startswith("Packages/VocelloMetal4Core/") and p.endswith((".swift", ".metal", ".h")))
+                or p in {"scripts/lib/metal_test_evidence.py", METAL_RECEIPT} for p in paths)
+    if record_metal_receipt:
+        if not metal:
+            raise ValueError("--record-metal-receipt requires a change that selects the synthetic Metal tests")
+        paths = sorted({*paths, METAL_RECEIPT})
     lanes = lanes_for(paths)
     commands: list[list[str]] = []
     generation = project_generation_status(paths)
     if generation and generation["needsRegeneration"]:
         commands.append(["./scripts/regenerate_project.sh", "--fast"])
+    if record_metal_receipt:
+        # Fail on package regressions early. Check the generated receipt in
+        # the same lint and contract pass as its inputs, including --paths.
+        commands.append(["scripts/macos_test.sh", "metal-test", "--record-receipt"])
     commands.extend(lint_commands(paths, scoped=scoped))
     commands.append(["./scripts/check_project_inputs.sh", "--local"])
     if lanes["swift"]:
         # A swift lane that schedules nothing verifies nothing: fall back to the whole lane.
         commands.extend(swift_test_commands(paths) or [[*MACOS_TESTS]])
-    if any((p.startswith("Packages/VocelloMetal4Core/") and p.endswith((".swift", ".metal", ".h")))
-           or p in {"scripts/lib/metal_test_evidence.py", "config/metal4-synthetic-receipt.json"}
-           for p in paths):
+    if metal and not record_metal_receipt:
         commands.append(["scripts/macos_test.sh", "metal-test"])
     if builds_cli(paths):
         commands.append(list(CLI_BUILD))
@@ -715,6 +726,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check", help="lint, contracts, selected tests and the native lanes the dirty tree touches")
     check.add_argument("--dry-run", action="store_true", help="print the commands without running them")
+    check.add_argument("--record-metal-receipt", action="store_true",
+                       help="run the selected full synthetic Metal suite once up front and refresh its source receipt")
     check.add_argument("--json", action="store_true", help="emit structured planning data (requires --dry-run)")
     check.add_argument("--paths", nargs="+", help="plan, lint and gate only these paths instead of the dirty tree")
     check.add_argument("--since", metavar="REF",
@@ -784,10 +797,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.since:
                 _git("rev-parse", "--verify", "--quiet", f"{args.since}^{{commit}}")
                 os.environ[SINCE_ENV] = args.since
+            paths = sorted({normalized_path(p) for p in args.paths}) if args.paths else changed_paths(args.since)
+            plan = check_plan(paths, scoped=bool(args.paths), record_metal_receipt=args.record_metal_receipt)
             if args.paths:
-                args.paths = sorted({normalized_path(path) for path in args.paths})
-                os.environ[PATHS_ENV] = "\n".join(args.paths)
-            plan = check_plan(args.paths or changed_paths(args.since), scoped=bool(args.paths))
+                os.environ[PATHS_ENV] = "\n".join(plan["changedPaths"])
             if not plan["changedPaths"]:
                 hint = (f"clean tree and nothing committed since {args.since}: no lane to run" if args.since
                         else "clean tree: no lane to run; `check --since origin/main` plans for committed work")

@@ -1437,6 +1437,66 @@ final class TalkerMetal4Tests: XCTestCase {
 
     // MARK: - Real Installed Qwen3-TTS 1.7B Checkpoints (Independent MLX-CPU-F32 Golden)
 
+    /// The same production weights and full frame on both arms. In the
+    /// control library only the three optional paired names are hidden.
+    /// Use warmup rounds and reverse the order every round.
+    func testRealInstalledPairedPredictorFrames() throws {
+        let model = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/QwenVoice/models")
+            .appendingPathComponent("Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn/model.safetensors")
+        guard FileManager.default.isReadableFile(atPath: model.path) else {
+            throw XCTSkip("Installed CustomVoice checkpoint required.")
+        }
+        let trial = try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") { $0 }
+        guard trial.capabilities.supportsApple10 else { throw XCTSkip("Requires Apple10 or newer") }
+        let control = try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") { source in
+            let suffix = "_f32_two\")]]"
+            XCTAssertEqual(source.components(separatedBy: suffix).count - 1, 3)
+            return source.replacingOccurrences(of: suffix, with: "_f32_unused\")]]")
+        }
+        let engines = try [control, trial].map { try Metal4TalkerEngine(weightsURL: model, runtime: $0) }
+        XCTAssertNil(engines[0].pairedProjections)
+        XCTAssertNotNil(engines[1].pairedProjections)
+        let width = engines[0].configuration.hiddenSize
+        let input = (0 ..< 32 * width).map { Float(($0 * 71 % 307) - 131) / 2_048 }
+        let next = Array(input.prefix(width))
+        let policy = Metal4TalkerEngine.SamplingConfig(seed: 19_790_615)
+        let cp = Metal4TalkerEngine.SamplingConfig(seed: policy.seed &+ 0x9E37_79B9_7F4A_7C15)
+        for engine in engines { XCTAssertNotNil(engine.rankedPredictor(for: cp)) }
+
+        var times = [[Double](), [Double]()]
+        var reference: [Metal4TalkerEngine.FrameResult]?
+        for round in 0 ..< 26 {
+            for index in (round.isMultiple(of: 2) ? [0, 1] : [1, 0]) {
+                let engine = engines[index]
+                engine.resetState()
+                let first = try engine.generateFrame(
+                    inputEmbeddings: input, seqLen: 32, talkerSampling: policy, subtalkerSampling: cp, allowsEOS: false
+                )
+                var frames = [first]
+                frames.reserveCapacity(13)
+                let start = ContinuousClock.now
+                for step in 1 ... 12 {
+                    frames.append(try engine.generateFrame(
+                        nextTextEmbed: next, talkerSampling: policy, subtalkerSampling: cp,
+                        stepIndex: step, allowsEOS: false
+                    ))
+                }
+                let ms = start.duration(to: .now) / .milliseconds(1) / 12
+                if let reference {
+                    guard frames == reference else { return XCTFail("Frame mismatch in round \(round), arm \(index)") }
+                } else {
+                    reference = frames
+                    XCTAssertTrue(frames.allSatisfy { !$0.isEOS && $0.codes.count == 16 })
+                }
+                if round >= 2 { times[index].append(ms) }
+            }
+        }
+        for index in times.indices {
+            TestMetal4Runtime.writeRecord("[PAIRED_FRAMES] arm=\(index) ms=\(times[index])")
+        }
+    }
+
     func testRealInstalledTalkerCheckpointsLoadAndMatchMLXCPUGolden() throws {
         let modelsDir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/QwenVoice/models")

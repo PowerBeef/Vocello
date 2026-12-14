@@ -4125,6 +4125,188 @@ kernel void vocello_talker_cp_sample_and_embed_f32(
     cp_embed_row_coop(tok, embedTable, embedOut, 0ULL, ep.dim, ep.vocabSize, ep.isF32 != 0u, tid);
 }
 
+// Exact Code Predictor top-50 specialization. Require one 256-thread group, 8 SIMD groups,
+// V=2048, no suppression, repetition, EOS, introspection or secondary filters.
+// Words below use the same keys as the general sampler, including signed zero.
+inline uint talker_cp_top50(
+    device const float* logits,
+    device int32_t* outCodes,
+    TalkerSampleParams p,
+    threadgroup float* weights,
+    threadgroup atomic_uint* bins,
+    threadgroup uint* counts,
+    threadgroup float* reductions,
+    threadgroup uint* positiveMasks,
+    uint tid, uint sgid, uint lane
+) {
+    if (p.vocabSize != 2048u || p.codecVocabSize != 2048u || p.flags != 0u ||
+        p.eosTokenId != 0xffffffffu || p.topK != 50u || !(p.temperature > 0.0f) ||
+        p.topP != 1.0f || p.minP != 0.0f || p.repetitionPenalty != 1.0f) {
+        if (tid == 0u) outCodes[p.outCodeOffset] = -1;
+        return 0u;
+    }
+
+    // Histogram stripes and mask words are indexed by SIMD membership.
+    // The max and weight reductions must use tid just like the general path.
+    const uint slot = sgid * 32u + lane;
+    float localMax = -INFINITY;
+    uint population = 0u;
+    uint keys[8];
+    float invTemp = 1.0f / p.temperature;
+    for (uint j = 0u; j < 8u; ++j) {
+        uint i = tid + j * 256u;
+        float raw = logits[i];
+        float v = (p.temperature == 1.0f) ? raw : raw * invTemp;
+        // One malformed raw value invalidates the whole row. Ignore -Inf
+        // produced by temperature overflow exactly as the general filter does.
+        population += isfinite(raw) ? uint(isfinite(v)) : 65536u;
+        localMax = max(localMax, v);
+        weights[i] = v;
+        keys[j] = isfinite(v) ? talker_float_to_ordered_u32(v) : 0u;
+    }
+    population = simd_sum(population);
+    localMax = simd_max(localMax);
+    if (lane == 0u) {
+        counts[sgid] = population;
+        reductions[sgid] = localMax;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint finite = counts[0];
+    float top = reductions[0];
+    for (uint g = 1u; g < 8u; ++g) {
+        finite += counts[g];
+        top = max(top, reductions[g]);
+    }
+    if (finite > 2048u || finite == 0u || !isfinite(top)) {
+        if (tid == 0u) outCodes[p.outCodeOffset] = -1;
+        return 0u;
+    }
+
+    // Most significant nibble first. Stripe each bucket across 16 counters.
+    // Each SIMD group totals two adjacent buckets using 16-bit halves. With
+    // 2048 elements neither a half carry nor a 32-bit sum overflow is possible.
+    uint rank = min(50u, finite);
+    uint threshold = 0u;
+    uint mask = 0u;
+    for (int shift = 28; shift >= 0; shift -= 4) {
+        atomic_store_explicit(bins + slot, 0u, memory_order_relaxed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint j = 0u; j < 8u; ++j) {
+            uint key = keys[j];
+            if (key != 0u && (key & mask) == threshold) {
+                uint digit = (key >> shift) & 15u;
+                atomic_fetch_add_explicit(bins + digit * 16u + (slot & 15u), 1u, memory_order_relaxed);
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        uint count = atomic_load_explicit(bins + slot, memory_order_relaxed);
+        uint pair = simd_sum(count << (lane & 16u));
+        if (lane == 0u) counts[sgid] = pair;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (lane == 0u) {
+            for (int digit = 15; digit >= 0; --digit) {
+                uint size = (counts[digit >> 1] >> ((digit & 1) * 16)) & 65535u;
+                if (rank <= size) {
+                    threshold |= uint(digit) << shift;
+                    break;
+                }
+                rank -= size;
+            }
+        }
+        threshold = simd_broadcast_first(threshold);
+        mask |= 15u << shift;
+        // Finish reads of this pass before another group clears its stripe.
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    // Do not compact the sum. Preserve the exact 256-way traversal, the
+    // existing SIMD sum tree and ascending group and token order.
+    float fSum = 0.0f;
+    for (uint j = 0u; j < 8u; ++j) {
+        uint i = tid + j * 256u;
+        float w = keys[j] >= threshold ? exp(weights[i] - top) : 0.0f;
+        weights[i] = w;
+        fSum += w;
+    }
+    fSum = simd_sum(fSum);
+    if (lane == 0u) reductions[sgid] = fSum;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    // Read completed weights in token order even when lane != tid % 32.
+    for (uint j = 0u; j < 8u; ++j) {
+        uint i = slot + j * 256u;
+        uint bits = simd_or(weights[i] > 0.0f ? (1u << lane) : 0u);
+        if (lane == 0u) positiveMasks[i / 32u] = bits;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0u) {
+        float total = 0.0f;
+        for (uint i = 0; i < 8u; ++i) total += reductions[i];
+        int32_t chosen = -1;
+        if (total > 0.0f && isfinite(total)) {
+            uint4 rnd = talker_philox4x32_10(
+                uint4(p.stepCounter, p.codebookIndex, 0u, 0u), uint2(p.seedLo, p.seedHi)
+            );
+            float u = (float(rnd.x >> 9) + 0.5f) * (1.0f / 8388608.0f);
+            float target = u * total;
+            float acc = 0.0f;
+            int32_t last = -1;
+            for (uint word = 0u; word < 64u && chosen < 0; ++word) {
+                uint bits = positiveMasks[word];
+                while (bits) {
+                    uint i = 32u * word + ctz(bits);
+                    last = int32_t(i);
+                    acc += weights[i];
+                    if (acc >= target) {
+                        chosen = last;
+                        break;
+                    }
+                    bits &= bits - 1u;
+                }
+            }
+            if (chosen < 0) chosen = last;
+        }
+        outCodes[p.outCodeOffset] = chosen;
+    }
+    return threshold;
+}
+
+kernel void vocello_talker_cp_top50_and_embed_f32(
+    device const float* logits [[buffer(0)]],
+    device int32_t* outCodes [[buffer(2)]],
+    constant TalkerSampleParams& p [[buffer(4)]],
+    device const void* embedTable [[buffer(5)]],
+    device float* embedOut [[buffer(6)]],
+    constant TalkerCPSampleEmbedParams& ep [[buffer(7)]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    threadgroup float weights[2048];
+    threadgroup atomic_uint bins[256];
+    threadgroup uint counts[8];
+    threadgroup float reductions[8];
+    threadgroup uint positiveMasks[64];
+    talker_cp_top50(logits, outCodes, p, weights, bins, counts, reductions, positiveMasks, tid, sgid, lane);
+    threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
+    cp_embed_row_coop(outCodes[p.outCodeOffset], embedTable, embedOut, 0ULL, ep.dim, ep.vocabSize, ep.isF32 != 0u, tid);
+}
+
+kernel void vocello_talker_cp_top50_f32(
+    device const float* logits [[buffer(0)]],
+    device int32_t* outCodes [[buffer(2)]],
+    constant TalkerSampleParams& p [[buffer(4)]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint sgid [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]
+) {
+    threadgroup float weights[2048];
+    threadgroup atomic_uint bins[256];
+    threadgroup uint counts[8];
+    threadgroup float reductions[8];
+    threadgroup uint positiveMasks[64];
+    talker_cp_top50(logits, outCodes, p, weights, bins, counts, reductions, positiveMasks, tid, sgid, lane);
+}
+
 // Fused Batched CP Sample + Next-Pass Codec Embedding Lookup (B=1..4).
 // Grid: (activeSpan, 1, 1), TG: (256, 1, 1)
 kernel void vocello_talker_batch_cp_sample_and_embed_f32(

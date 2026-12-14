@@ -197,8 +197,8 @@
         "keyboard",
         "iphone"
       ],
-      "updated": "2026-12-13",
-      "notes": "Vocello 4.0.0 build 37 and its draft notes are in place. Public stable stays 3.2.1. The Dec 12–13 project review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. The later Metal 4 review reached item 20 of 40. At c76f1415 the 11 memory cases, 29 stage comparisons and three long Clone schedules matched. At 26a60575 all 96 installed and synthetic tests passed with exact codes and six decoder schedules. Next compare item 20 frame ownership and projection metadata against c76f1415 on Mac. Items 21–27 have test-only probes. Items 28–40 still need implementation decisions. Keep the iOS hardware floor unchanged. The four wireless iPhone comparisons belong to 1b16079d. See docs/development-progress.md for evidence and limits. Remaining gates include exact-source CI and Mac and iPhone qualification, purchase checks after maintainer cleanup of local StoreKitTest transactions, authorized model delivery checks and missing audio quality calibration. The checkpoint push does not approve a release or tag."
+      "updated": "2026-12-14",
+      "notes": "Vocello 4.0.0 build 37 and draft notes are in place. Public stable stays 3.2.1. The Dec 12–13 review addressed 55 of 56 findings. RF-57 rejected 96 extra merges. Retain the original tokenizer. CI 49216768352 and rehearsal 49216768231 passed on 3e790918. The wireless comparisons belong to 1b16079d. Keep the iOS hardware floor. See docs/development-progress.md. Exact-source Mac and iPhone qualification, the purchase check after local StoreKitTest cleanup, authorized model delivery checks and independent QC calibration remain open. No release or tag approval. Metal 4 review through item 20. Remove the frame owner and projection caches after 66 matched requests with no consistent speed gain. Test the exact top-50 predictor against c76f1415 before considering any other kernel changes."
     },
     {
       "id": "RF-06",

@@ -52,13 +52,19 @@ enum TestMetal4Runtime {
     static func addingKernels(
         to name: String, _ additions: (String) throws -> String
     ) throws -> Metal4Runtime {
+        try editingKernels(in: name) { try $0 + "\n" + additions($0) }
+    }
+
+    static func editingKernels(
+        in name: String, _ edit: (String) throws -> String
+    ) throws -> Metal4Runtime {
         guard let device = MTLCreateSystemDefaultDevice(),
               Metal4Capabilities(device: device).supportsMetal4 else { throw XCTSkip("Metal 4 required") }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let source = try String(contentsOf: shaderSourceDirectoryURL.appendingPathComponent(name), encoding: .utf8)
-        let extended = try source + "\n" + additions(source)
+        let extended = try edit(source)
         try extended.write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
         return try Metal4Runtime(device: device, shaderSourceDirectoryURL: root)
     }

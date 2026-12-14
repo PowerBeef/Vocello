@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-13
+reviewed: 2026-12-14
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -18,18 +18,15 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### December 13, 2026 · `R400-09` remains in flight
+### December 14, 2026 · `R400-09` remains in flight
 
-- **Paused at Metal 4 item 20 of 40.** The checkpoint is `26a60575`.
-  Items 1–19 have results or documented limits. When development resumes,
-  compare the frame ownership and projection changes in `a44f76bc` against
-  `c76f1415` on a quiet Mac. Alternate three ordinary and three GPU feedback
-  runs using the same eleven requests and gate seed. Verify the audio and
-  generated work before comparing CPU profiles or keeping the changes.
-  Items 21–27 have test-only alternatives. Repeat the predictor rank test
-  first and verify any gain in complete requests. Items 28–40 remain open
-  for streaming history, startup, preview, weight mapping, batching and
-  physical device qualification. Ask for a fresh wireless testing window.
+- **Metal 4 item 21 of 40.** On Apple10 and newer, compare exact rank
+  selection in the single-row Code Predictor against `c76f1415`. Check all
+  15 passes, sampled groups, stream boundaries, EOS, marked audio and
+  full-request speed. Keep other policies and families on the general path.
+  Items 22–27 have test-only alternatives. Items 28–40 cover streaming
+  history, startup, preview, weight mapping, batching and physical devices.
+  Ask for a fresh wireless testing window before using a phone.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -246,6 +243,19 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   Swift tests and their receipt use the full synthetic suite, lint, privacy
   and contract checks. Engine source changes still run the host checks and
   builds. Push CI is unchanged. See the [daily loop](reference/development-workflow.md#daily-loop).
+- **Pushed checkpoint and decode decision.** All 15 local check steps passed.
+  GitHub [CI](https://github.com/PowerBeef/Vocello/actions/runs/49216768352)
+  and the [rehearsal](https://github.com/PowerBeef/Vocello/actions/runs/49216768231)
+  passed on `3e790918`. Its engine matches `26a60575`. All 66 ordinary and
+  feedback requests matched the controls at `c76f1415`. Across three ordinary
+  runs, median paired wall time changed by −0.43% to +0.12%. Encoding the
+  frame took 1.9–3.1% longer at the median. The first CPU trace (`eeb1c562`)
+  timed out during finalization. The repeat (`24222daa`) verified the same
+  four requests. Remove the extra frame owner and projection caches, retaining
+  the growth and reset tests. Keep earlier source-specific results separate.
+  The repeat package run `tJ9pMti7` passed 96/96. In both runs the isolated
+  top-50 draw and embedding took about 10 µs versus 69 µs. This comparison
+  covers a single operation with hot weights.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

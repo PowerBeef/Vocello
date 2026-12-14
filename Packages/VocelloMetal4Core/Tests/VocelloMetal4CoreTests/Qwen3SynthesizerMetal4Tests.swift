@@ -140,10 +140,23 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         )
         let result = try synth.synthesize(request)
         XCTAssertEqual(result.finishReason, .maximumTokens)
+        let predictor = synth.talker
+        XCTAssertEqual(predictor.rankedPredictor(for: request.subtalkerSampling) != nil, runtime.capabilities.supportsApple10)
+        XCTAssertEqual(predictor.rankedPredictor(for: .init(temperature: 1)) != nil, runtime.capabilities.supportsApple10)
+        XCTAssertNil(predictor.rankedPredictor(for: .greedy()))
+        XCTAssertNil(predictor.rankedPredictor(for: .init(temperature: 0.8)))
+        XCTAssertNil(predictor.rankedPredictor(for: .init(topP: 0.9)))
+        XCTAssertNil(predictor.rankedPredictor(for: .init(topK: 49)))
+        XCTAssertNil(predictor.rankedPredictor(for: .init(minP: 0.01)))
         guard result.codes.count == 76, result.codes.allSatisfy({ $0.count == 16 }) else {
             return XCTFail("Expected 76 complete generated groups.")
         }
         let flat = result.codes.flatMap { $0 }
+        if runtime.capabilities.supportsApple10 {
+            // Fixed synthetic tokens, real pinned weights, pre-specialization
+            // Apple10 replay at 40e12d04. Compare all 76 groups, not just frame 0.
+            XCTAssertEqual(digest(flat), "87e56b74b43455debcfcb6e8bc8fc13b99dcd59ff8a7b3bddcbd8a13baa0103e")
+        }
         TestMetal4Runtime.writeRecord("[PRODUCTION_CODES] frames=76 width=16 seed=\(seed) sha256=\(digest(flat))")
         try checkPredictor(synth, request: request, fused: result.codes[0])
         try checkProductionDecoder(synth, codes: flat, streamed: result.audio)

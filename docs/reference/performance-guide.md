@@ -143,6 +143,15 @@ Further probability filters may still remove candidates. A top-k of one therefor
 matches greedy selection for a unique maximum. The synthetic suite dispatches the
 production kernel against independent CPU vectors and explicit ties.
 
+For the single-row Code Predictor on Apple10 and newer, the 2,048-token,
+top-50 path counts four bits of each ordered float key at a time. It keeps
+every tie, sums weights in the original lane order and visits positive
+weights in ascending token order. It handles temperatures 0.9 and 1 with
+top-p 1 and min-p 0. The last pass only draws a code. Earlier passes also
+write the following embedding. Other policies, batches and the Talker
+retain the general sampler. Keep the installed predictor replay and both
+registered output panels when checking a change to this path.
+
 ### Compute and batching
 
 The [Talker](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift)

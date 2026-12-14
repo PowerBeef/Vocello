@@ -20,11 +20,11 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 39 of 40.** Compare the interval from the first to
-  the last active slot against the original prefix. Preserve the logical
-  slots, all history bytes, stream delivery and seeded output. Exercise
-  every nonempty mask, rotating caches and growth. No reordered requests.
-  Reserve the next wireless window for the final build.
+- **Metal 4 item 39 of 40.** Verify the production Mac batch interval
+  using the same 120 natural stops and seeded single controls. Compare
+  all digests, completion order and timings to `c4a4c285`. Next prepare
+  the sustained iPhone probe. Keep the public hardware floor, hardware
+  requirements and release gate unchanged.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -456,6 +456,27 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   the incomplete quartet containing the recorded refusal from this
   arithmetic only. Remove reordering. Bounding the active interval instead
   would reduce work for 107 groups and leave 48 unchanged.
+- **Item 39, bound batch work to active slots.** On `c4a4c285`, all
+  114 tests passed in `3Qs8oUtT`. Across that run, `zSShRYYZ` and
+  `9zz5tdiG`, all 120 same-input pairs matched codes, entropy, EOS,
+  decoder PCM, delivery and completion order. Each timing comparison
+  drops the first two rounds of eight and pairs opposite launch orders.
+  Median total time fell by 1.95–10.26% on the four affected schedules
+  with 36 of 36 paired wins. With no prefix to skip it changed by +0.06%.
+  First audio and lead completion stayed within 0.43% at the paired
+  medians. The fixture uses installed weights and forced short caps.
+  The original shell check exited after the tests because the runner
+  changed in use. Both host suites passed the stable rerun. The first
+  real speech fixture preparation lacked NumPy in the default interpreter
+  (`8637113c`). Use the selected project interpreter for the new run.
+- **Item 39, natural stops.** At `c4a4c285`, optimized fixture
+  `AG2sc8sD` and run `7b96e3a4` compared 120 built-in voice requests
+  individually and in 30 groups of four. Every request stopped at EOS.
+  All 16,015 generated groups, sampling digests and 30,748,800 unmarked
+  samples matched. The projected active interval saves 2,206 of 18,934
+  dispatched row steps across 25 groups, with five unchanged. This is a
+  direct engine fixture. The host text pipeline, watermark and RF-57
+  comparisons have separate controls.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

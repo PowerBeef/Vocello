@@ -1499,9 +1499,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         ]
 
         let singleRefs = try batchRequests.map { try synth.synthesize($0) }
-        var shortLead = batchRequests
-        shortLead.swapAt(0, 1)
-        try compareSparseSpans(synth, requests: shortLead)
+        try checkShortLead(synth, requests: batchRequests, references: singleRefs)
 
         var seg0ChunkCount = 0
         var completedOrder: [Int] = []
@@ -1611,180 +1609,57 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         XCTAssertTrue(miss.audio.map(\.bitPattern) == first.audio.map(\.bitPattern))
     }
 
-    // MARK: - EOS Termination, minimumFramesBeforeEOS & convenience init(modelDirectory:) Shared Residency
-
-    /// Fixed caps control when rows finish. Rounds 0 and 1 warm both arms before the
-    /// six timed pairs. This checks work and elapsed time, with no speech-quality claim.
-    func testPhase0MicrobenchInstalledSparseBatch() throws {
-        let model = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/QwenVoice/models/Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn")
-        guard FileManager.default.isReadableFile(atPath: model.appendingPathComponent("model.safetensors").path) else {
-            throw XCTSkip("Installed CustomVoice stack unavailable.")
-        }
-        let runtime = try requireMetal4Runtime()
-        let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: cache) }
-        let synth = try Metal4Qwen3Synthesizer(
-            modelDirectory: model, tokenizer: SyntheticChatTokenizer(vocabSize: 64), runtime: runtime,
-            options: .init(kvCachePrecision: .fp16, mimiDecoderWeightPrecision: .derivedFP16Cache(directoryURL: cache))
-        )
-        try compareInstalledIntervals(synth, name: "mixed", caps: [8, 5, 16, 11])
-        try compareInstalledIntervals(synth, name: "pair", caps: [5, 16])
-        try compareInstalledIntervals(synth, name: "last", caps: [5, 6, 8, 20])
-        try compareInstalledIntervals(synth, name: "gap", caps: [5, 14, 6, 16])
-        try compareInstalledIntervals(synth, name: "leading", caps: [16, 11, 8, 5])
-    }
-
-    private func compareInstalledIntervals(
-        _ synth: Metal4Qwen3Synthesizer, name: String, caps: [Int]
-    ) throws {
-        typealias Result = Metal4Qwen3Synthesizer.SynthesisResult
-        let requests = caps.enumerated().map { i, cap in
-            let seed = 19_790_615 + UInt64(i)
-            return Metal4Qwen3Synthesizer.SynthesisRequest(
-                text: String(repeating: "0123456789", count: i + 1), language: "english",
-                mode: .customVoice(speaker: "ryan", instruct: nil),
-                talkerSampling: .init(seed: seed), subtalkerSampling: .init(seed: seed &+ 0x9E37_79B9_7F4A_7C15),
-                maxNewTokens: cap, minimumFramesBeforeEOS: cap, streaming: true, firstChunkFrames: 4, laterChunkFrames: 8
-            )
-        }
-        var reference: [Result] = []
-        var priorChunks: [[Float]] = []
-        var order: [Int] = []
-        var referenceLive = 0, referenceSpan = 0
-        for round in 0 ..< 8 {
-            for trimmed in round.isMultiple(of: 2) ? [false, true] : [true, false] {
-                var first: Double?, lead: Double?
-                var completed: [Int] = []
-                var chunks: [[Float]] = []
-                var live = 0, span = 0
-                let start = Metal4SubmissionProfile.now()
-                let output = try synth.synthesizeBatchTrial(
-                    requests, batchSize: requests.count,
-                    onSegment0AudioChunk: { chunk in
-                        if first == nil { first = Metal4SubmissionProfile.now() }
-                        chunks.append(chunk)
-                    },
-                    onSegmentCompleted: { index, _ in
-                        if index == 0 { lead = Metal4SubmissionProfile.now() }
-                        completed.append(index)
-                    },
-                    trimInactivePrefix: trimmed,
-                    onRows: { count, last in
-                        live += count
-                        span += last
-                    }
-                )
-                let end = Metal4SubmissionProfile.now()
-                let preview = try XCTUnwrap(first)
-                let finished = try XCTUnwrap(lead)
-                XCTAssertTrue(start < preview && preview <= finished && finished <= end)
-                XCTAssertEqual(output.map { $0.codes.count }, caps)
-                XCTAssertTrue(output.allSatisfy { $0.finishReason == .maximumTokens && !$0.audio.isEmpty })
-                XCTAssertEqual(completed.sorted(), Array(caps.indices))
-                if reference.isEmpty {
-                    reference = output
-                    priorChunks = chunks
-                    order = completed
-                    referenceLive = live
-                    referenceSpan = span
-                }
-                XCTAssertEqual(completed, order)
-                XCTAssertEqual(live, referenceLive)
-                XCTAssertEqual(live, caps.reduce(0, +) - caps.count)
-                if trimmed && caps[0] < (caps.max() ?? 0) {
-                    XCTAssertLessThan(span, referenceSpan)
-                } else {
-                    XCTAssertEqual(span, referenceSpan)
-                }
-                XCTAssertGreaterThanOrEqual(span, live)
-                XCTAssertTrue(chunks.map { $0.map(\.bitPattern) } == priorChunks.map { $0.map(\.bitPattern) })
-                for (a, b) in zip(output, reference) {
-                    XCTAssertTrue(a.codes == b.codes)
-                    XCTAssertEqual(a.eosSuppressionStartFrame, b.eosSuppressionStartFrame)
-                    XCTAssertEqual(a.prefillSeqLen, b.prefillSeqLen)
-                    XCTAssertEqual(a.decodedSampleCount, b.decodedSampleCount)
-                    XCTAssertTrue(a.audio.map(\.bitPattern) == b.audio.map(\.bitPattern))
-                    XCTAssertTrue(a.entropies.map(\.bitPattern) == b.entropies.map(\.bitPattern))
-                    XCTAssertTrue(a.eosProbabilities.map(\.bitPattern) == b.eosProbabilities.map(\.bitPattern))
-                }
-                TestMetal4Runtime.writeRecord(
-                    "[SPAN_TRIAL] name=\(name) round=\(round) trimmed=\(trimmed) live=\(live) span=\(span) "
-                    + "previewMS=\((preview - start) * 1_000) leadMS=\((finished - start) * 1_000) "
-                    + "totalMS=\((end - start) * 1_000)"
-                )
-            }
-        }
-    }
-
-    private func compareSparseSpans(
+    /// Let the first stream finish early. Later slots must keep their own seeds,
+    /// callbacks and outputs when a leading row goes idle or gets recycled.
+    private func checkShortLead(
         _ synth: Metal4Qwen3Synthesizer,
-        requests: [Metal4Qwen3Synthesizer.SynthesisRequest]
+        requests: [Metal4Qwen3Synthesizer.SynthesisRequest],
+        references: [Metal4Qwen3Synthesizer.SynthesisResult]
     ) throws {
-        typealias BatchResult = Metal4Qwen3Synthesizer.SynthesisResult
-        struct Trial {
-            var results: [BatchResult] = []
-            var completionOrder: [Int] = []
-            var firstChunks: [[UInt32]] = []
-            var live: [Int] = []
-            var spans: [Int] = []
-        }
-        func run(_ n: Int, _ trial: Bool) throws -> Trial {
-            var observation = Trial()
-            let results = try synth.synthesizeBatchTrial(
-                Array(requests.prefix(n)), batchSize: 4,
-                onSegment0AudioChunk: { observation.firstChunks.append($0.map(\.bitPattern)) },
-                onSegmentCompleted: { index, _ in observation.completionOrder.append(index) },
-                trimInactivePrefix: trial,
-                onRows: { live, span in
-                    observation.live.append(live)
-                    observation.spans.append(span)
-                }
+        var order = Array(requests.indices)
+        order.swapAt(0, 1)
+        var leadChunks: [[UInt32]] = []
+        let lead = try synth.synthesize(
+            requests[order[0]], onAudioChunk: { leadChunks.append($0.map(\.bitPattern)) }
+        )
+        XCTAssertFalse(leadChunks.isEmpty)
+        XCTAssertTrue(leadChunks.allSatisfy { !$0.isEmpty })
+        XCTAssertEqual(leadChunks.reduce(0) { $0 + $1.count }, lead.decodedSampleCount)
+        for size in [2, 3, 4, order.count] {
+            let indices = Array(order.prefix(size))
+            var completions: [Int] = []
+            var chunks: [[UInt32]] = []
+            let results = try synth.synthesizeBatch(
+                indices.map { requests[$0] }, batchSize: 4,
+                onSegment0AudioChunk: { chunks.append($0.map(\.bitPattern)) },
+                onSegmentCompleted: { index, _ in completions.append(index) }
             )
-            observation.results = results
-            return observation
-        }
-        for n in [2, 3, 4, requests.count] {
-            let base = try run(n, false)
-            let trial = try run(n, true)
-            XCTAssertEqual(base.results.count, n)
-            XCTAssertEqual(trial.results.count, n)
-            XCTAssertEqual(trial.completionOrder, base.completionOrder)
-            XCTAssertEqual(trial.firstChunks, base.firstChunks)
-            XCTAssertFalse(trial.firstChunks.isEmpty)
-            XCTAssertEqual(trial.live, base.live)
-            XCTAssertFalse(trial.live.isEmpty)
-            let oldSpan = base.spans.reduce(0, +)
-            let newSpan = trial.spans.reduce(0, +)
-            XCTAssertLessThanOrEqual(newSpan, oldSpan)
-            if n <= 4 { XCTAssertLessThan(newSpan, oldSpan) }
-            for i in trial.spans.indices {
-                XCTAssertGreaterThanOrEqual(trial.spans[i], trial.live[i])
-                XCTAssertLessThanOrEqual(trial.spans[i], base.spans[i])
-            }
-            TestMetal4Runtime.writeRecord("[BATCH_ROWS] n=\(n) active=\(trial.live.reduce(0, +)) old=\(oldSpan) trial=\(newSpan)")
-            for (a, b) in zip(base.results, trial.results) {
-                XCTAssertEqual(a.codes, b.codes)
-                XCTAssertEqual(a.finishReason, b.finishReason)
-                XCTAssertEqual(a.eosSuppressionStartFrame, b.eosSuppressionStartFrame)
-                XCTAssertEqual(a.entropies.map(\.bitPattern), b.entropies.map(\.bitPattern))
-                XCTAssertEqual(a.eosProbabilities.map(\.bitPattern), b.eosProbabilities.map(\.bitPattern))
-                XCTAssertEqual(a.audio.map(\.bitPattern), b.audio.map(\.bitPattern))
+            XCTAssertEqual(chunks.map(\.count), leadChunks.map(\.count))
+            XCTAssertTrue(chunks == leadChunks)
+            XCTAssertEqual(results.count, size)
+            XCTAssertEqual(completions.first, 0)
+            XCTAssertEqual(completions.sorted(), Array(0 ..< size))
+            for (result, index) in zip(results, indices) {
+                let single = references[index]
+                XCTAssertEqual(result.codes, single.codes)
+                XCTAssertEqual(result.finishReason, single.finishReason)
+                XCTAssertEqual(result.entropies.map(\.bitPattern), single.entropies.map(\.bitPattern))
+                XCTAssertEqual(result.eosProbabilities.map(\.bitPattern), single.eosProbabilities.map(\.bitPattern))
+                XCTAssertTrue(result.audio.map(\.bitPattern) == single.audio.map(\.bitPattern))
             }
         }
-        for trial in [false, true] {
-            var cancelled = false
-            var completed = [Int]()
-            XCTAssertThrowsError(try synth.synthesizeBatchTrial(
-                Array(requests.prefix(4)), batchSize: 4,
-                onSegment0AudioChunk: { _ in cancelled = true },
-                onSegmentCompleted: { index, _ in completed.append(index) },
-                isCancelled: { cancelled },
-                trimInactivePrefix: trial
-            )) { XCTAssertTrue($0 is CancellationError) }
-            XCTAssertTrue(completed.isEmpty)
-        }
+        var cancelled = false
+        var completions: [Int] = []
+        XCTAssertThrowsError(try synth.synthesizeBatch(
+            order.prefix(4).map { requests[$0] }, batchSize: 4,
+            onSegment0AudioChunk: { _ in cancelled = true },
+            onSegmentCompleted: { index, _ in completions.append(index) },
+            isCancelled: { cancelled }
+        )) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertTrue(completions.isEmpty)
     }
+
+    // MARK: - EOS Termination, minimumFramesBeforeEOS & convenience init(modelDirectory:) Shared Residency
 
     func testSynthesizerEOSTerminationAndConvenienceModelDirectoryInit() throws {
         let runtime = try requireMetal4Runtime()

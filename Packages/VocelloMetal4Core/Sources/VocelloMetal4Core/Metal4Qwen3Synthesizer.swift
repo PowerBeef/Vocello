@@ -939,23 +939,6 @@ public final class Metal4Qwen3Synthesizer {
         observers: [SynthesisObserver?] = [],
         isCancelled: (() -> Bool)? = nil
     ) throws -> [SynthesisResult] {
-        try synthesizeBatchTrial(
-            requests, batchSize: batchSize, onSegment0AudioChunk: onSegment0AudioChunk,
-            onSegmentCompleted: onSegmentCompleted, observers: observers, isCancelled: isCancelled,
-            trimInactivePrefix: false
-        )
-    }
-
-    func synthesizeBatchTrial(
-        _ requests: [SynthesisRequest],
-        batchSize: Int,
-        onSegment0AudioChunk: (([Float]) throws -> Void)? = nil,
-        onSegmentCompleted: ((Int, SynthesisResult) throws -> Void)? = nil,
-        observers: [SynthesisObserver?] = [],
-        isCancelled: (() -> Bool)? = nil,
-        trimInactivePrefix: Bool,
-        onRows: ((_ live: Int, _ span: Int) -> Void)? = nil
-    ) throws -> [SynthesisResult] {
         guard observers.isEmpty || observers.count == requests.count else {
             throw Metal4Error.invalidInput("Observation count must match the batch request count.")
         }
@@ -1227,9 +1210,7 @@ public final class Metal4Qwen3Synthesizer {
             }
 
             let stepStart = ContinuousClock.now
-            let frames = try session.decodeBatchStep(
-                inputs: inputs, trimInactivePrefix: trimInactivePrefix, onRows: onRows
-            )
+            let frames = try session.decodeBatchStep(inputs: inputs)
             let stepElapsed = stepStart.elapsed
 
             // Process finished or streaming slots; defer non-seg0 Mimi decodes until seg0 closes its

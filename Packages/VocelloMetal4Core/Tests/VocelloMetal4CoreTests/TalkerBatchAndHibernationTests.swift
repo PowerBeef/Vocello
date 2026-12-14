@@ -441,6 +441,7 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
     }
 
     func testDynamicActiveSpanTailCompactionAndGapMasksBitIdentical() throws {
+        XCTAssertNil(Metal4TalkerBatchSession.activeSlots(in: 0))
         let runtime = try requireMetal4Runtime()
         let url = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: true, seed: Self.synthASeed)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -504,6 +505,9 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
         var slotSteps = [0, 0, 0, 0]
         for (phase, bits) in schedule.enumerated() {
             let mask = seqLens.indices.map { bits & (1 << $0) != 0 }
+            let lower = try XCTUnwrap(mask.firstIndex(of: true))
+            let upper = try XCTUnwrap(mask.lastIndex(of: true))
+            XCTAssertEqual(Metal4TalkerBatchSession.activeSlots(in: UInt32(bits)), lower ..< (upper + 1))
             let inputs: [Metal4TalkerBatchSession.RowDecodeInput] = (0 ..< 4).map { slot in
                 guard mask[slot] else { return .inactive }
                 let st = slotSteps[slot]
@@ -515,7 +519,7 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
                     allowsEOS: false
                 )
             }
-            let outs = try session.decodeBatchStep(inputs: inputs, trimInactivePrefix: true)
+            let outs = try session.decodeBatchStep(inputs: inputs)
             for slot in 0 ..< 4 {
                 if mask[slot] {
                     let st = slotSteps[slot]
@@ -705,7 +709,7 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
                     allowsEOS: false
                 )
             }
-            let outs = try session.decodeBatchStep(inputs: inputs, trimInactivePrefix: true)
+            let outs = try session.decodeBatchStep(inputs: inputs)
             if step < 2 {
                 XCTAssertEqual(session.kvCapacity, initial)
                 if step == 1 { beforeGrowth = try history() }
@@ -1035,7 +1039,7 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
                     stepIndex: 1,
                     allowsEOS: false
                 ),
-            ], trimInactivePrefix: true)) { error in
+            ])) { error in
                 guard case .gpuExecutionFailed? = error as? Metal4Error else {
                     return XCTFail("Expected gpuExecutionFailed on rotating wraparound NaN, got \(error)")
                 }
@@ -1048,7 +1052,7 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
             let rotRecovered = try rotSession.decodeBatchStep(inputs: [
                 .init(nextTextEmbed: rotData0.trails[0], stepIndex: 1, allowsEOS: false),
                 .inactive,
-            ], trimInactivePrefix: true)
+            ])
             assertFrameBitIdentical(try XCTUnwrap(rotRecovered[0]), rotRef0[1], context: "Post-rotating-rollback slot=0")
             XCTAssertNil(rotRecovered[1])
         }

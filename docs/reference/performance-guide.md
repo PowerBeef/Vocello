@@ -184,6 +184,14 @@ contiguous history. The eight-way split, accumulation order and all earlier
 positions are preserved. Rotating caches, FP32, batches, other shapes and
 unavailable pipelines retain the general path.
 
+For a Mac batch, only the interval from the first through the last active
+slot runs. Gaps inside it keep their masks. A lone final row runs at width one.
+Each step binds the existing Talker history and seen mask at that interval's
+start. Temporary predictor rows start at zero. Slots never move, so resuming
+a dormant row uses its original position, seed and history. No length prediction
+or reordering is necessary. Compare lead preview, lead completion and total
+time separately with the [Mac batch fixture](telemetry-and-benchmarking.md#mac-batch-comparison).
+
 For a kernel edit check dtype, dimensions, offsets, tails, alignment, bounds and resource
 lifetime. Include partial tiles and nonuniform row completion. Compare a single row to that
 same row in a batch with fixed seed and prompt. Run the smallest applicable test first.

@@ -721,13 +721,16 @@ against the first result for that mode. The clock starts at actor load.
 It excludes product validation, marking and playback. These measurements
 do not qualify performance or output quality for release.
 
-For a separate Mac batch comparison, use a fresh ignored fixture with the
+#### Mac batch comparison
+
+Use a fresh ignored fixture with the
 verified CustomVoice model under `models/`. Confirm the same quiet host,
 lead-only ownership and optimized receipt. Export the fixture path in your
 shell before running these commands.
 
 ```sh
-python3 scripts/quality_screen.py plan --screen metal4-parity-single-ends --seed-set 40 --out "$VOCELLO_TEST_BENCH_FIXTURE"
+PY="$(python3 scripts/select_python.py)"
+"$PY" scripts/quality_screen.py plan --screen metal4-parity-single-ends --seed-set 40 --out "${VOCELLO_TEST_BENCH_FIXTURE:?}"
 QVOICE_LEAD_ONLY=1 QWENVOICE_DEBUG=1 scripts/dev.sh test --only Metal4HostIntegrationTests/testMetal4BatchRowsWithLocalFixture
 ```
 

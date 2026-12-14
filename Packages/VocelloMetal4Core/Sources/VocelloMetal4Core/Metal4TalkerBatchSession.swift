@@ -111,7 +111,7 @@ public final class Metal4TalkerBatchSession {
     }
 
     /// Preallocated static parameter buffers for a given `activeSpan` (`1 ... batchSize`) so
-    /// trailing inactive slots automatically shrink all GEMV/RMSNorm/CP dispatches with zero
+    /// leading and trailing inactive slots shrink all GEMV/RMSNorm/CP dispatches with zero
     /// runtime allocations and 0-ULP bit-identity to full-batch execution.
     private struct SpanParamSet {
         let talkerLinParamBuf: any MTLBuffer
@@ -981,17 +981,16 @@ public final class Metal4TalkerBatchSession {
 
     // MARK: - Weight-Sharing B = 1..4 Parallel Batched Decode Step
 
+    /// The shortest contiguous interval covering all live rows. The input is the
+    /// validated batch mask, with one bit per original slot.
+    static func activeSlots(in mask: UInt32) -> Range<Int>? {
+        guard mask != 0 else { return nil }
+        return mask.trailingZeroBitCount ..< (UInt32.bitWidth - mask.leadingZeroBitCount)
+    }
+
     /// Advances all active slots in `inputs` (`inputs.count == batchSize`) by 1 full 16-codebook
     /// audio frame inside ONE single Metal 4 command buffer, reading weights ONCE from DRAM!
     public func decodeBatchStep(inputs: [RowDecodeInput]) throws -> [Metal4TalkerEngine.FrameResult?] {
-        try decodeBatchStep(inputs: inputs, trimInactivePrefix: false)
-    }
-
-    func decodeBatchStep(
-        inputs: [RowDecodeInput],
-        trimInactivePrefix: Bool,
-        onRows: ((_ live: Int, _ span: Int) -> Void)? = nil
-    ) throws -> [Metal4TalkerEngine.FrameResult?] {
         let cfg = engine.configuration
         let runtime = engine.runtime
         guard inputs.count == batchSize else {
@@ -999,7 +998,6 @@ public final class Metal4TalkerBatchSession {
         }
 
         var activeMask: UInt32 = 0
-        var highestActiveSlot = -1
         var maxRequiredSlots = 0
         for b in 0 ..< batchSize {
             let row = inputs[b]
@@ -1020,17 +1018,15 @@ public final class Metal4TalkerBatchSession {
                 throw Metal4Error.invalidInput("Batch slot \(b) exceeded maxPositionEmbeddings (\(cfg.maxPositionEmbeddings)).")
             }
             activeMask |= (1 << UInt32(b))
-            highestActiveSlot = b
             maxRequiredSlots = max(maxRequiredSlots, nextTotal)
         }
-        guard activeMask != 0, highestActiveSlot >= 0 else {
+        guard let slots = Self.activeSlots(in: activeMask) else {
             throw Metal4Error.invalidInput("decodeBatchStep requires at least one active slot.")
         }
         // Bound dispatches to a contiguous interval. Scratch rows, per-step CP caches and
         // masks start at zero. Talker history and committed state stay in their original slots.
         // Interior gaps keep their mask and can resume on a later step.
-        let first = trimInactivePrefix ? activeMask.trailingZeroBitCount : 0
-        let slots = first ... highestActiveSlot
+        let first = slots.lowerBound
         let activeSpan = slots.count
         activeMask >>= first
         let span = spanParams[activeSpan - 1]
@@ -1566,7 +1562,6 @@ public final class Metal4TalkerBatchSession {
                     slotOffsets[slot] += 1
                 }
             }
-            onRows?(activeMask.nonzeroBitCount, activeSpan)
             return results
         } catch {
             if case Metal4Error.gpuStillBusy = error {

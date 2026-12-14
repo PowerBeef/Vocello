@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from itertools import product
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +14,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from qc import bridge_phonemes as bp, store  # noqa: E402
+from qc import bridge_japanese as ja  # noqa: E402
 
 
 def sample(sequence: str) -> dict:
@@ -25,6 +27,62 @@ def measures(a: str, b: str) -> dict:
 
 
 class PhoneBridgeTests(unittest.TestCase):
+    def test_sentence_bounds_match_every_optimal_partition_on_short_sequences(self):
+        words = [list(seq) for n in range(1, 4) for seq in product("ab", repeat=n)]
+        for first, second, heard in product(words, repeat=3):
+            rates = ja.sentence_bounds(first, second, heard)
+            optimum = bp.screen.edit_distance(first + second, heard)
+            possible = [(bp.screen.edit_distance(first, heard[:i]), bp.screen.edit_distance(second, heard[i:]))
+                        for i in range(len(heard) + 1)]
+            optimal = [p for p in possible if sum(p) == optimum]
+            for name, denominator, costs in zip(("first", "second"), (len(first), len(second)), zip(*optimal)):
+                self.assertEqual(rates[name], {"lower": min(costs) / denominator, "upper": max(costs) / denominator})
+
+    def test_unavailable_and_ambiguous_are_distinct(self):
+        rates = ja.sentence_bounds(["a"], ["a"], ["a"])
+        summary = ja._bounds_summary([rates], 3, 2)
+        self.assertEqual((summary["available"], summary["matchedPairs"]), (2, 1))
+        self.assertEqual(summary["first"]["ambiguous"], 1)
+        self.assertEqual((summary["first"]["meanLower"], summary["first"]["meanUpper"]), (0, 1))
+        self.assertNotIn("first", ja._bounds_summary([], 1, 0))
+        with self.assertRaises(ValueError):
+            ja.sentence_bounds(["a"], ["b"], [])
+        self.assertGreater(ja.sentence_bounds(["a"], ["b"], list("xxxab"))["first"]["lower"], 1)
+
+    def test_linked_sessions_require_composing_references_and_paired_scores(self):
+        roles = ja.screen.ASR_MODELS
+        registry = {m: {"kind": "asr"} for m in roles}
+        identities = {m: "id" for m in roles}
+
+        def inputs(case):
+            paired = {"case": case, "stable": True, "candidate": True}
+            packet = {"pairs": {"k": paired}, "summary": {"renderSHA256": "same"}}
+            captured = {(arm, "k"): ({"cell": case, "text": "ab", "audioSHA256": arm}, measures("pakata", "pakata"))
+                        for arm in bp.ARMS}
+            return Path(), packet, captured
+
+        first = inputs("japanese-repeat")
+        later = inputs("whole")
+        for i, (text, expected) in enumerate((("a", "pak"), ("b", "ata")), 1):
+            later[2]["stable", str(i)] = ({"cell": f"sentence-{i}", "text": text}, {"g2p": {"phones": list(expected)}})
+        scores = {"summary": {"renderSHA256": "same", "evaluatorSHA256": identities},
+                  "scores": {arm: {"k": {"errorRate": dict.fromkeys(roles, 0)}} for arm in bp.ARMS}}
+
+        def cached(_layout, model, audio, _variant, _identity):
+            return {"outputs": {"text": "ab", "language": "japanese",
+                                "truncated": model == roles[0] and audio == "candidate"}}
+
+        with (patch.object(ja.screen, "scoring_identities", return_value=(registry, identities)),
+              patch.object(store, "read_json", return_value=scores), patch.object(store, "read_result", side_effect=cached)):
+            result = ja.sentence_comparison(store.Layout(), first, later)
+            stable = result["whole"]["arms"]["stable"]
+            self.assertEqual(stable[roles[0]], {"planned": 1, "available": 1, "matchedPairs": 0})
+            self.assertEqual(stable[roles[1]]["first"]["meanUpper"], 0)
+            self.assertEqual(stable["phonesB"]["second"]["maxUpper"], 0)
+            later[2]["stable", "2"][0]["text"] = "x"
+            with self.assertRaisesRegex(ValueError, "compose"):
+                ja.sentence_comparison(store.Layout(), first, later)
+
     def test_two_recognizers_localize_insertions_and_disagreement(self):
         with patch.object(bp.phones, "default_distance", return_value=(bp.phones.coarse_distance, "panphon")):
             for location, sequence in (("First", "mpakata"), ("Middle", "pakmata"), ("Last", "pakatam")):
@@ -91,7 +149,11 @@ class PhoneBridgeTests(unittest.TestCase):
                   patch.object(bp.runtime, "run_lock", return_value=nullcontext()),
                   patch.object(bp, "_read", return_value=(analysis, {})) as read):
                 self.assertFalse(bp.analyze(layout, "fixture")["retainedReceipt"])
-                read.assert_called_once_with(layout, directory, fill=False)
+                read.assert_called_once_with(layout, directory, fill=False, japanese=None)
+                with self.assertRaisesRegex(ValueError, "original and follow-up"):
+                    bp.analyze(layout, "fixture", sentences_from="fixture")
+                with self.assertRaisesRegex(ValueError, "receipt"):
+                    bp.analyze(layout, "fixture", sentences_from="other")
                 self.assertTrue(bp.analyze(layout, "fixture", fill=True)["retainedReceipt"])
                 self.assertTrue(bp.analyze(layout, "fixture")["retainedReceipt"])
                 with self.assertRaisesRegex(ValueError, "preserve"):

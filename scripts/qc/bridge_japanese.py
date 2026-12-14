@@ -140,5 +140,103 @@ def details(layout: store.Layout, attempts: list[dict], outcomes: dict, takes: d
             "scope": "development-only", "cases": cases}
 
 
+def _prefix_costs(expected: list[str], heard: list[str]) -> list[int]:
+    """Minimum unit edit cost against every prefix, including the empty prefix."""
+    costs = list(range(len(heard) + 1))
+    for i, symbol in enumerate(expected, 1):
+        row = [i]
+        for j, other in enumerate(heard):
+            row.append(min(costs[j + 1] + 1, row[-1] + 1, costs[j] + (symbol != other)))
+        costs = row
+    return costs
+
+
+def sentence_bounds(first: list[str], second: list[str], heard: list[str]) -> dict:
+    """All optimal cuts between expected sentences. Neither endpoint alone selects an alignment."""
+    if not first or not second or not heard or (len(first) + len(second)) * len(heard) > 1_000_000:
+        raise MultimodalError("unavailable or oversized Japanese sentence comparison")
+    left = _prefix_costs(first, heard)
+    right = _prefix_costs(second[::-1], heard[::-1])[::-1]
+    costs = [a + b for a, b in zip(left, right, strict=True)]
+    optimum = min(costs)
+    cuts = [i for i, cost in enumerate(costs) if cost == optimum]
+    return {name: {"lower": min(values[i] for i in cuts) / size, "upper": max(values[i] for i in cuts) / size}
+            for name, values, size in (("first", left, len(first)), ("second", right, len(second)))}
+
+
+def sentence_comparison(layout: store.Layout, original: tuple, followup: tuple) -> dict:
+    """Join retained first draws only. Use separate renders solely to verify the reference partition."""
+    from qc import phones
+
+    def reference(entry: tuple) -> tuple[list[str], list[str]]:
+        take, evidence = entry
+        return (screen.normalized_units(take["text"], "japanese"),
+                phones.normalize(evidence["g2p"]["phones"], language="japanese"))
+
+    pieces = []
+    for name in ("sentence-1", "sentence-2"):
+        observations = [reference(row) for row in followup[2].values() if row[0]["cell"] == name]
+        if not observations or any(v != observations[0] for v in observations):
+            raise MultimodalError("inconsistent Japanese sentence references")
+        pieces.append(observations[0])
+    chars, sounds = zip(*pieces, strict=True)
+    registry, identities = screen.scoring_identities(True)
+    result: dict[str, Any] = {"unitCosts": True, "scope": "development-only", "neverGates": True,
+                              "characters": list(map(len, chars)), "broadPhones": list(map(len, sounds))}
+    for name, (directory, analysis, captured) in (("japanese-repeat", original), ("whole", followup)):
+        frozen = store.read_json(directory / "scores.json")
+        summary = analysis["summary"]
+        if (frozen["summary"]["evaluatorSHA256"] != identities
+                or frozen["summary"]["renderSHA256"] != summary["renderSHA256"]):
+            raise MultimodalError("sentence evaluator or recording mismatch")
+        group: dict[str, Any] = {"renderSHA256": summary["renderSHA256"], "arms": {}}
+        roles = (*screen.ASR_MODELS, "phones", "phonesB")
+        planned = sum(p["case"] == name for p in analysis["pairs"].values())
+        if not planned:
+            raise MultimodalError("wrong Japanese session order")
+        measured: dict[str, dict[str, dict]] = {arm: {k: {} for k in roles} for arm in ("stable", "candidate")}
+        for arm in ("stable", "candidate"):
+            for key, pair in analysis["pairs"].items():
+                if pair["case"] != name or not pair[arm]:
+                    continue
+                take, evidence = captured[arm, key]
+                if reference((take, evidence)) != (chars[0] + chars[1], sounds[0] + sounds[1]):
+                    raise MultimodalError("sentence references do not compose the whole request")
+                for role in ("phones", "phonesB"):
+                    heard = phones.recognized_phones(evidence[role]["phones"], language="japanese")
+                    measured[arm][role][key] = sentence_bounds(sounds[0], sounds[1], [r["phone"] for r in heard])
+                for model in screen.ASR_MODELS:
+                    variant = store.take_variant(registry[model], take)
+                    cached = store.read_result(layout, model, take["audioSHA256"], variant, identities[model])
+                    output = (cached or {}).get("outputs") or {}
+                    text = output.get("text")
+                    if (not isinstance(text, str) or not text.strip() or output.get("truncated")
+                            or _language(output) in ("missing", "otherOrMixed")):
+                        continue
+                    if screen.error_rate(take["text"], text, "japanese") != frozen["scores"][arm][key]["errorRate"][model]:
+                        raise MultimodalError("sentence recognition differs from retained evidence")
+                    heard_units = screen.normalized_units(text, "japanese")
+                    if heard_units:
+                        measured[arm][model][key] = sentence_bounds(chars[0], chars[1], heard_units)
+        for arm, outputs in measured.items():
+            group["arms"][arm] = {}
+            for role, data in outputs.items():
+                paired = sorted(measured["stable"][role].keys() & measured["candidate"][role].keys())
+                group["arms"][arm][role] = _bounds_summary([data[k] for k in paired], planned, len(data))
+        result[name] = group
+    return result
+
+
+def _bounds_summary(rows: list[dict], planned: int, available: int) -> dict:
+    out: dict[str, Any] = {"planned": planned, "available": available, "matchedPairs": len(rows)}
+    for name in ("first", "second"):
+        if rows:
+            lower, upper = ([r[name][key] for r in rows] for key in ("lower", "upper"))
+            out[name] = {"meanLower": mean(lower), "meanUpper": mean(upper),
+                         "minLower": min(lower), "maxUpper": max(upper),
+                         "ambiguous": sum(a != b for a, b in zip(lower, upper))}
+    return out
+
+
 if __name__ == "__main__":
     print(json.dumps(_read_batch(json.load(sys.stdin)), allow_nan=False))

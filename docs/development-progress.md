@@ -46,6 +46,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   French Clone. Reuse the two sessions with `--cache-only --japanese-details`.
   Keep the current sampler, text handling and thresholds. A causal explanation
   and independent listening remain open.
+- **[Acoustic comparison](reference/qc.md#acoustic-phoneme-comparison).**
+  At `86ea1532` both phone recognizers returned results on every one of 26
+  pairs. The two original Japanese draws showed substantially more
+  substitutions on 4.0. None of the eight fresh whole draws showed a
+  rise in both phone error rates. Retain the recordings and replay the
+  separate phoneme receipts without `--fill-missing`.
 - **French Clone.** On Mac runs ending in `c0f6` and `373a`, all 16 cross-language
   requests routed to French. Both recognizers reached 50% edits on three
   and only one reached it on four. Both labelled 11 French. Among 48

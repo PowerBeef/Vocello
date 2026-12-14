@@ -429,7 +429,8 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
     try:
         if args.action == "phonemes":
             from qc import bridge_phonemes
-            _print_json(bridge_phonemes.analyze(layout, args.session, fill=args.fill_missing))
+            _print_json(bridge_phonemes.analyze(layout, args.session, fill=args.fill_missing,
+                                               sentences_from=args.sentences_from))
             return EXIT_OK
         if args.action == "reserve-text":
             from qc import review_reserve
@@ -705,7 +706,9 @@ def build_parser() -> argparse.ArgumentParser:
     mm_reserve = mm_actions.add_parser("reserve-text", help="screen cached CC0 text without scoring or synthesis")
     mm_phones = mm_actions.add_parser("phonemes", help="compare Japanese and French phone sequences on the Mac bridge")
     mm_phones.add_argument("--session", required=True)
-    mm_phones.add_argument("--fill-missing", action="store_true", help="run installed phone models and retain evidence once")
+    phone_operation = mm_phones.add_mutually_exclusive_group()
+    phone_operation.add_argument("--fill-missing", action="store_true", help="run installed phone models and retain evidence once")
+    phone_operation.add_argument("--sentences-from", help="compare whole Japanese draws using the verified follow-up split")
     reserve_action = mm_reserve.add_mutually_exclusive_group()
     reserve_action.add_argument("--session", help="freeze a private text draw in a new session")
     reserve_action.add_argument("--verify", help="rebuild a frozen session and check subsequent text exposures")

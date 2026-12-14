@@ -103,7 +103,8 @@ def _selected(attempts: list[dict], outcomes: dict) -> dict[str, dict]:
         raise MultimodalError("no planned Japanese or French first draws")
     return selected
 
-def _read(layout: store.Layout, directory: Path, *, fill: bool) -> tuple[dict, dict]:
+
+def _read(layout: store.Layout, directory: Path, *, fill: bool, japanese: dict | None = None) -> tuple[dict, dict]:
     attempts, outcomes, takes, _ = bridge_analysis.verified_render(layout, directory)
     selected = _selected(attempts, outcomes)
     entries = [(arm, t) for arm in ARMS for t in takes[arm] if t["takeID"] in selected]
@@ -137,6 +138,8 @@ def _read(layout: store.Layout, directory: Path, *, fill: bool) -> tuple[dict, d
             else:
                 evidence[role] = result["outputs"]
         selected[take["takeID"]][arm] = measure(take["language"], evidence, layout.model_dir(ids["g2p"]))
+        if japanese is not None and take["language"] == "japanese":
+            japanese[arm, take["takeID"]] = (take, evidence)
     cases = {p["case"] for p in selected.values()}
     summary = {"schema": "vocello.qc.bridge-phonemes/1", "scope": "development-only", "neverGates": True,
                "independentEvaluation": "NOT_ASSESSED", "renderSHA256": store.sha256_file(directory / "render.json"),
@@ -146,10 +149,22 @@ def _read(layout: store.Layout, directory: Path, *, fill: bool) -> tuple[dict, d
     return {"summary": summary, "pairs": selected}, counts
 
 
-def analyze(layout: store.Layout, session: str, *, fill: bool = False) -> dict[str, Any]:
+def _replay(layout: store.Layout, directory: Path, japanese: dict | None) -> dict:
+    path = directory / "phonemes.json"
+    if path.is_symlink() or (japanese is not None and not path.is_file()):
+        raise MultimodalError("missing or linked phoneme receipt")
+    analysis, _ = _read(layout, directory, fill=False, japanese=japanese)
+    if path.exists() and store.canonical_json(store.read_json(path)["analysis"]) != store.canonical_json(analysis):
+        raise MultimodalError("cached phoneme evidence changed")
+    return analysis
+
+
+def analyze(layout: store.Layout, session: str, *, fill: bool = False, sentences_from: str | None = None) -> dict[str, Any]:
     """Cache-only by default. A separate, one-time receipt preserves every exposed pair."""
     directory = session_dir(layout, session)
     target = directory / "phonemes.json"
+    if sentences_from is not None and (fill or sentences_from == session):
+        raise MultimodalError("sentence analysis requires the original and follow-up caches")
     try:
         with screen.screen_host("bridge-phonemes" if fill else "cache-only"), runtime.run_lock(layout):
             checkpoint = screen.git_value("rev-parse", "HEAD")
@@ -157,13 +172,24 @@ def analyze(layout: store.Layout, session: str, *, fill: bool = False) -> dict[s
                 raise MultimodalError("phoneme comparison needs a clean committed checkpoint")
             if target.is_symlink() or (fill and target.exists()):
                 raise MultimodalError("preserve the existing phoneme receipt")
-            analysis, counts = _read(layout, directory, fill=fill)
+            extra, counts = {}, {}
+            if fill:
+                analysis, counts = _read(layout, directory, fill=True)
+            elif sentences_from is not None:
+                from qc import bridge_japanese
+
+                original, followup = {}, {}
+                second = session_dir(layout, sentences_from)
+                analysis = _replay(layout, directory, original)
+                later = _replay(layout, second, followup)
+                extra = {"sentenceComparison": bridge_japanese.sentence_comparison(
+                    layout, (directory, analysis, original), (second, later, followup))}
+            else:
+                analysis = _replay(layout, directory, None)
             if screen.git_value("rev-parse", "HEAD") != checkpoint or screen.git_value("status", "--porcelain"):
                 raise MultimodalError("checkout changed during phoneme comparison")
             if fill:
                 store.write_json_atomic(target, {"hostCommit": checkpoint, "runnerCounts": counts, "analysis": analysis})
-            elif target.exists() and store.canonical_json(store.read_json(target)["analysis"]) != store.canonical_json(analysis):
-                raise MultimodalError("cached phoneme evidence changed")
-            return {**analysis["summary"], "runnerCounts": counts, "retainedReceipt": target.exists()}
+            return {**analysis["summary"], **extra, "runnerCounts": counts, "retainedReceipt": target.exists()}
     except (screen.ScreenError, runtime.RunnerError, runtime.LockBusy) as error:
         raise MultimodalError("phoneme host, evaluator or cache unavailable") from error

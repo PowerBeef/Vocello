@@ -1255,6 +1255,7 @@ requires this operation.
 ```sh
 scripts/dev.sh qc multimodal phonemes --session NAME
 scripts/dev.sh qc multimodal phonemes --session NAME --fill-missing
+scripts/dev.sh qc multimodal phonemes --session ORIGINAL --sentences-from FOLLOWUP
 ```
 
 Include all Japanese and French first draws. Keep original whole requests,
@@ -1274,6 +1275,42 @@ decoder's progress through thirds of the expected phone sequence. The
 existing one-to-one rule matches time within 60 ms or a common script
 position. This need not imply identical symbols. These diagnostics cannot
 identify an audible defect, assign a cause or qualify a threshold.
+
+The last command is a read-only localization check after both receipts
+exist. It verifies the recordings, phone results and whole-request ASR
+rates. The two isolated requests supply the expected partition only.
+Their normalized characters and broad phones must exactly concatenate to
+the whole reference. For every possible cut in a recognizer's output,
+add the two sentence edit distances. Keep every cut achieving the global
+minimum. Report each sentence's range across those cuts over matched
+draws. These are unit-cost distances, including substitutions between
+nearby phones, and may exceed 100% because of insertions. The ranges
+describe alignment ambiguity. They are neither confidence intervals nor
+word timestamps. The two lower endpoints can come from different cuts.
+
+##### December 14 acoustic evidence
+
+Harness `86ea1532` processed 52 files with no missing outputs. The three
+local runner times totaled 41.17 s, excluding validation and reporting.
+Both receipts reproduced from cache. Values are mean phone error rates
+under the PanPhon alignment above. No acceptance threshold applies.
+
+| First draws | Pairs | ZIPA 3.2.1 → 4.0 | wav2vec2 3.2.1 → 4.0 | Both rates higher on 4.0 |
+| --- | ---: | ---: | ---: | ---: |
+| Japanese discovery | 2 | 26.1% → 70.7% | 33.7% → 84.1% | 2 |
+| Japanese fresh whole | 8 | 22.1% → 21.8% | 32.8% → 31.7% | 0 |
+| Japanese equal length | 4 | 38.7% → 27.4% | 44.2% → 36.0% | 2 |
+| First sentence alone | 2 | 89.6% → 26.6% | 98.7% → 36.4% | 0 |
+| Second sentence alone | 2 | 23.0% → 27.1% | 26.2% → 33.6% | 1 |
+| French cross-language Clone | 4 | 41.0% → 42.2% | 30.5% → 31.0% | 1 |
+| French same-language Clone | 4 | 12.5% → 20.9% | 4.4% → 1.8% | 0 |
+
+On the original two 4.0 whole draws, mean substitution rates reached
+62.3% and 72.8% against 12.3% and 23.6% on stable. The shared insertion
+rule found no repeat runs. On the eight fresh whole pairs the two rates
+both fell once and disagreed or tied seven times. The French challenge
+shows greater cross-language difficulty on both versions. The small
+selected groups do not isolate language, voice or reference effects.
 
 ### Versioned advisory evidence
 

@@ -581,7 +581,11 @@ Use `--no-publish` on any `profile` or `memory` run for private experiments.
 It performs the same preflight, evidence, qualification and record checks. The
 validated `benchmark-local-record.json` stays beside the evidence, outside
 tracked history. The history repair command rejects these runs. Every local
-profile keeps its raw trace and compact summary. A failed run still follows the
+profile keeps its raw trace and compact summary. All local Mac profile kinds
+use gate seed `19790615`. Confirm identical requests, generated length, finish
+reason and marked samples before interpreting CPU shares across builds.
+Witness profiles always use this seed. Published CPU, memory and Metal
+profiles retain their original defaults. A failed run still follows the
 failure retention rules. Check available space between captures.
 
 The memory profile captures one cold long take so Allocations/VM Tracker include model-load and

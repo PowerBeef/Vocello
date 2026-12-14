@@ -1924,7 +1924,11 @@ state, batch width and backend when comparing results.
   and separate `memoryCaptureSucceeded`, `threadCaptureSucceeded`,
   `headroomCaptureSucceeded`, and `metalCaptureSucceeded` flags) to the exact
   `<layer>/samples-<generationID>.jsonl` sidecar. Raw rows remain untracked.
-  Off by default (higher volume).
+  Elapsed time and uptime derive from one reading per sample. A boundary
+  and a periodic capture can complete in reverse order. The validator requires
+  both clocks to be monotonic after ordering by capture time. Memory reads
+  occur after the timestamp, so kernel peaks still use the series maximum.
+  Verbose samples are off by default because of the higher volume.
 - **Memory events** are generation-scoped. While recording is enabled,
   `MLXTTSEngine` forwards each kernel signal (`memory_pressure`), application warning
   (`memory_warning`), changed budget band (`memory_budget_transition`) and trim request

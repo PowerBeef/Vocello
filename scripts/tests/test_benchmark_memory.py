@@ -537,6 +537,15 @@ class MemoryEvidenceTests(unittest.TestCase):
         qualified, _ = qualify_memory_rows(rows=[engine], diagnostics=self.root, platform="ios")
         self.assertNotIn("graphicsFootprintEndMB", qualified[0].metrics)
 
+    def test_reversed_capture_clock_is_rejected_even_with_ordered_other_clock(self) -> None:
+        for key in ("capturedElapsedNS", "capturedUptimeNS"):
+            with self.subTest(clock=key):
+                engine, sidecar = self.ios_fixture()
+                sidecar[4][key] = sidecar[3][key] - 24_083
+                self.write_sidecar("engine", engine["generationID"], sidecar)
+                with self.assertRaisesRegex(MemoryEvidenceError, "sample clocks are not monotonic"):
+                    qualify_memory_rows(rows=[engine], diagnostics=self.root, platform="ios")
+
     def test_kernel_ledger_read_out_of_sidecar_order_still_qualifies(self) -> None:
         # A periodic capture stamps its clock, is preempted, and reads the
         # ledger after a later-stamped boundary capture: the earlier-sorted

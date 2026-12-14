@@ -157,6 +157,35 @@ final class MemoryTelemetryV8Tests: XCTestCase {
         XCTAssertEqual(summary.boundaryCoverage?.missingBoundaryNames, [])
     }
 
+    @concurrent func testSampleClocksShareOneInstantEvenWhenCapturesFinishOutOfOrder() async throws {
+        let clock = NativeTelemetryClock()
+        let before = clock.now().ns
+        let captured = DispatchTime.now().uptimeNanoseconds
+        let after = clock.now().ns
+        let actual = clock.elapsed(atUptimeNS: captured)
+        // The converted timestamps can differ by one nanosecond due to truncation.
+        XCTAssertGreaterThanOrEqual(actual.ns + 1, before)
+        XCTAssertLessThanOrEqual(actual.ns, after + 1)
+        // A boundary completed while an earlier timer tick was preempted.
+        // Reproduce the observed sub-millisecond separation in reverse call order.
+        let tick = DispatchTime.now().uptimeNanoseconds + 1_000_000
+        let boundary = clock.elapsed(atUptimeNS: tick + 24_083)
+        let periodic = clock.elapsed(atUptimeNS: tick)
+        XCTAssertEqual(boundary.ns, periodic.ns + 24_083)
+        let sampler = NativeTelemetrySampler(clock: clock, sampleIntervalMS: 60_000)
+        await sampler.start()
+        await sampler.captureBoundary("after_model_load")
+        let samples = await sampler.stop(stageMarks: []).samples
+        XCTAssertEqual(samples.map(\.kind), [.start, .boundary, .stop])
+        for sample in samples {
+            let uptime = try XCTUnwrap(sample.capturedUptimeNS)
+            let elapsed = try XCTUnwrap(sample.capturedElapsedNS)
+            XCTAssertEqual(elapsed, clock.elapsed(atUptimeNS: uptime).ns)
+            XCTAssertEqual(sample.tNS, elapsed)
+            XCTAssertEqual(sample.tMS, Int(elapsed / 1_000_000))
+        }
+    }
+
     @concurrent func testKernelLedgerCatchesAnAllocationSpikeTheSamplesMiss() async throws {
         // A cadence far longer than the test, so only the start and stop samples
         // are taken and a transient spike lives and dies between them, as a short

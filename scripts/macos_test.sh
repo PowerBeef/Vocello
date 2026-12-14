@@ -541,10 +541,12 @@ cmd_profile() {
   # Three warm takes, so a profile's per-take interval statistics are not one
   # sample (audit #99).
   local profile_length="medium" profile_warm="3"
-  # The witness runs on the gate bench's seed, so its takes are token-exact
-  # with the gate's and its warm tokens/s is directly comparable.
+  # Private comparisons need identical work on both commits. Keep published
+  # profile defaults unchanged. The witness always uses the gate seed.
   local -a profile_seed_args=()
-  [[ "$kind" != "witness" ]] || profile_seed_args=(--seed "$GATE_BENCH_SEED")
+  if (( no_publish )) || [[ "$kind" == "witness" ]]; then
+    profile_seed_args=(--seed "$GATE_BENCH_SEED")
+  fi
   [[ "$kind" != "memory" ]] || duration="${QVOICE_MAC_MEMORY_PROFILE_DURATION:-180}"
   [[ "$kind" != "metal" ]] || duration="${QVOICE_MAC_METAL_PROFILE_DURATION:-120}"
   if [[ "$kind" == "memory" ]]; then

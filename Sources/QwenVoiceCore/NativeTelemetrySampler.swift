@@ -1261,7 +1261,7 @@ public actor NativeTelemetrySampler {
     ) -> TelemetrySample {
         let captureStartedAt = ContinuousClock.now
         let capturedUptimeNS = DispatchTime.now().uptimeNanoseconds
-        let (ms, ns) = clock.now()
+        let (ms, ns) = clock.elapsed(atUptimeNS: capturedUptimeNS)
         let snapshot = IOSMemorySnapshot.capture(device: device)
         // Periodic ticks skip `task_threads`, the heaviest call of a tick
         // (audit #3); lifecycle and boundary samples still count threads.

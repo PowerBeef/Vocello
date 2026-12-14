@@ -280,9 +280,27 @@ class LocalProfileTests(unittest.TestCase):
 
 
 class MacProfileTests(unittest.TestCase):
+    def test_private_profiles_use_gate_seed_and_preserve_publication_defaults(self) -> None:
+        for kind in ("cpu", "memory", "metal", "witness"):
+            with self.subTest(kind=kind):
+                completed, shell = mac_profile(self, "--allow-dirty", "--no-publish", "--kind", kind)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                [bench] = shell.calls_to("build/vocello")
+                self.assertEqual(bench.count("--seed"), 1)
+                self.assertEqual(option(bench, "--seed"), "19790615")
+                [validation] = shell.calls_to(HISTORY)
+                self.assertEqual(validation[0], "validate-local")
+
+        completed, shell = mac_profile(self, "--allow-dirty", "--kind", "witness")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        [witness] = shell.calls_to("build/vocello")
+        self.assertEqual(option(witness, "--seed"), "19790615")
+
     def test_history_publishes_before_retention_and_disk_is_checked_around_the_build(self) -> None:
         completed, shell = mac_profile(self, "--allow-dirty")
         self.assertEqual(completed.returncode, 0, completed.stderr)
+        [cpu] = shell.calls_to("build/vocello")
+        self.assertNotIn("--seed", cpu)
         calls = shell.calls()
         preflights = [i for i, call in enumerate(calls) if call[:2] == [RETENTION, "preflight"]]
         self.assertEqual(len(preflights), 2, "disk is checked before the build and right before launch")

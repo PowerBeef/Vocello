@@ -200,6 +200,15 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   used 87 instead of 465 MiB of temporary Metal allocation, with about 2%
   more wall time. These Mac results support testing the guarded routes in
   complete requests. Keep older GPU families on the whole-reference paths.
+- **Long-reference routing and timing.** On `aa556106`, the installed and
+  synthetic tests passed 88 of 88 (`0vVNXNIx`), including 68 seams across
+  both convolution routes and explicit checks at each threshold. The first
+  Mac memory attempt (`a93be224`) passed Fast QC on all eleven requests but
+  failed evidence validation. During a model-load boundary the uptime and
+  elapsed clocks disagreed about sample order by 24,083 ns. Keep this run
+  excluded. Derive both timestamps from one reading. Verify a new run at the
+  same seed before drawing conclusions. Private CPU, Metal and memory
+  profiles now use the gate seed for controlled comparisons.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

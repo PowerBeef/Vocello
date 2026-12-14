@@ -56,6 +56,15 @@ public struct NativeTelemetryClock: Sendable {
         self.nanosecondsPerMachUnit = Double(info.numer) / Double(info.denom)
     }
 
+    /// Pair a sampler's absolute Dispatch uptime with the generation origin.
+    /// A periodic and a boundary capture can preempt one another between
+    /// separate reads, leaving elapsed and absolute time in opposite orders.
+    func elapsed(atUptimeNS uptimeNS: UInt64) -> (ms: Int, ns: UInt64) {
+        let origin = UInt64(Double(startMachAbs) * nanosecondsPerMachUnit)
+        let elapsed = uptimeNS >= origin ? uptimeNS - origin : 0
+        return (Int(elapsed / 1_000_000), elapsed)
+    }
+
     public func now() -> (ms: Int, ns: UInt64) {
         let ms = Int(
             (ProcessInfo.processInfo.systemUptime - startUptimeSeconds) * 1_000

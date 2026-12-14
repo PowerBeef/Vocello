@@ -1311,6 +1311,42 @@ worst with at least 10% phone support. These are exploratory cutoffs.
 capped tracks leave this check unavailable. Preserve the separate source
 gate and require independent listening before calibration.
 
+#### Korean reset experiment
+
+`long-form-korean-reset` is an RF-57 diagnostic on unchanged built-in
+voice requests. Block 40 combines the original four projects at seed sets
+40 and 41. Block 50 uses 50 and 51 for independent variation. The two
+readings share a project cluster. Each original source plan has a frozen
+digest. Build the optimized CLI at the clean checkpoint and complete the
+lead-only and model checks first. Use fresh private directories for
+`BASE` and `NOISE` and the selected repository Python for `PY`.
+
+```sh
+"$PY" scripts/quality_screen.py plan --screen long-form-korean-reset --seed-set 40 --out "$BASE"
+"$PY" scripts/quality_screen.py plan --screen long-form-korean-reset --seed-set 50 --out "$NOISE"
+QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py run --plan "$BASE/plan.json" --arm control
+QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py run --plan "$BASE/plan.json" --arm repeat
+"$PY" scripts/quality_screen.py compare --run "$BASE" --a control --b repeat --expect identical
+```
+
+Stop on any difference, including either original bridge outcome, retained
+segment PCM or final PCM. Only after a successful repeat, run the independent
+block and score the two distinct sets. Keep the separate strict QC reports.
+
+```sh
+QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py run --plan "$NOISE/plan.json" --arm noise --paired-run "$BASE"
+QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py score --run "$BASE" --arm control
+QVOICE_LEAD_ONLY=1 "$PY" scripts/quality_screen.py score --run "$NOISE" --arm noise
+"$PY" scripts/quality_screen.py compare --run "$BASE" --a control --b noise --b-run "$NOISE" --expect noise
+```
+
+Stop on `INCONCLUSIVE`. Only a clear floor permits the single candidate
+environment registered in `config/quality-screens.json` with `--arm candidate`
+and `--paired-run "$NOISE"`. That arm rechecks the original repeat and
+both sets of cached scores. Compare matching source spans across the new
+partitions and include refusals. A new split changes the derived seeds.
+The diagnostic has no adoption verdict and cannot change shipping behavior.
+
 The stable release receipt and source tag alone do not supply a matching executable.
 Verify both builds, hardware, models, normalization, conditioning, format and
 evaluator before rendering. Preserve per-attempt refusals and failures, then

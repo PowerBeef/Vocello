@@ -413,6 +413,10 @@ class LongFormTests(unittest.TestCase):
         result = screen.summarize(plan, view(plan, {}, scores), view(plan, {"v0--s0": runaway}, scores))
         self.assertEqual(result["grossFailures"], {"a": 0, "b": 1})
         self.assertEqual(screen.take_metrics(runaway, None)["segmentsWarned"], 1)
+        for info in ({"finishReason": "max_tokens"}, {"segments": {"finishReasons": {"max_tokens": 1}, "warned": 0}}):
+            current = dict(row("v0--s0"), **info)
+            result = screen.summarize(plan, view(plan, {}, scores), view(plan, {"v0--s0": current}, scores))
+            self.assertEqual(result["grossFailures"], {"a": 0, "b": 1})
 
     def test_without_a_reference_the_speaker_score_is_the_spread_of_the_take_s_windows(self):
         windows = [{"embedding": [1.0, 0.0]}, {"embedding": [1.0, 1.0]}, {"embedding": [1.0, 0.1]}]
@@ -422,6 +426,87 @@ class LongFormTests(unittest.TestCase):
         metrics = screen.take_metrics(row("t"), {"errorRate": {QWEN: 0.1, WHISPER: 0.2}, "speakerWindowSpread": spread})
         self.assertAlmostEqual(metrics["speakerWindowSpread"], spread)
         self.assertNotIn("speakerSimilarity", metrics)
+
+
+class KoreanResetTests(unittest.TestCase):
+    def setUp(self):
+        self.definition = screen.load_screen("long-form-korean-reset")
+        self.original = screen.build_plan(self.definition, 40)
+        self.other = screen.build_plan(self.definition, 50)
+
+    def fixture(self, name):
+        arm = {"arm": name, "environment": {}, "executableSHA256": "a", "commit": "c",
+               "optimization": "-O", "dirtyPaths": 0}
+        keys = [v["takeID"] for v in self.original["takes"]]
+        rows = {key: dict(row(key, digest="x" if name == "noise" else "a"), segments={"warned": 0},
+                          evidence={"project": {"saved": [{"index": 0, "pcmSHA256": "a"}]}}) for key in keys}
+        scores = {key: dict(score(0.92, 0.1, 0.11), speakerWindowSpread=0.01) for key in keys}
+        return {"arm": arm, "rows": rows, "scores": scores, "runners": {"same": True}}
+
+    def test_two_unchanged_pairs_of_four_scripts_with_original_seeds(self):
+        self.assertTrue(screen.same_takes_other_seeds(self.original, self.other))
+        original = screen.load_screen("long-form")
+        self.assertEqual(len({t["seed"] for t in self.original["takes"] + self.other["takes"]}), 16)
+        for block in (self.original, self.other):
+            self.assertEqual(len({t["voice"] for t in block["takes"]}), 4)
+            self.assertEqual(len({t["takeID"] for t in block["takes"]}), 8)
+            for offset in (0, 1):
+                planned = screen.build_plan(original, block["seedSet"] + offset, ["custom-korean"])["takes"]
+                actual = block["takes"][offset * 4:(offset + 1) * 4]
+                self.assertEqual([dict(t, takeID=t["takeID"] + f"--r{offset+1}", replicate=offset+1)
+                                  for t in planned], actual)
+        with self.assertRaises(screen.ScreenError):
+            screen.build_plan(self.definition, 41)
+        with self.assertRaises(screen.ScreenError):
+            screen.build_plan(self.definition, 40, ["custom-english"])
+        self.definition["sourcePlanSHA256"]["40"] = "b" * 64
+        with self.assertRaises(screen.ScreenError):
+            screen.build_plan(self.definition, 40)
+
+    def test_anchor_and_all_repeated_segments_are_required(self):
+        control, repeat = self.fixture("control"), self.fixture("repeat")
+        def compare():
+            return screen.korean_repeat(self.definition, self.original, control, repeat)
+        self.assertIn("original", compare()[0])
+        sig = screen.korean_signature(next(iter(control["rows"].values())))
+        self.definition["anchorSHA256"] = [sig, sig]
+        self.assertEqual(compare(), [])
+        last = list(repeat["rows"].values())[-1]
+        last["evidence"]["project"]["saved"][0]["pcmSHA256"] = "b"
+        self.assertIn("did not repeat", compare()[0])
+        repeat["arm"]["commit"] = "d"
+        with self.assertRaises(screen.ScreenError):
+            compare()
+
+    def test_noise_requires_complete_pair_coverage_and_independent_build_identity_checks(self):
+        control, noise = self.fixture("control"), self.fixture("noise")
+        def compare():
+            return screen.korean_floor(self.definition, self.original, control, self.other, noise)
+        self.assertEqual(compare(), [])
+        one = next(iter(noise["scores"].values()))
+        one["errorRate"][QWEN] = 0.9
+        self.assertTrue(any(QWEN in s for s in compare()))
+        one["errorRate"][QWEN] = 0.1
+        one.pop("speakerWindowSpread")
+        self.assertTrue(any("speakerWindowSpread" in s for s in compare()))
+        for k in list(noise["rows"])[::4]:
+            noise["rows"][k]["outcome"] = "refused"
+            del noise["scores"][k]
+        self.assertTrue(any("lack a generated pair" in s for s in compare()))
+        noise["arm"]["executableSHA256"] = "different"
+        with self.assertRaises(screen.ScreenError):
+            compare()
+
+    def test_candidate_has_no_unverified_or_adoption_route(self):
+        env = self.definition["rules"]["reset"]["candidateEnvironment"]
+        for name, overrides in (("control", env), ("candidate", {}), ("candidate", env), ("other", {})):
+            with self.assertRaises(screen.ScreenError):
+                screen.require_korean_arm(self.definition, self.original, {"arm": name, "environment": overrides},
+                                          Path("."), None)
+        with tempfile.TemporaryDirectory() as folder:
+            screen.write_json(Path(folder) / "plan.json", self.original)
+            with self.assertRaisesRegex(screen.ScreenError, "diagnostic only"):
+                screen.compare_arms(mock.Mock(run=folder, expect=None, rule="reset"))
 
 
 class ChannelLayoutTests(unittest.TestCase):

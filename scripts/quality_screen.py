@@ -108,6 +108,12 @@ def load_screen(name: str, config: dict | None = None) -> dict:
     screen = (loaded.get("screens") or {}).get(name)
     if not screen:
         raise ScreenError(f"no screen named '{name}' in {CONFIG.name}")
+    if original := screen.get("diagnosticOf"):
+        source = loaded["screens"].get(original) or {}
+        if original != "long-form" or source.get("kind") != "long-form" or source.get("diagnosticOf"):
+            raise ScreenError("the Korean probe needs the original long-form population")
+        screen = {**source, **screen, "strata": {"custom-korean": source["strata"]["custom-korean"]},
+                  "sourceScreen": dict(source, name=original)}
     if original := screen.get("parityOf"):
         source = loaded["screens"].get(original) or {}
         if (not (source.get("kind") == "clone" or source.get("longForm") == "never")
@@ -300,6 +306,10 @@ def joined_script(entries: list[dict], language: str) -> dict:
 
 def build_plan(screen: dict, seed_set: int, languages: list[str] | None = None,
                variations: list[str] | None = None) -> dict:
+    if screen.get("diagnosticOf"):
+        if languages or variations:
+            raise ScreenError("the Korean probe always uses the full registered block")
+        return korean_plan(screen, seed_set)
     if screen.get("kind") == "long-form":
         return build_long_form_plan(screen, seed_set, languages, variations)
     if variations:
@@ -341,6 +351,28 @@ def build_plan(screen: dict, seed_set: int, languages: list[str] | None = None,
                               "scriptID": script["id"], "text": script["text"], "seed": take_seed(screen, seed_set, take_id)})
     plan = {"schemaVersion": SCHEMA_VERSION, "screen": screen["name"], "screenVersion": screen["version"],
             "mode": screen["mode"], "variant": screen["variant"], "seedSet": seed_set, "voices": voices, "takes": takes}
+    plan["planSHA256"] = sha256_text(json.dumps(plan, sort_keys=True, ensure_ascii=False))
+    return plan
+
+
+def korean_plan(screen: dict, seed_set: int) -> dict:
+    """Two readings per project. Preserve the long-form seeds before making row IDs unique."""
+    rule = screen["rules"]["reset"]
+    blocks = screen["blocks"]
+    sets = [s for block in blocks.values() for s in block]
+    if (not rule.get("recorded") or seed_set not in (rule["seedSet"], rule["noiseSeedSet"])
+            or len(sets) != len(set(sets)) or len(sets) != 4):
+        raise ScreenError("use the registered, disjoint Korean seed blocks")
+    sources = [build_long_form_plan(screen["sourceScreen"], seed, ["custom-korean"])
+               for seed in blocks[str(seed_set)]]
+    if (len(sources) != 2 or not same_takes_other_seeds(*sources) or len(sources[0]["takes"]) != 4
+            or any(src["planSHA256"] != screen["sourcePlanSHA256"][str(src["seedSet"])] for src in sources)):
+        raise ScreenError("Korean script, ordering, speaker or seed drift")
+    takes = [dict(take, takeID=f"{take['takeID']}--r{n}", replicate=n)
+             for n, source in enumerate(sources, 1) for take in source["takes"]]
+    plan = {k: v for k, v in sources[0].items() if k != "planSHA256"}
+    plan.update(screen=screen["name"], screenVersion=screen["version"], takes=takes,
+                designSHA256=sha256_text(json.dumps(screen["rules"], sort_keys=True)))
     plan["planSHA256"] = sha256_text(json.dumps(plan, sort_keys=True, ensure_ascii=False))
     return plan
 
@@ -690,7 +722,12 @@ def run_arm(args: argparse.Namespace) -> Path:
         # digest names the models the arm ran.
         arm.update(manifest=manifest.name, manifestSHA256=sha256_file(manifest), modelsRoot=str(models))
     screen = load_screen(plan["screen"])
-    if screen.get("parityOf"):
+    if screen.get("diagnosticOf"):
+        if (variant or manifest or getattr(args, "models_root", None) or plan != build_plan(screen, plan["seedSet"])):
+            raise ScreenError("the Korean probe requires all original requests on the shipped contract")
+        require_screen_build(vocello, arm)
+        require_korean_arm(screen, plan, arm, plan_path.parent, getattr(args, "paired_run", None))
+    elif screen.get("parityOf"):
         require_parity_plan(screen, plan)
         if (overrides or variant or manifest or getattr(args, "models_root", None)
                 or transcript_form != "as-given"):
@@ -799,6 +836,8 @@ def run_long_form_arm(args: argparse.Namespace, plan: dict, arm: dict, arm_dir: 
                 row["fastQC"] = {key: quality.get(key) for key in ("verdict", "writtenOutputVerdict", "flags")}
         rows.append(row)
         write_json(arm_dir / "takes.json", {"schemaVersion": SCHEMA_VERSION, "arm": args.arm, "takes": rows})
+        if plan.get("screen") == "long-form-korean-reset" and row["outcome"] == "failed":
+            raise ScreenError("Korean project execution failed, retained the partial diagnostic block")
     counts = {kind: sum(row["outcome"] == kind for row in rows) for kind in ("generated", "refused", "failed")}
     # A long-form project's engine rows are its segments; any of them names
     # the keys the engine read.
@@ -1433,7 +1472,9 @@ def summarize(plan: dict, a: dict, b: dict, takes: list[dict] | None = None) -> 
             row = view["rows"][take["takeID"]]
             score = view["scores"].get(take["takeID"])
             rate = take_metrics(row, score).get("errorRateBetterFamily")
-            runaway = bool(((row.get("segments") or {}).get("finishReasons") or {}).get("maximum_tokens"))
+            limits = ("max_tokens", "maximum_tokens")
+            reasons = (row.get("segments") or {}).get("finishReasons") or {}
+            runaway = row.get("finishReason") in limits or any(reasons.get(reason) for reason in limits)
             count += (row["outcome"] != "generated"
                       or bool(score and score.get("tooShortToScore"))
                       or (rate is not None and rate >= GROSS_ERROR_RATE)
@@ -1620,11 +1661,96 @@ def verify_parity_floor(args: argparse.Namespace, screen: dict, plan: dict, a: d
         raise ScreenError("the noise floor does not reproduce from its independent seed arm")
 
 
+def korean_signature(row: dict) -> str:
+    saved = row["evidence"]["project"]["saved"]
+    parts = [(s["index"], s["pcmSHA256"]) for s in saved]
+    return sha256_text(qc_store().canonical_json([row["outcome"], row.get("pcmSHA256"), parts]))
+
+
+def korean_repeat(screen: dict, plan: dict, control: dict, repeat: dict) -> list[str]:
+    rule = screen["rules"]["reset"]
+    if (plan != korean_plan(screen, rule["seedSet"])
+            or arm_identity(control, plan) != dict(arm_identity(repeat, plan), arm="control")
+            or control["arm"]["arm"] != "control" or repeat["arm"]["arm"] != "repeat"):
+        raise ScreenError("the Korean repeat needs two independent arms on the same optimized checkpoint")
+    require_clean_screen(arm_identity(control, plan), summarize(plan, control, repeat))
+    issues = []
+    keys = [t["takeID"] for t in plan["takes"]]
+    if (not matching_outcomes(plan["takes"], control, repeat)
+            or any(korean_signature(control["rows"][k]) != korean_signature(repeat["rows"][k]) for k in keys)):
+        issues.append("project or saved segment did not repeat")
+    if [korean_signature(control["rows"][k]) for k in keys[::4]] != screen["anchorSHA256"]:
+        issues.append("the two original bridge cases did not reproduce")
+    return issues
+
+
+def korean_floor(screen: dict, plan: dict, a: dict, noise_plan: dict, noise: dict) -> list[str]:
+    rule = screen["rules"]["reset"]
+    if (plan != korean_plan(screen, rule["seedSet"]) or noise_plan != korean_plan(screen, rule["noiseSeedSet"])
+            or not same_takes_other_seeds(plan, noise_plan) or a["arm"]["arm"] != "control"
+            or noise["arm"]["arm"] != "noise" or not a["runners"] or a["runners"] != noise["runners"]
+            or arm_identity(noise, noise_plan) != dict(arm_identity(a, plan), arm="noise")):
+        raise ScreenError("use independent noise on the same Korean population, settings, build and evaluators")
+    summary = summarize(plan, a, noise)
+    require_clean_screen(arm_identity(a, plan), summary)
+    issues = floor_violations(rule, summary)
+    paired = {t["voice"] for t in plan["takes"] if all(
+        v["rows"][t["takeID"]]["outcome"] == "generated" for v in (a, noise))}
+    if len(paired) < rule["minimumPairedScripts"]:
+        issues.append("one or more original scripts lack a generated pair")
+    if summary["paired"] <= summary["identicalPCM"]:
+        issues.append("independent seeds gave no measurable variation")
+    for key, guard in rule["guards"].items():
+        metric = summary["metrics"].get(key)
+        if metric and max(map(abs, metric["interval95"])) == rule["maximumFloorShareOfMargin"] * guard["margin"]:
+            issues.append(f"the noise interval touches the {key} margin")
+    return issues
+
+
+def require_korean_arm(screen: dict, plan: dict, arm: dict, directory: Path, paired_run: str | None) -> None:
+    """Rebuild the self-test from source prior to changing even the diagnostic budget."""
+    rule = screen["rules"]["reset"]
+    name = arm["arm"]
+    expected = rule["noiseSeedSet"] if name == "noise" else rule["seedSet"]
+    if (name not in ("control", "repeat", "noise", "candidate") or plan != korean_plan(screen, expected)
+            or arm["environment"] != (rule["candidateEnvironment"] if name == "candidate" else {})):
+        raise ScreenError("use the registered Korean arm, seed block and only its planned environment")
+    if name == "control":
+        return
+    if name in ("noise", "candidate") and not paired_run:
+        raise ScreenError("supply --paired-run with the other Korean block directory")
+    base = Path(paired_run or "") if name == "noise" else directory
+    original = checked_plan(base / "plan.json")
+    if original != korean_plan(screen, rule["seedSet"]):
+        raise ScreenError("expected the original Korean control block")
+    a = arm_view(base, "control", original, read_scores=name == "candidate")
+    if any(a["arm"][k] != arm[k] for k in ("commit", "executableSHA256", "optimization", "dirtyPaths")):
+        raise ScreenError("the Korean control build changed")
+    if name == "repeat":
+        return
+    repeat = arm_view(base, "repeat", original, read_scores=False)
+    if korean_repeat(screen, original, a, repeat):
+        raise ScreenError("the Korean control must reproduce before proceeding")
+    if name == "candidate":
+        other = Path(paired_run or "")
+        noise_plan = checked_plan(other / "plan.json")
+        noise = arm_view(other, "noise", noise_plan)
+        for root, arm_name, block, view in ((base, "control", original, a), (other, "noise", noise_plan, noise)):
+            inputs = scoring_inputs(root / "arms" / arm_name, arm_name, block, view["rows"])
+            scores, _, runners = cached_scores(inputs, True)
+            if scores != view["scores"] or runners != view["runners"]:
+                raise ScreenError("the Korean noise floor no longer reproduces from cache")
+        if korean_floor(screen, original, a, noise_plan, noise):
+            raise ScreenError("Korean noise floor is inconclusive, preserve the existing budget")
+
+
 def compare_arms(args: argparse.Namespace) -> int:
     run_dir = Path(args.run)
     plan = checked_plan(run_dir / "plan.json")
     screen = load_screen(plan["screen"])
     rule = (screen.get("rules") or {}).get(args.rule) or {}
+    if screen.get("diagnosticOf") and not args.expect:
+        raise ScreenError("the Korean probe is diagnostic only and cannot produce an adoption verdict")
     if not args.expect and not rule.get("recorded"):
         raise ScreenError(f"rule '{args.rule}' is not recorded in {CONFIG.name}")
     strict = bool(screen.get("noisePopulation"))
@@ -1722,7 +1848,19 @@ def compare_arms(args: argparse.Namespace) -> int:
                 raise ScreenError("parity needs independent seed variation with identical conditioning")
             report["otherPlanSHA256"] = other_plan["planSHA256"]
         identical = identical and not differences
-    if args.expect == "identical":
+    if screen.get("diagnosticOf"):
+        if args.expect == "identical":
+            issues = korean_repeat(screen, plan, a, b)
+            report["verdict"] = "DIFFERENT" if issues else "IDENTICAL"
+            report["repeatCheck"] = {"passed": not issues, "open": issues}
+        else:
+            repeat = arm_view(run_dir, "repeat", plan, read_scores=False)
+            issues = korean_repeat(screen, plan, a, repeat) + korean_floor(screen, plan, a, other_plan, b)
+            report.update(verdict="INCONCLUSIVE" if issues else "NOISE-FLOOR",
+                          otherPlanSHA256=other_plan["planSHA256"], repeat=arm_identity(repeat, plan),
+                          floorCheck={"passed": not issues, "open": issues})
+        code = int(bool(issues))
+    elif args.expect == "identical":
         report["verdict"] = "IDENTICAL" if identical else "DIFFERENT"
         code = 0 if identical else 1
     elif args.expect == "noise":
@@ -1847,6 +1985,7 @@ def main(argv: list[str] | None = None) -> int:
     run = commands.add_parser("run", help="generate one arm")
     run.add_argument("--plan", required=True)
     run.add_argument("--arm", required=True)
+    run.add_argument("--paired-run", help="the other registered block for the Korean noise or diagnostic arm")
     run.add_argument("--env", action="append", help="KEY=VALUE for this arm's processes; repeatable")
     run.add_argument("--vocello", help="a preserved build (default: build/vocello)")
     run.add_argument("--transcript-form", choices=TRANSCRIPT_FORMS, default="as-given",

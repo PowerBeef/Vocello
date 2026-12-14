@@ -1527,6 +1527,47 @@
         "note": "The trailing-silence bound (34 ms) exceeds 0.71 of a 40 ms margin, so at this size the screen cannot decide that guard for a change that moves sampling."
       }
     },
+    "long-form-korean-reset": {
+      "diagnosticOf": "long-form",
+      "version": 1,
+      "description": "R400-09, Mac diagnostic only. Test one earlier context reset on the four existing Korean projects. Splitting changes segment IDs and derived seeds. A positive screen cannot establish a causal mechanism or qualify a default.",
+      "blocks": {"40": [40, 41], "50": [50, 51]},
+      "sourcePlanSHA256": {
+        "40": "36c3569264b25c6fbf1ff520c3d684ec11becbb1f0576ece09388de27a1b2e67",
+        "41": "d0316ea8aac517b04617aa112a026c172942c8135fd2537da8408ba31733197c",
+        "50": "ed0a18f55b17384e6545695035866a8530c8790e84500cb3aa7606e56f56ebd6",
+        "51": "63b9172ff9fe68b9ab9d6d6a452dd15935f85d5e7a12b6cfd5803b91121000d7"
+      },
+      "anchorSHA256": [
+        "2387888923ea40326b4f19e55c7b3a92c559f8daef4f9a797445c63a9d8761e6",
+        "6cda7b5b7a79c98211b340087e28a353b225464ef21bb0094e719e723e3e81db"
+      ],
+      "rules": {
+        "reset": {
+          "recorded": "2026-12-14",
+          "question": "Does a sentence-aligned 210-unit diagnostic ceiling avoid the two first-segment tail losses without damaging the other Korean projects?",
+          "arms": "Eight projects per arm. Original Expressive built-in voice requests 40 and 41. Reproduce both frozen bridge cases and all eight control outcomes, segment PCM and final PCM in a separate repeat. Measure the same build on 50 and 51 for independent noise before rendering any candidate.",
+          "candidateEnvironment": {"QWENVOICE_LONG_FORM_DELIVERY_BUDGET": "210"},
+          "seedSet": 40,
+          "noiseSeedSet": 50,
+          "minimumPairedScripts": 4,
+          "requiresSelfTest": true,
+          "maximumFloorShareOfMargin": 1.0,
+          "maximumExtraRefusals": 0,
+          "maximumExtraGrossFailures": 0,
+          "guards": {
+            "errorRateBetterFamily": {"higherIsBetter": false, "margin": 0.04},
+            "errorRate:asr.qwen3-asr-1.7b": {"higherIsBetter": false, "margin": 0.04},
+            "errorRate:asr.whisper-large-v3": {"higherIsBetter": false, "margin": 0.04},
+            "speakerWindowSpread": {"higherIsBetter": false, "margin": 0.05},
+            "segmentsWarned": {"higherIsBetter": false, "margin": 0.5}
+          },
+          "floor": "Bootstrap by original project across both readings. Stop before the intervention if any interval touches a guard, any original project has no delivered pair, any evaluator is incomplete, a baseline repeat or anchor changes, or an operational error occurs. Keep refusals in all denominators.",
+          "decision": "Reject new gross failures, new refusals, a missing ending in a recovered take, lost protected content, or degradation beyond any margin. Compare aligned text spans including the last three sentences and all saved stages. Same-script speaker, duration, cadence, marking, latency, independent listening and disjoint confirmation remain required. No adoption verdict is possible.",
+          "mechanism": "On the unchanged planner, trace the original first segments at both base seeds and a matched-length control before attributing a failure. Compare the very same codes with streaming and 25-frame replay, unmarked and marked PCM. Only if the floor permits a split, also isolate its suffix with the exact derived seed. No retry, full-text switch, changed sampler or seed search."
+        }
+      }
+    },
     "long-form": {
       "version": 2,
       "kind": "long-form",

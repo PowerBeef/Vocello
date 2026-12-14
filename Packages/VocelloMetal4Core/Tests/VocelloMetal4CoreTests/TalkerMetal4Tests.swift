@@ -667,6 +667,34 @@ final class TalkerMetal4Tests: XCTestCase {
                 uint slot = pos & 511u;
         """
         let linear = "for (uint slot = startIdx; slot < min(endIdx, kvCapacity); ++slot) { {"
+        // Tiled indexing with no change to storage. All offsets are in bytes.
+        let tile = """
+        const uint limit = min(endIdx, kvCapacity);
+        for (uint pos = startIdx; pos < limit;) {
+            const uint64_t offset = uint64_t(pos & ~511u) * uint64_t(kvStride) * (kvIsFP32 ? 4u : 2u);
+            device const void* kSlice = (device const uchar*)allK + offset;
+            device const void* vSlice = (device const uchar*)allV + offset;
+            const uint stop = pos + min(limit - pos, 512u - (pos & 511u));
+            for (; pos < stop; ++pos) {
+                uint slot = pos & 511u;
+        """
+        var tiles = capped
+        var tiled = bounded
+        try replace("check_bounded_split", "check_tiled_split", in: &tiles)
+        try replace("check_bounded_split", "check_tiled_split", in: &tiled)
+        try replace("vocello_check_bounded_linear", "vocello_check_tiled_linear", in: &tiled)
+        try replace("device const void* kSlice,", "device const void* allK,", in: &tiles)
+        try replace("device const void* vSlice,", "device const void* allV,", in: &tiles)
+        try replace(original, tile, in: &tiles, count: 2)
+        func shaped(_ base: String, name: String, fp32: Bool) throws -> String {
+            var specialized = base
+            let kind = fp32 ? "f32" : "f16"
+            try replace("vocello_check_\(name)_linear", "vocello_check_\(name)_\(kind)", in: &specialized)
+            try replace("const uint D = p.headDim;", "const uint D = 128u;", in: &specialized)
+            try replace("const uint kvStride = p.numKVHeads * D;", "const uint kvStride = 1024u;", in: &specialized)
+            try replace("(p.kvIsFP32 != 0u)", fp32 ? "true" : "false", in: &specialized)
+            return specialized
+        }
         try replace(original, linear, in: &capped, count: 2)
         try replace(original, paged, in: &body, count: 2)
         try replace(name, "vocello_check_linear_pages", in: &entry)
@@ -677,7 +705,12 @@ final class TalkerMetal4Tests: XCTestCase {
         try replace("[[buffer(4)]]", "[[buffer(10)]]", in: &entry)
         let kv = "device const void* kCacheRaw [[buffer(1)]],\n    device const void* vCacheRaw [[buffer(2)]],"
         try replace(kv, bindings.joined(separator: ", ") + ",", in: &entry)
-        return [body, entry, direct, capped, bounded].joined(separator: "\n")
+        var sources = [body, entry, direct, capped, bounded, tiles, tiled]
+        for fp32 in [false, true] {
+            sources.append(try shaped(bounded, name: "bounded", fp32: fp32))
+            sources.append(try shaped(tiled, name: "tiled", fp32: fp32))
+        }
+        return sources.joined(separator: "\n")
     }
 
 
@@ -750,8 +783,20 @@ final class TalkerMetal4Tests: XCTestCase {
                 let constant = Arm(name: "direct", passes: [direct], outputs: [data[3]])
                 let clamped = Arm(name: "bounded", passes: [bounded], outputs: [data[3]])
                 let paged = Arm(name: "pages", passes: [page], outputs: [data[3]])
+                let kind = fp32 ? "f32" : "f16"
+                func contiguous(_ arm: String, _ kernel: String) throws -> Arm {
+                    let pass = try Pass(runtime, "vocello_check_" + kernel, fields, width: 16)
+                    return Arm(name: arm, passes: [pass], outputs: [data[3]])
+                }
+                let tiled = try contiguous("tiled", "tiled_linear")
+                let fixed = try contiguous("fixed", "bounded_" + kind)
+                let fixedTile = try contiguous("fixedTile", "tiled_" + kind)
                 // Each comparison gets its own alternating orders and poisoned outputs.
-                for (a, b) in [(current, constant), (current, clamped), (constant, clamped), (clamped, paged)] {
+                let comparisons = [
+                    (current, constant), (current, clamped), (constant, clamped), (clamped, paged),
+                    (current, tiled), (current, fixed), (current, fixedTile), (tiled, paged),
+                ]
+                for (a, b) in comparisons {
                     try TestMetal4Runtime.compare(
                         runtime, label: "pages_k\(n)_fp32\(fp32)_\(a.name)_\(b.name)",
                         arms: [a, b], repeats: 16, pairs: 3

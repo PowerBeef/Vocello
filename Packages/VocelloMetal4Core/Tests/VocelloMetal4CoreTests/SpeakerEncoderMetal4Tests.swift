@@ -1,6 +1,6 @@
 import Foundation
 import Metal
-import VocelloMetal4Core
+@testable import VocelloMetal4Core
 import XCTest
 
 final class SpeakerEncoderMetal4Tests: XCTestCase {
@@ -128,6 +128,42 @@ final class SpeakerEncoderMetal4Tests: XCTestCase {
         XCTAssertTrue(embedding.allSatisfy(\.isFinite))
     }
 
+    private func comparePooling(
+        _ model: Metal4SpeakerEncoder, lengths: [Int], runtime: Metal4Runtime, report: Bool = true
+    ) throws {
+        for length in lengths {
+            try autoreleasepool {
+                let count = model.configuration.melDim * length
+                var features = [Float](repeating: -2, count: count)
+                if length > 5 {
+                    for i in features.indices {
+                        features[i] = Float((i &* 1_103_515_245 &+ 12_345) >> 17 & 0x7fff) / 2_048 - 12
+                    }
+                }
+                let pairs = length == 4_620 ? 4 : 1
+                var reference: [UInt32]?
+                for pair in 0 ..< pairs {
+                    var allocations: [Bool: Int] = [:]
+                    for compact in [!pair.isMultiple(of: 2), pair.isMultiple(of: 2)] {
+                        func run() throws -> [Float] {
+                            try model.encode(melFeatures: features, frameCount: length, compactPooling: compact)
+                        }
+                        let id = "speaker frames=\(length) pair=\(pair) candidate=\(compact)"
+                        let result = try TestMetal4Runtime.workspace(
+                            runtime, id, report: report, created: { allocations[compact] = $0 }, operation: run
+                        )
+                        XCTAssertTrue(result.allSatisfy(\.isFinite))
+                        XCTAssertEqual(result.count, model.configuration.embeddingDimension)
+                        let bits = result.map(\.bitPattern)
+                        if let reference { XCTAssertTrue(bits == reference, id) } else { reference = bits }
+                    }
+                    // The view eliminates separate mean, std, ASP input, hidden and logits allocations.
+                    XCTAssertEqual(try XCTUnwrap(allocations[false]) - XCTUnwrap(allocations[true]), 5)
+                }
+            }
+        }
+    }
+
     func testSyntheticSpeakerEncoderMLXCPUGoldenFallbacksAndFailClosedGuards() throws {
         let runtime = try requireMetal4Runtime()
 
@@ -164,6 +200,12 @@ final class SpeakerEncoderMetal4Tests: XCTestCase {
         XCTAssertGreaterThan(torchEnc.stagedWeightBytes, 0, "PyTorch F32 fallback must stage converted BF16 weights")
         XCTAssertGreaterThan(unalignedEnc.stagedWeightBytes, 0, "Unaligned BF16 MLX-layout fallback must stage")
         XCTAssertEqual(nativeEnc.configuration.embeddingDimension, 128)
+        for model in [nativeEnc, torchEnc, unalignedEnc] {
+            try comparePooling(model, lengths: [5, 7, 16, 31, 32, 33, 255, 256, 257], runtime: runtime, report: false)
+        }
+        XCTAssertThrowsError(try nativeEnc.encode(
+            melFeatures: [Float](repeating: -2, count: 5 * 128), frameCount: 5, compactPooling: true
+        ) { throw CancellationError() }) { XCTAssertTrue($0 is CancellationError) }
 
         let pcm: [Float] = (0 ..< 8_192).map { i in
             let t = Float(i) / 24_000.0
@@ -237,6 +279,7 @@ final class SpeakerEncoderMetal4Tests: XCTestCase {
         XCTAssertEqual(enc.configuration.hiddenChannels, 512)
         XCTAssertEqual(enc.configuration.mfaChannels, 1_536)
         XCTAssertEqual(enc.configuration.embeddingDimension, 2_048)
+        try comparePooling(enc, lengths: [5, 31, 32, 33, 100, 256, 4_620, 5_625], runtime: runtime)
 
         let sigA: [Float] = (0 ..< 48_000).map { i in
             let t = Float(i) / 24_000.0

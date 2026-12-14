@@ -462,6 +462,12 @@ public final class Metal4SpeakerEncoder {
     public func encode(
         melFeatures: [Float], frameCount: Int, beforeSubmit: () throws -> Void = {}
     ) throws -> [Float] {
+        try encode(melFeatures: melFeatures, frameCount: frameCount, compactPooling: false, beforeSubmit: beforeSubmit)
+    }
+
+    func encode(
+        melFeatures: [Float], frameCount: Int, compactPooling: Bool, beforeSubmit: () throws -> Void = {}
+    ) throws -> [Float] {
         let melDim = configuration.melDim
         let (expectedElems, elemOverflow) = frameCount.multipliedReportingOverflow(by: melDim)
         guard frameCount > 0, !elemOverflow, melFeatures.count == expectedElems else {
@@ -504,13 +510,16 @@ public final class Metal4SpeakerEncoder {
             }
         }
 
-        // Validate largest transient workspace (aspInBuf = [T, 3 * mfaC] floats) against UInt32 grid and device limit.
+        // With a virtual ASP input the last two MFA rows hold the statistics.
+        // The scalar/vector input loads use identical addressing within each 4-wide group.
+        let compact = compactPooling && mfaC.isMultiple(of: 4) && attnC <= H
         let (mfaElems, mfaOverflow) = T.multipliedReportingOverflow(by: mfaC)
-        let (aspInElems, aspOverflow) = mfaElems.multipliedReportingOverflow(by: 3)
-        let (aspInBytes, byteOverflow) = aspInElems.multipliedReportingOverflow(by: 4)
-        guard !mfaOverflow, !aspOverflow, !byteOverflow,
-              mfaElems <= Int(UInt32.max),
-              aspInBytes <= runtime.capabilities.maxBufferLength else {
+        let (maxRows, rowOverflow) = compact ? T.addingReportingOverflow(2) : T.multipliedReportingOverflow(by: 3)
+        let (maxElems, aspOverflow) = maxRows.multipliedReportingOverflow(by: mfaC)
+        let (maxBytes, byteOverflow) = maxElems.multipliedReportingOverflow(by: 4)
+        guard !mfaOverflow, !rowOverflow, !aspOverflow, !byteOverflow, mfaC <= Int(UInt32.max) / 3,
+              mfaElems <= Int(UInt32.max), T <= Int(Int32.max) / 2,
+              maxBytes <= runtime.capabilities.maxBufferLength else {
             throw Metal4Error.invalidInput("ECAPA sequence length \(T) exceeds device buffer/dispatch limits.")
         }
 
@@ -526,12 +535,32 @@ public final class Metal4SpeakerEncoder {
         let seMidBuf = try runtime.makeSharedBuffer(byteCount: seC * 4, label: "ECAPA.SEMid")
         let seGateBuf = try runtime.makeSharedBuffer(byteCount: H * 4, label: "ECAPA.SEGate")
         let concatBuf = try runtime.makeSharedBuffer(byteCount: T * mfaC * 4, label: "ECAPA.Concat")
-        let mfaBuf = try runtime.makeSharedBuffer(byteCount: T * mfaC * 4, label: "ECAPA.MFA")
-        let aspMeanBuf = try runtime.makeSharedBuffer(byteCount: mfaC * 4, label: "ECAPA.ASPMean")
-        let aspStdBuf = try runtime.makeSharedBuffer(byteCount: mfaC * 4, label: "ECAPA.ASPStd")
-        let aspInBuf = try runtime.makeSharedBuffer(byteCount: T * mfaC * 3 * 4, label: "ECAPA.ASPIn")
-        let aspMidBuf = try runtime.makeSharedBuffer(byteCount: T * attnC * 4, label: "ECAPA.ASPMid")
-        let aspLogitsBuf = try runtime.makeSharedBuffer(byteCount: T * mfaC * 4, label: "ECAPA.ASPLogits")
+        let mfaBuf = try runtime.makeSharedBuffer(byteCount: compact ? maxBytes : mfaElems * 4, label: "ECAPA.MFA")
+        let meanAddress: UInt64
+        let stdAddress: UInt64
+        let aspInBuf: any MTLBuffer
+        let aspMidBuf: any MTLBuffer
+        let aspLogitsBuf: any MTLBuffer
+        let aspStorage: [any MTLBuffer]
+        if compact {
+            meanAddress = mfaBuf.gpuAddress + UInt64(mfaElems * 4)
+            stdAddress = meanAddress + UInt64(mfaC * 4)
+            aspInBuf = mfaBuf
+            // The Res2Net and MFA passes have finished reading TDNN1 and
+            // the concatenation before dispatching either ASP convolution.
+            aspMidBuf = tdnn1Buf
+            aspLogitsBuf = concatBuf
+            aspStorage = []
+        } else {
+            let mean = try runtime.makeSharedBuffer(byteCount: mfaC * 4, label: "ECAPA.ASPMean")
+            let std = try runtime.makeSharedBuffer(byteCount: mfaC * 4, label: "ECAPA.ASPStd")
+            meanAddress = mean.gpuAddress
+            stdAddress = std.gpuAddress
+            aspInBuf = try runtime.makeSharedBuffer(byteCount: maxBytes, label: "ECAPA.ASPIn")
+            aspMidBuf = try runtime.makeSharedBuffer(byteCount: T * attnC * 4, label: "ECAPA.ASPMid")
+            aspLogitsBuf = try runtime.makeSharedBuffer(byteCount: mfaElems * 4, label: "ECAPA.ASPLogits")
+            aspStorage = [mean, std, aspInBuf, aspMidBuf, aspLogitsBuf]
+        }
         let pooledBuf = try runtime.makeSharedBuffer(byteCount: mfaC * 2 * 4, label: "ECAPA.Pooled")
         let outBuf = try runtime.makeSharedBuffer(byteCount: encDim * 4, label: "ECAPA.Out")
 
@@ -635,8 +664,11 @@ public final class Metal4SpeakerEncoder {
         }
 
         let mfaParamIdx = pushConv(inLen: T, outLen: T, layer: mfa, clampedPad: 0, flags: 1)
-        // asp.tdnn is TimeDelayNetBlock (Conv1d + ReLU) followed immediately by tanh -> flags = 3!
-        let aspTdnnParamIdx = pushConv(inLen: T, outLen: T, layer: aspTdnn, clampedPad: 0, flags: 3)
+        // Keep the same logical channel count, order, ReLU and tanh. Bit 2
+        // selects the physical row stride and the two shared statistics rows.
+        let aspTdnnParamIdx = pushConv(
+            inLen: T, outLen: T, layer: aspTdnn, clampedPad: 0, inStride: compact ? mfaC : nil, flags: compact ? 7 : 3
+        )
         let aspConvParamIdx = pushConv(inLen: T, outLen: T, layer: aspConv, clampedPad: 0, flags: 0)
         let fcLinIdx = linearParams.count
         linearParams.append(EcapaLinearParams(inFeatures: UInt32(mfaC * 2), outFeatures: UInt32(encDim), activation: 0))
@@ -658,9 +690,9 @@ public final class Metal4SpeakerEncoder {
         let temps: [any MTLBuffer] = [
             melBuf, curBuf, nextBuf, tdnn1Buf, res2OutBuf, res2AddBuf, tdnn2Buf,
             seMeanBuf, seMidBuf, seGateBuf, concatBuf, mfaBuf,
-            aspMeanBuf, aspStdBuf, aspInBuf, aspMidBuf, aspLogitsBuf, pooledBuf, outBuf,
+            pooledBuf, outBuf,
             seMeanParamBuf, aspParamBuf, convParamBuf, sliceParamBuf, linearParamBuf, seResParamBuf,
-        ]
+        ] + aspStorage
 
         func encodeConv(
             encoder: any MTL4ComputeCommandEncoder,
@@ -810,8 +842,8 @@ public final class Metal4SpeakerEncoder {
             // 4. ASP: mean/std -> concat [x, mean, std] -> tdnn(ReLU+tanh) -> conv -> softmax weighted mean/std
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             args.setAddress(mfaBuf.gpuAddress, index: 0)
-            args.setAddress(aspMeanBuf.gpuAddress, index: 1)
-            args.setAddress(aspStdBuf.gpuAddress, index: 2)
+            args.setAddress(meanAddress, index: 1)
+            args.setAddress(stdAddress, index: 2)
             args.setAddress(aspParamBuf.gpuAddress, index: 3)
             encoder.setComputePipelineState(aspMeanStdPipe)
             encoder.setArgumentTable(args)
@@ -820,19 +852,20 @@ public final class Metal4SpeakerEncoder {
                 threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
             )
 
-            encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-            let mfaTotal = T * mfaC
-            args.setAddress(mfaBuf.gpuAddress, index: 0)
-            args.setAddress(aspMeanBuf.gpuAddress, index: 1)
-            args.setAddress(aspStdBuf.gpuAddress, index: 2)
-            args.setAddress(aspInBuf.gpuAddress, index: 3)
-            args.setAddress(aspParamBuf.gpuAddress, index: 4)
-            encoder.setComputePipelineState(aspBuildInputPipe)
-            encoder.setArgumentTable(args)
-            encoder.dispatchThreadgroups(
-                threadgroupsPerGrid: MTLSize(width: (mfaTotal + 255) / 256, height: 1, depth: 1),
-                threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
-            )
+            if !compact {
+                encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                args.setAddress(mfaBuf.gpuAddress, index: 0)
+                args.setAddress(meanAddress, index: 1)
+                args.setAddress(stdAddress, index: 2)
+                args.setAddress(aspInBuf.gpuAddress, index: 3)
+                args.setAddress(aspParamBuf.gpuAddress, index: 4)
+                encoder.setComputePipelineState(aspBuildInputPipe)
+                encoder.setArgumentTable(args)
+                encoder.dispatchThreadgroups(
+                    threadgroupsPerGrid: MTLSize(width: (mfaElems + 255) / 256, height: 1, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                )
+            }
 
             encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
             encodeConv(encoder: encoder, args: args, layer: aspTdnn, inBuf: aspInBuf, outBuf: aspMidBuf, paramIdx: aspTdnnParamIdx, outLen: T)

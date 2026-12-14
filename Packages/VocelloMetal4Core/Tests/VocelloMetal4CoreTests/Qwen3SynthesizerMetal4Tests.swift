@@ -237,6 +237,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         let prefix = try measure("prime25+1") { try replay([25, 1]) }
         XCTAssertEqual(prefix.count, 26 * samples)
         let snapshot = try XCTUnwrap(decoder.snapshotStreamingState())
+        XCTAssertEqual(decoder.snapshotPayloadBytes, snapshot.estimatedByteCount)
         let tail = [7, 14, 14, 14, 1]
         let uninterrupted = try measure("continued") { try replay(tail, from: 26) }
         let error = try MimiParity.maximumError(whole, prefix + uninterrupted, expected: 76 * samples)
@@ -1002,6 +1003,8 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         try runClone(pB) // miss (B was evicted)
         XCTAssertEqual(lruSynth.primedDecoderCacheHitCount, 2)
 
+        try checkMixedCacheAdmission(runtime: runtime, talker: talker, decoder: mimiDec, small: pA)
+
         // Byte-budget eviction: budget smaller than 2 entries keeps only the newest entry.
         let tightSynth = Metal4Qwen3Synthesizer(
             runtime: runtime,
@@ -1016,6 +1019,35 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         XCTAssertEqual(tightSynth.primedDecoderCacheEntryCount, 1, "Newest entry kept even if over byte budget")
         _ = try tightSynth.synthesize(.init(text: "Hi", language: "english", mode: .voiceClone(pB), maxNewTokens: 1, streaming: true, firstChunkFrames: 1, laterChunkFrames: 1))
         XCTAssertEqual(tightSynth.primedDecoderCacheEntryCount, 1, "Byte budget must evict older entries")
+
+        // Both slots can point to the very same numeric backing. The actor
+        // keeps its live voice even if no prefix or decoder snapshot fits.
+        let shared = tightSynth.cloneStorage([pB, pB])
+        XCTAssertGreaterThan(shared.voices, 0)
+        XCTAssertEqual(shared.voices, tightSynth.cloneStorage([pB]).voices)
+        XCTAssertGreaterThan(shared.prefixes, 0)
+        XCTAssertGreaterThanOrEqual(shared.snapshots, tightSynth.primedDecoderCacheByteCount)
+        let pressured = Metal4Qwen3Synthesizer.CloneCacheContext(prompts: [pB]) { true }
+        let unconstrained = Metal4Qwen3Synthesizer.CloneCacheContext(prompts: [pB]) { false }
+        for (i, text) in ["Hi", "Two words"].enumerated() {
+            let changed = Metal4Qwen3Synthesizer.SynthesisRequest(
+                text: text, language: "english", mode: .voiceClone(pB),
+                talkerSampling: .greedy(), subtalkerSampling: .greedy(), maxNewTokens: 5,
+                streaming: i == 0, firstChunkFrames: 1, laterChunkFrames: 1
+            )
+            let hot = try tightSynth.synthesize(changed, cloneCache: pressured)
+            XCTAssertEqual(tightSynth.primedDecoderCacheEntryCount, 0)
+            let cold = try tightSynth.synthesize(changed, cloneCache: pressured)
+            XCTAssertEqual(tightSynth.primedDecoderCacheEntryCount, 0)
+            XCTAssertEqual(tightSynth.primedDecoderCacheByteCount, 0)
+            XCTAssertEqual(tightSynth.cloneStorage([pB]).prefixes, 0)
+            XCTAssertEqual(hot.codes, cold.codes)
+            XCTAssertTrue(hot.audio.map(\.bitPattern) == cold.audio.map(\.bitPattern))
+            let rebuilt = try tightSynth.synthesize(changed, cloneCache: unconstrained)
+            XCTAssertEqual(tightSynth.primedDecoderCacheEntryCount, 1)
+            XCTAssertEqual(rebuilt.codes, cold.codes)
+            XCTAssertTrue(rebuilt.audio.map(\.bitPattern) == cold.audio.map(\.bitPattern))
+        }
 
         // Rotating KV window (single-stream + synthesizeBatch anyRotating fallback) & batchSize == 1 + non-streaming seg0 chunk callback
         let rotReq = Metal4Qwen3Synthesizer.SynthesisRequest(
@@ -1236,6 +1268,55 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         XCTAssertFalse(synth.isHibernated)
         XCTAssertEqual(postHibernate.codes, singleRefs[0].codes)
         XCTAssertEqual(postHibernate.audio, singleRefs[0].audio)
+    }
+
+    private func checkMixedCacheAdmission(
+        runtime: Metal4Runtime, talker: Metal4TalkerEngine, decoder: Metal4MimiDecoder, small: Metal4Qwen3VoiceClonePrompt
+    ) throws {
+        let large = Metal4Qwen3VoiceClonePrompt(
+            speakerEmbedding: small.speakerEmbedding, refCodes: (0 ..< 256).map { Int32($0 % 16) },
+            refFrameCount: 64, refText: "B", iclMode: true
+        )
+        let context = Metal4Qwen3Synthesizer.CloneCacheContext(prompts: [small, large]) { true }
+        func make(_ bytes: Int, entries: Int = 1) -> Metal4Qwen3Synthesizer {
+            Metal4Qwen3Synthesizer(
+                runtime: runtime, config: makeSyntheticConfig(), tokenizer: SyntheticChatTokenizer(vocabSize: 64),
+                talker: talker, mimiDecoder: decoder, maxPrimedDecoderCacheEntries: entries,
+                maxPrimedDecoderCacheBytes: bytes, maxPrefixCacheEntries: 1
+            )
+        }
+        func request(_ voice: Metal4Qwen3VoiceClonePrompt) -> Metal4Qwen3Synthesizer.SynthesisRequest {
+            .init(
+                text: "Hi", language: "english", mode: .voiceClone(voice),
+                talkerSampling: .greedy(), subtalkerSampling: .greedy(), maxNewTokens: 2,
+                streaming: true, firstChunkFrames: 1, laterChunkFrames: 1
+            )
+        }
+        // Choose a cap that fits the replacement alone but not alongside its current prefix.
+        let control = make(10_000_000)
+        let reference = try control.synthesize(request(large))
+        let usage = control.cloneStorage([small, large])
+        XCTAssertGreaterThan(usage.prefixes, 0)
+        let budget = usage.voices + control.primedDecoderCacheByteCount + usage.prefixes / 2
+        let synth = make(budget)
+        let first = try synth.synthesize(request(small), cloneCache: context)
+        let existing = synth.primedDecoderCacheByteCount
+        XCTAssertGreaterThan(existing, 0)
+        let second = try synth.synthesize(request(large), cloneCache: context)
+        let retained = synth.cloneStorage([small, large])
+        XCTAssertLessThanOrEqual(retained.voices + retained.prefixes + retained.snapshots, budget)
+        XCTAssertEqual(synth.primedDecoderCacheByteCount, existing)
+        XCTAssertEqual(second.codes, reference.codes)
+        XCTAssertTrue(second.audio.map(\.bitPattern) == reference.audio.map(\.bitPattern))
+        let hit = try synth.synthesize(request(small), cloneCache: context)
+        XCTAssertEqual(synth.primedDecoderCacheHitCount, 1)
+        XCTAssertTrue(first.audio.map(\.bitPattern) == hit.audio.map(\.bitPattern))
+
+        let noSnapshots = make(1, entries: 0)
+        let miss = try noSnapshots.synthesize(request(small), cloneCache: context)
+        XCTAssertEqual(noSnapshots.primedDecoderCacheEntryCount, 0)
+        XCTAssertEqual(noSnapshots.cloneStorage([small, large]).prefixes, 0)
+        XCTAssertTrue(miss.audio.map(\.bitPattern) == first.audio.map(\.bitPattern))
     }
 
     // MARK: - EOS Termination, minimumFramesBeforeEOS & convenience init(modelDirectory:) Shared Residency

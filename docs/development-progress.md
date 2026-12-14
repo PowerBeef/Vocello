@@ -172,6 +172,20 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   Exclude timing from this run because another project was active. Keep the
   failed evidence. Verify the CPU-only AudioSeal source conversion against the
   unchanged limit, both AudioSeal tests and fresh optimized outputs.
+- **Marking repair at `3b920548`.** The loader now releases the CPU view of
+  the source before encoding the watermark. All 86 installed and synthetic
+  checks passed (`IObm45AZ`). The memory (`0b805e38`, 11 takes), engine
+  (`f8a7edf4`, 29) and additional short-input (`6aced151`, five) runs
+  reproduced their controls and passed the unchanged marking limits.
+  Relative to `40e12d04`, peak Metal allocation in the 29-take run fell from
+  2,702 to 1,995 MiB. The peak kernel footprint stayed near 479 MiB.
+  The long Voice Design and transcript-backed Clone outputs matched with
+  instrumentation both on and off. No speed or eligibility decision follows.
+- **Clone preparation.** Size the two Mimi buffers by actual destinations.
+  Check tiling and compact speaker pooling separately against the ordinary
+  routes before changing their defaults. Under pressure the single-take
+  host accounts for voice and prefix arrays when admitting decoder snapshots.
+  See the [codec guide](reference/mimi-codec-guide.md) for the exact limits.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

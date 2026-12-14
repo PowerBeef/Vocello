@@ -615,6 +615,28 @@ final class MimiCodecMetal4Tests: XCTestCase {
         XCTAssertThrowsError(try MappedSafetensors(file: file, device: runtime.device, tensorPrefix: ""))
     }
 
+    func testEncoderCapacityTracksBothDestinationsOnShortAndPaddedRows() throws {
+        let runtime = try requireMetal4Runtime()
+        let url = try writeSyntheticEncoderSafetensors()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let encoder = try Metal4MimiEncoder(weightsURL: url, runtime: runtime, validNumQuantizers: 4, headDim: 16)
+        for invalid in [0, -1, Int.max] { XCTAssertThrowsError(try encoder.activationPlan(samples: invalid)) }
+        for count in 1 ... 2_048 {
+            let plan = try encoder.activationPlan(samples: count)
+            let half = (count + 1) / 2, quarter = (count + 3) / 4
+            XCTAssertEqual(plan.transformerRows, quarter)
+            XCTAssertEqual(plan.codecRows, (count + 7) / 8)
+            XCTAssertEqual(plan.elementsA, max(16 * count, 64 * quarter))
+            XCTAssertEqual(plan.elementsB, 32 * half)
+        }
+        for count in [1, 2, 3, 4, 5, 7, 8, 9, 31, 32, 33, 63, 64, 65, 129, 257] {
+            let samples = (0 ..< count).map { Float($0 % 17 - 8) / 32 }
+            let encoded = try encoder.encode(monoPCM: samples)
+            XCTAssertEqual(encoded.frameCount, (count + 7) / 8)
+            XCTAssertEqual(encoded.codes.count, encoded.frameCount * 4)
+        }
+    }
+
     func testSyntheticMimiEncoderMatchesMLXCPUGoldenDistinctRoPEWindowAndFailClosed() throws {
         let runtime = try requireMetal4Runtime()
         let url = try writeSyntheticEncoderSafetensors()
@@ -782,6 +804,127 @@ final class MimiCodecMetal4Tests: XCTestCase {
         dec.resetStreamingState()
     }
 
+    private func encodedWithBoundaries(
+        _ encoder: Metal4MimiEncoder, runtime: Metal4Runtime, input: [Float], tiled: Bool, useNAX: Bool
+    ) throws -> (Metal4MimiEncoder.EncodedCodes, Data) {
+        let core = Metal4MimiEncoder.FrontEnd.core
+        let count = input.count
+        let seams = Array(stride(from: core, to: count, by: core))
+        let channels = [64, 32, 64, 128, 64, 128, 256, 128, 256, 512]
+        let steps = [1, 1, 1, 4, 4, 4, 20, 20, 20, 120]
+        let radius = 4
+        let slot = radius * 2 * 512 * 4
+        let bytes = max(4, channels.count * seams.count * slot)
+        let debug = try runtime.makeSharedBuffer(byteCount: bytes, label: "MimiTests.Boundaries")
+        _ = unsafe memset(debug.contents(), 0, bytes)
+        var captured = Set<Int>()
+        let probe = Metal4MimiEncoder.BoundaryProbe(buffer: debug) { cmd, source, layer, step, width, tile in
+            guard steps.indices.contains(layer), step == steps[layer], width == channels[layer] else {
+                throw Metal4Error.invalidInput("Unexpected SEANet boundary geometry.")
+            }
+            let keepStart = (tile.firstSample + tile.context) / step
+            let keepEnd = (tile.firstSample + tile.samples + step - 1) / step
+            for (index, sample) in seams.enumerated() {
+                let seam = sample / step
+                let lower = max(seam - radius, keepStart)
+                let upper = min(seam + radius, keepEnd)
+                guard lower < upper else { continue }
+                let block = (index * channels.count + layer) * slot
+                let start = block + (lower - seam + radius) * width * 4
+                let src = (lower - tile.firstSample / step) * width * 4
+                let size = (upper - lower) * width * 4
+                guard src >= 0, src + size <= source.length, start >= block, start + size <= block + slot else {
+                    throw Metal4Error.invalidInput("Invalid boundary readback range.")
+                }
+                for row in lower ..< upper {
+                    XCTAssertTrue(captured.insert(block + (row - seam + radius) * width * 4).inserted)
+                }
+                cmd.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
+                cmd.copy(sourceBuffer: source, sourceOffset: src, destinationBuffer: debug, destinationOffset: start, size: size)
+                cmd.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+            }
+        }
+        let codes = try encoder.encode(monoPCM: input, tiled: tiled, useNAX: useNAX, probe: probe)
+        var expected = 0
+        for sample in seams {
+            for step in steps { expected += radius + min(radius, (count - sample + step - 1) / step) }
+        }
+        XCTAssertEqual(captured.count, expected)
+        return (codes, unsafe Data(bytes: debug.contents(), count: bytes))
+    }
+
+    func testRealInstalledMimiEncoderOverlapsAndAllBoundaryLayers() throws {
+        let runtime = try requireMetal4Runtime()
+        let url = installedSpeechTokenizerURL()
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw XCTSkip("Installed Qwen3 speech_tokenizer weights not present on this host.")
+        }
+        let mapped = try MappedSafetensors(
+            file: SafetensorsFile(url: url), device: runtime.device, tensorPrefix: "encoder."
+        )
+        let encoder = try Metal4MimiEncoder(mapped: mapped, runtime: runtime, splitHalfRotary: false)
+        let core = Metal4MimiEncoder.FrontEnd.core
+        for count in [1, core - 1, core, 1_182_720, 1_440_000] + Array((core + 1) ... (core + 120)) {
+            let layout = try encoder.activationPlan(samples: count)
+            let plan = try encoder.frontEnd(samples: count, layout: layout, tiled: true)
+            XCTAssertEqual(plan.tiles.count, (count + core - 1) / core)
+            XCTAssertEqual(plan.assemblyElements, count > core ? ((count + 119) / 120) * 512 : 0)
+            var next = 0
+            for tile in plan.tiles {
+                XCTAssertEqual(tile.firstSample + tile.context, next)
+                XCTAssertEqual(tile.firstSample % 7_680, 0)
+                XCTAssertTrue(tile.context == 0 ? next == 0 : tile.context == 7_680)
+                XCTAssertTrue(tile.samples <= core + 7_680)
+                next = tile.firstSample + tile.samples
+            }
+            XCTAssertEqual(next, count)
+            if count == 1_440_000 {
+                XCTAssertEqual((plan.elementsA + plan.elementsB + plan.assemblyElements) * 4, 60 * 1_048_576)
+            }
+        }
+        for invalid: [Float] in [[], [.nan], [.infinity]] {
+            XCTAssertThrowsError(try encoder.encode(monoPCM: invalid, tiled: true))
+        }
+        XCTAssertThrowsError(try encoder.encode(monoPCM: [Float](repeating: 0, count: core + 1), tiled: true) {
+            throw CancellationError()
+        }) { XCTAssertTrue($0 is CancellationError) }
+
+        for count in [core - 1, core, core + 1, core * 2 + 119, 1_182_720, 1_440_000] {
+            // Deterministic transients on both sides of every join, plus a padded tail.
+            var input = [Float](repeating: 0, count: count)
+            for i in 0 ..< count where count < 1_440_000 || i < count - 24_000 {
+                input[i] = Float(((i &* 1_103_515_245 &+ 12_345) >> 16) & 0x7fff) / 65_536 - 0.25
+            }
+            for i in stride(from: core, to: count, by: core) {
+                input[i - 1] = -1
+                input[i] = 1
+            }
+            for useNAX in [false, true] {
+                try autoreleasepool {
+                    let plain = try encodedWithBoundaries(encoder, runtime: runtime, input: input, tiled: false, useNAX: useNAX)
+                    let tiled = try encodedWithBoundaries(encoder, runtime: runtime, input: input, tiled: true, useNAX: useNAX)
+                    let label = "samples=\(count) allowNAX=\(useNAX)"
+                    XCTAssertEqual(tiled.1, plain.1, label)
+                    XCTAssertEqual(tiled.0.frameCount, (count + 1_919) / 1_920)
+                    XCTAssertEqual(tiled.0.numQuantizers, 16)
+                    XCTAssertTrue(tiled.0 == plain.0, label)
+                    // Probe barriers can mask a missing production dependency.
+                    let pairs = count == 1_182_720 ? 4 : 1
+                    for pair in 0 ..< pairs {
+                        for useTiles in [!pair.isMultiple(of: 2), pair.isMultiple(of: 2)] {
+                            let id = "mimi \(label) pair=\(pair) candidate=\(useTiles)"
+                            let result = try TestMetal4Runtime.workspace(runtime, id) {
+                                try encoder.encode(monoPCM: input, tiled: useTiles, useNAX: useNAX)
+                            }
+                            XCTAssertTrue(result == plain.0, id)
+                        }
+                    }
+                    print("[MIMI_JOIN] \(label) frames=\(tiled.0.frameCount) seams=\((count - 1) / core)")
+                }
+            }
+        }
+    }
+
     func testRealInstalledMimiEncoderMatchesPyTorchGoldenBothConventionsAndRoundTrips() throws {
         let runtime = try requireMetal4Runtime()
         let url = installedSpeechTokenizerURL()
@@ -793,6 +936,19 @@ final class MimiCodecMetal4Tests: XCTestCase {
         let encAdj = try Metal4MimiEncoder(mapped: mapped, runtime: runtime, splitHalfRotary: false)
         let encRef = try Metal4MimiEncoder(mapped: mapped, runtime: runtime, splitHalfRotary: true)
         let dec = try Metal4MimiDecoder(mapped: mapped, runtime: runtime)
+        // Independent closed form for the downloaded 4/5/6/8 stack. Include every
+        // stride remainder, very short signals and the full one-minute boundary.
+        for count in 1 ... 1_440_000 {
+            let plan = try encAdj.activationPlan(samples: count)
+            let r1 = (count + 3) / 4, r2 = (count + 19) / 20, r3 = (count + 119) / 120
+            let r4 = (count + 959) / 960, r5 = (count + 1_919) / 1_920
+            let a = max(64 * count, 64 * r1, 256 * r2, 256 * r3, 1_024 * r4, 512 * r5)
+            let b = max(32 * count, 128 * r1, 128 * r2, 512 * r3, 512 * r4)
+            guard plan.elementsA == a, plan.elementsB == b,
+                  plan.transformerRows == r4, plan.codecRows == r5 else {
+                return XCTFail("Uncovered encoder write at \(count) samples")
+            }
+        }
 
         // Round-trip Encode -> Decode on 1s multi-harmonic clip.
         let oneSec: [Float] = (0 ..< 24_000).map { i in
@@ -1089,6 +1245,7 @@ final class MimiCodecMetal4Tests: XCTestCase {
         let p0 = try dec.beginStreamingStep(codes: c0, frameCount: 2)
         // Snapshot must fail closed (`nil`) while a PendingStreamingStep is live.
         XCTAssertNil(dec.snapshotStreamingState())
+        XCTAssertNil(dec.snapshotPayloadBytes)
         XCTAssertThrowsError(try dec.beginStreamingStep(codes: c1, frameCount: 2)) { error in
             guard case Metal4Error.invalidInput = error else {
                 return XCTFail("Expected invalidInput on overlapping Mimi beginStreamingStep, got \(error)")
@@ -1104,6 +1261,7 @@ final class MimiCodecMetal4Tests: XCTestCase {
         let p1 = try dec.beginStreamingStep(codes: c1, frameCount: 2)
         // Snapshot must also fail closed when streamState already exists and a new step is pending.
         XCTAssertNil(dec.snapshotStreamingState())
+        XCTAssertNil(dec.snapshotPayloadBytes)
         let a1 = try dec.finishStreamingStep(p1)
         let p2 = try dec.beginStreamingStep(codes: c2, frameCount: 2)
         let a2 = try dec.finishStreamingStep(p2)

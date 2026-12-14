@@ -23,7 +23,7 @@ struct EcapaConv1dParams {
     uint32_t inChannelOffset;
     uint32_t outChannelStride;
     uint32_t outChannelOffset;
-    uint32_t flags; // bit 0: ReLU, bit 1: Tanh (after ReLU if both set)
+    uint32_t flags; // bit 0: ReLU, bit 1: Tanh (after ReLU if both set), bit 2: ASP view
 };
 
 struct EcapaSliceParams {
@@ -91,6 +91,11 @@ kernel void vocello_ecapa_conv1d_tiled_f32_bf16(
     const uint K = p.kernelSize;
     const bool applyRelu = (p.flags & 1u) != 0u;
     const bool applyTanh = (p.flags & 2u) != 0u;
+    // ASP alone presents logical [T, 3C] rows over physical [T+2, C].
+    // Channel C starts the shared mean. Channel 2C starts the shared std.
+    // The host requires C % 4 == 0 so a float4 never straddles a segment.
+    const uint statisticsStart = (p.flags & 4u) ? p.inChannelStride : cIn;
+    const uint64_t statisticsBase = uint64_t(p.inLen - 1u) * uint64_t(p.inChannelStride);
 
     threadgroup float xTile[32 * 16];
     threadgroup float wTile[16 * 32];
@@ -131,8 +136,9 @@ kernel void vocello_ecapa_conv1d_tiled_f32_bf16(
 
             uint ci = ciBase + loadCol4;
             uint xIdx = loadRow * 16u + loadCol4;
-            if (xValid && ci + 3u < cIn && ((xRowBase & 3ULL) == 0ULL)) {
-                float4 xv = *(device const float4*)(x + xRowBase + uint64_t(ci));
+            uint64_t base = ci >= statisticsStart ? statisticsBase : xRowBase;
+            if (xValid && ci + 3u < cIn && ((base & 3ULL) == 0ULL)) {
+                float4 xv = *(device const float4*)(x + base + uint64_t(ci));
                 xTile[xIdx + 0u] = xv.x;
                 xTile[xIdx + 1u] = xv.y;
                 xTile[xIdx + 2u] = xv.z;
@@ -140,7 +146,7 @@ kernel void vocello_ecapa_conv1d_tiled_f32_bf16(
             } else {
                 for (uint u = 0; u < 4u; ++u) {
                     xTile[xIdx + u] = (xValid && (ci + u) < cIn)
-                        ? x[xRowBase + uint64_t(ci + u)]
+                        ? x[base + uint64_t(ci + u)]
                         : 0.0f;
                 }
             }

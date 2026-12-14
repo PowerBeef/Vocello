@@ -69,6 +69,8 @@ actor Metal4SpeechEngineActor {
         private var slots: [CachedClonePromptEntry] = []
         private let capacity: Int
 
+        var prompts: [Metal4Qwen3VoiceClonePrompt] { slots.map(\.prompt) }
+
         init(capacity: Int) {
             self.capacity = max(1, capacity)
         }
@@ -405,11 +407,24 @@ actor Metal4SpeechEngineActor {
             synth.wake()
         }
         defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
+        let cache: Metal4Qwen3Synthesizer.CloneCacheContext?
+        if case .voiceClone = request.mode {
+            cache = .init(prompts: clonePromptCache.prompts) {
+                #if os(iOS)
+                IOSMemoryBudgetPolicy.iPhoneShippingDefault.band(for: .capture()) != .healthy
+                #else
+                NativeMemoryPolicyResolver.deviceClass() == .floor8GBMac
+                #endif
+            }
+        } else {
+            cache = nil
+        }
         return try synth.runtime.observingBuffers(bufferObserver, timing: timing) {
             try synth.synthesize(
                 request,
                 onAudioChunk: onAudioChunk,
                 observer: observer,
+                cloneCache: cache,
                 isCancelled: isCancelled
             )
         }

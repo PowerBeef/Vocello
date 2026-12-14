@@ -2,6 +2,25 @@ import CryptoKit
 import Foundation
 import os
 
+/// Estimate live numeric-array backing storage, including spare capacity.
+/// Only use this within one synchronous visit while all owners remain live.
+/// No addresses, reference text or identifiers escape the visit.
+struct CloneStorage {
+    private var seen = Set<UInt>()
+    private(set) var bytes = 0
+
+    mutating func add<T: BitwiseCopyable>(_ array: [T]) {
+        guard !array.isEmpty else { return }
+        array.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            let identity = UInt(bitPattern: base)
+            if seen.insert(identity).inserted {
+                bytes += array.capacity * MemoryLayout<T>.stride
+            }
+        }
+    }
+}
+
 private enum Metal4Qwen3Signposts {
     static let subsystem = "com.qwenvoice.engine.qwen3"
     static let category = "generation"
@@ -278,6 +297,35 @@ public final class Metal4Qwen3Synthesizer {
 
     public var primedDecoderCacheEntryCount: Int { primedDecoderCache.count }
     public var primedDecoderCacheByteCount: Int { primedDecoderCacheTotalBytes }
+
+    /// Supplied only by a host with a separate prompt cache. Consume the
+    /// pressure signal on the serial engine executor at the point of priming.
+    public struct CloneCacheContext: Sendable {
+        let prompts: [Metal4Qwen3VoiceClonePrompt]
+        let constrained: @Sendable () -> Bool
+
+        public init(prompts: [Metal4Qwen3VoiceClonePrompt], constrained: @escaping @Sendable () -> Bool) {
+            self.prompts = prompts
+            self.constrained = constrained
+        }
+    }
+
+    func cloneStorage(
+        _ prompts: [Metal4Qwen3VoiceClonePrompt], keepingCurrentOnly: Bool = false
+    ) -> (voices: Int, prefixes: Int, snapshots: Int) {
+        var storage = CloneStorage()
+        for prompt in prompts {
+            if let embedding = prompt.speakerEmbedding { storage.add(embedding) }
+            if let codes = prompt.refCodes { storage.add(codes) }
+        }
+        let voices = storage.bytes
+        promptAssembler.measurePrefixes(&storage, keepingCurrentOnly: keepingCurrentOnly)
+        let prefixes = storage.bytes - voices
+        if !keepingCurrentOnly {
+            for entry in primedDecoderCache.values { entry.snapshot.measure(&storage) }
+        }
+        return (voices, prefixes, storage.bytes - voices - prefixes)
+    }
 
     private let maxPrimedDecoderCacheEntries: Int
     private let maxPrimedDecoderCacheBytes: Int
@@ -596,6 +644,7 @@ public final class Metal4Qwen3Synthesizer {
         _ request: SynthesisRequest,
         onAudioChunk: (([Float]) throws -> Void)? = nil,
         observer: SynthesisObserver? = nil,
+        cloneCache: CloneCacheContext? = nil,
         isCancelled: (() -> Bool)? = nil
     ) throws -> SynthesisResult {
         try validateRequest(request)
@@ -606,6 +655,20 @@ public final class Metal4Qwen3Synthesizer {
         wake()
         let prompt = try assemblePrompt(for: request)
         observer?.onPrompt?(prompt)
+        if let cloneCache, maxPrimedDecoderCacheBytes > 0, case .voiceClone = request.mode,
+           (!request.primeCloneDecoder || prompt.refFrameCount == 0 || maxPrimedDecoderCacheEntries == 0),
+           cloneCache.constrained() {
+            _ = trimCloneStorage(cloneCache, reserving: 0)
+        }
+        let hits = primedDecoderCacheHitCount
+        defer {
+            if let record = observer?.onHistory, case .voiceClone = request.mode {
+                let storage = cloneStorage(cloneCache?.prompts ?? [])
+                record("cacheBytes", storage.voices, storage.prefixes)
+                record("snapshotBytes", primedDecoderCacheHitCount - hits, storage.snapshots)
+                record("prefixHit", prompt.prefixCacheHit ? 1 : 0, primedDecoderCacheEntryCount)
+            }
+        }
         if isCancelled?() == true { throw CancellationError() }
 
         let cacheMode: Metal4TalkerEngine.KVCacheMode = if let w = request.kvWindow {
@@ -644,6 +707,7 @@ public final class Metal4Qwen3Synthesizer {
                     try primeStreamingDecoderReusingCache(
                         refCodes: refCodes,
                         refFrameCount: prompt.refFrameCount,
+                        cloneCache: cloneCache,
                         isCancelled: isCancelled
                     )
                 }
@@ -787,6 +851,7 @@ public final class Metal4Qwen3Synthesizer {
                     refCodes: prompt.refCodes,
                     refFrameCount: prompt.refFrameCount,
                     observer: observer,
+                    cloneCache: cloneCache,
                     isCancelled: isCancelled
                 )
             }
@@ -1290,19 +1355,59 @@ public final class Metal4Qwen3Synthesizer {
         primedDecoderCacheTotalBytes += byteCount
     }
 
+    /// A constrained request shares the decoder allowance with the host voice
+    /// and embedding caches. Keep an active voice usable even if no snapshot
+    /// fits. Eviction never changes the reference, active streaming state or RNG.
+    private func trimCloneStorage(_ context: CloneCacheContext, reserving additional: Int) -> Bool {
+        func remaining() -> Int {
+            let usage = cloneStorage(context.prompts)
+            return max(0, maxPrimedDecoderCacheBytes - usage.voices - usage.prefixes - usage.snapshots)
+        }
+        func evict(_ key: String) {
+            if let removed = primedDecoderCache.removeValue(forKey: key) {
+                primedDecoderCacheTotalBytes -= removed.byteCount
+            }
+            primedDecoderCacheOrder.removeAll { $0 == key }
+        }
+        // Reserve the voice and the newest ICL prefix first. An impossible
+        // replacement must not displace a smaller snapshot. Still enforce
+        // the current cap even if this miss will not be admitted.
+        let base = cloneStorage(context.prompts, keepingCurrentOnly: true)
+        let requested = additional <= maxPrimedDecoderCacheBytes - base.voices - base.prefixes ? additional : 0
+        func overLimit() -> Bool {
+            let usage = cloneStorage(context.prompts)
+            return usage.voices + usage.prefixes + usage.snapshots > maxPrimedDecoderCacheBytes - requested
+        }
+        while overLimit(), primedDecoderCacheOrder.count > 1 {
+            let inactive = primedDecoderCacheOrder.dropLast()
+            guard let largest = inactive.max(by: {
+                (primedDecoderCache[$0]?.byteCount ?? 0) < (primedDecoderCache[$1]?.byteCount ?? 0)
+            }) else { break }
+            evict(largest)
+        }
+        while overLimit(), promptAssembler.dropOlderPrefix() {}
+        if overLimit(), let last = primedDecoderCacheOrder.last { evict(last) }
+        if overLimit(), requested == 0 { promptAssembler.clearPrefixCache() }
+        return requested == additional && remaining() >= additional
+    }
+
     private func primeStreamingDecoderReusingCache(
         refCodes: [Int32],
         refFrameCount: Int,
+        cloneCache: CloneCacheContext? = nil,
         isCancelled: (() -> Bool)? = nil
     ) throws {
         if isCancelled?() == true { throw CancellationError() }
-        let digest = Self.refCodesDigest(refCodes)
-        if let cached = primedDecoderCache[digest] {
+        let digest = maxPrimedDecoderCacheEntries > 0 ? Self.refCodesDigest(refCodes) : nil
+        if let digest, let cached = primedDecoderCache[digest] {
             try mimiDecoder.restoreStreamingState(cached.snapshot)
             mimiDecoder.observeHistory("restored")
             mimiDecoder.historyPlan?.observe?("restoredBytes", refFrameCount, mimiDecoder.streamingScratchBytes)
             touchPrimedDecoderKey(digest)
             primedDecoderCacheHitCount += 1
+            if let cloneCache, maxPrimedDecoderCacheBytes > 0, cloneCache.constrained() {
+                _ = trimCloneStorage(cloneCache, reserving: 0)
+            }
             return
         }
         let groups = talker.configuration.numCodeGroups
@@ -1317,8 +1422,22 @@ public final class Metal4Qwen3Synthesizer {
         }
         mimiDecoder.observeHistory("primed")
         mimiDecoder.historyPlan?.observe?("primedBytes", refFrameCount, mimiDecoder.streamingScratchBytes)
+        guard let digest else { return }
+        if isCancelled?() == true { throw CancellationError() }
+        let limited = maxPrimedDecoderCacheBytes > 0 && cloneCache?.constrained() == true
+        if limited, let cloneCache {
+            guard let bytes = mimiDecoder.snapshotPayloadBytes,
+                  trimCloneStorage(cloneCache, reserving: bytes) else {
+                mimiDecoder.historyPlan?.observe?("snapshotSkipped", refFrameCount, 0)
+                return
+            }
+        }
         if let snapshot = mimiDecoder.snapshotStreamingState() {
             storePrimedDecoderSnapshot(snapshot, for: digest)
+            if limited, let cloneCache {
+                // Actual array capacity can exceed the preflight payload.
+                _ = trimCloneStorage(cloneCache, reserving: 0)
+            }
         }
     }
 
@@ -1380,6 +1499,7 @@ public final class Metal4Qwen3Synthesizer {
         refCodes: [Int32]?,
         refFrameCount: Int,
         observer: SynthesisObserver?,
+        cloneCache: CloneCacheContext? = nil,
         isCancelled: (() -> Bool)? = nil
     ) throws -> [Float] {
         mimiDecoder.resetStreamingState()
@@ -1393,6 +1513,7 @@ public final class Metal4Qwen3Synthesizer {
             try primeStreamingDecoderReusingCache(
                 refCodes: refCodes,
                 refFrameCount: refFrameCount,
+                cloneCache: cloneCache,
                 isCancelled: isCancelled
             )
         }

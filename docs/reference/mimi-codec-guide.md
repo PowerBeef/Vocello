@@ -100,6 +100,34 @@ detect every change inside a large tensor. It is distinct from the full model-do
 SHA-256 receipts. A stale or invalid cache can be rebuilt locally. Do not edit or replace the
 downloaded tokenizer to diagnose a cache miss.
 
+Mimi encoding sizes its two temporary activation buffers independently. The
+planner follows the destination after each residual, stride and final projection,
+including the edge-padded downsample. The installed-weight encoder test checks
+both maxima at every input length from one sample through 60 seconds.
+
+The installed encoder test can also split the first three strides into
+92,160-sample blocks with 7,680 real samples of preceding context. At the
+200 Hz join, it discards 64 rows of overlap. The fourth stride, final convolution,
+transformer and quantizer still see the complete sequence. This is an internal
+comparison. The public entry point uses the whole reference. Compare the ten
+layer outputs on both sides of each join and all 16 final codes per frame, then
+repeat without readback barriers. Test both convolution routes on their target
+devices before adopting this path. At one minute, the calculated combined
+activation capacity is 60 MiB including the join, versus 527.34 MiB for the
+individually sized full buffers. Process footprint must be measured separately.
+
+Clone priming keeps the usual newest-snapshot exception in healthy conditions.
+For guarded or critical iPhone requests and the floor Mac class, the single-take
+host counts retained voice arrays and embedding prefixes against the decoder
+snapshot allowance (48 MiB on iOS, 96 MiB on Mac). It can skip an oversized
+copy before reading back the KV rows. The active voice remains valid even if it
+uses the allowance by itself. Reuse still requires the original identity checks.
+The internal comparison records widths in bytes for unique numeric-array
+capacities, excluding object overhead, strings, GPU state and allocator rounding.
+In the history notes, `cacheBytes` records voice and prefix bytes, `snapshotBytes`
+records the hit count and snapshot bytes, and `prefixHit` records a prefix hit
+and the snapshot count. They are estimates of retained arrays only.
+
 ### Checks
 
 ```sh

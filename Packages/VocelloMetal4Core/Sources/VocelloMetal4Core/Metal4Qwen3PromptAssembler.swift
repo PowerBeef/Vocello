@@ -251,6 +251,43 @@ public final class Metal4Qwen3PromptAssembler {
         self.maxPrefixCacheEntries = max(0, maxPrefixCacheEntries)
     }
 
+    func measurePrefixes(_ sizes: inout CloneStorage, keepingCurrentOnly: Bool = false) {
+        if let special = cachedSpecialTTSTokens {
+            sizes.add(special.bos)
+            sizes.add(special.eos)
+            sizes.add(special.pad)
+        }
+        if let special = cachedSpecialCodecTokens {
+            sizes.add(special.pad)
+            sizes.add(special.bos)
+        }
+        for prefix in prefixCache.values where !keepingCurrentOnly {
+            sizes.add(prefix.inputPrefixEmbeds)
+            sizes.add(prefix.codecPadEmbed)
+            sizes.add(prefix.codecLastEmbed)
+            sizes.add(prefix.ttsEosEmbed)
+            sizes.add(prefix.ttsPadEmbed)
+        }
+        for (key, prefix) in iclPrefixCache where !keepingCurrentOnly || key == iclPrefixCacheOrder.last {
+            sizes.add(key.roleIDs)
+            sizes.add(prefix.staticHeadEmbeds)
+            sizes.add(prefix.staticTailEmbeds)
+            sizes.add(prefix.codecPad)
+            sizes.add(prefix.ttsPad)
+        }
+    }
+
+    func dropOlderPrefix() -> Bool {
+        if !prefixCacheOrder.isEmpty {
+            prefixCache.removeValue(forKey: prefixCacheOrder.removeFirst())
+        } else if iclPrefixCacheOrder.count > 1 {
+            iclPrefixCache.removeValue(forKey: iclPrefixCacheOrder.removeFirst())
+        } else {
+            return false
+        }
+        return true
+    }
+
     public func clearPrefixCache() {
         prefixCache.removeAll(keepingCapacity: false)
         prefixCacheOrder.removeAll(keepingCapacity: false)

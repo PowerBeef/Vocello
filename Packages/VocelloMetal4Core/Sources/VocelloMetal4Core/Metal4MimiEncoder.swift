@@ -510,6 +510,22 @@ public final class Metal4MimiEncoder {
     /// Encodes 24 kHz mono PCM into 12.5 Hz Split-RVQ codec tokens (`[frameCount, validNumQuantizers]`).
     /// Allocates and immediately releases all transient activation and KV buffers per call (A-08).
     public func encode(monoPCM: [Float], beforeSubmit: () throws -> Void = {}) throws -> EncodedCodes {
+        try encode(monoPCM: monoPCM, tiled: false, beforeSubmit: beforeSubmit)
+    }
+
+    /// Internal differential check. Samples are read back only by the installed codec tests.
+    struct BoundaryProbe {
+        let buffer: any MTLBuffer
+        let capture: (
+            _ encoder: any MTL4ComputeCommandEncoder, _ source: any MTLBuffer,
+            _ layer: Int, _ step: Int, _ channels: Int, _ tile: FrontEnd.Tile
+        ) throws -> Void
+    }
+
+    func encode(
+        monoPCM: [Float], tiled: Bool, useNAX: Bool = true, probe: BoundaryProbe? = nil,
+        beforeSubmit: () throws -> Void = {}
+    ) throws -> EncodedCodes {
         guard !monoPCM.isEmpty else {
             throw Metal4Error.invalidInput("Mimi encoder requires non-empty mono PCM input.")
         }
@@ -520,41 +536,13 @@ public final class Metal4MimiEncoder {
 
         let cfg = configuration
 
-        // Compute exact frame lengths through SEANet + ConvDownsample1d matching StreamableConv1d.
-        var stageLens: [(inLen: Int, outLen: Int)] = []
-        stageLens.reserveCapacity(seanetStages.count)
-        var curLen = monoPCM.count
-        var maxSeanetElems = try checkedMul(curLen, cfg.numFilters, label: "MimiEnc.InitAct")
-
-        for st in seanetStages {
-            let resHiddenElems = try checkedMul(curLen, st.res1.outChannels, label: "MimiEnc.ResHidden")
-            maxSeanetElems = max(maxSeanetElems, resHiddenElems)
-            let nextLen = streamableConvOutLen(inLen: curLen, ksize: st.downsample.kernelSize, stride: st.downsample.stride)
-            let nextElems = try checkedMul(nextLen, st.downsample.outChannels, label: "MimiEnc.DownAct")
-            maxSeanetElems = max(maxSeanetElems, nextElems)
-            stageLens.append((curLen, nextLen))
-            curLen = nextLen
-        }
-        let len25Hz = curLen
-        guard len25Hz > 0, len25Hz <= cfg.maxPositionEmbeddings else {
-            throw Metal4Error.invalidInput(
-                "Mimi encoder 25Hz frame count \(len25Hz) out of bounds [1, \(cfg.maxPositionEmbeddings)]."
-            )
-        }
-        let finalSeanetElems = try checkedMul(len25Hz, cfg.hiddenSize, label: "MimiEnc.FinalAct")
-        maxSeanetElems = max(maxSeanetElems, finalSeanetElems)
-
-        let len12Hz = streamableConvOutLen(
-            inLen: len25Hz,
-            ksize: downsampleConv.kernelSize,
-            stride: downsampleConv.stride
-        )
-        guard len12Hz > 0 else {
-            throw Metal4Error.invalidInput("Mimi encoder produced zero 12.5Hz frames.")
-        }
-
-        // Allocate minimal transient ping-pong & transformer scratch buffers (released on return).
-        let seanetBytes = try checkedFloatBytes(maxSeanetElems, label: "MimiEnc.SeanetAct")
+        let layout = try activationPlan(samples: monoPCM.count)
+        let front = try frontEnd(samples: monoPCM.count, layout: layout, tiled: tiled)
+        let stageLens = layout.stages
+        let len25Hz = layout.transformerRows
+        let len12Hz = layout.codecRows
+        let bytesA = try checkedFloatBytes(front.elementsA, label: "MimiEnc.ActA")
+        let bytesB = try checkedFloatBytes(front.elementsB, label: "MimiEnc.ActB")
         let tfHiddenElems = try checkedMul(len25Hz, cfg.hiddenSize, label: "MimiEnc.TfHidden")
         let tfHiddenBytes = try checkedFloatBytes(tfHiddenElems, label: "MimiEnc.TfHidden")
         let tfFFElems = try checkedMul(len25Hz, cfg.intermediateSize, label: "MimiEnc.TfFF")
@@ -568,8 +556,8 @@ public final class Metal4MimiEncoder {
         }
 
         let pcmBuf = try runtime.makeSharedBuffer(copying: monoPCM, label: "MimiEnc.PCM")
-        let bufA = try runtime.makeSharedBuffer(byteCount: seanetBytes, label: "MimiEnc.ActA")
-        let bufB = try runtime.makeSharedBuffer(byteCount: seanetBytes, label: "MimiEnc.ActB")
+        let bufA = try runtime.makeSharedBuffer(byteCount: bytesA, label: "MimiEnc.ActA")
+        let bufB = try runtime.makeSharedBuffer(byteCount: bytesB, label: "MimiEnc.ActB")
         let tfNormBuf = try runtime.makeSharedBuffer(byteCount: tfHiddenBytes, label: "MimiEnc.TfNorm")
         let tfQBuf = try runtime.makeSharedBuffer(byteCount: tfHiddenBytes, label: "MimiEnc.TfQ")
         let tfKBuf = try runtime.makeSharedBuffer(byteCount: tfHiddenBytes, label: "MimiEnc.TfK")
@@ -586,6 +574,16 @@ public final class Metal4MimiEncoder {
             tfNormBuf, tfQBuf, tfKBuf, tfVBuf, tfKCacheBuf, tfVCacheBuf, tfSDPABuf, tfFFBuf,
             rvqBuf, codesBuf,
         ]
+        let assembled: (any MTLBuffer)?
+        if front.assemblyElements > 0 {
+            let bytes = try checkedFloatBytes(front.assemblyElements, label: "MimiEnc.Join")
+            let join = try runtime.makeSharedBuffer(byteCount: bytes, label: "MimiEnc.Join")
+            tempBuffers.append(join)
+            assembled = join
+        } else {
+            assembled = nil
+        }
+        if let probe { tempBuffers.append(probe.buffer) }
 
         // Pre-record all dispatch parameter structs (64B aligned slots).
         var convParams: [MimiConv1dParams] = []
@@ -633,27 +631,22 @@ public final class Metal4MimiEncoder {
             return idx
         }
 
-        let pInitConv = pushConv(
-            inLen: monoPCM.count,
-            outLen: monoPCM.count,
-            w: initConv,
-            padLeft: initConv.kernelSize - 1,
-            padMode: 0,
-            preElu: false
-        )
-
         struct StageParamIds {
             let res1, res2, down: Int
         }
-        var stageParamIds: [StageParamIds] = []
-        for (idx, st) in seanetStages.enumerated() {
-            let lens = stageLens[idx]
-            stageParamIds.append(StageParamIds(
+        func stageParams(_ idx: Int, _ lens: (inLen: Int, outLen: Int)) -> StageParamIds {
+            let st = seanetStages[idx]
+            return StageParamIds(
                 res1: pushConv(inLen: lens.inLen, outLen: lens.inLen, w: st.res1, padLeft: st.res1.kernelSize - 1, preElu: true),
                 res2: pushConv(inLen: lens.inLen, outLen: lens.inLen, w: st.res2, padLeft: 0, preElu: true, addRes: true),
                 down: pushConv(inLen: lens.inLen, outLen: lens.outLen, w: st.downsample, padLeft: st.downsample.kernelSize - st.downsample.stride, preElu: true)
-            ))
+            )
         }
+        let prefixIds = front.tiles.map { tile in
+            let initial = pushConv(inLen: tile.samples, outLen: tile.samples, w: initConv, padLeft: initConv.kernelSize - 1)
+            return (initial, (0 ..< front.prefixCount).map { stageParams($0, tile.stages[$0]) })
+        }
+        let tailId = assembled == nil ? nil : stageParams(front.prefixCount, stageLens[front.prefixCount])
         let pFinalConv = pushConv(inLen: len25Hz, outLen: len25Hz, w: finalConv, padLeft: finalConv.kernelSize - 1, preElu: true)
         let pDownsample = pushConv(
             inLen: len25Hz,
@@ -725,17 +718,19 @@ public final class Metal4MimiEncoder {
             outBuf: any MTLBuffer,
             resBuf: (any MTLBuffer)? = nil,
             outLen: Int,
-            pIdx: Int
+            pIdx: Int,
+            inputByteOffset: Int = 0
         ) {
-            args.setAddress(inBuf.gpuAddress, index: 0)
+            let input = inBuf.gpuAddress + UInt64(inputByteOffset)
+            args.setAddress(input, index: 0)
             args.setAddress(w.weightAddr, index: 1)
             args.setAddress(w.hasBias ? w.biasAddr : outBuf.gpuAddress, index: 2)
             args.setAddress(outBuf.gpuAddress, index: 3)
             args.setAddress((resBuf ?? outBuf).gpuAddress, index: 4)
             args.setAddress(convParamBuf.gpuAddress + UInt64(pIdx * slotStride), index: 5)
             args.setAddress(outBuf.gpuAddress, index: 6)
-            args.setAddress(inBuf.gpuAddress, index: 7)
-            if let naxPipe = conv1dNaxPipe, outLen >= 32 && w.inChannels >= 64 && w.outChannels >= 64 {
+            args.setAddress(input, index: 7)
+            if useNAX, let naxPipe = conv1dNaxPipe, outLen >= 32 && w.inChannels >= 64 && w.outChannels >= 64 {
                 encoder.setComputePipelineState(naxPipe)
                 encoder.setArgumentTable(args)
                 encoder.dispatchThreadgroups(
@@ -816,27 +811,69 @@ public final class Metal4MimiEncoder {
         try beforeSubmit()
         try runtime.submitAndWait(temporaryBuffers: tempBuffers, retainedBuffers: [mapped.buffer]) { encoder, args in
             // --- Stage 1: SEANet causal encoder ---
-            encConv(encoder, args, inBuf: pcmBuf, w: initConv, outBuf: bufA, outLen: monoPCM.count, pIdx: pInitConv)
             var curBuf: any MTLBuffer = bufA
             var altBuf: any MTLBuffer = bufB
 
-            for (idx, st) in seanetStages.enumerated() {
-                let ids = stageParamIds[idx]
-                let lens = stageLens[idx]
+            func stage(_ idx: Int, _ ids: StageParamIds, tile: FrontEnd.Tile?, step: Int) throws {
+                let st = seanetStages[idx]
+                let lens = tile?.stages[idx] ?? stageLens[idx]
+                func capture(_ buffer: any MTLBuffer, _ op: Int, _ conv: ConvWeights) throws {
+                    if let probe, let tile, idx < 3 {
+                        try probe.capture(encoder, buffer, idx * 3 + op, step * conv.stride, conv.outChannels, tile)
+                    }
+                }
 
                 // Resnet block.1 (preElu, k=3): cur -> alt
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 encConv(encoder, args, inBuf: curBuf, w: st.res1, outBuf: altBuf, outLen: lens.inLen, pIdx: ids.res1)
+                try capture(altBuf, 1, st.res1)
 
                 // Resnet block.3 (preElu, k=1 + residual cur -> cur in place, race-free!)
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 encConv(encoder, args, inBuf: altBuf, w: st.res2, outBuf: curBuf, resBuf: curBuf, outLen: lens.inLen, pIdx: ids.res2)
+                try capture(curBuf, 2, st.res2)
 
                 // Downsample (preElu, k=2*ratio, stride=ratio): cur -> alt
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 encConv(encoder, args, inBuf: curBuf, w: st.downsample, outBuf: altBuf, outLen: lens.outLen, pIdx: ids.down)
+                try capture(altBuf, 3, st.downsample)
 
                 swap(&curBuf, &altBuf)
+            }
+
+            for (tile, ids) in zip(front.tiles, prefixIds) {
+                if assembled != nil { try Task.checkCancellation() }
+                curBuf = bufA
+                altBuf = bufB
+                encConv(
+                    encoder, args, inBuf: pcmBuf, w: initConv, outBuf: curBuf,
+                    outLen: tile.samples, pIdx: ids.0, inputByteOffset: tile.firstSample * 4
+                )
+                try probe?.capture(encoder, curBuf, 0, 1, initConv.outChannels, tile)
+                var step = 1
+                for (idx, params) in ids.1.enumerated() {
+                    try stage(idx, params, tile: tile, step: step)
+                    step *= seanetStages[idx].downsample.stride
+                }
+                if let assembled {
+                    let skip = tile.context / step
+                    let valid = tile.stages[front.prefixCount - 1].outLen - skip
+                    let rowBytes = seanetStages[front.prefixCount - 1].downsample.outChannels * 4
+                    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit, visibilityOptions: .device)
+                    encoder.copy(
+                        sourceBuffer: curBuf, sourceOffset: skip * rowBytes, destinationBuffer: assembled,
+                        destinationOffset: (tile.firstSample + tile.context) / step * rowBytes, size: valid * rowBytes
+                    )
+                    // The next tile reuses both scratch buffers. The full suffix also
+                    // reads and overwrites the joined output in place.
+                    encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch, visibilityOptions: .device)
+                }
+            }
+            if let assembled, let tailId {
+                curBuf = assembled
+                altBuf = bufA
+                try stage(front.prefixCount, tailId, tile: nil, step: FrontEnd.step)
+                altBuf = bufB
             }
 
             // Final SEANet conv (preElu, k=3): cur -> alt
@@ -998,14 +1035,122 @@ public final class Metal4MimiEncoder {
 
     // MARK: - Helpers
 
-    private func streamableConvOutLen(inLen: Int, ksize: Int, stride: Int, dilation: Int = 1) -> Int {
-        let kEff = (ksize - 1) * dilation + 1
-        let paddingTotal = kEff - stride
-        let nframes = max(inLen + paddingTotal - kEff, 0)
-        let nf = Double(nframes) / Double(stride) + 1.0
-        let idealLen = (Int(ceil(nf)) - 1) * stride + kEff - paddingTotal
-        let extra = max(0, idealLen - inLen)
-        return (inLen + paddingTotal + extra - kEff) / stride + 1
+    struct ActivationPlan {
+        let stages: [(inLen: Int, outLen: Int)]
+        let transformerRows: Int
+        let codecRows: Int
+        let elementsA: Int
+        let elementsB: Int
+    }
+
+    /// Cut immediately after the third stride. One row at 200 Hz depends on samples
+    /// [120j - 200, 120j + 119]. Both the core and left context preserve 64-row
+    /// workgroup alignment. Even a one-sample tail retains the original kernel family.
+    struct FrontEnd {
+        static let core = 92_160
+        static let overlap = 7_680
+        static let step = 120
+
+        struct Tile {
+            let firstSample: Int
+            let samples: Int
+            let context: Int
+            let stages: [(inLen: Int, outLen: Int)]
+        }
+
+        let tiles: [Tile]
+        let prefixCount: Int
+        let elementsA: Int
+        let elementsB: Int
+        let assemblyElements: Int
+    }
+
+    func frontEnd(samples: Int, layout: ActivationPlan, tiled: Bool) throws -> FrontEnd {
+        guard tiled, samples > FrontEnd.core,
+              configuration.numFilters == 64, configuration.seanetRatios == [4, 5, 6, 8],
+              configuration.hiddenSize == 512, initConv.kernelSize == 7,
+              seanetStages.allSatisfy({ $0.res1.kernelSize == 3 && $0.res2.kernelSize == 1 &&
+                  $0.downsample.kernelSize == 2 * $0.downsample.stride }) else {
+            return FrontEnd(
+                tiles: [.init(firstSample: 0, samples: samples, context: 0, stages: layout.stages)],
+                prefixCount: seanetStages.count, elementsA: layout.elementsA, elementsB: layout.elementsB,
+                assemblyElements: 0
+            )
+        }
+        let cut = 3
+        let suffix = seanetStages[cut]
+        let rows = layout.stages[cut].inLen
+        let assembly = try checkedMul(rows, suffix.res2.outChannels, label: "MimiEnc.Assembly")
+        var a = max(
+            try checkedMul(rows, suffix.res1.outChannels, label: "MimiEnc.TailResidual"),
+            try checkedMul(layout.transformerRows, suffix.downsample.outChannels, label: "MimiEnc.TailDown"),
+            try checkedMul(layout.codecRows, downsampleConv.outChannels, label: "MimiEnc.TailCodes")
+        )
+        var b = try checkedMul(layout.transformerRows, finalConv.outChannels, label: "MimiEnc.TailFinal")
+        var tiles: [FrontEnd.Tile] = []
+        var copied = 0
+        for first in stride(from: 0, to: samples, by: FrontEnd.core) {
+            let context = first == 0 ? 0 : FrontEnd.overlap
+            let local = min(FrontEnd.core, samples - first) + context
+            let subplan = try activationPlan(samples: local)
+            let valid = subplan.stages[cut].inLen - context / FrontEnd.step
+            guard copied == first / FrontEnd.step, valid > 0, valid <= rows - copied else {
+                throw Metal4Error.invalidInput("Invalid encoder tile range.")
+            }
+            copied += valid
+            a = max(a, subplan.elementsA)
+            b = max(b, subplan.elementsB)
+            tiles.append(.init(firstSample: first - context, samples: local, context: context, stages: subplan.stages))
+        }
+        guard copied == rows else {
+            throw Metal4Error.invalidInput("Incomplete encoder tile coverage.")
+        }
+        return FrontEnd(tiles: tiles, prefixCount: cut, elementsA: a, elementsB: b, assemblyElements: assembly)
+    }
+
+    /// Track the destination of each write in encode. The residual output overwrites
+    /// its input, then downsampling swaps the two roles. Never infer B by halving A.
+    func activationPlan(samples: Int) throws -> ActivationPlan {
+        guard samples > 0, samples <= Int(Int32.max) else {
+            throw Metal4Error.invalidInput("Mimi encoder sample count out of bounds.")
+        }
+        var stages: [(inLen: Int, outLen: Int)] = []
+        stages.reserveCapacity(seanetStages.count)
+        var a = 0, b = 0
+        func write(toA: Bool, rows: Int, channels: Int) throws {
+            let elements = try checkedMul(rows, channels, label: "MimiEnc.Activation")
+            if toA { a = max(a, elements) } else { b = max(b, elements) }
+        }
+        var currentIsA = true
+        var rows = samples
+        try write(toA: true, rows: rows, channels: initConv.outChannels)
+        for stage in seanetStages {
+            let next = Self.downsampledRows(rows, stride: stage.downsample.stride)
+            try write(toA: !currentIsA, rows: rows, channels: stage.res1.outChannels)
+            try write(toA: currentIsA, rows: rows, channels: stage.res2.outChannels)
+            try write(toA: !currentIsA, rows: next, channels: stage.downsample.outChannels)
+            stages.append((rows, next))
+            currentIsA.toggle()
+            rows = next
+        }
+        guard rows > 0, rows <= configuration.maxPositionEmbeddings else {
+            throw Metal4Error.invalidInput("Mimi encoder 25Hz frame count out of bounds.")
+        }
+        // The final convolution writes to the alternate buffer. Transformer residuals
+        // update it in place. Edge-padded downsampling writes the other buffer.
+        try write(toA: !currentIsA, rows: rows, channels: finalConv.outChannels)
+        currentIsA.toggle()
+        let codecRows = Self.downsampledRows(rows, stride: downsampleConv.stride)
+        try write(toA: !currentIsA, rows: codecRows, channels: downsampleConv.outChannels)
+        return ActivationPlan(
+            stages: stages, transformerRows: rows, codecRows: codecRows, elementsA: a, elementsB: b
+        )
+    }
+
+    /// Streamable convolution pads by effective kernel size minus stride, then adds the
+    /// final incomplete stride. The positive output length is exactly ceil(rows / stride).
+    private static func downsampledRows(_ rows: Int, stride: Int) -> Int {
+        (rows - 1) / stride + 1
     }
 
     private func checkedMul(_ a: Int, _ b: Int, label: String) throws -> Int {

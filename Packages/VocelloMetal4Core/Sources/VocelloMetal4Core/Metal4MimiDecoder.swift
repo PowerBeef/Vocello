@@ -46,7 +46,20 @@ public final class Metal4MimiDecoder {
         fileprivate let blockResConv1Hists: [[[Float]]]
         fileprivate let outConvHist: [Float]
 
-        /// Estimated dirty CPU heap footprint of this snapshot in bytes.
+        func measure(_ sizes: inout CloneStorage) {
+            for layer in kCacheData { sizes.add(layer) }
+            for layer in vCacheData { sizes.add(layer) }
+            sizes.add(preConvHist)
+            for hist in upsampleDWHists { sizes.add(hist) }
+            sizes.add(initConvHist)
+            for hist in blockUpsampleContexts { sizes.add(hist) }
+            for block in blockResConv1Hists {
+                for unit in block { sizes.add(unit) }
+            }
+            sizes.add(outConvHist)
+        }
+
+        /// Float payload bytes, excluding spare capacity and array headers.
         public var estimatedByteCount: Int {
             var floatCount = preConvHist.count + initConvHist.count + outConvHist.count
             for layer in kCacheData { floatCount += layer.count }
@@ -1513,6 +1526,24 @@ public final class Metal4MimiDecoder {
             blockResConv1Hists: state.blockResConv1Hists,
             outConvHist: state.outConvHist
         )
+    }
+
+    /// Predict the copy before allocating its K/V arrays. Histories already
+    /// exist, so this creates only a short-lived copy-on-write view.
+    var snapshotPayloadBytes: Int? {
+        guard activePendingStep == nil,
+              (try? runtime.requireEventCompleted(lastSubmittedEvent)) != nil,
+              let state = streamState else { return nil }
+        let frames = min(configuration.slidingWindow ?? state.transformerOffset, state.transformerOffset)
+        let kvDim = configuration.numAttentionHeads * configuration.headDim
+        let kvBytes = frames * kvDim * MemoryLayout<Float>.stride * 2 * state.kCaches.count
+        let histories = StreamingSnapshot(
+            transformerOffset: state.transformerOffset, kCacheData: [], vCacheData: [],
+            preConvHist: state.preConvHist, upsampleDWHists: state.upsampleDWHists,
+            initConvHist: state.initConvHist, blockUpsampleContexts: state.blockUpsampleContexts,
+            blockResConv1Hists: state.blockResConv1Hists, outConvHist: state.outConvHist
+        )
+        return kvBytes + histories.estimatedByteCount
     }
 
     /// Restores a previously captured streaming state snapshot (A-26).

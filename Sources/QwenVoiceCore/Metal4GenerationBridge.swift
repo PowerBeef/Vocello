@@ -222,7 +222,9 @@ final class Metal4SynthesisDiagnostics: Sendable {
     private func recordHistory(_ stage: String, _ rows: Int, _ capacity: Int) {
         #if VOCELLO_INTERNAL_DIAGNOSTICS && (!os(iOS) || QVOICE_DEVICE_DIAGNOSTICS)
         state.withLock { state in
-            if state.historyChanges.count < 32 {
+            let count = state.historyChanges.count
+            // Keep three final slots for the Clone cache totals.
+            if count < 32 || (count < 35 && ["cacheBytes", "snapshotBytes", "prefixHit"].contains(stage)) {
                 state.historyChanges.append("\(stage)/\(rows)/\(capacity)")
             }
         }

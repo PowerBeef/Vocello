@@ -99,10 +99,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   Add `--plan-modes` for the proposed assignment (`788e2a257878`).
   Each mode has 16 challenges and 32 surveillance texts. All ten
   source files span both cohorts. No speech or labels were created.
-- **CI.** [Run 49386253546](https://github.com/PowerBeef/Vocello/actions/runs/49386253546)
-  passed the required check on `c1add0b7`, the tip of the ten-commit push.
+- **CI.** [Run 49397663175](https://github.com/PowerBeef/Vocello/actions/runs/49397663175)
+  passed the required check on `20308a47`, the tip of the five-commit push.
   Both macOS jobs passed. Change routing skipped the website and iOS builds.
-  Later commits need their own CI result. Local verification at `89cdf9ea`
+  Local Mac verification and the unsigned iOS production and diagnostics
+  builds passed at that commit. Later commits need their own CI result.
+  Local verification at `89cdf9ea`
   recorded seven ThreadSanitizer skips. Three require local model fixtures.
   The other four passed in the ordinary Mac suite. The `BKL-102` check
   compares the explicit sanitizer guards with `config/tsan-policy.json`.
@@ -114,7 +116,9 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   All 63 requests completed. The 41 long takes repeated the same
   marked audio. Warm p95 RTF was 0.729. The final ten took 33.3%
   longer than the first ten warm takes. iOS reported a serious thermal
-  state during 22 takes. No further 17 Pro run is queued.
+  state during 22 takes, including all of the final 20. Replay locally with
+  `python3 scripts/ios_endurance_report.py ios-engine-20261214-154712-b110b0e0`.
+  No further 17 Pro run is queued.
   Keep the playback schedule and the public hardware floor. The
   iPhone 15 Pro and a designated regular iPhone 15 still need
   separate physical evidence, including sustained runs, playback,

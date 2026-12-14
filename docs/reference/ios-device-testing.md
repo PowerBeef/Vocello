@@ -7,6 +7,7 @@ sourceOfTruth:
   - Tests/VocelloiOSUITests/VocelloiOSSmokeUITests.swift
   - scripts/ios_device.sh
   - scripts/ios_device_eligibility.py
+  - scripts/ios_endurance_report.py
   - scripts/build_foundation_targets.sh
   - scripts/verify_ios_release_artifacts.py
   - Sources/iOS/IOSDeviceDiagnosticsRunner.swift
@@ -282,6 +283,27 @@ state while the p95 stays under the target. Report both. The app records
 per-take file and PCM digests. The local run retains only the last WAV.
 Compare the same fixture's digests across builds as well. Check model and
 manifest identity before making an exact comparison.
+
+To inspect a retained local run offline, replace `RUN_ID` with its full
+`ios-engine-…` identifier. No phone, model execution or history write is needed.
+
+```sh
+python3 scripts/ios_endurance_report.py RUN_ID
+```
+
+The report checks the final WAV digest and reconstructs the 41 takes from
+the device records and memory samples. It compares them with the saved
+summaries using the current validators. Missing or inconsistent evidence
+returns exit 2. Preserve the original files and check the recording
+revision if the validation rules have changed.
+
+The four blocks count warm takes from 1 through 40. RTF includes telemetry
+sync. Compare mean wall and decode times, time to first chunk, average
+peak process footprint and Metal allocation, and minimum headroom.
+Footprint and Metal allocation overlap. Do not add them. The thermal groups
+use each warm take's worst sampled state. Warning and pressure totals
+include the cold take. A slowdown that coincides with higher thermal
+readings alone cannot establish its cause.
 
 For the proposed lower tier, target warm p95 at or below 0.8 in repeated
 20–30 minute sessions and require positive playback margins. Check actual

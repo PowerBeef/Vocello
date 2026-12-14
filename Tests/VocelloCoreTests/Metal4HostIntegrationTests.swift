@@ -1874,10 +1874,18 @@ for index, row in enumerate(rows):
     /// A legacy merge uses exactly one ASCII space between nonempty fields.
     /// U+0020 cannot occur inside another scalar's UTF-8 representation.
     private func validLegacyMerge(_ line: String) -> Bool {
-        let bytes = line.utf8
-        guard let space = bytes.firstIndex(of: 0x20), space != bytes.startIndex else { return false }
-        let right = bytes[bytes.index(after: space)...]
-        return !right.isEmpty && !right.contains(0x20)
+        var separated = false
+        var hasContent = false
+        for byte in line.utf8 {
+            if byte == 0x20 {
+                guard hasContent, !separated else { return false }
+                separated = true
+                hasContent = false
+            } else {
+                hasContent = true
+            }
+        }
+        return separated && hasContent
     }
 
     private func splitLegacyMerge(_ line: String) -> Bool {

@@ -111,7 +111,9 @@ enum TestMetal4Runtime {
         _ runtime: Metal4Runtime, label: String, arms: [Arm], repeats: Int = 32, pairs: Int = 5,
         characterizeExistingRoutes: Bool = false
     ) throws {
-        precondition(!arms.isEmpty && repeats > 0 && pairs > 0)
+        // Zero timed pairs still checks both dispatch orders. These runs
+        // need no GPU timing or performance evidence in the synthetic lane.
+        precondition(!arms.isEmpty && repeats > 0 && pairs >= 0)
         var reference: [Data]?
         var perRoute = [[Data]?](repeating: nil, count: arms.count)
         var incompatible = Set<Int>()
@@ -129,7 +131,9 @@ enum TestMetal4Runtime {
                 for output in arm.outputs { _ = unsafe memset(output.contents(), 0xFF, output.length) }
                 var ids = Set<ObjectIdentifier>()
                 let buffers = arm.passes.flatMap(\.buffers).filter { ids.insert(ObjectIdentifier($0)).inserted }
-                let profile = Metal4SubmissionProfile(originUptime: ProcessInfo.processInfo.systemUptime, sampleFrames: false)
+                let profile = pairs == 0 ? nil : Metal4SubmissionProfile(
+                    originUptime: ProcessInfo.processInfo.systemUptime, sampleFrames: false
+                )
                 try runtime.observingBuffers(nil, timing: profile) {
                     try runtime.submitAndWait(temporaryBuffers: buffers) { command, table in
                         var first = true
@@ -152,12 +156,14 @@ enum TestMetal4Runtime {
                         }
                     }
                 }
-                let samples = profile.snapshot().submissions
-                guard samples.count == 1 else { return XCTFail("Expected one submission for \(label) \(arm.name)") }
-                let sample = try XCTUnwrap(samples.first)
-                let elapsed = try XCTUnwrap(sample.gpuEndMS) - XCTUnwrap(sample.gpuStartMS)
-                guard elapsed.isFinite, elapsed > 0 else { return XCTFail("Invalid GPU duration for \(label) \(arm.name)") }
-                if round > 1 { durations[index].append(elapsed * 1_000 / Double(repeats)) }
+                if let profile {
+                    let samples = profile.snapshot().submissions
+                    guard samples.count == 1 else { return XCTFail("Expected one submission for \(label) \(arm.name)") }
+                    let sample = try XCTUnwrap(samples.first)
+                    let elapsed = try XCTUnwrap(sample.gpuEndMS) - XCTUnwrap(sample.gpuStartMS)
+                    guard elapsed.isFinite, elapsed > 0 else { return XCTFail("Invalid GPU duration for \(label) \(arm.name)") }
+                    if round > 1 { durations[index].append(elapsed * 1_000 / Double(repeats)) }
+                }
                 let result = arm.outputs.map { buffer in
                     unsafe Data(bytes: buffer.contents(), count: buffer.length)
                 }
@@ -193,6 +199,7 @@ enum TestMetal4Runtime {
                 }
             }
         }
+        guard pairs > 0 else { return }
         for (i, arm) in arms.enumerated() {
             let bytes = arm.passes.map { $0.state.staticThreadgroupMemoryLength }
             writeRecord("[GPU_TRIAL] \(label) \(arm.name) equal=\(!incompatible.contains(i)) static=\(bytes) microseconds=\(durations[i])")

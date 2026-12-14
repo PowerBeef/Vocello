@@ -556,7 +556,8 @@ inline uint swiz_q8(uint idx4) { return idx4 ^ ((idx4 >> 3) & 3u); }
 
 // Fused RMSNorm + Q4/Q8 Q/K/V GEMV for M=1..4 decode (hiddenSize <= 2048).
 // Low-register 1 output/sg (8 rows/TG) to preserve high GPU occupancy alongside 8.5 KB TG SRAM.
-kernel void vocello_talker_rmsnorm_qkv_gemv_f32(
+template<uint ColumnsPerSIMD>
+kernel void talker_rmsnorm_qkv_gemv(
     device const float* x [[buffer(0)]],
     device const void* normW [[buffer(1)]],
     device const uint32_t* qW [[buffer(2)]],
@@ -582,7 +583,6 @@ kernel void vocello_talker_rmsnorm_qkv_gemv_f32(
     const uint inF = p.inFeatures;
     const uint inF4 = inF >> 2;
     const uint totalOut = p.qOutFeatures + p.kOutFeatures + p.vOutFeatures;
-    const uint gOutIdx = tgid.x * 8u + sgid;
     const bool isQ8 = (p.flags & 2u) != 0u;
     const bool normIsBF16 = (p.flags & 1u) != 0u;
 
@@ -647,79 +647,101 @@ kernel void vocello_talker_rmsnorm_qkv_gemv_f32(
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    if (gOutIdx >= totalOut) return;
+    // Reuse the same normalized row. Each column retains its own complete
+    // dot product and SIMD reduction, including the last partial group.
+    #pragma unroll
+    for (uint i = 0; i < ColumnsPerSIMD; ++i) {
+        const uint gOutIdx = (tgid.x * ColumnsPerSIMD + i) * 8u + sgid;
+        if (gOutIdx >= totalOut) return;
 
-    device const uint32_t* wPtr;
-    device const bfloat* sPtr;
-    device const bfloat* bPtr;
-    device float* dstPtr;
-    uint localIdx;
-    uint dstStride;
-    if (gOutIdx < p.qOutFeatures) {
-        localIdx = gOutIdx;
-        wPtr = qW; sPtr = qS; bPtr = qB; dstPtr = qOut; dstStride = p.qOutFeatures;
-    } else if (gOutIdx < p.qOutFeatures + p.kOutFeatures) {
-        localIdx = gOutIdx - p.qOutFeatures;
-        wPtr = kW; sPtr = kS; bPtr = kB; dstPtr = kOut; dstStride = p.kOutFeatures;
-    } else {
-        localIdx = gOutIdx - p.qOutFeatures - p.kOutFeatures;
-        wPtr = vW; sPtr = vS; bPtr = vB; dstPtr = vOut; dstStride = p.vOutFeatures;
-    }
-
-    uint numGroups = inF / p.groupSize;
-    device const bfloat* sRow = sPtr + uint64_t(localIdx) * uint64_t(numGroups);
-    device const bfloat* bRow = bPtr + uint64_t(localIdx) * uint64_t(numGroups);
-    float sum = 0.0f;
-
-    if (isQ8) {
-        uint packedCols = inF >> 2;
-        device const packed_uint4* wRow4 = (device const packed_uint4*)(wPtr + uint64_t(localIdx) * uint64_t(packedCols));
-        uint blocks = packedCols >> 2;
-        uint blockShift = (p.groupSize == 64u) ? 2u : 1u;
-        for (uint blk = lane; blk < blocks; blk += 32u) {
-            uint groupIdx = blk >> blockShift;
-            float sc = float(sRow[groupIdx]);
-            float bi = float(bRow[groupIdx]);
-            uint4 w4 = uint4(wRow4[blk]);
-            uint base4 = blk << 2;
-            uint sw = (blk >> 1) & 3u;
-            float qDot = 0.0f;
-            qDot += dot(xNorm4[base4 | (0u ^ sw)], unpack_q8_word(w4.x));
-            qDot += dot(xNorm4[base4 | (1u ^ sw)], unpack_q8_word(w4.y));
-            qDot += dot(xNorm4[base4 | (2u ^ sw)], unpack_q8_word(w4.z));
-            qDot += dot(xNorm4[base4 | (3u ^ sw)], unpack_q8_word(w4.w));
-            sum += qDot * sc + xBlkSum[blk] * bi;
+        device const uint32_t* wPtr;
+        device const bfloat* sPtr;
+        device const bfloat* bPtr;
+        device float* dstPtr;
+        uint localIdx;
+        uint dstStride;
+        if (gOutIdx < p.qOutFeatures) {
+            localIdx = gOutIdx;
+            wPtr = qW; sPtr = qS; bPtr = qB; dstPtr = qOut; dstStride = p.qOutFeatures;
+        } else if (gOutIdx < p.qOutFeatures + p.kOutFeatures) {
+            localIdx = gOutIdx - p.qOutFeatures;
+            wPtr = kW; sPtr = kS; bPtr = kB; dstPtr = kOut; dstStride = p.kOutFeatures;
+        } else {
+            localIdx = gOutIdx - p.qOutFeatures - p.kOutFeatures;
+            wPtr = vW; sPtr = vS; bPtr = vB; dstPtr = vOut; dstStride = p.vOutFeatures;
         }
-    } else {
-        uint packedCols = inF >> 3;
-        device const packed_uint4* wRow4 = (device const packed_uint4*)(wPtr + uint64_t(localIdx) * uint64_t(packedCols));
-        uint blocks = packedCols >> 2;
-        uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
-        for (uint blk = lane; blk < blocks; blk += 32u) {
-            uint groupIdx = blk >> blockShift;
-            float sc = float(sRow[groupIdx]);
-            float bi = float(bRow[groupIdx]);
-            uint4 w4 = uint4(wRow4[blk]);
-            uint base4 = blk << 3;
-            uint sw = blk & 7u;
-            float qDot = 0.0f;
-            float4 q0, q1;
-            unpack_q4_word(w4.x, q0, q1);
-            qDot += dot(xNorm4[base4 | (0u ^ sw)], q0) + dot(xNorm4[base4 | (1u ^ sw)], q1);
-            unpack_q4_word(w4.y, q0, q1);
-            qDot += dot(xNorm4[base4 | (2u ^ sw)], q0) + dot(xNorm4[base4 | (3u ^ sw)], q1);
-            unpack_q4_word(w4.z, q0, q1);
-            qDot += dot(xNorm4[base4 | (4u ^ sw)], q0) + dot(xNorm4[base4 | (5u ^ sw)], q1);
-            unpack_q4_word(w4.w, q0, q1);
-            qDot += dot(xNorm4[base4 | (6u ^ sw)], q0) + dot(xNorm4[base4 | (7u ^ sw)], q1);
-            sum += qDot * sc + xBlkSum[blk] * bi;
+
+        uint numGroups = inF / p.groupSize;
+        device const bfloat* sRow = sPtr + uint64_t(localIdx) * uint64_t(numGroups);
+        device const bfloat* bRow = bPtr + uint64_t(localIdx) * uint64_t(numGroups);
+        float sum = 0.0f;
+
+        if (isQ8) {
+            uint packedCols = inF >> 2;
+            device const packed_uint4* wRow4 = (device const packed_uint4*)(wPtr + uint64_t(localIdx) * uint64_t(packedCols));
+            uint blocks = packedCols >> 2;
+            uint blockShift = (p.groupSize == 64u) ? 2u : 1u;
+            for (uint blk = lane; blk < blocks; blk += 32u) {
+                uint groupIdx = blk >> blockShift;
+                float sc = float(sRow[groupIdx]);
+                float bi = float(bRow[groupIdx]);
+                uint4 w4 = uint4(wRow4[blk]);
+                uint base4 = blk << 2;
+                uint sw = (blk >> 1) & 3u;
+                float qDot = 0.0f;
+                qDot += dot(xNorm4[base4 | (0u ^ sw)], unpack_q8_word(w4.x));
+                qDot += dot(xNorm4[base4 | (1u ^ sw)], unpack_q8_word(w4.y));
+                qDot += dot(xNorm4[base4 | (2u ^ sw)], unpack_q8_word(w4.z));
+                qDot += dot(xNorm4[base4 | (3u ^ sw)], unpack_q8_word(w4.w));
+                sum += qDot * sc + xBlkSum[blk] * bi;
+            }
+        } else {
+            uint packedCols = inF >> 3;
+            device const packed_uint4* wRow4 = (device const packed_uint4*)(wPtr + uint64_t(localIdx) * uint64_t(packedCols));
+            uint blocks = packedCols >> 2;
+            uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
+            for (uint blk = lane; blk < blocks; blk += 32u) {
+                uint groupIdx = blk >> blockShift;
+                float sc = float(sRow[groupIdx]);
+                float bi = float(bRow[groupIdx]);
+                uint4 w4 = uint4(wRow4[blk]);
+                uint base4 = blk << 3;
+                uint sw = blk & 7u;
+                float qDot = 0.0f;
+                float4 q0, q1;
+                unpack_q4_word(w4.x, q0, q1);
+                qDot += dot(xNorm4[base4 | (0u ^ sw)], q0) + dot(xNorm4[base4 | (1u ^ sw)], q1);
+                unpack_q4_word(w4.y, q0, q1);
+                qDot += dot(xNorm4[base4 | (2u ^ sw)], q0) + dot(xNorm4[base4 | (3u ^ sw)], q1);
+                unpack_q4_word(w4.z, q0, q1);
+                qDot += dot(xNorm4[base4 | (4u ^ sw)], q0) + dot(xNorm4[base4 | (5u ^ sw)], q1);
+                unpack_q4_word(w4.w, q0, q1);
+                qDot += dot(xNorm4[base4 | (6u ^ sw)], q0) + dot(xNorm4[base4 | (7u ^ sw)], q1);
+                sum += qDot * sc + xBlkSum[blk] * bi;
+            }
         }
-    }
-    sum = simd_sum(sum);
-    if (lane == 0u) {
-        dstPtr[uint64_t(row) * uint64_t(dstStride) + uint64_t(localIdx)] = sum;
+        sum = simd_sum(sum);
+        if (lane == 0u) {
+            dstPtr[uint64_t(row) * uint64_t(dstStride) + uint64_t(localIdx)] = sum;
+        }
     }
 }
+
+template [[host_name("vocello_talker_rmsnorm_qkv_gemv_f32")]]
+kernel void talker_rmsnorm_qkv_gemv<1>(
+    device const float*, device const void*, device const uint32_t*, device const bfloat*,
+    device const bfloat*, device const uint32_t*, device const bfloat*, device const bfloat*,
+    device const uint32_t*, device const bfloat*, device const bfloat*, device float*,
+    device float*, device float*, constant TalkerFusedQKVParams&, uint2, uint, uint, uint
+);
+
+template [[host_name("vocello_talker_rmsnorm_qkv_gemv_f32_two")]]
+kernel void talker_rmsnorm_qkv_gemv<2>(
+    device const float*, device const void*, device const uint32_t*, device const bfloat*,
+    device const bfloat*, device const uint32_t*, device const bfloat*, device const bfloat*,
+    device const uint32_t*, device const bfloat*, device const bfloat*, device float*,
+    device float*, device float*, constant TalkerFusedQKVParams&, uint2, uint, uint, uint
+);
 
 // Weight-sharing R=2 Fused RMSNorm + Q/K/V GEMV for CodePredictor Pass 0 (sLen == 2, inFeatures <= 1024).
 kernel void vocello_talker_rmsnorm_qkv_gemv_r2_f32(
@@ -918,7 +940,8 @@ kernel void vocello_talker_rmsnorm_qkv_gemv_r2_f32(
 }
 
 // Fused RMSNorm + Q4 Gate + Up + SwiGLU GEMV for M=1..4 decode (hiddenSize <= 2048).
-kernel void vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32(
+template<uint ColumnsPerSIMD>
+kernel void talker_rmsnorm_q4_gate_up_swiglu_gemv(
     device const float* x [[buffer(0)]],
     device const void* normW [[buffer(1)]],
     device const uint32_t* gateW [[buffer(2)]],
@@ -938,7 +961,6 @@ kernel void vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32(
     if (row >= p.rows) return;
     const uint inF = p.inFeatures;
     const uint inF4 = inF >> 2;
-    const uint outIdx = tgid.x * 8u + sgid;
 
     threadgroup float4 xNorm4[512];
     threadgroup float* xNorm = (threadgroup float*)xNorm4;
@@ -989,65 +1011,85 @@ kernel void vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32(
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    if (outIdx >= p.outFeatures) return;
+    // Reuse the same normalized row. Each column retains its own complete
+    // dot product and SIMD reduction, including the last partial group.
+    #pragma unroll
+    for (uint i = 0; i < ColumnsPerSIMD; ++i) {
+        const uint outIdx = (tgid.x * ColumnsPerSIMD + i) * 8u + sgid;
+        if (outIdx >= p.outFeatures) return;
 
-    uint packedCols = inF >> 3;
-    uint numGroups = inF / p.groupSize;
-    uint64_t wOff = uint64_t(outIdx) * uint64_t(packedCols);
-    uint64_t gOff = uint64_t(outIdx) * uint64_t(numGroups);
+        uint packedCols = inF >> 3;
+        uint numGroups = inF / p.groupSize;
+        uint64_t wOff = uint64_t(outIdx) * uint64_t(packedCols);
+        uint64_t gOff = uint64_t(outIdx) * uint64_t(numGroups);
 
-    device const packed_uint4* gwRow4 = (device const packed_uint4*)(gateW + wOff);
-    device const bfloat* gsRow = gateS + gOff;
-    device const bfloat* gbRow = gateB + gOff;
-    device const packed_uint4* uwRow4 = (device const packed_uint4*)(upW + wOff);
-    device const bfloat* usRow = upS + gOff;
-    device const bfloat* ubRow = upB + gOff;
+        device const packed_uint4* gwRow4 = (device const packed_uint4*)(gateW + wOff);
+        device const bfloat* gsRow = gateS + gOff;
+        device const bfloat* gbRow = gateB + gOff;
+        device const packed_uint4* uwRow4 = (device const packed_uint4*)(upW + wOff);
+        device const bfloat* usRow = upS + gOff;
+        device const bfloat* ubRow = upB + gOff;
 
-    float gSum = 0.0f;
-    float uSum = 0.0f;
-    uint blocks = packedCols >> 2;
-    uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
-    for (uint blk = lane; blk < blocks; blk += 32u) {
-        uint groupIdx = blk >> blockShift;
-        float gsc = float(gsRow[groupIdx]);
-        float gbi = float(gbRow[groupIdx]);
-        float usc = float(usRow[groupIdx]);
-        float ubi = float(ubRow[groupIdx]);
-        uint4 gw4 = uint4(gwRow4[blk]);
-        uint4 uw4 = uint4(uwRow4[blk]);
-        uint base4 = blk << 3;
-        uint sw = blk & 7u;
+        float gSum = 0.0f;
+        float uSum = 0.0f;
+        uint blocks = packedCols >> 2;
+        uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
+        for (uint blk = lane; blk < blocks; blk += 32u) {
+            uint groupIdx = blk >> blockShift;
+            float gsc = float(gsRow[groupIdx]);
+            float gbi = float(gbRow[groupIdx]);
+            float usc = float(usRow[groupIdx]);
+            float ubi = float(ubRow[groupIdx]);
+            uint4 gw4 = uint4(gwRow4[blk]);
+            uint4 uw4 = uint4(uwRow4[blk]);
+            uint base4 = blk << 3;
+            uint sw = blk & 7u;
 
-        float gDot = 0.0f;
-        float uDot = 0.0f;
-        float4 x0, x1r, q0, q1;
+            float gDot = 0.0f;
+            float uDot = 0.0f;
+            float4 x0, x1r, q0, q1;
 
-        x0 = xNorm4[base4 | (0u ^ sw)]; x1r = xNorm4[base4 | (1u ^ sw)];
-        unpack_q4_word(gw4.x, q0, q1); gDot += dot(x0, q0) + dot(x1r, q1);
-        unpack_q4_word(uw4.x, q0, q1); uDot += dot(x0, q0) + dot(x1r, q1);
+            x0 = xNorm4[base4 | (0u ^ sw)]; x1r = xNorm4[base4 | (1u ^ sw)];
+            unpack_q4_word(gw4.x, q0, q1); gDot += dot(x0, q0) + dot(x1r, q1);
+            unpack_q4_word(uw4.x, q0, q1); uDot += dot(x0, q0) + dot(x1r, q1);
 
-        x0 = xNorm4[base4 | (2u ^ sw)]; x1r = xNorm4[base4 | (3u ^ sw)];
-        unpack_q4_word(gw4.y, q0, q1); gDot += dot(x0, q0) + dot(x1r, q1);
-        unpack_q4_word(uw4.y, q0, q1); uDot += dot(x0, q0) + dot(x1r, q1);
+            x0 = xNorm4[base4 | (2u ^ sw)]; x1r = xNorm4[base4 | (3u ^ sw)];
+            unpack_q4_word(gw4.y, q0, q1); gDot += dot(x0, q0) + dot(x1r, q1);
+            unpack_q4_word(uw4.y, q0, q1); uDot += dot(x0, q0) + dot(x1r, q1);
 
-        x0 = xNorm4[base4 | (4u ^ sw)]; x1r = xNorm4[base4 | (5u ^ sw)];
-        unpack_q4_word(gw4.z, q0, q1); gDot += dot(x0, q0) + dot(x1r, q1);
-        unpack_q4_word(uw4.z, q0, q1); uDot += dot(x0, q0) + dot(x1r, q1);
+            x0 = xNorm4[base4 | (4u ^ sw)]; x1r = xNorm4[base4 | (5u ^ sw)];
+            unpack_q4_word(gw4.z, q0, q1); gDot += dot(x0, q0) + dot(x1r, q1);
+            unpack_q4_word(uw4.z, q0, q1); uDot += dot(x0, q0) + dot(x1r, q1);
 
-        x0 = xNorm4[base4 | (6u ^ sw)]; x1r = xNorm4[base4 | (7u ^ sw)];
-        unpack_q4_word(gw4.w, q0, q1); gDot += dot(x0, q0) + dot(x1r, q1);
-        unpack_q4_word(uw4.w, q0, q1); uDot += dot(x0, q0) + dot(x1r, q1);
+            x0 = xNorm4[base4 | (6u ^ sw)]; x1r = xNorm4[base4 | (7u ^ sw)];
+            unpack_q4_word(gw4.w, q0, q1); gDot += dot(x0, q0) + dot(x1r, q1);
+            unpack_q4_word(uw4.w, q0, q1); uDot += dot(x0, q0) + dot(x1r, q1);
 
-        float xsBlk = xBlkSum[blk];
-        gSum += gDot * gsc + xsBlk * gbi;
-        uSum += uDot * usc + xsBlk * ubi;
-    }
-    gSum = simd_sum(gSum);
-    uSum = simd_sum(uSum);
-    if (lane == 0u) {
-        y[uint64_t(row) * uint64_t(p.outFeatures) + uint64_t(outIdx)] = talker_silu(gSum) * uSum;
+            float xsBlk = xBlkSum[blk];
+            gSum += gDot * gsc + xsBlk * gbi;
+            uSum += uDot * usc + xsBlk * ubi;
+        }
+        gSum = simd_sum(gSum);
+        uSum = simd_sum(uSum);
+        if (lane == 0u) {
+            y[uint64_t(row) * uint64_t(p.outFeatures) + uint64_t(outIdx)] = talker_silu(gSum) * uSum;
+        }
     }
 }
+
+template [[host_name("vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32")]]
+kernel void talker_rmsnorm_q4_gate_up_swiglu_gemv<1>(
+    device const float*, device const void*, device const uint32_t*, device const bfloat*,
+    device const bfloat*, device const uint32_t*, device const bfloat*, device const bfloat*,
+    device float*, constant TalkerFusedGateUpParams&, uint2, uint, uint, uint
+);
+
+template [[host_name("vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32_two")]]
+kernel void talker_rmsnorm_q4_gate_up_swiglu_gemv<2>(
+    device const float*, device const void*, device const uint32_t*, device const bfloat*,
+    device const bfloat*, device const uint32_t*, device const bfloat*, device const bfloat*,
+    device float*, constant TalkerFusedGateUpParams&, uint2, uint, uint, uint
+);
 
 // Weight-sharing R=2 Fused RMSNorm + Q4 Gate + Up + SwiGLU GEMV for CodePredictor Pass 0 (sLen == 2, inFeatures <= 1024).
 kernel void vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_r2_f32(
@@ -1219,7 +1261,8 @@ kernel void vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_r2_f32(
 }
 
 // Fused RMSNorm + Q4 single-row/multi-row GEMV for M=1..4 decode (inFeatures <= 2048, no additive bias).
-kernel void vocello_talker_rmsnorm_q4_gemv_f32(
+template<uint ColumnsPerSIMD>
+kernel void talker_rmsnorm_q4_gemv(
     device const float* x [[buffer(0)]],
     device const void* normW [[buffer(1)]],
     device const uint32_t* wPacked [[buffer(2)]],
@@ -1236,7 +1279,6 @@ kernel void vocello_talker_rmsnorm_q4_gemv_f32(
     if (row >= p.rows) return;
     const uint inF = p.inFeatures;
     const uint inF4 = inF >> 2;
-    const uint outIdx = tgid.x * 8u + sgid;
 
     threadgroup float4 xNorm4[512];
     threadgroup float* xNorm = (threadgroup float*)xNorm4;
@@ -1287,41 +1329,61 @@ kernel void vocello_talker_rmsnorm_q4_gemv_f32(
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    if (outIdx >= p.outFeatures) return;
+    // Reuse the same normalized row. Each column retains its own complete
+    // dot product and SIMD reduction, including the last partial group.
+    #pragma unroll
+    for (uint i = 0; i < ColumnsPerSIMD; ++i) {
+        const uint outIdx = (tgid.x * ColumnsPerSIMD + i) * 8u + sgid;
+        if (outIdx >= p.outFeatures) return;
 
-    uint packedCols = inF >> 3;
-    uint numGroups = inF / p.groupSize;
-    device const packed_uint4* wRow4 = (device const packed_uint4*)(wPacked + uint64_t(outIdx) * uint64_t(packedCols));
-    device const bfloat* sRow = scales + uint64_t(outIdx) * uint64_t(numGroups);
-    device const bfloat* bRow = biases + uint64_t(outIdx) * uint64_t(numGroups);
+        uint packedCols = inF >> 3;
+        uint numGroups = inF / p.groupSize;
+        device const packed_uint4* wRow4 = (device const packed_uint4*)(wPacked + uint64_t(outIdx) * uint64_t(packedCols));
+        device const bfloat* sRow = scales + uint64_t(outIdx) * uint64_t(numGroups);
+        device const bfloat* bRow = biases + uint64_t(outIdx) * uint64_t(numGroups);
 
-    float sum = 0.0f;
-    uint blocks = packedCols >> 2;
-    uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
-    for (uint blk = lane; blk < blocks; blk += 32u) {
-        uint groupIdx = blk >> blockShift;
-        float sc = float(sRow[groupIdx]);
-        float bi = float(bRow[groupIdx]);
-        uint4 w4 = uint4(wRow4[blk]);
-        uint base4 = blk << 3;
-        uint sw = blk & 7u;
-        float qDot = 0.0f;
-        float4 q0, q1;
-        unpack_q4_word(w4.x, q0, q1);
-        qDot += dot(xNorm4[base4 | (0u ^ sw)], q0) + dot(xNorm4[base4 | (1u ^ sw)], q1);
-        unpack_q4_word(w4.y, q0, q1);
-        qDot += dot(xNorm4[base4 | (2u ^ sw)], q0) + dot(xNorm4[base4 | (3u ^ sw)], q1);
-        unpack_q4_word(w4.z, q0, q1);
-        qDot += dot(xNorm4[base4 | (4u ^ sw)], q0) + dot(xNorm4[base4 | (5u ^ sw)], q1);
-        unpack_q4_word(w4.w, q0, q1);
-        qDot += dot(xNorm4[base4 | (6u ^ sw)], q0) + dot(xNorm4[base4 | (7u ^ sw)], q1);
-        sum += qDot * sc + xBlkSum[blk] * bi;
-    }
-    sum = simd_sum(sum);
-    if (lane == 0u) {
-        y[uint64_t(row) * uint64_t(p.outFeatures) + uint64_t(outIdx)] = sum;
+        float sum = 0.0f;
+        uint blocks = packedCols >> 2;
+        uint blockShift = (p.groupSize == 64u) ? 1u : 0u;
+        for (uint blk = lane; blk < blocks; blk += 32u) {
+            uint groupIdx = blk >> blockShift;
+            float sc = float(sRow[groupIdx]);
+            float bi = float(bRow[groupIdx]);
+            uint4 w4 = uint4(wRow4[blk]);
+            uint base4 = blk << 3;
+            uint sw = blk & 7u;
+            float qDot = 0.0f;
+            float4 q0, q1;
+            unpack_q4_word(w4.x, q0, q1);
+            qDot += dot(xNorm4[base4 | (0u ^ sw)], q0) + dot(xNorm4[base4 | (1u ^ sw)], q1);
+            unpack_q4_word(w4.y, q0, q1);
+            qDot += dot(xNorm4[base4 | (2u ^ sw)], q0) + dot(xNorm4[base4 | (3u ^ sw)], q1);
+            unpack_q4_word(w4.z, q0, q1);
+            qDot += dot(xNorm4[base4 | (4u ^ sw)], q0) + dot(xNorm4[base4 | (5u ^ sw)], q1);
+            unpack_q4_word(w4.w, q0, q1);
+            qDot += dot(xNorm4[base4 | (6u ^ sw)], q0) + dot(xNorm4[base4 | (7u ^ sw)], q1);
+            sum += qDot * sc + xBlkSum[blk] * bi;
+        }
+        sum = simd_sum(sum);
+        if (lane == 0u) {
+            y[uint64_t(row) * uint64_t(p.outFeatures) + uint64_t(outIdx)] = sum;
+        }
     }
 }
+
+template [[host_name("vocello_talker_rmsnorm_q4_gemv_f32")]]
+kernel void talker_rmsnorm_q4_gemv<1>(
+    device const float*, device const void*, device const uint32_t*, device const bfloat*,
+    device const bfloat*, device float*, constant TalkerFusedGateUpParams&, uint2, uint, uint,
+    uint
+);
+
+template [[host_name("vocello_talker_rmsnorm_q4_gemv_f32_two")]]
+kernel void talker_rmsnorm_q4_gemv<2>(
+    device const float*, device const void*, device const uint32_t*, device const bfloat*,
+    device const bfloat*, device float*, constant TalkerFusedGateUpParams&, uint2, uint, uint,
+    uint
+);
 
 // Single-dispatch sum of all 16 codec embeddings (talker.codec_embedding[c0] + sum cp.codec_embedding[i][c_{i+1}]).
 kernel void vocello_talker_sum_codec_embeds_f32(

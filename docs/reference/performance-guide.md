@@ -152,6 +152,14 @@ write the following embedding. Other policies, batches and the Talker
 retain the general sampler. Keep the installed predictor replay and both
 registered output panels when checking a change to this path.
 
+For the 1,024-wide Q4 Code Predictor, the Apple10 single-row trial computes
+two independent columns per SIMD group after normalizing once per threadgroup.
+It covers 2,048/1,024/1,024 Q/K/V rows, 3,072 gate and up rows and the
+2,048-token output head with quantization groups of 64. The first pass
+keeps the original two-row pipeline. Other shapes, the Talker, batches
+and devices without all three optional pipelines retain their prior route.
+The synthetic suite checks both dispatch orders and partial column groups.
+
 ### Compute and batching
 
 The [Talker](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift)

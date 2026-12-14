@@ -489,6 +489,16 @@ public final class Metal4Runtime {
         Metal4MemorySnapshot.capture(device: device)
     }
 
+    /// Keep required pipelines strict. An unavailable optional family must
+    /// fall back as a unit, without hiding cancellation or unrelated errors.
+    static func optionalPipelines<T>(_ make: () throws -> T) throws -> T? {
+        do {
+            return try make()
+        } catch Metal4Error.pipelineCreationFailed, Metal4Error.missingShaderFunction {
+            return nil
+        }
+    }
+
     public func pipeline(named name: String) throws -> any MTLComputePipelineState {
         if let cached = pipelines[name] {
             return cached

@@ -20,13 +20,14 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 21 of 40.** On Apple10 and newer, compare exact rank
-  selection in the single-row Code Predictor against `c76f1415`. Check all
-  15 passes, sampled groups, stream boundaries, EOS, marked audio and
-  full-request speed. Keep other policies and families on the general path.
-  Items 22–27 have test-only alternatives. Items 28–40 cover streaming
-  history, startup, preview, weight mapping, batching and physical devices.
-  Ask for a fresh wireless testing window before using a phone.
+- **Metal 4 item 22 of 40.** Compare sharing a normalized input across two
+  outputs per SIMD group against `2b5867c5`. Limit the trial to Apple10 and
+  newer, single-row Code Predictor Q4 shapes with group size 64. Keep the
+  initial two-row pass, the Talker and batch routes unchanged. Verify
+  identical codes, EOS, audio and timing in full requests before adoption.
+  Items 23–27 have test-only alternatives. Streaming history, startup,
+  playback, mapped weights, batching and device validation follow.
+  Ask for a new wireless testing window before using a phone.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -256,6 +257,17 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   The repeat package run `tJ9pMti7` passed 96/96. In both runs the isolated
   top-50 draw and embedding took about 10 µs versus 69 µs. This comparison
   covers a single operation with hot weights.
+- **Item 21, single-row predictor.** Keep the Apple10 top-50 specialization
+  in `2b5867c5` for device and panel verification. In `8b6X6EB0`, 98 tests
+  passed. All 76 code groups and six PCM schedules matched the original
+  replay. Per-frame predictor time fell from 7.99 to 6.95 ms at the upper
+  median. All 66 ordinary and feedback requests matched. Against `c76f1415`
+  the three ordinary runs took 5.26%, 5.59% and 1.08% less wall time at the
+  paired median. The three instrumented runs used 7.03%, 4.36% and 4.72%
+  less GPU time per frame. First audio was mixed. The 29-request matrix
+  matched all stage fingerprints. The three long Clone requests matched both
+  ordinary and instrumented controls (721, 721 and 761 frames). Ordinary
+  wall time dropped by 3.8–5.3% with unchanged observed Metal peaks.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

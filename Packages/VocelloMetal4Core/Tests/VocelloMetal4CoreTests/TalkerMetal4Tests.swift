@@ -319,23 +319,6 @@ final class TalkerMetal4Tests: XCTestCase {
     private typealias Pass = TestMetal4Runtime.Pass
     private typealias Arm = TestMetal4Runtime.Arm
 
-    /// Each SIMD group processes a second independent output. Extract only
-    /// the post-barrier body so the production reduction and input order stay intact.
-    private static func pairedColumns(_ name: String, in source: String) throws -> String {
-        let raw = try TestMetal4Runtime.kernel(name, in: source)
-        let index = name.contains("qkv") ? "gOutIdx" : "outIdx"
-        let declaration = "const uint \(index) = tgid.x * 8u + sgid;"
-        let prefix = try XCTUnwrap(raw.range(of: declaration))
-        let gate = try XCTUnwrap(raw.range(of: "if (\(index) >= "))
-        let body = raw[gate.lowerBound...].dropLast()
-        XCTAssertFalse(body.contains("threadgroup_barrier"))
-        return raw[..<prefix.lowerBound].replacingOccurrences(of: name, with: name + "_two")
-            + String(raw[prefix.upperBound ..< gate.lowerBound])
-            + "\n#pragma unroll\nfor (uint o=0; o<2; o++) {\n"
-            + "const uint \(index) = tgid.x * 16u + sgid + o * 8u;\n"
-            + String(body) + "\n}\n}\n"
-    }
-
     private func bf16(_ values: [Float]) -> [UInt16] {
         values.map { UInt16(truncatingIfNeeded: $0.bitPattern >> 16) }
     }
@@ -358,15 +341,21 @@ final class TalkerMetal4Tests: XCTestCase {
         ]
     }
 
+    func testPairedNormalizedProjectionsMatchSingleColumnsIncludingTails() throws {
+        try compareNormalizedProjections(measure: false)
+    }
+
     func testPhase0MicrobenchNormalizationReuse() throws {
+        try compareNormalizedProjections(measure: true)
+    }
+
+    private func compareNormalizedProjections(measure: Bool) throws {
         let names = [
             "vocello_talker_rmsnorm_qkv_gemv_f32",
             "vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32",
             "vocello_talker_rmsnorm_q4_gemv_f32",
         ]
-        let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { source in
-            try names.map { try Self.pairedColumns($0, in: source) }.joined(separator: "\n")
-        }
+        let runtime = try TestMetal4Runtime.make()
         // One-row CP shapes precede the larger Talker. Exercise two distinct
         // QKV boundaries and odd last columns, plus BF16 and FP32 norms.
         for width in [1_024, 2_048] {
@@ -416,7 +405,7 @@ final class TalkerMetal4Tests: XCTestCase {
 
                         // Compare a completely separate RMS pass. Use the installed
                         // unfused kernels so the second pass includes the real barrier.
-                        if !odd {
+                        if measure && !odd {
                             let normOut = try runtime.makeSharedBuffer(byteCount: width * 4)
                             let normal = try runtime.makeConstantBuffer(Metal4TalkerEngine.TalkerNormParams(
                                 rows: 1, dim: UInt32(width), eps: epsilon, weightIsBF16: 1
@@ -439,7 +428,10 @@ final class TalkerMetal4Tests: XCTestCase {
                             arms.append(.init(name: "staged", passes: separate, outputs: outputs))
                         }
                         let key = "\(names[op])_\(width)x\(total)"
-                        try TestMetal4Runtime.compare(runtime, label: key, arms: arms, repeats: odd ? 1 : 32, pairs: odd ? 1 : 5)
+                        try TestMetal4Runtime.compare(
+                            runtime, label: key, arms: arms,
+                            repeats: measure && !odd ? 32 : 1, pairs: measure ? (odd ? 1 : 5) : 0
+                        )
                     }
                 }
             }
@@ -734,6 +726,7 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertEqual(engF32.configuration.hiddenSize, 64)
         XCTAssertEqual(engF32.configuration.numLayers, 2)
         XCTAssertEqual(engF32.configuration.cpHiddenSize, 32)
+        XCTAssertNil(engF32.pairedProjections)
         XCTAssertEqual(engF32.configuration.cpNumLayers, 2)
         XCTAssertEqual(engF32.configuration.numCodeGroups, 4)
         XCTAssertTrue(engF32.configuration.hasMTPProjection)
@@ -1460,6 +1453,7 @@ final class TalkerMetal4Tests: XCTestCase {
             if FileManager.default.fileExists(atPath: u.path) {
                 let extraEng = try Metal4TalkerEngine(weightsURL: u, runtime: runtime)
                 XCTAssertEqual(extraEng.configuration.hiddenSize, 2_048)
+                XCTAssertEqual(extraEng.pairedProjections != nil, runtime.capabilities.supportsApple10)
                 XCTAssertEqual(extraEng.configuration.numLayers, 28)
                 XCTAssertEqual(extraEng.configuration.numCodeGroups, 16)
             }
@@ -1469,6 +1463,7 @@ final class TalkerMetal4Tests: XCTestCase {
         XCTAssertEqual(eng.configuration.hiddenSize, 2_048)
         XCTAssertEqual(eng.configuration.numLayers, 28)
         XCTAssertEqual(eng.configuration.cpHiddenSize, 1_024)
+        XCTAssertEqual(eng.pairedProjections != nil, runtime.capabilities.supportsApple10)
         XCTAssertEqual(eng.configuration.cpNumLayers, 5)
         XCTAssertEqual(eng.configuration.numCodeGroups, 16)
         XCTAssertTrue(eng.configuration.hasMTPProjection)

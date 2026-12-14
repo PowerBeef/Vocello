@@ -2,12 +2,12 @@
   "configuration": "release",
   "deviceFamily": "metal4",
   "failed": 0,
-  "packageSHA256": "251b790d175223c85db5a9c1acb670be8ac8a24c7d5512a13e4f38355fcb18b2",
-  "passed": 78,
+  "packageSHA256": "d8c2700fdb5d6b58eed06b5d56941ebf2c94c298d3c1a55cc83bf7d1d6a8e037",
+  "passed": 79,
   "schemaVersion": 1,
   "selection": "synthetic",
   "skipped": 0,
   "swift": "6.4.2",
-  "testsSHA256": "9e33c4d6f4194d8313d0cff8415e07c015cc48b4fc704e28d282d2736ca0dc4c",
+  "testsSHA256": "0c28ee4506ef158fcd89d530e15ef33e13bc45312354cd1a8921a349a39f49e7",
   "xcode": "27.2"
 }

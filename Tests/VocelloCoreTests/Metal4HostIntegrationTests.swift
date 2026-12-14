@@ -1870,6 +1870,152 @@ for index, row in enumerate(rows):
         try encoder.encode(rows).write(to: root.appendingPathComponent("transitions.json"), options: .atomic)
     }
 
+    /// Opt-in Mac fixture. Compare completed speech from the public batch entry
+    /// point with independent single requests using the same tokenizer and weights.
+    func testMetal4BatchRowsWithLocalFixture() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["VOCELLO_TEST_BENCH_FIXTURE"] else {
+            throw XCTSkip("Requires a fresh, lead-only local model fixture")
+        }
+        guard environment["QVOICE_LEAD_ONLY"] == "1", RuntimeDebugGate.isEnabled() else {
+            return XCTFail("Use the isolated fixture lane")
+        }
+        struct Plan: Decodable {
+            struct Take: Decodable {
+                let mode: String
+                let speaker: String?
+                let text: String
+                let language: String
+                let seed: UInt64
+            }
+            let screen: String
+            let seedSet: Int
+            let takes: [Take]
+        }
+        struct Fingerprint: Codable, Equatable {
+            let complete: Bool
+            let finish: String
+            let frames: Int
+            let samples: Int
+            let promptRows: Int
+            let codes: Data
+            let decoder: Data
+            let entropy: Data
+            let eos: Data
+
+            init(_ result: Metal4Qwen3Synthesizer.SynthesisResult) {
+                func digest<T: BitwiseCopyable>(_ values: [T]) -> Data {
+                    var hash = SHA256()
+                    values.withBufferPointer { buffer in
+                        unsafe hash.update(bufferPointer: UnsafeRawBufferPointer(buffer))
+                    }
+                    return Data(hash.finalize())
+                }
+                finish = result.finishReason.rawValue
+                let frames = result.codes.count
+                let samples = result.audio.count
+                self.frames = frames
+                self.samples = samples
+                promptRows = result.prefillSeqLen
+                complete = result.finishReason == .endOfSequence && frames > 0 && result.prefillSeqLen > 0 &&
+                    result.codes.allSatisfy { $0.count == 16 } &&
+                    result.entropies.count == frames + 1 && result.entropies.allSatisfy(\.isFinite) &&
+                    result.eosProbabilities.count == frames + 1 &&
+                    result.eosProbabilities.allSatisfy { $0.isFinite && (0 ... 1).contains($0) } &&
+                    samples == result.decodedSampleCount && samples > 0 &&
+                    result.sampleRate == 24_000 && result.audio.allSatisfy(\.isFinite)
+                codes = digest(result.codes.flatMap { $0 })
+                decoder = digest(result.audio)
+                entropy = digest(result.entropies)
+                eos = digest(result.eosProbabilities)
+            }
+        }
+        struct Result: Encodable {
+            let fixtureSHA256: Data
+            let indices: [Int]
+            let previewMS: Double
+            let leadMS: Double
+            let totalMS: Double
+            let order: [Int]
+            let batch: [Fingerprint]
+            let single: [Fingerprint]
+        }
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        let raw = try Data(contentsOf: root.appendingPathComponent("plan.json"))
+        let digest = Data(SHA256.hash(data: raw))
+        let plan = try JSONDecoder().decode(Plan.self, from: raw)
+        let custom = plan.takes.indices.filter { plan.takes[$0].mode == "custom" }
+        let groups = Dictionary(grouping: custom) { plan.takes[$0].speaker ?? "" }
+        guard plan.screen == "metal4-parity-single-ends", plan.seedSet == 40,
+              plan.takes.count == 144, custom.count == 120, groups[""] == nil,
+              groups.values.allSatisfy({ $0.count.isMultiple(of: 4) }) else {
+            return XCTFail("Expected the full seed-40 plan with complete four-row groups")
+        }
+        let cache = root.appendingPathComponent("batch-cache", isDirectory: true)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false)
+        let engine = Metal4SpeechEngineActor()
+        let model = root.appendingPathComponent("models/Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn")
+        _ = try await engine.ensureLoaded(
+            modelID: "CustomVoice", modelDirectory: model, loadsCloneEncoders: false,
+            hubCacheDirectory: cache, slidingWindow: nil, splitHalfRotary: false,
+            mimiDecoderWeightPrecision: .derivedFP16Cache(directoryURL: cache.appendingPathComponent("mimi"))
+        )
+        var rows: [Result] = []
+        for speaker in groups.keys.sorted() {
+            let indices = try XCTUnwrap(groups[speaker])
+            for offset in stride(from: 0, to: indices.count, by: 4) {
+                let ids = Array(indices[offset ..< (offset + 4)])
+                let requests = ids.map { index in
+                    let take = plan.takes[index]
+                    return Metal4Qwen3Synthesizer.SynthesisRequest(
+                        text: take.text, language: take.language, mode: .customVoice(speaker: speaker),
+                        talkerSampling: .init(repetitionPenalty: 1.05, seed: take.seed),
+                        subtalkerSampling: .init(seed: take.seed &+ 0x9E37_79B9_7F4A_7C15), streaming: true
+                    )
+                }
+                var single: [Fingerprint] = []
+                for request in requests {
+                    let output = try await engine.synthesizeSingle(request, isCancelled: { false })
+                    single.append(Fingerprint(output))
+                }
+                let marks = Mutex<(preview: Double?, lead: Double?, order: [Int])>((nil, nil, []))
+                let start = ProcessInfo.processInfo.systemUptime
+                let results = try await engine.synthesizeBatch(
+                    requests, batchSize: 4,
+                    onSegment0AudioChunk: { chunk in
+                        guard !chunk.isEmpty else { return }
+                        marks.withLock { if $0.preview == nil { $0.preview = ProcessInfo.processInfo.systemUptime } }
+                    },
+                    onSegmentCompleted: { index, _ in
+                        marks.withLock {
+                            if index == 0 { $0.lead = ProcessInfo.processInfo.systemUptime }
+                            $0.order.append(index)
+                        }
+                    },
+                    isCancelled: { false }
+                )
+                let end = ProcessInfo.processInfo.systemUptime
+                let (first, lead, order) = marks.withLock { ($0.preview, $0.lead, $0.order) }
+                let preview = try XCTUnwrap(first)
+                let finished = try XCTUnwrap(lead)
+                let batch = results.map(Fingerprint.init)
+                rows.append(Result(
+                    fixtureSHA256: digest, indices: ids, previewMS: (preview - start) * 1_000,
+                    leadMS: (finished - start) * 1_000, totalMS: (end - start) * 1_000,
+                    order: order, batch: batch, single: single
+                ))
+                try JSONEncoder().encode(rows).write(to: root.appendingPathComponent("batch-rows.json"), options: .atomic)
+                XCTAssertEqual(order.sorted(), [0, 1, 2, 3])
+                XCTAssertTrue(start < preview && preview <= finished && finished <= end)
+                XCTAssertEqual(batch.count, 4)
+                XCTAssertTrue(single.allSatisfy(\.complete))
+                XCTAssertTrue(batch.allSatisfy(\.complete))
+                XCTAssertEqual(batch, single, "Different codes, sampling diagnostics or PCM in group \(rows.count)")
+            }
+        }
+        XCTAssertEqual(rows.count, 30)
+    }
+
     func testMetal4TokenizerLoaderSynthesizesCacheWithoutTouchingModelDirectory() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("Metal4TokenizerTest-\(UUID().uuidString)", isDirectory: true)

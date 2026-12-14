@@ -704,7 +704,8 @@ It cannot demonstrate reuse between two live models. For this separate Mac
 check, point `VOCELLO_TEST_BENCH_FIXTURE` at a fresh ignored directory with
 the verified CustomVoice and VoiceDesign trees under `models/`. Run with
 the lead alone on a quiet host. This opt-in selection uses the optimized
-Mac build directory and whole-module `-O` with testability. Normal unit
+Mac build directory and whole-module `-O` with testability. Both optimized
+fixtures reject TSan, Main Thread Checker and coverage instrumentation. Normal unit
 tests keep the development build. Preserve `build-receipt.json` in the
 native test evidence directory. Check the revision and optimization.
 
@@ -719,6 +720,27 @@ Every take checks four generated groups and unmarked decoder samples
 against the first result for that mode. The clock starts at actor load.
 It excludes product validation, marking and playback. These measurements
 do not qualify performance or output quality for release.
+
+For a separate Mac batch comparison, use a fresh ignored fixture with the
+verified CustomVoice model under `models/`. Confirm the same quiet host,
+lead-only ownership and optimized receipt. Export the fixture path in your
+shell before running these commands.
+
+```sh
+python3 scripts/quality_screen.py plan --screen metal4-parity-single-ends --seed-set 40 --out "$VOCELLO_TEST_BENCH_FIXTURE"
+QVOICE_LEAD_ONLY=1 QWENVOICE_DEBUG=1 scripts/dev.sh test --only Metal4HostIntegrationTests/testMetal4BatchRowsWithLocalFixture
+```
+
+The test groups the 120 built-in voice requests into consecutive quartets
+per speaker in plan order. Each group runs four individual controls, then
+a four-row batch on the same actor. `batch-rows.json` retains plan indices,
+digests of token codes, entropy, EOS probabilities and unmarked PCM, completion
+order and three times measured from batch submission. Check the fixture
+SHA-256, every result and the completion order across builds before comparing
+first audio, lead completion and total elapsed time. Separate the first
+batch, which opens lazy pipelines. The probe exercises the engine with
+natural stops and a real tokenizer. It bypasses host text preparation,
+file staging, watermarking and playback. Keep it separate from RF-57.
 
 ### 4.6b Fidelity lanes (engine/artifact promotion battery)
 

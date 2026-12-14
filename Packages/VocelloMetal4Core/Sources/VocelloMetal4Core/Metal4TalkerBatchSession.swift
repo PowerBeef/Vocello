@@ -984,6 +984,14 @@ public final class Metal4TalkerBatchSession {
     /// Advances all active slots in `inputs` (`inputs.count == batchSize`) by 1 full 16-codebook
     /// audio frame inside ONE single Metal 4 command buffer, reading weights ONCE from DRAM!
     public func decodeBatchStep(inputs: [RowDecodeInput]) throws -> [Metal4TalkerEngine.FrameResult?] {
+        try decodeBatchStep(inputs: inputs, trimInactivePrefix: false)
+    }
+
+    func decodeBatchStep(
+        inputs: [RowDecodeInput],
+        trimInactivePrefix: Bool,
+        onRows: ((_ live: Int, _ span: Int) -> Void)? = nil
+    ) throws -> [Metal4TalkerEngine.FrameResult?] {
         let cfg = engine.configuration
         let runtime = engine.runtime
         guard inputs.count == batchSize else {
@@ -1018,22 +1026,32 @@ public final class Metal4TalkerBatchSession {
         guard activeMask != 0, highestActiveSlot >= 0 else {
             throw Metal4Error.invalidInput("decodeBatchStep requires at least one active slot.")
         }
-        let activeSpan = highestActiveSlot + 1
+        // Bound dispatches to a contiguous interval. Scratch rows, per-step CP caches and
+        // masks start at zero. Talker history and committed state stay in their original slots.
+        // Interior gaps keep their mask and can resume on a later step.
+        let first = trimInactivePrefix ? activeMask.trailingZeroBitCount : 0
+        let slots = first ... highestActiveSlot
+        let activeSpan = slots.count
+        activeMask >>= first
         let span = spanParams[activeSpan - 1]
 
         try runtime.requireIdle()
 
         wake()
         try ensureKVCapacity(requiredSlots: maxRequiredSlots)
+        let kvElemBytes = (cfg.kvCachePrecision == .fp32) ? 4 : 2
+        let kvByteOffset = UInt64(first * kvCapacity * cfg.numKVHeads * cfg.headDim * kvElemBytes)
+        let seenAddr = seenMasksBuf.gpuAddress + UInt64(first * seenMaskStride)
 
         // Stage per-slot committed codec embeddings and next text embeddings (<= 32 KB total).
         let rowBytes = cfg.hiddenSize * 4
-        for b in 0 ..< activeSpan {
+        for slot in slots {
+            let b = slot - first
             let dstCodec = unsafe stagedCodecInBuf.contents().advanced(by: b * rowBytes)
             let dstText = unsafe nextTextInBuf.contents().advanced(by: b * rowBytes)
-            if inputs[b].isActive {
-                _ = unsafe memcpy(dstCodec, committedCodecBufs[b].contents(), rowBytes)
-                inputs[b].nextTextEmbed.withUnsafeBytes { src in
+            if inputs[slot].isActive {
+                _ = unsafe memcpy(dstCodec, committedCodecBufs[slot].contents(), rowBytes)
+                inputs[slot].nextTextEmbed.withUnsafeBytes { src in
                     if let base = src.baseAddress { _ = unsafe memcpy(dstText, base, rowBytes) }
                 }
             } else {
@@ -1050,10 +1068,10 @@ public final class Metal4TalkerBatchSession {
         let kvIsFP32: UInt32 = (cfg.kvCachePrecision == .fp32) ? 1 : 0
         var tQKFlags: UInt32 = engine.talkerLayers[0].qNorm.isBF16 ? 1 : 0
         if kvIsFP32 != 0 { tQKFlags |= 4 }
-        let p0 = UInt32(slotOffsets[0])
-        let p1 = UInt32(batchSize > 1 ? slotOffsets[1] : 0)
-        let p2 = UInt32(batchSize > 2 ? slotOffsets[2] : 0)
-        let p3 = UInt32(batchSize > 3 ? slotOffsets[3] : 0)
+        let p0 = UInt32(slotOffsets[first])
+        let p1 = UInt32(activeSpan > 1 ? slotOffsets[first + 1] : 0)
+        let p2 = UInt32(activeSpan > 2 ? slotOffsets[first + 2] : 0)
+        let p3 = UInt32(activeSpan > 3 ? slotOffsets[first + 3] : 0)
 
         let tQKP = TalkerBatchQKNormRoPEKVParams(
             batchSize: UInt32(activeSpan), seqPerRow: 1, numQHeads: UInt32(cfg.numQHeads),
@@ -1081,7 +1099,7 @@ public final class Metal4TalkerBatchSession {
         storeStruct(tMeta, into: cpSampleMetaBuf, byteOffset: 0)
 
         for b in 0 ..< activeSpan {
-            let row = inputs[b]
+            let row = inputs[first + b]
             let sp = engine.makeSampleParams(
                 vocabSize: cfg.vocabSize,
                 codecVocabSize: cfg.codecVocabSize,
@@ -1137,7 +1155,7 @@ public final class Metal4TalkerBatchSession {
             }
 
             for b in 0 ..< activeSpan {
-                let row = inputs[b]
+                let row = inputs[first + b]
                 let cpSamp: Metal4TalkerEngine.SamplingConfig = if row.isActive {
                     Metal4TalkerEngine.SamplingConfig(
                         temperature: row.subtalkerSampling.temperature, topP: row.subtalkerSampling.topP,
@@ -1166,8 +1184,8 @@ public final class Metal4TalkerBatchSession {
 
         var rotatingWrappedSlots: [Int] = []
         if case .rotating(let keep, let window) = cacheMode {
-            for b in 0 ..< activeSpan where inputs[b].isActive && (slotOffsets[b] + 1) > (keep + window) {
-                rotatingWrappedSlots.append(b)
+            for slot in slots where inputs[slot].isActive && (slotOffsets[slot] + 1) > (keep + window) {
+                rotatingWrappedSlots.append(slot)
             }
         }
 
@@ -1213,8 +1231,8 @@ public final class Metal4TalkerBatchSession {
                     args.setAddress(vBuf.gpuAddress, index: 2)
                     args.setAddress(layer.qNorm.addr, index: 3)
                     args.setAddress(layer.kNorm.addr, index: 4)
-                    args.setAddress(talkerKCaches[lIdx].gpuAddress, index: 5)
-                    args.setAddress(talkerVCaches[lIdx].gpuAddress, index: 6)
+                    args.setAddress(talkerKCaches[lIdx].gpuAddress + kvByteOffset, index: 5)
+                    args.setAddress(talkerVCaches[lIdx].gpuAddress + kvByteOffset, index: 6)
                     args.setAddress(talkerQKParamBuf.gpuAddress, index: 7)
                     encoder.setComputePipelineState(batchQKNormRopeKVPipe)
                     encoder.setArgumentTable(args)
@@ -1225,8 +1243,8 @@ public final class Metal4TalkerBatchSession {
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     args.setAddress(qBuf.gpuAddress, index: 0)
-                    args.setAddress(talkerKCaches[lIdx].gpuAddress, index: 1)
-                    args.setAddress(talkerVCaches[lIdx].gpuAddress, index: 2)
+                    args.setAddress(talkerKCaches[lIdx].gpuAddress + kvByteOffset, index: 1)
+                    args.setAddress(talkerVCaches[lIdx].gpuAddress + kvByteOffset, index: 2)
                     args.setAddress(sdpaBuf.gpuAddress, index: 3)
                     args.setAddress(talkerSDPAParamBuf.gpuAddress, index: 4)
                     encoder.setComputePipelineState(batchGQASDPADecodePipe)
@@ -1272,7 +1290,7 @@ public final class Metal4TalkerBatchSession {
                 // Step 2: Batched Talker sampling + AQ-04 introspection (activeSpan threadgroups)
                 encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                 args.setAddress(logitsBuf.gpuAddress, index: 0)
-                args.setAddress(seenMasksBuf.gpuAddress, index: 1)
+                args.setAddress(seenAddr, index: 1)
                 args.setAddress(codesOutBuf.gpuAddress, index: 2)
                 args.setAddress(introspectOutBuf.gpuAddress, index: 3)
                 args.setAddress(talkerSampleSlotsBuf.gpuAddress, index: 4)
@@ -1441,7 +1459,7 @@ public final class Metal4TalkerBatchSession {
 
                     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
                     args.setAddress(cpLogitsBuf.gpuAddress, index: 0)
-                    args.setAddress(seenMasksBuf.gpuAddress, index: 1)
+                    args.setAddress(seenAddr, index: 1)
                     args.setAddress(codesOutBuf.gpuAddress, index: 2)
                     args.setAddress(introspectOutBuf.gpuAddress, index: 3)
                     args.setAddress(cpSampleSlotsBuf.gpuAddress + UInt64(passIdx * batchSize * 64), index: 4)
@@ -1506,23 +1524,24 @@ public final class Metal4TalkerBatchSession {
 
             // Fail closed across ALL active slots BEFORE mutating ANY slot state!
             var results = [Metal4TalkerEngine.FrameResult?](repeating: nil, count: batchSize)
-            for b in 0 ..< activeSpan where inputs[b].isActive {
+            for slot in slots where inputs[slot].isActive {
+                let b = slot - first
                 let ent = allIntrospect[b * 2]
                 let eosP = allIntrospect[b * 2 + 1]
                 guard ent.isFinite, eosP.isFinite else {
-                    throw Metal4Error.gpuExecutionFailed("Batch decode slot \(b) produced non-finite logits.")
+                    throw Metal4Error.gpuExecutionFailed("Batch decode slot \(slot) produced non-finite logits.")
                 }
                 let rowStart = b * cfg.numCodeGroups
                 let rowCodes = Array(allCodes[rowStart ..< (rowStart + cfg.numCodeGroups)])
                 guard rowCodes[0] >= 0 && Int(rowCodes[0]) < cfg.vocabSize else {
-                    throw Metal4Error.gpuExecutionFailed("Batch decode slot \(b) produced invalid token \(rowCodes[0]).")
+                    throw Metal4Error.gpuExecutionFailed("Batch decode slot \(slot) produced invalid token \(rowCodes[0]).")
                 }
                 for q in 1 ..< cfg.numCodeGroups {
                     guard rowCodes[q] >= 0 && Int(rowCodes[q]) < cfg.cpVocabSize else {
-                        throw Metal4Error.gpuExecutionFailed("Batch decode slot \(b) CP codebook \(q) invalid token \(rowCodes[q]).")
+                        throw Metal4Error.gpuExecutionFailed("Batch decode slot \(slot) CP codebook \(q) invalid token \(rowCodes[q]).")
                     }
                 }
-                results[b] = Metal4TalkerEngine.FrameResult(
+                results[slot] = Metal4TalkerEngine.FrameResult(
                     codes: rowCodes,
                     isEOS: Int(rowCodes[0]) == cfg.codecEosTokenId,
                     entropy: ent,
@@ -1531,21 +1550,23 @@ public final class Metal4TalkerBatchSession {
             }
 
             // Atomically commit all active slots on CPU after full validation passes!
-            for b in 0 ..< activeSpan where inputs[b].isActive {
-                if let res = results[b] {
+            for slot in slots where inputs[slot].isActive {
+                if let res = results[slot] {
+                    let b = slot - first
                     _ = unsafe memcpy(
-                        committedCodecBufs[b].contents(),
+                        committedCodecBufs[slot].contents(),
                         stagedCodecOutBuf.contents().advanced(by: b * rowBytes),
                         rowBytes
                     )
                     unsafe seenMasksBuf.contents().storeBytes(
                         of: UInt8(1),
-                        toByteOffset: b * seenMaskStride + Int(res.codes[0]),
+                        toByteOffset: slot * seenMaskStride + Int(res.codes[0]),
                         as: UInt8.self
                     )
-                    slotOffsets[b] += 1
+                    slotOffsets[slot] += 1
                 }
             }
+            onRows?(activeMask.nonzeroBitCount, activeSpan)
             return results
         } catch {
             if case Metal4Error.gpuStillBusy = error {

@@ -1499,7 +1499,9 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         ]
 
         let singleRefs = try batchRequests.map { try synth.synthesize($0) }
-        try compareSparseSpans(synth, requests: batchRequests)
+        var shortLead = batchRequests
+        shortLead.swapAt(0, 1)
+        try compareSparseSpans(synth, requests: shortLead)
 
         var seg0ChunkCount = 0
         var completedOrder: [Int] = []
@@ -1611,9 +1613,8 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
 
     // MARK: - EOS Termination, minimumFramesBeforeEOS & convenience init(modelDirectory:) Shared Residency
 
-    /// Same short, fixed caps in both arms. This deliberately favors the
-    /// placement heuristic. It is an upper-bound test, not a speech-quality
-    /// or publication trial. Always keep the lead row in slot zero.
+    /// Fixed caps control when rows finish. Rounds 0 and 1 warm both arms before the
+    /// six timed pairs. This checks work and elapsed time, with no speech-quality claim.
     func testPhase0MicrobenchInstalledSparseBatch() throws {
         let model = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/QwenVoice/models/Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn")
@@ -1627,8 +1628,17 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             modelDirectory: model, tokenizer: SyntheticChatTokenizer(vocabSize: 64), runtime: runtime,
             options: .init(kvCachePrecision: .fp16, mimiDecoderWeightPrecision: .derivedFP16Cache(directoryURL: cache))
         )
+        try compareInstalledIntervals(synth, name: "mixed", caps: [8, 5, 16, 11])
+        try compareInstalledIntervals(synth, name: "pair", caps: [5, 16])
+        try compareInstalledIntervals(synth, name: "last", caps: [5, 6, 8, 20])
+        try compareInstalledIntervals(synth, name: "gap", caps: [5, 14, 6, 16])
+        try compareInstalledIntervals(synth, name: "leading", caps: [16, 11, 8, 5])
+    }
+
+    private func compareInstalledIntervals(
+        _ synth: Metal4Qwen3Synthesizer, name: String, caps: [Int]
+    ) throws {
         typealias Result = Metal4Qwen3Synthesizer.SynthesisResult
-        let caps = [8, 5, 16, 11]
         let requests = caps.enumerated().map { i, cap in
             let seed = 19_790_615 + UInt64(i)
             return Metal4Qwen3Synthesizer.SynthesisRequest(
@@ -1643,7 +1653,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         var order: [Int] = []
         var referenceLive = 0, referenceSpan = 0
         for round in 0 ..< 8 {
-            for placed in round.isMultiple(of: 2) ? [false, true] : [true, false] {
+            for trimmed in round.isMultiple(of: 2) ? [false, true] : [true, false] {
                 var first: Double?, lead: Double?
                 var completed: [Int] = []
                 var chunks: [[Float]] = []
@@ -1659,7 +1669,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
                         if index == 0 { lead = Metal4SubmissionProfile.now() }
                         completed.append(index)
                     },
-                    placeLongRowsFirst: placed,
+                    trimInactivePrefix: trimmed,
                     onRows: { count, last in
                         live += count
                         span += last
@@ -1681,7 +1691,13 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
                 }
                 XCTAssertEqual(completed, order)
                 XCTAssertEqual(live, referenceLive)
-                XCTAssertTrue(placed ? span < referenceSpan : span == referenceSpan)
+                XCTAssertEqual(live, caps.reduce(0, +) - caps.count)
+                if trimmed && caps[0] < (caps.max() ?? 0) {
+                    XCTAssertLessThan(span, referenceSpan)
+                } else {
+                    XCTAssertEqual(span, referenceSpan)
+                }
+                XCTAssertGreaterThanOrEqual(span, live)
                 XCTAssertTrue(chunks.map { $0.map(\.bitPattern) } == priorChunks.map { $0.map(\.bitPattern) })
                 for (a, b) in zip(output, reference) {
                     XCTAssertTrue(a.codes == b.codes)
@@ -1693,7 +1709,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
                     XCTAssertTrue(a.eosProbabilities.map(\.bitPattern) == b.eosProbabilities.map(\.bitPattern))
                 }
                 TestMetal4Runtime.writeRecord(
-                    "[SLOT_TRIAL] round=\(round) placed=\(placed) live=\(live) span=\(span) "
+                    "[SPAN_TRIAL] name=\(name) round=\(round) trimmed=\(trimmed) live=\(live) span=\(span) "
                     + "previewMS=\((preview - start) * 1_000) leadMS=\((finished - start) * 1_000) "
                     + "totalMS=\((end - start) * 1_000)"
                 )
@@ -1713,15 +1729,13 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             var live: [Int] = []
             var spans: [Int] = []
         }
-        XCTAssertEqual(Metal4Qwen3Synthesizer.physicalSlots(estimates: [1, 3, 5, 4]), [0, 3, 1, 2])
-        XCTAssertEqual(Metal4Qwen3Synthesizer.physicalSlots(estimates: [1, 3, 3, 4]), [0, 2, 3, 1])
         func run(_ n: Int, _ trial: Bool) throws -> Trial {
             var observation = Trial()
             let results = try synth.synthesizeBatchTrial(
                 Array(requests.prefix(n)), batchSize: 4,
                 onSegment0AudioChunk: { observation.firstChunks.append($0.map(\.bitPattern)) },
                 onSegmentCompleted: { index, _ in observation.completionOrder.append(index) },
-                placeLongRowsFirst: trial,
+                trimInactivePrefix: trial,
                 onRows: { live, span in
                     observation.live.append(live)
                     observation.spans.append(span)
@@ -1742,10 +1756,11 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             XCTAssertFalse(trial.live.isEmpty)
             let oldSpan = base.spans.reduce(0, +)
             let newSpan = trial.spans.reduce(0, +)
-            if n == 3 || n == 4 {
-                XCTAssertLessThan(newSpan, oldSpan)
-            } else {
-                XCTAssertEqual(trial.spans, base.spans)
+            XCTAssertLessThanOrEqual(newSpan, oldSpan)
+            if n <= 4 { XCTAssertLessThan(newSpan, oldSpan) }
+            for i in trial.spans.indices {
+                XCTAssertGreaterThanOrEqual(trial.spans[i], trial.live[i])
+                XCTAssertLessThanOrEqual(trial.spans[i], base.spans[i])
             }
             TestMetal4Runtime.writeRecord("[BATCH_ROWS] n=\(n) active=\(trial.live.reduce(0, +)) old=\(oldSpan) trial=\(newSpan)")
             for (a, b) in zip(base.results, trial.results) {
@@ -1765,7 +1780,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
                 onSegment0AudioChunk: { _ in cancelled = true },
                 onSegmentCompleted: { index, _ in completed.append(index) },
                 isCancelled: { cancelled },
-                placeLongRowsFirst: trial
+                trimInactivePrefix: trial
             )) { XCTAssertTrue($0 is CancellationError) }
             XCTAssertTrue(completed.isEmpty)
         }

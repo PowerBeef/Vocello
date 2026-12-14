@@ -942,24 +942,8 @@ public final class Metal4Qwen3Synthesizer {
         try synthesizeBatchTrial(
             requests, batchSize: batchSize, onSegment0AudioChunk: onSegment0AudioChunk,
             onSegmentCompleted: onSegmentCompleted, observers: observers, isCancelled: isCancelled,
-            placeLongRowsFirst: false
+            trimInactivePrefix: false
         )
-    }
-
-    // Map logical rows to physical slots once. Slot zero never moves. No live KV is copied.
-    // Short rows capable of ending in prefill can recycle a slot immediately, so exclude those
-    // queues and any queue larger than this wave from the trial.
-    static func physicalSlots(estimates: [Int]) -> [Int] {
-        var physical = Array(estimates.indices)
-        let order = estimates.indices.dropFirst().sorted { left, right in
-            let a = estimates[left]
-            let b = estimates[right]
-            return a == b ? left < right : a > b
-        }
-        for (index, logical) in order.enumerated() {
-            physical[logical] = index + 1
-        }
-        return physical
     }
 
     func synthesizeBatchTrial(
@@ -969,7 +953,7 @@ public final class Metal4Qwen3Synthesizer {
         onSegmentCompleted: ((Int, SynthesisResult) throws -> Void)? = nil,
         observers: [SynthesisObserver?] = [],
         isCancelled: (() -> Bool)? = nil,
-        placeLongRowsFirst: Bool,
+        trimInactivePrefix: Bool,
         onRows: ((_ live: Int, _ span: Int) -> Void)? = nil
     ) throws -> [SynthesisResult] {
         guard observers.isEmpty || observers.count == requests.count else {
@@ -1216,18 +1200,8 @@ public final class Metal4Qwen3Synthesizer {
             slots[slot] = nil
         }
 
-        let physicalSlots: [Int]
-        if placeLongRowsFirst, effectiveBatch > 2, effectiveBatch == requests.count,
-           requests.allSatisfy({ $0.minimumFramesBeforeEOS > 0 && $0.maxNewTokens > 1 }) {
-            physicalSlots = Self.physicalSlots(estimates: requests.indices.map { index in
-                let predicted = 32 + 6 * min(512, max(0, prompts[index].targetTokenCount))
-                return min(requests[index].maxNewTokens, predicted)
-            })
-        } else {
-            physicalSlots = Array(0 ..< effectiveBatch)
-        }
-        // Prefill and callbacks follow logical order. GPU inputs follow physical slot order.
-        for b in physicalSlots {
+        // Initial fill of all B slots.
+        for b in 0 ..< effectiveBatch {
             try fillSlot(b)
         }
 
@@ -1252,16 +1226,15 @@ public final class Metal4Qwen3Synthesizer {
                 }
             }
 
-            if let onRows, let last = inputs.lastIndex(where: \.isActive) {
-                onRows(inputs.count(where: \.isActive), last + 1)
-            }
             let stepStart = ContinuousClock.now
-            let frames = try session.decodeBatchStep(inputs: inputs)
+            let frames = try session.decodeBatchStep(
+                inputs: inputs, trimInactivePrefix: trimInactivePrefix, onRows: onRows
+            )
             let stepElapsed = stepStart.elapsed
 
             // Process finished or streaming slots; defer non-seg0 Mimi decodes until seg0 closes its
             // streaming decoder state so we never clobber seg0's live Mimi streaming rings!
-            for b in physicalSlots {
+            for b in 0 ..< effectiveBatch {
                 guard var st = slots[b], let fr = frames[b] else { continue }
                 st.decodeDuration += stepElapsed
                 st.entropies.append(fr.entropy)

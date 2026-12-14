@@ -20,11 +20,11 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Metal 4 item 39 of 40.** Compare the row placement trial against
-  unchanged request order, then measure trimming inactive leading rows
-  without moving caches. Require matching token codes, PCM, first-segment
-  streaming, callbacks and cancellation. Keep the trial out of production.
-  Ask for a new wireless window when the final build is ready.
+- **Metal 4 item 39 of 40.** Compare the interval from the first to
+  the last active slot against the original prefix. Preserve the logical
+  slots, all history bytes, stream delivery and seeded output. Exercise
+  every nonempty mask, rotating caches and growth. No reordered requests.
+  Reserve the next wireless window for the final build.
 - **Release state.** Mac, CLI and iPhone stable remain `3.2.1`. `main` carries
   unpublished `4.0.0` build `37`. Read `config/roadmap.json` for the gate. The December 11
   results below apply to their recorded source and devices. Exact-source promotion remains open.
@@ -444,6 +444,18 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   whole take. Observed Metal peaks were unchanged. Short CLI median
   elapsed changes ranged from −0.26% to −0.08%. The allocation change
   is deterministic. Peak footprint and speed depend on the run.
+- **Item 39, batch placement trial.** All 114 tests passed on `740cc0ce`
+  in `rJaKm78i`. The installed comparison also ran in `t3FkALIY` and
+  `SzhM9ZCL`. A deliberately favorable four-row schedule with known
+  caps dispatched 44 row steps instead of 55 for 36 active steps. After
+  dropping the two warm-up rounds per run, nine order-balanced pairs
+  put median preview, lead completion and total times at −0.22%, −2.22%
+  and −3.80%. Audio, codes and delivery matched. Projecting actual lengths
+  from the two retained screens grouped by voice, the heuristic would
+  increase row work in 23 of 155 complete groups, up to 31.26%. Exclude
+  the incomplete quartet containing the recorded refusal from this
+  arithmetic only. Remove reordering. Bounding the active interval instead
+  would reduce work for 107 groups and leave 48 unchanged.
 - **December 12–13 remediation.** The review of `8bb7345b` covered 56 findings in nine
   groups. Local work addressed 55 and held one. `543f4261` fixes both original release
   blockers. Each batch line owns its output path, and CLI replay checks the actual WAV.

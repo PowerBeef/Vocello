@@ -444,18 +444,30 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
         let runtime = try requireMetal4Runtime()
         let url = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: true, seed: Self.synthASeed)
         defer { try? FileManager.default.removeItem(at: url) }
+        for precision in [Metal4TalkerEngine.KVCachePrecision.fp32, .fp16] {
+            try checkActiveIntervals(runtime: runtime, url: url, precision: precision, mode: .linear)
+            try checkActiveIntervals(runtime: runtime, url: url, precision: precision, mode: .rotating(keep: 3, window: 6))
+        }
+    }
 
+    private func checkActiveIntervals(
+        runtime: Metal4Runtime, url: URL,
+        precision: Metal4TalkerEngine.KVCachePrecision, mode: Metal4TalkerEngine.KVCacheMode
+    ) throws {
         let engine = try Metal4TalkerEngine(
             weightsURL: url,
             runtime: runtime,
             mropeSection: [4, 2, 2],
             codecEosTokenId: 50,
             codecVocabSize: 48,
-            kvCachePrecision: .fp32
+            kvCachePrecision: precision
         )
 
         let seqLens = [4, 6, 5, 7]
-        let maxSteps = 6
+        // Start together, exercise all 15 nonempty masks and resume all four original
+        // histories after sparse steps. Every slot advances nine times, including wraps.
+        let schedule = [15] + Array(1 ... 15)
+        let maxSteps = 9
         var prompts: [(prefill: [Float], trails: [[Float]])] = []
         var refs: [[Metal4TalkerEngine.FrameResult]] = []
         let sampling = Metal4TalkerEngine.SamplingConfig(
@@ -466,7 +478,7 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
             prompts.append(data)
             refs.append(try runSingleStreamReference(
                 engine: engine,
-                cacheMode: .linear,
+                cacheMode: mode,
                 prefill: data.prefill,
                 seqLen: seqLens[slot],
                 trails: data.trails,
@@ -475,7 +487,7 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
             ))
         }
 
-        let session = try engine.makeBatchSession(batchSize: 4, cacheMode: .linear)
+        let session = try engine.makeBatchSession(batchSize: 4, cacheMode: mode)
         for slot in 0 ..< 4 {
             let f0 = try session.prefillSlot(
                 slot,
@@ -489,17 +501,9 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
             assertFrameBitIdentical(f0, refs[slot][0], context: "Span prefill slot=\(slot)")
         }
 
-        // Exercise activeSpan = 4, 3 (with gap at slot 1), 2 (with gap at slot 0), 1, 2 (contiguous), and back to 4!
-        let schedule: [[Bool]] = [
-            [true, true, true, true],     // activeSpan = 4
-            [true, false, true, false],   // activeSpan = 3 (gap at slot 1; slot 3 dormant)
-            [false, true, false, false],  // activeSpan = 2 (gap at slot 0; slots 2,3 dormant)
-            [true, false, false, false],  // activeSpan = 1 (pure B=1 tail path!)
-            [true, true, false, false],   // activeSpan = 2 (contiguous)
-            [true, true, true, true],     // activeSpan = 4 (dormant slots 2,3 resume bit-identically!)
-        ]
         var slotSteps = [0, 0, 0, 0]
-        for (phase, mask) in schedule.enumerated() {
+        for (phase, bits) in schedule.enumerated() {
+            let mask = seqLens.indices.map { bits & (1 << $0) != 0 }
             let inputs: [Metal4TalkerBatchSession.RowDecodeInput] = (0 ..< 4).map { slot in
                 guard mask[slot] else { return .inactive }
                 let st = slotSteps[slot]
@@ -511,7 +515,7 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
                     allowsEOS: false
                 )
             }
-            let outs = try session.decodeBatchStep(inputs: inputs)
+            let outs = try session.decodeBatchStep(inputs: inputs, trimInactivePrefix: true)
             for slot in 0 ..< 4 {
                 if mask[slot] {
                     let st = slotSteps[slot]
@@ -524,8 +528,10 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
                 } else {
                     XCTAssertNil(outs[slot], "Inactive slot \(slot) in phase \(phase) must return nil")
                 }
+                XCTAssertEqual(session.positionOffset(forSlot: slot), seqLens[slot] + slotSteps[slot])
             }
         }
+        XCTAssertEqual(slotSteps, [9, 9, 9, 9])
     }
 
     func testDynamicActiveSpanUnfusedDenseAndNoMTPBitIdentical() throws {
@@ -686,17 +692,20 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
             }
         }
         var beforeGrowth: [[Data]] = []
+        var steps = [0, 0]
         for step in 0 ..< decodeSteps {
-            let inputs = (0 ..< 2).map { slot in
-                Metal4TalkerBatchSession.RowDecodeInput(
-                    nextTextEmbed: prompts[slot].trails[step],
+            // Only slot one is active when the history stride changes.
+            let inputs: [Metal4TalkerBatchSession.RowDecodeInput] = (0 ..< 2).map { slot in
+                if step == 2 && slot == 0 { return .inactive }
+                return Metal4TalkerBatchSession.RowDecodeInput(
+                    nextTextEmbed: prompts[slot].trails[steps[slot]],
                     talkerSampling: .greedy(),
                     subtalkerSampling: .greedy(),
-                    stepIndex: step + 1,
+                    stepIndex: steps[slot] + 1,
                     allowsEOS: false
                 )
             }
-            let outs = try session.decodeBatchStep(inputs: inputs)
+            let outs = try session.decodeBatchStep(inputs: inputs, trimInactivePrefix: true)
             if step < 2 {
                 XCTAssertEqual(session.kvCapacity, initial)
                 if step == 1 { beforeGrowth = try history() }
@@ -705,11 +714,17 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
                 XCTAssertEqual(try history(), beforeGrowth)
             }
             for slot in 0 ..< 2 {
-                XCTAssertEqual(session.positionOffset(forSlot: slot), seqLens[slot] + step + 1)
+                if step == 2 && slot == 0 {
+                    XCTAssertNil(outs[slot])
+                    XCTAssertEqual(session.positionOffset(forSlot: slot), seqLens[slot] + steps[slot])
+                    continue
+                }
+                steps[slot] += 1
+                XCTAssertEqual(session.positionOffset(forSlot: slot), seqLens[slot] + steps[slot])
                 assertFrameBitIdentical(
                     try XCTUnwrap(outs[slot]),
-                    refs[slot][step + 1],
-                    context: "KV \(precision) slot=\(slot) step=\(step + 1)"
+                    refs[slot][steps[slot]],
+                    context: "KV \(precision) slot=\(slot) step=\(steps[slot])"
                 )
             }
         }
@@ -1002,37 +1017,41 @@ final class TalkerBatchAndHibernationTests: XCTestCase {
             codecVocabSize: 48,
             kvCachePrecision: .fp32
         )
-        let rotSession = try rotNaNEng.makeBatchSession(batchSize: 2, cacheMode: rotMode)
-        _ = try rotSession.prefillSlot(0, inputEmbeddings: rotData0.prefill, seqLen: 4, allowsEOS: false)
-        _ = try rotSession.prefillSlot(
-            1, inputEmbeddings: rotData1.prefill, seqLen: 8,
-            talkerSampling: .greedy(), subtalkerSampling: rotChosenSub, allowsEOS: false
-        )
-        XCTAssertThrowsError(try rotSession.decodeBatchStep(inputs: [
-            .init(nextTextEmbed: rotData0.trails[0], stepIndex: 1, allowsEOS: false),
-            .init(
-                nextTextEmbed: rotData1.trails[0],
-                talkerSampling: .greedy(),
-                subtalkerSampling: rotChosenSub,
-                stepIndex: 1,
-                allowsEOS: false
-            ),
-        ])) { error in
-            guard case .gpuExecutionFailed? = error as? Metal4Error else {
-                return XCTFail("Expected gpuExecutionFailed on rotating wraparound NaN, got \(error)")
+        // Repeat with only slot one active. A failed wrap must invalidate the original
+        // slot even when its staged row index is zero.
+        for pauseFirst in [false, true] {
+            let rotSession = try rotNaNEng.makeBatchSession(batchSize: 2, cacheMode: rotMode)
+            _ = try rotSession.prefillSlot(0, inputEmbeddings: rotData0.prefill, seqLen: 4, allowsEOS: false)
+            _ = try rotSession.prefillSlot(
+                1, inputEmbeddings: rotData1.prefill, seqLen: 8,
+                talkerSampling: .greedy(), subtalkerSampling: rotChosenSub, allowsEOS: false
+            )
+            XCTAssertThrowsError(try rotSession.decodeBatchStep(inputs: [
+                pauseFirst ? .inactive : .init(nextTextEmbed: rotData0.trails[0], stepIndex: 1, allowsEOS: false),
+                .init(
+                    nextTextEmbed: rotData1.trails[0],
+                    talkerSampling: .greedy(),
+                    subtalkerSampling: rotChosenSub,
+                    stepIndex: 1,
+                    allowsEOS: false
+                ),
+            ], trimInactivePrefix: true)) { error in
+                guard case .gpuExecutionFailed? = error as? Metal4Error else {
+                    return XCTFail("Expected gpuExecutionFailed on rotating wraparound NaN, got \(error)")
+                }
             }
+            // Slot 1 wrapped and was invalidated; Slot 0 did NOT wrap and must roll back intact!
+            XCTAssertFalse(rotSession.isSlotReadyForDecode(1))
+            XCTAssertEqual(rotSession.positionOffset(forSlot: 1), 0)
+            XCTAssertTrue(rotSession.isSlotReadyForDecode(0))
+            XCTAssertEqual(rotSession.positionOffset(forSlot: 0), 4)
+            let rotRecovered = try rotSession.decodeBatchStep(inputs: [
+                .init(nextTextEmbed: rotData0.trails[0], stepIndex: 1, allowsEOS: false),
+                .inactive,
+            ], trimInactivePrefix: true)
+            assertFrameBitIdentical(try XCTUnwrap(rotRecovered[0]), rotRef0[1], context: "Post-rotating-rollback slot=0")
+            XCTAssertNil(rotRecovered[1])
         }
-        // Slot 1 wrapped and was invalidated; Slot 0 did NOT wrap and must roll back intact!
-        XCTAssertFalse(rotSession.isSlotReadyForDecode(1))
-        XCTAssertEqual(rotSession.positionOffset(forSlot: 1), 0)
-        XCTAssertTrue(rotSession.isSlotReadyForDecode(0))
-        XCTAssertEqual(rotSession.positionOffset(forSlot: 0), 4)
-        let rotRecovered = try rotSession.decodeBatchStep(inputs: [
-            .init(nextTextEmbed: rotData0.trails[0], stepIndex: 1, allowsEOS: false),
-            .inactive,
-        ])
-        assertFrameBitIdentical(try XCTUnwrap(rotRecovered[0]), rotRef0[1], context: "Post-rotating-rollback slot=0")
-        XCTAssertNil(rotRecovered[1])
 
         // Corrupt weight NaN prefill fails closed and leaves slot unready.
         let nanURL = try TalkerMetal4Tests.writeSyntheticTalker(

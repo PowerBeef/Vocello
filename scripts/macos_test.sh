@@ -1102,7 +1102,7 @@ use_shipped_test_settings() {
 
 # core-test: VocelloCoreTests (core semantics + host-runnable iOS policy).
 cmd_core_test() {
-  local test_filter="" repeat=1 transitions=0
+  local test_filter="" repeat=1 optimized_fixture=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --only) test_filter="${2:-}"; shift 2 ;;
@@ -1117,21 +1117,23 @@ cmd_core_test() {
     || die "core-test --only must contain comma-separated TestClass or TestClass/testMethod identifiers"
   if [[ -n "${VOCELLO_TEST_BENCH_FIXTURE:-}" ]]; then
     local fixture_test="GenerationTerminalDiagnosticEvidenceTests/testBenchFailureReceiptsWithLocalModelFixture"
-    if [[ "$test_filter" == "Metal4HostIntegrationTests/testMetal4TokenizerModelTransitionsWithLocalFixture" ]]; then
+    if [[ "$test_filter" == "Metal4HostIntegrationTests/testMetal4TokenizerModelTransitionsWithLocalFixture" ||
+          "$test_filter" == "Metal4HostIntegrationTests/testMetal4BatchRowsWithLocalFixture" ]]; then
       fixture_test="$test_filter"
-      transitions=1
+      optimized_fixture=1
     fi
     [[ "$test_filter" == "$fixture_test" && "$repeat" == 1 ]] \
       || die "VOCELLO_TEST_BENCH_FIXTURE requires --only $fixture_test and one run per fresh fixture"
     [[ "${QVOICE_LEAD_ONLY:-0}" == 1 ]] || die "benchmark fixture requires a lead-only run"
     require_quiet_host macos-bench-rejection || die "benchmark fixture needs a quiet host"
-    if (( transitions )); then
-      [[ "${QWENVOICE_ENABLE_TSAN:-0}" == 0 && "${QVOICE_COVERAGE:-0}" == 0 ]] \
-        || die "model transition timing excludes sanitizers and coverage"
+    if (( optimized_fixture )); then
+      [[ "${QWENVOICE_ENABLE_TSAN:-0}" == 0 && "${QVOICE_COVERAGE:-0}" == 0 &&
+         "${QVOICE_MAIN_THREAD_CHECKER:-0}" == 0 ]] \
+        || die "optimized model fixtures exclude sanitizers, coverage and Main Thread Checker"
       # Both the build and runner use this scoped path. Keep daily tests warm.
       local QVOICE_XCODE_MACOS_DERIVED="$QVOICE_XCODE_MACOS_OPTIMIZED_DERIVED"
       use_shipped_test_settings
-      note "core-test: measuring model transitions with -O whole-module test bundles"
+      note "core-test: measuring $fixture_test with -O whole-module test bundles"
     fi
     note "core-test: isolated local model fixture for $fixture_test"
   elif [[ -n "$test_filter" ]]; then
@@ -1147,7 +1149,7 @@ cmd_core_test() {
   local build_st=0 st=0 summary_st=0 iteration=0
   local -a prior_logs=()
   build_mac_test_bundles "$build_log" || build_st=$?
-  if (( transitions && build_st == 0 )); then
+  if (( optimized_fixture && build_st == 0 )); then
     cp "$QVOICE_XCODE_MACOS_DERIVED/last-build.json" "$artifacts/build-receipt.json" || build_st=$?
   fi
   if (( build_st == 0 )); then

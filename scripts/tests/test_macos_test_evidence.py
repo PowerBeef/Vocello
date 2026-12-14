@@ -318,12 +318,12 @@ FAILED = COMPLETE.replace("passed (0.001", "failed (0.001").replace(
 class BenchFailureFixtureTests(unittest.TestCase):
     only = "GenerationTerminalDiagnosticEvidenceTests/testBenchFailureReceiptsWithLocalModelFixture"
 
-    def lane(self, args, *, lead=1, quiet=0, receipt=True, coverage=0, tsan=0):
+    def lane(self, args, *, lead=1, quiet=0, receipt=True, coverage=0, tsan=0, checker=0):
         shell = LaneShell(self, "macos_test.sh")
         shell.file("fixture.log", COMPLETE)
         result = shell.run(f"""
 export VOCELLO_TEST_BENCH_FIXTURE="$QV_SANDBOX/local" QVOICE_LEAD_ONLY={lead}
-export QVOICE_COVERAGE={coverage} QWENVOICE_ENABLE_TSAN={tsan}
+export QVOICE_COVERAGE={coverage} QWENVOICE_ENABLE_TSAN={tsan} QVOICE_MAIN_THREAD_CHECKER={checker}
 qv_stub require_build_free_space
 qv_stub require_quiet_host {quiet}
 build_mac_test_bundles() {{
@@ -367,8 +367,12 @@ main {args}
         self.assertNotIn("(no models)", result.stderr)
         self.assertNotIn("optimized", shell.names())
 
-    def test_tokenizer_transition_fixture_is_exclusive_and_lead_only(self):
-        only = "Metal4HostIntegrationTests/testMetal4TokenizerModelTransitionsWithLocalFixture"
+    def test_optimized_model_fixtures_are_exclusive_and_lead_only(self):
+        for selection in ("TokenizerModelTransitions", "BatchRows"):
+            with self.subTest(selection=selection):
+                self.check_optimized_fixture(f"Metal4HostIntegrationTests/testMetal4{selection}WithLocalFixture")
+
+    def check_optimized_fixture(self, only: str) -> None:
         for suffix, lead, quiet in [("", 0, 0), ("", 1, 1), (",AnotherTest", 1, 0), (" --repeat 2", 1, 0)]:
             _, result = self.lane(f"core-test --only {only}{suffix}", lead=lead, quiet=quiet)
             self.assertNotEqual(result.returncode, 0)
@@ -379,9 +383,9 @@ main {args}
         [settings] = shell.calls_to("optimized")
         self.assertIn("QVOICE_OWNED_SWIFT_OPTIMIZATION=-O", settings)
         self.assertIn("QVOICE_OWNED_SWIFT_COMPILATION_MODE=wholemodule", settings)
-        for receipt, tsan, coverage in ((False, 0, 0), (True, 1, 0), (True, 0, 1)):
+        for receipt, tsan, coverage, checker in ((False, 0, 0, 0), (True, 1, 0, 0), (True, 0, 1, 0), (True, 0, 0, 1)):
             shell, result = self.lane(
-                f"core-test --only {only}", receipt=receipt, tsan=tsan, coverage=coverage
+                f"core-test --only {only}", receipt=receipt, tsan=tsan, coverage=coverage, checker=checker
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("run_mac_test_bundle", shell.names())

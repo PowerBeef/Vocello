@@ -636,6 +636,16 @@ final class TalkerMetal4Tests: XCTestCase {
             }
             text = text.replacingOccurrences(of: old, with: new)
         }
+        // Separate the cost of page selection from the cost of dynamic
+        // rotating-cache addressing. Keep the same split and accumulation.
+        var direct = entry
+        try replace(name, "vocello_check_direct_linear", in: &direct)
+        try replace("p.kvCapacity, p.kvKeep, p.kvWindow,", "p.kvCapacity, 0u, 0u,", in: &direct)
+        var bounded = direct
+        try replace("vocello_check_direct_linear", "vocello_check_bounded_linear", in: &bounded)
+        try replace("sdpa_coop8_body", "check_bounded_split", in: &bounded)
+        var capped = body
+        try replace("sdpa_coop8_body", "check_bounded_split", in: &capped)
         try replace("sdpa_coop8_body", "check_page_split", in: &body)
         try replace("device const void* kSlice,\n    device const void* vSlice,", params.joined(separator: ", ") + ",", in: &body)
         let original = """
@@ -656,15 +666,18 @@ final class TalkerMetal4Tests: XCTestCase {
             for (; pos < stop; ++pos) {
                 uint slot = pos & 511u;
         """
+        let linear = "for (uint slot = startIdx; slot < min(endIdx, kvCapacity); ++slot) { {"
+        try replace(original, linear, in: &capped, count: 2)
         try replace(original, paged, in: &body, count: 2)
         try replace(name, "vocello_check_linear_pages", in: &entry)
+        try replace("p.kvCapacity, p.kvKeep, p.kvWindow,", "p.kvCapacity, 0u, 0u,", in: &entry)
         try replace("sdpa_coop8_body", "check_page_split", in: &entry)
         try replace("kCacheRaw, vCacheRaw,", inputs + ",", in: &entry)
         try replace("[[buffer(3)]]", "[[buffer(9)]]", in: &entry)
         try replace("[[buffer(4)]]", "[[buffer(10)]]", in: &entry)
         let kv = "device const void* kCacheRaw [[buffer(1)]],\n    device const void* vCacheRaw [[buffer(2)]],"
         try replace(kv, bindings.joined(separator: ", ") + ",", in: &entry)
-        return body + "\n" + entry
+        return [body, entry, direct, capped, bounded].joined(separator: "\n")
     }
 
 
@@ -714,7 +727,7 @@ final class TalkerMetal4Tests: XCTestCase {
         for fp32 in [false, true] {
             let data = try attentionBuffers(runtime, keys: 4_096, width: 128, fp32: fp32, wrapped: false)
             var history = HistoryPages(strideBytes: fp32 ? 4_096 : 2_048)
-            for n in [1, 63, 64, 511, 512, 513, 1_023, 1_024, 1_025, 2_048, 2_049, 4_096] {
+            for n in [1, 36, 63, 64, 65, 128, 200, 256, 511, 512, 513, 1_023, 1_024, 1_025, 2_048, 2_049, 4_096] {
                 let original = history.buffers.map(ObjectIdentifier.init)
                 try history.append(to: n, k: data[1], v: data[2], runtime: runtime) { size in
                     try runtime.makeSharedBuffer(byteCount: size)
@@ -728,13 +741,22 @@ final class TalkerMetal4Tests: XCTestCase {
                 let p = try runtime.makeConstantBuffer(params)
                 let first = try XCTUnwrap(history.buffers.first)
                 let pages = history.buffers + Array(repeating: first, count: 8 - history.buffers.count)
-                let base = try Pass(runtime, "vocello_talker_gqa_sdpa_decode_f32",
-                                    [data[0], data[1], data[2], data[3], p], width: 16)
+                let fields = [data[0], data[1], data[2], data[3], p]
+                let base = try Pass(runtime, "vocello_talker_gqa_sdpa_decode_f32", fields, width: 16)
+                let direct = try Pass(runtime, "vocello_check_direct_linear", fields, width: 16)
+                let bounded = try Pass(runtime, "vocello_check_bounded_linear", fields, width: 16)
                 let page = try Pass(runtime, "vocello_check_linear_pages", [data[0]] + pages + [data[3], p], width: 16)
-                try TestMetal4Runtime.compare(runtime, label: "pages_k\(n)_fp32\(fp32)", arms: [
-                    Arm(name: "linear", passes: [base], outputs: [data[3]]),
-                    Arm(name: "pages", passes: [page], outputs: [data[3]]),
-                ], repeats: 16, pairs: 3)
+                let current = Arm(name: "linear", passes: [base], outputs: [data[3]])
+                let constant = Arm(name: "direct", passes: [direct], outputs: [data[3]])
+                let clamped = Arm(name: "bounded", passes: [bounded], outputs: [data[3]])
+                let paged = Arm(name: "pages", passes: [page], outputs: [data[3]])
+                // Each comparison gets its own alternating orders and poisoned outputs.
+                for (a, b) in [(current, constant), (current, clamped), (constant, clamped), (clamped, paged)] {
+                    try TestMetal4Runtime.compare(
+                        runtime, label: "pages_k\(n)_fp32\(fp32)_\(a.name)_\(b.name)",
+                        arms: [a, b], repeats: 16, pairs: 3
+                    )
+                }
             }
         }
     }

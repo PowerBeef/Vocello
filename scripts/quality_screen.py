@@ -53,6 +53,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import quality_parity as parity  # noqa: E402
+from qc import project_evidence  # noqa: E402
 from telemetry_overhead import (  # noqa: E402
     DEBUG_ROOT, RESEARCH_MODELS_ROOT, ROOT, SHIPPED_CONTRACT, STOCK_CONTRACT, managed_output_path, pcm_digest,
 )
@@ -595,8 +596,10 @@ def outcome_of(code: int, document: dict) -> tuple[str, str | None]:
     take it would not publish) or failed (anything else)."""
     if code == 0 and document.get("ok"):
         return "generated", None
-    error = document.get("error") or {}
-    reason = (error.get("detail") or {}).get("reason") or error.get("code") or f"exit {code}"
+    error = document.get("error")
+    error = error if isinstance(error, dict) else {}
+    detail = error.get("detail")
+    reason = (detail.get("reason") if isinstance(detail, dict) else None) or error.get("code") or f"exit {code}"
     limit = error.get("code") == "generation_failed" and reason == "generation.incomplete"
     return ("refused" if error.get("code") == "qc_rejected" or limit else "failed"), reason
 
@@ -780,22 +783,22 @@ def run_long_form_arm(args: argparse.Namespace, plan: dict, arm: dict, arm_dir: 
             parity.preserve_records(arm_dir, index)
         wav = arm_dir / "wav" / f"{take['takeID']}.wav"
         code, document = invoke(long_form_command(vocello, plan, take, wav, common), environment)
-        outcome, reason = outcome_of(code, document)
-        row = {"takeID": take["takeID"], "seed": take["seed"], "outcome": outcome, "reason": reason}
-        if outcome == "generated":
-            if not wav.is_file():
-                row.update(outcome="failed", reason="no output file")
-            else:
-                result = document["result"]
-                row.update(wav=str(wav.relative_to(arm_dir)), pcmSHA256=pcm_digest(wav),
-                           generationID=result.get("generationID"), durationSeconds=result.get("durationSeconds"),
-                           finishReason=result.get("finishReason"), wallSeconds=result.get("wallSeconds"),
-                           segments=segment_summary(result))
-                if quality := result.get("audioQC"):
-                    row["fastQC"] = {key: quality.get(key) for key in ("verdict", "writtenOutputVerdict", "flags")}
+        outcome, _ = outcome_of(code, document)
+        evidence = project_evidence.capture(wav, document, outcome)
+        row = {"takeID": take["takeID"], "seed": take["seed"], "outcome": outcome,
+               "reason": evidence["reason"], "exit": code, "evidence": evidence}
+        if not evidence["valid"]:
+            row.update(outcome="failed", reason="invalid output evidence")
+        elif outcome == "generated":
+            result = document["result"]
+            row.update(wav=str(wav.relative_to(arm_dir)), pcmSHA256=pcm_digest(wav),
+                       generationID=result.get("generationID"), durationSeconds=result.get("durationSeconds"),
+                       finishReason=result.get("finishReason"), wallSeconds=result.get("wallSeconds"),
+                       segments=segment_summary(result))
+            if quality := result.get("audioQC"):
+                row["fastQC"] = {key: quality.get(key) for key in ("verdict", "writtenOutputVerdict", "flags")}
         rows.append(row)
-        if index % 10 == 0 or index == len(plan["takes"]):
-            write_json(arm_dir / "takes.json", {"schemaVersion": SCHEMA_VERSION, "arm": args.arm, "takes": rows})
+        write_json(arm_dir / "takes.json", {"schemaVersion": SCHEMA_VERSION, "arm": args.arm, "takes": rows})
     counts = {kind: sum(row["outcome"] == kind for row in rows) for kind in ("generated", "refused", "failed")}
     # A long-form project's engine rows are its segments; any of them names
     # the keys the engine read.
@@ -815,6 +818,7 @@ def run_long_form_arm(args: argparse.Namespace, plan: dict, arm: dict, arm_dir: 
     unread = unread_overrides(arm["environment"], sorted(active))
     verify_arm_end(arm, vocello)
     write_json(arm_dir / "arm.json", dict(arm, complete=not unread, outcomes=counts, activeOverrideKeys=sorted(active),
+                                          projectEvidenceSHA256=sha256_file(arm_dir / "takes.json"),
                                           overridesNotRead=unread))
     print(json.dumps({"arm": args.arm, "outcomes": counts, "activeOverrideKeys": sorted(active)}))
     if unread:
@@ -883,11 +887,16 @@ def refresh_evidence(args: argparse.Namespace) -> int:
     arm_dir = Path(args.run) / "arms" / args.arm
     arm = read_json(arm_dir / "arm.json")
     rows = read_json(arm_dir / "takes.json")["takes"]
+    if ("projectEvidenceSHA256" in arm
+            and arm["projectEvidenceSHA256"] != sha256_file(arm_dir / "takes.json")):
+        raise ScreenError("project outcomes changed after rendering")
     if "outcomes" not in arm or len(rows) != len(read_json(Path(args.run) / "plan.json")["takes"]):
         raise ScreenError(f"arm '{args.arm}' did not finish generating")
     evidence = arm_evidence(arm_dir / "data/diagnostics/engine/generations.jsonl", rows)
     unread = unread_overrides(arm["environment"], evidence["activeOverrideKeys"])
     write_json(arm_dir / "takes.json", {"schemaVersion": SCHEMA_VERSION, "arm": args.arm, "takes": rows})
+    if "projectEvidenceSHA256" in arm:
+        arm["projectEvidenceSHA256"] = sha256_file(arm_dir / "takes.json")
     write_json(arm_dir / "arm.json", dict(arm, complete=not unread, overridesNotRead=unread,
                                           activeOverrideKeys=evidence["activeOverrideKeys"]))
     print(json.dumps({"arm": args.arm, "complete": not unread, "activeOverrideKeys": evidence["activeOverrideKeys"],
@@ -1312,6 +1321,15 @@ def arm_view(run_dir: Path, name: str, plan: dict, *, read_scores: bool = True) 
         raise ScreenError(f"arm '{name}' must report one valid outcome per planned take and seed")
     if arm.get("parity"):
         parity.bind(arm_dir, plan, rows)
+    if "projectEvidenceSHA256" in arm or any("evidence" in row for row in rows.values()):
+        if arm.get("projectEvidenceSHA256") != sha256_file(takes_path):
+            raise ScreenError("project outcomes changed after rendering")
+        try:
+            for key, row in rows.items():
+                if row["outcome"] != "failed":
+                    project_evidence.verify(arm_dir / "wav" / f"{key}.wav", row["outcome"], row["evidence"])
+        except (KeyError, OSError, ValueError) as error:
+            raise ScreenError("project evidence no longer matches the arm") from error
     scores_path = arm_dir / "scores.json"
     scored = read_json(scores_path) if read_scores and scores_path.is_file() else None
     if scored is not None:
@@ -1350,6 +1368,11 @@ def matching_outcomes(takes: list[dict], a: dict, b: dict) -> bool:
                 return False
         elif left.get("reason") != right.get("reason"):
             return False
+        elif "evidence" in left or "evidence" in right:
+            if ("evidence" not in left or "evidence" not in right
+                    or project_evidence.refusal_signature(left["evidence"])
+                    != project_evidence.refusal_signature(right["evidence"])):
+                return False
     return bool(takes)
 
 

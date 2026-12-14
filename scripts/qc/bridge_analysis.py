@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import quality_screen as screen
-from qc import review_bridge, runtime, store
+from qc import project_evidence, review_bridge, runtime, store
 from qc.multimodal import session_dir
 from qc.review_contract import MultimodalError
 
@@ -23,9 +23,13 @@ def _inputs(directory: Path, arm: str, attempts: list[dict], rows: list[dict],
         if result["takeID"] != key or result["seed"] != take["seed"]:
             raise MultimodalError("bridge attempt drift")
         audio = directory / arm / f"{i:02d}.wav"
+        if audio.parent.is_symlink() or audio.is_symlink():
+            raise MultimodalError("linked bridge outcome")
+        if "evidence" in result:
+            project_evidence.verify(audio, result["outcome"], result["evidence"])
         if result["outcome"] == "refused" and result["exit"] != 0 and not audio.exists():
             continue
-        if (result["outcome"] != "generated" or result["exit"] != 0 or audio.is_symlink()
+        if (result["outcome"] != "generated" or result["exit"] != 0
                 or store.audio_sha256(audio) != result["audioSHA256"] or screen.pcm_digest(audio) != result["pcmSHA256"]):
             raise MultimodalError("incomplete or changed bridge outcome")
         entry = {"token": store.take_token(arm, key), "takeID": key, "audio": str(audio),
@@ -49,6 +53,19 @@ def _rates(score: dict) -> tuple[float, float] | None:
     if any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in (a, b)):
         return None
     return min(1.0, a), min(1.0, b)
+
+
+def refusal_counts(rows: list[dict]) -> dict:
+    reasons: Counter[str] = Counter()
+    stages: Counter[str] = Counter()
+    for row in rows:
+        if row["outcome"] == "refused":
+            receipt = row.get("evidence", {})
+            reason, stage = receipt.get("reason"), receipt.get("stage")
+            allowed = (*project_evidence.QC_REASONS, "qc_rejected", "generation.incomplete")
+            reasons[reason if reason in allowed else "unknown"] += 1
+            stages[stage if stage in ("segment", "joined") else "unknown"] += 1
+    return {"reasons": dict(reasons), "stages": dict(stages)}
 
 
 def _digit_grouping(expected: str, heard: str | None, language: str) -> str:
@@ -233,6 +250,7 @@ def score(layout: store.Layout, session: str, *, cache_only: bool = False, japan
                       "renderSHA256": store.sha256_file(directory / "render.json"), "scoredAtCommit": checkpoint,
                       "evaluatorSHA256": identities, "pairedOutcomes": paired, "runnerCounts": counts,
                       "perArm": {arm: summary(rows, scores[arm], attempts) for arm, rows in outcomes.items()},
+                      "refusals": {arm: refusal_counts(rows) for arm, rows in outcomes.items()},
                       "firstDrawDigitGrouping": digits,
                       "firstDrawCases": {arm: first_draw_cases(rows, scores[arm], attempts)
                                          for arm, rows in outcomes.items()},

@@ -10,7 +10,7 @@ import sys
 from typing import Any
 
 import quality_screen as screen
-from qc import review_bridge, store
+from qc import project_evidence, review_bridge, store
 from qc.multimodal import session_dir, validate_audio_source
 from qc.review_contract import MultimodalError
 
@@ -135,9 +135,12 @@ def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], m
         wav = path / f"{index:02d}.wav"
         code, doc = _invoke(command(binary, attempt, wav, common), env)
         outcome, _ = screen.outcome_of(code, doc)
+        evidence = project_evidence.capture(wav, doc, outcome)
         row: dict[str, Any] = {"takeID": f"{attempt['case']}-{attempt['seedSet']}-{attempt['repeat']}",
-                               "seed": take["seed"], "outcome": outcome, "exit": code}
-        if outcome == "generated" and wav.is_file():
+                               "seed": take["seed"], "outcome": outcome, "exit": code, "evidence": evidence}
+        if not evidence["valid"]:
+            row["outcome"] = "failed"
+        elif outcome == "generated":
             result = doc["result"]
             row.update(audioSHA256=store.audio_sha256(wav), pcmSHA256=screen.pcm_digest(wav),
                        durationSeconds=result.get("durationSeconds"), finishReason=result.get("finishReason"),

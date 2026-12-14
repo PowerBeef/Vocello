@@ -18,6 +18,7 @@ sourceOfTruth:
   - scripts/audio_qc_script_pool.py
   - scripts/qc/review_bridge.py
   - scripts/qc/bridge_render.py
+  - scripts/qc/project_evidence.py
   - scripts/qc/bridge_analysis.py
   - scripts/qc/bridge_panel.py
   - scripts/qc/bridge_japanese.py
@@ -1236,6 +1237,16 @@ stop the study and leave partial evidence. Refusals remain paired outcomes.
 Use the frozen release binaries only for development comparisons. The shipping
 CLI does not expose pre-mark PCM. No render result establishes perceptual
 equivalence or a release decision.
+
+New bridge attempts and RF-57 long-form arms save a private v1 receipt
+after each CLI invocation. It records the allowlisted stop reason, the
+zero-based failing segment when the CLI supplies one, joined-stage rejection,
+final output presence and the ordered retained WAV, PCM and manifest hashes.
+Recovery indices start at zero. Execution and planner indices start at one.
+Replaying an arm rechecks the saved files. An orphan final output, mixed
+indices or damaged evidence invalidate the attempt. Saved segments never
+turn a refused project into a delivered take. The aggregate `refusals`
+counts include repeats. Legacy reasons and absent stop indices stay unknown.
 
 After a complete render, `scripts/dev.sh qc multimodal score-bridge --session NAME`
 uses the same lead-only ownership check and installed evaluators. It verifies

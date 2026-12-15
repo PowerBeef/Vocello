@@ -18,9 +18,78 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 15, 2026 · Qwen3 1.7B and product comparison
+
+- **Resume here.** The [Qwen3 guide](reference/qwen3-tts-guide.md)
+  links the upstream configurations and code, the CPU checks, costs
+  and [engineering decisions](reference/qwen3-tts-guide.md#engineering-decisions-from-this-evidence).
+  The [codec guide](reference/mimi-codec-guide.md#measured-decoder-differences-on-identical-inputs)
+  separates generation, reconstruction and publication. The two local
+  reports are `Vocello-Qwen3-engine.html` and `Vocello-engine-comparison.html`
+  under `build/private/qc/engine-quality-dec15-01/`. They contain aggregate
+  results only. Open locally. No playback, hosted audio or new device
+  session. Stable stays 3.2.1. Keep everything after `a6c3d443` local.
+  No release, TestFlight or tag.
+- **Product evidence.** The signed 3.2.1 CLI (`1d0cd995`) and optimized
+  Metal 4 CLI at `913e7f40` used the same hybrid models. Product sources
+  have not changed in this follow-up. Fixed seeds do not synchronize
+  MLX categorical and Metal Philox sampling. On both products all
+  22 ordinary Mac requests met the language and accuracy criteria.
+  The deliberate wrong-hint control is separate. Zero errors from both
+  ASRs went from 17 to 16 of 22. On 15 word-scored takes, Qwen edits
+  rose from 3 to 7 and Whisper from 2 to 4 over 359 words. On seven
+  character-scored takes Qwen stayed at zero and Whisper fell from
+  5 to 4 over 216 characters. Use the language benchmark's normalization.
+  The retained iPhone comparison reproduced the edit counts. Count these
+  as the same cases. Both Mac offline gates returned 4. Pitch range
+  narrowed in 15 of 22. Equivalence remains open.
+- **Separate the difficult cases.** Count a result as severe when both
+  ASRs reach at least 50% error. For Japanese the two original draws
+  went from zero severe to two. None of eight more draws of that
+  script were severe on either product. On 23 other scripts across 46
+  pairs, severe results fell from one to zero. The 24-script comparison
+  uses the original two draws per script only. All four 10,000-draw
+  script bootstrap intervals for error differences included zero.
+  The two slow recordings have a [distinct attention pattern](reference/qwen3-tts-guide.md#where-the-model-attends-as-speech-progresses).
+  French Clone had three severe outcomes in four cross-language cases
+  on **each** product and zero in four same-language cases.
+- **Korean long projects.** MLX delivered 10 of 16, Metal 11. Eight
+  deliveries overlap, two succeeded only on MLX, three only on Metal
+  and three failed on both. On 162 common sentences, alerts fell from
+  12 to five. Three projects were affected per engine. One paired project
+  worsened by 4.94 percentage points on both ASRs. Keep the full-file
+  error in `korean-projects-20261215-205609-9d33`. Both recognizers
+  completed all 21 deliveries but 15 lacked phoneme inputs. The
+  section checks below cannot qualify the joins.
+- **Model checks.** On the M6 at `913e7f40`, the installed package
+  suite `XQuqAI9R` passed all 119 tests. At `f13d06ed`, `1edc047a`
+  and `2e541d6f`, runs `dec15-01` through `dec15-04` checked synthetic
+  prompts and 27 saved histories. The CPU and Metal FP32 Talker agreed
+  on all 11,236 choices including stops. Native FP16 reproduced all
+  168,135 recorded residuals. Switching both KV caches to FP32 changed
+  residuals in 2,090 of 11,209 groups with the first code fixed.
+  At `15dade6e`, [CPU replay](reference/testing-runbook.md#repeat-only-the-cpu-checks)
+  verified all four runs and a fresh five-case capture (`dec15-05`).
+  No new speech sampling is needed for a historical check.
+- **Decoder and timing.** All 27 FP32 controls matched across delivery
+  partitions. Reproducing Qwen's window and periodic restarts changed
+  the normalized transcript from at least one recognizer on 18 histories.
+  Both severe Japanese outcomes and all five Korean sentence alerts
+  persisted. Gate 4 on 67 intermediate clips. The Mac timing control
+  `6c6f707e` passed. Keep the rejected counter run `c6f595fe` diagnostic
+  only. All 11 PCM pairs matched. Warm GPU samples put about 7.6 ms in
+  the Talker and 7 ms in the predictor per group.
+- **Next.** Use the short replay for diagnosis. Prioritize Japanese
+  progress through the second sentence and the different Korean failure
+  patterns. Keep sampling, context, references, voices, hardware and
+  marking unchanged. Require RF-57 before changing samples. Preserve
+  the rejected screens, held-out texts, blank ballots and remaining
+  `R400-09` qualifications below. No additional iPhone check is needed
+  for this research.
+
 ### December 15, 2026 · Speech diagnostics and the six-commit push
 
-- **Resume from this checkpoint.** Xcode 27.3, Metal and the matching
+- **Push and toolchain.** Xcode 27.3, Metal and the matching
   iOS platform are ready on this Mac. CI still pins 27.2. The local
   check through `a6c3d443` passed in 247 s including the unsigned
   device build. Only the six approved commits through that revision
@@ -1324,7 +1393,16 @@ medians. A later documentation or benchmark commit does not inherit release qual
   - The [three-mode retained-memory run](../benchmarks/runs/memory-qualification/ios-memory-qualification-20261211-213016-cfe68b41.json)
     on `07b1e85d` passed all 9 takes. In Built-in Voice, Design and Clone order, warm RTF was
     `0.469 / 0.463 / 0.528` and peak footprint was `341 / 341 / 385 MiB`.
-  - Speech asset bootstrap (`ios-speech-assets-20261211-213234-00d131b8`): PASS (`de-DE`, `es-ES`, `ja-JP`, `zh-CN` all installed with `legacy_on_device = true`). Full 10-language bench (`ios-lang-bench-20261211-213452-f8c60ffc`): **`23/23` `spoken_content = PASS`** (`20/23` at `0.000` WER/CER on both `qwen3-asr` and `whisper`, `0` crashes, `ES`/`JA` now pass `output_gate`; only `RU`/`PT`/`IT`/`KO` lack Apple's optional on-device `SFSpeechRecognizer` assets while all 4 scored `0.000` WER/CER in QC v2).
+  - The speech asset check (`ios-speech-assets-20261211-213234-00d131b8`) passed.
+    On the 10-language run (`ios-lang-bench-20261211-213452-f8c60ffc`),
+    `spoken_content` passed 23/23 with no crash. The 15 December recheck
+    found zero WER or CER on **17/23 for both** recognizers, 20/23 for
+    Qwen ASR and 18/23 for Whisper. These counts include the deliberate
+    wrong-hint control. On ordinary requests both were zero on 16/22.
+    The legacy on-device assets for German, Spanish, Japanese and Chinese
+    were installed. Spanish and Japanese passed `output_gate`. Russian,
+    Portuguese, Italian and Korean lacked optional on-device speech assets
+    but scored zero on both offline recognizers.
   - On `07b1e85d` the [iPhone UI benchmark](../benchmarks/runs/ui-generation/ios-xcui-benchmark-20261211-214709-3bb2a78a.json)
     passed 29/29 with no refusals and four screenshots reviewed. Medium and long warm RTF
     was `0.488 / 0.479` for Built-in Voice, `0.484 / 0.478` for Design and `0.560 / 0.524`

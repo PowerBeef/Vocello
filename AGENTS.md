@@ -12,16 +12,16 @@ Preserve unrelated edits and prior commits; stage explicit paths, never stash or
    `SessionStart` hook supplies context when active. Without it run `git status --short --branch`,
    `git rev-parse HEAD`, `git worktree list`, `scripts/dev.sh status` and
    `python3 scripts/roadmap.py status`. Check `scripts/dev.sh doctor --json` for prerequisites.
-   A file on disk does not establish that a hook is trusted or a connector is live.
+   Verify hook trust and live connectors separately.
 2. In Codex open the applicable rules explicitly. Antigravity applies the glob rules under
    `.agents/plugins/vocello/rules/`. Read [native engineering](docs/reference/native-engineering.md)
    for Swift, Metal, Xcode and runtime changes, [tooling and evidence](docs/reference/tooling-and-evidence.md)
    for contracts, scripts, CI, agents and measurements, and [website/AGENTS.md](website/AGENTS.md)
-   for the site. Use [the documentation index](docs/INDEX.md) to locate domain references.
-3. Inspect the relevant code, tests and machine-readable contracts. For engine changes start with
-   [architecture](docs/ARCHITECTURE.md) and the [performance guide](docs/reference/performance-guide.md).
-   Use relevant Axiom or Metal skills. `docs/reference/mlx-guide.md` and `swift-mlx*` cover the
-   3.x product only. Offline Python QC has its own dependencies.
+   for the site. See the [documentation index](docs/INDEX.md).
+3. Inspect code, tests and contracts. For engine work see [architecture](docs/ARCHITECTURE.md),
+   [Qwen3 1.7B](docs/reference/qwen3-tts-guide.md) and [performance](docs/reference/performance-guide.md).
+   Use relevant Axiom or Metal skills. `docs/reference/mlx-guide.md` and `swift-mlx*` cover 3.x only.
+   Offline Python QC has its own dependencies.
 4. Implement on local `main`, verify, review the diff and run `scripts/hooks/commit_lint.sh --staged`
    before committing. Substantive Swift requires a read-only `vocello-swift-review` and
    `--trailer 'Reviewed-by: vocello-swift-review'` after the review. Give hooks, security,
@@ -116,6 +116,7 @@ version. `config/roadmap.json` and `config/roadmap-archive.json` own work (`road
   For [local review](docs/reference/qc.md#local-review-loop) and
   [Mac comparisons](docs/reference/qc.md#acoustic-phoneme-comparison),
   [replay saved evidence first](docs/reference/qc.md#choose-the-smallest-audio-check).
+  [Qwen3 CPU replay](docs/reference/testing-runbook.md#repeat-only-the-cpu-checks) checks old runs.
   These checks are optional. Keep [reserved texts](docs/reference/qc.md#reserve-new-text-before-scoring)
   out of development draws. Block personal audio.
   Codex judgments cannot replace [receipts](docs/reference/tooling-and-evidence.md).
@@ -155,7 +156,7 @@ scripts/dev.sh regen                     # refresh generated files when inputs c
 ```
 
 Replace `RUN` with a retained ID, `LANE` with the QC lane and `RUN_DIR` with a native run directory.
-Use the [testing runbook](docs/reference/testing-runbook.md) for lane prerequisites.
+See [lane prerequisites](docs/reference/testing-runbook.md).
 Use [compare-retained](docs/reference/telemetry-and-benchmarking.md#recheck-saved-mac-audio)
 for two saved Mac audio runs of the same kind (11 memory or 29 engine takes).
 

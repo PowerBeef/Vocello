@@ -65,7 +65,8 @@
       "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4SpeakerMelFrontend.swift",
       "tests": [
         "VocelloMetal4CoreTests/SpeakerEncoderMetal4Tests/testMelFrontendMatchesContractGoldenValuesAndRejectsInvalidInputs",
-        "VocelloMetal4CoreTests/SpeakerEncoderMetal4Tests/testSyntheticSpeakerEncoderMLXCPUGoldenFallbacksAndFailClosedGuards"
+        "VocelloMetal4CoreTests/SpeakerEncoderMetal4Tests/testSyntheticSpeakerEncoderMLXCPUGoldenFallbacksAndFailClosedGuards",
+        "VocelloMetal4CoreTests/SpeakerEncoderMetal4Tests/testRealInstalledBaseSpeakerEncoderMatchesMLXCPUGoldenZeroCopyAndDeterminism"
       ],
       "status": "implemented",
       "remaining": []
@@ -126,7 +127,9 @@
       "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift",
       "tests": [
         "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testSyntheticMimiDecoderMatchesMLXCPUGoldenStreamingRingAndChunking",
-        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testSyntheticMimiDecoderFailClosedValidationAndNaNGuard"
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testSyntheticMimiDecoderFailClosedValidationAndNaNGuard",
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testRealInstalledMimiDecoderMatchesMLXCPUGoldenAndStreamingBitExact",
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testGPUHistoryUsesOnlyCommittedRegionsAcrossGrowthDiscardAndSnapshotRestore"
       ],
       "status": "implemented",
       "remaining": []
@@ -147,7 +150,7 @@
       "audit": "docs/audits/2026-10-16-engine-runtime-audit.md",
       "severity": "S1",
       "runtimeCapabilityID": "generation-contracts",
-      "title": "Streamed takes feed text at one token per codec frame, so a long segment runs out of script and the talker sees only tts_pad (D1)",
+      "title": "Long-form Built-in and Design use trailing text. After the target and text EOS, the Talker receives TTS pad alongside each audio group (D1)",
       "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift",
       "tests": [
         "VocelloMetal4CoreTests/Qwen3SynthesizerMetal4Tests/testSumCodecEmbeddingsFusedAndMixedDtypeAndPromptAssemblerModes",
@@ -156,7 +159,7 @@
       ],
       "status": "partial",
       "remaining": [
-        "Long-form segments keep the trailing-text layout by decision (RF-18), so a long segment can still run out of script; the Consistent long-form stall stays a 3.0 known limitation (ER-03)."
+        "Tests pin conditioning and seed policy. They cannot guarantee that each sentence remains intelligible after its text has moved into history. Check the saved Korean and Japanese diagnostics separately."
       ]
     },
     {
@@ -164,22 +167,35 @@
       "audit": "docs/audits/2026-10-16-engine-runtime-audit.md",
       "severity": "S1",
       "runtimeCapabilityID": "mimi-codec",
-      "title": "The Mimi clone-reference encoder applies traditional RoPE to rotate_half weights",
+      "title": "The clone-reference encoder retains adjacent rotary pairs while the reference implementation uses split halves",
       "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift",
-      "tests": [],
-      "status": "uncovered",
-      "reason": "Open: the encoder still builds RoPE(traditional: true), and no parity fixture against the official tokenizer exists; the fix ships with G-03's version bump (ER-04, parity fixtures ER-01)."
+      "tests": [
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testSyntheticMimiEncoderMatchesMLXCPUGoldenDistinctRoPEWindowAndFailClosed",
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testRealInstalledMimiEncoderMatchesPyTorchGoldenBothConventionsAndRoundTrips",
+        "VocelloCoreTests/Metal4HostIntegrationTests/testReferenceParityOptionsProductionDefaultsAndDebugOverrides"
+      ],
+      "status": "partial",
+      "remaining": [
+        "Goldens distinguish both conventions. The installed comparison checks a six-second synthetic fixture within tolerance. The split-half quality screen was inconclusive. Retain the current convention and distinct prompt identities."
+      ]
     },
     {
       "id": "A-03",
       "audit": "docs/audits/2026-10-16-engine-runtime-audit.md",
       "severity": "S2",
       "runtimeCapabilityID": "mimi-codec",
-      "title": "The speech-tokenizer decoder never applies its 72-frame window; its KV grows for the whole take",
+      "title": "Full causal decoder history differs from the published 72-position attention and periodic 300/25 restarts",
       "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift",
-      "tests": [],
-      "status": "uncovered",
-      "reason": "Open: PA-16 (parked) owns the window, the bounded KV and a parity fixture against the official 300/25 decode."
+      "tests": [
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testSyntheticMimiDecoderMatchesMLXCPUGoldenStreamingRingAndChunking",
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testRealInstalledMimiDecoderMatchesMLXCPUGoldenAndStreamingBitExact",
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testGPUHistoryUsesOnlyCommittedRegionsAcrossGrowthDiscardAndSnapshotRestore",
+        "VocelloCoreTests/Metal4HostIntegrationTests/testReferenceParityOptionsProductionDefaultsAndDebugOverrides"
+      ],
+      "status": "partial",
+      "remaining": [
+        "Tests cover the optional bounded ring and default full-history decoder. An opt-in fixed-code replay measures the window and restart effects separately. No listening or quality equivalence follows. RF-54 declined the window change."
+      ]
     },
     {
       "id": "A-04",
@@ -199,11 +215,16 @@
       "audit": "docs/audits/2026-10-16-engine-runtime-audit.md",
       "severity": "S2",
       "runtimeCapabilityID": "bounded-streaming",
-      "title": "A talker KV window would evict the unspoken script in the streaming text layout (latent; the refuter rated it S3)",
+      "title": "A rotating Talker history could evict text arriving after prefill in the trailing layout",
       "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift",
-      "tests": [],
-      "status": "uncovered",
-      "reason": "Open and latent: production sets no talker window, and nothing refuses one with the streaming layout (ER-09)."
+      "tests": [
+        "VocelloMetal4CoreTests/TalkerMetal4Tests/testRotatingPinnedPrefixKVCacheWraparoundAndLinearGrowth",
+        "VocelloCoreTests/RequestLocalSamplingPolicyTests/testALongFormSegmentKeepsTrailingTextAndASingleTakeTheWholeText"
+      ],
+      "status": "partial",
+      "remaining": [
+        "The component tests cover prefix retention and prompt policy separately. They do not establish that eviction is safe for spoken content. Keep the shipping Talker history linear."
+      ]
     },
     {
       "id": "A-06",
@@ -222,22 +243,38 @@
       "id": "A-07",
       "audit": "docs/audits/2026-10-16-engine-runtime-audit.md",
       "severity": "S2",
-      "title": "Custom voices under Auto fall back to English and its diction instruction (D6)",
+      "title": "With undetected language, Built-in Voice uses English while Design and Clone retain Auto",
       "source": "Sources/QwenVoiceCore/GenerationSemantics.swift",
-      "tests": [],
-      "status": "uncovered",
-      "reason": "Open by design (C-33) until ER-05 decides it by screen."
+      "tests": [
+        "VocelloCoreTests/GenerationSemanticsLanguageTests/testPinnedLanguageWinsOverScriptDetection",
+        "VocelloCoreTests/GenerationSemanticsLanguageTests/testCustomAutoDetectsFrenchScript",
+        "VocelloCoreTests/GenerationSemanticsLanguageTests/testCustomAutoFallsBackToEnglishWhenUndetected",
+        "VocelloCoreTests/GenerationSemanticsLanguageTests/testCustomAutoLanguageKnobMovesOnlyTheUndetectedFallback",
+        "VocelloCoreTests/GenerationSemanticsLanguageTests/testUnsupportedLanguageFollowsEachModesUndetectedFallback",
+        "VocelloCoreTests/GenerationSemanticsLanguageTests/testCloneAutoUsesTargetTextInsteadOfReferenceTranscript",
+        "VocelloCoreTests/GenerationSemanticsLanguageTests/testMandarinSkipsAndEnglishRetainsExistingDictionReinforcement"
+      ],
+      "status": "partial",
+      "remaining": [
+        "Tests cover the policy. The registered custom-auto-fallback comparison had seven eligible cases of the required 24 and did not establish a benefit. Keep the English fallback."
+      ]
     },
     {
       "id": "A-08",
       "audit": "docs/audits/2026-10-16-engine-runtime-audit.md",
       "severity": "S2",
       "runtimeCapabilityID": "mimi-codec",
-      "title": "The tokenizer encoder keeps its KV, and a longer input concatenates onto the stale buffer (MEM-1)",
+      "title": "Mimi must start each reference with fresh attention state, including a longer second input",
       "source": "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift",
-      "tests": [],
-      "status": "uncovered",
-      "reason": "Open: MEM-1 (ER-06)."
+      "tests": [
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testRealInstalledMimiEncoderOverlapsAndAllBoundaryLayers",
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testRealInstalledMimiEncoderMatchesPyTorchGoldenBothConventionsAndRoundTrips",
+        "VocelloMetal4CoreTests/MimiCodecMetal4Tests/testEncoderCapacityTracksBothDestinationsOnShortAndPaddedRows"
+      ],
+      "status": "partial",
+      "remaining": [
+        "Metal allocates transient KV per call. The installed tests reuse the encoder at different lengths and compare fixture codes. They do not directly measure transient memory release or compare every alternating input to a fresh encoder."
+      ]
     },
     {
       "id": "A-09",
@@ -348,11 +385,17 @@
       "audit": "docs/audits/2026-10-16-engine-runtime-audit.md",
       "severity": "S2",
       "runtimeCapabilityID": "clone-artifacts",
-      "title": "Nothing versions the encoder implementation, so saved voices keep A-02's wrong codes after the RoPE fix",
-      "source": "Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/CloneReferenceConditioning.swift",
-      "tests": [],
-      "status": "uncovered",
-      "reason": "Open: the speaker-feature version now ends with the MLX build (F-06), but no encoder version or golden-codes test exists; ships with A-02 (ER-04)."
+      "title": "Clone prompt identity must separate incompatible encoder numerics",
+      "source": "Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/LoadedModel.swift",
+      "tests": [
+        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testSpeakerFeatureVersionNamesMetal4Numerics",
+        "Qwen3RuntimeTests/Qwen3CloneArtifactIntegrityTests/testSchemaAndManifestInvariantsFailClosedOnLoad",
+        "VocelloCoreTests/CloneConditioningContractTests/testPromptIdentityUsesHistoricalAutoArtifactWithoutWeakeningProvenance"
+      ],
+      "status": "partial",
+      "remaining": [
+        "Tests reject stale MLX numerics and partition the split-half diagnostic. A future change to the default encoder still needs an explicit feature version decision and a reuse-versus-rebuild comparison."
+      ]
     },
     {
       "id": "G-04",

@@ -2,7 +2,7 @@
 status: active
 owner: backend-and-platform
 reviewed: 2026-12-15
-summary: Qwen3-TTS checkpoints, prompt and sampling behavior on Metal 4, with archived 3.x generation, research and parity notes.
+summary: Qwen3-TTS 1.7B architecture, conditioning, numerical checks, timing, memory and engineering decisions for the Metal 4 engine. Includes historical 3.x research.
 sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Config.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift
@@ -17,12 +17,28 @@ sourceOfTruth:
   - Sources/QwenVoiceCore/SemanticTypes.swift
   - Sources/QwenVoiceCore/NativeCloneSupport.swift
   - Sources/Resources/qwenvoice_contract.json
+  - scripts/qwen3_reference.py
+  - scripts/qwen3_dense.py
+  - scripts/qwen3_codec.py
+  - scripts/qwen3_context.py
+  - scripts/qwen3_history.py
+  - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
+  - config/backend-risk-spine.json
+  - Sources/Resources/qwenvoice_production_model_catalog.json
   - docs/audits/2026-10-17-qwen3-tts-model-research.md
   - docs/audits/2026-10-16-engine-runtime-audit.md
   - docs/audits/2026-11-11-qwen3-tts-quality-report-review.md
 ---
 
 # Qwen3-TTS Reference Guide
+
+For model work, start with the [1.7B architecture](#what-the-17b-checkpoints-compute),
+then check [prompt layout](#checkpoint-specific-alignment-decisions),
+[fixed-history measurements](#how-closely-metal-follows-the-checkpoint),
+[time and memory](#where-a-frame-costs-time-and-memory) and
+[engineering decisions](#engineering-decisions-from-this-evidence).
+The [codec guide](mimi-codec-guide.md#measured-decoder-differences-on-identical-inputs)
+separates waveform reconstruction from the choice of codes.
 
 ## Model and runtime on main
 
@@ -90,6 +106,612 @@ scripts/dev.sh test --only RequestLocalSamplingPolicyTests
 
 These exercise synthetic and deterministic behavior. For changes that could alter samples,
 follow the [RF-57 evidence rules](tooling-and-evidence.md) before changing behavior.
+
+## What the 1.7B checkpoints compute
+
+### Evidence and scope
+
+This section applies to the 12 Hz family on local `main`. The public
+[technical report](https://arxiv.org/html/2601.15621v1) describes the model family
+and training. The published configurations and the implementation at
+[QwenLM/Qwen3-TTS `022e286b`](https://github.com/QwenLM/Qwen3-TTS/tree/022e286b98fbec7e1e916cb940cdf532cd9f488e)
+resolve shapes, control tokens and generation behavior. The installed tensor headers,
+product code and repeated measurements establish what Vocello actually runs.
+Keep these levels of evidence separate.
+
+| Upstream configuration | Product artifact | Conditioning that makes it distinct |
+| --- | --- | --- |
+| [CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/blob/0c0e3051f131929182e2c023b9537f8b1c68adfe/config.json) | `pro_custom` | Nine learned speaker IDs, two dialect mappings, optional instruction |
+| [VoiceDesign](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign/blob/5ecdb67327fd37bb2e042aab12ff7391903235d3/config.json) | `pro_design` | Description and target, no learned speaker row in the prompt |
+| [Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base/blob/fd4b254389122332181a7c3db7f27e918eec64e3/config.json) | `pro_clone` | Speaker encoder and optional paired transcript and reference codes |
+| [Tokenizer 12 Hz](https://huggingface.co/Qwen/Qwen3-TTS-Tokenizer-12Hz/blob/7dd38ad4e9bad454aae9cd937d0cd577604fe229/config.json) | Shared codec | 24 kHz mono, 1,920 samples per code group |
+
+The [reference runner](../../scripts/qwen3_reference.py) first verifies every
+catalog file. It compares sorted compact JSON SHA-256 values with the linked
+configurations after removing only `quantization` and `quantization_config`
+from the three top-level model configs. It also checks the unchanged codec and
+[generation configuration](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/blob/0c0e3051f131929182e2c023b9537f8b1c68adfe/generation_config.json) in **every** folder.
+The fields agree for all three hybrids. This establishes configuration identity.
+The production catalog separately covers the converted weights. Comparing the
+hybrids with one another does not test fidelity to unconverted BF16 weights.
+
+### Training and what it predicts about failure
+
+Qwen describes multilingual pretraining on over five million hours, higher-quality
+continued training, then longer sequences (8,192 to 32,768 tokens). Later stages
+use preference pairs, rule-based rewards and speaker adaptation. The codec
+combines a WavLM-guided semantic code with 15 residual codes trained to
+reconstruct acoustic detail. Neither stream is a transcript or a literal pitch
+track. Distortion in the residuals can change intelligibility, and changing
+the first code can change timing and timbre. [Report sections 2.2 and 3](https://arxiv.org/html/2601.15621v1)
+
+The 12 Hz checkpoint runs a causal codec at **12.5 groups/s**. At 24,000 samples/s
+this gives **80 ms per group**. Its 16 indices at 11 bits each imply about
+2.2 kbit/s before framing or entropy coding. The 25 Hz model in the same paper
+has a different tokenizer, diffusion stage and vocoder. Its lookahead and
+long-form scores do not describe these checkpoints. Table 10 tests a specific
+voice on long Chinese and English text. It leaves Korean long takes and Japanese
+endings open. [Report Tables 2 and 10](https://arxiv.org/html/2601.15621v1)
+
+### One frame from text to audio
+
+```text
+target + optional instruction or transcript
+   │  text IDs → embedding → two linear layers with SiLU
+   │  codec controls + optional speaker → aligned row addition
+   ▼
+28 Talker layers → normalized hidden state → 3,072 logits → legal IDs → code 0 or EOS
+   │                                                               │
+   └─ hidden state, embedding of code 0 ─────────────────────────────┘
+           │
+           ▼
+      5 Code Predictor layers, repeated for each of 15 residual books
+           │                                     │
+           │  16 book-specific embeddings        │  16 integer IDs
+           ▼                                     ▼
+      sum + next text row or pad           split RVQ → causal decoder
+           │                                     │
+      next Talker step                     1,920 samples at 24 kHz
+```
+
+An end-of-sequence (EOS) step terminates before another audio group. Predictor
+history starts over **inside each group**. Talker and decoder histories
+continue across groups. A chunk boundary for audio delivery is independent
+of the model's text boundary. Clearing a history to save memory can change
+all later outputs.
+
+| Property | Talker | Code Predictor |
+| --- | --- | --- |
+| Residual width, FFN width, blocks | 2,048 · 6,144 · 28 | 1,024 · 3,072 · 5 |
+| Q heads, KV heads, per-head width | 16 · 8 · 128 | 16 · 8 · 128 |
+| Position encoding | Three axes, sections 24/20/20, interleaved | One axis per group |
+| Rotary base, RMS epsilon | 1,000,000 · 1e−6 | 1,000,000 · 1e−6 |
+| Head | 3,072 outputs | 15 distinct heads, each 2,048 outputs |
+| Input state | 151,936-row text table and 3,072-row codec table | Biased 2,048 → 1,024 projection plus separate residual embedding tables |
+
+The predictor's attention is **2,048 wide even though its residual stream is
+1,024 wide**. Deriving its head dimension from hidden size divided by query
+heads halves the expected width. Both stacks apply per-head Q/K normalization,
+rotary position, causal grouped-query attention with adjacent pairs sharing KV,
+residual addition and a gated SiLU feed-forward network. For an unpadded
+one-dimensional prompt the Talker's three positions coincide, so ordinary
+split-half rotation is an independent check. This simplification does not test
+arbitrary three-axis inputs or padded batches.
+[Attention and rotary implementation](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L526-L787) ·
+[Predictor projection and heads](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L1276-L1346) ·
+[Generation loop](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L1655-L1706)
+
+At each predictor step retain all earlier residual codes for that group.
+The first predictor call has two input rows. Subsequent calls add one row.
+For feedback the model adds the 16 **Talker-width** embeddings with the
+next projected text row, falling back to TTS pad after the tail. The audio
+decoder uses separate codebooks. Changing one embedding table or sharing
+one residual head across indices breaks this contract.
+[Reference implementation](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L1660-L1720) ·
+[Metal implementation](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift)
+
+### What the published scores can tell us
+
+The [model card](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base)
+positions Base for cloning with a short reference and lists each speaker's
+native language for CustomVoice. That describes supported inputs. It does
+not predict the error rate of a particular voice, language or sentence.
+For the three checkpoints, keep these distinct questions in a review.
+
+| Question | External evidence | Consequence for local validation |
+| --- | --- | --- |
+| Does resynthesizing known codes preserve audio? | Qwen reports STOI 0.96 and speaker similarity 0.95 in its codec reconstruction study. | Reconstruction never asks the Talker to choose a word. Use it to isolate codec changes. |
+| Does CustomVoice read a target correctly? | The 12 Hz 1.7B column reports 0.899 for English, 4.924 for Japanese and 1.741 for Korean on its target-speaker task. The long-text evaluation used Aiden on Chinese and English only. | Preserve per-language and per-speaker breakdowns. Include sentence and tail coverage in long Korean. Never apply a published WER to the project's own CER thresholds. |
+| Does a designed voice follow its instruction? | The paper evaluates description match and response accuracy separately on English and Chinese. | Keep instruction adherence, spoken text, identity and within-take consistency separate. A different speaker across independently designed takes is possible. |
+| Does a clone keep its speaker across languages? | The Base cross-language comparisons include English, Mandarin, Japanese and Korean. | Report each language pair separately. French needs separate evidence. |
+
+Sources for the measurements are [Qwen Tables 4, 7, 8, 9 and 10](https://arxiv.org/html/2601.15621v1).
+The scores above use the authors' metrics and units. Read the actual
+12 Hz, 1.7B column. For example, the Japanese 3.88 highlighted in the
+surrounding text comes from the 25 Hz, 0.6B column. Table 10 gives 2.356
+and 2.812 on long Chinese and English for 12 Hz, 1.7B. The published
+results cannot set a margin for a Vocello acceptance test.
+
+A [separate study of 1.7B Base](https://arxiv.org/html/2610.23678v1)
+compares ICL and speaker vectors in BF16 across four English domains.
+Correct reference words helped timbre matching. Inaccurate short
+transcripts hurt ICL, and timing and identity did not always favor the
+same conditioning. For a local comparison hold the authorized reference,
+text and language fixed. Verify reference preparation, transcript match,
+reference code count, prompt cache identity and priming before changing
+sampling. A transcription check cannot establish that the voice is right.
+
+## Checkpoint-specific alignment decisions
+
+### Text, speaker and time alignment
+
+An instruction is a separate user turn. The assistant header contributes
+three IDs. Remove the five closing and new-turn IDs from the target and
+the two closing IDs from a reference. Do the slicing on token IDs. Vocello
+normalizes to NFC and neutralizes recognized control tokens first.
+[Upstream templates](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/inference/qwen3_tts_model.py#L269-L286) ·
+[Prompt assembly](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L2085-L2240) ·
+[Vocello templates](qwen3-tts-prompting-guide.md#prompt-path-on-main)
+
+| Stage | Required layout or deliberate choice |
+| --- | --- |
+| Codec control | Auto uses `2155, 2156, 2157`. Explicit uses `2154, 2156, language, 2157`. Pair each with TTS pad. |
+| Dialect | Eric and Dylan map Auto or Chinese to Sichuan 2062 and Beijing 2074. Explicit Japanese 2058 or Korean 2064 remains explicit. |
+| Speaker | Append one speaker ID embedding for Built-in or one projected speaker vector for Base. Voice Design uses its description. |
+| Track boundary | Add TTS BOS 151672 to codec pad 2148. Keep TTS EOS 151673 distinct from codec EOS 2150. |
+| Full text | Project all target rows and TTS EOS over codec pad. Pair codec BOS 2149 with TTS pad 151671. |
+| Trailing text | Pair the first target row with codec BOS. On subsequent audio steps add the remaining text rows, TTS EOS, then TTS pad. |
+| Full ICL | Place reference text before target and TTS EOS. Follow with codec BOS and the 16-way sums of reference frames, each with TTS pad. |
+
+The [host language resolver](../../Sources/QwenVoiceCore/GenerationSemantics.swift)
+runs **before** this table applies. An explicit supported hint wins.
+Under Auto, detection uses the target text, including for Clone. With
+no detection, Built-in Voice falls back to English with the applicable
+diction policy. Design and Clone fall back to Auto. The assembler only
+sees the resolved value. A CustomVoice test supplying Auto directly can
+therefore exercise a different path from the same request through the
+app. The [registered fallback comparison](../../config/quality-screens.json)
+had only seven of the required 24 undetected examples and did not justify
+changing the fallback.
+
+The public Python wrapper defaults to full text for
+[Voice Design and CustomVoice](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/inference/qwen3_tts_model.py#L637-L749)
+and interleaving for [Base](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/inference/qwen3_tts_model.py#L470-L490).
+The core also supports [full ICL](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L1968-L2027).
+Vocello chooses full ICL. It trims leading target whitespace and adds one
+space unless the first letter is Han or kana. Speaker-only cloning and
+long-form Built-in and Design use trailing text.
+The [application policy](qwen3-tts-prompting-guide.md) chooses the actual layout.
+Do not infer it from the playback streaming flag. With trailing text a consumed
+row is no longer presented directly. Its later influence depends on the
+cached history. A sentence alert warrants a fixed-history sensitivity check,
+not a conclusion that the words were lost at tokenization.
+
+[Qwen's processor](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/processing_qwen3_tts.py#L36-L72)
+uses the [Qwen2 tokenizer](https://github.com/huggingface/transformers/blob/v4.57.3/src/transformers/models/qwen2/tokenization_qwen2.py#L167-L188).
+The current generated tokenizer permits one to three digits in the initial
+split and omits 96 of 151,387 merge rows beginning with a number sign.
+The split alone does not prove a changed final ID. The registered correction
+`e41e265d` matched 401 offline vectors per input format, yet gross failures
+rose from 26 to 85 and affected refusals from one to three. Keep the existing
+recipe and [the decision record](qc.md). Require new preregistration and
+a noise floor for any new sample-changing candidate. Never substitute a
+token match for a speech comparison.
+
+### Generation policy
+
+[Qwen's generation code](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L2029-L2066) suppresses
+the last 1,024 Talker outputs with one exception for EOS. Only 0–2,047
+are legal speech codes. The two-frame minimum delays EOS eligibility.
+The residual heads predict only 0–2,047. A mistaken sample over the whole
+3,072-way head would feed control IDs into the codec. Compare all raw logits
+for kernel fidelity, then compare probability mass only on the legal domain
+for a given step. Account for temperature, top-k and repetition separately
+when analyzing a real draw.
+
+The [public wrapper](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/inference/qwen3_tts_model.py#L287-L351) merges call arguments,
+model generation settings and fallback defaults. The checked file sets an
+8,192-token limit, the wrapper fallback is 2,048 and the core signature
+uses 4,096. Vocello keeps a product bound of 2,048 groups, at most 163.84
+seconds of code time before any reference, end or publication policy.
+A model's training context and a safe output budget are different limits.
+Lengthening the cap cannot recover a missing sentence at a normal stop.
+
+Keep temperature, top-k, top-p and repetition defaults above. The GPU uses
+two request-local random streams. A small change around a rank cutoff or
+cumulative sampling boundary can pick a different code. Its entire residual
+stack and the next Talker input may then differ. Compare logits on fixed
+histories before attributing a changed waveform to numerical error.
+
+## How closely Metal follows the checkpoint
+
+### Independent checks on the 15 December Mac checkpoint
+
+The [installed reference procedure](testing-runbook.md#independent-qwen3-calculation)
+uses a dense NumPy forward pass on the CPU. It unpacks the verified hybrid
+tensors, calculates the two conditioning tracks from known IDs and evaluates
+causal attention over the complete prefix. Metal uses the shipping Swift
+assembler and incremental caches. Each of five prompt layouts produced
+two complete greedy groups at each of two cache precisions. All **320 / 320**
+code positions agreed. These are 160 positions checked twice. Across 20
+selected rows per precision through step 128, the largest discrepancies were
+
+| KV storage | Max absolute hidden error | Max absolute logit error | Max raw legal total variation |
+| --- | ---: | ---: | ---: |
+| FP32 | 0.000096 | 0.000063 | 0.0000096 |
+| FP16 | 0.0871 | 0.0366 | 0.00249 |
+
+These are rounded upper bounds for `dec15-01` at `f13d06ed`. Values stayed
+within the limits set before that test. The tokens, ICL codes and speaker
+vector were synthetic. The installed Metal suite separately exercised
+the codec, speaker encoder, marking, batching and historical reference
+fixtures on `913e7f40`. All 119 package tests ran and passed on this Mac,
+including 16 installed-model tests. Check exact build identity for any
+new performance or promotion decision.
+
+At `15dade6e` the [CPU replay](testing-runbook.md#repeat-only-the-cpu-checks)
+verified all four saved results in 28–31 seconds each on this Mac.
+A fresh capture without histories (`dec15-05`) took 42 seconds including
+the optimized test. Recalculation took 26 seconds. All ten sets of
+fixture values agreed across all five captures after JSON parsing.
+The byte digests of the JSON captures differed. Use the exact digest
+within a run and the parsed arrays to compare numerical values across runs.
+
+### Replay actual histories before changing precision
+
+At `1edc047a`, `dec15-02` held the recorded codes fixed on 18 Japanese
+and nine Korean histories from Built-in Voice. These development examples
+include reused text, long sections and a reconstructed stopped attempt.
+They are not independent speech trials. Every prefix included all earlier
+16-code groups. Each calculation evaluated 11,209 groups plus 27 end
+positions, including every step of the two slow Japanese draws.
+
+Rebuilding the prompt from the verified vocabulary and merges reproduced
+all 27 chat-token digests. The full Qwen2 split and merge rules gave the
+same IDs on these inputs. This rules out that tokenizer difference for
+these histories only. Metal FP16 KV reproduced all first logits and the
+per-step statistics. An independent CPU implementation of Philox and the
+filtered categorical draw then reproduced **11,236 / 11,236** recorded
+Talker choices. No recorded choice fell outside support, and neither
+Metal path had a tie across the top-50 boundary.
+
+For each alternate distribution, use the **same Metal uniforms and
+policy**, including signed repetition penalty, EOS eligibility and
+inclusive top-k. Total variation (TV) is half the sum of absolute changes
+in probability, averaged over steps. Here the raw domain comprises the
+2,048 speech codes plus EOS before filtering. A TV of 0.001 means that
+0.1% of probability mass moved. The number of changed inverse-CDF draws
+can be different.
+
+| Computation vs recorded Metal FP16 KV | Mean raw TV | Mean filtered TV | Top token changed | Draw changed |
+| --- | ---: | ---: | ---: | ---: |
+| Metal FP32 KV | 0.000239 | 0.000251 | 2 | 27 |
+| CPU, dense FP32 | 0.000239 | 0.000251 | 2 | 27 |
+| MLX Audio, incremental FP32 | 0.000367 | 0.000384 | 2 | 33 |
+| MLX Audio, incremental BF16 | 0.012981 | 0.013683 | 210 | 427 |
+| MLX Audio, full sequence FP32 | 0.001856 | 0.001944 | 22 | 102 |
+| MLX Audio, full sequence BF16 | 0.011604 | 0.012207 | 182 | 401 |
+
+The CPU full-precision result agreed with Metal FP32 on **every** raw
+winner and simulated draw. The largest absolute difference across the
+3,072 logits was 0.000502. Mean raw TV was 0.00000346. The two Metal
+paths differed on at least one draw in 16 of 27 histories. Across every
+row in this table the first drawn token and all 27 stop decisions stayed
+the same. The two slow Japanese draws changed at four of 694 positions
+when varying Metal KV precision. The first differences were at zero-based
+steps 67 and 61. They do not establish causality for the extended voice
+or timing.
+
+The last four rows use the separately installed
+[MLX Audio 0.5.7 Talker](https://github.com/Blaizzy/mlx-audio/blob/v0.5.7/mlx_audio/tts/models/qwen3_tts/talker.py)
+with MLX 0.32.3 and the **same hybrid**. Setting floating-point parameters
+to FP32 retains the packed Q4 and Q8 words. Sequence shape also changes
+kernel selection. The incremental BF16 calculation had 2,751 ties across
+the top-50 boundary and one recorded draw outside support. The public
+3.2.1 Swift sampler took exactly 50 with `argPartition` and used MLX
+categorical sampling. These rows are an independent arithmetic experiment.
+Compare the actual released executable for product behavior. None of the
+fixed-history comparisons predicts a free-running transcript after the
+first altered choice.
+
+### A changed residual can propagate even when code 0 agrees
+
+At `2e541d6f`, `dec15-04` reproduced the Talker measurements from
+`dec15-02`. For each frame supply the same preceding groups, first
+code, request counters and policy, then let the predictor complete that
+group. Only KV storage changes. The Talker **returns FP32 hidden states
+in both cases**. Different caches give those states different values.
+
+| Talker KV | Predictor KV | Groups changed vs the recording | All changed positions |
+| --- | --- | ---: | ---: |
+| FP16 | FP16 | 0 / 11,209 | 0 / 168,135 |
+| FP32 | FP16 | 1,210 (10.79%) | 7,606 |
+| FP16 | FP32 | 1,986 (17.72%) | 11,245 |
+| FP32 | FP32 | 2,090 (18.65%) | 12,182 |
+
+The first row is the isolated predictor against the fused production loop.
+All three alternatives differ on every history at least once. With the
+predictor fixed to FP32, changing only the Talker KV affected 539 groups.
+With the Talker fixed to FP32, changing only predictor KV affected 1,921.
+The effects interact. The two slow Japanese histories had 59 / 334 and
+70 / 358 altered groups with both caches in FP32. Counts alone give no
+direction of quality change.
+
+In a separate calculation on the CPU, supply the **recorded** residuals at
+each depth as well. Dense FP32 changes 2,290 decisions in 2,089 groups.
+This smaller count of individual changes excludes propagation. Compare
+the first differing book, including a no-change category. CPU and native
+FP32 agree in 11,202 of 11,209 groups, including 2,085 of 2,092 groups
+where either diverged. Book 1 was the first change in 48 groups and
+book 15 in 223 on native FP32. Neither the first book nor an average
+over 15 logits can stand in for the whole predictor.
+
+A CPU approximation rounding rotated keys and values to FP16 still
+differed from the recording at 1,014 decisions. A prefix check using
+different batch shapes exceeded the 0.001 FP32 tolerance at half
+precision. Keep the failed check. The same-shape future-perturbation
+and separate FP32 prefix controls passed. Rounding within a different
+matrix implementation cannot certify native half precision. Use the
+exact first row for this purpose. The predictor experiment measures
+sensitivity on fixed histories. It says nothing about the naturalness
+of a second, freely generated take.
+
+### Where the model attends as speech progresses
+
+[Wang et al.](https://arxiv.org/html/2609.16989v1) describe attention
+alignment failures in long call-center speech, including 1.7B
+CustomVoice. Their automatic repair changes the decoding process.
+Our exploratory readout uses only the unchanged histories above.
+The paper's thresholds and reported gains do not transfer to these
+shorter Japanese texts or to Korean with trailing text.
+
+Reproduce the saved CPU logits and hidden vectors bit for bit. At the
+last prompt query and every feedback query before stop, inspect attention
+to the target span. Rank all 448 query heads on four different-text
+Japanese length controls only. Reward forward correlation, percentile
+span, coverage of ten bins and average peak probability. Equal-weight
+rank sums select zero-based (layer, head) pairs (3,0), (3,1), (3,13),
+(3,12) and (1,5). Four are in just one layer and pairs share keys.
+These are correlated views. For each step use the median of the winning
+text positions of heads with at least 1% attention on the target. Require
+a majority. Leave a gap otherwise. Treat the first of three consecutive
+steps at or above 90% as the late crossing. Controls included synthetic
+progress, reversal, a pause and missing data.
+
+| Japanese, same 39 input tokens | Code time | Time to 50% | Time to 90% | Time left after crossing | Mean target mass |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Slow draw at seed set 40 | 26.72 s | 6.48 s | 19.76 s | 6.96 s | 47% |
+| Slow draw at seed set 41 | 28.64 s | 8.00 s | 17.20 s | 11.44 s | 49% |
+| Eight more draws, range | 11.52–15.28 s | 4.40–7.20 s | 9.12–12.16 s | 1.92–3.84 s | 69–75% |
+
+The model spent longer both **getting to the last tenth** and **finishing
+afterwards**. The two slow draws occupied the second sentence's token
+range for 19.28 and 16.80 s against 5.60–7.60 s in the other eight.
+One held near the end, the other moved back several times. With just
+one head the absolute late crossing moved substantially. With one, five
+or nine heads both slow tails still exceeded every other same-text
+draw in seconds. Dividing by duration removed that separation for the
+five-head measure. A separate short second sentence also had a long
+relative tail. A universal timeout would cut real speech.
+
+For Korean the initial target row pairs text and codec BOS. Subsequent
+positions pair text with audio. Exclude the current position and four
+previous ones. Classify the winning positions using the same sentence
+boundaries as [the token reversal check](qc.md#measure-sensitivity-to-a-sentence-using-fixed-audio-codes).
+Numbers here count frames of attention, **not** audible words.
+
+| Retained section | Five-head readout | Interpretation |
+| --- | --- | --- |
+| Control 5, final sentence | 3 frames in total, at most 2 consecutively. The matching section from Control 1 reached 57 and 56. | Only Control 5 failed to sustain 90% progress in the nine Korean histories. Control 1's project was refused. Do not count it as delivered. |
+| Control 2, sentence 6 | 36 frames, at most 17 together. Control 6 reached 93 and 92. | Reduced and fragmented attention on the alerted sentence. |
+| Noise 4, final sentence | 193 frames, at most 113 together. Three comparisons reached 133–157 in total. | Attention reached the sentence but did not guarantee accurate delivery. A test looking only for missing attention would miss this case. |
+
+The five-head differences in final-sentence visits for Control 5 and
+sentence 6 for Control 2 also held with one or nine heads. Counts for
+Noise 4 depend on head selection. Reversal can have little effect even
+when the model visits the corresponding positions. Use both checks
+alongside speech and phoneme evidence. These observations are from known
+development cases. They cannot qualify an acceptance gate, retry, new
+attention mask, seed change or sentence split.
+
+## Where a frame costs time and memory
+
+### Weight storage and traffic
+
+The [hybrid recipe](hybrid-model.md) selects the 112 Talker attention
+projections from the 8-bit conversion. The text table was already 8-bit.
+A converted matrix stores unsigned values in 32-bit words, low lane first.
+Each group of 64 columns gets a BF16 scale and offset. Reconstruct
+`weight = code × scale + offset`. Use 1.0625 bytes per Q8 value and
+0.5625 per Q4 value including these sidecars. Ordinary linear biases are
+additional tensors. Confusing the affine offset with a layer bias changes
+every row.
+
+| Installed file | Header tensors | Logical scalar values | Tensor payload bytes |
+| --- | ---: | ---: | ---: |
+| CustomVoice or VoiceDesign | 906 | 1,916,676,352 | 1,509,560,832 |
+| Base including speaker | 982 | 1,928,677,440 | 1,533,563,008 |
+| Speech tokenizer per artifact | 496 | 170,557,441 | 682,229,764 |
+
+Counts come from installed safetensors shapes. Expand packed values and
+exclude packing metadata for logical counts. Include scales and offsets
+in payload bytes. Headers, auxiliary files, marking weights and derived
+caches are outside this table. The family size label is unsuitable for
+allocating buffers. An embedding table's full size also overstates the
+amount read for a lookup. The Q8 text table occupies about 315 MiB, while
+the 15 BF16 predictor embedding tables occupy 120 MiB together.
+
+For **one uncached projection traversal per active row**, counting stored
+weights and sidecars gives roughly 0.97 GB for the Talker and 0.70 GB
+for the predictor per group. The predictor's five-layer body alone is
+about 44.26 MB and is reused at 15 depths. These are logical byte counts.
+Measured DRAM traffic depends on cache reuse, access patterns and which
+rows are batched. Never divide the counts by elapsed time and present
+the result as a hardware bandwidth counter.
+
+### Distinguish cache capacity from process footprint
+
+- A Talker KV row at FP16 is `28 × 2 × 8 × 128 × 2 = 114,688` bytes.
+  The generated portion alone at 2,048 rows is 224 MiB. Add prompt
+  positions before rounding for allocated capacity. The predictor
+  reuses a short within-group history.
+- A decoder KV row at FP32 is `8 × 2 × 16 × 64 × 4 = 65,536` bytes.
+  At 2,048 rows this is another 128 MiB. Include primed reference
+  history. Neither calculation counts workspaces, weights or audio.
+  Check [the growth policy](mimi-codec-guide.md#source-precision-and-derived-weights)
+  before using a linear estimate for a real allocation.
+- A process footprint is the OS charge to the process. Metal allocation
+  tracks resources, including file-backed buffers that can share pages
+  with mappings. Process resident pages provide yet another view.
+  Never add these three measures. Count simultaneous rows, scratch,
+  decoder state, transient model changes, pressure and thermal headroom
+  on the target device before changing a memory tier.
+
+### Mac evidence on 15 December 2026
+
+On the 16 GB M6, macOS 27.2.1 and Xcode 27.3, clean `913e7f40`,
+`mac-memory-qualification-20261215-210214-6c6f707e` passed private
+validation. Each warm group below repeats one medium request with the
+same seed. Use the median of request wall time divided by audio duration
+for real-time factor (RTF). The CLI's `bench-results.json` records submit
+to first observed audio chunk. Playback was off. These are single-session
+observations, with no speedup claim or iPhone extrapolation.
+
+| Mode | Warm n | RTF | First chunk, ms | Decode loop, ms/group | First chunk on first request for mode, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Built-in | 3 | 0.229 | 139 | 16.55 | 1,057 |
+| Design | 3 | 0.228 | 146 | 16.71 | 476 |
+| Clone | 2 | 0.250 | 279 | 16.60 | 909 |
+
+First requests ran in the listed order in one process. Only the first
+was a fresh process. Across the 11 takes, independent sampled peaks were
+1,903.5 MiB Metal allocation, 342.6 MiB physical footprint and 225.5 MiB
+resident. In two takes the allocation sampler fell below the engine's
+own peak. Use both readings. More detail is in the
+[memory guide](telemetry-and-benchmarking.md).
+
+**Diagnostic timing only.** The same executable and inputs with timestamp
+counters in `mac-memory-qualification-20261215-210248-c6f595fe` reached
+all 11 deliveries. The validator rejected qualification with the override
+armed. Keep that failure. An independent file check verified request digests,
+PCM, frame and chunk counts, Fast QC and WAV bytes excluding the creation
+timestamp for all 11 pairs. This comparison does not make the counter run
+eligible for benchmark history.
+
+| Warm medians, ms | First code | Prefill | GPU decode submission | Talker | Predictor | Main sampling |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Built-in | 66.7 | 56.2 | 15.00 | 7.63 | 7.14 | 0.08 |
+| Design | 71.2 | 62.8 | 15.09 | 7.61 | 6.76 | 0.12 |
+| Clone | 207.8 | 196.6 | 15.09 | 7.67 | 6.97 | 0.11 |
+
+Per-take medians of timestamped frames precede medians across takes.
+There were five or six sampled decode frames per take. Use all timed
+decode submissions for the submission column. These clocks overlap.
+Prefill contributes to first code. CPU waits include GPU execution.
+The first code and first chunk above come from separate runs. The
+first tokenizer opens took 621, 271 and 266 ms respectively. Fresh
+open, model switch, warm prefill, steady generation, file completion and
+time to audible playback are separate questions.
+
+Base had a supplementary `tokenizer.json` on this host. Its parsed contents
+matched the one generated from the catalog files. The model receipt alone
+does not identify that extra file. The reference procedure records its
+digest separately. Live reuse across compatible model transitions already
+exists. The [earlier transition study](../development-progress.md)
+at `043a622f` measured medians of 570.2 ms for first use, 245.9 ms after
+unload and about 3.1 ms for live reuse. Reproduce the actual transition
+before attributing a stall to tokenizer parsing or proposing more caching.
+
+Qwen's [Table 2](https://arxiv.org/html/2601.15621v1) uses four groups per
+packet. At concurrency one it gives 101 ms for 1.7B and 97 ms for 0.6B.
+It counts 97 ms waiting for LM tokens and 4 ms decoding the first
+1.7B packet using an internal vLLM stack with CUDA acceleration. Those
+timing boundaries differ from Vocello's
+[5/10, 7/14 and 10/20 delivery schedules](mimi-codec-guide.md#decode-schedule).
+Use a local control for first audio.
+
+### Would predicting multiple residuals together help?
+
+The [2026 RVQ position-aware experiment](https://arxiv.org/html/2609.37007v1)
+uses a **0.6B** model, 3,072 learned offset values, sparse verification
+and W8A16 on the Apple Neural Engine. It reports over 2× predictor speed
+on two tested devices. This is a different model, runtime and acceptance
+rule. Distribution-preserving sampling need not reproduce a particular
+seed. A [Metal single-kernel experiment](https://github.com/deeflect/monokernel-qwen3-tts)
+also uses a different numerical and decoding regime. Neither supplies a
+drop-in timing estimate for stochastic hybrid 1.7B.
+
+Before investing in that direction, apply each future head directly to
+the current normalized state on the same 11,209 groups. No trained
+correction. No generated output. Rank the actual recorded future code
+under that head. Break ties by lower ID. The calculation reproduced
+the prior 2,290 CPU disagreements on the ordinary heads.
+
+| Books ahead | Predictions | Top 1 | Top 2 | Top 4 | Top 8 | Shared probability mass |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 156,926 | 14.60% | 22.07% | 31.45% | 42.78% | 50.39% |
+| 2 | 145,717 | 11.10% | 17.11% | 24.71% | 34.44% | 38.17% |
+| 3 | 134,508 | 9.07% | 14.01% | 20.60% | 29.00% | 31.42% |
+
+Shared mass sums the minimum of the two filtered probabilities per ID
+and averages across positions. It is an upper bound on agreement under
+optimal coupling. Using the actual uniforms for the next book gave
+23.15% agreement with the recorded IDs. This is another reason to keep
+the exact-draw and distributional questions separate.
+
+For a conservative implementation design, retain the two-row bootstrap.
+Each next verification round computes one mandatory code. Credit extra
+verified codes only while the recorded path remains in the proposed
+tree. Stop at the first missing ID and respect the final book. With
+one guess a round this needs 13.46 rounds per group instead of 15
+but processes 1.63× as many positions. With eight guesses it takes
+11.21 rounds at 5.54× the positions. Even with zero added cost per
+round these choices imply only about 1.05× and 1.12× for a 16.6 ms
+loop with a 7 ms predictor. These are optimistic illustrations, **not
+measurements**. Additional projections, cache traffic and synchronization
+can outweigh the benefit. Do not add speculative sampling to the product
+on these results.
+
+## Engineering decisions from this evidence
+
+1. **Trace an error to its first affected stage.** Capture the resolved
+   target, instruction and language privately. Compare the prompt layout,
+   first logits, fixed-prefix Talker and first differing predictor book.
+   Keep the [two decoder policies](mimi-codec-guide.md#measured-decoder-differences-on-identical-inputs)
+   independent. Restore the original delivery partition, limiting, marking,
+   trimming and join before comparing delivered files. Changing the
+   decoder cannot change how many groups the Talker sampled.
+2. **Preserve the full Talker history.** A rotating cache that pins the
+   prefill can still evict trailing text introduced later with audio.
+   The speech decoder's shorter upstream window does not apply to
+   the Talker. Keep current KV precision, sampler, text layout, derived
+   decoder and prompt versions until a [registered quality comparison](qc.md#paired-screens-for-a-change-that-alters-samples)
+   establishes a reason to change one. In particular, do not act on an
+   uncalibrated attention statistic.
+3. **Prioritize work that can preserve samples.** Measure host submission
+   delays, matrix traffic and idle intervals separately for Talker and
+   predictor before considering changes to staging or scheduling. Preserve
+   operation order, row isolation, cancellation, all code groups, EOS,
+   the marked output and refusals. At first use, separate tokenizer
+   construction, verified adjacent reuse, model switch after unload and
+   wake from hibernation. Reuse already exists. Inspect the [current
+   comparison procedure](performance-guide.md#metal-4-execution) before
+   changing it. Keep the source and cache digest checks.
+4. **Scope qualification to the change.** The small reference checks
+   run on demand. Reuse retained traces when diagnosing a prior result.
+   A new product candidate still needs its own outputs and an eligible
+   control. Measure steady throughput, first chunk, peak process charge,
+   pressure recovery and sustained behavior on the intended devices.
+   These Mac results establish no lower iOS hardware floor.
+
+The released MLX source at `1d0cd995` already used continuous decoder
+state on the synthesis path with windowing off by default. See
+`Qwen3StreamingMemoryTuning.swift`, `Qwen3TTS.swift` and
+`Qwen3TTSSpeechTokenizer.swift` in its `MLXAudioTTS/Models/Qwen3TTS`
+directory. The standalone chunked method existed there too. The
+difference from the published 300/25 recipe predates the Metal port.
+For the product comparison use [the paired outcomes](../development-progress.md#resume-now)
+and keep stable 3.2.1 distinct from the unpublished build.
 
 ## Historical model research
 

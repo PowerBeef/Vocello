@@ -1,10 +1,12 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-12
+reviewed: 2026-12-15
 summary: Hybrid Qwen3-TTS artifacts shared by 3.1, 3.2.x and the 4.0 candidate, including the original mixed-precision recipe, identity proof and selection evidence.
 sourceOfTruth:
   - scripts/build_hybrid_model.py
+  - scripts/qwen3_dense.py
+  - Sources/Resources/qwenvoice_production_model_catalog.json
   - config/quality-screens.json
   - Sources/Resources/qwenvoice_contract.json
   - config/model-artifact-receipts.json
@@ -38,20 +40,27 @@ artifacts were published on 2026-11-13 and the contract, catalog and apps moved 
 
 ## 1. The recipe: `attn`
 
-Every tensor of the 4-bit artifact, except the talker's attention projections, which come from the
-8-bit artifact of the same conversion:
+The builder takes the 4-bit conversion as its starting point and replaces
+112 Talker attention projections (28 layers × 4) with those from the
+8-bit conversion of the same checkpoint. The two names describe recipes.
+Several tensors keep higher precision under both recipes.
 
-| Component | Precision | Source |
+| Component | Stored precision | Source |
 | --- | --- | --- |
-| Talker attention, `model.layers.{0..27}.self_attn.{q,k,v,o}_proj` | 8-bit affine, group 64 | 8-bit artifact |
-| Talker MLP, `model.layers.N.mlp.{gate,up,down}_proj` | 4-bit affine, group 64 | 4-bit artifact |
-| Code predictor (every tensor) | 4-bit affine, group 64 | 4-bit artifact |
-| Talker text embedding | 8-bit (both tiers already) | 4-bit artifact |
-| Speech tokenizer (codec) | fp32, Qwen's release | shared, byte-identical |
-| Base speaker encoder | float | 4-bit artifact |
+| Talker attention, `model.layers.{0..27}.self_attn.{q,k,v,o}_proj` | 112 Q8 matrices | 8-bit conversion |
+| Talker text embedding | One Q8 table in both tiers | 4-bit conversion |
+| Talker feed-forward blocks, two text projections and codec head | 84 + 2 + 1 Q4 matrices | 4-bit conversion |
+| Code Predictor block projections, input projection and separate residual heads | 35 + 1 + 15 Q4 matrices | 4-bit conversion |
+| Codec and predictor embedding tables, normalization weights and ordinary layer biases | BF16 | 4-bit conversion |
+| Base speaker encoder | BF16 | 4-bit conversion |
+| Speech tokenizer | FP32 | Shared, byte-identical |
 
-That is 112 modules (28 layers × 4) per mode: 1.51 GB of model weights against Speed's 1.33 GB and
-Quality's 2.10 GB (+176 MB and +768 MB), about 2.23 GB per artifact with the codec and marking.
+The installed models each have 113 Q8 and 138 Q4 matrices. Both use
+affine groups of 64 with separate BF16 scales and offsets. See
+[storage and traffic](qwen3-tts-guide.md#weight-storage-and-traffic)
+for exact payload sizes. The selection study measured about 1.51 GB of
+weights against Speed's 1.33 GB and Quality's 2.10 GB (+176 MB and
++768 MB over Speed), about 2.23 GB per artifact with the codec and marking.
 
 **Why attention, and why not the code predictor.** A frame reads the talker's layers once (about
 0.79 GB at 4 bits) and the code predictor's 15 times (44 MB × 15, about 0.68 GB), and on Apple

@@ -13,11 +13,12 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import qwen3_context as context  # noqa: E402
 import qwen3_reference as reference  # noqa: E402
+from qc import store  # noqa: E402
 
 
 class ContextEvidenceTests(unittest.TestCase):
     def test_mutually_exclusive_modes_need_a_saved_trace(self):
-        layout = reference.store.Layout()
+        layout = store.Layout()
         with patch.dict("os.environ", {"QVOICE_LEAD_ONLY": "1"}):
             for kw in (dict(talker_history=True), dict(decoder_context=True), dict(predictor_history=True)):
                 with self.assertRaisesRegex(ValueError, "saved trace"):
@@ -78,7 +79,9 @@ class ContextEvidenceTests(unittest.TestCase):
             wave.tofile(path)
             sha.write_bytes(hashlib.sha256(wave.tobytes()).digest())
             read = context.read_array
-            np.testing.assert_array_equal(read(root, 0, "full", 1)[0], wave)
+            samples, digest = read(root, 0, "full", 1)
+            np.testing.assert_array_equal(samples, wave)
+            self.assertEqual(digest, store.sha256_file(path))
             with self.assertRaises(ValueError):
                 read(root, 0, "full", 2)
             wave[-1] = np.nan

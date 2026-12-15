@@ -1,13 +1,22 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-14
-summary: Metal 4 reference encoding, streaming and non-streaming decode, chunk schedule and derived decoder weights. Includes archived 3.x codec research.
+reviewed: 2026-12-15
+summary: Qwen3-TTS reference encoding and decoding, Metal 4 streaming, derived weights, measured decoder context effects and historical 3.x codec research.
 sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDerivedWeightsCache.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4SpeakerEncoder.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4SpeakerMelFrontend.swift
+  - Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/MimiCodecMetal4Tests.swift
+  - Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/SpeakerEncoderMetal4Tests.swift
+  - config/encoder-golden-codes.json
+  - scripts/qwen3_reference.py
+  - scripts/qwen3_codec.py
+  - scripts/qwen3_context.py
+  - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
   - Sources/QwenVoiceCore/RuntimeRefactorContracts.swift
   - Sources/QwenVoiceCore/NativeMemoryPolicyResolver.swift
@@ -36,6 +45,85 @@ encoder rotary and prime the decoder with reference codes. Priming discards refe
 Its state may be reused by digest. The primed decoder cache defaults to one entry and
 48 MiB on iOS, four entries and 96 MiB on macOS. It is separate from the
 [clone prompt cache](../ARCHITECTURE.md#48-voice-cloning-cache).
+
+### Which reference computations matter
+
+Transcript-backed cloning uses both the [published codec](https://huggingface.co/Qwen/Qwen3-TTS-Tokenizer-12Hz/blob/7dd38ad4e9bad454aae9cd937d0cd577604fe229/config.json) and the speaker encoder in the [Base checkpoint](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base/blob/fd4b254389122332181a7c3db7f27e918eec64e3/config.json).
+Speaker-only cloning bypasses the codec encoder.
+The speaker encoder consumes a 24 kHz signal, 1,024-sample FFT and window, 256-sample hop and
+128 mel bins from 0–12 kHz. Reflection padding adds 384 samples at each end.
+An ECAPA-style network uses temporal convolutions and three squeeze-excitation
+Res2Net blocks, aggregates features and pools weighted means and standard
+deviations before producing 2,048 values. Widths are 512/512/512/512/1,536
+and dilations 1/2/3/4/1. Never run this path on the 16 kHz resampling used for
+an offline speech recognizer.
+[Mel extraction](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L1940-L1954) ·
+[Speaker encoder](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L317-L401) · [Configuration](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/configuration_qwen3_tts.py#L24-L87)
+
+The ICL codec encoder reduces the time axis by `8 × 6 × 5 × 4 × 2`.
+Its eight-layer transformer has width 512, eight 64-wide heads and a
+2,048-wide feed-forward layer. The stored quantizer has 32 levels. The
+[public wrapper keeps the first 16](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py#L933-L988). With ICL the
+[Python wrapper](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/inference/qwen3_tts_model.py#L612-L633) concatenates reference and
+output codes and removes the reference audio after decoding. Vocello
+primes decoder state and discards those samples. Compare the first target
+samples on a cache hit as well as a miss. Speaker-only input has no such
+codec history. In installed files, the encoder has 56,234,304 parameters
+and the decoder 114,323,137, all FP32 before cache derivation.
+
+The [decoder](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py#L789-L884) uses two residual-quantizer groups.
+Each group sums 256-wide vectors and projects to 512. Add their projected
+outputs, apply the causal front convolution and the eight-layer transformer,
+then the upsamplers. The decoder transformer uses 16 heads of width 64,
+512 residual channels, 1,024 FFN channels, rotary base 10,000 and RMS
+epsilon 1e−5. Upsampling by `2 × 2 × 8 × 5 × 4 × 3` produces exactly
+1,920 samples per group. Retain convolution tails, transpose overlap,
+dilation and nonlinear activation state at chunk boundaries.
+
+| Question | Source and consequence |
+| --- | --- |
+| Does the first code have 4,096 entries? | The config has `semantic_codebook_size=4096`, but the [constructor](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py#L824-L837) uses `codebook_size=2048` for **both** groups. The embedding shapes agree. Never admit 2,048–4,095 as speech IDs. |
+| Should encoder rotary use split halves? | [Transformers 4.57.3 Mimi](https://github.com/huggingface/transformers/blob/v4.57.3/src/transformers/models/mimi/modeling_mimi.py#L463-L509) uses split halves. Vocello keeps adjacent pairs for ICL. The earlier split-half Clone screen was inconclusive and gross failures rose from two to five. Keep the two conventions and cached prompts distinct. |
+| Does the encoder require a 250-frame mask? | The configuration alone is insufficient. The pinned Mimi eager and SDPA paths use causal attention here. Check the attention implementation as well as the config before adding a window. |
+| Is the decoder equivalent after 72 or 300 frames? | The [upstream transformer](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py#L487-L563) selects sliding attention with a 72-frame setting. [Chunked decoding](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py#L886-L902) restarts in 300-frame blocks with up to 25 preceding frames. Vocello keeps continuous full causal history. The 72-frame proposal was declined at `f070f41a`. Changing either choice needs its own registered test. |
+
+### What the Clone fixtures verify
+
+The [mel front end](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4SpeakerMelFrontend.swift)
+follows the [published magnitude calculation](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L435-L464).
+Use a periodic Hann window, one-sided STFT with no further centering,
+`sqrt(real² + imag² + 1e-9)`, Slaney-normalized mel filters, then
+a natural log with a 1e−5 floor. Applying the filters to squared
+magnitudes or taking the log earlier changes the input to the speaker
+network. An input of 384 samples fails the padding check. At 385 the
+front end can produce one frame. This is a numerical boundary and says
+nothing about the reference length needed to keep a voice recognizable.
+
+In the installed suite at `913e7f40`, the [speaker tests](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/SpeakerEncoderMetal4Tests.swift)
+checked nine reference mel values within 0.001, sign invariance and a
+repeatable 2,048-value embedding. Six selected coordinates were within
+0.0001 of an MLX CPU reference. The compact and ordinary pooling paths
+were compared at ten lengths from 5 to 5,625 frames. These checks do
+not compare all voices with a native speaker or all 2,048 coordinates
+against upstream inference.
+
+The [committed encoder vectors](../../config/encoder-golden-codes.json)
+use PyTorch 2.14.1 and Transformers 5.2.0 with the same codec SHA-256
+as all three catalog entries. This differs from the reference package's
+Transformers 4.57.3. Compare rotation conventions within the fixture.
+Across three six-second synthetic signals, changing only the rotation
+leaves **80 of 225** first codes and **1,119 of 3,600** total codes
+unchanged. For each convention appending 12,000 zeros leaves the original
+75 groups identical in all three examples and adds seven groups. Those
+extra groups can still affect the conditioning.
+
+The installed [Metal test](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/MimiCodecMetal4Tests.swift)
+uses one of those signals without padding. It requires at least 99%
+agreement with the corresponding vector for **each** rotary convention,
+both in book zero and overall. It also requires the two Metal conventions
+to agree on less than 70% overall. This test passed. It proves the switch
+is effective. A change would need new prompt identities and fresh tests
+on actual cloned speech.
 
 ### Decode schedule
 
@@ -171,6 +259,128 @@ scripts/dev.sh test --metal --only Qwen3SynthesizerMetal4Tests
 The synthetic tests cover chunk scheduling, asynchronous parity, cancellation, EOS, cache
 lifecycle, corruption and FP16 kernel references. Keep installed-model, audio and performance
 evidence separate. See the [testing runbook](testing-runbook.md#metal-4-package-tests).
+
+### Measured decoder differences on identical inputs
+
+The 72-group mask includes the current position. In stacked layers the
+oldest possible input can move back 71 more groups per layer. Eight layers
+permit a path across **568 earlier groups** before accounting for the
+input convolution or audio upsamplers. This is an upper bound on dependency,
+not a measured effective span. Keeping each layer's KV state preserves
+intermediate results. Starting over with 25 preceding codes cannot guarantee
+that state. The two upstream boundaries are at 5.76 s and 24 s of **decoder
+history**, which includes any primed reference.
+
+The implementation already has a ring when the diagnostic sliding window
+is enabled. For a fresh 72-group ring the capacity is at least 88 slots
+and must also fit `72 + chunk − 1`, bounded by the position limit. At
+25 incoming groups the resulting 96 slots cost 6 MiB of KV at FP32.
+Larger chunks, priming and a previously grown ring can require more.
+The shipping full-history decoder uses linear growth. Reducing it to a
+ring by discarding old states changes the attention problem.
+
+On 15 December, `dec15-01` at `f13d06ed` and `dec15-03` at `2e541d6f`
+covered the same 27 histories from 18 Japanese recordings and nine Korean
+sections. The [installed replay](testing-runbook.md#independent-qwen3-calculation)
+reproduced every FP32 control byte across runs. The original delivery
+partition and 25-group blocks also matched exactly on each history.
+All first 72 groups agreed with the sliding path. The table excludes
+that prefix for window tests and the common first 300 groups for restarts.
+
+| FP32 control → variation | Histories | Median RMS of change | Median relative RMS | Median 40 ms spectral change |
+| --- | ---: | ---: | ---: | ---: |
+| Delivery → 25-group calls | 27 | 0 | 0 | 0 |
+| Full → 72 window | 27 | 0.003229 | 9.58% | 6.07% |
+| Full → full with restarts | 11 | 0.009321 | 17.41% | 8.83% |
+| Window → window with restarts | 11 | 0.004715 | 8.81% | 3.89% |
+| Full → window with restarts | 11 | 0.009963 | 19.85% | 10.87% |
+
+There were 24 restart boundaries. Relative RMS divides by the control RMS
+on the same samples. For spectral change take the Euclidean norm of the
+difference in STFT magnitudes divided by that of the control. Use 24 kHz,
+40 ms Hann, 10 ms hop and 1,024 FFT points. Compute each value on that
+recording, then take the median. With 20 and 80 ms windows the combined
+suffix result was 10.54% and 11.13%. For the two slow Japanese draws the
+40 ms result reached 56.20% and 60.02% on the last 2.72 and 4.64 seconds.
+These short tails are sensitive to small changes in a few loud frames.
+
+Comparing **entire recordings** instead, median spectral change was 4.21%
+for both context changes together and 0.027% for the local FP16 decoder
+matrices alone. Median absolute level change was 0.073 and 0.00095 dB
+respectively. A sign-inversion control had large waveform error and zero
+magnitude error. Both measures carry information. Neither measures
+perceived quality.
+
+An independent CPU implementation in PyTorch 2.14.1 evaluated the published
+equations and window plus restart schedule using the same installed FP32
+weights. It used 269 decoder tensors, leaving the two quantizer input
+projections unused. The post-transformer tail used 48-group tiles with
+16 left groups, covering the calculated ten-group causal dependency.
+Repeat, untiled, alternate tile and future-perturbation controls ran on a
+77-group pilot. At matching context settings the worst recording RMS
+difference vs Metal was **1.91 × 10⁻⁷** over 27 histories (21,521,280
+samples in total). The largest single sample delta was 0.0000347.
+After the first restart, the worst suffix RMS difference was 2.18 × 10⁻⁷.
+Three long examples also matched closely with each choice enabled
+individually and with neither. This is a second implementation of the
+equations, not an execution of the packaged Python model.
+
+### Isolate the 40 ms feature
+
+[Qwen issue 386](https://github.com/QwenLM/Qwen3-TTS/issues/386)
+suggested a structure at half a codec interval. Test for a peak at 960
+samples in the average real cepstrum within a 36–44 ms neighborhood.
+Use 8,192-sample Hann windows, hop 1,024 and common active intervals
+chosen on limited, unmarked PCM. The local peak was at exactly 960 in
+25 of 26 eligible histories at **each** of four stages, starting in raw
+FP32, continuing through FP16 matrices, PCM conversion and marking.
+One history had no eligible windows. Dividing the 960 value by the
+median absolute cepstrum from 15–120 ms gave a median paired change of
+−0.011 for FP16 matrices. Marking increased the ratio in 25 of 26 cases,
+with a median paired change of +1.827. A separate full-history mask
+comparison found the same peak count under the 72-group window. The
+measurement detects structure before marking and a later change to its
+strength. It cannot establish a perceptible echo, single cause or benefit
+from filtering. Preserve audio marking.
+
+### What the context changes did to recognized speech
+
+On the same histories, the private `decoder-context-20261215-223912-38cc`
+check covered 67 distinct inputs (42 min 33 s). Both ASR and both phoneme
+recognizers returned results for every input. This is a local reproduction
+of the published context policy. Use the same codes, FP32 decoder,
+unity gain and linear PCM16 before file limiting or marking. There are
+27 continuous and 27 windowed outputs. For the 11 that exceeded 300
+groups also score the window with restarts. Include restart alone on
+the original two Japanese failures. No new sampling or listening.
+
+Moving from continuous to the combined context settings changed normalized
+Qwen transcripts in 16 histories and Whisper in nine. At least one changed in
+18 of 27. With the window alone the counts were 17, nine and 18. Report
+both recognizers and both phoneme tracks separately. The following values
+are mean character and phoneme edit rates per recording, in percent, before
+and after the combined change. Insertions can push a rate above 100%.
+
+| Development sample | n | Qwen ASR | Whisper | ZIPA | wav2vec |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Japanese, original set 40 | 1 | 75.86 → 74.14 | 67.24 → 84.48 | 60.14 → 70.29 | 60.87 → 73.19 |
+| Japanese, original set 41 | 1 | 93.10 → 93.10 | 117.24 → 113.79 | 76.81 → 81.88 | 85.51 → 88.41 |
+| Japanese, other same-text draws | 8 | 24.14 → 24.78 | 36.85 → 36.85 | 21.38 → 21.74 | 30.89 → 31.52 |
+| Japanese, length controls | 4 | 16.23 → 17.11 | 20.61 → 20.61 | 27.38 → 27.19 | 37.05 → 39.24 |
+| Japanese, isolated sentences | 4 | 22.48 → 22.48 | 24.10 → 24.10 | 26.92 → 26.92 | 34.90 → 34.58 |
+| Korean, sections of delivered projects | 6 | 13.45 → 13.70 | 13.44 → 13.05 | 48.29 → 48.41 | 49.09 → 49.42 |
+| Korean, from refused projects | 2 | 4.81 → 5.80 | 3.44 → 3.44 | 44.09 → 45.00 | 46.59 → 47.98 |
+| Korean, stopped and reconstructed | 1 | 4.45 → 4.86 | 4.86 → 4.86 | 42.69 → 43.20 | 41.31 → 41.65 |
+
+The two original Japanese draws stayed at or above 50% on both ASRs
+under all four settings. Every other history remained below this joint
+threshold. The six delivered Korean sections had the same five
+[sentence alerts](qc.md#locate-a-missing-sentence) among 56 sentences
+in all three settings. Both recognizers left 18, 34 and 16 units unmatched
+in Control 5, 20 in Control 2 and 33 in Noise 4 on the flagged sentences
+under each policy. No threshold was fitted. The gate returned 4
+(`NOT_ASSESSED`). These intermediate results support keeping current
+defaults. They leave join, marking, naturalness and voice identity open.
 
 ## Historical codec research
 

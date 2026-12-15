@@ -9,6 +9,7 @@ sourceOfTruth:
   - scripts/qwen3_reference.py
   - scripts/qwen3_dense.py
   - scripts/qwen3_codec.py
+  - scripts/qwen3_history.py
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - scripts/ios_device.sh
   - scripts/ui_test.sh
@@ -158,6 +159,24 @@ a disagreement before changing the fixture or tolerances.
   diagnostic before limiting, after PCM conversion and after marking. Use
   8,192-point windows for the full background band. At 4,096 points the upper
   part of the band folds across the midpoint. No signal ratio sets a verdict.
+
+For a Talker investigation, add `--talker-history` with the same `--trace`
+inputs. This selects a fixed-history comparison in place of the decoder
+replay. The ordinary five-case calculation still runs. The Mac test binds
+the retained token IDs and prompt digests and requires a match to the
+FP16 first logits and all per-position statistics. It captures both KV
+precisions under identical histories through EOS. No new speech is drawn.
+
+Read `talkerHistory` separately. Each row compares FP16 first, FP32 second.
+Here `rawTV` includes EOS even at steps zero and one for comparison with
+AQ-04. Only the filtered probabilities used for `sampleTV` suppress it there.
+The Python check reconstructs repetition, temperature, top-k with ties and
+a common Philox uniform. It uses a double-precision cumulative distribution.
+Check `offRecordedDraw` and `outsideSupport` for FP16 before interpreting
+any alternative. A changed draw is conditional on the recorded prefix.
+It cannot predict the next free-running group or a change in accuracy.
+The history statistics have no acoustic pass threshold. The process exit
+covers evidence integrity and the fixed synthetic comparisons only.
 
 Only review aggregate results. Keep vectors, trace inputs and WAVs private.
 The diagnostic uses already-quantized weights. It cannot certify the original

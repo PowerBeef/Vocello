@@ -18,6 +18,7 @@ import sys
 import numpy as np
 
 import qwen3_codec
+import qwen3_history
 from qwen3_dense import CASES, ReferenceFailure, Weights, calculate, check, softmax
 from qc import bridge_render, store
 from qc.speech_cache import locked
@@ -135,9 +136,10 @@ def capture(layout: store.Layout, folder: Path) -> Path:
     return layout.root / "build/artifacts/macos/tests" / names[0]
 
 
-def run(layout: store.Layout, session: str, traces: list[str]) -> dict:
+def run(layout: store.Layout, session: str, traces: list[str], *, talker_history: bool = False) -> dict:
     check(os.environ.get("QVOICE_LEAD_ONLY") == "1", "confirm exclusive host ownership before running")
     check(bool(re.fullmatch("[a-z0-9][a-z0-9-]{0,63}", session)), "use a short lowercase run ID")
+    check(not talker_history or bool(traces), "Talker history requires a saved trace session")
     folder = layout.private / "qwen3-reference" / session
     check(folder.resolve() == folder and not folder.exists(), "use a fresh private run ID")
     with locked(layout, operation="qwen3-reference") as head:
@@ -149,6 +151,8 @@ def run(layout: store.Layout, session: str, traces: list[str]) -> dict:
         plan = {"schemaVersion": 1, "traces": [row["traceSHA256"] for row in history],
                 "sourcesSHA256": digest(history), "commit": head, "catalogSHA256": store.sha256_file(layout.root / CATALOG),
                 "directTokenizerSHA256": direct, "numpy": np.__version__}
+        if talker_history:
+            plan["history"], _ = qwen3_history.sources(layout, traces, history)
         store.write_json_atomic(folder / "plan.json", plan)
         signature = store.sha256_file(folder / "plan.json")
     # The native lane takes its own host lock.
@@ -164,6 +168,11 @@ def run(layout: store.Layout, session: str, traces: list[str]) -> dict:
         proof = native_receipt(artifacts, head)
         tokenizer = tokenizer_evidence(native, folders, direct)
         check(qwen3_codec.traces(layout, traces, folder, prepare=False) == history, "changed trace inputs")
+        trajectory = []
+        if talker_history:
+            sources, inputs = qwen3_history.sources(layout, traces, history)
+            check(sources == plan["history"], "history input plan changed")
+            trajectory = qwen3_history.analyze(folder, history, inputs)
         comparisons = {}
         for model, path in folders.items():
             weights = Weights(path / "model.safetensors")
@@ -180,7 +189,7 @@ def run(layout: store.Layout, session: str, traces: list[str]) -> dict:
             del weights
         check(len(comparisons) == 2 * len(CASES), "missing reference cases")
         report = {**plan, "native": proof, "planSHA256": signature, "tokenizer": tokenizer, "cases": comparisons,
-                  "codec": qwen3_codec.analyze(layout, folder, history),
+                  "talkerHistory": trajectory, "codec": [] if talker_history else qwen3_codec.analyze(layout, folder, history),
                   "passed": all(row["passed"] for row in comparisons.values()), "neverGates": True}
     store.write_json_atomic(folder / "result.json", report)
     return report
@@ -191,10 +200,12 @@ def main() -> int:
     parser.add_argument("--session", required=True, help="new run ID under build/private/qc/qwen3-reference")
     parser.add_argument("--trace", action="append", default=[],
                         help="optional saved speech trace session, once per original and four-ending set")
+    parser.add_argument("--talker-history", action="store_true",
+                        help="on --trace inputs, compare both Talker KV precisions instead of replaying the codec")
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        report = run(store.Layout(), args.session, args.trace)
+        report = run(store.Layout(), args.session, args.trace, talker_history=args.talker_history)
     except ReferenceFailure as error:
         print(f"Reference check failed ({error}).", file=sys.stderr)
         return 2

@@ -73,11 +73,38 @@ def _grid(pairings: dict, preferred: list[bool]) -> list[dict]:
     return output
 
 
-def compare(layout: store.Layout, references: str, plan: dict, pilot: dict, alt: dict, sources: dict,
+def _population(study: dict) -> list[dict]:
+    """Describe unselected references separately. No alternative was rendered for those speakers."""
+    sources = {v["index"]: _input(v) for v in study["references"]}
+    attempts = study["attempts"]
+    check(len(sources) == len(study["references"]) == 48
+          and {v["reference"] for v in attempts} == set(sources)
+          and len(attempts) == len({(v["ordinal"], v["seedSet"]) for v in attempts}) == 384)
+    for key in sources:
+        check(all(sum(t["seedSet"] == seed and t["reference"] == key for t in attempts) == 4 for seed in (40, 41)))
+
+    result = []
+    for pilot in (True, False):
+        for held in (True, False):
+            keys = {k for k, r in sources.items() if (k in clone_speaker.SELECTION) == pilot and bool(r["holds"]) == held}
+            rows = [r for r in attempts if r["reference"] in keys]
+            severe = [r for r in rows if r["limit"] or r["screenHigh"]]
+            result.append({"selected": pilot, "inputHold": held, "references": len(keys), "attempts": len(rows),
+                           "referencesWithGross": len({r["reference"] for r in severe}), "gross": len(severe),
+                           "refused": sum(r["limit"] for r in rows), "dual": sum(r.get("usable") == 2 for r in rows),
+                           "grossWithDual": sum(r.get("usable") == 2 for r in severe),
+                           "crossLanguage": sum(r["cross"] for r in rows),
+                           "crossLanguageGross": sum(r["cross"] for r in severe)})
+    return result
+
+
+def compare(layout: store.Layout, directory: str, references: str, plan: dict, pilot: dict, alt: dict, sources: dict,
             evidence: dict, report: dict, manifest: dict) -> dict:
     """Require all fourteen matched attempts and the replayed, untouched study."""
-    receipt, reference_checks, _ = clone_contrasts._references(layout, references, plan["voices"])
-    check(receipt == report["referenceSource"])
+    study, _, _ = clone_contrasts._collect(layout, directory, references)
+    check(study["source"] == report["referenceSource"] and study["receipts"][0]["plan"] == plan["planSHA256"])
+    broader = _population(study)
+    reference_checks = {plan["voices"][r["index"] - 1]["voice"]: r for r in study["references"]}
     names = [plan["voices"][i - 1]["voice"] for i in clone_speaker.SELECTION]
     check(len(set(names)) == 3 and set(names) == set(alt))
     inputs = []
@@ -120,4 +147,5 @@ def compare(layout: store.Layout, references: str, plan: dict, pilot: dict, alt:
     check(not rows and not recordings)
     grid = _grid(assigned, preferred)
     return {"schema": "vocello.qc.clone-choices/1", "neverGates": True, "independentEvaluation": "NOT_ASSESSED",
-            "sourceSHA256": identity(report), "cacheSHA256": identity(cache.digests), "speakers": inputs, "choices": grid}
+            "sourceSHA256": identity(report), "cacheSHA256": identity(cache.digests), "speakers": inputs, "choices": grid,
+            "populationSHA256": identity(study), "population": broader}

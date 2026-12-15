@@ -63,6 +63,26 @@ class CloneChoiceTests(unittest.TestCase):
         self.assertEqual(preferred["control"]["anchor"]["lower"], 4)
         self.assertEqual(preferred["control"]["worstSupported"]["higher"], 4)
 
+    def test_population_keeps_all_references_separate_from_three_selected(self):
+        sources = [{"index": i, "rates": [0., 0.], "usable": 2, "identifiedTarget": [True, True],
+                    "truncated": [False, False], "edges": "partial" if i in (1, 2) else "whole",
+                    "phones": {k: {"confidentAfter": 0} for k in ("phones", "phonesB")},
+                    "voicedAfterSeconds": {"pitchA": .1, "pitchB": .1}} for i in range(1, 49)]
+        attempts = [{"reference": i, "seedSet": seed, "ordinal": (i-1)*4+n, "limit": False,
+                     "usable": 2, "screenHigh": i == 3 and n == 1, "cross": n == 1}
+                    for i in range(1, 49) for seed in (40, 41) for n in (1, 2, 3, 4)]
+        attempts[0] = {"reference": 1, "seedSet": 40, "ordinal": 1, "limit": True, "cross": True}
+        fixture = {"references": sources, "attempts": attempts}
+        groups = choices._population(fixture)
+        self.assertEqual([r["references"] for r in groups], [1, 2, 1, 44])
+        self.assertEqual([r["gross"] for r in groups], [1, 0, 0, 2])
+        self.assertEqual(groups[0]["dual"], 7)
+        self.assertEqual(groups[0]["grossWithDual"], 0)
+        self.assertEqual(groups[3]["referencesWithGross"], 1)
+        attempts.pop()
+        with self.assertRaises(ValueError):
+            choices._population(fixture)
+
     def test_reject_reseed_dropped_control_and_duplicate_case(self):
         data = fixture()
         for change in ("reseed", "drop", "duplicate"):

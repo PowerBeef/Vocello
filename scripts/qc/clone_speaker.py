@@ -295,5 +295,5 @@ def analyze(layout: store.Layout, args) -> dict:
             if choices:
                 from qc import clone_choices
                 summary["selection"] = clone_choices.compare(
-                    layout, args.references, plans[40], pilot, alt, rows, outputs, report, takes)
+                    layout, args.screen, args.references, plans[40], pilot, alt, rows, outputs, report, takes)
         return summary

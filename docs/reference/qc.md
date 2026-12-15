@@ -2072,8 +2072,12 @@ The earlier study did require a positive anchor margin to admit each
 alternative. Report the effects on the third-recording anchor, the
 selected reference and the worst supported window separately.
 An improved edit count cannot cancel a refusal or a loss of similarity.
-This is a retrospective comparison of three speakers. It selects no
-product default and does not establish safety for personal voices.
+Compare the input checks against all 384 original outcomes as well.
+The population table separates the three selected speakers from the
+other 45 references and preserves both source and attempt counts.
+There are no matched alternative recordings for those other references.
+This retrospective analysis selects no product default and does not
+establish safety for personal voices.
 
 #### Testing proposed review shortcuts
 

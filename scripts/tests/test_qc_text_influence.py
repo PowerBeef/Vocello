@@ -51,6 +51,16 @@ class InfluenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             probe._reading(item, response)
 
+    def test_window_peaks_skip_input_and_withhold_incomplete_spans(self):
+        import numpy as np
+        values = np.zeros(61)
+        values[0:10] = 1.
+        values[11:36] = .5
+        peaks = probe._peaks(values, 10)
+        self.assertEqual(peaks["2"], {"start": .88, "meanTV": .5})
+        self.assertEqual(peaks["4"], {"start": .8, "meanTV": .25})
+        self.assertIsNone(peaks["8"])
+
     def test_a_trailing_text_change_cannot_reach_an_earlier_step(self):
         item, response = example()
         for key in ("variation", "logRatio"):

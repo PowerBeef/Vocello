@@ -36,6 +36,7 @@ sourceOfTruth:
   - scripts/qc/speech_trace.py
   - scripts/qc/speech_dynamics.py
   - scripts/qc/text_influence.py
+  - scripts/qc/japanese_timing.py
   - Tests/VocelloCoreTests/Metal4TextInfluenceTests.swift
   - scripts/qc/clone_support.py
   - scripts/qc/clone_contrasts.py
@@ -1790,6 +1791,47 @@ flat recording fails the control. Compare matched texts and lengths.
 Sensitivity may reflect earlier context, syntax or an unnatural edit.
 It cannot establish attention, prove that a word was spoken, establish
 causality for a synthesis defect or replace the RF-57 noise screen.
+
+For a timing comparison independent of recognized words, append
+`--peaks` to the report command. For each sentence, find the largest
+mean over every complete 2, 4 and 8 second window. For Korean only
+search after the last text input, starting at the first pad step.
+Report the earliest maximum in seconds from the recording start,
+or null when the remaining recording is too short. Early sentences
+can fall before that search range. Use the same sentence and window
+size in other readings for context. No cutoff is calibrated.
+
+#### Account for elapsed time in Japanese readings
+
+Use the finished Japanese `text-influence` session and the installed
+ONNX reading environment. Record once. Omit `--record` to recheck
+the saved report. Neither step samples audio or reruns recognition.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal japanese-timing --session SESSION --record
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal japanese-timing --session SESSION
+```
+
+Keep the two discovery pairs, eight fresh pairs, four length controls
+and four separate sentences distinct. Each 20 ms bin counts once per
+floor (−60, −55, −50 and −45 dBFS). Below the floor takes priority.
+Above it, count which acoustic recognizers cover the bin center.
+Unlabeled energy can include vowels, breathing or noise. Do not add
+medians across categories. For whole readings of the same script,
+bracket every optimal phone alignment at the sentence boundary on
+both tracks. The middle interval includes the unassigned gap and
+disagreement between alignments. Only complete 80 ms model frames
+contribute to the sensitivity means.
+
+Read private `timing.json` for the two individual draws. For each,
+compare the separate first and second sentence recordings at that
+same seed. Report the worse available kana error only when both
+parts have usable readings, sum the two phone edit counts and keep
+the between-sentence speaker similarity. The eight other whole
+readings of that voice within each build provide a descriptive
+comparison (leave out self). These are separate recordings. Their
+combined duration excludes joining. No combined take was rendered
+or qualified for voice, pronunciation, naturalness or release.
 
 #### Clone references and matched readings
 

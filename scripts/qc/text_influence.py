@@ -113,7 +113,7 @@ def _reading(item: dict, result: dict) -> dict:
             "sentences": rows, "windows": windows}
 
 
-def _read(folder: Path, plan: dict, digest: str) -> dict:
+def _read(folder: Path, plan: dict, digest: str, *, vectors: list[np.ndarray] | None = None) -> dict:
     native = folder / "native"
     check(native.resolve() == native.absolute() and native.is_dir()
           and speech_trace._file(native, "complete.sha256").read_bytes() == bytes.fromhex(digest))
@@ -122,16 +122,60 @@ def _read(folder: Path, plan: dict, digest: str) -> dict:
         path = speech_trace._file(native, f"contrast-{i}.json")
         raw = path.read_bytes()
         sig += hashlib.sha256(raw).digest()
-        rows.append(_reading(item, json.loads(raw)))
+        data = json.loads(raw)
+        rows.append(_reading(item, data))
+        if vectors is not None:
+            vectors.append(np.asarray([v["variation"] for v in data["contrasts"]], dtype=float))
     check(sig == speech_trace._file(native, "results.sha256").read_bytes())
     return {"schema": "vocello.qc.text-influence/1", "planSHA256": digest,
             "resultsSHA256": hashlib.sha256(sig).hexdigest(), "language": plan["language"],
             "neverGates": True, "independentEvaluation": "NOT_ASSESSED", "rows": rows}
 
 
+def _peaks(a: np.ndarray, offset: int) -> dict:
+    """Strongest complete window after input. No ASR or sentence timestamps."""
+    check(0 <= offset < len(a))
+    result = {}
+    for frames in speech_dynamics.WINDOWS:
+        seconds = str(int(frames * FRAME))
+        if len(a) - offset < frames:
+            result[seconds] = None
+            continue
+        values = np.lib.stride_tricks.sliding_window_view(a[offset:], frames).mean(axis=1)
+        index = int(np.argmax(values))
+        result[seconds] = {"meanTV": float(values[index]), "start": round((index + offset) * FRAME, 2)}
+    return result
+
+
+def _verified(folder: Path, bound: dict, source: dict, *, record: bool = False,
+              vectors: list[np.ndarray] | None = None) -> dict:
+    path = speech_trace._file(folder, "influence-plan.json")
+    check(identity(bound) == identity(store.read_json(path)) and store.sha256_file(path) == source["planSHA256"])
+    result = _read(folder, bound, source["planSHA256"], vectors=vectors)
+    target = folder / "influence.json"
+    if record:
+        check(not target.exists() and not target.is_symlink())
+        store.write_json_atomic(target, result)
+    check(identity(store.read_json(speech_trace._file(folder, target.name))) == identity(result))
+    return result
+
+
+def replay(layout: store.Layout, folder: Path, language: str) -> tuple[dict, dict, list[np.ndarray]]:
+    """Rebind each native vector under the caller's host and cache locks."""
+    check(folder.resolve() == folder.absolute() and folder.resolve().is_relative_to(layout.private.resolve()))
+    source = store.read_json(speech_trace._file(folder, "source.json"))
+    check(source["language"] == language)
+    bound = _bind(layout, folder, source, create=False)
+    vectors: list[np.ndarray] = []
+    result = _verified(folder, bound, source, vectors=vectors)
+    return source, result, vectors
+
+
 def analyze(layout: store.Layout, args) -> dict:
     create = args.step == "prepare"
     check(args.step in ("prepare", "record", "report"))
+    windows = getattr(args, "peaks", False)
+    check(not windows or args.step == "report")
     folder = multimodal.session_dir(layout, args.session)
     with locked(layout) as head:
         check(folder.resolve() == folder.absolute() and folder.resolve().is_relative_to(layout.private.resolve()))
@@ -152,16 +196,16 @@ def analyze(layout: store.Layout, args) -> dict:
             store.write_json_atomic(folder / "source.json", {**source, "planSHA256": store.sha256_file(path)})
             return {"neverGates": True, "inputs": dict(Counter(t["case"] for t in bound["takes"])),
                     "sentences": sum(len(t["sentences"]) for t in bound["takes"])}
-        path = speech_trace._file(folder, "influence-plan.json")
-        check(identity(bound) == identity(store.read_json(path)) and store.sha256_file(path) == source["planSHA256"])
-        result = _read(folder, bound, source["planSHA256"])
-        target = folder / "influence.json"
-        if args.step == "record":
-            check(head == source["commit"] and not target.exists() and not target.is_symlink())
-            store.write_json_atomic(target, result)
-        check(identity(store.read_json(speech_trace._file(folder, target.name))) == identity(result))
+        check(args.step != "record" or head == source["commit"])
+        data: list[np.ndarray] | None = [] if windows else None
+        result = _verified(folder, bound, source, record=args.step == "record", vectors=data)
         rows = result["rows"]
-        return {"neverGates": True, "independentEvaluation": "NOT_ASSESSED", "language": result["language"],
+        extra = {}
+        if data is not None:
+            extra["peaks"] = [{"position": i, "sourceIndex": r["sourceIndex"], "case": r["case"],
+                               "sentences": [_peaks(v, r["firstPadStep"] or 0) for v in a]}
+                              for i, (r, a) in enumerate(zip(rows, data, strict=True))]
+        return {**extra, "neverGates": True, "independentEvaluation": "NOT_ASSESSED", "language": result["language"],
                 "recordings": len(rows), "matchedSaved": sum(r["saved"] is True for r in rows),
                 "fixedFrames": sum(r["frames"] for r in rows),
                 "sentences": sum(len(r["sentences"]) for r in rows), "reportSHA256": identity(result)}

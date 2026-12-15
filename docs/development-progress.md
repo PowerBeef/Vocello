@@ -18,9 +18,31 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 15, 2026 · Ordered Qwen3 work for R400-09
+
+The maintainer authorized pushing the 16 commits through `d10b15f9`
+and this roadmap checkpoint. Monitor CI on the pushed revision.
+The next work stays on local `main`. Public 3.2.1 and internal build
+37 stay distinct. No release, TestFlight or tag. Keep device checks
+in a separate wireless window.
+
+| Order | Question to resolve | Evidence for a decision |
+| --- | --- | --- |
+| 1 | Where do the Japanese readings slow down or miss text? | Check the two original draws, eight additional draws, four length controls and separate sentences. Compare progress, voicing, text and stop evidence. |
+| 2 | Why do Korean sentences disappear or change in long takes? | Compare affected, intact and refused sections. Retain unassessed joins and the failed reset noise test. |
+| 3 | Which cache precision matters? | Hold the first codes and uniforms fixed, vary each cache independently and measure propagation before considering any change to sampling. |
+| 4 | Can French cross-language Clone retain both words and identity? | Separate reference choice, transcript and language. Preserve same-language controls and the weakest speaker windows. |
+| 5 | Can the predictor execute with less work? | Check pass count, resource use and scheduling on the optimized product. Require exact samples, timing controls and unchanged refusals for a transparent optimization. |
+| 6 | Where is the first-chunk delay? | Separate tokenizer validation and reuse, cold and warm prompt prefill, and first audio. Preserve the tokenizer recipe and cache identity. |
+| 7 | Can the engine allocate less without evicting history? | Check actual use against capacity, peak memory and simultaneous workloads. Keep any hardware eligibility decision separate. |
+
+Use retained evidence first. Follow the [registered comparison rules](reference/qc.md#paired-screens-for-a-change-that-alters-samples)
+before any change that could affect generated speech. Preserve negative
+results. This sequence does not widen the release test suite.
+
 ### December 15, 2026 · Qwen3 1.7B and product comparison
 
-- **Resume here.** The [Qwen3 guide](reference/qwen3-tts-guide.md)
+- **Research checkpoint.** The [Qwen3 guide](reference/qwen3-tts-guide.md)
   links the upstream configurations and code, the CPU checks, costs
   and [engineering decisions](reference/qwen3-tts-guide.md#engineering-decisions-from-this-evidence).
   The [codec guide](reference/mimi-codec-guide.md#measured-decoder-differences-on-identical-inputs)
@@ -28,7 +50,7 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   reports are `Vocello-Qwen3-engine.html` and `Vocello-engine-comparison.html`
   under `build/private/qc/engine-quality-dec15-01/`. They contain aggregate
   results only. Open locally. No playback, hosted audio or new device
-  session. Stable stays 3.2.1. Keep everything after `a6c3d443` local.
+  session. Stable stays 3.2.1. The push authorization above supersedes the earlier local hold.
   No release, TestFlight or tag.
 - **Product evidence.** The signed 3.2.1 CLI (`1d0cd995`) and optimized
   Metal 4 CLI at `913e7f40` used the same hybrid models. Product sources

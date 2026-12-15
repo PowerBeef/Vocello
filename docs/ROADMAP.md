@@ -111,7 +111,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `QC-04` (parked) Lanes on QC v2
 - `QC-06` (parked) Product follow-ups surfaced by QC
 - `QC-08` (parked) In-app Fast QC v9: relative silence, ending fade and loudness
-- `R400-09` (in-flight) Verify Metal 4 changes and qualify Vocello 4.0.0 build 37 on Mac and physical iPhone (also: At the keyboard, iPhone)
+- `R400-09` (in-flight) Verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone (also: At the keyboard, iPhone)
 - `RF-06` (parked) characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)
 - `RF-30` (parked) Cross-process History for the app and the CLI
 - `RF-31` (parked) CLI parity record, documentation and qualification
@@ -128,7 +128,7 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: Mac, remotely)
 - `ER-07` (parked) iPhone memory budget from measured limits
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: Mac, remotely)
-- `R400-09` (in-flight) Verify Metal 4 changes and qualify Vocello 4.0.0 build 37 on Mac and physical iPhone (also: Mac, remotely, iPhone)
+- `R400-09` (in-flight) Verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone (also: Mac, remotely, iPhone)
 - `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
 
 ### iPhone (35)
@@ -168,7 +168,7 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `ISU-5` (parked) AX-XXXL reachability: cap the tab dock's Dynamic Type growth, restore the switch role and adapt the App Language rows
 - `PA-20` (parked) Accessibility and localization reach every surface (also: Mac, remotely)
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: Mac, remotely)
-- `R400-09` (in-flight) Verify Metal 4 changes and qualify Vocello 4.0.0 build 37 on Mac and physical iPhone (also: Mac, remotely, At the keyboard)
+- `R400-09` (in-flight) Verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone (also: Mac, remotely, At the keyboard)
 - `VLR-07` (parked) Complete physical-device closure and publish the privacy-safe report
 
 ## Vocello 4.0: native Metal 4 engine (VocelloMetal4Core) with zero-copy mmap and Mac batching
@@ -181,11 +181,11 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
-| `R400-09` | in-flight | Verify Metal 4 changes and qualify Vocello 4.0.0 build 37 on Mac and physical iPhone | `R400-08` |
+| `R400-09` | in-flight | Verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone | `R400-08` |
 
 ### Open items in detail
 
-- **`R400-09`** (in-flight) — Verify Metal 4 changes and qualify Vocello 4.0.0 build 37 on Mac and physical iPhone.
+- **`R400-09`** (in-flight) — Verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone.
   gate: Confirm removal of the temporary v4.0 branch exception from commit lint, 4.0.0 build 37 in project.yml, release notes in docs/releases/v4.0.0.md and the matching candidateRelease version in the public product facts. Review the [Metal 4 checkpoint](development-progress.md#resume-now). Complete deterministic and source-bound checks on Mac and physical iPhone. Require an authorized main push, green CI on the candidate and explicit approval before tagging. Validate promotion evidence for each exact tag before public Mac distribution or iOS App Review.
 
 ## Specialist-audit remediation

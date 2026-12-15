@@ -37,6 +37,7 @@ sourceOfTruth:
   - scripts/qc/speech_dynamics.py
   - scripts/qc/text_influence.py
   - scripts/qc/japanese_timing.py
+  - scripts/qc/japanese_pitch.py
   - Tests/VocelloCoreTests/Metal4TextInfluenceTests.swift
   - scripts/qc/clone_support.py
   - scripts/qc/clone_contrasts.py
@@ -1832,6 +1833,27 @@ readings of that voice within each build provide a descriptive
 comparison (leave out self). These are separate recordings. Their
 combined duration excludes joining. No combined take was rendered
 or qualified for voice, pronunciation, naturalness or release.
+
+#### Check unassigned Japanese audio for voicing
+
+If extra time remains above the floor with no phone label, bind all
+36 saved recordings from `japanese-timing` to a separate diagnostic
+run. Prepare once and use the normal local cache. Keep the strict
+exit. Repeat only the last command to verify the recorded result.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal japanese-pitch --session SESSION
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc run --lane japanese-pitch --takes "build/private/qc/multimodal/SESSION/pitch-takes.json"
+scripts/dev.sh qc gate --lane japanese-pitch --run RUN --json
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal japanese-pitch --session SESSION --run RUN
+```
+
+The private `pitch.json` separates both models agreeing within 50
+cents, both voiced but disagreeing, one voiced, and neither voiced.
+Use the same 20 ms centers and four floors. The whole-file pitch
+summary uses its ordinary grid. Pitch agreement can reflect periodic
+sound or elongated syllables. It cannot identify a word or establish
+naturalness. Missing Japanese calibration remains missing.
 
 #### Clone references and matched readings
 

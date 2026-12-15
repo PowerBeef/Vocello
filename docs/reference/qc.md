@@ -1629,6 +1629,35 @@ in order, reusing one panel name separate from the source session.
    It corrects for randomized side order before counting votes. Keep
    controls and targets separate. This is a development sample only.
 
+The December 14 comparison at `b2f9760c` is complete. Replay from a clean
+checkout after checking host ownership. These commands neither generate
+audio nor stage new ballots. Keep the gate's exit code separate.
+
+```sh
+RUN=clone-isolation-20261215-033710-93be
+scripts/dev.sh qc report --run "$RUN" --summary
+scripts/dev.sh qc gate --lane clone-isolation --run "$RUN" --json
+```
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-identity \
+  --screen metal4-parity-clone-dec13a --session isolation-dec14-01 \
+  --run clone-isolation-20261215-033710-93be --references corpus-reference-20261214-225016-d4fc
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal plan --content-check \
+  --run quality-screen-20261214-012226-c0f6 --controls-run controls-20261213-233211-d612 --seed 0 --limit 24
+```
+
+The first comparison found the intended reference nearest on all 43
+deliveries. Audio-only lowered whole-file similarity in 19 of 21 pairs
+including all seven comparable targets on their original recording.
+Three high-error French deliveries passed the content detector and
+received advisory language flags. The second command reproduces the
+earlier 24-item Clone review draw, keeping a capped reading distinct
+from a complete high-error one. Both runs returned strict exit 4.
+The mode comparison changes reference codec history and target text
+placement along with transcript use. It cannot isolate the effect of an
+incorrect transcript or justify automatically switching modes.
+
 #### Testing proposed review shortcuts
 
 Use the retained Mac quality-screen directories for a cache-only check.

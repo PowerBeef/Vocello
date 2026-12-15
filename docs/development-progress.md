@@ -20,20 +20,47 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Paused at the maintainer's request after `db380d4a`.** No active
-  generation, GPU or phone job. Nine local implementation commits after
-  `a6da687e`. No push, release, device change, playback or change to shipping
-  samples or thresholds. The latest selected checks passed 1,079 tests
-  with one skip and 2,119 passing subtests. The last push's CI run
-  `49407554045` did not go green. Do not rerun it without authorization.
-- **On resume** finish and register the proposed 51-attempt Clone input
-  comparison before generating anything. Its draft and replay commands
-  are in ignored `build/private/qc/voice-analysis-dec14-01/resume-dec14-01.json`.
-  No comparison arm has run. Recheck the retained 192-pair Clone controls
-  and noise floor, then reproduce the seven selected controls, exact
-  repeats and second seeds including the verified refusal. Stop on drift.
-  Keep text and seed fixed while varying corpus reference and enrollment
-  mode separately. Leave saved voices alone. No iPhone needed at this step.
+- **Next step is independent listening.** Begin with Korean endings,
+  then Japanese and French, then the Clone mode comparison. Three
+  independent blind ballots per packet are still blank. Keep the keys,
+  scripts and scores hidden. Only after the first three votes per item
+  can each script pass begin. Keep the 144 reserve texts untouched.
+  Leave saved voices, sampling, Fast QC and thresholds unchanged.
+  No release or push. The last push at `a6da687e` has incomplete CI
+  (`49407554045`). Do not rerun it without authorization. No phone
+  is needed until a Mac candidate clears a separate quality screen.
+- **Matched Clone comparison completed.** The optimized CLI at `b2f9760c`
+  rechecked the 192-pair pilot and reproduced all 21 selected outcomes
+  including the refusal. In `isolation-dec14-01`, 51 attempts included
+  seven repeats. Of 44 distinct attempts 43 delivered. The full
+  `clone-isolation-20261215-033710-93be` run completed all eight roles
+  without runner errors. Gate exit 4 with 126/301 required decisions
+  incomplete. Preserve `metal4-parity-clone-dec13a` and
+  `corpus-reference-20261214-225016-d4fc`. Reuse the
+  [verified session](reference/qc.md#isolating-reference-choice-and-enrollment-mode)
+  with `verify` and `report` only. The private
+  `build/private/qc/voice-analysis-dec14-01/Vocello-remediation-results.html`
+  supersedes the paused experiment draft.
+- **Voice tradeoff.** Six of eight original targets met the severe
+  screen definition including one refusal and one capped recognition.
+  Both recognizers reported high errors on four of six attempts with
+  two usable readings. Changing only the enrollment mode cleared the
+  six screen findings but reduced speaker similarity in 7/7 comparable
+  pairs. A different recording also cleared the findings but changed
+  the intended speaker. At `e5be5e1d` the intended recording still ranked
+  first among 48 for 43/43 deliveries. All 13 re-scored originals agreed
+  on the speaker model and both recognizers. The
+  [Clone packet](reference/qc.md#checking-clone-voice-similarity)
+  `clone-review-dec14-01` contains 21 clips (115.2 s per pass).
+  Only after all fidelity ballots may the ten reference comparisons
+  begin. Preserve the unpaired delivery and the refusal.
+- **Fast replay.** At `7da5c76d`, [plan --content-check](reference/qc.md#local-review-loop)
+  preserved both 24-item Mac selections with `controls-20261213-233211-d612`
+  and seed 0. The runs ending in `bd5a` and `c0f6` selected both fully usable
+  high-error examples and one capped example. Replays of `f19f` and iOS
+  `c048` also preserved the plans. All four strict gates returned 4.
+  The selected repository checks passed 1,093 tests with one skip and
+  2,119 passing subtests. No new generation is needed to replay the data.
 - **Korean long takes.** [Replay instructions](reference/qc.md#korean-reset-experiment).
   `korean-reset-dec14-01` reproduced all eight projects on repeat.
   Five of 16 distinct attempts were refused. All five noise guards were
@@ -63,9 +90,8 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   incomplete decisions and gate exit 4. The review shortcut missed 5, 2
   and 10 high-error files in the respective stress arms. Keep full scoring.
   The 24-item Japanese/French packet `paired-dec14-01` and 14-item Korean
-  packet `korean-review-dec14-01` have no human votes. Keep scripts hidden
-  until the independent blind passes finish. Leave the 144 reserve texts
-  untouched. All of this is development evidence only.
+  packet `korean-review-dec14-01` remain available. The new Clone study
+  reuses some French content. Keep overlapping panels separate.
 - **Audit follow-up.** At `619935de` the Mac host suites, CLI checks and
   unsigned iOS build and executable scan passed. The 88 synthetic Metal
   tests include direct attention checks at lengths 1–8 and more top-50

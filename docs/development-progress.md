@@ -79,6 +79,21 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   `6c6f707e` passed. Keep the rejected counter run `c6f595fe` diagnostic
   only. All 11 PCM pairs matched. Warm GPU samples put about 7.6 ms in
   the Talker and 7 ms in the predictor per group.
+- **Full CPU replay at `ed868207`.** The [selective calculation](reference/testing-runbook.md#recompute-the-entire-talker-on-selected-histories)
+  for histories 5 and 6 of `dec15-04` took 35 seconds. All 27 of
+  `dec15-02` took 114 seconds. Both times include the retained-result
+  check. Every input digest matched. The reported FP16 and FP32 metrics
+  reproduced the earlier independent calculation on both runs. No new
+  capture, external service or model download. Run the small numerical
+  check on demand. Leave this full calculation out of release automation.
+- **Local checks.** The integrated check through `1cec3d92` took 150 s.
+  It passed 1,579 Python tests plus 2,669 subtests and 2,118 Mac tests
+  (`LcoSida7`). Seven Mac fixtures require separate opt-in runs. The
+  generic iOS app, executable scan and logic-test build passed. The
+  Japanese reader skipped in the ordinary Python environment passed in
+  the verified offline ONNX runtime. The subsequent full-history work
+  passed 30 focused Python tests plus two subtests. The CI result below
+  applies only to the earlier six-commit push.
 - **Next.** Use the short replay for diagnosis. Prioritize Japanese
   progress through the second sentence and the different Korean failure
   patterns. Keep sampling, context, references, voices, hardware and

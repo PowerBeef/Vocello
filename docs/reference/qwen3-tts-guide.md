@@ -395,7 +395,14 @@ can be different.
 
 [Repeat the CPU calculation](testing-runbook.md#recompute-the-entire-talker-on-selected-histories)
 on the original saved histories, optionally selecting only a few for the
-dense comparison. The CPU full-precision result agreed with Metal FP32 on **every** raw
+dense comparison. At `ed868207` the full `dec15-02` calculation took
+114 seconds on the M6. Selecting the two slow Japanese draws from
+`dec15-04` took 35 seconds. The new implementation reproduced every
+reported metric for the corresponding histories, including token
+digests, draw counts and probability differences. Both times include
+checking the complete saved result.
+
+The CPU full-precision result agreed with Metal FP32 on **every** raw
 winner and simulated draw. The largest absolute difference across the
 3,072 logits was 0.000502. Mean raw TV was 0.00000346. The two Metal
 paths differed on at least one draw in 16 of 27 histories. Across every

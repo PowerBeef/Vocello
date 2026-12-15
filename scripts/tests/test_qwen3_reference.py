@@ -201,6 +201,9 @@ class ReferenceReplayTests(unittest.TestCase):
                 self.assertTrue(result["replayed"] and result["passed"] and result["neverGates"])
                 self.assertEqual((result["captureCommit"], result["replayCommit"]), (historical, current))
                 self.assertEqual(result["cases"], 2)
+                self.assertNotIn("denseTalker", result)
+                with self.assertRaisesRegex(ValueError, "Talker or predictor"):
+                    reference.replay(layout, "sample", [], dense_indices=[])
                 self.assertEqual(out.read_bytes(), original)
                 changed = deepcopy(saved)
                 changed["passed"] = False

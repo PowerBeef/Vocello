@@ -22,6 +22,7 @@ sourceOfTruth:
   - scripts/qwen3_codec.py
   - scripts/qwen3_context.py
   - scripts/qwen3_history.py
+  - scripts/qwen3_full_history.py
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - config/backend-risk-spine.json
   - Sources/Resources/qwenvoice_production_model_catalog.json
@@ -392,7 +393,9 @@ can be different.
 | MLX Audio, full sequence FP32 | 0.001856 | 0.001944 | 22 | 102 |
 | MLX Audio, full sequence BF16 | 0.011604 | 0.012207 | 182 | 401 |
 
-The CPU full-precision result agreed with Metal FP32 on **every** raw
+[Repeat the CPU calculation](testing-runbook.md#recompute-the-entire-talker-on-selected-histories)
+on the original saved histories, optionally selecting only a few for the
+dense comparison. The CPU full-precision result agreed with Metal FP32 on **every** raw
 winner and simulated draw. The largest absolute difference across the
 3,072 logits was 0.000502. Mean raw TV was 0.00000346. The two Metal
 paths differed on at least one draw in 16 of 27 histories. Across every

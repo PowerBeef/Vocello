@@ -19,6 +19,7 @@ import numpy as np
 
 import qwen3_codec
 import qwen3_context
+import qwen3_full_history
 import qwen3_history
 from qwen3_dense import CASES, ReferenceFailure, Weights, calculate, check, softmax
 from qc import bridge_render, store
@@ -237,7 +238,8 @@ def run(layout: store.Layout, session: str, traces: list[str], *, talker_history
     return report
 
 
-def replay(layout: store.Layout, session: str, traces: list[str]) -> dict:
+def replay(layout: store.Layout, session: str, traces: list[str], *,
+           dense_indices: list[int] | None = None) -> dict:
     """Rebuild the entire CPU result without invoking Xcode, changing a file or sampling speech."""
     check(os.environ.get("QVOICE_LEAD_ONLY") == "1", "confirm exclusive host ownership before running")
     check(bool(re.fullmatch("[a-z0-9][a-z0-9-]{0,63}", session)), "use a short lowercase run ID")
@@ -250,6 +252,9 @@ def replay(layout: store.Layout, session: str, traces: list[str]) -> dict:
         check(isinstance(plan, dict) and isinstance(saved, dict), "invalid retained diagnostics")
         check(saved["planSHA256"] == signature and saved["neverGates"] is True, "invalid retained plan")
         check(bool(plan["traces"]) == bool(traces), "repeat the original --trace arguments in order")
+        if dense_indices is not None:
+            check("history" in plan, "dense Talker needs a retained Talker or predictor capture")
+            qwen3_full_history.selection(len(plan["traces"]), dense_indices)
         artifacts = captured_test(layout, folder)
         root, folders = models(layout)
         check((folder / "models").resolve() == root, "model directory changed")
@@ -259,7 +264,18 @@ def replay(layout: store.Layout, session: str, traces: list[str]) -> dict:
             saved.setdefault(field, [])
         check(digest(report) == digest(saved) and store.sha256_file(output) == original
               and store.sha256_file(plan_file) == signature, "recalculation disagrees with retained evidence")
-        return {"replayed": True, "neverGates": True, "passed": report["passed"],
+        extra = {}
+        passed = report["passed"]
+        if dense_indices is not None:
+            verified, _, requests = fixture_inputs(
+                layout, plan["commit"], folder, folders, traces, prepare=False, talker=True,
+                predictor=plan.get("predictorHistory") is True, context=False)
+            check(digest(verified) == digest(plan), "changed dense Talker inputs")
+            dense = qwen3_full_history.analyze(
+                folder, folders["pro_custom"], requests, report["talkerHistory"], dense_indices)
+            extra = {"denseTalker": dense, "capturePassed": passed}
+            passed = passed and dense["withinTolerance"]
+        return {"replayed": True, "neverGates": True, "passed": passed, **extra,
                 "captureCommit": report["commit"], "replayCommit": current, "resultSHA256": original,
                 "run": report["native"]["run"], "cases": len(report["cases"]), "traces": len(report["traces"]),
                 "steps": sum(row["steps"] for row in report["talkerHistory"]),
@@ -283,11 +299,18 @@ def main() -> int:
                       help="extend the Talker check to residual prediction with both choices of KV precision")
     mode.add_argument("--decoder-context", action="store_true",
                       help="on --trace inputs, compare decoder context choices with the same FP32 matrices")
+    parser.add_argument("--dense-talker", action="store_true",
+                        help="with --replay, also compute full CPU logits for the retained Talker histories")
+    parser.add_argument("--history-index", action="append", default=[], type=int,
+                        help="limit --dense-talker to this zero-based history position, repeatable")
     args = parser.parse_args()
+    if (args.dense_talker and not args.replay) or (args.history_index and not args.dense_talker):
+        parser.error("use --replay --dense-talker for full CPU histories and --history-index")
     os.umask(0o077)
     try:
         if args.replay:
-            report = replay(store.Layout(), args.session, args.trace)
+            report = replay(store.Layout(), args.session, args.trace,
+                            dense_indices=args.history_index if args.dense_talker else None)
         else:
             report = run(store.Layout(), args.session, args.trace, talker_history=args.talker_history,
                          decoder_context=args.decoder_context, predictor_history=args.predictor_history)

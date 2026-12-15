@@ -1,17 +1,20 @@
 """Check stored-history math without production weights, audio or GPU access."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from qc import store  # noqa: E402
+import qwen3_full_history as dense  # noqa: E402
 import qwen3_history as history  # noqa: E402
 
 
@@ -150,3 +153,80 @@ class TalkerHistoryTests(unittest.TestCase):
                 history.read_logits(root, 0, "fp16", 2)
             with self.assertRaises(ValueError):
                 history.read_logits(root, 0, "fp16", 3)
+
+
+class DenseHistoryTests(unittest.TestCase):
+    def test_restricted_trace_alphabet_and_pair_order(self):
+        a, b, p = chr(0x30ab), chr(0xd55c), chr(0x3002)
+        self.assertEqual(dense.pieces(a + a + p + b + " " + b + p), [a + a, p + b, " " + b, p])
+        self.assertEqual(dense.pieces(b + p + p + a), [b, p + p, a])
+        self.assertEqual(dense.pieces(chr(0x1112) + chr(0x1161) + chr(0x11ab)), [b])
+        for invalid in ("", a + "1", a + "  " + b, a + "'", " " + a, a + "\n", "a", a * 2049):
+            with self.assertRaises(ValueError):
+                dense.pieces(invalid)
+        table = dense.byte_characters()
+        self.assertEqual(len(set(table.values())), 256)
+        self.assertEqual((table[32], table[33], table[255]), (chr(288), "!", chr(255)))
+        self.assertEqual(dense.merge(list("aaaab"), {("a", "a"): 0, ("aa", "b"): 1}), ["aa", "aab"])
+        self.assertEqual(dense.merge(list("abc"), {("a", "b"): 1, ("b", "c"): 0}), ["a", "bc"])
+
+    def test_chat_binds_byte_order_ids_and_the_two_merge_tables(self):
+        tokenizer = object.__new__(dense.TraceTokens)
+        tokenizer.letters = dense.byte_characters()
+        text = chr(0x3042)
+        x, y, z = [tokenizer.letters[t] for t in text.encode()]
+        tokenizer.vocab = {x + y: 7, z: 8, x + y + z: 9}
+        tokenizer.current = {(x, y): 0}
+        tokenizer.published = {(x, y): 0, (x + y, z): 1}
+        ids = [151644, 77091, 198, 7, 8, 151645, 198, 151644, 77091, 198]
+        raw = np.asarray(ids, dtype="<i8").tobytes()
+        digest = base64.b64encode(hashlib.sha256(raw).digest()).decode()
+        trace = {"chatTokens": 10, "targetTokens": 2, "tokenDigest": digest}
+        self.assertEqual(tokenizer.chat(text, trace), (ids, False))
+        tokenizer.published = tokenizer.current
+        self.assertEqual(tokenizer.chat(text, trace), (ids, True))
+        for change in ({"targetTokens": 1}, {"chatTokens": 8}, {"tokenDigest": digest + "!"},
+                       {"tokenDigest": base64.b64encode(bytes(32)).decode()}):
+            with self.assertRaises(ValueError):
+                tokenizer.chat(text, {**trace, **change})
+
+    def test_full_and_trailing_rows_keep_feedback_offset_and_last_query(self):
+        ids = [1, 2, 3, 21, 22, 23, 8, 8, 8, 8, 8]
+        model = Mock()
+        model.text.side_effect = lambda v: np.asarray(v, dtype=np.float32)[:, None]
+        model.codec.side_effect = lambda v: np.asarray(v, dtype=np.float32)[:, None]
+        model.frames.return_value = np.arange(4, dtype=np.float32)[:, None] * 100
+        codes = np.zeros((4, 16), dtype=np.int32)
+        pad, bos, eos = 151671, 151672, 151673
+        fixed = [1, 2, 3, pad + 10, pad + 11, pad + 12, pad + 13, pad + 14, 2148 + bos]
+        for trailing in (False, True):
+            with self.subTest(trailing=trailing):
+                x, start = dense.inputs(model, ids, [10, 11, 12, 13, 14], codes, trailing)
+                target = [21 + 2149] if trailing else [2148 + i for i in (21, 22, 23, eos)] + [2149 + pad]
+                next_rows = [22, 23, eos, pad] if trailing else [pad] * 4
+                self.assertEqual(len(x) - start, len(codes) + 1)
+                self.assertEqual(x[:start + 1, 0].tolist(), fixed + target)
+                self.assertEqual(x[start + 1:, 0].tolist(), [v + 100 * i for i, v in enumerate(next_rows)])
+
+    def test_history_selection_summary_weights_steps_and_checks_only_full_precision(self):
+        self.assertEqual(dense.selection(4, []), list(range(4)))
+        self.assertEqual(dense.selection(23, [5, 6]), [5, 6])
+        for count, indices in [(28, []), (0, []), (4, [4]), (4, [-1]), (4, [True]), (23, [3, 3])]:
+            with self.assertRaises(ValueError):
+                dense.selection(count, indices)
+
+        def record(steps, gap):
+            summary = {"steps": steps, "rawTV": {"mean": gap, "max": gap}, "sampleTV": {"mean": 2 * gap},
+                       "maxAbsLogit": 3 * gap, "differentRawBest": 0, "differentDraws": 1}
+            return {"steps": steps, "samePublishedIDs": True, "fp32": summary, "fp16": {**summary, "maxAbsLogit": 1}}
+
+        data = [record(2, 0), record(8, .001)]
+        result = dense.summary(data)
+        self.assertEqual((result["steps"], result["samePublishedIDs"]), (10, 2))
+        self.assertTrue(result["withinTolerance"])
+        self.assertEqual(result["fp32"]["differentDraws"], 2)
+        self.assertAlmostEqual(result["fp32"]["meanRawTV"], .0008)
+        self.assertAlmostEqual(result["fp32"]["meanFilteredTV"], .0016)
+        data[0]["fp32"]["maxAbsLogit"] = .0051
+        self.assertFalse(dense.summary(data)["withinTolerance"])
+        self.assertFalse(dense.summary([record(2, .0011)])["withinTolerance"])

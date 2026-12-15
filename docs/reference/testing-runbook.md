@@ -11,6 +11,7 @@ sourceOfTruth:
   - scripts/qwen3_codec.py
   - scripts/qwen3_context.py
   - scripts/qwen3_history.py
+  - scripts/qwen3_full_history.py
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - scripts/ios_device.sh
   - scripts/ui_test.sh
@@ -250,6 +251,49 @@ test new native code, capture under a new ID on a clean checkpoint.
 See [model evidence](qwen3-tts-guide.md#how-closely-metal-follows-the-checkpoint)
 and [the two decoder boundaries](mimi-codec-guide.md#measured-decoder-differences-on-identical-inputs)
 for interpretation.
+
+### Recompute the entire Talker on selected histories
+
+For a retained Talker or predictor capture, add `--dense-talker` to
+`--replay`. This first verifies **the whole retained result** as above.
+It then computes the 28-layer Talker again on the CPU from the verified
+hybrid, without incremental KV storage or a native build. The additional
+work can cover every history or just the requested zero-based positions
+in the original combined order. For example, check only the two slow
+Japanese draws from these particular sessions.
+
+```sh
+QVOICE_LEAD_ONLY=1 "$(python3 scripts/select_python.py)" scripts/qwen3_reference.py --replay --session dec15-04 --trace trace-dec14-01 --trace endings-trace-dec14-01 --dense-talker --history-index 5 --history-index 6
+```
+
+The [calculation](../../scripts/qwen3_full_history.py) only accepts the
+registered Japanese and Korean Built-in histories. It reconstructs their
+token IDs from the verified vocabulary and byte merges. The pre-split
+covers only the letters, punctuation and spaces used by these traces.
+It must reproduce the original token count and SHA-256. A different
+input, reordered trace, missing digest, duplicate index or unsupported
+character fails closed. No text or codes appear in the report.
+Do not use this as an application tokenizer.
+
+- Inspect `replayed`, `capturePassed` and `controlDrawMismatches` for
+  the original run. `denseTalker` is a new calculation at `replayCommit`.
+  Each row compares both retained Metal paths separately against one
+  CPU FP32 vector sequence. All paths receive the same earlier codes.
+  The last query evaluates the recorded stop. `samePublishedIDs` counts
+  histories where reinstating all published merge rows also gives the
+  same target IDs for this limited alphabet.
+- Read `denseTalker.fp32` for the numerical comparison. Exit 1 includes
+  any maximum logit difference over 0.005 or maximum raw probability
+  variation over 0.001. These are the same numerical limits used for
+  the small full-precision fixtures. As in the history test, raw TV
+  includes EOS from the start. Filtered TV applies its eligibility.
+  Summary means weight every step equally. `differentRawBest` and
+  `differentDraws` count changed choices and sampled tokens separately.
+  A small numerical difference can move a draw across a boundary.
+- Use `denseTalker.fp16` to study sensitivity to the product cache.
+  Neither precision comparison accepts or rejects a voice. The published
+  checkpoints, shipped weights and current seed policy remain distinct
+  questions. Keep this opt-in check out of routine build and release tests.
 
 ## Agent QA shortcuts
 

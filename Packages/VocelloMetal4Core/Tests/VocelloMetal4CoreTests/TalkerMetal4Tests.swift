@@ -368,14 +368,123 @@ final class TalkerMetal4Tests: XCTestCase {
         ]
     }
 
+    private static let fusedProjections = [
+        "vocello_talker_rmsnorm_qkv_gemv_f32",
+        "vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32",
+        "vocello_talker_rmsnorm_q4_gemv_f32",
+    ]
+
+    /// Keep the same RMS and dot-product reductions. Read the immutable input
+    /// again instead of overwriting a shared copy with a swizzled output.
+    /// Only the SIMD fence for that alias goes away. Both group fences remain.
+    private static func directProjection(_ name: String, in source: String) throws -> String {
+        var kernel = try TestMetal4Runtime.kernel(name, in: source)
+        for (old, new) in [
+            ("threadgroup float* xNorm = (threadgroup float*)xNorm4;", ""),
+            ("xNorm[i] = xv;", ""),
+            ("float4 raw = xNorm4[idx4];", "float4 raw = *(device const packed_float4*)(xRow + col);"),
+            ("simdgroup_barrier(mem_flags::mem_threadgroup);", ""),
+        ] {
+            guard kernel.components(separatedBy: old).count == 2 else {
+                throw Metal4Error.invalidInput("Unexpected activation staging in \(name)")
+            }
+            kernel = kernel.replacingOccurrences(of: old, with: new)
+        }
+        XCTAssertEqual(kernel.components(separatedBy: "threadgroup_barrier(").count, 3)
+        return kernel
+    }
+
+    /// Installed complete Talker + 15 predictor passes, independent decode
+    /// state, identical prefill inputs and opposite launch orders.
+    func testPhase0MicrobenchDirectProjectionFrames() throws {
+        let url = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/QwenVoice/models")
+            .appendingPathComponent("Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn/model.safetensors")
+        guard FileManager.default.isReadableFile(atPath: url.path) else { throw XCTSkip("Installed CustomVoice unavailable.") }
+        let control = try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") { $0 }
+        let trial = try TestMetal4Runtime.editingKernels(in: "TalkerKernels.metal") { source in
+            var modified = source
+            for name in Self.fusedProjections {
+                let raw = try TestMetal4Runtime.kernel(name, in: source)
+                let candidate = try Self.directProjection(name, in: source)
+                modified = modified.replacingOccurrences(of: raw, with: candidate)
+                XCTAssertEqual(try TestMetal4Runtime.kernel(name, in: modified), candidate)
+            }
+            return modified
+        }
+        let runtimes = [control, trial]
+        let engines = try runtimes.map { try Metal4TalkerEngine(weightsURL: url, runtime: $0) }
+        let policy = Metal4TalkerEngine.SamplingConfig(seed: 19_790_615)
+        let cp = Metal4TalkerEngine.SamplingConfig(seed: policy.seed &+ 0x9E37_79B9_7F4A_7C15)
+        let width = engines[0].configuration.hiddenSize
+        let input = (0 ..< 480 * width).map { Float(($0 * 71 % 307) - 131) / 2_048 }
+        let next = Array(input.prefix(width))
+        for length in [32, 480] {
+            let prefix = Array(input.prefix(length * width))
+            var oracle: [Metal4TalkerEngine.FrameResult]?
+            for round in 0 ..< 26 {
+                for i in round.isMultiple(of: 2) ? [0, 1] : [1, 0] {
+                    guard ProcessInfo.processInfo.thermalState == .nominal else {
+                        throw Metal4Error.invalidInput("Thermal change during projection trial.")
+                    }
+                    let engine = engines[i]
+                    engine.resetState()
+                    let first = try engine.generateFrame(
+                        inputEmbeddings: prefix, seqLen: length, talkerSampling: policy, subtalkerSampling: cp, allowsEOS: false
+                    )
+                    var frames = [first]
+                    frames.reserveCapacity(13)
+                    let capacity = engine.allocatedKVCapacity
+                    let profile = Metal4SubmissionProfile(
+                        originUptime: ProcessInfo.processInfo.systemUptime, sampleFrames: false
+                    )
+                    let start = Metal4SubmissionProfile.now()
+                    try runtimes[i].observingBuffers(nil, timing: profile) {
+                        for step in 1 ... 12 {
+                            frames.append(try engine.generateFrame(
+                                nextTextEmbed: next, talkerSampling: policy, subtalkerSampling: cp,
+                                stepIndex: step, allowsEOS: false
+                            ))
+                        }
+                    }
+                    let wall = (Metal4SubmissionProfile.now() - start) * 1_000 / 12
+                    let timing = profile.snapshot()
+                    let samples = timing.submissions
+                    guard timing.attempted == 12, timing.timed == 12, timing.feedbackErrors == 0,
+                          samples.count == 12, samples.allSatisfy({ $0.phase == .decode }),
+                          ProcessInfo.processInfo.thermalState == .nominal,
+                          engine.allocatedKVCapacity == capacity, engine.currentPositionOffset == length + 12 else {
+                        return XCTFail("Unexpected submission count, phase, history position or capacity change")
+                    }
+                    let times = try samples.map { try XCTUnwrap($0.gpuEndMS) - XCTUnwrap($0.gpuStartMS) }
+                    guard times.allSatisfy({ $0.isFinite && $0 > 0 }), wall.isFinite, wall > 0,
+                          frames.allSatisfy({ !$0.isEOS && $0.codes.count == 16 && $0.entropy.isFinite && $0.eosProbability.isFinite }) else {
+                        return XCTFail("Invalid timing or incomplete projection output")
+                    }
+                    if let oracle {
+                        guard frames == oracle, zip(frames, oracle).allSatisfy({
+                            $0.entropy.bitPattern == $1.entropy.bitPattern && $0.eosProbability.bitPattern == $1.eosProbability.bitPattern
+                        }) else { return XCTFail("Projection mismatch in round \(round), arm \(i)") }
+                    } else {
+                        oracle = frames
+                    }
+                    TestMetal4Runtime.writeRecord(
+                        "[DIRECT_PAIR] prefix=\(length) round=\(round) direct=\(i) gpu=\(times.reduce(0, +) / 12) wall=\(wall)"
+                    )
+                }
+            }
+        }
+    }
+
     func testPhase0MicrobenchNormalizationReuse() throws {
-        let names = [
-            "vocello_talker_rmsnorm_qkv_gemv_f32",
-            "vocello_talker_rmsnorm_q4_gate_up_swiglu_gemv_f32",
-            "vocello_talker_rmsnorm_q4_gemv_f32",
-        ]
+        let names = Self.fusedProjections
         let runtime = try TestMetal4Runtime.addingKernels(to: "TalkerKernels.metal") { source in
-            try names.map { try Self.pairedColumns($0, in: source) }.joined(separator: "\n")
+            try names.flatMap { name in
+                try [
+                    Self.pairedColumns(name, in: source),
+                    Self.directProjection(name, in: source).replacingOccurrences(of: name, with: name + "_direct"),
+                ]
+            }.joined(separator: "\n")
         }
         // One-row CP shapes precede the larger Talker. Exercise two distinct
         // QKV boundaries and odd last columns, plus BF16 and FP32 norms.
@@ -418,9 +527,11 @@ final class TalkerMetal4Tests: XCTestCase {
                         }
                         let args: [any MTLBuffer] = [x, weight] + matrices.flatMap { $0 } + outputs + [layout]
                         let standard = try Pass(runtime, names[op], args, width: (total + 7) / 8)
+                        let direct = try Pass(runtime, names[op] + "_direct", args, width: (total + 7) / 8)
                         let paired = try Pass(runtime, names[op] + "_two", args, width: (total + 15) / 16)
                         var arms = [
                             Arm(name: "eight", passes: [standard], outputs: outputs),
+                            Arm(name: "direct", passes: [direct], outputs: outputs),
                             Arm(name: "sixteen", passes: [paired], outputs: outputs),
                         ]
 

@@ -241,6 +241,31 @@ use the ten retained `GPU_TRIAL` times per arm in microseconds per row.
 Before broadening either selector, check real generation, refusal and
 EOS behavior, marked audio, memory and warmed timings on the target family.
 
+### Decode projection comparison
+
+The following test-only variant reads the same input a second time
+instead of staging the raw row and then overwriting it in shared memory.
+It retains both threadgroup barriers and the original reduction order.
+Run the isolated output check before the complete frame comparison.
+
+```sh
+scripts/macos_test.sh --lead-only metal-test --installed --only TalkerMetal4Tests/testPhase0MicrobenchNormalizationReuse
+scripts/macos_test.sh --lead-only metal-test --installed --only TalkerMetal4Tests/testPhase0MicrobenchDirectProjectionFrames
+```
+
+Require finite, bit-identical isolated outputs, including odd output
+widths. Each `DIRECT_PAIR` record covers 12 complete decode steps after a
+32- or 480-row prefill. The control and trial use independent histories,
+one fixed seed and the same installed CustomVoice weights. Check all 13
+frames including prefill for identical codes, EOS, entropy and probability.
+Require all 104 records, complete GPU feedback, constant capacity within
+each timed interval and nominal thermals. Drop rounds 0 and 1 per length.
+Combine consecutive opposite orders per arm before computing relative
+changes, yielding 12 paired GPU and elapsed comparisons per length.
+Report both lengths separately. Reject a mixed result. Require independent
+confirmation with new run IDs, the existing machine screen and matched
+marked output before considering a change in the shipping library.
+
 ## Memory and device behavior
 
 [`MappedSafetensors`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/MappedSafetensors.swift)

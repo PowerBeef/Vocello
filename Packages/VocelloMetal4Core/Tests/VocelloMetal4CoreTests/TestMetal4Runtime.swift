@@ -66,7 +66,11 @@ enum TestMetal4Runtime {
         let source = try String(contentsOf: shaderSourceDirectoryURL.appendingPathComponent(name), encoding: .utf8)
         let extended = try edit(source)
         try extended.write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
-        return try Metal4Runtime(device: device, shaderSourceDirectoryURL: root)
+        let runtime = try Metal4Runtime(device: device, shaderSourceDirectoryURL: root)
+        guard runtime.shaderLibrarySource == .runtimeCompiledSources else {
+            throw Metal4Error.invalidInput("Edited kernel comparison requires its temporary source library.")
+        }
+        return runtime
     }
 
     static func kernel(_ name: String, in source: String) throws -> String {

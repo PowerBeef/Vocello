@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-14
+reviewed: 2026-12-15
 summary: Offline QC v2 coverage and calibration, RF-57 paired and exact Metal 4 screens, and separate RF-72 advisory evidence.
 sourceOfTruth:
   - scripts/qc.py
@@ -262,7 +262,12 @@ QC v2 keeps only what the external reviews recommend:
   - the ending as a trimming check, with cut-offs judged from content;
   - human controls, labels first, and out-of-fold evaluation.
 
-No audio-LLM judge in QC v2 core: on 2026-10-02 the maintainer found an earlier cloud audio LLM useless for defect detection, Gemma 4 documents its audio for ASR and translation only, and audio LLMs can lean on the words more than the voice; v2's core detectors measure instead and never call an LLM. As a separate, strictly offline and report-only complement (`RF-72`, 2026-11-23), `qc.py multimodal` adds blinded two-pass and dual-order pairwise listening via Antigravity on Gemini 4 Neon with pre-registered Q1/Q2 controls (see [Multimodal audio QC complement](#multimodal-audio-qc-complement-rf-72)).
+QC v2's core detectors never call an LLM. The maintainer's October 2
+evaluation found an earlier cloud judge unreliable for defect detection.
+Audio models can lean on the words more than the voice. The separate
+[RF-72 workflow](#multimodal-audio-qc-complement-rf-72) prepares tasks and
+checks results locally. Asking Gemini to review audio through Antigravity
+sends it to Google and needs explicit authorization. Its results are advisory.
 
 Pitch and speaker identity are kept for clones only, by the maintainer's decision of 2026-10-02: FCPE and SwiftF0 measure a clone's register against its reference clip, and ReDimNet2+ its similarity to it.
 
@@ -2085,6 +2090,61 @@ The two engines use different random streams. Establishing a sampling
 cause would require comparable prompt tokens, positions, logits and a
 controlled shared prefix or random variates. The recorded CLI outcomes
 do not contain those intermediate values.
+
+### Optional Neon listening checks
+
+A model can help prioritize a reproduction. It supplies no human vote.
+Keep its responses out of the listener slots, human labels, threshold
+calibration and release gates. Another call to the same model is a
+repeat, even in a fresh conversation. No hosted call runs in routine QC.
+
+For an explicitly authorized check, record the permitted recordings,
+provider and cost limit before preparing anything. In the December 15
+pilot the permitted set was generated Built-in speech without a reference.
+Check the generation receipt, mode, source and PCM hashes, original
+marking declaration and privacy classification. Exclude personal and
+Clone audio, references, prior judgments, unmarked intermediates, listener
+packets and reserved texts. Use the existing source checks. Keep source
+transcripts, scripts, labels and diagnostic data out of the model request.
+For section excerpts verify the project, segment, seed and crop against
+the original synthetic render. Use neutral names and metadata-free mono
+PCM for the model.
+
+1. Check the installed CLI with `agy models` and `agy usage --json`.
+   For subscription-only use, verify both quota windows, turn off credit
+   overages with the session override `{"useG1Credits":false}` on each
+   invocation and stop if included capacity is unavailable. No API-key
+   fallback or account changes. See Google's [quota guide](https://antigravity.google/docs/cli/commands/usage/)
+   and [session settings](https://antigravity.google/docs/settings/).
+2. Start with a sound control and a short known synthetic reading. Provide
+   one anonymous WAV per isolated workspace. Use separate CLI conversations
+   for the blind description, ordinary delivery and each pair order. Keep
+   all other files out of the workspace, prevent command, write, MCP and
+   web access and verify a single successful `read_file` for the intended WAV.
+   With [streaming JSON](https://antigravity.google/docs/cli/headless/),
+   check the requested model, working directory, completion, tool activity,
+   task ID, token and returned structure against the frozen v2 rubric.
+   Record the input digest, output digest, exclusions and incomplete calls.
+   CLI metadata establishes what the client reported. It cannot attest the
+   serving model. Recheck WAV, key, task and rubric digests locally.
+3. Keep identical pairs and both orders for gain-only and damaged pairs.
+   Check activity **inside the removed interval** on the original PCM.
+   A centered mute can land in a pause. Keep that result and report a
+   separate comparison if needed. For the extra comparison, the pilot
+   chose the 600 ms window nearest the midpoint where every 10 ms
+   frame measured at least −50 dBFS RMS. It left at least 400 ms on
+   either side and preferred the earlier window on a tie.
+   Energy alone cannot establish speech. Do not change the original
+   Q1 task, its expected answer or its recorded verdict.
+4. Compare recognition locally. Withhold annotated or empty transcriptions
+   from direct error rates. Report Japanese reading differences separately
+   from character edits. A sentence missing from a short excerpt could
+   precede the cut. Cross-check the full source, both ASRs and both phone
+   tracks. Preserve refusals and the original strict gate exits.
+
+The [December 15 pilot](../development-progress.md#december-15-2026--model-listening-pilot) used only
+the blind, delivery and paired fields. It did not run full Q1 or Q2, disclose
+a script to the judge, evaluate speaker identity or qualify a new axis.
 
 ### Versioned advisory evidence
 

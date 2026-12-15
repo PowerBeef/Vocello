@@ -18,6 +18,58 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 15, 2026 · Model listening pilot
+
+- **Skip the human pass.** The nine independent ballots stay blank by
+  maintainer request. Do not fill them from a model, open their script
+  stages or wait on a listener. Keep human assessment unmeasured.
+  [Advisory procedure](reference/qc.md#optional-neon-listening-checks).
+  The local aggregate and replay are under
+  `build/private/qc/neon-dec15-01/`. Open `Vocello-Neon-review.html` for
+  the results. This pass used no iPhone, playback or fresh synthesis.
+- **Scope.** At `ccd6255b`, the 48 Korean and Japanese Built-in waveforms
+  in `bd5a` matched `f19f`. Use one copy. Both 144-take gates still
+  returned 4. Exclude the earlier errored `50d1` run (exit 2).
+  The CLI reported Gemini 4 Neon High. Credit overages were disabled.
+  The authorized sample covered eight whole takes, ten Korean ending
+  excerpts and 18 control comparisons.
+  The two listening passes and comparisons yielded 54 checked responses
+  from one model. Keep the failed timeout and its completed retry separate.
+  No personal, reference, Clone or human control audio went to the judge.
+  The 54 calls took 30.3 minutes in total, excluding setup, the tone
+  check and the timeout. Keep this optional and outside routine CI.
+- **Controls.** Identical pairs tied twice and the 3 dB change tied in
+  all four presentations. Originals won all four noisy comparisons.
+  A midpoint mute landed on only 0 and 40 ms of active audio in the
+  two synthetic controls. Both orders tied. In a separate comparison
+  muting 600 ms of active sound, the original won in both orders on
+  both sources. The two retained v2 Q1 packets already covered 550 and
+  560 ms. Leave those controls and the original qualification unchanged.
+  In a separate test Neon identified the highest tone group but
+  miscounted pulses in two of three groups. Measure timing locally.
+- **Korean.** Two endings had at least 12 seconds without recognized
+  phonemes. Neon flagged both as severe on the blind pass. It also
+  flagged one of the two endings where the words diverged while sound
+  continued. It flagged none of the six other endings as severe. Three
+  excerpts came from refused projects. Preserve those refusals and the
+  failed noise guards on the reset experiment.
+- **Japanese.** Neon flagged all three longer readings as severe. Both
+  local recognizers had high error rates on the slow example. Another
+  reading had low kana error rates and a long pause. Two model transcripts
+  contained annotations and were withheld from edit rates. Compare
+  readings, timing and fixed seeds before attributing a pronunciation error.
+- **Next.** The delivery pass rated 16 of 18 clips unusable, including
+  ten without severe blind flags. Prioritize the Korean ending with
+  continuing sound but 33 of 36 final units unmatched by both local
+  recognizers. Even the closest match in Neon's blind transcript took
+  33 edits. Compare paired recordings in both orders after an audible change.
+  Never infer population failure rates or substitute
+  Neon for human ratings. Keep the 144 reserved texts sealed.
+  Preserve the voice choices, hardware floor and thresholds. The
+  authorized push reached `ccd6255b` and [CI 49476708184](https://github.com/PowerBeef/Vocello/actions/runs/49476708184)
+  passed there. Subsequent local commits need separate CI evidence.
+  `R400-09` is open. Keep 4.0.0 build 37 unpublished. Stable is 3.2.1.
+
 ### December 15, 2026 · Retained Mac results
 
 - At `64cc0078` the standard local memory command saved its optimized
@@ -38,15 +90,14 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   Keep existing thresholds, measured values and decisions.
 - Full Python checks for receipt capture passed 3,537 tests and 5,248
   subtests with the host Japanese reader skip described below. Mac
-  deterministic suites passed again in `wAM82loh`. Independent listening
-  is next. Keep the phone free and the release on hold.
+  deterministic suites passed again in `wAM82loh`. The model pilot
+  above supersedes the planned human listening step.
 
 ### December 15, 2026 · Mac work through `504544a3`
 
-- **Next step is independent listening.** Keep `R400-09` open. Use the
-  nine verified [first-pass ballots](reference/qc.md#private-listening-player)
-  described below. Start with the 14 shuffled Korean excerpts and keep
-  the two flagged endings blind. No independent votes have been recorded.
+- **Human study deferred.** The nine verified
+  [first-pass ballots](reference/qc.md#private-listening-player)
+  remain unused, including the 14 shuffled Korean excerpts.
   Keep the 144 reserved texts sealed.
   Neither the voice choices nor the thresholds changed. No iPhone is
   needed for listening. The aggregate Mac report is private at
@@ -111,8 +162,8 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   cannot answer those questions. Exact-source checks, the purchase probe
   after maintainer cleanup, independent QC and authorized delivery work
   remain open. Stable stays `3.2.1`, local `4.0.0` build `37` unpublished.
-  No push, CI rerun, tag or release. The last pushed CI run
-  `49407554045` at `a6da687e` remains incomplete.
+  CI run `49407554045` at `a6da687e` was incomplete. The later
+  push and successful check are recorded above.
 
 ### December 14, 2026 · `R400-09` remains in flight
 

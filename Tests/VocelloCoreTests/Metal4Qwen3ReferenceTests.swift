@@ -30,7 +30,9 @@ extension Metal4HostIntegrationTests {
         let digest = SHA256.hash(data: try Data(contentsOf: catalog))
         guard plan.schemaVersion == 1, [0, 4, 23, 27].contains(plan.traces.count),
               !FileManager.default.fileExists(atPath: folder.path),
-              plan.catalogSHA256 == digest.hexString
+              plan.catalogSHA256 == digest.hexString,
+              plan.decoderContext != true || (plan.history == nil && !plan.traces.isEmpty),
+              plan.predictorHistory != true || plan.history != nil
         else { throw QwenReferenceFailure.invalidFixture }
 
         let registry = try ContractBackedModelRegistry(manifestURL: manifest)
@@ -43,7 +45,7 @@ extension Metal4HostIntegrationTests {
             let model = try XCTUnwrap(registry.models.first { $0.mode == mode })
             let directory = root.appendingPathComponent("models", isDirectory: true).appendingPathComponent(model.folder)
             try await actor.observeQwenReference(
-                mode, model: directory, folder: folder, traces: plan.traces, inputs: inputs
+                mode, model: directory, folder: folder, plan: plan, inputs: inputs
             )
         }
         guard try Data(contentsOf: source) == data else { throw QwenReferenceFailure.invalidFixture }
@@ -69,6 +71,8 @@ private struct QwenReferencePlan: Decodable {
     let catalogSHA256: String
     let traces: [String]
     let history: [Source]?
+    let decoderContext: Bool?
+    let predictorHistory: Bool?
 
     func historyInputs(in repository: URL) throws -> [SpeechTrace.Input] {
         guard let history else { return [] }
@@ -158,29 +162,45 @@ private struct QwenReferenceRow: Encodable {
     }
 }
 
+// Only the optional predictor check retains hidden rows, never the EOS row.
+// Release one model before opening the next. No separate device, raw prompts
+// or hidden-state files are needed for the two-by-two comparison.
+private struct QwenPredictionHistory {
+    let index: Int
+    let precision: Metal4TalkerEngine.KVCachePrecision
+    let seed: UInt64
+    let codes: [[Int32]]
+    let hidden: [[Float]]
+}
+
 private extension Metal4SpeechEngineActor {
     func observeQwenReference(
-        _ mode: GenerationMode, model: URL, folder: URL, traces: [String], inputs: [SpeechTrace.Input]
+        _ mode: GenerationMode, model: URL, folder: URL, plan: QwenReferencePlan, inputs: [SpeechTrace.Input]
     ) async throws {
+        var histories = [QwenPredictionHistory]()
         let tokenizer = try await Metal4TokenizerLoader.load(fromModelDirectory: model, cacheDirectory: folder)
         for precision in [Metal4TalkerEngine.KVCachePrecision.fp32, .fp16] {
             try Task.checkCancellation()
             try autoreleasepool {
-                let replay = mode == .custom && !traces.isEmpty
-                let decoderWeights: Metal4MimiDecoder.WeightPrecision = replay && inputs.isEmpty && precision == .fp32
+                let replay = mode == .custom && !plan.traces.isEmpty
+                let compareContext = plan.decoderContext == true
+                let window: Int? = replay && compareContext && precision == .fp16 ? 72 : nil
+                let sourceDecoder = replay && inputs.isEmpty && (compareContext || precision == .fp32)
+                let decoderWeights: Metal4MimiDecoder.WeightPrecision = sourceDecoder
                     ? .fp32
                     : .derivedFP16Cache(directoryURL: folder.appendingPathComponent("mimi"))
                 let synth = try Metal4Qwen3Synthesizer(
                     modelDirectory: model, tokenizer: tokenizer,
                     options: .init(
-                        kvCachePrecision: precision,
+                        kvCachePrecision: precision, mimiDecoderSlidingWindow: window,
                         mimiDecoderWeightPrecision: decoderWeights,
                         loadSpeakerEncoder: false, loadSpeechTokenizerEncoder: false
                     )
                 )
                 defer { synth.hibernate() }
                 guard synth.talker.configuration.kvCachePrecision == precision,
-                      synth.mimiDecoder.weightPrecision == decoderWeights
+                      synth.mimiDecoder.weightPrecision == decoderWeights,
+                      synth.mimiDecoder.configuration.slidingWindow == window
                 else { throw QwenReferenceFailure.invalidFixture }
                 let assembler = synth.promptAssembler
                 func record(_ name: String, _ prompt: Metal4Qwen3PromptInputs) throws {
@@ -203,7 +223,9 @@ private extension Metal4SpeechEngineActor {
                         textConditioningMode: .streamingTrailingText
                     ))
                     if replay {
-                        try replayQwenCodes(traces, inputs: inputs, tokenizer: tokenizer, folder: folder, synth: synth)
+                        try replayQwenCodes(
+                            plan, inputs: inputs, tokenizer: tokenizer, folder: folder, synth: synth, histories: &histories
+                        )
                     }
                 case .design:
                     try record("design", assembler.assembleVoiceDesign(
@@ -224,15 +246,20 @@ private extension Metal4SpeechEngineActor {
                 }
             }
         }
+        if mode == .custom, plan.predictorHistory == true {
+            guard !plan.traces.isEmpty, histories.count == 2 * plan.traces.count
+            else { throw QwenReferenceFailure.invalidFixture }
+            try checkResiduals(histories, model: model, folder: folder)
+        }
     }
 
     // Force identical histories through either the Talker or decoder. Never draw new speech.
     func replayQwenCodes(
-        _ traces: [String], inputs: [SpeechTrace.Input], tokenizer: Metal4TokenizerLoader.Loaded,
-        folder: URL, synth: Metal4Qwen3Synthesizer
+        _ plan: QwenReferencePlan, inputs: [SpeechTrace.Input], tokenizer: Metal4TokenizerLoader.Loaded,
+        folder: URL, synth: Metal4Qwen3Synthesizer, histories: inout [QwenPredictionHistory]
     ) throws {
         let full = synth.talker.configuration.kvCachePrecision == .fp32
-        for (i, digest) in traces.enumerated() {
+        for (i, digest) in plan.traces.enumerated() {
             try Task.checkCancellation()
             let file = folder.deletingLastPathComponent().appendingPathComponent("trace-\(i).json")
             guard file.resolvingSymlinksInPath().path == file.path else { throw QwenReferenceFailure.invalidFixture }
@@ -248,8 +275,15 @@ private extension Metal4SpeechEngineActor {
                   trace.frameEnds.allSatisfy({ (1 ... trace.codes.count).contains($0) }),
                   zip(trace.frameEnds, [0] + trace.frameEnds).map({ ($0.0 - $0.1) * 1_920 }) == trace.decodedCounts
             else { throw QwenReferenceFailure.invalidFixture }
+            if plan.decoderContext == true {
+                try recordQwenContext(trace, index: i, folder: folder, decoder: synth.mimiDecoder)
+                continue
+            }
             if !inputs.isEmpty {
-                try recordQwenHistory(trace, index: i, input: inputs[i], tokenizer: tokenizer, folder: folder, synth: synth)
+                if let history = try recordQwenHistory(
+                    trace, index: i, input: inputs[i], tokenizer: tokenizer, folder: folder,
+                    synth: synth, checkPredictor: plan.predictorHistory == true
+                ) { histories.append(history) }
                 continue
             }
             let samples = try SpeechTrace.replay(trace.codes, through: synth.mimiDecoder, ends: trace.frameEnds)
@@ -266,10 +300,99 @@ private extension Metal4SpeechEngineActor {
         }
     }
 
+    // Use identical 25-group calls on both paths. Only the history policy varies.
+    // The raw decoder weights are FP32 throughout, independent of Talker KV.
+    func recordQwenContext(
+        _ trace: SpeechTrace.Trace, index: Int, folder: URL, decoder: Metal4MimiDecoder
+    ) throws {
+        let full = decoder.configuration.slidingWindow == nil
+        let tag = full ? "full" : "window72"
+        let count = trace.codes.count
+        func fixedBlocks(_ codes: [[Int32]]) throws -> [Float] {
+            let ends = Array(stride(from: 25, to: codes.count, by: 25)) + [codes.count]
+            return try SpeechTrace.replay(codes, through: decoder, ends: ends)
+        }
+        func save(_ samples: [Float], _ label: String, expected: Int) throws {
+            guard samples.count == expected * 1_920, samples.allSatisfy(\.isFinite)
+            else { throw QwenReferenceFailure.invalidFixture }
+            let url = folder.appendingPathComponent("context-\(index)-\(label).f32")
+            let data = samples.withBufferPointer { unsafe Data(buffer: $0) }
+            try data.write(to: url, options: .withoutOverwriting)
+            try Data(SHA256.hash(data: data)).write(to: url.appendingPathExtension("sha256"), options: .withoutOverwriting)
+        }
+        let continuous = try fixedBlocks(trace.codes)
+        try save(continuous, tag, expected: count)
+        if full {
+            let original = try SpeechTrace.replay(trace.codes, through: decoder, ends: trace.frameEnds)
+            try save(original, "original", expected: count)
+        }
+
+        // The first 300 groups are shared by construction. Save only the new suffix.
+        if count > 300 {
+            var suffix = [Float]()
+            for boundary in stride(from: 300, to: count, by: 300) {
+                let end = min(count, boundary + 300)
+                let context = Array(trace.codes[(boundary - 25) ..< end])
+                let block = try fixedBlocks(context)
+                guard block.count == context.count * 1_920 else { throw QwenReferenceFailure.invalidFixture }
+                suffix.append(contentsOf: block.dropFirst(25 * 1_920))
+            }
+            try save(suffix, tag + "-restart", expected: count - 300)
+        }
+        // After any partition or restart, repeating the control must reproduce its raw bytes.
+        let repeated = try fixedBlocks(trace.codes)
+        guard continuous.count == repeated.count,
+              zip(continuous, repeated).allSatisfy({ $0.0.bitPattern == $0.1.bitPattern })
+        else { throw QwenReferenceFailure.invalidFixture }
+    }
+
+    func checkResiduals(
+        _ histories: [QwenPredictionHistory], model: URL, folder: URL
+    ) throws {
+        for precision in [Metal4TalkerEngine.KVCachePrecision.fp32, .fp16] {
+            try Task.checkCancellation()
+            try autoreleasepool {
+                let engine = try Metal4TalkerEngine(
+                    weightsURL: model.appendingPathComponent("model.safetensors"), runtime: Metal4Runtime(),
+                    kvCachePrecision: precision
+                )
+                defer { engine.hibernate() }
+                guard engine.configuration.kvCachePrecision == precision,
+                      engine.configuration.hiddenSize == 2_048
+                else { throw QwenReferenceFailure.invalidFixture }
+                // Allocate persistent scratch once. Predictor calls take explicit
+                // hidden states and begin their own within-group history.
+                _ = try engine.talkerForward(inputEmbeddings: [Float](repeating: 0, count: 2_048), seqLen: 1)
+                for caseRow in histories {
+                    let sampling = Metal4TalkerEngine.SamplingConfig(seed: caseRow.seed &+ 0x9E37_79B9_7F4A_7C15)
+                    var results = [[Int32]]()
+                    for (step, codes) in caseRow.codes.enumerated() {
+                        try Task.checkCancellation()
+                        let residuals = try engine.runCodePredictor(
+                            talkerHidden: caseRow.hidden[step], code0: codes[0], sampling: sampling, stepIndex: step
+                        )
+                        guard residuals.count == 15,
+                              precision != .fp16 || caseRow.precision != .fp16 || residuals.elementsEqual(codes.dropFirst())
+                        else { throw QwenReferenceFailure.invalidFixture }
+                        results.append(residuals)
+                    }
+                    let input = caseRow.precision == .fp32 ? "fp32" : "fp16"
+                    let predictor = precision == .fp32 ? "fp32" : "fp16"
+                    let file = folder.appendingPathComponent("predictor-\(caseRow.index)-\(input)-\(predictor).json")
+                    let data = try JSONEncoder().encode(results)
+                    try data.write(to: file, options: .withoutOverwriting)
+                    try Data(SHA256.hash(data: data)).write(
+                        to: file.appendingPathExtension("sha256"), options: .withoutOverwriting
+                    )
+                }
+            }
+        }
+    }
+
     func recordQwenHistory(
         _ trace: SpeechTrace.Trace, index: Int, input: SpeechTrace.Input,
-        tokenizer: Metal4TokenizerLoader.Loaded, folder: URL, synth: Metal4Qwen3Synthesizer
-    ) throws {
+        tokenizer: Metal4TokenizerLoader.Loaded, folder: URL, synth: Metal4Qwen3Synthesizer, checkPredictor: Bool
+    ) throws -> QwenPredictionHistory? {
         let text = Metal4Qwen3ChatTemplateText.preparedForTemplate(input.text)
         let ids = tokenizer.encode(text: "<|im_start|>assistant\n\(text)<|im_end|>\n<|im_start|>assistant\n")
         let prompt = try synth.promptAssembler.assembleCustomVoice(
@@ -284,9 +407,11 @@ private extension Metal4SpeechEngineActor {
               SpeechTrace.digest(prompt.trailingTextEmbeddings.flatMap { $0 }) == trace.trailingDigest
         else { throw QwenReferenceFailure.invalidFixture }
         let full = synth.talker.configuration.kvCachePrecision == .fp32
+        var states = [[Float]]()
         var raw = Data(capacity: (trace.codes.count + 1) * 3_072 * 4)
         let (first, stats) = try SpeechTrace.teacher(trace.codes, prompt: prompt, talker: synth.talker, window: nil) {
-            step, logits in
+            step, logits, hidden in
+            if checkPredictor && step < trace.codes.count { states.append(hidden) }
             guard step * 3_072 * 4 == raw.count, logits.count == 3_072 else { throw QwenReferenceFailure.invalidFixture }
             logits.withBufferPointer { unsafe raw.append(Data(buffer: $0)) }
         }
@@ -297,5 +422,11 @@ private extension Metal4SpeechEngineActor {
         let file = folder.appendingPathComponent("talker-\(index)-\(suffix).f32")
         try raw.write(to: file, options: .withoutOverwriting)
         try Data(SHA256.hash(data: raw)).write(to: file.appendingPathExtension("sha256"), options: .withoutOverwriting)
+        guard checkPredictor else { return nil }
+        guard states.count == trace.codes.count else { throw QwenReferenceFailure.invalidFixture }
+        return QwenPredictionHistory(
+            index: index, precision: synth.talker.configuration.kvCachePrecision, seed: input.seed,
+            codes: trace.codes, hidden: states
+        )
     }
 }

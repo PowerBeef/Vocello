@@ -9,6 +9,7 @@ sourceOfTruth:
   - scripts/qwen3_reference.py
   - scripts/qwen3_dense.py
   - scripts/qwen3_codec.py
+  - scripts/qwen3_context.py
   - scripts/qwen3_history.py
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - scripts/ios_device.sh
@@ -177,6 +178,49 @@ any alternative. A changed draw is conditional on the recorded prefix.
 It cannot predict the next free-running group or a change in accuracy.
 The history statistics have no acoustic pass threshold. The process exit
 covers evidence integrity and the fixed synthetic comparisons only.
+
+Use `--predictor-history` in place of `--talker-history` only when
+investigating a change to the predictor. It includes the Talker check
+and retains both sets of Float32 hidden rows in memory. For each historical
+group, cross the two Talker KV paths with both predictor KV precisions.
+Hold code zero, seed and group index fixed. Call the isolated predictor
+for each combination. The control must reproduce **every** recorded
+residual in order. No new audio is rendered.
+
+Read `predictor` separately. In `vsRecorded` the first precision selects
+the Talker hidden input, the second selects the predictor KV. Check
+`changedGroups` and `firstDifferentBook`, in book order 1–15. Only the
+first differing book in a group has an identical preceding code history.
+Later differing codes can be consequences. Each group starts over with
+the actual Talker history and recorded first book. The alternate draws
+cannot establish an improvement. No release run depends on this probe.
+
+For a decoder investigation, use `--decoder-context` with the same
+`--trace` inputs. This and `--talker-history` are mutually exclusive.
+Inspect `context`. The test holds **all 16 codes and FP32 weights** fixed,
+with uninterrupted full causal attention as its control. The 25-group
+partition, the 72-group sliding mask and restarts at multiples of 300
+groups are different choices.
+
+- Repeat both continuous paths after other work. A difference in any
+  raw Float bit fails the capture. Compare the original delivery partition
+  against 25-group blocks (`partition`). Compare full and windowed before
+  dropping any history (`prefix`, first 72 groups). Inspect these noise
+  controls before interpreting a difference.
+- Measure `window` only after group 72. For restarts begin each new block
+  with 25 earlier groups and discard their PCM. The first 300 groups are
+  shared by construction. Compare only the newly decoded suffix, under
+  both full and windowed attention (`restartFull` and `restartWindow`).
+  `combined` compares the window plus restarts to continuous full history.
+  `edges` covers up to the first 25 groups after each restart. Shorter
+  examples supply no evidence about a boundary they never reach.
+- `relativeRMS` divides RMS difference by RMS of the corresponding
+  continuous control. It is undefined on a silent control. Read the
+  8,192-point lag measurement on a common full-history mask separately.
+  This measure includes the shared first block for restarted recordings.
+  These are **signal differences** with no listening, text or acceptance
+  threshold. This tests context semantics using the local decoder. A
+  reference Python batch kernel can have its own rounding and padding.
 
 Only review aggregate results. Keep vectors, trace inputs and WAVs private.
 The diagnostic uses already-quantized weights. It cannot certify the original

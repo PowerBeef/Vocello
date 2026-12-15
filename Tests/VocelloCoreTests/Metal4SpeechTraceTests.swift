@@ -184,7 +184,7 @@ enum SpeechTrace {
 
     static func teacher(
         _ codes: [[Int32]], prompt: Metal4Qwen3PromptInputs, talker: Metal4TalkerEngine, window: Int?,
-        observe: (Int, [Float]) throws -> Void = { _, _ in }
+        observe: (Int, [Float], [Float]) throws -> Void = { _, _, _ in }
     ) throws -> ([Float], [RawStats]) {
         talker.resetState()
         defer { talker.resetState() }
@@ -198,7 +198,7 @@ enum SpeechTrace {
         var steps: [RawStats] = []
         for step in 0 ... codes.count {
             try Task.checkCancellation()
-            let logits = try autoreleasepool {
+            let (logits, hidden) = try autoreleasepool {
                 var input = step == 0 ? prompt.inputEmbeddings : prompt.textEmbedding(forDecodeStep: step)
                 if step > 0 {
                     let base = (step - 1) * cfg.hiddenSize
@@ -207,10 +207,10 @@ enum SpeechTrace {
                 }
                 return try talker.talkerForward(
                     inputEmbeddings: input, seqLen: step == 0 ? prompt.seqLen : 1, cacheMode: cache
-                ).lastLogits
+                )
             }
             if step == 0 { first = logits }
-            try observe(step, logits)
+            try observe(step, logits, hidden)
             steps.append(try RawStats(logits: logits, size: cfg.codecVocabSize, eos: cfg.codecEosTokenId))
         }
         return (first, steps)

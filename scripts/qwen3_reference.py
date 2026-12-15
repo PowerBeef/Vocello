@@ -18,6 +18,7 @@ import sys
 import numpy as np
 
 import qwen3_codec
+import qwen3_context
 import qwen3_history
 from qwen3_dense import CASES, ReferenceFailure, Weights, calculate, check, softmax
 from qc import bridge_render, store
@@ -136,10 +137,13 @@ def capture(layout: store.Layout, folder: Path) -> Path:
     return layout.root / "build/artifacts/macos/tests" / names[0]
 
 
-def run(layout: store.Layout, session: str, traces: list[str], *, talker_history: bool = False) -> dict:
+def run(layout: store.Layout, session: str, traces: list[str], *, talker_history: bool = False,
+        decoder_context: bool = False, predictor_history: bool = False) -> dict:
     check(os.environ.get("QVOICE_LEAD_ONLY") == "1", "confirm exclusive host ownership before running")
     check(bool(re.fullmatch("[a-z0-9][a-z0-9-]{0,63}", session)), "use a short lowercase run ID")
-    check(not talker_history or bool(traces), "Talker history requires a saved trace session")
+    talker_history = talker_history or predictor_history
+    check(not (talker_history or decoder_context) or bool(traces), "history checks require a saved trace session")
+    check(not (talker_history and decoder_context), "choose one history check")
     folder = layout.private / "qwen3-reference" / session
     check(folder.resolve() == folder and not folder.exists(), "use a fresh private run ID")
     with locked(layout, operation="qwen3-reference") as head:
@@ -153,6 +157,10 @@ def run(layout: store.Layout, session: str, traces: list[str], *, talker_history
                 "directTokenizerSHA256": direct, "numpy": np.__version__}
         if talker_history:
             plan["history"], _ = qwen3_history.sources(layout, traces, history)
+        if predictor_history:
+            plan["predictorHistory"] = True
+        if decoder_context:
+            plan["decoderContext"] = True
         store.write_json_atomic(folder / "plan.json", plan)
         signature = store.sha256_file(folder / "plan.json")
     # The native lane takes its own host lock.
@@ -173,6 +181,9 @@ def run(layout: store.Layout, session: str, traces: list[str], *, talker_history
             sources, inputs = qwen3_history.sources(layout, traces, history)
             check(sources == plan["history"], "history input plan changed")
             trajectory = qwen3_history.analyze(folder, history, inputs)
+        residuals = qwen3_history.predictor(folder, history) if predictor_history else []
+        context = qwen3_context.analyze(native, history) if decoder_context else []
+        codec = [] if talker_history or decoder_context else qwen3_codec.analyze(layout, folder, history)
         comparisons = {}
         for model, path in folders.items():
             weights = Weights(path / "model.safetensors")
@@ -189,7 +200,7 @@ def run(layout: store.Layout, session: str, traces: list[str], *, talker_history
             del weights
         check(len(comparisons) == 2 * len(CASES), "missing reference cases")
         report = {**plan, "native": proof, "planSHA256": signature, "tokenizer": tokenizer, "cases": comparisons,
-                  "talkerHistory": trajectory, "codec": [] if talker_history else qwen3_codec.analyze(layout, folder, history),
+                  "talkerHistory": trajectory, "predictor": residuals, "codec": codec, "context": context,
                   "passed": all(row["passed"] for row in comparisons.values()), "neverGates": True}
     store.write_json_atomic(folder / "result.json", report)
     return report
@@ -200,12 +211,18 @@ def main() -> int:
     parser.add_argument("--session", required=True, help="new run ID under build/private/qc/qwen3-reference")
     parser.add_argument("--trace", action="append", default=[],
                         help="optional saved speech trace session, once per original and four-ending set")
-    parser.add_argument("--talker-history", action="store_true",
-                        help="on --trace inputs, compare both Talker KV precisions instead of replaying the codec")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--talker-history", action="store_true",
+                      help="on --trace inputs, compare both Talker KV precisions instead of replaying the codec")
+    mode.add_argument("--predictor-history", action="store_true",
+                      help="extend the Talker check to residual prediction with both choices of KV precision")
+    mode.add_argument("--decoder-context", action="store_true",
+                      help="on --trace inputs, compare decoder context choices with the same FP32 matrices")
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        report = run(store.Layout(), args.session, args.trace, talker_history=args.talker_history)
+        report = run(store.Layout(), args.session, args.trace, talker_history=args.talker_history,
+                     decoder_context=args.decoder_context, predictor_history=args.predictor_history)
     except ReferenceFailure as error:
         print(f"Reference check failed ({error}).", file=sys.stderr)
         return 2

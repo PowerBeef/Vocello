@@ -195,20 +195,20 @@ private enum TextInfluence {
         // and every raw logit of an independent null pass before perturbing text.
         var digests: [Data] = []
         var baseline: [Distribution] = []
-        let (first, stats) = try SpeechTrace.teacher(codes, prompt: prompt, talker: talker, window: nil) { step, logits in
+        let (first, stats) = try SpeechTrace.teacher(codes, prompt: prompt, talker: talker, window: nil) { step, logits, _ in
             digests.append(SpeechTrace.digest(logits))
             if step < codes.count { baseline.append(try Distribution(logits, size: size, eos: eos)) }
         }
         guard first == trace.stepZeroLogits, stats == trace.teacherForced, baseline.count == codes.count,
               digests.count == codes.count + 1 else { throw SpeechTrace.Failure.invalidReplay }
-        _ = try SpeechTrace.teacher(codes, prompt: prompt, talker: talker, window: nil) { step, logits in
+        _ = try SpeechTrace.teacher(codes, prompt: prompt, talker: talker, window: nil) { step, logits, _ in
             guard SpeechTrace.digest(logits) == digests[step] else { throw SpeechTrace.Failure.invalidReplay }
         }
 
         let contrasts = try ranges.map { range in
             let altered = try reversed(prompt, range: range, trailing: trailing)
             var variation: [Double] = [], logRatio: [Double] = []
-            _ = try SpeechTrace.teacher(codes, prompt: altered, talker: talker, window: nil) { step, logits in
+            _ = try SpeechTrace.teacher(codes, prompt: altered, talker: talker, window: nil) { step, logits, _ in
                 guard step < codes.count else { return }
                 if trailing && step < range.lowerBound {
                     guard SpeechTrace.digest(logits) == digests[step] else { throw SpeechTrace.Failure.invalidReplay }

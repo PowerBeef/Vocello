@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -15,6 +16,50 @@ import qwen3_history as history  # noqa: E402
 
 
 class TalkerHistoryTests(unittest.TestCase):
+    def test_only_the_first_different_book_has_a_common_prefix(self):
+        control = np.zeros((5, 15), dtype=int)
+        other = control.copy()
+        other[1, 14], other[3, :3], other[4, 0] = 2047, 2, 1
+        row = history.residual_changes(control, other)
+        self.assertEqual(row["firstDifferentBook"], [2] + [0] * 13 + [1])
+        self.assertEqual((row["changedGroups"], row["firstGroup"], row["allDifferentPositions"]), (3, 1, 5))
+        self.assertIsNone(history.residual_changes(control, control)["firstGroup"])
+        for invalid in (other[:-1], other + 1, other - 1, other.astype(float)):
+            with self.assertRaises(ValueError):
+                history.residual_changes(control, invalid)
+
+    def test_predictor_binds_all_four_arms_and_requires_an_exact_control(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            native = root / "native"
+            native.mkdir()
+            store.write_json_atomic(root / "trace-0.json", {"codes": [[4] + [1] * 15]})
+            def record(label, value):
+                path = native / f"predictor-0-{label}.json"
+                data = json.dumps([[value] + [1] * 14]).encode()
+                path.write_bytes(data)
+                path.with_suffix(".json.sha256").write_bytes(hashlib.sha256(data).digest())
+                return path
+            def read():
+                return history.predictor(root, [{"frames": 1, "traceSHA256": "a"}])[0]
+            for label, value in zip(("fp16-fp16", "fp16-fp32", "fp32-fp16", "fp32-fp32"), (1, 2, 1, 2)):
+                record(label, value)
+            row = read()
+            self.assertEqual(row["varyPredictorAtFullTalker"]["changedGroups"], 1)
+            self.assertEqual(row["varyTalkerAtFullPredictor"]["changedGroups"], 0)
+            self.assertEqual(row["vsRecorded"]["fp16-fp32"]["firstDifferentBook"][0], 1)
+            for invalid in (True, 1.0, -1, 2048):
+                record("fp16-fp32", invalid)
+                with self.assertRaisesRegex(ValueError, "invalid predictor history"):
+                    read()
+            record("fp16-fp32", 2)
+            path = record("fp16-fp16", 2)
+            with self.assertRaisesRegex(ValueError, "isolated predictor differs"):
+                read()
+            path.write_bytes(b"[]")
+            with self.assertRaisesRegex(ValueError, "changed predictor"):
+                read()
+
     def test_random123_and_cumulative_order(self):
         self.assertEqual(history.philox(0, 0), 0x6627E8D5)
         # Independent full-width products with the round key derived by index.

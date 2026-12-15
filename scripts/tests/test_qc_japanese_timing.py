@@ -18,6 +18,14 @@ def _track(periods):
 
 
 class JapaneseTimingTests(unittest.TestCase):
+    def test_match_actual_builtin_speaker_and_waveforms_across_script_labels(self):
+        original = {"language": "japanese", "expectedPCM": "one", "speaker": "a", "voice": "first"}
+        control = dict(original, expectedPCM="two", voice="length-control")
+        jt._check_speaker([original, control, {"language": "korean"}], {"one", "two"})
+        for invalid in ({"speaker": "b"}, {"speaker": ""}, {"expectedPCM": "other"}):
+            with self.assertRaises(ValueError):
+                jt._check_speaker([original, {**control, **invalid}], {"one", "two"})
+
     def test_quiet_is_counted_once_and_bins_do_not_straddle_track_edges(self):
         pcm = np.repeat([0., .9, .9, .9, .9, 0.], 480)
         tracks = {"phones": _track([(0, .06)]), "phonesB": _track([(.02, .04), (.08, .12)])}

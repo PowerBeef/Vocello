@@ -157,6 +157,15 @@ def _bridge(layout: store.Layout, folder: Path) -> tuple[dict, dict]:
     return result, {"phones": identity(proof), "scores": identity(saved)}
 
 
+def _check_speaker(plan: list[dict], recordings: set[str]) -> None:
+    # Built-in CLI requests pass --speaker. The benchmark's voice label can
+    # differ between scripts even when the actual speaker stays fixed.
+    rows = [r for r in plan if r["language"] == "japanese"]
+    check(len(recordings) == len(rows) and {r["expectedPCM"] for r in rows} == recordings
+          and all(isinstance(r["speaker"], str) and r["speaker"].strip() for r in rows)
+          and len({r["speaker"] for r in rows}) == 1)
+
+
 def _compare(pairs: dict, plan: list[dict], vectors: dict) -> list:
     matched = []
     for arm in bridge_phonemes.ARMS:
@@ -204,7 +213,7 @@ def analyze(layout: store.Layout, session: str, *, record: bool = False) -> dict
             refs = [_reference(v[1]) for pair in captures.values() for v in pair.values() if v[0]["cell"] == name]
             check(len(refs) == 4 and all(r == refs[0] for r in refs))
             pieces.append(refs[0])
-        check(len({v[0]["voice"] for pair in captures.values() for v in pair.values()}) == 1)
+        _check_speaker(plan, set(captures))
         cache = Cache(layout, ("asrA", "asrB", "speaker"))
         pairs, vectors, requests, outputs = {}, {}, [], []
         for i, observation in enumerate(probe["rows"]):

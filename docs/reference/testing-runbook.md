@@ -1,11 +1,15 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-14
+reviewed: 2026-12-15
 summary: Choose local, CI and release checks, read retained results in Codex and distinguish synthetic kernel tests, evaluator verification and product evidence.
 sourceOfTruth:
   - scripts/check_project_inputs.sh
   - scripts/macos_test.sh
+  - scripts/qwen3_reference.py
+  - scripts/qwen3_dense.py
+  - scripts/qwen3_codec.py
+  - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - scripts/ios_device.sh
   - scripts/ui_test.sh
   - config/orchestration-contract.json
@@ -104,6 +108,60 @@ The run keeps the actual runner counts and execution route in `metal-execution.j
 An absent receipt on that route, a failed case, a missing hardware check or a changed
 test set blocks it. The receipt is a source-bound local result reviewed with the code.
 It cannot establish that the hosted runner executed the skipped tests. CI cannot write it.
+
+### Independent Qwen3 calculation
+
+Use this Mac-only diagnostic after changes to prompt layout, dequantization,
+attention, KV storage or the fused generation loop. No downloads, playback or
+history writes. The [Qwen3 reference](qwen3-tts-guide.md) explains the model
+shapes and why a numeric pass cannot establish listening quality.
+
+Start on a clean commit. Check the installed production models, live agents,
+other sessions and `python3 scripts/active_workers.py status`. Confirm the Mac
+is idle and use a new short lowercase session ID for each attempt. The selected
+Python needs NumPy. Keep the test opt-in and separate from performance work.
+
+```sh
+scripts/dev.sh py scripts/tests/test_qwen3_reference.py
+QVOICE_LEAD_ONLY=1 "$(python3 scripts/select_python.py)" scripts/qwen3_reference.py --session reference-01
+```
+
+The runner checks the catalog and pinned Qwen configuration hashes, performs one
+optimized host XCTest and recomputes the same synthetic cases in NumPy. It
+rechecks the revision, inputs, test selection and completed receipt. A passing
+XCTest alone establishes only that the captures were written. Open
+`build/private/qc/qwen3-reference/<session>/result.json` for the comparison.
+Exit 0 means all numeric checks passed, 1 indicates a disagreement and 2
+indicates a setup, capture or evidence error. Preserve the failed run. Diagnose
+a disagreement before changing the fixture or tolerances.
+
+- Two precisions × five cases cover an automatic dialect, Korean trailing text,
+  Japanese Voice Design, an automatic speaker vector and English transcript-backed
+  conditioning. Language refers to the selected control ID. **All input tokens,
+  speaker values and reference codes are synthetic.**
+- Check all prefix, trailing, pad and sampled feedback inputs within `1e-4`.
+  Compare full hidden rows and all 3,072 logits against the dense calculation.
+  Maximum absolute error must be at most `0.005` with FP32 KV and `0.1` with FP16 KV.
+  Maximum total variation of the legal raw softmax must stay within `0.001`
+  and `0.025`, respectively. EOS enters the domain at step two. These engineering
+  tolerances catch numerical drift on the fixtures. They have no calibrated
+  connection to recognition scores or audibility.
+- Forced histories isolate errors from different sampled paths. Check step 0
+  and step 1 on every case, also 4, 5, 16, 64 and 128 for trailing Built-in and
+  ICL. In a **separate** greedy run require both complete groups of 16 codes to
+  agree, including GPU feedback. Inspect the first differing book before
+  interpreting any subsequent difference.
+- Optionally append `--trace SESSION` once per [saved speech trace](qc.md#korean-listening-packet-and-decoder-traces),
+  either the original 23 histories or the four endings. The runner repeats the
+  same decoder chunk boundaries with FP32 and derived FP16 matrices. It requires
+  exact reproduction of the retained limited PCM and records a 40 ms cepstral
+  diagnostic before limiting, after PCM conversion and after marking. Use
+  8,192-point windows for the full background band. At 4,096 points the upper
+  part of the band folds across the midpoint. No signal ratio sets a verdict.
+
+Only review aggregate results. Keep vectors, trace inputs and WAVs private.
+The diagnostic uses already-quantized weights. It cannot certify the original
+unquantized model, stochastic sampling, an assembled project or a physical phone.
 
 ## Agent QA shortcuts
 

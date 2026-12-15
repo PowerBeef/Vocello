@@ -504,6 +504,79 @@ class RunnerHostTests(unittest.TestCase):
         self.assertLess(report.seconds, 15)
         self.assertEqual({result["error"] for result in report.results.values()}, {"timeout"})
 
+    def test_abnormal_exit_after_all_writes_is_preserved_but_not_reused(self):
+        for code in (1, 2, 77):
+            with self.subTest(code=code):
+                report = self.run_model(options={"exitCode": code, "linger": 0.0})
+                self.assertEqual(report.exit_code, code)
+                self.assertEqual(len(report.failed), len(self.takes))
+                self.assertFalse(list(self.layout.results_dir("asr.fixture").glob("*.json")))
+        for job in self.layout.jobs.glob("*.json"):
+            staged = Path(store.read_json(job)["outputDir"])
+            self.assertEqual(staged.parent.resolve(), self.layout.jobs.resolve())
+            self.assertEqual(len(list(staged.glob("*.json"))), 3)
+        self.assertEqual(len(list(self.layout.jobs.glob("*.json"))), 3)
+        good = self.run_model(options={"linger": 0.0})
+        self.assertEqual((good.ran, good.cached), (3, 0))
+        self.assertEqual(self.run_model().cached, 3)
+
+    def test_timeout_after_writes_and_zero_exit_missing_result_do_not_cache(self):
+        report = self.run_model(options={"linger": 30}, timeout=1.5)
+        self.assertTrue(report.timed_out)
+        self.assertEqual(len(report.failed), len(self.takes))
+        partial = self.run_model(options={"skipToken": self.takes[1]["token"], "linger": 0.0})
+        self.assertEqual(partial.exit_code, 0)
+        self.assertEqual(len(partial.failed), 3)
+        self.assertEqual(self.run_model(options={"linger": 0.0}).cached, 0)
+
+    def test_posteriors_need_a_matching_complete_sidecar_before_publication(self):
+        import numpy as np
+
+        stage, output = self.root / "held", self.root / "test-results"
+        stage.mkdir()
+        output.mkdir()
+        job = {"model": "phones.test", "runnerSHA256": "x", "takes": [
+            {"audioSHA256": "abc", "variantKey": None}]}
+        store.write_result(stage, model="phones.test", runner_sha="x", audio_sha="abc",
+                           variant=None, duration_seconds=1, outputs={"posteriors": "abc.npz"})
+        self.assertFalse(runtime._publish_job(stage, output, job, 0))
+        (stage / "abc.npz").write_bytes(b"sample")
+        self.assertFalse(runtime._publish_job(stage, output, job, 0))
+        np.savez_compressed(stage / "abc.npz", logprobs=[[0.0]], vocab=["a"], frameSeconds=0.02)
+        sidecar = (stage / "abc.npz").read_bytes()
+        self.assertFalse(runtime._publish_job(stage, output, job, -6))
+        self.assertEqual(list(output.iterdir()), [])
+        self.assertTrue(runtime._publish_job(stage, output, job, 0))
+        self.assertEqual((output / "abc.npz").read_bytes(), sidecar)
+        self.assertEqual(list(stage.iterdir()), [])
+
+    def test_pronunciation_cache_requires_matching_text_and_allows_partial_exit(self):
+        from qc.runners import espeak_g2p as g2p
+
+        stage, output = self.root / "held", self.root / "test-results"
+        stage.mkdir()
+        output.mkdir()
+        item = {"audioSHA256": "abc", "variantKey": "v1", "language": "english", "text": "example"}
+        job = {"model": g2p.G2P_MODEL_ID, "runnerSHA256": "x", "outputDir": str(stage),
+               "takes": [item, dict(item, text="", variantKey="v2")]}
+        engine = mock.Mock()
+        engine.name, engine.version = "fixture", "1"
+        engine.phonemize.return_value = "a"
+        self.assertEqual(g2p.run_g2p_job(job, engine=engine), 1)
+        name = g2p.g2p_key("example", "english") + ".json"
+        record = store.read_json(stage / name)
+        store.write_json_atomic(stage / name, dict(record, text="other"))
+        self.assertFalse(runtime._publish_job(stage, output, job, 1))
+        store.write_json_atomic(stage / name, record)
+        (stage / "extra").symlink_to(stage / name)
+        self.assertFalse(runtime._publish_job(stage, output, job, 1))
+        (stage / "extra").unlink()
+        self.assertFalse(runtime._publish_job(stage, output, job, 0))
+        self.assertEqual(list(output.iterdir()), [])
+        self.assertTrue(runtime._publish_job(stage, output, job, 1))
+        self.assertEqual({p.name for p in output.iterdir()}, {name, "abc.v1.json", "abc.v2.json"})
+        self.assertEqual(store.read_json(output / "abc.v2.json")["error"], "text-missing")
+
     def test_refuses_while_another_run_holds_the_lock(self):
         self.layout.cache.mkdir(parents=True, exist_ok=True)
         with open(self.layout.run_lock, "a+") as other:

@@ -24,8 +24,11 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import zipfile
+import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -401,6 +404,92 @@ def _complete_digests(take: dict[str, Any]) -> dict[str, Any]:
     return take
 
 
+class _JobResults(Layout):
+    """Use the normal result reader against a private, single-model directory."""
+    def results_dir(self, model_id: str) -> Path:
+        return self.root
+
+
+def _valid_posteriors(path: Path) -> bool:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return (sorted(archive.namelist()) == ["frameSeconds.npy", "logprobs.npy", "vocab.npy"]
+                    and all(member.file_size > 0 for member in archive.infolist())
+                    and archive.testzip() is None)
+    except (OSError, EOFError, RuntimeError, ValueError, zlib.error, zipfile.BadZipFile):
+        return False
+
+
+def _valid_pronunciation(stage: Path, item: dict, values: dict) -> bool:
+    from qc.runners import espeak_g2p as g2p
+    text, language = item["text"], item["language"]
+    if not text or not language:
+        return False
+    expected = g2p.g2p_key(text, language) + ".json"
+    if values.get("g2p") != expected:
+        return False
+    try:
+        entry = store.read_json(stage / expected)
+    except (OSError, ValueError):
+        return False
+    return (isinstance(entry, dict) and entry.get("schema") == g2p.G2P_SCHEMA
+            and entry.get("model") == g2p.G2P_MODEL_ID and entry.get("g2pVersion") == g2p.G2P_VERSION
+            and entry.get("text") == text and entry.get("language") == language
+            and all(k in entry and entry[k] == values.get(k) for k in ("ipa", "phones", "words")))
+
+
+def _publish_job(stage: Path, output: Path, job: dict, exit_code: int) -> bool:
+    """Check the entire subprocess result set before exposing a cache entry.
+
+    An ordinary exit 1 may contain valid files alongside explicit per-take
+    errors or a missing take. A crash, timeout or inconsistent exit must
+    leave only private evidence. Publish dependent files before their JSON.
+    """
+    if exit_code not in (0, 1):
+        return False
+    files = list(stage.iterdir())
+    if any(p.is_symlink() or not p.is_file() or not p.stat().st_size for p in files):
+        return False
+    source = _JobResults(stage)
+    records: set[str] = set()
+    dependencies: set[str] = set()
+    partial = False
+    for item in job["takes"]:
+        key, variant = item["audioSHA256"], item["variantKey"]
+        stem = store.result_stem(key, variant)
+        name = stem + ".json"
+        if Path(name).name != name:
+            return False
+        record = store.read_result(source, job["model"], key, variant, job["runnerSHA256"])
+        if not record:
+            if (stage / name).exists():
+                return False
+            partial = True
+            continue
+        records.add(name)
+        if "error" in record:
+            if "outputs" in record or not isinstance(record["error"], str) or not record["error"]:
+                return False
+            partial = True
+            continue
+        values = record.get("outputs")
+        if not isinstance(values, dict):
+            return False
+        if "posteriors" in values or job["model"].startswith("phones."):
+            if values.get("posteriors") != stem + ".npz" or not _valid_posteriors(stage / (stem + ".npz")):
+                return False
+            dependencies.add(stem + ".npz")
+        if "g2p" in values or job["model"] == "g2p.espeak-ng":
+            if not _valid_pronunciation(stage, item, values):
+                return False
+            dependencies.add(values["g2p"])
+    if partial != (exit_code == 1) or {p.name for p in files} != records | dependencies:
+        return False
+    for filename in (*sorted(dependencies), *sorted(records)):
+        (stage / filename).replace(output / filename)
+    return True
+
+
 def run_runner(
     model: dict[str, Any],
     takes: list[dict[str, Any]],
@@ -448,18 +537,20 @@ def run_runner(
     job_options.update({key: value for key, value in (options or {}).items() if key != "retryErrors"})
     output_dir = layout.results_dir(model["id"])
     output_dir.mkdir(parents=True, exist_ok=True)
-    job = {
-        "model": model["id"], "modelDir": str(model_dir.resolve()), "outputDir": str(output_dir.resolve()),
-        "runnerSHA256": runner_sha, "options": job_options,
-        "takes": [_job_take(take, variant) for take, variant in pending],
-    }
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    job_path = layout.jobs / f"{model['id']}-{stamp}-{os.getpid()}.json"
-    log_path = job_path.with_suffix(".log")
-    store.write_json_atomic(job_path, job)
     limit = timeout if timeout is not None else default_timeout(model, len(pending))
 
     with run_lock(layout):
+        layout.jobs.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        stage = Path(tempfile.mkdtemp(prefix=f"{model['id']}-{stamp}-{os.getpid()}-", dir=layout.jobs))
+        job_path = stage.with_name(stage.name + ".json")
+        log_path = job_path.with_suffix(".log")
+        job = {
+            "model": model["id"], "modelDir": str(model_dir.resolve()), "outputDir": str(stage.resolve()),
+            "runnerSHA256": runner_sha, "options": job_options,
+            "takes": [_job_take(take, variant) for take, variant in pending],
+        }
+        store.write_json_atomic(job_path, job)
         environment = dict(os.environ)
         environment.update({"PYTHONPATH": str(layout.scripts.resolve()), "PYTHONUNBUFFERED": "1",
                             "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "PYTHONDONTWRITEBYTECODE": "1"})
@@ -488,9 +579,14 @@ def run_runner(
             pump.join(timeout=5)
         report.exit_code = process.returncode
         report.seconds = round(time.monotonic() - started, 3)
+        published = not report.timed_out and _publish_job(stage, output_dir, job, process.returncode)
+        if published:
+            stage.rmdir()
+        elif not report.timed_out and process.returncode in (0, 1):
+            echo(f"qc run: {model['id']}: incomplete or inconsistent job, withheld results")
 
     for take, variant in pending:
-        result = store.read_result(layout, model["id"], take["audioSHA256"], variant, runner_sha)
+        result = store.read_result(layout, model["id"], take["audioSHA256"], variant, runner_sha) if published else None
         if result is None:
             result = {"error": "timeout" if report.timed_out else "no-result"}
         else:
@@ -502,7 +598,7 @@ def run_runner(
         "peakRSSBytes": report.peak_rss_bytes, "memoryGB": model.get("memoryGB"), "seconds": report.seconds,
         "exitCode": report.exit_code, "timedOut": report.timed_out, "at": utc_now(),
     })
-    if report.exit_code == 0 and not report.timed_out:
+    if report.exit_code == 0 and published:
         job_path.unlink(missing_ok=True)
         log_path.unlink(missing_ok=True)
     else:

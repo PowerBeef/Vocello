@@ -324,7 +324,15 @@ The host:
 - sends only the takes whose results are not cached yet;
 - samples the peak RSS of the runner's process tree every 0.5 s;
 - enforces a timeout;
+- stages results in a unique private job directory, checks the expected records,
+  phone archives and pronunciation files, then moves dependencies ahead of their JSON;
 - appends each run's peak memory and timing to `results/<id>/runs.jsonl`.
+
+Exit 0 requires a complete job. Exit 1 allows per-take errors or missing takes
+under the runner protocol. An abort, timeout, inconsistent exit or invalid file
+set leaves the new results in private job storage and out of the shared cache.
+Keep the failed job and its log. Use a fresh run ID and record the reason
+before repeating work. These are subprocess exits, separate from the QC gate.
 
 Only one `qc.py` run holds `build/cache/qc/run.lock` at a time.
 

@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-14
+reviewed: 2026-12-15
 summary: Benchmark lanes, Metal 4 timing fields, per-generation telemetry, memory qualification, retained comparisons and evidence publication.
 sourceOfTruth:
   - Sources/QwenVoiceCore/NativeTelemetrySampler.swift
@@ -13,6 +13,8 @@ sourceOfTruth:
   - scripts/ios_device.sh
   - scripts/ui_test.sh
   - scripts/benchmark_history.py
+  - scripts/pcm_identity.py
+  - scripts/lib/retained_pcm.py
   - scripts/check_language_hints.py
   - scripts/check_language_output.py
   - scripts/lib/language_metrics.py
@@ -1262,9 +1264,13 @@ The benchmark `.xcresult`, smoke result, and seeded telemetry-overhead result
 
 ### 4.11 Retained-memory qualification
 
+For a local check, follow the [measurement preflight](performance-guide.md#measurement-and-promotion)
+and keep history unchanged. The second command requires the paired physical device
+and the exact saved voice ID in `VOICE_ID`.
+
 ```sh
-scripts/macos_test.sh memory --label retained-check
-scripts/ios_device.sh memory --voice-id <exact-prepared-saved-voice-id> --label retained-check
+scripts/macos_test.sh --lead-only memory --no-publish --label retained-check
+scripts/ios_device.sh --lead-only memory --no-publish --voice-id "$VOICE_ID" --label retained-check
 ```
 
 Both run policy `retained-memory-v1`: fixed Custom→Design→Clone Speed/medium sequences with three
@@ -1274,10 +1280,10 @@ take keeps its actual engine warm-state attribution. The iPhone lane runs the ni
 without relaunching the app, and its terminal sentinel is atomic. Within each mode, the highest
 end-of-take physical footprint among the later retained takes may exceed the first retained take's
 by at most 5% of the canonical profile's RAM. Intentional cross-mode model residency is diagnostic unless
-a future runner proves an explicit full unload. These PASS-only runs publish the
-`memory-qualification` kind and carry no trace; `profile --kind memory`
-([§4.8](#48-macos-instruments-profile-signpost-validation)) remains the distinct Allocations + VM
-Tracker Instruments lane.
+a future runner proves an explicit full unload. Only a successful, separately
+authorized publication without `--no-publish` records the `memory-qualification`
+kind. These runs carry no trace. Use [`profile --kind memory`](#48-macos-instruments-profile-signpost-validation)
+for Allocations and VM Tracker in Instruments.
 
 Since 2026-09-25 the same run also reports policy `retained-memory-v2`
 (`config/memory-qualification-policy.json` `retainedMemoryV2`; `evidence.retainedMemoryV2` on the
@@ -1290,6 +1296,41 @@ from a consented memory run on the platform's canonical host (`derive_memory_cal
 [§6.10](#610-memory-qualification-contract)); `retainedMemoryV2.calibration` in the policy records
 each platform's status, bounds and run ID. An uncalibrated platform's record reports the growth with
 no bound and no verdict, and v1 alone decides publication.
+
+#### Recheck saved Mac audio
+
+Use two different retained run IDs from the same Mac. No build, installed models,
+playback, network, history write or new synthesis is needed.
+
+```sh
+"$(python3 scripts/select_python.py)" scripts/pcm_identity.py compare-retained BASELINE_ID CANDIDATE_ID
+```
+
+The command reads the full IDs in `build/artifacts/macos/memory/` or
+`build/artifacts/macos/metal4-audit/`. It supports two complete 11-take
+memory runs or two canonical 29-take engine runs. Keep the original
+`cli-receipt.json` alongside the source snapshot, manifest, telemetry,
+sample files and WAVs. The local Mac memory command above saves this
+receipt before timing. Do not reconstruct missing receipts from a later
+build. The legacy `pcm_identity.py compare` takes separate capture manifests.
+
+Both runs require clean, optimized builds, the same host profile, OS build,
+toolchain, models and matrix, verbose telemetry, requested seeds, streaming,
+nominal thermals, normal device policy, complete qualified memory samples,
+EOS and passing Fast QC. All inputs and the original order must match.
+Each marked WAV is checked against its own receipt and compared in full,
+allowing only the UTC creation timestamp to differ.
+
+| Exit | Interpretation |
+| --- | --- |
+| 0 | Matched marked samples, WAV metadata apart from creation time, frames, code counts, delivery counts and Fast QC. Repeats count as separate takes. |
+| 1 | Comparable evidence differs. Inspect the one-based take positions and fields. `codes` compares counts only. |
+| 2 | Unsupported, incomplete or incompatible evidence. Keep failed and refused runs. Do not drop individual takes to get a result. |
+
+This diagnostic cannot establish throughput, naturalness, intelligibility
+or perceived voice identity. For timing use `scripts/dev.sh compare` on
+recorded historical runs. For sample changes keep the registered RF-57
+screen, noise floor, strict QC and independent review.
 
 ### 4.12 Telemetry-overhead parity lane
 

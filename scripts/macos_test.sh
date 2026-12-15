@@ -804,6 +804,13 @@ cmd_memory() {
   local runtime="$artifacts/runtime"
   local debug_voices="$HOME/Library/Application Support/QwenVoice-Debug/voices"
   mkdir -p "$runtime"
+  if (( no_publish )); then
+    # The next CLI build can replace both the symlink and its receipt.
+    # Keep this proof private and outside the timed generation sequence.
+    local executable
+    executable="$(realpath "$QVOICE_BUILD_ROOT/vocello")" || die "cannot resolve the optimized CLI"
+    cp "$executable.provenance.json" "$artifacts/cli-receipt.json" || die "cannot retain the optimized CLI receipt"
+  fi
   ln -s "$(debug_models_dir)" "$runtime/models"
   # FileManager's directory enumerator does not descend through a symlink used
   # as the voices-directory root. Keep a real isolated directory and expose

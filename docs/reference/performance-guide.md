@@ -402,6 +402,8 @@ behavior and sustained performance on that hardware.
 1. For an existing result, run `scripts/dev.sh compare RUN --baseline EARLIER_RUN --json`.
    Use `scripts/dev.sh triage RUN_DIR --json` for retained diagnostics. A missing or incompatible
    baseline supplies no delta. Verify source, optimization, take count and memory status.
+   To compare marked speech from two saved Mac runs without generating again, use
+   [compare-retained](telemetry-and-benchmarking.md#recheck-saved-mac-audio).
 2. Before a change that can affect samples, preregister the machine screen and its self-test
    noise floor (RF-57). Keep fixed seeds. Run deterministic tests and `scripts/dev.sh check`.
 3. Measure only on a committed checkpoint with installed assets. Confirm zero other workers

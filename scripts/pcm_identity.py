@@ -5,17 +5,17 @@
 records each take's PCM SHA-256 with its bench timings. `compare` says whether
 two captures produced the same samples and how their speeds differ.
 
-A capture is local diagnostic evidence: it is bound to this host, this MLX
-build and these model artifacts, so two captures are comparable only when they
-were made on the same Mac. Nothing here is benchmark-history evidence.
+A capture is local diagnostic evidence bound to this Mac, engine build and
+model artifacts. The read-only compare-retained command checks existing
+Metal 4 run directories without running the CLI or writing any history.
 
 Run it with the repository's Python, after `scripts/build.sh cli-optimized`:
 
     "$(python3 scripts/select_python.py)" scripts/pcm_identity.py capture --label before
     "$(python3 scripts/select_python.py)" scripts/pcm_identity.py compare <before> <after>
+    "$(python3 scripts/select_python.py)" scripts/pcm_identity.py compare-retained RUN_A RUN_B
 
-`compare` exits 0 when every take's samples are identical, 1 when they are not
-and 2 on an error.
+Comparisons exit 0 for agreement, 1 for a difference and 2 on an error.
 """
 
 from __future__ import annotations
@@ -309,7 +309,20 @@ def main() -> int:
     compare_parser = commands.add_parser("compare", help="compare two captures' samples and speed")
     compare_parser.add_argument("baseline")
     compare_parser.add_argument("candidate")
+    retained = commands.add_parser("compare-retained", help="recheck two saved Mac runs without generation")
+    retained.add_argument("baseline")
+    retained.add_argument("candidate")
     args = parser.parse_args()
+    if args.command == "compare-retained":
+        from lib.retained_pcm import ComparisonError, compare_runs
+
+        try:
+            report = compare_runs(args.baseline, args.candidate)
+        except ComparisonError as error:
+            print(f"pcm_identity: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(report, indent=2))
+        return 0 if report["identical"] else 1
     try:
         if args.command == "capture":
             print(capture(args))

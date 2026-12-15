@@ -762,17 +762,30 @@ class MemoryQualificationTests(unittest.TestCase):
                 self.assertNotIn("cmd_memory", shell.names())
 
     def mac_memory(
-        self, *, local: bool = False, helpers: dict[str, str] | None = None
+        self, *, local: bool = False, helpers: dict[str, str] | None = None, receipt: bool = True
     ) -> tuple[subprocess.CompletedProcess[str], LaneShell]:
         shell = LaneShell(self, "macos_test.sh")
         shell.executable("scripts/build.sh")
         shell.executable("build/vocello", VOCELLO.format(started=quote(shell.path / "target-started"),
                                                           behaviour=WRITES_BENCH_RESULTS))
+        if receipt:
+            shell.file("build/vocello.provenance.json", '{"optimization":"O"}')
         for relative in (PUBLISHER, SUMMARIZER, HISTORY, "scripts/check_marking_peak_equality.py"):
             shell.helper(relative, (helpers or {}).get(relative, "exit 0"))
         flag = " --no-publish" if local else ""
         completed = shell.run(MAC_STUBS + f"cmd_memory --label fixture-memory{flag}\n")
         return completed, shell
+
+    def test_local_memory_freezes_cli_receipt_before_generation(self) -> None:
+        completed, shell = self.mac_memory(local=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        [published] = shell.calls_to(PUBLISHER, "memory-qualification")
+        saved = Path(option(published, "--artifact-dir")) / "cli-receipt.json"
+        (shell.root / "build/vocello.provenance.json").write_text("{}")
+        self.assertEqual(json.loads(saved.read_text()), {"optimization": "O"})
+        stopped, missing = self.mac_memory(local=True, receipt=False)
+        self.assertNotEqual(stopped.returncode, 0)
+        self.assertNotIn("build/vocello", missing.names())
 
     def test_mac_memory_runs_one_seeded_retained_sequence_and_publishes_after_its_checks(self) -> None:
         completed, shell = self.mac_memory()

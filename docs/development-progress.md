@@ -20,6 +20,52 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
+- **Paused at the maintainer's request after `db380d4a`.** No active
+  generation, GPU or phone job. Nine local implementation commits after
+  `a6da687e`. No push, release, device change, playback or change to shipping
+  samples or thresholds. The latest selected checks passed 1,079 tests
+  with one skip and 2,119 passing subtests. The last push's CI run
+  `49407554045` did not go green. Do not rerun it without authorization.
+- **On resume** finish and register the proposed 51-attempt Clone input
+  comparison before generating anything. Its draft and replay commands
+  are in ignored `build/private/qc/voice-analysis-dec14-01/resume-dec14-01.json`.
+  No comparison arm has run. Recheck the retained 192-pair Clone controls
+  and noise floor, then reproduce the seven selected controls, exact
+  repeats and second seeds including the verified refusal. Stop on drift.
+  Keep text and seed fixed while varying corpus reference and enrollment
+  mode separately. Leave saved voices alone. No iPhone needed at this step.
+- **Korean long takes.** [Replay instructions](reference/qc.md#korean-reset-experiment).
+  `korean-reset-dec14-01` reproduced all eight projects on repeat.
+  Five of 16 distinct attempts were refused. All five noise guards were
+  exceeded. **Stop before the reset candidate.** In `joined-korean-dec14-01`
+  both phone models covered all 22 delivered sections within their limits.
+  Two last sentences need review. One had a 12-second tail without
+  recognized phones. The other had continuing phones despite 32/36 units
+  unmatched by both ASRs. The six saved originals and four second sections
+  replayed against `korean-segments-20261214-223525-7911` and
+  `korean-secondary-20261215-001155-bf44`. Both gates returned 4.
+  Preserve the failed whole-project runs ending in `5954` and `eab9`.
+  The latter's five ZIPA results and sidecars were quarantined after
+  a native abort. The cause remains open. `8c8c2580` prevents aborted
+  jobs from publishing cache entries.
+- **Decoder and pace.** In `trace-dec14-01` all 23 decoder replays
+  matched exactly, including the alternate chunk schedule. All 22
+  available marked originals matched. One stopped segment lacks a
+  saved counterpart. `speech-trace-20261215-000308-5826` returned 4.
+  The Korean loss was visible before marking and assembly. All ten
+  Japanese whole readings shared initial logits. The two unusually
+  slow draws remain separate from the eight fresh ones.
+- **Clone and listening.** `clone-dec14-01` bound 384 transcript-backed
+  requests including one generation limit. Both ASR families reported
+  high error on 3/16 cross-language French deliveries and 0/48 same-language
+  French ones. Reference 23 has unresolved late audio. The 23 selected
+  outputs replayed in `clone-contrasts-20261215-003056-55aa` with 61/161
+  incomplete decisions and gate exit 4. The review shortcut missed 5, 2
+  and 10 high-error files in the respective stress arms. Keep full scoring.
+  The 24-item Japanese/French packet `paired-dec14-01` and 14-item Korean
+  packet `korean-review-dec14-01` have no human votes. Keep scripts hidden
+  until the independent blind passes finish. Leave the 144 reserve texts
+  untouched. All of this is development evidence only.
 - **Audit follow-up.** At `619935de` the Mac host suites, CLI checks and
   unsigned iOS build and executable scan passed. The 88 synthetic Metal
   tests include direct attention checks at lengths 1–8 and more top-50

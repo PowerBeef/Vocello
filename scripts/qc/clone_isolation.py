@@ -301,14 +301,19 @@ def _report(layout: store.Layout, run: str, references: str, rule: dict, voices:
             "rows": rows, "independentEvaluation": "NOT_ASSESSED", "adoption": "not-applicable"}
 
 
+def design(layout: store.Layout, directory: str) -> tuple[dict, dict, dict, dict, list]:
+    study, rule, plans, arms = _control(layout, directory)
+    cells = _cells(plans, rule)
+    check(review_bridge.fingerprint(layout, cells) == rule["binding"])
+    return study, rule, plans, arms, cells
+
+
 def analyze(layout: store.Layout, directory: str, step: str, session: str | None,
             run: str | None = None, references: str | None = None) -> dict:
     check(step in ("plan", "render", "verify", "report") and (step == "plan") == (session is None)
           and (step == "report") == (run is not None) == (references is not None))
     with locked(layout, operation="clone-isolation" if step == "render" else "cache-only") as head:
-        study, rule, plans, arms = _control(layout, directory)
-        cells = _cells(plans, rule)
-        check(review_bridge.fingerprint(layout, cells) == rule["binding"])
+        study, rule, plans, arms, cells = design(layout, directory)
         summary = {"step": step, "neverGates": True, "independentEvaluation": "NOT_ASSESSED",
                    "attempts": sum(len(v) for _, _, v in cells), "pilotPairs": len(plans[40]["takes"])}
         if session is None:

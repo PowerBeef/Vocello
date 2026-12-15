@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-panel|speech-trace|clone-contrasts|clone-isolation|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-panel|speech-trace|clone-contrasts|clone-isolation|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -452,6 +452,11 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             from qc import clone_isolation
             _print_json(clone_isolation.analyze(layout, args.screen, args.step, args.session, args.run, args.references))
             return EXIT_OK
+        if args.action == "clone-identity":
+            from qc import clone_identity
+            _print_json(clone_identity.analyze(layout, args.screen, args.session, args.run, args.references,
+                                              args.step, args.panel))
+            return EXIT_OK
         if args.action == "clone-contrasts":
             from qc import clone_contrasts
             _print_json(clone_contrasts.analyze(layout, args.session, args.screen, args.references, args.run))
@@ -793,6 +798,13 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("--session", help="fresh for render, reuse for verify and report, omit for plan")
     probe.add_argument("--run", help="report only, the full clone-isolation QC run")
     probe.add_argument("--references", help="report only, the original 48 public references QC run")
+    identity = mm_actions.add_parser("clone-identity", help="compare saved speaker embeddings and stage local review")
+    identity.add_argument("--screen", required=True, help="original Mac Clone parity screen directory name")
+    identity.add_argument("--session", required=True, help="verified clone-isolation session with an existing report")
+    identity.add_argument("--run", required=True, help="corresponding full clone-isolation QC run")
+    identity.add_argument("--references", required=True, help="original 48 public references QC run")
+    identity.add_argument("--step", choices=("plan", "blind", "fidelity", "identity", "report"), default="plan")
+    identity.add_argument("--panel", help="new for blind, reuse for later ballots, omit for plan")
     shortcut = mm_actions.add_parser("review-shortcut", help="test a queue filter against retained challenge arms")
     shortcut.add_argument("--single", required=True, help="single parity screen directory name")
     shortcut.add_argument("--clone", required=True, help="Clone parity screen directory name")

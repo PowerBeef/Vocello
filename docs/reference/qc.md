@@ -27,6 +27,8 @@ sourceOfTruth:
   - scripts/qc/clone_support.py
   - scripts/qc/clone_contrasts.py
   - scripts/qc/clone_isolation.py
+  - scripts/qc/clone_identity.py
+  - scripts/qc/clone_panel.py
   - config/qc/clone-isolation-v1.json
   - scripts/qc/numeric_sequence.py
   - Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift
@@ -1544,6 +1546,58 @@ fully usable two-recognizer counts and review the individual rates,
 language evidence, pitch, onset, final phones and speaker windows.
 The original floor describes the original population only. These selected
 examples cannot qualify a new policy, a particular voice or a release.
+
+#### Checking Clone voice similarity
+
+After the isolation report, run the cache-only comparison with the same
+source arguments. The default step reads the pinned public recordings
+and verified results. It does not stage files or play audio.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-identity --screen SCREEN --session SESSION --run RUN --references REFERENCES
+```
+
+The comparison checks both copies of each enrolled recording, recomputes
+the trim bounds on the normalized PCM and requires a consistent reference
+fingerprint within each mode. The 383 historical deliveries supply 48
+reference embeddings, eight per language. Each recording must give the
+same reference embedding every time. The 13 newly scored controls are
+compared with their original evaluator outputs. A score difference
+between repeats warrants investigation even when the PCM matched.
+
+For each delivery, subtract the highest similarity to another reference
+from similarity to the intended one. Repeat with competitors restricted
+to the reference language. Only positive margins count as first place.
+Compare audio-only minus transcript-backed values at the same script,
+seed and reference. Keep counts of planned, delivered and supported
+pairs. The between-recording measure compares the two outputs of one
+script and seed under each mode. Language, pace and word differences
+can affect all these measures. A ranking cannot establish perceived
+identity. Report conflicts between full edit rates and the existing
+content detector separately. No scoring rules change.
+
+For private listening, append the following options to the command above
+in order, reusing one panel name separate from the source session.
+
+1. Use `--step blind --panel PANEL` once. Give each of three independent
+   listeners only their own shuffled `blind/{a,b,c}.json` and the opaque
+   WAVs in `audio/`. Judge audible acceptability. The panel covers both
+   seeds for every original-reference target and the first seed for each
+   control. One refused attempt leaves 21 playable clips.
+2. After all three ballots are complete, use `--step fidelity --panel PANEL`.
+   Judge the intended script in `fidelity/`. Keep the key, scores and
+   enrollment recordings hidden. The listeners need proficiency in
+   French, German and English for their respective judgments.
+3. After the three fidelity ballots, use `--step identity --panel PANEL`.
+   This stages three public reference clips under `references/`. In each
+   of ten pairs, judge which sample sounds more like the reference
+   speaker. Both close, neither close and uncertain are valid choices.
+   Judge speaker resemblance separately from accent or correct content.
+   The unmatched delivery has no partner for this step.
+4. After three identity ballots, use `--step report --panel PANEL`.
+   The report checks previous ballots, source records and playback copies.
+   It corrects for randomized side order before counting votes. Keep
+   controls and targets separate. This is a development sample only.
 
 #### Testing proposed review shortcuts
 

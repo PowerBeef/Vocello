@@ -1127,6 +1127,7 @@ cmd_core_test() {
     if [[ "$test_filter" == "LongFormRejoinTests/testPairedSectionsWithLocalFixture" ||
           "$test_filter" == "Metal4HostIntegrationTests/testMetal4TokenizerModelTransitionsWithLocalFixture" ||
           "$test_filter" == "Metal4HostIntegrationTests/testMetal4SpeechTraceWithLocalFixture" ||
+          "$test_filter" == "Metal4HostIntegrationTests/testMetal4TextInfluenceWithLocalFixture" ||
           "$test_filter" == "Metal4HostIntegrationTests/testMetal4BatchRowsWithLocalFixture" ]]; then
       fixture_test="$test_filter"
       optimized_fixture=1

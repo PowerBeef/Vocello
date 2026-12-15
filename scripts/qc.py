@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-rejoin|korean-panel|speech-trace|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-rejoin|korean-panel|speech-trace|text-influence|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -496,6 +496,10 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             from qc import korean_block
             _print_json(korean_block.analyze(layout, args.control, record=args.record))
             return EXIT_OK
+        if args.action == "text-influence":
+            from qc import text_influence
+            _print_json(text_influence.analyze(layout, args))
+            return EXIT_OK
         if args.action == "speech-dynamics":
             from qc import speech_dynamics
             _print_json(speech_dynamics.analyze(layout, args.session, args.run, args.endings, record=args.record))
@@ -847,6 +851,12 @@ def build_parser() -> argparse.ArgumentParser:
     trace.add_argument("--followup", help="prepare only, Japanese follow-up")
     trace.add_argument("--secondary", help="prepare only, four saved Korean endings instead of the two bridge sessions")
     trace.add_argument("--run", help="report only, retained speech-trace QC run")
+    influence = mm_actions.add_parser("text-influence", help="probe text sensitivity on saved Korean or Japanese codes")
+    influence.add_argument("--session", required=True, help="fresh for prepare, reuse for record and report")
+    influence.add_argument("--step", choices=("prepare", "record", "report"), required=True)
+    influence.add_argument("--language", choices=("korean", "japanese"), help="prepare only")
+    influence.add_argument("--trace", help="prepare only, original 23-input decoder trace")
+    influence.add_argument("--endings", help="Korean prepare only, four matched second sections")
     dynamics = mm_actions.add_parser("speech-dynamics", help="compare Korean endings and Japanese timing from retained traces")
     dynamics.add_argument("--session", required=True, help="original 23-input decoder trace")
     dynamics.add_argument("--run", required=True, help="original speech-trace QC run")

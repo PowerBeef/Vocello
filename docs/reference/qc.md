@@ -35,6 +35,8 @@ sourceOfTruth:
   - scripts/qc/korean_panel.py
   - scripts/qc/speech_trace.py
   - scripts/qc/speech_dynamics.py
+  - scripts/qc/text_influence.py
+  - Tests/VocelloCoreTests/Metal4TextInfluenceTests.swift
   - scripts/qc/clone_support.py
   - scripts/qc/clone_contrasts.py
   - scripts/qc/clone_isolation.py
@@ -1748,6 +1750,46 @@ components need not add up. Measure 20 ms bins without either phone
 track and time below four acoustic levels separately. An unassigned
 interval can contain speech. A recognizer insertion does not establish
 that words were invented or repeated.
+
+#### Measure sensitivity to a sentence using fixed audio codes
+
+Use the two verified decoder histories above. Reuse a finished `report`
+whenever possible. A new measurement needs a clean commit, exclusive
+lead, optimized Mac fixture and installed model. Choose one fresh
+`SESSION` per language. Korean includes all five primary and four
+secondary sections. Japanese includes all 18 readings, keeping the
+discovery pair separate from later draws and the controls.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal text-influence --step prepare --session SESSION --language korean --trace TRACE --endings ENDINGS
+# For a Japanese session use --language japanese --trace TRACE and omit --endings.
+ROOT="$PWD/build/private/qc/multimodal/SESSION"
+QVOICE_LEAD_ONLY=1 QWENVOICE_DEBUG=1 VOCELLO_TEST_BENCH_FIXTURE="$ROOT" scripts/macos_test.sh --lead-only core-test --only Metal4HostIntegrationTests/testMetal4TextInfluenceWithLocalFixture
+# Check the native verdict and optimized receipt before recording.
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal text-influence --step record --session SESSION
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal text-influence --step report --session SESSION
+```
+
+Each pass supplies the original audio codes, including all residual
+codebooks. The first pass must reproduce the saved prompt, initial logits
+and every teacher-forced statistic. A second unmodified pass must match
+every logit through the stop decision. The probe then reverses the
+interior text rows of one sentence at a time, preserving its first and
+last tokens, position, speaker, prefix and special tokens. On trailing
+text, predictions before the first changed token must remain identical.
+The native fixture samples no codes, emits no audio and cannot change
+the recorded refusals or qualify a different splitting policy.
+
+Read the private `influence.json`. Total variation is half the sum of
+absolute differences in the two raw next-code probability distributions,
+including EOS once. The final stop step is excluded. A positive log
+ratio means the original order gave the observed leading code more
+probability. Each frame spans 80 ms. The center is the median time
+weighted by variation. One sentence can have no effect. A completely
+flat recording fails the control. Compare matched texts and lengths.
+Sensitivity may reflect earlier context, syntax or an unnatural edit.
+It cannot establish attention, prove that a word was spoken, establish
+causality for a synthesis defect or replace the RF-57 noise screen.
 
 #### Clone references and matched readings
 

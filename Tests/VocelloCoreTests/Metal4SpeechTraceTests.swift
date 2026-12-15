@@ -70,7 +70,7 @@ extension Metal4HostIntegrationTests {
 
 // Test-owned, opt-in trace. The shipping observer and its audio buffers are unchanged.
 // Raw decoder evidence never leaves the private fixture. No consumer or audio device is attached.
-private enum SpeechTrace {
+enum SpeechTrace {
     enum Failure: Error { case invalidFixture, invalidCapture, invalidReplay }
 
     struct Input: Decodable, Sendable {
@@ -87,7 +87,7 @@ private enum SpeechTrace {
         let takes: [Input]
     }
 
-    struct RawStats: Encodable {
+    struct RawStats: Codable, Equatable {
         let rank: Int
         let probability: Double
         let entropy: Double
@@ -117,7 +117,7 @@ private enum SpeechTrace {
         }
     }
 
-    struct Trace: Encodable {
+    struct Trace: Codable {
         let index: Int
         let promptRows: Int
         let targetTokens: Int
@@ -183,7 +183,8 @@ private enum SpeechTrace {
     }
 
     static func teacher(
-        _ codes: [[Int32]], prompt: Metal4Qwen3PromptInputs, talker: Metal4TalkerEngine, window: Int?
+        _ codes: [[Int32]], prompt: Metal4Qwen3PromptInputs, talker: Metal4TalkerEngine, window: Int?,
+        observe: (Int, [Float]) throws -> Void = { _, _ in }
     ) throws -> ([Float], [RawStats]) {
         talker.resetState()
         defer { talker.resetState() }
@@ -209,6 +210,7 @@ private enum SpeechTrace {
                 ).lastLogits
             }
             if step == 0 { first = logits }
+            try observe(step, logits)
             steps.append(try RawStats(logits: logits, size: cfg.codecVocabSize, eos: cfg.codecEosTokenId))
         }
         return (first, steps)

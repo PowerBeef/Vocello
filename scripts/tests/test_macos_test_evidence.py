@@ -369,7 +369,7 @@ main {args}
 
     def test_optimized_model_fixtures_are_exclusive_and_lead_only(self):
         self.check_optimized_fixture("LongFormRejoinTests/testPairedSectionsWithLocalFixture")
-        for selection in ("TokenizerModelTransitions", "BatchRows", "SpeechTrace"):
+        for selection in ("TokenizerModelTransitions", "BatchRows", "SpeechTrace", "TextInfluence"):
             with self.subTest(selection=selection):
                 self.check_optimized_fixture(f"Metal4HostIntegrationTests/testMetal4{selection}WithLocalFixture")
 

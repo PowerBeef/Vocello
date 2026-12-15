@@ -13,6 +13,7 @@ sourceOfTruth:
   - scripts/qc/review_contract.py
   - scripts/qc/review_queue.py
   - scripts/qc/review_content.py
+  - scripts/qc/review_cost.py
   - scripts/qc/review_shortcut.py
   - scripts/qc/review_coverage.py
   - scripts/qc/review_panel.py
@@ -701,6 +702,37 @@ unqualified counts. Keep the strict gate outcome for each run separately.
   with the highest percentile, using detector order on ties. Speaker
   counts show concentration. The control digest binds tokens and scoring,
   not every feature byte. These counts guide investigation only.
+
+For an estimate of the extra listening work, run the following on a clean
+checkout after checking host ownership. Supply distinct quality screens.
+This replays the existing content review rule with cached results and
+checks the control split, model identities and recording digests.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal review-cost --run quality-screen-20261214-021456-bd5a --run quality-screen-20261214-012226-c0f6
+```
+
+`humanCheck` covers only the original check speakers. A recording counts
+once in `union` if both recognizers reach 50% full edits, both identify
+a non-target language, the Korean last sentence needs review, or either
+reading is capped or unusable. Overlap counts include the intersection
+of high errors and non-target language. The rate among two usable
+readings excludes abstentions. Compare the original ASR cut on human
+checks and recorded ASR decisions on generated takes separately. A
+missing or unqualified decision counts separately from a pass.
+
+The review rate describes workload. No control has been adjudicated as a
+true or false alert here. The recording-level intervals ignore clustering.
+Use the family counts alongside them. Control families denote speakers,
+whereas screen families can group scripts. The manifest inventory
+distinguishes new files from new speakers on the check side in the eight
+default corpus groups. It does not enroll additional recordings.
+`controlPlanning` uses the current two-sided bounds and rounding to show
+the smallest hypothetical check populations for zero to three alerts.
+Only cells blocked by uncertainty alone receive a precision calculation.
+Set any future study size in advance. Never add examples until an
+observed result crosses a threshold or treat these calculations as
+qualification.
 
 On December 14 the two Mac runs took about 0.5 s for the summary and
 2.2 s with control replay in one local observation. Of 149 missing inputs,

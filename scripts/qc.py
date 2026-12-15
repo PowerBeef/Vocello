@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-panel|speech-trace|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-panel|speech-trace|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -444,6 +444,10 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
     from qc import multimodal, multimodal_workflow, review_bridge, review_panel, review_queue
 
     try:
+        if args.action == "review-cost":
+            from qc import review_cost
+            _print_json(review_cost.analyze(layout, args.run))
+            return EXIT_OK
         if args.action == "coverage":
             from qc import review_coverage
             _print_json(review_coverage.summarize(layout, args.run, explain=args.explain, pause_plan=args.pause_plan))
@@ -791,6 +795,8 @@ def build_parser() -> argparse.ArgumentParser:
     mm_actions = mm.add_subparsers(dest="action", required=True)
     mm_reserve = mm_actions.add_parser("reserve-text", help="screen cached CC0 text without scoring or synthesis")
     mm_coverage = mm_actions.add_parser("coverage", help="explain gaps in retained quality screens without inference")
+    costs = mm_actions.add_parser("review-cost", help="replay the content review rule on check speakers and local screens")
+    costs.add_argument("--run", action="append", required=True, help="completed quality screen with distinct recordings")
     mm_coverage.add_argument("--run", action="append", required=True)
     mm_coverage.add_argument("--explain", action="store_true", help="reproduce check rates from retained control features")
     mm_coverage.add_argument("--pause-plan", action="store_true", help="group retained pause inputs by source punctuation without changing applicability")

@@ -1530,6 +1530,16 @@ scripts/dev.sh qc gate --lane speech-trace --run RUN --json
 QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal speech-trace --session TRACE --step report --run RUN
 ```
 
+For the four matched Korean second sections, use a **different** trace
+directory. In the prepare command replace `--original ORIGINAL --followup FOLLOWUP`
+with `--secondary korean-secondary-20261215-001155-bf44`. Keep `--control
+korean-reset-dec14-01`. Run the same optimized test and index commands on
+that directory. All four saved sections must reproduce the marked PCM
+and recorded durations. One came from a refused project. The parent
+remains refused even if that section matches. Reuse the original
+`korean-secondary` scores for the saved recordings. Only run fresh
+`speech-trace` scoring if the intermediate waveforms need assessment.
+
 Require exact float replay with the observed decoder boundaries, then
 compare the same codes using the other chunk schedule. Check marked PCM
 against every saved original before enabling downstream analysis. A

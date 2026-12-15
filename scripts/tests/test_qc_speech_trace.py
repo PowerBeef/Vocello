@@ -36,6 +36,44 @@ def wav(path: Path, value=0):
 
 
 class SpeechTraceTests(unittest.TestCase):
+    def test_secondary_requires_separate_complete_sources(self):
+        layout = store.Layout()
+        for a, b, c in (("a", "b", "s"), ("a", None, None), (None, "b", "s"), (None, None, None)):
+            with self.subTest(a=a, b=b, c=c), self.assertRaises(multimodal.MultimodalError):
+                trace.prepare(layout, "invalid", "c", a, b, c)
+        with patch.object(trace, "_secondary", return_value={}) as secondary:
+            trace._rebuild(layout, {"control": "ctl", "secondary": "run"})
+            secondary.assert_called_once_with(layout, "ctl", "run")
+            with self.assertRaises(multimodal.MultimodalError):
+                trace._rebuild(layout, {"control": "ctl", "secondary": "run", "original": "mix"})
+
+    def test_secondary_withholds_all_four_on_any_missing_or_different_original(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            native = folder / "native"
+            native.mkdir()
+            source = {"planSHA256": "synthetic", "commit": "test", "secondary": "run"}
+            specs = []
+            for i in range(4):
+                store.write_json_atomic(native / f"trace-{i}.json", row(i))
+                for stage in ("decoder", "replay", "marked"):
+                    wav(native / f"{stage}-{i}.wav", i)
+                specs.append({"speaker": "test", "text": "fixture", "longForm": True, "expectedSeconds": 0.16,
+                              "seed": i, "cell": "korean-secondary", "parent": "refused" if i == 3 else "generated",
+                              "expectedPCM": trace.screen.pcm_digest(native / f"marked-{i}.wav")})
+            result, manifest = trace._capture(folder, source, specs)
+            self.assertTrue(result["verifiedSaved"])
+            self.assertEqual(result["withoutOriginal"], 0)
+            self.assertIsNone(result["japanese"])
+            self.assertEqual(len(manifest["takes"]), 4)
+            with self.assertRaises(multimodal.MultimodalError):
+                trace._capture(folder, source, specs[:3])
+            wav(native / "marked-3.wav", 5)
+            self.assertEqual(trace._capture(folder, source, specs)[1], {})
+            specs[3]["expectedPCM"] = None
+            with self.assertRaises(multimodal.MultimodalError):
+                trace._capture(folder, source, specs)
+
     def test_teacher_forcing_is_only_a_proxy_until_every_step_matches(self):
         part = {"longForm": True}
         r = row()

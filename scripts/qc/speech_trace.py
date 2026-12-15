@@ -65,17 +65,74 @@ def _plan(layout: store.Layout, control: str, original: str, followup: str) -> d
     return {"schemaVersion": 1, "korean": source, "bridges": versions, "takes": long + single}
 
 
-def prepare(layout: store.Layout, session: str, control: str, original: str, followup: str) -> dict:
+def _secondary(layout: store.Layout, control: str, run: str) -> dict:
+    """Four saved second sections on the same script. Keep the refused parent in the record."""
+    root, _, _, templates, _ = korean_block.control_view(layout, control)
+    receipt, probes = Cache(layout).retained(run, "korean-secondary")
+    pending = {t["takeID"]: t for t in probes}
+    check(len(probes) == len(pending) == len({p["audioSHA256"] for p in probes}) == 4)
+    definition = screen.load_screen("long-form-korean-reset")
+    bindings, takes = [], []
+    for seed_set, arm in ((40, "control"), (50, "noise")):
+        base = root.parents[2] / str(seed_set)
+        folder = base / "arms" / arm
+        for path in (base / "plan.json", folder / "arm.json", folder / "takes.json"):
+            check(path.resolve() == path.absolute())
+        plan = screen.checked_plan(base / "plan.json")
+        check(plan == screen.korean_plan(definition, seed_set))
+        view = screen.arm_view(base, arm, plan, read_scores=False)
+        terminals, proof = korean_block._bind(folder, plan, view, templates, None)
+        bindings.append(identity([plan["planSHA256"], proof, terminals]))
+        for ordinal in (3, 7):
+            spec = plan["takes"][ordinal]
+            path = folder / "wav" / (spec["takeID"] + ".wav")
+            saved = project_evidence.read_saved(path)
+            spans = long_form_spans.bind(saved.document.get("plan") or templates[spec["scriptID"]],
+                                         spec["text"], "korean", spec["seed"], saved)
+            probe = pending.pop(f"second-{seed_set}-{ordinal // 4}")
+            wav = saved.paths[1]
+            check(wav.resolve() == wav.absolute() and wav.is_relative_to(folder) and probe["audio"] == str(wav)
+                  and store.audio_sha256(wav) == probe["audioSHA256"] and probe["mode"] == spec["mode"] == "custom"
+                  and probe["finishReason"] == "eos" and probe["voice"] == spec["voice"]
+                  and probe["language"] == "korean" and probe["text"] == spans[1].text
+                  and probe["seed"] == spans[1].seed and not probe.get("reference"))
+            parent = terminals[ordinal]
+            takes.append({"text": spans[1].text, "speaker": spec["speaker"], "language": "korean",
+                          "seed": spans[1].seed, "longForm": True, "streaming": False,
+                          "cell": "korean-secondary", "savedProbe": probe["takeID"], "parent": parent["outcome"],
+                          "expectedPCM": screen.pcm_digest(wav), "expectedSeconds": parent["segments"][1]["seconds"]})
+    check(not pending and len({(t["text"], t["speaker"]) for t in takes}) == 1
+          and len({t["seed"] for t in takes}) == 4)
+    return {"schemaVersion": 1, "korean": identity([receipt, bindings]), "takes": takes}
+
+
+def _rebuild(layout: store.Layout, source: dict) -> dict:
+    if "secondary" in source:
+        check("original" not in source and "followup" not in source)
+        return _secondary(layout, source["control"], source["secondary"])
+    return _plan(layout, source["control"], source["original"], source["followup"])
+
+
+def prepare(layout: store.Layout, session: str, control: str, original: str | None,
+            followup: str | None, secondary: str | None = None) -> dict:
+    check(bool(control))
+    if secondary and not original and not followup:
+        inputs = {"secondary": secondary}
+    elif original and followup and not secondary:
+        inputs = {"original": original, "followup": followup}
+    else:
+        raise multimodal.MultimodalError("supply both bridge sessions or one four-ending run")
     with locked(layout) as head:
-        plan = _plan(layout, control, original, followup)
+        source = {"commit": head, "control": control, **inputs}
+        plan = _rebuild(layout, source)
         models = bridge_render.check_models(layout)
         folder = multimodal.session_dir(layout, session)
         check(folder.resolve().is_relative_to(layout.private.resolve()))
         folder.mkdir(mode=0o700, exist_ok=False)
         (folder / "models").symlink_to(models.resolve(), target_is_directory=True)
         store.write_json_atomic(folder / "speech-plan.json", plan)
-        store.write_json_atomic(folder / "source.json", {"commit": head, "control": control,
-            "original": original, "followup": followup, "planSHA256": store.sha256_file(folder / "speech-plan.json")})
+        store.write_json_atomic(folder / "source.json", {**source,
+            "planSHA256": store.sha256_file(folder / "speech-plan.json")})
         return {"inputs": dict(Counter(t["cell"] for t in plan["takes"])), "neverGates": True, "preparedAt": head}
 
 
@@ -153,7 +210,7 @@ def _load(layout: store.Layout, folder: Path) -> tuple[dict, list[dict]]:
     check(not folder.is_symlink() and folder.resolve().is_relative_to(layout.private.resolve()))
     source = store.read_json(_file(folder, "source.json"))
     planned = _file(folder, "speech-plan.json")
-    plan = _plan(layout, source["control"], source["original"], source["followup"])
+    plan = _rebuild(layout, source)
     native = folder / "native"
     check(not native.is_symlink() and native.is_dir() and store.read_json(planned) == plan
           and store.sha256_file(planned) == source["planSHA256"]
@@ -169,7 +226,7 @@ def _stage(folder: Path, name: str, samples: int) -> tuple[dict, np.ndarray]:
 
 
 def _manifest(folder: Path, planned: list[dict], rows: list[dict]) -> dict:
-    # Compare only the 5 Korean inputs. Score each distinct waveform once per input.
+    # Compare only the Korean inputs. Score each distinct waveform once per input.
     # The marked file for the stopped project is a simulation, never a published take.
     source = "speech-trace-" + folder.name
     takes = []
@@ -220,13 +277,16 @@ def _capture(folder: Path, source: dict, planned: list[dict]) -> tuple[dict, dic
                      "traceSHA256": store.sha256_file(path), "stages": stages, "stats": stats})
     matched = sum(r["markedReproduced"] is True for r in rows)
     missing = sum(r["markedReproduced"] is None for r in rows)
-    verified = matched + missing == len(rows) and missing == 1
+    secondary = "secondary" in source
+    if secondary:
+        check(len(rows) == 4 and all(t["cell"] == "korean-secondary" and t["expectedPCM"] for t in planned))
+    verified = matched + missing == len(rows) and missing == (0 if secondary else 1)
     manifest = _manifest(folder, planned, rows) if verified else {}
     capture = {"schema": "vocello.qc.speech-trace/1", "scope": "development-only", "neverGates": True,
                "independentEvaluation": "NOT_ASSESSED", "commit": source["commit"],
                "planSHA256": source["planSHA256"], "sourcesSHA256": identity(source),
                "verifiedSaved": verified, "reproduced": matched, "withoutOriginal": missing,
-               "rows": rows, "japanese": _japanese_groups(japanese) if verified else None,
+               "rows": rows, "japanese": _japanese_groups(japanese) if verified and not secondary else None,
                "manifestSHA256": identity(manifest)}
     return capture, manifest
 
@@ -249,9 +309,9 @@ def _report(layout: store.Layout, manifest: dict, capture: dict, run: str) -> di
 
 
 def run_step(layout: store.Layout, args) -> dict:
-    prep = (args.control, args.original, args.followup)
+    prep = (args.control, args.original, args.followup, args.secondary)
     if args.step == "prepare":
-        check(all(prep) and not args.run)
+        check(not args.run)
         return prepare(layout, args.session, *prep)
     check(not any(prep) and (args.step == "report") == bool(args.run))
     folder = multimodal.session_dir(layout, args.session)

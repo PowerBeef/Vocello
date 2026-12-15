@@ -815,6 +815,7 @@ def build_parser() -> argparse.ArgumentParser:
     trace.add_argument("--control", help="prepare only, verified Korean control directory")
     trace.add_argument("--original", help="prepare only, original Mac comparison")
     trace.add_argument("--followup", help="prepare only, Japanese follow-up")
+    trace.add_argument("--secondary", help="prepare only, four saved Korean endings instead of the two bridge sessions")
     trace.add_argument("--run", help="report only, retained speech-trace QC run")
     clones = mm_actions.add_parser("clone-contrasts", help="verify frozen Clone references and matched outputs")
     clones.add_argument("--session", required=True, help="fresh private directory for preparation, reuse with --run")

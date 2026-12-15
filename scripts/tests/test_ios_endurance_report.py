@@ -134,11 +134,46 @@ class EnduranceReportTests(unittest.TestCase):
         self.assertEqual(result["meanBeforeCommitMS"], .5)
         self.assertEqual(result["p95GapMS"], 2)
         self.assertEqual(result["byPhaseBeforePair"]["mimi"], {"pairs": 1, "medianGapMS": 2})
+        self.assertEqual(result["pairsWithoutHostBoundaries"], 2)
+        self.assertEqual(result["uncoveredByBoundary"], {})
         self.assertFalse(result["eligibleForPromotion"])
         for invalid in ([events[0]], events + [event("decode", 42, 40, 41)],
                         events + [event("decode", 34, 35, float("inf"))]):
             with self.assertRaises(ValueError):
                 report.submission_gaps(invalid)
+
+    def test_gap_breakdown_handles_inflight_mimi_and_separates_first_chunk(self) -> None:
+        def decode(encode, commit, start, end, wake):
+            return {"phase": "decode", "encodeStartMS": encode, "commitMS": commit, "gpuStartMS": start,
+                    "gpuEndMS": end, "waitEndMS": wake}
+
+        # Work on the earlier command overlaps the first wait and the host handoff.
+        sequence = [
+            {"phase": "mimi", "commitMS": 0, "gpuStartMS": 1, "gpuEndMS": 13},
+            decode(2, 3, 5, 10, 12), decode(14, 16, 18, 20, 21), decode(24, 25, 26, 30, 31),
+            {"phase": "mimi", "commitMS": 32, "gpuStartMS": 33, "gpuEndMS": 38},
+            decode(39, 40, 41, 44, 46), decode(48, 50, 51, 53, 55),
+        ]
+        result = report.submission_gaps(sequence[::-1])
+        groups = result["uncoveredByBoundary"]
+        self.assertEqual(result["pairsWithoutHostBoundaries"], 0)
+        self.assertEqual(sum(group["pairs"] for group in groups.values()), 3)
+        self.assertEqual(groups["mimiAlreadyFinished"]["totalUncoveredMS"], 7)
+        self.assertEqual(groups["decode"]["totalUncoveredMS"], 6)
+        outstanding = groups["mimiOutstandingAtDecodeCommit"]
+        self.assertEqual(outstanding["totalUncoveredMS"], 5)
+        self.assertEqual([entry["total"] for entry in outstanding["partsMS"].values()], [0, 1, 2, 2])
+        self.assertEqual(sum(group["totalUncoveredMS"] for group in groups.values()),
+                         result["meanGapMS"] * result["adjacentDecodePairs"])
+        for field, invalid in (("encodeStartMS", 11), ("encodeStartMS", 19), ("encodeStartMS", True),
+                               ("waitEndMS", float("nan")), ("waitEndMS", 99)):
+            parent = sequence[1 if field == "waitEndMS" else 2]
+            with self.subTest(field=field), patch.dict(parent, {field: invalid}), self.assertRaises(ValueError):
+                report.submission_gaps(sequence)
+        del sequence[1]["waitEndMS"]
+        result = report.submission_gaps(sequence)
+        self.assertEqual(result["pairsWithoutHostBoundaries"], 1)
+        self.assertNotIn("mimiOutstandingAtDecodeCommit", result["uncoveredByBoundary"])
 
     def test_rejects_paths_and_links_before_reading_evidence(self) -> None:
         run = "ios-engine-20261214-120000-1234abcd"

@@ -123,12 +123,42 @@ def stage_times(row: Record, observations: Record, seconds: float) -> Record:
     return {"markingMS": marking, "prefillMS": prefill}
 
 
+def decode_gap_parts(ordered: list[Record], index: int, covered: float) -> tuple[str, tuple[float, ...]]:
+    """Partition just the interval not already covered by another submitted command."""
+    current, previous = ordered[index], ordered[index - 1]
+    prior = ordered[index - 2] if index >= 2 else {}
+    source = prior.get("phase")
+    if source == "mimi":
+        source = "mimiOutstandingAtDecodeCommit" if previous["commitMS"] < prior["gpuEndMS"] else "mimiAlreadyFinished"
+    elif source not in ("decode", "prefill"):
+        source = "other"
+    wait = previous["waitEndMS"]
+    encode = current["encodeStartMS"]
+    require(all(type(x) in (int, float) and math.isfinite(x) for x in (wait, encode)))
+    require(previous["commitMS"] <= wait <= encode <= current["commitMS"])
+    marks = [covered, wait, encode, current["commitMS"], current["gpuStartMS"]]
+    return source, tuple(max(0.0, right - max(covered, left)) for left, right in zip(marks[:-1], marks[1:], strict=True))
+
+
+def summarize_gap_parts(samples: list[tuple[float, ...]]) -> Record:
+    names = ("toPreviousWaitEnd", "beforeNextEncode", "encodeToCommit", "commitToGPUStart")
+    columns = dict(zip(names, zip(*samples, strict=True), strict=True))
+    return {
+        "pairs": len(samples),
+        "totalUncoveredMS": sum(sum(row) for row in samples),
+        "medianUncoveredMS": median(sum(row) for row in samples),
+        "partsMS": {k: {"median": median(v), "total": sum(v)} for k, v in columns.items()},
+    }
+
+
 def submission_gaps(submissions: list[Record]) -> Record:
     """Measure uncovered time between adjacent decode submissions on this queue only."""
     gaps: list[float] = []
     before_commit: list[float] = []
     covered_until = 0.0
     by_prior: dict[str, list[float]] = {}
+    breakdowns: dict[str, list[tuple[float, ...]]] = {}
+    missing_host_boundaries = 0
     ordered = sorted(submissions, key=lambda r: r["gpuStartMS"])
     for i, row in enumerate(ordered):
         commit, start, end = (row[k] for k in ("commitMS", "gpuStartMS", "gpuEndMS"))
@@ -141,6 +171,12 @@ def submission_gaps(submissions: list[Record]) -> Record:
             phase = ordered[i - 2]["phase"] if i > 1 else None
             prior = phase if phase in ("mimi", "decode", "prefill") else "other"
             by_prior.setdefault(prior, []).append(gaps[-1])
+            if ordered[i - 1].get("waitEndMS") is None or row.get("encodeStartMS") is None:
+                missing_host_boundaries += 1
+            else:
+                source, parts = decode_gap_parts(ordered, i, covered_until)
+                require(math.isclose(sum(parts), gaps[-1], abs_tol=1e-9))
+                breakdowns.setdefault(source, []).append(parts)
         covered_until = max(covered_until, end)
     require(bool(gaps))
     return {
@@ -149,6 +185,8 @@ def submission_gaps(submissions: list[Record]) -> Record:
         "medianGapMS": median(gaps), "meanGapMS": mean(gaps),
         "p95GapMS": sorted(gaps)[math.ceil(.95 * len(gaps)) - 1],
         "medianBeforeCommitMS": median(before_commit), "meanBeforeCommitMS": mean(before_commit),
+        "pairsWithoutHostBoundaries": missing_host_boundaries,
+        "uncoveredByBoundary": {key: summarize_gap_parts(parts) for key, parts in breakdowns.items()},
         "byPhaseBeforePair": {phase: {"pairs": len(values), "medianGapMS": median(values)}
                               for phase, values in by_prior.items()},
     }

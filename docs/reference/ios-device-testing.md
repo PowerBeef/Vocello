@@ -240,6 +240,16 @@ is a subset of that gap. The report separates pairs immediately following
 Mimi from uninterrupted sequences of decode calls. Neither a queue gap
 nor CPU wait time measures recoverable time on the whole GPU.
 
+`uncoveredByBoundary` splits this interval at the previous decode's wait
+completion, the next encode start and commit. Work already covered by an
+earlier GPU command is excluded from every piece. `mimiOutstandingAtDecodeCommit`
+means the first decode of the pair was committed before the preceding
+Mimi GPU work ended. `mimiAlreadyFinished` separates the synchronous case.
+Check `pairsWithoutHostBoundaries` for older rows that can only support a
+total gap. The per-piece totals add to the group total. Medians generally
+do not add. The host interval before encoding includes all activity between
+the markers. These clocks cannot identify its owner.
+
 ### Local endurance measurements
 
 Run the short, unforced comparison first. Keep `--observe` off for endurance. Reserve a separate unlocked phone window

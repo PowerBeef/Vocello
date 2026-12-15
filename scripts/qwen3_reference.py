@@ -44,7 +44,9 @@ def digest(obj: object) -> str:
 def tokenizer_evidence(native: Path, folders: dict[str, Path], direct: dict[str, str]) -> dict:
     """Supplementary tokenizer.json files do not belong to the model receipt."""
     generated = list((native / "metal4_tokenizers").glob("*.json"))
-    check(len(generated) == (0 if len(direct) == len(folders) else 1), "unexpected derived tokenizer count")
+    check(len(generated) == (0 if len(direct) == len(folders) else 1)
+          and all(not p.parent.is_symlink() and not p.is_symlink() and p.is_file() for p in generated),
+          "unexpected derived tokenizer files")
     hashes = {k: digest(store.read_json(folders[k] / "tokenizer.json")) for k in direct}
     if generated:
         hashes["derived"] = digest(store.read_json(generated[0]))
@@ -132,9 +134,80 @@ def capture(layout: store.Layout, folder: Path) -> Path:
         status = subprocess.run(["scripts/macos_test.sh", "--lead-only", "core-test", "--only", TEST],
                                 cwd=layout.root, env=env, stdout=output, stderr=subprocess.STDOUT)
     check(status.returncode == 0, "native capture failed, see private capture.log")
+    return captured_test(layout, folder)
+
+
+def captured_test(layout: store.Layout, folder: Path) -> Path:
+    log = folder / "capture.log"
+    check(log.resolve() == log, "invalid capture log")
     names = re.findall(r"core-test evidence · (mac-core-[A-Za-z0-9-]+)", log.read_text(errors="replace"))
     check(len(names) == 1, "missing native run ID")
-    return layout.root / "build/artifacts/macos/tests" / names[0]
+    artifacts = layout.root / "build/artifacts/macos/tests" / names[0]
+    check(all((artifacts / name).resolve() == artifacts / name
+              for name in ("build-receipt.json", "core.test-results.json")), "invalid receipt path")
+    return artifacts
+
+
+def fixture_inputs(layout: store.Layout, head: str, folder: Path, folders: dict[str, Path], traces: list[str],
+                   *, prepare: bool, talker: bool, predictor: bool, context: bool) -> tuple[dict, list, list]:
+    check((not predictor or talker) and not (talker and context)
+          and (bool(traces) or not (talker or context)), "invalid history mode")
+    direct = {m: store.sha256_file(p / "tokenizer.json") for m, p in folders.items() if (p / "tokenizer.json").exists()}
+    history = qwen3_codec.traces(layout, traces, folder, prepare=prepare)
+    plan: dict = {"schemaVersion": 1, "traces": [row["traceSHA256"] for row in history],
+                  "sourcesSHA256": digest(history), "commit": head, "numpy": np.__version__,
+                  "catalogSHA256": store.sha256_file(layout.root / CATALOG), "directTokenizerSHA256": direct}
+    inputs = []
+    if talker:
+        plan["history"], inputs = qwen3_history.sources(layout, traces, history)
+    if predictor:
+        plan["predictorHistory"] = True
+    if context:
+        plan["decoderContext"] = True
+    return plan, history, inputs
+
+
+def assess(layout: store.Layout, folder: Path, traces: list[str], plan: dict, signature: str,
+           artifacts: Path, folders: dict[str, Path]) -> dict:
+    """Use the same checked files and CPU calculations on capture and replay."""
+    native = folder / "native"
+    check((folder / "plan.json").resolve() == folder / "plan.json"
+          and store.sha256_file(folder / "plan.json") == signature
+          and (native / "complete.sha256").resolve() == native / "complete.sha256"
+          and (native / "complete.sha256").read_bytes().hex() == signature, "fixture identity changed")
+    head = plan["commit"]
+    check(isinstance(head, str) and bool(re.fullmatch("[0-9a-f]{40}", head)), "invalid source commit")
+    proof = native_receipt(artifacts, head)
+    talker_history = "history" in plan
+    predictor_history = plan.get("predictorHistory") is True
+    decoder_context = plan.get("decoderContext") is True
+    verified, history, inputs = fixture_inputs(
+        layout, head, folder, folders, traces, prepare=False, talker=talker_history,
+        predictor=predictor_history, context=decoder_context)
+    check(digest(plan) == digest(verified), "trace, tokenizer, catalog or environment changed")
+    tokenizer = tokenizer_evidence(native, folders, verified["directTokenizerSHA256"])
+    trajectory = qwen3_history.analyze(folder, history, inputs) if talker_history else []
+    residuals = qwen3_history.predictor(folder, history) if predictor_history else []
+    context = qwen3_context.analyze(native, history) if decoder_context else []
+    codec = [] if talker_history or decoder_context else qwen3_codec.analyze(layout, folder, history)
+    comparisons = {}
+    for model, path in folders.items():
+        weights = Weights(path / "model.safetensors")
+        for case, owner in CASES.items():
+            if owner != model:
+                continue
+            expected = calculate(weights, case)
+            for precision in ("fp32", "fp16"):
+                name = f"{case}-{precision}"
+                raw = native / (name + ".json")
+                check(raw.resolve() == raw and raw.stat().st_size < 4_000_000, "invalid capture path or size")
+                result = compare(expected, store.read_json(raw), precision)
+                comparisons[name] = {**result, "sha256": store.sha256_file(raw)}
+        del weights
+    check(len(comparisons) == 2 * len(CASES), "missing reference cases")
+    return {**plan, "native": proof, "planSHA256": signature, "tokenizer": tokenizer, "cases": comparisons,
+            "talkerHistory": trajectory, "predictor": residuals, "codec": codec, "context": context,
+            "passed": all(row["passed"] for row in comparisons.values()), "neverGates": True}
 
 
 def run(layout: store.Layout, session: str, traces: list[str], *, talker_history: bool = False,
@@ -150,68 +223,60 @@ def run(layout: store.Layout, session: str, traces: list[str], *, talker_history
         root, folders = models(layout)
         folder.mkdir(parents=True, mode=0o700)
         (folder / "models").symlink_to(root, target_is_directory=True)
-        direct = {m: store.sha256_file(p / "tokenizer.json") for m, p in folders.items() if (p / "tokenizer.json").exists()}
-        history = qwen3_codec.traces(layout, traces, folder, prepare=True)
-        plan = {"schemaVersion": 1, "traces": [row["traceSHA256"] for row in history],
-                "sourcesSHA256": digest(history), "commit": head, "catalogSHA256": store.sha256_file(layout.root / CATALOG),
-                "directTokenizerSHA256": direct, "numpy": np.__version__}
-        if talker_history:
-            plan["history"], _ = qwen3_history.sources(layout, traces, history)
-        if predictor_history:
-            plan["predictorHistory"] = True
-        if decoder_context:
-            plan["decoderContext"] = True
+        plan, _, _ = fixture_inputs(layout, head, folder, folders, traces, prepare=True, talker=talker_history,
+                                    predictor=predictor_history, context=decoder_context)
         store.write_json_atomic(folder / "plan.json", plan)
         signature = store.sha256_file(folder / "plan.json")
     # The native lane takes its own host lock.
     artifacts = capture(layout, folder)
     with locked(layout, operation="qwen3-reference") as current:
-        native = folder / "native"
-        check(head == current and (folder / "models").resolve() == root and models(layout) == (root, folders)
-              and store.sha256_file(folder / "plan.json") == signature
-              and native.resolve() == native and (native / "complete.sha256").read_bytes().hex() == signature,
+        check(head == current and (folder / "models").resolve() == root and models(layout) == (root, folders),
               "fixture identity changed")
-        check(direct == {m: store.sha256_file(p / "tokenizer.json") for m, p in folders.items()
-                         if (p / "tokenizer.json").exists()}, "model-local tokenizer changed")
-        proof = native_receipt(artifacts, head)
-        tokenizer = tokenizer_evidence(native, folders, direct)
-        check(qwen3_codec.traces(layout, traces, folder, prepare=False) == history, "changed trace inputs")
-        trajectory = []
-        if talker_history:
-            sources, inputs = qwen3_history.sources(layout, traces, history)
-            check(sources == plan["history"], "history input plan changed")
-            trajectory = qwen3_history.analyze(folder, history, inputs)
-        residuals = qwen3_history.predictor(folder, history) if predictor_history else []
-        context = qwen3_context.analyze(native, history) if decoder_context else []
-        codec = [] if talker_history or decoder_context else qwen3_codec.analyze(layout, folder, history)
-        comparisons = {}
-        for model, path in folders.items():
-            weights = Weights(path / "model.safetensors")
-            for case, owner in CASES.items():
-                if owner != model:
-                    continue
-                expected = calculate(weights, case)
-                for precision in ("fp32", "fp16"):
-                    name = f"{case}-{precision}"
-                    raw = native / (name + ".json")
-                    check(raw.resolve() == raw and raw.stat().st_size < 4_000_000, "invalid capture path or size")
-                    result = compare(expected, store.read_json(raw), precision)
-                    comparisons[name] = {**result, "sha256": store.sha256_file(raw)}
-            del weights
-        check(len(comparisons) == 2 * len(CASES), "missing reference cases")
-        report = {**plan, "native": proof, "planSHA256": signature, "tokenizer": tokenizer, "cases": comparisons,
-                  "talkerHistory": trajectory, "predictor": residuals, "codec": codec, "context": context,
-                  "passed": all(row["passed"] for row in comparisons.values()), "neverGates": True}
+        report = assess(layout, folder, traces, plan, signature, artifacts, folders)
     store.write_json_atomic(folder / "result.json", report)
     return report
 
 
+def replay(layout: store.Layout, session: str, traces: list[str]) -> dict:
+    """Rebuild the entire CPU result without invoking Xcode, changing a file or sampling speech."""
+    check(os.environ.get("QVOICE_LEAD_ONLY") == "1", "confirm exclusive host ownership before running")
+    check(bool(re.fullmatch("[a-z0-9][a-z0-9-]{0,63}", session)), "use a short lowercase run ID")
+    folder = layout.private / "qwen3-reference" / session
+    with locked(layout, operation="qwen3-reference-replay") as current:
+        plan_file, output = folder / "plan.json", folder / "result.json"
+        check(all(p.resolve() == p and p.is_file() for p in (plan_file, output)), "invalid retained files")
+        signature, original = store.sha256_file(plan_file), store.sha256_file(output)
+        plan, saved = store.read_json(plan_file), store.read_json(output)
+        check(isinstance(plan, dict) and isinstance(saved, dict), "invalid retained diagnostics")
+        check(saved["planSHA256"] == signature and saved["neverGates"] is True, "invalid retained plan")
+        check(bool(plan["traces"]) == bool(traces), "repeat the original --trace arguments in order")
+        artifacts = captured_test(layout, folder)
+        root, folders = models(layout)
+        check((folder / "models").resolve() == root, "model directory changed")
+        report = assess(layout, folder, traces, plan, signature, artifacts, folders)
+        # Initial v1 captures omitted fields for later, unrequested history checks.
+        for field in ("talkerHistory", "predictor", "context"):
+            saved.setdefault(field, [])
+        check(digest(report) == digest(saved) and store.sha256_file(output) == original
+              and store.sha256_file(plan_file) == signature, "recalculation disagrees with retained evidence")
+        return {"replayed": True, "neverGates": True, "passed": report["passed"],
+                "captureCommit": report["commit"], "replayCommit": current, "resultSHA256": original,
+                "run": report["native"]["run"], "cases": len(report["cases"]), "traces": len(report["traces"]),
+                "steps": sum(row["steps"] for row in report["talkerHistory"]),
+                "controlDrawMismatches": sum(row["paths"][0]["offRecordedDraw"] for row in report["talkerHistory"]),
+                "predictorGroups": sum(row["frames"] for row in report["predictor"]),
+                "contextGroups": sum(row["frames"] for row in report["context"]),
+                "codecGroups": sum(row["frames"] for row in report["codec"])}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--session", required=True, help="new run ID under build/private/qc/qwen3-reference")
+    parser.add_argument("--session", required=True, help="run ID under build/private/qc/qwen3-reference")
     parser.add_argument("--trace", action="append", default=[],
                         help="optional saved speech trace session, once per original and four-ending set")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--replay", action="store_true",
+                      help="recompute a retained result on the CPU with the original --trace arguments")
     mode.add_argument("--talker-history", action="store_true",
                       help="on --trace inputs, compare both Talker KV precisions instead of replaying the codec")
     mode.add_argument("--predictor-history", action="store_true",
@@ -221,12 +286,15 @@ def main() -> int:
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        report = run(store.Layout(), args.session, args.trace, talker_history=args.talker_history,
-                     decoder_context=args.decoder_context, predictor_history=args.predictor_history)
+        if args.replay:
+            report = replay(store.Layout(), args.session, args.trace)
+        else:
+            report = run(store.Layout(), args.session, args.trace, talker_history=args.talker_history,
+                         decoder_context=args.decoder_context, predictor_history=args.predictor_history)
     except ReferenceFailure as error:
         print(f"Reference check failed ({error}).", file=sys.stderr)
         return 2
-    except (OSError, KeyError, IndexError, TypeError, ValueError, RuntimeError) as error:
+    except (OSError, KeyError, IndexError, AttributeError, TypeError, ValueError, OverflowError, RuntimeError) as error:
         print(f"Reference check failed ({type(error).__name__}). See private evidence.", file=sys.stderr)
         return 2
     print(json.dumps(report, indent=2, allow_nan=False))

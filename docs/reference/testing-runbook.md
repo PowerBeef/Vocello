@@ -226,6 +226,31 @@ Only review aggregate results. Keep vectors, trace inputs and WAVs private.
 The diagnostic uses already-quantized weights. It cannot certify the original
 unquantized model, stochastic sampling, an assembled project or a physical phone.
 
+### Repeat only the CPU checks
+
+After the same lead-only checks, use `--replay` with the original run
+ID and the original `--trace` arguments in order. Omit both trace options
+for a fixture-only run. The retained plan selects the mode. Leave off
+`--decoder-context`, `--talker-history` and `--predictor-history`.
+
+```sh
+QVOICE_LEAD_ONLY=1 "$(python3 scripts/select_python.py)" scripts/qwen3_reference.py --replay --session dec15-04 --trace trace-dec14-01 --trace endings-trace-dec14-01
+```
+
+Replay needs the original capture log, test receipts, trace sources,
+installed models, tokenizer files and NumPy version. It rebuilds the
+input plan, rechecks the optimized test against the capture commit and
+recomputes all CPU results. It neither invokes Xcode nor writes a new
+result. Exit 2 includes any disagreement with the saved report. A
+successful recalculation retains the original numerical outcome (exit
+0 or 1). Inspect `controlDrawMismatches` separately on histories. A
+match verifies the old calculation, **not** today's GPU output. To
+test new native code, capture under a new ID on a clean checkpoint.
+
+See [model evidence](qwen3-tts-guide.md#how-closely-metal-follows-the-checkpoint)
+and [the two decoder boundaries](mimi-codec-guide.md#measured-decoder-differences-on-identical-inputs)
+for interpretation.
+
 ## Agent QA shortcuts
 
 Use [Codex setup](development-workflow.md#codex-setup-and-tool-routing) and the eight entries

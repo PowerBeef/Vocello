@@ -1,6 +1,7 @@
 """Model-free checks for the independent Qwen3 numerical diagnostic."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -145,6 +146,95 @@ class ReferenceEvidenceTests(unittest.TestCase):
             store.write_json_atomic(cached, {"a": 1, "b": 1})
             with self.assertRaises(ValueError):
                 reference.tokenizer_evidence(root, folders, markers)
+
+
+class ReferenceReplayTests(unittest.TestCase):
+    def test_historical_replay_recomputes_without_native_capture_or_mutation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            layout = store.Layout(root=root)
+            historical, current = "1" * 40, "2" * 40
+            folder = layout.private / "qwen3-reference" / "sample"
+            folder.mkdir(parents=True)
+            (folder / "models").symlink_to(root / "weights", target_is_directory=True)
+            artifacts = root / "build/artifacts/macos/tests/mac-core-trial"
+            artifacts.mkdir(parents=True)
+            (folder / "capture.log").write_text("core-test evidence · mac-core-trial\n")
+            suite, test = reference.TEST.split("/")
+            store.write_json_atomic(artifacts / "build-receipt.json", {
+                "gitRevision": historical, "status": "passed", "configuration": "Release",
+                "optimization": "O", "scheme": "QwenVoice"})
+            store.write_json_atomic(artifacts / "core.test-results.json", {
+                "complete": True, "consistent": True, "counts": {"failed": 0, "passed": 1, "skipped": 0, "total": 1},
+                "tests": [{"suite": suite, "test": test, "verdict": "passed"}]})
+            store.write_json_atomic(root / reference.CATALOG, {})
+            model_dir = root / "weights" / "pro_custom"
+            store.write_json_atomic(model_dir / "tokenizer.json", {"a": True})
+            folders = {"pro_custom": model_dir}
+            plan, _, _ = reference.fixture_inputs(layout, historical, folder, folders, [], prepare=True,
+                                                   talker=False, predictor=False, context=False)
+            store.write_json_atomic(folder / "plan.json", plan)
+            signature = store.sha256_file(folder / "plan.json")
+            native = folder / "native"
+            native.mkdir()
+            (native / "complete.sha256").write_bytes(bytes.fromhex(signature))
+            capture = native / "test-fp16.json"
+            for precision in ("fp16", "fp32"):
+                store.write_json_atomic(native / f"test-{precision}.json", {"case": 1})
+            out = folder / "result.json"
+            with (
+                patch.dict(reference.os.environ, {"QVOICE_LEAD_ONLY": "1"}),
+                patch.object(reference, "locked", return_value=nullcontext(current)),
+                patch.object(reference, "models", return_value=(root / "weights", folders)),
+                patch.object(reference, "CASES", {"test": "pro_custom"}),
+                patch.object(reference, "Weights"),
+                patch.object(reference, "calculate"),
+                patch.object(reference, "compare", return_value={"passed": True}),
+                patch.object(reference, "capture", side_effect=AssertionError("unexpected Xcode invocation")),
+            ):
+                saved = reference.assess(layout, folder, [], plan, signature, artifacts, folders)
+                for key in ("predictor", "talkerHistory", "context"):
+                    del saved[key]  # Early captures predate optional diagnostics.
+                store.write_json_atomic(out, saved)
+                original = out.read_bytes()
+                result = reference.replay(layout, "sample", [])
+                self.assertTrue(result["replayed"] and result["passed"] and result["neverGates"])
+                self.assertEqual((result["captureCommit"], result["replayCommit"]), (historical, current))
+                self.assertEqual(result["cases"], 2)
+                self.assertEqual(out.read_bytes(), original)
+                changed = deepcopy(saved)
+                changed["passed"] = False
+                store.write_json_atomic(out, changed)
+                with self.assertRaises(ValueError):
+                    reference.replay(layout, "sample", [])
+                out.write_bytes(original)
+                capture.write_text('{"case": 2}')
+                with self.assertRaises(ValueError):
+                    reference.replay(layout, "sample", [])
+                store.write_json_atomic(capture, {"case": 1})
+                (native / "complete.sha256").write_bytes(bytes(32))
+                with self.assertRaises(ValueError):
+                    reference.replay(layout, "sample", [])
+                (native / "complete.sha256").write_bytes(bytes.fromhex(signature))
+                store.write_json_atomic(root / reference.CATALOG, {"different": True})
+                with self.assertRaises(ValueError):
+                    reference.replay(layout, "sample", [])
+                self.assertEqual(out.read_bytes(), original)
+
+    def test_replay_rejects_wrong_mode_paths_and_missing_ownership(self):
+        layout = store.Layout()
+        with patch.dict(reference.os.environ, {"QVOICE_LEAD_ONLY": ""}):
+            with self.assertRaises(ValueError):
+                reference.replay(layout, "sample", [])
+        with patch.dict(reference.os.environ, {"QVOICE_LEAD_ONLY": "1"}):
+            for name in ("", "../sample", "/tmp/trial", "a" * 65):
+                with self.assertRaises(ValueError):
+                    reference.replay(layout, name, [])
+        for traces, talker, predictor, context in [([], True, False, False), (["a"], False, True, False),
+                                                   (["a"], True, False, True), ([], False, False, True)]:
+            with self.assertRaises(ValueError):
+                reference.fixture_inputs(layout, "1" * 40, Path("."), {}, traces, prepare=False,
+                                         talker=talker, predictor=predictor, context=context)
 
 
 class CodecDiagnosticTests(unittest.TestCase):

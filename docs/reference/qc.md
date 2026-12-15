@@ -29,6 +29,8 @@ sourceOfTruth:
   - scripts/qc/project_evidence.py
   - scripts/qc/korean_block.py
   - scripts/qc/korean_content.py
+  - scripts/qc/korean_sections.py
+  - scripts/qc/korean_cuts.py
   - scripts/qc/korean_rejoin.py
   - scripts/qc/korean_voice.py
   - Tests/VocelloCoreTests/LongFormRejoinTests.swift
@@ -1541,6 +1543,32 @@ can match on any minimum-edit alignment. Continued sound can still
 accompany a mismatch. Read both counts and their intersection.
 These review prompts have no human calibration or release authority.
 
+#### Recover missing section inputs for offline QC
+
+When either joined file exceeds the phone model limit, keep each
+original strict gate. For a deeper check, bind the two whole-file
+`quality-screen` runs and the verified `korean-content` session to
+the exact delivered ranges. Use a clean commit and exclusive Mac.
+This one-time diagnostic reuses cached results and fills missing
+roles. It is separate from the fast sentence replay and release tests.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-sections --control CONTROL --session CONTENT --step prepare --original CONTROL_RUN --noise NOISE_RUN
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc run --lane korean-sections --takes "build/private/qc/multimodal/CONTENT/section-qc/takes.json"
+scripts/dev.sh qc gate --lane korean-sections --run RUN --json
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-sections --control CONTROL --session CONTENT --step record --run RUN
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-sections --control CONTROL --session CONTENT --step report --run RUN
+```
+
+Run `report` alone on a completed section study. It checks the original
+receipts, content samples and offsets, refusals, scored takes, runner
+identities and both phoneme and rate inputs. A section longer than
+120 s is listed as unavailable, never truncated. Refused projects
+supply no substitute clips. The section gate can still warn, fail or
+lack coverage. A successful report cannot qualify the parent, change
+its error exit or rule out a problem at a join. The speech rate uses
+expected sounds per active second. Omitted words can bias it.
+
 #### Locate a missing sentence
 
 After a verified `korean-content` run, use the same `CONTROL` and `CONTENT`
@@ -1651,6 +1679,26 @@ the comparison unavailable.
 - `farthestTouchesPause` tells whether any maximally distant window
   in the full recording overlapped the planned pause. No distance here
   establishes a change of speaker or certifies a seamless edit.
+
+#### Audit the paired excerpt boundaries
+
+Add `--audit-cuts` to the `korean-rejoin` report with `--voice-content`.
+It reconstructs the four original Built-in excerpt pairs and hashes
+each 16 s range from the saved marked section. It never creates media
+or submits a task. The two acoustic tracks come from the corresponding
+trimmed content. Convert cut positions back to that clock. A boundary
+outside observed coverage is unknown. A true source endpoint needs no
+artificial cut. Hold a cut if either track overlaps the 60 ms guard
+on either side or a 20 ms RMS bin there reaches −45 dBFS.
+
+Require both sides of a pair to clear. For middle excerpts the report
+also checks shifts up to one second in 20 ms steps, closest first,
+keeping the central 14 seconds and the full length. Ending excerpts
+stay fixed. A proposed shift cannot validate the old comparison.
+If no clear pair exists, omit the short comparison or assess the
+complete sections locally. These conservative controls cannot prove
+equivalent content, silence, listener acceptance or authorization to
+send clips.
 
 #### Korean listening packet and decoder traces
 

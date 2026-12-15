@@ -248,7 +248,9 @@ def _score(layout: store.Layout, pairs: list[tuple[Reading, Reading]], folder: P
             "summary": _summary(rows)}, counts, voices
 
 
-def run(layout: store.Layout, session: str, control: str, step: str, *, voice_content: str | None = None) -> dict:
+def run(layout: store.Layout, session: str, control: str, step: str, *, voice_content: str | None = None,
+        audit_cuts: bool = False) -> dict:
+    check(not audit_cuts or bool(voice_content))
     check(step in ("prepare", "score", "report") and (voice_content is None or step == "report"))
     folder = multimodal.session_dir(layout, session)
     home = layout.private / multimodal.validate_session_name(control)
@@ -281,6 +283,9 @@ def run(layout: store.Layout, session: str, control: str, step: str, *, voice_co
             check(identity(store.read_json(_file(target))["analysis"]) == identity(analysis))
         result = {**analysis["summary"], "runnerCounts": counts}
         if content is not None:
+            if audit_cuts:
+                from qc import korean_cuts
+                result["cuts"] = korean_cuts.audit(plan, pairs, content)
             result["voice"] = {"schema": "vocello.qc.korean-voice/1", "comparisonSHA256": identity(analysis),
                                "contentSHA256": identity(content.analysis), "neverGates": True,
                                "minimumPhoneFraction": speech_support.SCREEN["lowWindowPhoneFraction"],

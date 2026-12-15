@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-rejoin|korean-panel|speech-trace|text-influence|japanese-timing|japanese-pitch|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-sections|korean-rejoin|korean-panel|speech-trace|text-influence|japanese-timing|japanese-pitch|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -461,10 +461,14 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             _print_json(korean_panel.analyze(layout, args.original, args.run, args.control, args.secondary,
                                              args.step, args.session))
             return EXIT_OK
+        if args.action == "korean-sections":
+            from qc import korean_sections
+            _print_json(korean_sections.analyze(layout, args))
+            return EXIT_OK
         if args.action == "korean-rejoin":
             from qc import korean_rejoin
             _print_json(korean_rejoin.run(layout, args.session, args.control, args.step,
-                                          voice_content=args.voice_content))
+                                          voice_content=args.voice_content, audit_cuts=args.audit_cuts))
             return EXIT_OK
         if args.action == "korean-content":
             from qc import korean_content
@@ -844,11 +848,19 @@ def build_parser() -> argparse.ArgumentParser:
     content_mode.add_argument("--fill-missing", action="store_true", help="score two phone tracks on verified content spans")
     content_mode.add_argument("--sentences", choices=("scan", "score", "report"),
                               help="locate joined losses from cache, score all isolated sections once, or replay both")
+    sections = mm_actions.add_parser("korean-sections", help="bind delivered sections to independent local QC")
+    sections.add_argument("--session", required=True, help="verified korean-content session")
+    sections.add_argument("--control", required=True, help="same source as korean-block")
+    sections.add_argument("--step", choices=("prepare", "record", "report"), required=True)
+    sections.add_argument("--original", help="prepare only, original full-project QC run for the control block")
+    sections.add_argument("--noise", help="prepare only, original full-project QC run for the noise block")
+    sections.add_argument("--run", help="record or report only, separate korean-sections QC run")
     rejoin = mm_actions.add_parser("korean-rejoin", help="compare both section orders from matched Korean projects")
     rejoin.add_argument("--control", required=True, help="same verified source as korean-block")
     rejoin.add_argument("--session", required=True, help="fresh for prepare, reuse for score or report")
     rejoin.add_argument("--step", choices=("prepare", "score", "report"), required=True,
                         help="only score may run the local ASR and speaker models")
+    rejoin.add_argument("--audit-cuts", action="store_true", help="audit 16 s excerpt boundaries with --voice-content")
     rejoin.add_argument("--voice-content", metavar="CONTENT",
                         help="report only, compare voice windows using an existing korean-content session")
     trace = mm_actions.add_parser("speech-trace", help="prepare or verify a private optimized Mac decoder replay")

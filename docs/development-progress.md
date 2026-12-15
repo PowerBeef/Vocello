@@ -18,6 +18,29 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 15, 2026 · Retained Mac results
+
+- At `64cc0078` the standard local memory command saved its optimized
+  build receipt. `mac-memory-qualification-20261215-054911-4308e133`
+  passed memory qualification and the marking check. It matched both
+  11-take controls below. No history was published. The
+  [saved audio comparison](reference/telemetry-and-benchmarking.md#recheck-saved-mac-audio)
+  rechecked each run pair in under one second on this Mac. All 14
+  deliberate changes to a disposable copy of the evidence were rejected.
+  Missing receipts, different inputs and incompatible runs return 2.
+  A verified change in delivered audio or Fast QC returns 1.
+- Use `memoryObservations` to compare the two ways of recording Metal
+  allocation. On each 29-take run, sampling fell short on five takes
+  including three long Clone takes by 56 MiB. On all three 11-take
+  runs the two cold gaps were 11.17 and 11.70 MiB. In `4308e133`,
+  sampling also exceeded the engine reading on one take. Either series
+  can miss short allocations. Process footprint has separate accounting.
+  Keep existing thresholds, measured values and decisions.
+- Full Python checks for receipt capture passed 3,537 tests and 5,248
+  subtests with the host Japanese reader skip described below. Mac
+  deterministic suites passed again in `wAM82loh`. Independent listening
+  is next. Keep the phone free and the release on hold.
+
 ### December 15, 2026 · Mac work through `504544a3`
 
 - **Next step is independent listening.** Keep `R400-09` open. Use the

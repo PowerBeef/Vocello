@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-13
+reviewed: 2026-12-15
 summary: Codex setup, day-to-day commands, dependency policy, testing, CI, reviewer roles and the separate Antigravity integration.
 sourceOfTruth:
   - scripts/dev.sh
@@ -709,6 +709,7 @@ and local commands. No Antigravity Python runner or remote model is required for
 | Retained UI coverage | `scripts/dev.sh triage RUN_DIRECTORY --screenshots --json` | One-based positions group XCTest failures and the runner’s named failure captures together, including in older indexes. Exit 1 for missing, empty or unusable inventory. File presence alone cannot establish visual quality. |
 | Website layouts | `npm --prefix website run build` then `npm --prefix website run review:layouts` | Local Chromium captures at four sizes in ignored `website/.review/layouts/`. Keep the separate Chromium and WebKit acceptance suite. |
 | Historical benchmark | `scripts/dev.sh compare RUN --json` | Compatible baseline, build identity, cell counts and median changes. No publication. |
+| Saved Mac audio | [Compare two retained runs](telemetry-and-benchmarking.md#recheck-saved-mac-audio) using `pcm_identity.py compare-retained` | Check complete marked WAVs and Fast QC without synthesis. Inspect sampled and engine allocation peaks separately from footprint. |
 | Audio investigation | `scripts/dev.sh qc report --run RUN --summary` | Effective aggregate coverage. Use the strict gate separately and preserve its exit code. |
 
 Use the read-only profiles under `.codex/agents/` for Swift review and native triage. They share

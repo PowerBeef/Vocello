@@ -50,7 +50,8 @@ class RetainedAudioTests(unittest.TestCase):
         self.take: report.Record = dict(finishReason="completed", status="passed", memoryStatus="qualified",
                          generationID="test", mode="clone", modelID="test", modelIntegrityDigest="d" * 64,
                          seed=8, cell="fixture", length="medium", warmState="warm", thermalState="nominal",
-                         variant="speed", modelRevision="r", fixtureDigest="b" * 64, runtimeProfileSignature="t")
+                         variant="speed", modelRevision="r", fixtureDigest="b" * 64, runtimeProfileSignature="t",
+                         metrics=dict(peakGPUAllocatedMB=100, mlxPeakMB=150, peakPhysicalFootprintMB=60))
 
     def rendered(self, stamp="2026-01-01T01:00:00Z", pcm=b"\x01\x02"):
         data = _wav(stamp, pcm)
@@ -91,6 +92,19 @@ class RetainedAudioTests(unittest.TestCase):
         self.assertNotIn("private-value", out)
         self.assertEqual(json.loads(out)["differing"], [
             {"take": 2, "fields": ["pcm", "frames", "wav"]}, {"take": 3, "fields": ["codes", "chunks", "qc"]}])
+
+    def test_memory_maxima_are_separate_from_audio_and_gaps_use_each_take(self):
+        a = self.rendered()
+        b = replace(a, sampled_mib=200, engine_mib=160, footprint_mib=40)
+        code, out, _ = self.cli(("same", "old", [a, a]), ("same", "new", [a, b]))
+        self.assertEqual(code, 0)
+        memory = json.loads(out)["memoryObservations"]
+        self.assertEqual(memory["candidate"], {
+            "sampledAllocationPeakMiB": 200, "engineAllocationPeakMiB": 160, "sampledFootprintPeakMiB": 60,
+            "sampledBelowEngineTakes": 1, "sampledAboveEngineTakes": 1, "maximumSampledShortfallMiB": 50,
+        })
+        self.assertEqual(memory["baseline"]["sampledBelowEngineTakes"], 2)
+        self.assertEqual(report._memory([b])["maximumSampledShortfallMiB"], 0)
 
     def test_incompatible_missing_or_damaged_evidence_never_counts_as_difference(self):
         a = self.rendered()

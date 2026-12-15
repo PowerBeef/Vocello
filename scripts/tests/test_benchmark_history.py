@@ -1537,7 +1537,7 @@ class BenchmarkHistoryTests(unittest.TestCase):
         self.assertEqual(metrics["deliveryPairedProsodyEffect"], 5.0)
         self.assertEqual(metrics["deliveryProsodyEffect"], 10.0)
 
-    def test_sampled_peak_below_the_exact_mlx_peak_is_reported_not_fatal(self) -> None:
+    def test_sampled_peak_below_the_engine_observation_is_reported_not_fatal(self) -> None:
         record = record_fixture(
             run_id="peak-miss-fixture",
             takes=[generation_take(1), generation_take(2), generation_take(3)],
@@ -1558,7 +1558,11 @@ class BenchmarkHistoryTests(unittest.TestCase):
             "takeIndex": 1, "cell": missed["cell"], "metalGapMB": 200.0,
         }])
         self.assertEqual(summary["maximumGapMB"], 200.0)
-        self.assertIsNotNone(history.sampled_peak_warning(summary))
+        warning = history.sampled_peak_warning(summary) or ""
+        self.assertIn("engine's observed peak", warning)
+        self.assertIn("maximum 200.0 MB", warning)
+        self.assertIn("Process footprint is measured separately", warning)
+        self.assertNotIn("exact MLX", warning)
 
         clean = copy.deepcopy(record)
         clean["takes"][0]["metrics"]["peakGPUAllocatedMB"] = 2500.0

@@ -1280,12 +1280,11 @@ def _apply_peak_fidelity(
     graphics: list[float | None],
     generation_id: str,
 ) -> None:
-    """Measure the sampled peaks against the exact high-water marks (contract v2).
+    """Compare the sampled peaks with the engine and kernel readings (contract v2).
 
-    Metal-allocated memory is never below MLX's active memory, so a sampled
-    Metal peak below the exact per-request `mlxPeakMB` proves the sampler
-    missed the take's peak; `gpuPeakCaptureMissMB` says by how much (0 when it
-    caught it). When the sampler read the kernel's physical-footprint ledger,
+    gpuPeakCaptureMissMB measures the positive gap to mlxPeakMB. On Metal 4
+    that field records observed allocations. Zero gap does not guarantee
+    either series captured every allocation. For the kernel footprint ledger,
     its lifetime high-water mark is published beside the sampled peak: exact
     for the take when it rose inside the take's window, otherwise only an upper
     bound set earlier in the process. A ledger peak below a sampled footprint

@@ -1327,6 +1327,13 @@ allowing only the UTC creation timestamp to differ.
 | 1 | Comparable evidence differs. Inspect the one-based take positions and fields. `codes` compares counts only. |
 | 2 | Unsupported, incomplete or incompatible evidence. Keep failed and refused runs. Do not drop individual takes to get a result. |
 
+The separate `memoryObservations` block reports sampled Metal allocations,
+engine allocation observations and sampled process footprint in MiB. They
+can peak at different times and overlap. Never add them. The largest
+shortfall compares the two allocation readings **within each take**.
+The counts show how often either measurement was higher. This context
+does not enter the audio agreement test.
+
 This diagnostic cannot establish throughput, naturalness, intelligibility
 or perceived voice identity. For timing use `scripts/dev.sh compare` on
 recorded historical runs. For sample changes keep the registered RF-57
@@ -2138,8 +2145,12 @@ spread, rounded up to 8 MB, at least 16 MB). `--write` records them in the polic
 the run ID; a forced or emulated tier, or a record without its runtime policy, calibrates no gap
 bound. The maintainer commits the policy with the record.
 
-**Peak fidelity.** `gpuPeakCaptureMissMB` is how far the sampled Metal peak fell below the exact
-`mlxPeakMB` (0 when it caught it). When the sampler read the kernel ledgers (samplers since
+**Peak fidelity.** `gpuPeakCaptureMissMB` is the positive part of
+`mlxPeakMB - peakGPUAllocatedMB`. Metal 4 retains the legacy `mlxPeakMB`
+field for the highest allocation observed by the engine. Either set of
+observations can miss a short peak. Zero means that the sampler saw at
+least as much as the engine. The 3.x field recorded the MLX allocator's
+high-water mark. When the sampler read the kernel ledgers (samplers since
 2026-09-25, from the same `task_vm_info` call), `kernelPhysFootprintPeakMB` is the process-lifetime
 footprint high-water mark at the take's end: `kernelPhysFootprintPeakExact` is 1 when it rose inside
 the take, so it is the take's exact peak and `footprintPeakCaptureMissMB` is the sampled peak's

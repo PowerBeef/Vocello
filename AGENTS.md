@@ -156,9 +156,12 @@ scripts/dev.sh regen                     # refresh generated files when inputs c
 
 Replace `RUN` with a retained ID, `LANE` with the QC lane and `RUN_DIR` with a native run directory.
 Use the [testing runbook](docs/reference/testing-runbook.md) for lane prerequisites.
+Use [compare-retained](docs/reference/telemetry-and-benchmarking.md#recheck-saved-mac-audio)
+for two saved Mac audio runs of the same kind (11 memory or 29 engine takes).
 
 ```sh
 scripts/dev.sh compare RUN --json                     # optional --baseline EARLIER_RUN
+"$(python3 scripts/select_python.py)" scripts/pcm_identity.py compare-retained EARLIER_RUN RUN
 scripts/dev.sh qc report --run RUN --summary
 scripts/dev.sh qc multimodal plan --run RUN --limit 24
 scripts/dev.sh qc gate --lane LANE --run RUN --json

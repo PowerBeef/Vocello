@@ -99,6 +99,9 @@ class Take:
     codes: int
     chunks: int
     qc: str
+    sampled_mib: float
+    engine_mib: float
+    footprint_mib: float
     wav: bytes = field(repr=False)
 
 
@@ -140,7 +143,9 @@ def _take(take: Record, row: Record, path: Path, seed: int) -> Take:
                                     "fixtureDigest", "runtimeProfileSignature")},
         notes["deviceClass"], notes["samplingAlgorithmVersion"],
     ])
-    return Take(request, pcm, frames, codes, chunks, parity.digest(qc), data)
+    metrics = take["metrics"]
+    return Take(request, pcm, frames, codes, chunks, parity.digest(qc), metrics["peakGPUAllocatedMB"],
+                metrics["mlxPeakMB"], metrics["peakPhysicalFootprintMB"], data)
 
 
 def _replay(run_id: str) -> tuple[str, str, list[Take]]:
@@ -201,6 +206,18 @@ def _checked(label: str, run_id: str) -> tuple[str, str, list[Take]]:
         raise ComparisonError(f"{label} evidence is missing, unsupported or inconsistent") from None
 
 
+def _memory(takes: list[Take]) -> Record:
+    """Report independent maxima. Neither allocation series is a continuous peak or process charge."""
+    return {
+        "sampledAllocationPeakMiB": max(t.sampled_mib for t in takes),
+        "engineAllocationPeakMiB": max(t.engine_mib for t in takes),
+        "sampledFootprintPeakMiB": max(t.footprint_mib for t in takes),
+        "sampledBelowEngineTakes": sum(t.sampled_mib < t.engine_mib for t in takes),
+        "sampledAboveEngineTakes": sum(t.sampled_mib > t.engine_mib for t in takes),
+        "maximumSampledShortfallMiB": max(0.0, max(t.engine_mib - t.sampled_mib for t in takes)),
+    }
+
+
 def compare_runs(baseline: str, candidate: str) -> Record:
     """Identity on delivered takes only. No speed, RF-57, listening or promotion verdict."""
     if baseline == candidate:
@@ -228,4 +245,5 @@ def compare_runs(baseline: str, candidate: str) -> Record:
         "identical": not differences, "comparedTakes": len(left),
         "distinctCandidateOutputs": len({item.pcm for item in right}),
         "candidateFrames": sum(item.frames for item in right), "differing": differences,
+        "memoryObservations": {"baseline": _memory(left), "candidate": _memory(right)},
     }

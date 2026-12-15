@@ -599,7 +599,7 @@ METRIC_KEYS = {
     # Memory contract v2 (records since 2026-09-25): the longest unobserved gap
     # in the process's one memory series and the policy bound it met
     # (max(multiple x cadence, floor) at publication), the sampled Metal peak's shortfall
-    # against the exact MLX peak, and the kernel ledgers when the sampler read
+    # against the engine's observed allocation peak, and the kernel ledgers when the sampler read
     # them (a process-lifetime footprint high-water mark, 1 when it rose inside
     # the take so it is the take's exact peak, the sampled footprint's shortfall
     # against it, and the graphics-tagged footprint at the take's end).
@@ -4117,13 +4117,11 @@ def memory_contract_status(record: dict[str, Any]) -> str:
 
 
 def sampled_peak_misses(record: dict[str, Any]) -> dict[str, Any]:
-    """Takes whose sampled Metal peak sits below the exact MLX peak (audit #3).
+    """Compare sampled Metal allocation with the engine's recorded maximum.
 
-    `mlxPeakMB` is MLX's own allocator high-water mark, reset for every
-    request, and Metal-allocated memory is never below MLX's active memory.
-    A sampled `peakGPUAllocatedMB` below it therefore proves that the periodic
-    sampler missed the take's real peak. The footprint comparison is reported
-    beside it for context only. Read-only: records are never rewritten.
+    The legacy mlxPeakMB field contains the allocator high-water mark on
+    MLX and the largest observed allocator reading on Metal 4. The latter
+    can also miss a short peak. Process footprint has separate accounting.
     """
     compared = 0
     missed: list[dict[str, Any]] = []
@@ -4131,10 +4129,10 @@ def sampled_peak_misses(record: dict[str, Any]) -> dict[str, Any]:
     for take in record.get("takes", []):
         raw_metrics = take.get("metrics")
         metrics = raw_metrics if isinstance(raw_metrics, dict) else {}
-        exact = metrics.get("mlxPeakMB")
+        observed = metrics.get("mlxPeakMB")
         sampled = metrics.get("peakGPUAllocatedMB")
         if (
-            not isinstance(exact, (int, float)) or isinstance(exact, bool)
+            not isinstance(observed, (int, float)) or isinstance(observed, bool)
             or not isinstance(sampled, (int, float)) or isinstance(sampled, bool)
         ):
             continue
@@ -4142,10 +4140,10 @@ def sampled_peak_misses(record: dict[str, Any]) -> dict[str, Any]:
         footprint = metrics.get("peakPhysicalFootprintMB")
         if (
             isinstance(footprint, (int, float)) and not isinstance(footprint, bool)
-            and float(footprint) < float(exact)
+            and float(footprint) < float(observed)
         ):
             footprint_missed += 1
-        gap = float(exact) - float(sampled)
+        gap = float(observed) - float(sampled)
         if gap > 0:
             missed.append({
                 "takeIndex": take.get("takeIndex"),
@@ -4171,9 +4169,9 @@ def sampled_peak_warning(summary: dict[str, Any]) -> str | None:
         return None
     return (
         f"benchmark history: WARN: {summary['runID']}: {summary['missedTakeCount']} of "
-        f"{summary['comparedTakeCount']} takes sampled a Metal peak below the exact MLX peak "
-        f"(median gap {summary['medianGapMB']:.0f} MB, maximum {summary['maximumGapMB']:.0f} MB); "
-        "the sampled memory peaks understate those takes"
+        f"{summary['comparedTakeCount']} takes had a sampled Metal allocation peak below "
+        f"the engine's observed peak (median gap {summary['medianGapMB']:.1f} MB, "
+        f"maximum {summary['maximumGapMB']:.1f} MB). Process footprint is measured separately."
     )
 
 
@@ -4211,7 +4209,7 @@ def sampled_peak_report(records: list[tuple[Path, dict[str, Any]]]) -> dict[str,
 
 
 def print_sampled_peak_report(report: dict[str, Any]) -> None:
-    print("| Run | Kind | Platform | Takes | Metal peak missed | Median gap MB | Max gap MB |")
+    print("| Run | Kind | Platform | Takes | Sampled below engine peak | Median gap MB | Max gap MB |")
     print("|---|---|---|---:|---:|---:|---:|")
     for item in report["records"]:
         print(
@@ -4220,7 +4218,7 @@ def print_sampled_peak_report(report: dict[str, Any]) -> None:
             f"{item['medianGapMB']:.1f} | {item['maximumGapMB']:.1f} |"
         )
     print()
-    print("| Kind/platform | Records | Takes | Metal peak missed | Footprint below MLX peak | Median gap MB | Max gap MB |")
+    print("| Kind/platform | Records | Takes | Sampled below engine peak | Footprint below allocation | Median gap MB | Max gap MB |")
     print("|---|---:|---:|---:|---:|---:|---:|")
     for name, group in report["totals"].items():
         print(
@@ -4826,7 +4824,7 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
 
     peak_parser = subparsers.add_parser(
         "peak-miss-report",
-        help="read-only report of takes whose sampled Metal peak is below the exact MLX peak",
+        help="compare sampled Metal allocation with the engine's observed peak without changing records",
     )
     peak_parser.add_argument("--json", action="store_true", help="print the report as JSON")
 
@@ -4872,10 +4870,10 @@ def main(argv: list[str] | None = None) -> int:
                 if affected:
                     print(
                         f"benchmark history: WARN: {len(affected)} of {len(report['records'])} "
-                        f"memory-bearing records have takes whose sampled Metal peak is below the "
-                        f"exact MLX peak ({sum(item['missedTakeCount'] for item in affected)} of "
-                        f"{sum(item['comparedTakeCount'] for item in report['records'])} takes); "
-                        "see peak-miss-report",
+                        f"memory-bearing records have takes whose sampled Metal allocation peak is below "
+                        f"the engine's observed peak ({sum(item['missedTakeCount'] for item in affected)} of "
+                        f"{sum(item['comparedTakeCount'] for item in report['records'])} takes). "
+                        "See peak-miss-report.",
                         file=sys.stderr,
                     )
                 print(f"benchmark history: PASS ({len(records)} records)")

@@ -867,7 +867,7 @@ updated for RF-18. The upstream readings in the clone, loop and number rows were
   Generate and in the Mac batch sheet; also surfaced directly in the Mac and iOS UIs since `bb006502`),
   and `vocello` adds a `long_form_korean` warning. Explicit Korean requests receive the
   same caution. Even a completed section can diverge from the script while the voice
-  continues. Check each ending separately. See [segment replacement](long-form-generation.md#planning-and-execution-on-main)
+  continues. Check the whole segment, including its ending. See [segment replacement](long-form-generation.md#planning-and-execution-on-main)
   and the [paired Mac check](qc.md#does-a-missing-sentence-follow-the-recording).
   Korean single takes refuse far less often (Speed
   4 of 52 exploratory takes, Quality none). The iPhone's Korean long-form rate is not measured.

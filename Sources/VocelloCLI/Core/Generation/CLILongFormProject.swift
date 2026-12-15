@@ -101,7 +101,7 @@ public enum CLILongFormProject {
         guard !lines.isEmpty else { return }
         CLIPresenter.warn(
             "long_form_korean",
-            "Long Korean scripts may fail a quality check or skip words. Try shorter scripts and verify each segment's ending.",
+            "Long Korean scripts may fail a quality check or skip words. Try shorter scripts and check each segment against the text.",
             detail: namesLines ? ["lines": .array(lines.map { .integer($0 + 1) })] : nil
         )
     }

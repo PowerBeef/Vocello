@@ -17,7 +17,7 @@ import wave
 import quality_screen as screen
 from lib import quality_parity
 from qc import korean_block, korean_content, long_form_spans, models, multimodal, project_evidence
-from qc import runtime, store, text_coverage
+from qc import runtime, store
 from qc.speech_cache import Cache, check, identity, locked
 
 ARMS = (("control", 40), ("noise", 50))
@@ -173,17 +173,12 @@ def _verify_join(folder: Path, pair: tuple[Reading, Reading], join: dict, first:
 
 def _assess(take: dict, spans: list[long_form_spans.Span], outputs: dict) -> dict:
     """Use sentence boundaries from the plan, before ASR. Never cut an ASR transcript in half."""
-    coordinates = [[(s.start + a, s.start + b) for a, b in text_coverage.sentences(s.text, "korean")] for s in spans]
-    check(all(rows and rows[-1][1] == s.end for rows, s in zip(coordinates, spans, strict=True)))
-    regions = {f"{i}-{j}": span for i, rows in enumerate(coordinates) for j, span in enumerate(rows)}
-    result = text_coverage.compare(take["text"], "korean", take["seconds"], outputs, regions)
-    joint = result["joint"]
+    result, per_section = korean_content.sentence_alignment(take["text"], spans, take["seconds"], outputs)
     spread = screen.window_spread(outputs["speaker"])
-    check(joint and spread is not None and math.isfinite(spread))
+    check(spread is not None and math.isfinite(spread))
     sections = []
-    for i, rows in enumerate(coordinates):
-        counts = [joint[f"{i}-{j}"] for j in range(len(rows))]
-        sections.append({"sentences": len(rows), "last": counts[-1], "alerts": [
+    for counts in per_section:
+        sections.append({"sentences": len(counts), "last": counts[-1], "alerts": [
             {"sentence": j, **r} for j, r in enumerate(counts, 1) if korean_content.sentence_review(r) == "review"]})
     return {"sections": sections, "speakerWindowSpread": spread, "units": result["units"],
             "edits": {r: result["recognizers"][r]["edits"] for r in ("asrA", "asrB")},

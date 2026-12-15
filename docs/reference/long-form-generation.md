@@ -40,10 +40,14 @@ check and `vocello generate` use the same predicate:
    surface an upfront caution in both apps' UIs and emit `long_form_korean` in the CLI for both
    Auto-detected and explicit `--language korean` requests.
    Long Korean readings can also continue speaking while losing words.
-   Check each segment against the script, especially its final sentence.
-   Fast QC measures the signal and cannot verify the words. If only one
-   segment is affected in Studio, use the in-session replacement below
-   and check the new take. See the [paired Mac diagnostic](qc.md#does-a-missing-sentence-follow-the-recording).
+   Check each segment against the script, including its middle and end.
+   Fast QC measures the signal and cannot verify the words. In Studio,
+   if one saved segment diverges, use **Regenerate** on that row on Mac
+   or tap **Regenerate segment** and select the segment on iPhone.
+   Stay in the session and check the retake and its transitions.
+   Resume reuses completed segments. See the
+   [sentence check](qc.md#locate-a-missing-sentence) and
+   [paired Mac diagnostic](qc.md#does-a-missing-sentence-follow-the-recording).
 2. **Execution.** [`IOSLongFormProjectRunner`](../../Sources/iOS/Studio/IOSLongFormProject.swift)
    is shared by both apps. iOS and floor-tier Macs execute one streaming take per segment.
    On a mid- or high-memory Mac, `preferredParallelBatchSize` allows a group of two to four

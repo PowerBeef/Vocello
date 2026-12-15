@@ -365,7 +365,7 @@ final class CLIArgumentsTests: XCTestCase {
             }
             return try XCTUnwrap(capture.report).warnings
         }
-        let message = "Long Korean scripts may fail a quality check or skip words. Try shorter scripts and verify each segment's ending."
+        let message = "Long Korean scripts may fail a quality check or skip words. Try shorter scripts and check each segment against the text."
         XCTAssertEqual(try warnings(["기차는 새벽에 역을 떠났다."]), [CLIWarning(code: "long_form_korean", message: message, detail: nil)])
         XCTAssertEqual(
             try warnings(["The train left at dawn.", "기차는 새벽에 역을 떠났다.", "列車は夜明けに駅を出発した。"], namesLines: true),

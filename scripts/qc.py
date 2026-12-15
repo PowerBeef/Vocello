@@ -467,7 +467,8 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             return EXIT_OK
         if args.action == "korean-content":
             from qc import korean_content
-            _print_json(korean_content.analyze(layout, args.session, args.control, fill=args.fill_missing))
+            _print_json(korean_content.analyze(layout, args.session, args.control, fill=args.fill_missing,
+                                               sentences=args.sentences))
             return EXIT_OK
         if args.action == "review-shortcut":
             from qc import review_shortcut
@@ -826,7 +827,10 @@ def build_parser() -> argparse.ArgumentParser:
     content = mm_actions.add_parser("korean-content", help="check joined content within the phone models' limits")
     content.add_argument("--control", required=True, help="same verified source as korean-block")
     content.add_argument("--session", required=True)
-    content.add_argument("--fill-missing", action="store_true", help="score two phone tracks on verified content spans")
+    content_mode = content.add_mutually_exclusive_group()
+    content_mode.add_argument("--fill-missing", action="store_true", help="score two phone tracks on verified content spans")
+    content_mode.add_argument("--sentences", choices=("scan", "score", "report"),
+                              help="locate joined losses from cache, score all isolated sections once, or replay both")
     rejoin = mm_actions.add_parser("korean-rejoin", help="compare both section orders from matched Korean projects")
     rejoin.add_argument("--control", required=True, help="same verified source as korean-block")
     rejoin.add_argument("--session", required=True, help="fresh for prepare, reuse for score or report")

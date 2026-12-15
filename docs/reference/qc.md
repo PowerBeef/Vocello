@@ -1535,6 +1535,39 @@ can match on any minimum-edit alignment. Continued sound can still
 accompany a mismatch. Read both counts and their intersection.
 These review prompts have no human calibration or release authority.
 
+#### Locate a missing sentence
+
+After a verified `korean-content` run, use the same `CONTROL` and `CONTENT`
+for a quick review of all completed projects. `scan` uses the saved full
+recordings and both cached recognizers. It checks every sentence in each
+section, even when the project passes the whole-file content check. No
+matching alternate is required. Project, section and sentence numbers
+start at one within each named arm. Keep refused projects in the denominator
+of attempted projects and out of the delivered audio counts.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-content --control CONTROL --session CONTENT --sentences scan
+```
+
+For a separate check of recognition context, `score` runs both local ASR
+families on all eligible section clips between the original planned pauses.
+Use it once. This adds no synthesis or listening draw. `report` verifies the
+new private `sentences.json` from cache including the original content
+receipt. These steps are optional. They stay outside release checks.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-content --control CONTROL --session CONTENT --sentences score
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-content --control CONTROL --session CONTENT --sentences report
+```
+
+Each alert gives the number of normalized syllables neither recognizer
+could match in the whole recording and, when measured, in isolation.
+Check `both`, `onlyJoined`, `onlyIsolated` and `neither` separately. An
+over-limit clip contributes to `unavailable` even if its whole recording
+raised no alert. A mismatch can reflect substitutions, recognition errors
+or omissions. These numbers cannot establish how many words went missing.
+The original content receipt, frozen review rules and script stay intact.
+
 #### Does a missing sentence follow the recording?
 
 Use `korean-rejoin` for the existing two-section Korean block only.

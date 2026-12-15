@@ -315,6 +315,23 @@ use each warm take's worst sampled state. Warning and pressure totals
 include the cold take. A slowdown that coincides with higher thermal
 readings alone cannot establish its cause.
 
+Compare the same work across blocks using `meanDecodeMSPerGroup`. This
+divides elapsed decode time by emitted code groups. The first group comes
+from prefill and the final decode checks for EOS. The time includes waits
+and can overlap audio decoding. It is not a GPU kernel timer. CPU time,
+context switches and page faults cover the whole process during generation.
+Those per-group values are null for a block missing a counter. They overlap
+wall time. Only the wall and decode clocks enter the residual in
+`lastVsFirstMeanSeconds`.
+
+Use `decodeSensitivity` for planning. Compare the nearest-rank warm p95
+after 10, 20 and all 40 requests to see what a shorter check would miss.
+To find the maximum common decode multiplier at the 0.8 target, keep each
+take's other wall time unchanged. Sort the 40 allowable multipliers and use
+the third smallest, so at least 38 requests meet the target. Null means
+that even zero decode time would miss it. This calculation cannot predict
+a slower device, changing thermals, playback or a production gate.
+
 For the proposed lower tier, target warm p95 at or below 0.8 in repeated
 20–30 minute sessions and require positive playback margins. Check actual
 duration and code group counts before counting a session toward that target.

@@ -17,7 +17,7 @@ class EnduranceReportTests(unittest.TestCase):
     def setUp(self) -> None:
         # One slow cold take. The peak differs from the state at the end.
         self.summary = {
-            "sequenceSeconds": 1310, "audioSecondsPerTake": 50, "coldRTF": 1.8,
+            "sequenceSeconds": 1310, "audioSecondsPerTake": 50, "codesPerTake": 625, "coldRTF": 1.8,
             "warmP95RTF": .96, "warmMaximumRTF": 1.0, "pressureEvents": 2,
             "memoryWarningTakes": 1, "fastQCWarningTakes": 3,
             "perWarmRTF": [i / 50 for i in range(11, 51)],
@@ -27,6 +27,8 @@ class EnduranceReportTests(unittest.TestCase):
         self.takes = [
             {"durationSeconds": seconds, "generationID": "private-id", "metrics": {
                 "rtf": .01, "audioSeconds": 50, "decodeWallSeconds": seconds - 1, "ttfcMS": seconds * 20,
+                "generatedTokens": 625, "cpuUserSeconds": 1, "cpuSystemSeconds": .25,
+                "contextSwitches": 6250, "pageFaults": 12500,
                 "markingMS": seconds * 5, "prefillMS": seconds * 10,
                 "peakPhysicalFootprintMB": seconds + 300, "peakGPUAllocatedMB": 1900,
                 "minimumHeadroomMB": 6000 - seconds,
@@ -52,10 +54,50 @@ class EnduranceReportTests(unittest.TestCase):
         self.assertNotIn("fair", by_peak)
         self.assertEqual(by_peak["serious"]["count"], 20)
         self.assertAlmostEqual(by_peak["serious"]["medianRTF"], .81)
+        self.assertEqual(by_peak["serious"]["firstWarmIndex"], 21)
+        self.assertAlmostEqual(by_peak["serious"]["medianDecodeMSPerGroup"], 39.5 * 1000 / 625)
+        self.assertAlmostEqual(blocks[0]["meanDecodeMSPerGroup"], 14.5 * 1000 / 625)
+        self.assertAlmostEqual(blocks[0]["meanProcessCPUMSPerGroup"], 2)
+        self.assertEqual(blocks[0]["meanContextSwitchesPerGroup"], 10)
+        self.assertEqual(blocks[0]["meanPageFaultsPerGroup"], 20)
+        self.assertEqual(result["lastVsFirstMeanSeconds"], {"wall": 30, "decode": 30, "outsideDecode": 0})
+        budget = result["decodeSensitivity"]
+        self.assertAlmostEqual(budget["maximumUniformDecodeTimeMultiplier"], 39 / 47)
+        self.assertEqual(budget["atTargetAtCurrentSpeed"], 30)
+        self.assertEqual(budget["firstTenWarmP95RTF"], .4)
+        self.assertEqual(budget["firstTwentyWarmP95RTF"], .58)
         self.assertFalse(result["eligibleForPromotion"])
         for key in ("coldRTF", "pressureEvents", "fastQCWarningTakes", "memoryWarningTakes", "warmP95RTF"):
             self.assertEqual(result[key], self.summary[key])
         self.assertNotIn("private-id", json.dumps(result))
+
+    def test_decode_limit_reranks_individual_residuals_and_keeps_ties(self) -> None:
+        # The three 39s takes cross 40s before the two longer ones with a short decode interval.
+        walls = [30] * 35 + [39] * 3 + [39.5] * 2
+        durations = [10] * 35 + [20] * 3 + [1] * 2
+        result = report.decode_budget(walls, durations, 50)
+        limit = result["maximumUniformDecodeTimeMultiplier"]
+        self.assertAlmostEqual(limit, 1.05)
+        for scale, expected in ((limit, 40), (limit + .01, 37)):
+            self.assertEqual(sum(w - d + scale * d <= 40 for w, d in zip(walls, durations)), expected)
+        self.assertIsNone(report.decode_budget([45] * 40, [1] * 40, 50)["maximumUniformDecodeTimeMultiplier"])
+        self.assertEqual(report.decode_budget([45] * 40, [5] * 40, 50)["maximumUniformDecodeTimeMultiplier"], 0)
+
+    def test_rejects_different_work_or_inconsistent_counters(self) -> None:
+        for key, value in (("generatedTokens", 624), ("audioSeconds", 51), ("cpuUserSeconds", -1),
+                           ("contextSwitches", True), ("pageFaults", -1), ("decodeWallSeconds", 51)):
+            with self.subTest(key=key), patch.dict(self.takes[-1]["metrics"], {key: value}), self.assertRaises(ValueError):
+                report.breakdown(self.summary, self.takes)
+
+        del self.takes[-1]["metrics"]["pageFaults"]
+        self.takes[3]["metrics"]["cpuSystemSeconds"] = None
+        blocks = report.breakdown(self.summary, self.takes)["warmBlocks"]
+        self.assertIsNone(blocks[-1]["meanPageFaultsPerGroup"])
+        self.assertIsNone(blocks[0]["meanProcessCPUMSPerGroup"])
+        self.assertEqual(blocks[1]["meanProcessCPUMSPerGroup"], 2)
+        for key, value in (("codesPerTake", 0), ("warmP95RTF", .4), ("warmMaximumRTF", .4)):
+            with self.subTest(key=key), patch.dict(self.summary, {key: value}), self.assertRaises(ValueError):
+                report.breakdown(self.summary, self.takes)
 
     def test_rejects_missing_or_mismatched_timing_and_invalid_metrics(self) -> None:
         with self.assertRaises(ValueError):

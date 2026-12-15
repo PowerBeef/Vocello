@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from collections.abc import Sequence
 import json
 import math
 import re
@@ -153,11 +154,44 @@ def submission_gaps(submissions: list[Record]) -> Record:
     }
 
 
+def decode_budget(walls: Sequence[float], decode: Sequence[float], audio: float) -> Record:
+    """Vary just the measured decode interval. A different device need not scale this way."""
+    require(len(walls) == len(decode) == 40)
+    require(all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in [audio, *walls, *decode]))
+    target = 0.8
+    limits = []
+    for wall, duration in zip(walls, decode, strict=True):
+        require(duration <= wall)
+        # Preserve the residual of each *individual* request, including telemetry sync.
+        limits.append((target * audio - (wall - duration)) / duration)
+    # Keep at least 38 of 40 at target. The request at p95 can change as decode scales.
+    limit = sorted(limits)[2]
+    return {
+        "targetWarmP95RTF": target, "assumption": "constant-wall-time-outside-decode",
+        "maximumUniformDecodeTimeMultiplier": limit if limit >= 0 else None,
+        "atTargetAtCurrentSpeed": sum(wall <= target * audio for wall in walls),
+        "firstTenWarmP95RTF": sorted(walls[:10])[-1] / audio,
+        "firstTwentyWarmP95RTF": sorted(walls[:20])[-2] / audio,
+    }
+
+
 def breakdown(summary: Record, takes: list[Record]) -> Record:
     # Endurance uses wall time including sync. Engine-only RTF excludes some of that time.
     ratios = summary["perWarmRTF"]
     peaks = summary["perTakeWorstThermal"][1:]
     require(len(ratios) == len(peaks) == len(takes) - 1 == 40)
+    codes = summary["codesPerTake"]
+    audio = summary["audioSecondsPerTake"]
+    require(type(codes) is int and codes > 0)
+    require(all(take["metrics"]["generatedTokens"] == codes
+                and math.isclose(take["metrics"]["audioSeconds"], audio, abs_tol=1 / 24000)
+                for take in takes))
+    require(all(peak in ("nominal", "fair", "serious") for peak in peaks))
+    walls = [take["durationSeconds"] for take in takes[1:]]
+    decode = [take["metrics"]["decodeWallSeconds"] for take in takes[1:]]
+    budget = decode_budget(walls, decode, audio)
+    require(math.isclose(sorted(ratios)[37], summary["warmP95RTF"])
+            and math.isclose(max(ratios), summary["warmMaximumRTF"]))
     blocks = []
     for start in range(0, 40, 10):
         group = takes[start + 1:start + 11]
@@ -170,12 +204,23 @@ def breakdown(summary: Record, takes: list[Record]) -> Record:
             require(all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in data))
             return data
 
+        def per_group(*keys: str, scale: float = 1) -> float | None:
+            # Some older captures have no process counters. Never impute a zero or
+            # silently change the sample to the subset with measurements.
+            if any(t["metrics"].get(key) is None for t in group for key in keys):
+                return None
+            return scale * sum(mean(values(key)) for key in keys) / codes
+
         blocks.append({
             "firstWarmIndex": start + 1, "lastWarmIndex": start + 10,
             "worstThermalCounts": dict(Counter(peaks[start:start + 10])),
             "meanRTF": mean(rtfs), "maxRTF": max(rtfs),
             "meanWallSeconds": mean(take["durationSeconds"] for take in group),
             "meanDecodeSeconds": mean(values("decodeWallSeconds")), "meanTTFCMS": mean(values("ttfcMS")),
+            "meanDecodeMSPerGroup": 1000 * mean(values("decodeWallSeconds")) / codes,
+            "meanProcessCPUMSPerGroup": per_group("cpuUserSeconds", "cpuSystemSeconds", scale=1000),
+            "meanContextSwitchesPerGroup": per_group("contextSwitches"),
+            "meanPageFaultsPerGroup": per_group("pageFaults"),
             "meanPrefillMS": mean(values("prefillMS")), "meanMarkingMS": mean(values("markingMS")),
             "meanPeakFootprintMiB": mean(values("peakPhysicalFootprintMB")),
             "meanPeakGPUAllocatedMiB": mean(values("peakGPUAllocatedMB")),
@@ -183,16 +228,24 @@ def breakdown(summary: Record, takes: list[Record]) -> Record:
         })
     by_peak = {}
     for state in ("nominal", "fair", "serious"):
-        selected = [rtf for rtf, peak in zip(ratios, peaks, strict=True) if peak == state]
-        if selected:
-            by_peak[state] = {"count": len(selected), "medianRTF": median(selected)}
+        indices = [i for i, peak in enumerate(peaks) if peak == state]
+        if indices:
+            by_peak[state] = {
+                "count": len(indices), "firstWarmIndex": indices[0] + 1,
+                "medianRTF": median(ratios[i] for i in indices),
+                "medianDecodeMSPerGroup": 1000 * median(decode[i] for i in indices) / codes,
+            }
+    wall_delta = blocks[-1]["meanWallSeconds"] - blocks[0]["meanWallSeconds"]
+    decode_delta = blocks[-1]["meanDecodeSeconds"] - blocks[0]["meanDecodeSeconds"]
     return {
         "schemaVersion": 1, "scope": "headless-engine-only", "eligibleForPromotion": False,
         **{key: summary[key] for key in (
             "sequenceSeconds", "audioSecondsPerTake", "coldRTF", "warmP95RTF", "warmMaximumRTF",
             "memoryWarningTakes", "pressureEvents", "fastQCWarningTakes",
         )},
-        "warmBlocks": blocks, "warmByWorstThermal": by_peak,
+        "warmBlocks": blocks, "warmByWorstThermal": by_peak, "codesPerTake": codes,
+        "lastVsFirstMeanSeconds": {"wall": wall_delta, "decode": decode_delta, "outsideDecode": wall_delta - decode_delta},
+        "decodeSensitivity": budget,
         "lastVsFirstMeanRTFPercent": 100 * (blocks[-1]["meanRTF"] / blocks[0]["meanRTF"] - 1),
     }
 

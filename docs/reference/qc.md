@@ -679,6 +679,18 @@ turn a missing measurement into a pass to stay within a budget.
 | Release candidate | Check the roadmap gate, exact commit, builds, CI and physical device evidence | Complete all required checks, including any missing source-bound evidence. | 1–3 hours planning target, unverified |
 | New model, evaluator or calibration | Separate characterization with a fresh scoring identity where applicable | Refit on disjoint controls and qualify independently before claiming coverage. | Budget separately |
 
+When a recording is already available, start with the smallest matching
+replay. See the [current checkpoint](../development-progress.md#resume-now)
+for the verified session and run IDs. Replays use the stored evidence
+on a clean checkout. No model download, generation or listening is needed.
+
+| Saved evidence | First replay | Follow-up |
+| --- | --- | --- |
+| Korean long take | [Scan every sentence](#locate-a-missing-sentence) | [Compare phoneme warnings with the scan](#recover-missing-section-inputs-for-offline-qc) using `--step triage`. Check the [voice across a replacement](#check-the-voice-across-a-replacement) separately. |
+| Korean or Japanese decoder history | [Recheck sensitivity to the input text](#measure-sensitivity-to-a-sentence-using-fixed-audio-codes) with `--step report --peaks` | Save the optimized native fixture for new probes. |
+| Slow Japanese reading | [Separate quiet and recognized intervals](#account-for-elapsed-time-in-japanese-readings) | [Inspect the extra sound](#check-unassigned-japanese-audio-for-voicing) on the saved pitch run. |
+| Same-speaker Clone alternatives | [Recheck reference choices](#same-speaker-reference-comparison) with `--choices` | Compare recognition errors, refusals and speaker similarity on the same requests. |
+
 ### Triage retained coverage
 
 Read the summary and strict gate for each `quality-screen` run first. Pass

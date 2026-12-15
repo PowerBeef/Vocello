@@ -18,6 +18,94 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 15, 2026 · Speech diagnostics and the six-commit push
+
+- **Resume from this checkpoint.** Xcode 27.3, Metal and the matching
+  iOS platform are ready on this Mac. CI still pins 27.2. The local
+  check through `a6c3d443` passed in 247 s including the unsigned
+  device build. Only the six approved commits through that revision
+  reached `origin/main`. [CI 49594651636](https://github.com/PowerBeef/Vocello/actions/runs/49594651636)
+  passed all required jobs. The site job was skipped. Keep later
+  work local. This follow-up used no iPhone, playback or hosted
+  audio evaluation. Samples and product defaults stayed unchanged.
+  Open the private aggregate at
+  `build/private/qc/speech-priorities-dec15-01/Vocello-speech-quality.html`.
+- **[Text sensitivity](reference/qc.md#measure-sensitivity-to-a-sentence-using-fixed-audio-codes).**
+  At `4721bd9f` the optimized Mac tests `GeQ5t6Mr` and `c7HyCDXp`
+  matched the original statistics and repeat predictions to EOS.
+  Replay `text-influence --step report --peaks` on
+  `ko-influence-dec15-01` and `ja-influence-dec15-01`. The 27 histories
+  cover 11,209 fixed codec frames. Eight Korean histories matched
+  saved sections. One reconstructed a stopped attempt. Keep the
+  original refusals. The two native tests took about 15 and 2 minutes.
+  Reuse the saved measurements for reports. No speech was sampled.
+- **Korean.** In Control 5 the last three sentences barely responded
+  to the reversed interior text tokens. Peak four-second variation was
+  0.009 / 0.016 / 0.006 against 0.474 / 0.469 / 0.432 for the
+  same text from a refused project. In Noise 4 the final sentence
+  reached 0.172 against 0.453–0.500. In Control 2 sentence 6 peaked
+  near its comparison over two seconds but the eight-second mean
+  fell from 0.360 to 0.174. Two alerts still ranked first in the
+  estimated speech interval. Do not use this probe to accept text
+  or infer a cause. Keep the [sentence scan](reference/qc.md#locate-a-missing-sentence)
+  and voice comparison below. All five noise guards failed. No reset.
+- **[Japanese](reference/qc.md#account-for-elapsed-time-in-japanese-readings).**
+  At `aeb20938` compare the actual speaker, including the length
+  controls with different script labels. Of 72 transcriptions 70
+  had usable readings. In the two slow draws the extra 12.76 s on
+  average included 4.62 s below −55 dBFS and 7.29 s louder with
+  neither track identifying a phoneme. In `5e503226`, the two
+  [pitch trackers](reference/qc.md#check-unassigned-japanese-audio-for-voicing)
+  agreed on 5.64 extra seconds of that louder sound. Eight fresh
+  draws showed a median difference of 0.06 s. The two separate
+  sentence recordings at each original seed reduced both phoneme
+  edit counts before joining. Separating one 3.2.1 draw made it
+  worse. No automatic split or time correction. Recheck
+  `japanese-pitch-20261215-172526-c92f` in the same session.
+  The gate returned 4. Japanese has no qualified control set.
+- **[Clone](reference/qc.md#same-speaker-reference-comparison).**
+  At `6b33bab5` append `--choices` to the saved `clone-speaker`
+  report. The input rule changed two of three speakers, bringing
+  severe outcomes from 6/8 to 2/8. Similarity to the common reference
+  fell for 2/7 shared targets and 2/6 controls. Of 48 original
+  references, seven raised input concerns. Just one of the seven
+  accounted for three of the six severe outcomes in 384 attempts.
+  The other three outcomes passed input checks. Keep the original choice.
+  The other 45 references lack matched alternatives. Both the source
+  and output gates returned 4.
+- **[Section checks](reference/qc.md#recover-missing-section-inputs-for-offline-qc).**
+  Use `korean-reset-dec14-01`, `joined-korean-dec14-01` and
+  `korean-sections-20261215-174317-1d85`. At `b885434b`, 25.7 minutes
+  of retained audio took 6 min 4 s to score with both ASR and phoneme
+  tracks cached. The speaker model used 307 s. All 22 sections had
+  complete phoneme and rate inputs. Both original project runs
+  still return 2. The new section gate returns 4 with no execution
+  errors. The slices lack their own stop decision, and the pause
+  check has no qualified boundary.
+- **Fast path at `433cfb62`.** Replay `--step report` in about 3 s.
+  Use `--step triage` on the same run for the 3.3 s sentence comparison.
+  Only the three sections with alerts triggered phoneme warnings.
+  Control 2 and Noise 4 showed poor matches at 34.34–38.92 s and
+  67.86–82.66 s within their sections. Control 5 had a 34.6% phoneme
+  deletion rate. All 22 passed rate and overall transcription checks.
+  This small sample cannot qualify a threshold. The five-role run
+  `korean-sections-20261215-174543-e6e8` took 31 s on cache hits.
+  A separate cache-only replay without pitch and speaker results
+  preserved all 66 decisions on these three checks. The full
+  verifier rejected the reduced evidence as intended.
+- **[Excerpt cuts](reference/qc.md#audit-the-paired-excerpt-boundaries).**
+  Add `--audit-cuts` to the voice comparison below. Seven of eight
+  16 s excerpts had speech or high energy near a cut. None of
+  the four pairs cleared in both recordings. Keeping every sample
+  and extending into quiet gaps gave equal lengths for projects
+  4 and 7 only (16.80 and 17.34 s). No new media was submitted.
+  Keep the earlier preferences exploratory.
+- **Next.** Keep the generation settings, voice choices and hardware
+  floor unchanged. Keep all 144 reserved texts sealed and the nine
+  ballots blank. The [physical device checks](reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment)
+  and other `R400-09` qualifications remain open. No further push,
+  tag, TestFlight or release. Stable stays at 3.2.1.
+
 ### December 15, 2026 · Korean long-form speech
 
 - **Start with the [sentence scan](reference/qc.md#locate-a-missing-sentence).**
@@ -98,11 +186,8 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   on the Mac in `sbf6hnzI`. The voice change passed 1,131 Python tests
   and 2,136 subtests. The locked ONNX runtime passed all three Japanese
   reading checks including the one skipped by the host.
-- **Next.** The generic iOS compile is blocked on the matching iOS 27.3
-  component. Download approval is pending. After installation check the
-  [platform inventory](reference/ios-device-testing.md#host-toolchain-prerequisite)
-  and run `scripts/dev.sh check --since eb2d0919`. No phone is needed.
-  Keep `R400-09` open. No push, tag or release. Stable stays at 3.2.1.
+- **Follow-up.** The iOS 27.3 installation, generic compile and CI
+  results are recorded in the checkpoint above.
 
 ### December 15, 2026 · Model listening pilot
 

@@ -109,19 +109,19 @@ version. `config/roadmap.json` and `config/roadmap-archive.json` own work (`road
   (`qwenvoice_production_model_catalog.json` + `config/model-artifact-receipts.json`) pin exact
   sizes and SHA-256 digests (`PowerBeef02/*-hybrid-attn`, reused unchanged across 3.1, 3.2.x and
   4.0); hosts download, verify, then atomically activate.
-- **Audio quality.** Fast QC gates takes. Offline [QC v2](docs/reference/qc.md) reports
-  diagnostics. Preserve strict `gate` exits of `0` assessed pass, `1` fail, `2` error, `3` warn
-  and `4` `NOT_ASSESSED`. A report command's success says nothing about the gate.
-  RF-72 v1 Gemini receipts are historical. Use [local review](docs/reference/qc.md#local-review-loop)
-  for bounded development checks. Advisory v2 stays outside Fast QC and `SCORING_SOURCES`.
-  For [Mac speech comparisons](docs/reference/qc.md#acoustic-phoneme-comparison)
-  replay retained evidence first. Keep [reserved text](docs/reference/qc.md#reserve-new-text-before-scoring)
-  out of development draws. These are optional diagnostics outside release checks.
-  Block personal audio. Never substitute a Codex judgment for its receipts or claim human
-  listening from automated scores. See [Audio QA](docs/reference/tooling-and-evidence.md).
-  For an exact Metal 4 comparison, [verified score reuse](docs/reference/qc.md#exact-metal-4-comparisons)
-  avoids rerunning evaluators on unchanged audio. Regenerate every candidate take.
-  Scope release evidence with [the testing runbook](docs/reference/testing-runbook.md#keep-the-feedback-loop-short).
+- **Audio quality.** Fast QC gates takes. [Offline QC](docs/reference/qc.md) is diagnostic.
+  Check `gate` separately from reports. Preserve exits `0` assessed pass, `1` fail, `2` error,
+  `3` warn and `4` `NOT_ASSESSED`. Section results cannot qualify a join or whole file.
+  RF-72 v1 Gemini receipts are historical. Keep advisory v2 outside Fast QC and `SCORING_SOURCES`.
+  For [local review](docs/reference/qc.md#local-review-loop) and
+  [Mac comparisons](docs/reference/qc.md#acoustic-phoneme-comparison),
+  [replay saved evidence first](docs/reference/qc.md#choose-the-smallest-audio-check).
+  These checks are optional. Keep [reserved texts](docs/reference/qc.md#reserve-new-text-before-scoring)
+  out of development draws. Block personal audio.
+  Codex judgments cannot replace [receipts](docs/reference/tooling-and-evidence.md).
+  Never count automated judgments as human listening. Regenerate every candidate take.
+  [Reuse scores](docs/reference/qc.md#exact-metal-4-comparisons) only for verified exact matches.
+  Scope [release checks](docs/reference/testing-runbook.md#keep-the-feedback-loop-short) separately.
 - **Website** (`website/`): React 19 + Vite SSR/prerender, Playwright acceptance, Vercel Git deploy
   (`website/AGENTS.md`).
 

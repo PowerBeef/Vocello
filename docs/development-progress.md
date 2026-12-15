@@ -20,7 +20,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 14, 2026 · `R400-09` remains in flight
 
-- **Next step is independent listening.** Begin with Korean endings,
+- **Independent listening remains open.** Use the
+  [private player](reference/qc.md#private-listening-player) at `bf3bae97`.
+  Each of nine first-pass slots verified offline at `d0bfa47a`. No votes
+  were cast. Playback starts only on request at 5% player volume. Budget
+  about nine minutes of audio across all three first passes, plus scoring
+  and repeats. Start with Korean endings,
   then Japanese and French, then the Clone mode comparison. Three
   independent blind ballots per packet are still blank. Keep the keys,
   scripts and scores hidden. Only after the first three votes per item
@@ -29,6 +34,34 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   No release or push. The last push at `a6da687e` has incomplete CI
   (`49407554045`). Do not rerun it without authorization. No phone
   is needed until a Mac candidate clears a separate quality screen.
+- **Korean and Japanese traces.** `mac-core-20261214-232438-Nv8l0eEG`
+  added four Korean replays (`endings-trace-dec14-01`). All four matched
+  their marked originals and both decoder schedules. The two Korean
+  endings flagged for listening differ. The first had a quiet stretch
+  with only three lead codes in 50 frames. The other had 33/36 final
+  units unmatched on separate section scoring but recognized phones
+  within a second of the end. The earlier 32/36 used the joined context.
+  Do not use a silence-only fix. In `speech-dynamics`, median extra time
+  on the two Japanese outliers was 12.76 s, of which 4.62 s was extra
+  time below −55 dBFS. The eight fresh draws had medians of +0.32 s and
+  −0.01 s respectively. No inference change.
+- **Same-speaker recordings.** At `113e9772`, `clone-speaker-dec14-01`
+  repeated the original 21 outcomes and delivered all 14 alternatives.
+  Severe screen outcomes fell from 6/8 to 2/8 on targets and stayed 0/6
+  on controls. Both recognizers still identified the source language on
+  one French target across two seeds and both recordings. Similarity
+  against a third recording fell for 2/7 matched targets and 4/6 controls.
+  Keep the original choice. Reuse `clone-source-20261215-044028-cea2`
+  and `clone-speaker-20261215-044647-b512` with the saved references
+  below. Both gates returned 4. The latter had 75/189 required decisions
+  incomplete and no runner errors.
+- **Review workload.** At `d0bfa47a`, `review-cost` selected 3/821 held-out
+  recordings from 302 speakers and 3/336 generated takes in the two Mac
+  screens. These are review counts. There were no Japanese controls or
+  new eligible check speakers in the installed corpora. Korean pause
+  alerts had a 6.14% upper bound on 115 checks. Leave calibration open.
+  The local aggregate is in
+  `build/private/qc/voice-analysis-dec14-01/Vocello-Mac-followup.html`.
 - **Matched Clone comparison completed.** The optimized CLI at `b2f9760c`
   rechecked the 192-pair pilot and reproduced all 21 selected outcomes
   including the refusal. In `isolation-dec14-01`, 51 attempts included

@@ -12,6 +12,7 @@ sourceOfTruth:
   - scripts/qc/multimodal_audio.py
   - scripts/qc/review_contract.py
   - scripts/qc/review_queue.py
+  - scripts/qc/review_content.py
   - scripts/qc/review_shortcut.py
   - scripts/qc/review_coverage.py
   - scripts/qc/review_panel.py
@@ -1078,6 +1079,35 @@ scripts/dev.sh qc multimodal prepare --run RUN --controls-run CONTROLS --session
 scripts/dev.sh qc multimodal ballots --session SESSION
 scripts/dev.sh qc multimodal panel --session SESSION
 ```
+
+To check what the listening draw covers, use a clean checkout after the
+lead-only check. Supply the same seed, budget and optional controls as
+the original plan. This reads current cached recognition and adds a
+`contentCheck` summary. It neither stages media nor changes the draw.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal plan --run RUN --limit 24 --seed 0 --content-check
+```
+
+The historical screen keeps its original counts. For this additional
+check, a capped transcript stays separate even if it contains words.
+Missing, empty, out-of-range or oversized comparisons are unavailable.
+With two usable readings, compare full edit rates including substitutions
+at the existing 50% screen boundary. `split` means only one reaches it.
+Two available off-target language labels can disagree with each other.
+For multi-sentence Korean, the last-sentence check can also call for
+review below the whole-file boundary. Keep the assembled section analysis
+for long projects. A final sentence cannot reveal every earlier loss.
+
+`reviewUnion` counts each non-control source row once across high errors
+from both families, capped or unavailable recognition, two off-target
+labels and the Korean ending trigger. A split alone stays separate.
+`selected` counts exact source tokens in the draw. `contentPass` counts
+the original content detector's passes. `noWarnOrFail` includes rows
+with advisory flags alone. These counts estimate listening workload.
+They cannot replace the gate, estimate human errors or waive a check.
+The private Korean and Clone experiments have separate verified replay
+commands below. Keep the standard plan's source restrictions in place.
 
 - The default development budget is 24 unique PCM sources. With a separate
   `--controls-run`, two slots go to language-eligible control recordings. The

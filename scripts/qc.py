@@ -502,7 +502,11 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             _print_json(review_bridge.preflight(layout, args.session, japanese=args.japanese))
             return EXIT_OK
         if args.action == "plan":
-            _print_json(review_queue.plan(layout, args.run, args.limit, args.seed, args.controls_run)["summary"])
+            if args.content_check:
+                from qc import review_content
+                _print_json(review_content.plan(layout, args.run, args.limit, args.seed, args.controls_run))
+            else:
+                _print_json(review_queue.plan(layout, args.run, args.limit, args.seed, args.controls_run)["summary"])
             return EXIT_OK
         if args.action == "prepare":
             result = multimodal.prepare_qc_run(
@@ -835,6 +839,8 @@ def build_parser() -> argparse.ArgumentParser:
     for command in (mm_bridge, mm_render):
         command.add_argument("--japanese", action="store_true", help="use the frozen Japanese follow-up only")
     mm_plan = mm_actions.add_parser("plan", help="summarize a local review queue without staging or model calls")
+    mm_plan.add_argument("--content-check", action="store_true",
+                         help="compare the unchanged listening draw with both cached recognizers")
     mm_plan.add_argument("--run", required=True)
     mm_plan.add_argument("--limit", type=int, default=24)
     mm_plan.add_argument("--seed", type=int, default=0)

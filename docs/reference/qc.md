@@ -20,6 +20,7 @@ sourceOfTruth:
   - scripts/qc/bridge_render.py
   - scripts/qc/project_evidence.py
   - scripts/qc/korean_block.py
+  - scripts/qc/korean_content.py
   - scripts/qc/speech_trace.py
   - Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift
   - scripts/qc/bridge_analysis.py
@@ -1371,6 +1372,30 @@ sample change. This section replays the unchanged inputs only.
 ```sh
 QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-block --control CONTROL
 ```
+
+One phone recognizer rejects inputs longer than 120 seconds. Do not run
+it on the joined project if it exceeds that limit. After a verified
+Korean block, use `korean-content` to evaluate the delivered PCM between
+planned pauses. Run with `--fill-missing` only once on a fresh session
+after the lead-only checks. Omit the flag for a read-only replay.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-content --control CONTROL --session CONTENT --fill-missing
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-content --control CONTROL --session CONTENT
+```
+
+The diagnostic verifies every slice against the final PCM, preserves
+the exact frame offsets and applies the same terminal review rule to
+the full-project ASR alignment with the two local acoustic tracks. A
+single content range over 120 seconds stays unavailable. The shorter
+acoustic context can change recognition. Keep the full-file errors,
+original refusals, warning counts and strict gate separate.
+
+The separate last-sentence screen flags at least eight normalized
+units covering at least half the sentence that neither recognizer
+can match on any minimum-edit alignment. Continued sound can still
+accompany a mismatch. Read both counts and their intersection.
+These review prompts have no human calibration or release authority.
 
 The opt-in optimized test captures the five Korean segments and eighteen
 Japanese cases from these frozen Mac comparisons. It needs a clean

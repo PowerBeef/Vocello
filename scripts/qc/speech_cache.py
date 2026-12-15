@@ -23,9 +23,9 @@ def identity(value: object) -> str:
 
 
 @contextmanager
-def locked(layout: store.Layout) -> Iterator[str]:
+def locked(layout: store.Layout, *, operation: str = "cache-only") -> Iterator[str]:
     try:
-        with screen.screen_host("cache-only"), runtime.run_lock(layout):
+        with screen.screen_host(operation), runtime.run_lock(layout):
             head = screen.git_value("rev-parse", "HEAD")
             check(bool(head) and not screen.git_value("status", "--porcelain"))
             yield head
@@ -53,7 +53,8 @@ class Cache:
         files = ("flags.json", "features.json", "takes.json")
         check(all(not (folder / name).is_symlink() for name in files))
         flags, _, _, current, effective = lanes._load_run(self.layout, run, lane)
-        check(current and not flags["errors"] and not str(effective.get("reason", "")).startswith("stale"))
+        check(current and not flags["errors"] and flags.get("assessment", {}).get("runnerFailures") == []
+              and not str(effective.get("reason", "")).startswith("stale"))
         for role, info in self.runners.items():
             recorded = flags["modelIdentities"][role]
             check(recorded["available"] is True and all(recorded[key] == value for key, value in info.items()))

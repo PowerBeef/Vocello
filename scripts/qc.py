@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|speech-trace|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|speech-trace|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -435,6 +435,10 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             from qc import bridge_panel
             _print_json(bridge_panel.run(layout, args.original, args.followup, args.step, args.session))
             return EXIT_OK
+        if args.action == "korean-content":
+            from qc import korean_content
+            _print_json(korean_content.analyze(layout, args.session, args.control, fill=args.fill_missing))
+            return EXIT_OK
         if args.action == "korean-block":
             from qc import korean_block
             _print_json(korean_block.analyze(layout, args.control, record=args.record))
@@ -743,6 +747,10 @@ def build_parser() -> argparse.ArgumentParser:
     block = mm_actions.add_parser("korean-block", help="bind every Korean terminal and the joined ASR scores")
     block.add_argument("--control", required=True, help="private name containing blocks 40 and 50")
     block.add_argument("--record", action="store_true", help="save one immutable local replay")
+    content = mm_actions.add_parser("korean-content", help="check joined content within the phone models' limits")
+    content.add_argument("--control", required=True, help="same verified source as korean-block")
+    content.add_argument("--session", required=True)
+    content.add_argument("--fill-missing", action="store_true", help="score two phone tracks on verified content spans")
     trace = mm_actions.add_parser("speech-trace", help="prepare or verify a private optimized Mac decoder replay")
     trace.add_argument("--session", required=True)
     trace.add_argument("--step", choices=("prepare", "index", "report"), required=True)

@@ -8,12 +8,64 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import wave
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from qc import korean_block as block, long_form_spans, multimodal, store  # noqa: E402
+from qc import korean_content as content, speech_support  # noqa: E402
+
+
+class AssembledContentTests(unittest.TestCase):
+    def test_aborted_run_cannot_supply_cached_evidence_even_if_the_files_exist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = store.Layout(Path(tmp).resolve())
+            cache = object.__new__(content.Cache)
+            cache.layout = layout
+            for assessment in ({}, {"runnerFailures": [{"role": "phones", "reason": "runner-failed"}]}):
+                flags = {"errors": [], "assessment": assessment}
+                with mock.patch("qc.lanes._load_run", return_value=(flags, {}, {}, True, {})), \
+                        self.assertRaises(multimodal.MultimodalError):
+                    cache.retained("run", "korean")
+
+    def test_exact_bytes_bound_to_a_content_range_not_an_inserted_pause(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            full, clip = home / "full.wav", home / "part.wav"
+            raw = bytes([1, 2, 0, 0, 3, 4, 5, 6, 0, 0])
+            with wave.open(str(full), "wb") as writer:
+                writer.setparams((1, 2, 24000, 0, "NONE", ""))
+                writer.writeframes(raw)
+            content._slice(full, 2, 4, clip, create=True)
+            content._slice(full, 2, 4, clip, create=False)
+            with wave.open(str(clip), "rb") as reader:
+                self.assertEqual(reader.readframes(2), raw[4:8])
+            with self.assertRaises(FileExistsError):
+                content._slice(full, 2, 4, clip, create=True)
+            for a, b in ((1, 3), (2, 6), (0, content.MAX_FRAMES + 1), (0, 0)):
+                with self.assertRaises(multimodal.MultimodalError):
+                    content._slice(full, a, b, clip, create=False)
+            clip.unlink()
+            clip.symlink_to(full)
+            with self.assertRaises(multimodal.MultimodalError):
+                content._slice(full, 0, 5, clip, create=False)
+
+    def test_support_requires_both_tracks_and_the_same_terminal_span(self):
+        last = {"unmatchedBoth": 16, "units": 18}
+        tracks = {"phones": {"tailSeconds": 6.0}, "phonesB": {"tailSeconds": 7.0}}
+        regions = {"lastSentence": last, "lastThree": last}
+        self.assertEqual(speech_support.ending(tracks, regions), "review")
+        self.assertEqual(speech_support.ending({"phones": tracks["phones"]}, regions), "unavailable")
+        self.assertEqual(speech_support.ending(tracks, dict(regions, lastThree=None)), "unavailable")
+        self.assertEqual(speech_support.ending(tracks, dict(regions, lastThree=dict(last, units=96))), "noTrigger")
+        self.assertEqual(content.content_review(dict(regions, lastThree=dict(last, units=96))), "review")
+        self.assertEqual(content.content_review({"lastSentence": {"units": 10, "unmatchedBoth": 7}}), "noTrigger")
+        self.assertEqual(content.content_review({"lastSentence": {"units": 18, "unmatchedBoth": 8}}), "noTrigger")
+        self.assertEqual(content.content_review({"lastSentence": {"units": 16, "unmatchedBoth": 8}}), "review")
+        self.assertEqual(content.content_review({"lastSentence": None}), "unavailable")
 
 
 class KoreanBlockTests(unittest.TestCase):

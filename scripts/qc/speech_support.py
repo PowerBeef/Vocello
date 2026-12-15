@@ -126,14 +126,18 @@ def assess(text: str, language: str, samples: np.ndarray, rate: int, outputs: di
            *, pauses: tuple[tuple[int, int], ...] = (), spans: dict[str, tuple[int, int]] | None = None) -> dict:
     sound = acoustic(samples, rate, outputs, pauses)
     content = text_coverage.compare(text, language, len(samples) / rate, outputs, extra=spans)
-    joint = content["joint"] or {}
+    review = ending(sound["tracks"], content["joint"] or {})
+    return {"terminalReview": review, "content": content, "acoustics": sound}
+
+
+def ending(tracks: dict, joint: dict) -> str:
+    """Use the same two-family rule on a saved part or a verified assembled content range."""
     last = joint.get("lastSentence")
     terminal = joint.get("lastThree", last)
-    tracks = sound["tracks"]
     review = "unavailable"
-    if terminal and last and all(tracks.values()):
+    if terminal and last and set(tracks) == {"phones", "phonesB"} and all(tracks.values()):
         text_loss = (terminal["unmatchedBoth"] >= SCREEN["minimumUnmatched"]
                      and all(s["unmatchedBoth"] >= s["units"] * SCREEN["terminalFraction"] for s in (terminal, last)))
         long_tail = all(v["tailSeconds"] >= SCREEN["minimumTailSeconds"] for v in tracks.values())
         review = "review" if text_loss and long_tail else "noTrigger"
-    return {"terminalReview": review, "content": content, "acoustics": sound}
+    return review

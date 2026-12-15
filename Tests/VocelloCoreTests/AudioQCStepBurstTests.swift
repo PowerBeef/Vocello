@@ -467,6 +467,54 @@ final class AudioQCStage0CalibrationTests: XCTestCase {
 final class RunawaySilenceTrackerTests: XCTestCase {
     private let rate = 24_000
 
+    func testOnlyTheSilentSuffixAndItsBoundaryAreRead() {
+        var tracker = RunawaySilenceTracker()
+        // Use nonzero-based slices and a lazy collection to count actual reads.
+        let chunk = [Int16](repeating: 0, count: rate) + [Int16.min, 32, -32, 0]
+        var reads = 0
+        tracker.observe(chunk[100...].lazy.map { sample in
+            reads += 1
+            return sample
+        })
+        XCTAssertTrue(tracker.sawAudio)
+        XCTAssertEqual(tracker.trailingSilentSamples, 3)
+        XCTAssertEqual(reads, 4)
+        tracker.observe(chunk[100 ..< 200])
+        XCTAssertEqual(tracker.trailingSilentSamples, 103)
+        tracker.observe(chunk.suffix(0))
+        XCTAssertEqual(tracker.trailingSilentSamples, 103)
+    }
+
+    func testEveryFourSampleCombinationAndSplitMatchesForwardScan() {
+        let levels: [Int16] = [.min, -33, -32, 0, 32, 33, .max]
+        for id in 0 ..< 2_401 {
+            var digits = id
+            let samples = (0 ..< 4).map { _ -> Int16 in
+                defer { digits /= levels.count }
+                return levels[digits % levels.count]
+            }
+            for split in 0 ... samples.count {
+                var tracker = RunawaySilenceTracker()
+                var sawAudio = false
+                var trailing = 0
+                for slice in [samples[..<split], samples[split...]] {
+                    for sample in slice {
+                        if abs(Int(sample)) > 32 {
+                            sawAudio = true
+                            trailing = 0
+                        } else if sawAudio {
+                            trailing += 1
+                        }
+                    }
+                    tracker.observe(slice)
+                    guard tracker.sawAudio == sawAudio, tracker.trailingSilentSamples == trailing else {
+                        return XCTFail("Silence mismatch for case \(id) at split \(split)")
+                    }
+                }
+            }
+        }
+    }
+
     func testLeadingSilenceNeverCountsAndSpeechResetsTheRun() {
         var tracker = RunawaySilenceTracker()
         tracker.observe([Int16](repeating: 0, count: rate * 5))

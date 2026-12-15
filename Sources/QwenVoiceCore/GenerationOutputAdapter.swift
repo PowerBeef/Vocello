@@ -3869,14 +3869,14 @@ struct RunawaySilenceTracker: Sendable, Equatable {
     private(set) var sawAudio = false
     private(set) var trailingSilentSamples = 0
 
-    mutating func observe(_ samples: [Int16]) {
-        for sample in samples {
-            if abs(Int(sample)) > Self.silentMagnitude {
-                sawAudio = true
-                trailingSilentSamples = 0
-            } else if sawAudio {
-                trailingSilentSamples += 1
-            }
+    mutating func observe<Samples: RandomAccessCollection>(_ samples: Samples) where Samples.Element == Int16 {
+        // This check runs at chunk boundaries. The last audible sample
+        // resets the run regardless of everything before it in this chunk.
+        if let last = samples.lastIndex(where: { abs(Int($0)) > Self.silentMagnitude }) {
+            sawAudio = true
+            trailingSilentSamples = samples.distance(from: samples.index(after: last), to: samples.endIndex)
+        } else if sawAudio {
+            trailingSilentSamples += samples.count
         }
     }
 

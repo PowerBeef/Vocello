@@ -26,6 +26,8 @@ sourceOfTruth:
   - scripts/qc/speech_trace.py
   - scripts/qc/clone_support.py
   - scripts/qc/clone_contrasts.py
+  - scripts/qc/clone_isolation.py
+  - config/qc/clone-isolation-v1.json
   - scripts/qc/numeric_sequence.py
   - Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift
   - scripts/qc/bridge_analysis.py
@@ -1500,6 +1502,48 @@ phone and two pitch tracks after a 250 ms guard. The app uses its own
 recognition. An uncovered edge may contain speech, noise or an alignment
 error. Keep the source frozen. Any changed conditioning requires a
 separate registered comparison, including identity and adverse outcomes.
+
+#### Isolating reference choice and enrollment mode
+
+The [fixed comparison](../../config/qc/clone-isolation-v1.json) uses
+existing Mac CLI options and isolated data directories. It starts with
+the full 192-request Clone repeat and noise floor on the original build.
+The new optimized build must reproduce all seven selected requests in both
+seed sets, plus the exact repeat. This includes the original generation
+limit. Drift or missing evidence stops the work before any new inputs.
+Keep the incomplete directory for diagnosis.
+
+The four targets retain their script, language and effective seed.
+Each crosses two reference recordings with transcript-backed and audio-only
+enrollment. The three same-language controls use their own reference
+under both modes. This gives 44 distinct attempts plus seven repeats.
+The replacement reference for 32 has no previous performance on its
+script. Changing the reference can change the speaker as well as the
+recording. Compare each output with its own reference. Only a mode pair
+on the same reference holds the intended speaker fixed.
+
+Use the earlier Clone screen and corpus reference run for `SCREEN` and
+`REFERENCES`. After the ownership check and from a clean commit, use
+`SESSION` once to render. Use the same session for verification and reporting.
+Only `render` synthesizes. Always check the strict exit independently.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-isolation --screen SCREEN
+scripts/build.sh cli-optimized
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-isolation --screen SCREEN --step render --session SESSION
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-isolation --screen SCREEN --step verify --session SESSION
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc run --lane clone-isolation --takes "build/private/qc/multimodal/SESSION/takes.json"
+scripts/dev.sh qc report --run RUN --summary
+scripts/dev.sh qc gate --lane clone-isolation --run RUN --json
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-isolation --screen SCREEN --step report --session SESSION --references REFERENCES --run RUN
+```
+
+Each change is paired on the same text and seed. Report refusals first.
+The historical gross count includes capped recognition. Keep the separate
+fully usable two-recognizer counts and review the individual rates,
+language evidence, pitch, onset, final phones and speaker windows.
+The original floor describes the original population only. These selected
+examples cannot qualify a new policy, a particular voice or a release.
 
 #### Testing proposed review shortcuts
 

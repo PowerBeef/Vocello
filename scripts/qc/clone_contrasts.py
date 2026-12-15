@@ -183,9 +183,11 @@ def _collect(layout: store.Layout, name: str, references: str) -> tuple[dict, di
     return evidence, manifest, reference_outputs
 
 
-def _report(layout: store.Layout, run: str, manifest: dict, refs: dict) -> dict:
+def _report(layout: store.Layout, run: str, manifest: dict, refs: dict, *,
+            reference_languages: dict | None = None) -> dict:
     cache = Cache(layout, TAKE_ROLES)
-    source, takes = cache.retained(run, "clone-contrasts")
+    lane = "clone-isolation" if reference_languages is not None else "clone-contrasts"
+    source, takes = cache.retained(run, lane)
     check(takes == manifest["takes"])
     results = []
     for t in takes:
@@ -196,7 +198,9 @@ def _report(layout: store.Layout, run: str, manifest: dict, refs: dict) -> dict:
         result = text_coverage.compare(t["text"], t["language"], len(x) / hz, audio)
         pitch = fidelity.pitch_section((audio.get("pitchA"), audio.get("pitchB")),
                                        (reference.get("pitchA"), reference.get("pitchB")))
-        results.append({"id": t["takeID"], "content": result, "speaker": aq["speaker"],
+        recognition = (clone_support.recognition(t, len(x) / hz, audio, source=reference_languages[t["voice"]])
+                       if reference_languages is not None else {})
+        results.append({**recognition, "id": t["takeID"], "content": result, "speaker": aq["speaker"],
                         "seconds": aq["durationSeconds"], "pitch": pitch,
                         "wholeSimilarity": fidelity.similarity(audio["speaker"].get("whole"),
                                                                audio["speaker"].get("reference")),

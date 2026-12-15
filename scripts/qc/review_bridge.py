@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from qc import detectors, store
@@ -44,7 +45,7 @@ def requests(seed_set: int) -> list[dict[str, Any]]:
     return rows
 
 
-def fingerprint(layout: store.Layout, rows: list[dict[str, Any]]) -> dict[str, Any]:
+def fingerprint(layout: store.Layout, rows: Sequence[object]) -> dict[str, Any]:
     return {"sources": {name: store.sha256_file(layout.root / name) for name in SOURCES},
             "scoringSHA256": detectors.scoring_identity(layout)["sha256"],
             "requestsSHA256": store.sha256_text(store.canonical_json(rows))}

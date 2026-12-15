@@ -1,0 +1,44 @@
+{
+  "schema": "vocello.qc.clone-isolation/1",
+  "recorded": "2026-12-14",
+  "scope": "macos-development-only",
+  "neverGates": true,
+  "independentEvaluation": "NOT_ASSESSED",
+  "source": "metal4-parity-clone",
+  "control": [
+    1,
+    29,
+    89
+  ],
+  "targets": [
+    4,
+    32,
+    90,
+    92
+  ],
+  "swap": {
+    "4": 62,
+    "32": 62,
+    "90": 75,
+    "92": 25
+  },
+  "controlSHA256": {
+    "40": "86736bbf76b1081027e2c48ceee249aa7c8bc1e6493b266676dacf349a7dda94",
+    "41": "eb2f728f988e73f2ece57886d95898cfa0ed909c46619fa3681e44220543db5b"
+  },
+  "floorSHA256": "ee1e0516422022f00bc028a113258425b322014e5cfd7fb31852466f2debfe1a",
+  "purpose": "Separate enrollment mode from the reference recording on saved failures. Existing CLI paths only. No proposed default or adoption verdict.",
+  "population": "Two registered seed sets, 40 and 41. Four targets by two references by two enrollment modes, three controls by two modes, plus seven repeats. Preserve every seed. Use reference 62 on the unique script 32 for the first time.",
+  "requirements": "Recheck both complete 192-request control digests and the full registered repeat and noise floor. On one optimized build reproduce the selected base, exact repeat and second block, including the unpublished generation limit. Stop before changed inputs on a mismatch, any operational failure or an incomplete receipt.",
+  "readout": "Report outcomes before recognition. Treat any refusal or both families at 50% edits as gross. Show capped recognition separately. Compare only within the same script and seed. Report each family, own-reference whole and supported-window similarity, onset, late phonemes, pitch and language evidence. Count every new failure and lost speaker similarity even with lower edits.",
+  "limits": "Post hoc, tiny selected sample. No threshold fitting or choice of production behavior. No generalization to unseen speech, corrected transcripts, accent, user voices, identity acceptance, safety or release. Any engine or policy change needs a separate registered screen and holdout.",
+  "binding": {
+    "sources": {
+      "config/language-bench-matrix.json": "9f2e31d0735c04195939fc3814dd88098fd30078cba8567a5d0dc46582f7930d",
+      "config/language-bench-corpus.json": "6d34e1f19ab59e4d261b72f7fe12e80a4db71ce2d0858cfaf2533dd0d23fdef2",
+      "Sources/Resources/qwenvoice_production_model_catalog.json": "fd2bd3b9b82b54d4cac593acb2327e961a2f7d9905d6c7810616bf9d47217c8d"
+    },
+    "scoringSHA256": "e62d5a590b395792c44fecb3d3264dc3d9d5ee2172e2bec53b0fab41185e9755",
+    "requestsSHA256": "ad2d834a82fff44fef9c1f998371d66139470c6b21ef566212c2c3841572e9d8"
+  }
+}

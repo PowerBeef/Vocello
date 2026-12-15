@@ -103,12 +103,20 @@ def _invoke(argv: list[str], environment: dict[str, str]) -> tuple[int, dict]:
     return result.returncode, {}
 
 
-def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], models: Path) -> list[dict]:
+def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], models: Path,
+         *, clone_probe: str | None = None) -> list[dict]:
+    if clone_probe is not None and (clone_probe not in ("clone_transcript_backed", "clone_audio_only")
+                                    or not attempts or any("reference" not in row for row in attempts)):
+        raise MultimodalError("invalid Clone conditioning experiment")
     path.mkdir()
     data = path / "data"
     data.mkdir()
     (data / "models").symlink_to(models.resolve(), target_is_directory=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(screen.PASS_THROUGH_PREFIXES)}
+    if clone_probe:
+        env.update(QWENVOICE_DEBUG="1")
+        env[screen.parity.SWITCH] = "1"
+        (path / "wav").mkdir()
     common = ["--data-dir", str(data), "--json", "--quiet", "--no-input"]
     voices = {}
     if any("reference" in row for row in attempts):
@@ -125,14 +133,15 @@ def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], m
                     or store.audio_sha256(audio) != attempt["reference"]["audioSHA256"]
                     or voice["transcript"] != attempt["reference"]["transcript"]):
                 raise MultimodalError("mismatched corpus reference")
+            form = ["--audio-only"] if clone_probe == "clone_audio_only" else ["--transcript", voice["transcript"]]
             code, doc = _invoke([str(binary), "voices", "enroll", "--name", take["voice"], "--audio", str(audio),
-                                 "--transcript", voice["transcript"], "--language", voice["language"],
+                                 *form, "--language", voice["language"],
                                  "--on-warnings", "keep", "--confirm-consent", *common], env)
             if code or not doc.get("ok"):
                 store.write_json_atomic(path / "failure.json", {"stage": "enrollment", "index": index, "exit": code})
                 raise MultimodalError("enrollment failed, retained partial bridge")
             enrolled.add(take["voice"])
-        wav = path / f"{index:02d}.wav"
+        wav = (path / "wav" if clone_probe else path) / f"{index:02d}.wav"
         code, doc = _invoke(command(binary, attempt, wav, common), env)
         outcome, _ = screen.outcome_of(code, doc)
         evidence = project_evidence.capture(wav, doc, outcome)
@@ -145,6 +154,8 @@ def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], m
             row.update(audioSHA256=store.audio_sha256(wav), pcmSHA256=screen.pcm_digest(wav),
                        durationSeconds=result.get("durationSeconds"), finishReason=result.get("finishReason"),
                        fastQC=result.get("audioQC"), segments=screen.segment_summary(result))
+            if clone_probe:
+                row.update(generationID=result.get("generationID"), wav=str(wav.relative_to(path)))
         elif outcome != "refused" or wav.exists():
             row.update(outcome="failed")
         results.append(row)

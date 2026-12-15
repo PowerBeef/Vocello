@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-panel|speech-trace|clone-contrasts|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-panel|speech-trace|clone-contrasts|clone-isolation|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -448,6 +448,10 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             from qc import review_shortcut
             _print_json(review_shortcut.analyze(layout, args.single, args.clone, args.stress))
             return EXIT_OK
+        if args.action == "clone-isolation":
+            from qc import clone_isolation
+            _print_json(clone_isolation.analyze(layout, args.screen, args.step, args.session, args.run, args.references))
+            return EXIT_OK
         if args.action == "clone-contrasts":
             from qc import clone_contrasts
             _print_json(clone_contrasts.analyze(layout, args.session, args.screen, args.references, args.run))
@@ -783,6 +787,12 @@ def build_parser() -> argparse.ArgumentParser:
     clones.add_argument("--screen", required=True, help="name under the Mac quality-screen artifacts directory")
     clones.add_argument("--references", required=True, help="retained corpus-reference run from the same 48 inputs")
     clones.add_argument("--run", help="verify the retained clone-contrasts run after preparation")
+    probe = mm_actions.add_parser("clone-isolation", help="separate recording choice and enrollment mode")
+    probe.add_argument("--screen", required=True, help="original Mac Clone parity screen directory name")
+    probe.add_argument("--step", choices=("plan", "render", "verify", "report"), default="plan")
+    probe.add_argument("--session", help="fresh for render, reuse for verify and report, omit for plan")
+    probe.add_argument("--run", help="report only, the full clone-isolation QC run")
+    probe.add_argument("--references", help="report only, the original 48 public references QC run")
     shortcut = mm_actions.add_parser("review-shortcut", help="test a queue filter against retained challenge arms")
     shortcut.add_argument("--single", required=True, help="single parity screen directory name")
     shortcut.add_argument("--clone", required=True, help="Clone parity screen directory name")

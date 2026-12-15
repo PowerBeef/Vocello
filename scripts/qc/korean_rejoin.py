@@ -17,7 +17,7 @@ import wave
 import quality_screen as screen
 from lib import quality_parity
 from qc import korean_block, korean_content, long_form_spans, models, multimodal, project_evidence
-from qc import runtime, store
+from qc import korean_voice, runtime, speech_support, store
 from qc.speech_cache import Cache, check, identity, locked
 
 ARMS = (("control", 40), ("noise", 50))
@@ -210,7 +210,8 @@ def _summary(rows: list[dict]) -> dict:
 
 
 def _score(layout: store.Layout, pairs: list[tuple[Reading, Reading]], folder: Path, plan: dict,
-           joins: list[dict], *, fill: bool) -> tuple[dict, dict]:
+           joins: list[dict], *, fill: bool,
+           content: korean_content.Sections | None = None) -> tuple[dict, dict, list[dict]]:
     inputs = [(pair, first, second) for pair in pairs for first, second in ORDERS]
     takes = [_verify_join(folder, pair, row, a, b)
              for (pair, a, b), row in zip(inputs, joins, strict=True)]
@@ -225,10 +226,17 @@ def _score(layout: store.Layout, pairs: list[tuple[Reading, Reading]], folder: P
             report = runtime.run_runner(cache.evaluators[role], changed, layout=layout, echo=lambda _: None)
             check(not report.failed and not report.skipped and not report.timed_out and report.exit_code in (0, None))
             counts[role] = {"ran": report.ran, "cached": report.cached}
-    rows = []
-    for take, (pair, first, second), row in zip(takes, inputs, joins, strict=True):
+    rows, voices = [], []
+    for n, (take, (pair, first, second), row) in enumerate(zip(takes, inputs, joins, strict=True)):
         check(store.audio_sha256(take["audio"]) == take["audioSHA256"])
-        result = _assess(take, pair[0].spans, cache.read(take, take["seconds"]))
+        outputs = cache.read(take, take["seconds"])
+        result = _assess(take, pair[0].spans, outputs)
+        if content is not None:
+            ordinal = plan["pairs"][n // len(ORDERS)]["ordinal"]
+            arms = [ARMS[k][0] for k in (first, second)]
+            tracks = [content.tracks.get((arm, ordinal, j)) for j, arm in enumerate(arms)]
+            voice = korean_voice.compare(outputs["speaker"], row["assembly"], take["matchedFrames"], tracks)
+            voices.append({"project": ordinal + 1, "sections": arms, "name": row["name"], **voice})
         if first == second:
             prior = pair[first].coverage
             check(all(prior["joint"][f"{i}-lastSentence"] == v["last"] for i, v in enumerate(result["sections"]))
@@ -236,11 +244,12 @@ def _score(layout: store.Layout, pairs: list[tuple[Reading, Reading]], folder: P
         rows.append({**result, "name": row["name"], "verdict": row["verdict"], "matchedFrames": take["matchedFrames"],
                      "categories": project_evidence.categories(row["warnings"]), "seconds": take["seconds"]})
     return {"schema": "vocello.qc.korean-rejoin/1", "planSHA256": identity(plan), "joinsSHA256": identity(joins),
-            "cacheSHA256": identity(cache.digests), "models": cache.runners, "rows": rows, "summary": _summary(rows)}, counts
+            "cacheSHA256": identity(cache.digests), "models": cache.runners, "rows": rows,
+            "summary": _summary(rows)}, counts, voices
 
 
-def run(layout: store.Layout, session: str, control: str, step: str) -> dict:
-    check(step in ("prepare", "score", "report"))
+def run(layout: store.Layout, session: str, control: str, step: str, *, voice_content: str | None = None) -> dict:
+    check(step in ("prepare", "score", "report") and (voice_content is None or step == "report"))
     folder = multimodal.session_dir(layout, session)
     home = layout.private / multimodal.validate_session_name(control)
     source = korean_block.analyze(layout, control)
@@ -260,10 +269,20 @@ def run(layout: store.Layout, session: str, control: str, step: str) -> dict:
         target = folder / "comparison.json"
         if fill:
             check(head == plan["commit"] and not target.exists() and not target.is_symlink())
-        analysis, counts = _score(layout, pairs, folder, plan, joins, fill=fill)
+        content = None
+        if voice_content is not None:
+            content = korean_content.sections(layout, multimodal.session_dir(layout, voice_content), control, source,
+                                              keep_tracks=True)
+        analysis, counts, voices = _score(layout, pairs, folder, plan, joins, fill=fill, content=content)
         check(_load(folder, expected) == (plan, joins))
         if fill:
             store.write_json_atomic(target, {"analysis": analysis, "runnerCounts": counts})
         else:
             check(identity(store.read_json(_file(target))["analysis"]) == identity(analysis))
-        return {**analysis["summary"], "runnerCounts": counts}
+        result = {**analysis["summary"], "runnerCounts": counts}
+        if content is not None:
+            result["voice"] = {"schema": "vocello.qc.korean-voice/1", "comparisonSHA256": identity(analysis),
+                               "contentSHA256": identity(content.analysis), "neverGates": True,
+                               "minimumPhoneFraction": speech_support.SCREEN["lowWindowPhoneFraction"],
+                               "unavailable": sum(v["status"] == "unavailable" for v in voices), "rows": voices}
+        return result

@@ -89,6 +89,15 @@ def _speaker(output: dict, support: np.ndarray | None, seconds: float) -> dict |
             "worstSupported": min(supported, key=lambda v: v["similarity"], default=None)}
 
 
+def phone_mask(outputs: dict, bins: int) -> np.ndarray:
+    """Union of two validated phone tracks. Either can support a quiet syllable."""
+    support = np.zeros(bins, dtype=bool)
+    for role in ("phones", "phonesB"):
+        for row in outputs[role]["phones"]:
+            support[math.floor(row["start"] / HOP):math.ceil(row["end"] / HOP)] = True
+    return support
+
+
 def acoustic(samples: np.ndarray, rate: int, outputs: dict,
              pauses: tuple[tuple[int, int], ...] = ()) -> dict:
     """20 ms RMS at native rate, masking inserted assembly frames before measuring gaps."""
@@ -107,11 +116,7 @@ def acoustic(samples: np.ndarray, rate: int, outputs: dict,
     tracks = {role: track(outputs.get(role, {}), seconds) for role in ("phones", "phonesB")}
     support, median, relative = None, None, None
     if all(tracks.values()):
-        # Union, so either track can support a quiet or short syllable.
-        support = np.zeros(len(levels), dtype=bool)
-        for role in tracks:
-            for row in outputs[role]["phones"]:
-                support[math.floor(row["start"] / HOP):math.ceil(row["end"] / HOP)] = True
+        support = phone_mask(outputs, len(levels))
         support &= ~planned
         if support.any():
             median = round(float(np.median(levels[support])), 3)

@@ -30,6 +30,7 @@ sourceOfTruth:
   - scripts/qc/korean_block.py
   - scripts/qc/korean_content.py
   - scripts/qc/korean_rejoin.py
+  - scripts/qc/korean_voice.py
   - Tests/VocelloCoreTests/LongFormRejoinTests.swift
   - scripts/qc/korean_panel.py
   - scripts/qc/speech_trace.py
@@ -1615,6 +1616,37 @@ does not establish how often a future regeneration will succeed. No
 diagnostic join updates History, clears an original refusal or changes a
 release decision.
 
+#### Check the voice across a replacement
+
+If the matching `korean-content` session is available, add it to a
+`korean-rejoin` replay. This optional check reads the two original
+phone tracks and speaker windows from cache. It leaves both receipts
+and the ordinary report intact. Run it after the lead-only checks.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-rejoin --control CONTROL --session SESSION --step report --voice-content CONTENT
+```
+
+Read `voice.rows` by project number and ordered pair of recording sets.
+Compare the original with the combination that replaced only the affected
+section. `windows` counts all four-second windows. `within` counts those
+entirely inside each section. `supported` keeps windows with at least
+10% speech coverage from the union of the two phone tracks. Only audio
+that matched the original after trim and fade alignment can contribute
+speech. A missing track or a section without a supported window leaves
+the comparison unavailable.
+
+- `acrossPause` is the cosine distance between the nearest supported
+  windows on each side. Read `offsetSeconds` first. If a window ends
+  several seconds from the pause, the comparison misses the transition.
+- `sectionCenters` compares the two average voice embeddings over all
+  supported windows in each section. `spread` is the range of their
+  distances from the full recording. Lower values indicate closer
+  embeddings. Keep the original unfiltered spread alongside this result.
+- `farthestTouchesPause` tells whether any maximally distant window
+  in the full recording overlapped the planned pause. No distance here
+  establishes a change of speaker or certifies a seamless edit.
+
 #### Korean listening packet and decoder traces
 
 The separate Korean listening packet uses six original saved sections,
@@ -2232,6 +2264,11 @@ PCM for the model.
    from character edits. A sentence missing from a short excerpt could
    precede the cut. Cross-check the full source, both ASRs and both phone
    tracks. Preserve refusals and the original strict gate exits.
+5. For matched excerpts, check both edges against the two phone tracks
+   in the complete recordings after accounting for any leading trim.
+   Equal offsets can cut through speech on only one side. Flag that
+   comparison even if both orders favor the same reading. A clipped
+   excerpt cannot establish that the complete recording stops abruptly.
 
 The [December 15 pilot](../development-progress.md#december-15-2026--model-listening-pilot) used only
 the blind, delivery and paired fields. It did not run full Q1 or Q2, disclose

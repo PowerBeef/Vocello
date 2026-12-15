@@ -229,54 +229,76 @@ def _sentences(layout: store.Layout, folder: Path, head: str, step: str, content
     return {**summary, "analysisSHA256": identity(analysis), "runnerCounts": counts}
 
 
+@dataclass(frozen=True)
+class Sections:
+    analysis: dict
+    counts: dict
+    takes: list[dict]
+    projects: list[_Project]
+    tracks: dict[tuple[str, int, int], tuple[int, dict]]
+
+
+def sections(layout: store.Layout, folder: Path, control: str, source: dict, *,
+             fill: bool = False, keep_tracks: bool = False) -> Sections:
+    """Rebind the exact PCM and both phone tracks under the caller's host and cache locks."""
+    target = folder / "content.json"
+    counts = {}
+    check(folder.resolve() == folder.absolute() and not target.is_symlink())
+    cache = Cache(layout)
+    if fill:
+        check(all(r["status"] == "ok" for r in models.verify_models(layout, [cache.evaluators[k] for k in ROLES])))
+        folder.mkdir(mode=0o700, exist_ok=False)
+    else:
+        check(target.is_file())
+    try:
+        records, takes, projects = _windows(layout.private / control, folder, source, create=fill)
+    except (wave.Error, EOFError) as error:
+        raise ValueError("unreadable Korean PCM") from error
+    if fill:
+        counts = _evaluate(layout, cache, ROLES, takes)
+    tracks = {}
+    by_id = {t["takeID"]: t for t in takes}
+    for row in records:
+        row["terminalReview"] = "unavailable"
+        if "unavailable" in row:
+            continue
+        item = by_id.pop(row["id"])
+        check(item["audioSHA256"] == store.audio_sha256(Path(item["audio"])))
+        pcm, hz = read_wav_mono_float(item["audio"])
+        outputs = cache.read(item, len(pcm) / hz, roles=ROLES)
+        audio = speech_support.acoustic(pcm, hz, outputs)
+        check(hz == 24_000 and len(pcm) == row["endFrame"] - row["startFrame"])
+        if keep_tracks and all(audio["tracks"].values()):
+            tracks[row["arm"], row["ordinal"], row["segment"]] = (len(pcm), outputs)
+        row.update(acoustics=audio, terminalReview=speech_support.ending(audio["tracks"], row["content"]))
+    check(not by_id and bool(records))
+    summary = {"terminal": dict(Counter(r["terminalReview"] for r in records)),
+               "lastSentence": dict(Counter(r["contentReview"] for r in records)),
+               "intersection": sum(r["contentReview"] == r["terminalReview"] == "review" for r in records),
+               "textOnly": sum(r["contentReview"] == "review" and r["terminalReview"] == "noTrigger"
+                               for r in records)}
+    result = {"schema": "vocello.qc.korean-content/1", "neverGates": True, "sourceSHA256": identity(source),
+              "independentEvaluation": "NOT_ASSESSED", "cacheSHA256": identity(cache.digests),
+              "screen": speech_support.SCREEN, "models": {k: cache.runners[k] for k in ROLES},
+              "records": records, "counts": summary}
+    if not fill:
+        check(identity(store.read_json(target)["analysis"]) == identity(result))
+    return Sections(result, counts, takes, projects, tracks)
+
+
 def analyze(layout: store.Layout, session: str, control: str, *, fill: bool = False,
             sentences: str | None = None) -> dict:
     check(sentences is None or not fill and sentences in ("scan", "score", "report"))
     source = korean_block.analyze(layout, control)
     folder = multimodal.session_dir(layout, session)
-    target = folder / "content.json"
-    counts = {}
     with locked(layout, operation="korean-content" if fill or sentences == "score" else "cache-only") as head:
-        check(folder.resolve() == folder.absolute() and not target.is_symlink())
-        cache = Cache(layout)
+        bound = sections(layout, folder, control, source, fill=fill)
         if fill:
-            check(all(r["status"] == "ok" for r in models.verify_models(layout, [cache.evaluators[k] for k in ROLES])))
-            folder.mkdir(mode=0o700, exist_ok=False)
-        else:
-            check(target.is_file())
-        try:
-            records, takes, projects = _windows(layout.private / control, folder, source, create=fill)
-        except (wave.Error, EOFError) as error:
-            raise ValueError("unreadable Korean PCM") from error
-        if fill:
-            counts = _evaluate(layout, cache, ROLES, takes)
-        by_id = {t["takeID"]: t for t in takes}
-        for row in records:
-            row["terminalReview"] = "unavailable"
-            if "unavailable" in row:
-                continue
-            item = by_id.pop(row["id"])
-            check(item["audioSHA256"] == store.audio_sha256(Path(item["audio"])))
-            pcm, hz = read_wav_mono_float(item["audio"])
-            outputs = cache.read(item, len(pcm) / hz, roles=ROLES)
-            audio = speech_support.acoustic(pcm, hz, outputs)
-            row.update(acoustics=audio, terminalReview=speech_support.ending(audio["tracks"], row["content"]))
-        check(not by_id and bool(records))
-        summary = {"terminal": dict(Counter(r["terminalReview"] for r in records)),
-                   "lastSentence": dict(Counter(r["contentReview"] for r in records)),
-                   "intersection": sum(r["contentReview"] == r["terminalReview"] == "review" for r in records),
-                   "textOnly": sum(r["contentReview"] == "review" and r["terminalReview"] == "noTrigger"
-                                   for r in records)}
-        result = {"schema": "vocello.qc.korean-content/1", "neverGates": True, "sourceSHA256": identity(source),
-                  "independentEvaluation": "NOT_ASSESSED", "cacheSHA256": identity(cache.digests),
-                  "screen": speech_support.SCREEN, "models": {k: cache.runners[k] for k in ROLES},
-                  "records": records, "counts": summary}
-        if fill:
-            store.write_json_atomic(target, {"analysis": result, "commit": head, "runnerCounts": counts})
-        else:
-            check(identity(store.read_json(target)["analysis"]) == identity(result))
+            store.write_json_atomic(folder / "content.json", {"analysis": bound.analysis, "commit": head,
+                                                              "runnerCounts": bound.counts})
         if sentences is not None:
             refused = sum(block["outcomes"].get("refused", 0) for block in source["blocks"].values())
-            return _sentences(layout, folder, head, sentences, result, projects, takes, refused)
-    return {"counts": summary, "runnerCounts": counts, "neverGates": True,
-            "segments": len(records), "overLimit": len(records) - len(takes)}
+            return _sentences(layout, folder, head, sentences, bound.analysis, bound.projects, bound.takes, refused)
+    size = len(bound.analysis["records"])
+    return {"counts": bound.analysis["counts"], "runnerCounts": bound.counts, "neverGates": True,
+            "segments": size, "overLimit": size - len(bound.takes)}

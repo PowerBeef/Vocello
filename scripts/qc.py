@@ -463,7 +463,8 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             return EXIT_OK
         if args.action == "korean-rejoin":
             from qc import korean_rejoin
-            _print_json(korean_rejoin.run(layout, args.session, args.control, args.step))
+            _print_json(korean_rejoin.run(layout, args.session, args.control, args.step,
+                                          voice_content=args.voice_content))
             return EXIT_OK
         if args.action == "korean-content":
             from qc import korean_content
@@ -836,6 +837,8 @@ def build_parser() -> argparse.ArgumentParser:
     rejoin.add_argument("--session", required=True, help="fresh for prepare, reuse for score or report")
     rejoin.add_argument("--step", choices=("prepare", "score", "report"), required=True,
                         help="only score may run the local ASR and speaker models")
+    rejoin.add_argument("--voice-content", metavar="CONTENT",
+                        help="report only, compare voice windows using an existing korean-content session")
     trace = mm_actions.add_parser("speech-trace", help="prepare or verify a private optimized Mac decoder replay")
     trace.add_argument("--session", required=True)
     trace.add_argument("--step", choices=("prepare", "index", "report"), required=True)

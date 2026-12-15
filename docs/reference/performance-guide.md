@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-14
+reviewed: 2026-12-15
 summary: Swift 6 and Metal 4 performance on main, from host isolation, command submission and mapped weights to measurement, profiling, memory qualification and promotion.
 sourceOfTruth:
   - project.yml

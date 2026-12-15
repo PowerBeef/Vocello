@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-14
+reviewed: 2026-12-15
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,6 +17,79 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
 through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every checkpoint before them.
 
 ## Resume now
+
+### December 15, 2026 · Mac work through `504544a3`
+
+- **Next step is independent listening.** Keep `R400-09` open. Use the
+  nine verified [first-pass ballots](reference/qc.md#private-listening-player)
+  described below. Start with the 14 shuffled Korean excerpts and keep
+  the two flagged endings blind. No independent votes have been recorded.
+  Keep the 144 reserved texts sealed.
+  Neither the voice choices nor the thresholds changed. No iPhone is
+  needed for listening. The aggregate Mac report is private at
+  `build/private/qc/voice-analysis-dec14-01/Vocello-Mac-followup.html`.
+  Keep it away from blinded listeners.
+- **Shipping change.** At `8e56b900` the terminal silence check stops
+  reading a chunk at its last audible sample when scanning backwards.
+  The threshold and three-second rule are unchanged. Across 27 saved
+  traces, the two algorithms agreed at all 1,052 decoder boundaries.
+  The new rule needed 1,912,365 sample inspections versus 21,521,280
+  in a replay. This measures the scan alone. Tests cover 12,005 splits
+  and a direct read count.
+- **Optimized verification at `504544a3`.** The 29 streamed Mac takes
+  in `macos-engine-20261215-052557-2872ceec` matched `043a622f` control
+  `c1d04a78`. The 11 retained-memory takes in
+  `mac-memory-qualification-20261215-052729-44febb16` matched `476bdeba`.
+  All 40 matched the request, marked PCM, frame count, code count,
+  delivery count, finish reason and Fast QC. They cover nine distinct
+  outputs with repeats. All 11 Metal peaks stayed flat through marking.
+  The cold CustomVoice sampled footprint rose by 29.2 MB within the
+  48 MB allowance. In `mac-core-20261215-003001-iC7uLToH` all four
+  failure journal entries matched the engine. The Fast QC refusal reproduced
+  the prior 481,920 marked samples. All 40 delivered WAVs and the refusal
+  matched in full after normalizing the creation timestamp.
+- **Local checks.** `scripts/dev.sh check --since 3fc33156` took 157 s.
+  In `QNofC3PR`, the core suite ran 2,086 tests with four opt-in skips
+  and the contract suite ran 32. All 89 synthetic Metal tests passed
+  (`WVej9mF9`). Mac-hosted iOS logic passed 267 tests in `5HuMCRrz`.
+  The CLI and unsigned iOS build and executable scan passed. Selected
+  Python tests passed 1,501 with one skip and 2,669 passing subtests.
+  The locked ONNX environment passed all three Japanese reading tests
+  including the one skipped in the host environment.
+- **Earlier GPUs.** On the M6, [portable kernel checks](reference/performance-guide.md#earlier-gpu-paths-on-the-mac)
+  matched the normal path at all 196 code groups and 376,320 raw
+  samples across four synthetic inputs (`mac-metal-20261215-002400-A3wkdTkw`).
+  In `mac-metal-20261215-002331-xIeLsxMA`, compact Clone preparation
+  preserved speaker bits, codes and streamed samples for both reference
+  lengths and both enrollment modes. For the 49.28 s input the observed
+  Metal peak above entry fell from 681.56 to 304.25 MiB with a transcript
+  and from 213.28 to 102.73 MiB without one. This does not measure
+  device footprint. Keep the earlier-GPU alternative test-only.
+- **Rejected projection change.** At `aa1625f1`, ten isolated shapes
+  (`0zGMN5SA`) and 104 full sequences (`4A4wibSz`) agreed with the
+  control. Median paired elapsed changes were −0.079% at 32 prefix rows
+  and +0.032% at 480. The longer history did not improve. Keep the
+  shipping kernels and the existing dispatch rules.
+- **Saved 17 Pro evidence only.** The offline report at `1ae208f9` and
+  `fd0039b2` rechecked `a29a6bae`. Warm p95 real-time factor climbed
+  from 0.588 after ten runs to 0.729 after forty in `b110b0e0`.
+  Decode time per group rose from 40.91 to 54.65 ms. The 0.8 planning
+  limit leaves 10.26% uniform decode-time growth with other costs fixed.
+  In `83669ee5` and `06928a1a` all 122 adjacent pairs per profile
+  had complete timing. After removing overlap, the eight handoffs with
+  Mimi still active at decode commit totaled 24.69 and 24.56 ms.
+  Under 10 ms per profile fell between wait completion and the next
+  encode. Keep playback scheduling unchanged. No new device evidence.
+- **Qualification stays open.** Use the
+  [physical device sequence](reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment)
+  on the supported 15 Pro and separately on the designated A16 phone.
+  Keep the hardware floor until physical quality, sustained speed,
+  pressure recovery, energy and distribution are verified. The 17 Pro
+  cannot answer those questions. Exact-source checks, the purchase probe
+  after maintainer cleanup, independent QC and authorized delivery work
+  remain open. Stable stays `3.2.1`, local `4.0.0` build `37` unpublished.
+  No push, CI rerun, tag or release. The last pushed CI run
+  `49407554045` at `a6da687e` remains incomplete.
 
 ### December 14, 2026 · `R400-09` remains in flight
 

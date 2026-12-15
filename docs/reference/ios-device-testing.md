@@ -1,7 +1,7 @@
 ---
 status: active
 owner: ios
-reviewed: 2026-12-14
+reviewed: 2026-12-15
 summary: iOS physical-device testing — deterministic compile lanes, device preparation, explicit XCUITest lanes (smoke, candidate rows, purchase, control audit, perf), pause and resume, headless diagnostics and retained evidence.
 sourceOfTruth:
   - Tests/VocelloiOSUITests/VocelloiOSSmokeUITests.swift

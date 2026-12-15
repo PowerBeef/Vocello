@@ -115,7 +115,7 @@ def _cells(pilot: list, alternates: dict) -> list:
     return cells
 
 
-def _eligible(row: dict) -> list[str]:
+def _input_holds(row: dict) -> list[str]:
     holds = []
     if row["usable"] != 2 or any(x > 0.25 for x in row["rates"]) or any(row["truncated"]):
         holds.append("text")
@@ -128,6 +128,11 @@ def _eligible(row: dict) -> list[str]:
         holds.append("coverage")
     elif all(t["confidentAfter"] >= 2 for t in tracks) and all(p >= 0.2 for p in pitch):
         holds.append("late")
+    return holds
+
+
+def _eligible(row: dict) -> list[str]:
+    holds = _input_holds(row)
     if row["margin"] <= 0:
         holds.append("anchor")
     return holds
@@ -232,6 +237,8 @@ def _report(layout: store.Layout, run: str, references: str, alt: dict, evidence
 
 def analyze(layout: store.Layout, args) -> dict:
     step = args.step
+    choices = getattr(args, "choices", False)
+    check(not choices or step == "report")
     check((step == "plan") == (args.session is None)
           and (step in ("plan", "sources")) == (args.sources is None)
           and (step == "report") == bool(args.run) == bool(args.references))
@@ -285,4 +292,8 @@ def analyze(layout: store.Layout, args) -> dict:
                 store.write_json_atomic(path, {"commit": head, "report": report})
             check(identity(store.read_json(path)["report"]) == identity(report))
             summary["comparisons"] = report["comparisons"]
+            if choices:
+                from qc import clone_choices
+                summary["selection"] = clone_choices.compare(
+                    layout, args.references, plans[40], pilot, alt, rows, outputs, report, takes)
         return summary

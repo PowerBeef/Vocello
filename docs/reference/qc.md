@@ -43,6 +43,7 @@ sourceOfTruth:
   - scripts/qc/clone_contrasts.py
   - scripts/qc/clone_isolation.py
   - scripts/qc/clone_speaker.py
+  - scripts/qc/clone_choices.py
   - config/qc/clone-speaker-v1.json
   - scripts/qc/clone_identity.py
   - scripts/qc/clone_panel.py
@@ -2056,6 +2057,23 @@ A drop against the common comparison clip can coexist with a gain against
 the new enrollment. Show both. The three voices and seven scripts are
 selected development cases. Do not pool these repeats with earlier
 experiments, fit a threshold or make a user-visible change on this evidence.
+
+For a saved study with all three eligible alternatives, append
+`--choices` to the report command. It replays all eight ways to
+choose one of two recordings for each speaker. Keep that choice
+fixed for both seeds, every target and every same-language control.
+The input rule changes a recording only when the alternative clears
+the input checks and the original failed them, or when both clear
+and neither recognizer gets worse while at least one improves.
+Disagreements and ties retain the original.
+
+The rule itself never uses synthetic speech or the similarity anchor.
+The earlier study did require a positive anchor margin to admit each
+alternative. Report the effects on the third-recording anchor, the
+selected reference and the worst supported window separately.
+An improved edit count cannot cancel a refusal or a loss of similarity.
+This is a retrospective comparison of three speakers. It selects no
+product default and does not establish safety for personal voices.
 
 #### Testing proposed review shortcuts
 

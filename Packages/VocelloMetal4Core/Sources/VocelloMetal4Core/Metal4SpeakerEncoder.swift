@@ -464,7 +464,7 @@ public final class Metal4SpeakerEncoder {
     ) throws -> [Float] {
         try encode(
             melFeatures: melFeatures, frameCount: frameCount,
-            compactPooling: runtime.capabilities.supportsApple10 && frameCount >= 256, beforeSubmit: beforeSubmit
+            compactPooling: runtime.usesApple10Kernels && frameCount >= 256, beforeSubmit: beforeSubmit
         )
     }
 

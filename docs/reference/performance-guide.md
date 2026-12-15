@@ -266,6 +266,34 @@ Report both lengths separately. Reject a mixed result. Require independent
 confirmation with new run IDs, the existing machine screen and matched
 marked output before considering a change in the shipping library.
 
+### Earlier GPU paths on the Mac
+
+On an Apple10 or newer Mac with the three production checkpoints installed,
+compare the ordinary and portable routes on the same hardware. Complete the
+[measurement preflight](#measurement-and-promotion) first.
+
+```sh
+scripts/macos_test.sh --lead-only metal-test --installed --only Qwen3SynthesizerMetal4Tests/testRealInstalledPortableSynthesis
+```
+
+Only the standalone SwiftPM test runner defines `VOCELLO_METAL4_PACKAGE_TESTS`.
+Its second source library declines optional Apple10 kernels. Both runtimes
+retain the actual GPU family, memory and pipeline limits. No environment
+setting or app switch selects the fixture. The normal build still uses
+the hardware selector. No benchmark clock or lineage changes.
+
+Synthetic tokens and a generated signal exercise CustomVoice, VoiceDesign,
+speaker-only and transcript-backed Clone. Each route must reproduce the
+same conditioning, generated codes and raw streamed floats after hibernation.
+The ordinary 76-frame control must also match its existing code digest.
+Inspect `PORTABLE` for differences **between** paths in conditioning,
+common leading groups and raw samples. The independent decoder comparison
+uses the ordinary codes from empty history in both paths and the existing
+absolute error bound of 0.0001. A test pass alone does not establish
+bitwise agreement across paths. `WORKSPACE` reports entry and observed
+peak Metal allocation during each call. Keep this separate from app memory,
+marked audio, real-language quality, energy and device eligibility.
+
 ## Memory and device behavior
 
 [`MappedSafetensors`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/MappedSafetensors.swift)

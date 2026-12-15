@@ -673,7 +673,7 @@ public final class Metal4TalkerEngine {
         self.q4GemmTiledPipe = try runtime.pipeline(named: "vocello_talker_q4_gemm_tiled_f32")
         self.q8GemmTiledPipe = try runtime.pipeline(named: "vocello_talker_q8_gemm_tiled_f32")
         self.denseGemmTiledPipe = try runtime.pipeline(named: "vocello_talker_dense_gemm_tiled_f32")
-        if runtime.capabilities.supportsApple10 {
+        if runtime.usesApple10Kernels {
             self.q4PromptTails = try PromptTails.load("q4", pipeline: runtime.pipeline(named:))
             self.q8PromptTails = try PromptTails.load("q8", pipeline: runtime.pipeline(named:))
         } else {
@@ -999,7 +999,7 @@ public final class Metal4TalkerEngine {
         }
         self.cpCodecEmbeddings = cpEmbeds
         self.cpLMHeads = cpHeads
-        if runtime.capabilities.supportsApple10, kvCachePrecision == .fp16,
+        if runtime.usesApple10Kernels, kvCachePrecision == .fp16,
            numQHeads == 16, numKVHeads == 8, headDim == 128 {
             self.linearDecodePipe = try Metal4Runtime.optionalPipelines {
                 let name = "vocello_talker_gqa_sdpa_linear_fp16"
@@ -1012,7 +1012,7 @@ public final class Metal4TalkerEngine {
         } else {
             self.linearDecodePipe = nil
         }
-        if cpVocabSize == 2_048, runtime.capabilities.supportsApple10 {
+        if cpVocabSize == 2_048, runtime.usesApple10Kernels {
             self.cpTop50 = try PredictorPipelines.load(runtime.pipeline(named:))
         } else {
             self.cpTop50 = nil

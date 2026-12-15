@@ -477,6 +477,29 @@ public final class Metal4Runtime {
     public let maxArgumentBuffers: Int
     public let shaderLibrarySource: ShaderLibrarySource
 
+    // Device identity and actual allocation limits always come from Metal.
+    // Only the standalone Mac test build can decline the optional fast paths.
+    var usesApple10Kernels: Bool {
+        #if VOCELLO_METAL4_PACKAGE_TESTS && os(macOS)
+        if portableSources { return false }
+        #endif
+        return capabilities.supportsApple10
+    }
+
+    #if VOCELLO_METAL4_PACKAGE_TESTS && os(macOS)
+    private var portableSources = false
+
+    convenience init(portableKernelSourcesAt directory: URL) throws {
+        try self.init(shaderSourceDirectoryURL: directory)
+        guard shaderLibrarySource == .runtimeCompiledSources else {
+            throw Metal4Error.invalidInput("Portable kernel tests require standalone source compilation.")
+        }
+        portableSources = true
+    }
+
+    var compiledKernelNamesForTesting: Set<String> { Set(pipelines.keys) }
+    #endif
+
     private let queueID = UUID()
     private let queue: any MTL4CommandQueue
     private var slots: [SubmissionSlot]

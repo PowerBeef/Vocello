@@ -649,17 +649,17 @@ public final class Metal4MimiDecoder {
         self.linearPipe = try runtime.pipeline(
             named: useFP16Weights ? "vocello_mimi_linear_tiled_f32_w16" : "vocello_mimi_linear_tiled_f32"
         )
-        self.linearNaxPipe = runtime.capabilities.supportsApple10
+        self.linearNaxPipe = runtime.usesApple10Kernels
             ? try runtime.pipeline(named: useFP16Weights ? "vocello_mimi_linear_nax_f32_w16" : "vocello_mimi_linear_nax_f32")
             : nil
         self.conv1dTiledPipe = try runtime.pipeline(
             named: useFP16Weights ? "vocello_mimi_conv1d_tiled_f32_w16" : "vocello_mimi_conv1d_tiled_f32"
         )
-        self.conv1dNaxPipe = runtime.capabilities.supportsApple10
+        self.conv1dNaxPipe = runtime.usesApple10Kernels
             ? try runtime.pipeline(named: useFP16Weights ? "vocello_mimi_conv1d_nax_f32_w16" : "vocello_mimi_conv1d_nax_f32")
             : nil
         self.conv1d1DPipe = try runtime.pipeline(named: "vocello_mimi_conv1d_1d_f32")
-        let canCompact = useFP16Weights && runtime.capabilities.supportsApple10 && routing != .original
+        let canCompact = useFP16Weights && runtime.usesApple10Kernels && routing != .original
         if canCompact, let pipe = try Metal4Runtime.optionalPipelines({
             try runtime.pipeline(named: "vocello_mimi_output_conv_96to1_f32_32")
         }) {
@@ -674,7 +674,7 @@ public final class Metal4MimiDecoder {
         self.convT1dPipe = try runtime.pipeline(
             named: useFP16Weights ? "vocello_mimi_conv_transpose1d_tiled_f32_w16" : "vocello_mimi_conv_transpose1d_tiled_f32"
         )
-        self.convT1dNaxPipe = runtime.capabilities.supportsApple10
+        self.convT1dNaxPipe = runtime.usesApple10Kernels
             ? try runtime.pipeline(named: useFP16Weights ? "vocello_mimi_conv_transpose1d_nax_f32_w16" : "vocello_mimi_conv_transpose1d_nax_f32")
             : nil
         self.dwConvPipe = try runtime.pipeline(named: "vocello_mimi_dwconv1d_f32")

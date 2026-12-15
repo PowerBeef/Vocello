@@ -227,9 +227,9 @@ public final class Metal4MimiEncoder {
         self.mapped = mapped
 
         self.linearPipe = try runtime.pipeline(named: "vocello_mimi_linear_tiled_f32")
-        self.linearNaxPipe = runtime.capabilities.supportsApple10 ? try runtime.pipeline(named: "vocello_mimi_linear_nax_f32") : nil
+        self.linearNaxPipe = runtime.usesApple10Kernels ? try runtime.pipeline(named: "vocello_mimi_linear_nax_f32") : nil
         self.conv1dTiledPipe = try runtime.pipeline(named: "vocello_mimi_conv1d_tiled_f32")
-        self.conv1dNaxPipe = runtime.capabilities.supportsApple10 ? try runtime.pipeline(named: "vocello_mimi_conv1d_nax_f32") : nil
+        self.conv1dNaxPipe = runtime.usesApple10Kernels ? try runtime.pipeline(named: "vocello_mimi_conv1d_nax_f32") : nil
         self.conv1d1DPipe = try runtime.pipeline(named: "vocello_mimi_conv1d_1d_f32")
         self.layerNormPipe = try runtime.pipeline(named: "vocello_mimi_layernorm_f32")
         self.scaleAddResPipe = try runtime.pipeline(named: "vocello_mimi_scale_add_residual_f32")
@@ -513,7 +513,7 @@ public final class Metal4MimiEncoder {
         // The joined activation is only an advantage for longer references.
         // Preserve the existing whole-reference route for smaller inputs and
         // device families still awaiting physical verification.
-        let tiled = runtime.capabilities.supportsApple10 && monoPCM.count > 2 * FrontEnd.core
+        let tiled = runtime.usesApple10Kernels && monoPCM.count > 2 * FrontEnd.core
         return try encode(monoPCM: monoPCM, tiled: tiled, beforeSubmit: beforeSubmit)
     }
 

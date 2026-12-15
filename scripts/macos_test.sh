@@ -962,7 +962,7 @@ cmd_metal_test() {
   local only="" installed=0 status=0 summary=0 out
   local action=require before="" verifier="$SCRIPT_DIR/lib/metal_test_evidence.py"
   local product="" product_sha=""
-  local -a flags=(--configuration release -Xswiftc -enable-testing)
+  local -a flags=(--configuration release -Xswiftc -enable-testing -Xswiftc -DVOCELLO_METAL4_PACKAGE_TESTS)
   while (( $# )); do
     case "$1" in
       --only)

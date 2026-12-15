@@ -34,6 +34,8 @@ sourceOfTruth:
   - scripts/qc/clone_support.py
   - scripts/qc/clone_contrasts.py
   - scripts/qc/clone_isolation.py
+  - scripts/qc/clone_speaker.py
+  - config/qc/clone-speaker-v1.json
   - scripts/qc/clone_identity.py
   - scripts/qc/clone_panel.py
   - config/qc/clone-isolation-v1.json
@@ -1745,6 +1747,49 @@ from a complete high-error one. Both runs returned strict exit 4.
 The mode comparison changes reference codec history and target text
 placement along with transcript use. It cannot isolate the effect of an
 incorrect transcript or justify automatically switching modes.
+
+#### Same-speaker reference comparison
+
+The [same-speaker protocol](../../config/qc/clone-speaker-v1.json) keeps
+the same speakers and transcript-backed mode. Two other public recordings
+per speaker provide one alternative enrollment and a separate common
+comparison clip. The latter never enters synthesis. The source check
+excludes calibration recordings and texts and uses the public corpus
+speaker identifiers. It does not verify perceived identity or certify a
+transcript. The repeated pilot uses the original inputs without changes.
+
+Use the existing model setup, a clean Mac and a new `SESSION` only for
+the initial run. Confirm the lead-only conditions before each stage.
+Preserve the printed run identifiers in `SOURCES` and `RUN`. Inspect the
+strict gates separately. A diagnostic source or rendering run can
+remain unassessed. Never change seeds to resolve that outcome.
+
+```sh
+SCREEN=metal4-parity-clone-dec13a
+REFERENCES=corpus-reference-20261214-225016-d4fc
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-speaker --screen "$SCREEN" --step sources --session "$SESSION"
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc run --lane clone-source --takes "build/private/qc/multimodal/$SESSION-inputs/takes.json"
+scripts/dev.sh qc gate --lane clone-source --run "$SOURCES" --json
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-speaker --screen "$SCREEN" --session "$SESSION" --step preflight --sources "$SOURCES"
+```
+
+Retain all holds. Never replace an ineligible recording. If no pair
+qualifies for the experiment, stop. Otherwise continue on the same commit.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/build.sh cli-optimized
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-speaker --screen "$SCREEN" --session "$SESSION" --step render --sources "$SOURCES"
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-speaker --screen "$SCREEN" --session "$SESSION" --step verify --sources "$SOURCES"
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc run --lane clone-speaker --takes "build/private/qc/multimodal/$SESSION/takes.json"
+scripts/dev.sh qc gate --lane clone-speaker --run "$RUN" --json
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-speaker --screen "$SCREEN" --session "$SESSION" --step report --sources "$SOURCES" --references "$REFERENCES" --run "$RUN"
+```
+
+For replay, use only `preflight`, `verify`, the strict gates and `report`.
+A drop against the common comparison clip can coexist with a gain against
+the new enrollment. Show both. The three voices and seven scripts are
+selected development cases. Do not pool these repeats with earlier
+experiments, fit a threshold or make a user-visible change on this evidence.
 
 #### Testing proposed review shortcuts
 

@@ -187,6 +187,8 @@ def _report(layout: store.Layout, run: str, manifest: dict, refs: dict, *,
             reference_languages: dict | None = None) -> dict:
     cache = Cache(layout, TAKE_ROLES)
     lane = "clone-isolation" if reference_languages is not None else "clone-contrasts"
+    if reference_languages is not None and manifest.get("source") == "clone-speaker":
+        lane = "clone-speaker"
     source, takes = cache.retained(run, lane)
     check(takes == manifest["takes"])
     results = []

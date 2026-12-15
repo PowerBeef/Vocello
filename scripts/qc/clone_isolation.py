@@ -172,7 +172,7 @@ def _build(study: dict, head: str, binary: Path, control: dict) -> dict:
 
 
 def _observe(layout: store.Layout, root: Path, study: dict, rule: dict, cells: list, plans: dict, arms: dict,
-             head: str, *, render: bool) -> tuple[list, dict, str]:
+             head: str, *, render: bool, same_speaker: dict | None = None) -> tuple[list, dict, str]:
     """Bind each completed group before starting the next, including the three original arms."""
     pilot = screen.arm_identity(arms[40], plans[40])
     contract = identity(rule)
@@ -193,13 +193,25 @@ def _observe(layout: store.Layout, root: Path, study: dict, rule: dict, cells: l
         parity.require_context(study, pilot, build)
 
     voices = {v["voice"]: v for v in plans[40]["voices"]}
+    lane = "clone-isolation"
+    expected = 51
+    if same_speaker is not None:
+        lane = "clone-speaker"
+        check(bool(same_speaker) and not (voices.keys() & same_speaker.keys())
+              and [name for name, _, _ in cells] == ["base", "repeat", "noise", "alternate40", "alternate41"]
+              and all(mode == TEXT for _, mode, _ in cells)
+              and [len(entries) for _, _, entries in cells[:3]] == [7, 7, 7])
+        expected = 21 + len(cells[3][2]) * 2
+        check(21 < expected <= 35)
+        voices.update(same_speaker)
     observations, items, documents = [], [], {}
     anchors, refs = {}, {}
     for name, mode, entries in cells:
         folder = root / name
         if models is not None:
             screen.verify_arm_end(build, binary)
-            bridge_render._arm(layout, folder, binary, entries, models, clone_probe=mode)
+            extra = same_speaker if name.startswith("alternate") else None
+            bridge_render._arm(layout, folder, binary, entries, models, clone_probe=mode, same_speaker=extra)
         seed = entries[0]["seedSet"]
         control = arms[seed] if name in ("base", "repeat", "noise") else None
         results, rows = _bind(folder, mode, entries, control, anchors, refs)
@@ -210,13 +222,13 @@ def _observe(layout: store.Layout, root: Path, study: dict, rule: dict, cells: l
         if name != "repeat":
             for take in generated:
                 key = f"{name}-{take['cell'].removeprefix('probe-')}"
-                items.append(dict(take, takeID=key, token=store.take_token(root.name, key), cell="clone-isolation"))
+                items.append(dict(take, takeID=key, token=store.take_token(root.name, key), cell=lane))
         observations.extend(results)
         if render:
             print(f"{name} verified {len(rows)} outcomes, {len(generated)} files", file=sys.stderr, flush=True)
-    check(len(observations) == 51 and len(anchors) == 14 and len(refs) == len(voices_used(cells))
+    check(len(observations) == expected and len(anchors) == 14 and len(refs) == len(voices_used(cells))
           and len({x["takeID"] for x in items}) == len({x["token"] for x in items}) == len(items))
-    manifest = {"schema": store.TAKES_SCHEMA, "source": "clone-isolation", "takes": items}
+    manifest = {"schema": store.TAKES_SCHEMA, "source": lane, "takes": items}
     result = {"buildSHA256": store.sha256_file(build_path), "protocolSHA256": contract,
               "documents": documents, "manifestSHA256": identity(manifest), "observations": observations}
     if render:
@@ -278,6 +290,13 @@ def _report(layout: store.Layout, run: str, references: str, rule: dict, voices:
             observations: list, manifest: dict, digest: str) -> dict:
     source, _, refs = clone_contrasts._references(layout, references, voices)
     languages = {v["voice"]: v["language"] for v in voices}
+    report, rows = _measure(layout, run, manifest, refs, languages, observations)
+    return {**report, "referenceSource": source, "observationsSHA256": digest, "comparisons": _contrast(rule, rows),
+            "rows": rows, "independentEvaluation": "NOT_ASSESSED", "adoption": "not-applicable"}
+
+
+def _measure(layout: store.Layout, run: str, manifest: dict, refs: dict, languages: dict,
+             observations: list) -> tuple[dict, list]:
     report = clone_contrasts._report(layout, run, manifest, refs, reference_languages=languages)
     scores, _, _ = screen.cached_scores(manifest["takes"], True)
     metrics = {r["id"]: r for r in report.pop("results")}
@@ -297,8 +316,7 @@ def _report(layout: store.Layout, run: str, references: str, rule: dict, voices:
         gross = min(rates) >= screen.GROSS_ERROR_RATE or bool(score.get("tooShortToScore"))
         rows.append({**result, **extra, "gross": gross, "screenRates": rates})
     check(not metrics and not scores)
-    return {**report, "referenceSource": source, "observationsSHA256": digest, "comparisons": _contrast(rule, rows),
-            "rows": rows, "independentEvaluation": "NOT_ASSESSED", "adoption": "not-applicable"}
+    return report, rows
 
 
 def design(layout: store.Layout, directory: str) -> tuple[dict, dict, dict, dict, list]:

@@ -69,7 +69,7 @@ def _contrasts(rule: dict, current: dict, ranks: dict) -> dict:
             "betweenRecordingsSameScript": _change(changes)}
 
 
-def _conditioning(root: Path, cells: list) -> dict:
+def _conditioning(root: Path, cells: list, *, expected_references: int = 6, expected_prompts: int = 12) -> dict:
     """Bind enrolled WAVs and check the same actual reference prompt in each enrollment mode."""
     bounds, prompts = {}, {}
     for name, mode, entries in cells:
@@ -93,7 +93,7 @@ def _conditioning(root: Path, cells: list) -> dict:
                 prompt = notes["metal4ReferenceSHA256"]
                 check(int(notes["metal4ReferenceFrames"]) == expected
                       and prompts.setdefault((norm, mode), prompt) == prompt)
-    check(len(bounds) == 6 and len(prompts) == len(set(prompts.values())) == 12)
+    check(len(bounds) == expected_references and len(prompts) == len(set(prompts.values())) == expected_prompts)
     return {"referenceCount": len(bounds), "modeFingerprints": len(prompts),
             "estimatedTrimSHA256": identity(bounds)}
 

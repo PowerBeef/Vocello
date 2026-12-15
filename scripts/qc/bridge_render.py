@@ -104,7 +104,7 @@ def _invoke(argv: list[str], environment: dict[str, str]) -> tuple[int, dict]:
 
 
 def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], models: Path,
-         *, clone_probe: str | None = None) -> list[dict]:
+         *, clone_probe: str | None = None, same_speaker: dict | None = None) -> list[dict]:
     if clone_probe is not None and (clone_probe not in ("clone_transcript_backed", "clone_audio_only")
                                     or not attempts or any("reference" not in row for row in attempts)):
         raise MultimodalError("invalid Clone conditioning experiment")
@@ -122,6 +122,12 @@ def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], m
     if any("reference" in row for row in attempts):
         clone = screen.build_plan(screen.load_screen("metal4-parity-clone"), attempts[0]["seedSet"])
         voices = {v["voice"]: v for v in clone["voices"]}
+    if same_speaker is not None:
+        if (clone_probe != "clone_transcript_backed" or not same_speaker
+                or set(same_speaker) != {r["request"]["voice"] for r in attempts}
+                or set(same_speaker) & set(voices)):
+            raise MultimodalError("invalid supplementary corpus references")
+        voices = same_speaker
     enrolled: set[str] = set()
     results: list[dict] = []
     for index, attempt in enumerate(attempts, 1):
@@ -130,6 +136,8 @@ def _arm(layout: store.Layout, path: Path, binary: Path, attempts: list[dict], m
             voice = voices[take["voice"]]
             audio = validate_audio_source(layout, voice["audio"], take=voice)
             if (not audio.is_relative_to(screen.CORPORA.resolve())
+                    or voice["voice"] != take["voice"]
+                    or any(voice[k] != attempt["reference"][k] for k in ("source", "clipID"))
                     or store.audio_sha256(audio) != attempt["reference"]["audioSHA256"]
                     or voice["transcript"] != attempt["reference"]["transcript"]):
                 raise MultimodalError("mismatched corpus reference")

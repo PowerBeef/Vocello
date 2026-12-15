@@ -1,0 +1,22 @@
+{
+  "schema": "vocello.qc.clone-speaker/1",
+  "recorded": "2026-12-14",
+  "scope": "macos-development-only",
+  "neverGates": true,
+  "independentEvaluation": "NOT_ASSESSED",
+  "pilot": "clone-isolation-v1.json",
+  "purpose": "Separate the effect of a different recording of the same speaker from a different speaker or enrollment mode. Use only the unchanged transcript-backed CLI and public corpus metadata.",
+  "population": "Take original voices 1, 8 and 23, with the seven fixed pilot targets and controls at both original seed sets. No new seeds. Exclude calibration recordings and texts, the 48 original recordings and texts, all target scripts, duplicates and clipped material. Never inspect the reserve.",
+  "selection": "Use the same corpus, speaker, split, gender, language and sample rate. Order 10 to 20 second clips by absolute duration difference to the original then WAV digest. The first distinct clip is the new enrollment. Hold the second out of synthesis as the common similarity reference. Keep the original corpus transcripts. No substitutions.",
+  "sourceCheck": "Require two uncapped recognition edit rates at most 25%, target language support, full word edge coverage, both phoneme tracks and pitch evidence. Hold a speaker if both tracks show at least two confident phones after the last word plus 250 ms and both pitch tracks show at least 200 ms of voicing there, or if the common reference does not rank first among the three. Never replace a held speaker.",
+  "execution": "Verify the saved 192-pair repeat and noise floor. On the same optimized build first reproduce all 21 selected original attempts, including the exact repeat and the refusal. Preserve every terminal outcome. Any operational error, mismatch or missing receipt stops the run. Render at most 14 additional requests in seed order for eligible speakers only.",
+  "readout": "Compare targets and controls separately. Preserve refusals and capped cases in historical severe counts and show usable counts. Compare matched differences in each recognizer, duration, worst supported window, own enrollment and fixed third-recording similarity on shared deliveries. Report the direction of all declines. Do not select a winner or a default.",
+  "limitations": "Selected public recordings with speaker metadata. The source checks are exploratory and cannot certify transcripts. Similarity is a model estimate. No listener labels, threshold refitting, deployment or hardware qualification.",
+  "binding": {
+    "controlDigest": "6aff06dfe15a914f74b6e800595f4d88f5c27d9d23265776f9df5e75da778bf5",
+    "exclusionSHA256": "ce7283ba868fa4cec44923edd95d59684e5481be756d7f3f68dfa7bfda4a6dcb",
+    "selectionSHA256": "636e6c8b32383fc8b8f874d664654e3a63e1b68f10330604a18cd541868bc5c6",
+    "requestsSHA256": "bdc5d35694b94418152552bd196ba8bf8e4e2fc7bdb528fe259ab052ff5d9577",
+    "pilotSHA256": "5cec36a036dd2b0c8c46d521ae525d8179aea4ce014f7f84549ab5dca184f6bb"
+  }
+}

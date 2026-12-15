@@ -18,6 +18,92 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 15, 2026 · Korean long-form speech
+
+- **Start with the [sentence scan](reference/qc.md#locate-a-missing-sentence).**
+  At `5fc0b3e7` use `korean-reset-dec14-01` and `joined-korean-dec14-01`.
+  In 2.9 s the scan found five alerts across 222 sentences in 22 sections
+  of 11 delivered projects. Keep all five refusals in the 16 attempts.
+  All five noise limits were exceeded. **Do not run the reset arm.**
+  Scoring isolated sections with two recognizers took 7 min 13 s once.
+  Replay `--sentences report` in about 3 s. The same five sentences
+  triggered in both settings. The other 217 stayed below the threshold.
+  The private aggregate is under
+  `build/private/qc/korean-fidelity-dec15-01/Vocello-Korean-recovery.html`.
+- **Locations.** Count from one within each arm. Control 2, section 1
+  had 20/29 unmatched syllables in sentence 6 of 11 despite a clear
+  ending. Control 5, section 1 had 64/73 in sentences 8 to 10 with
+  more than 12 seconds without recognized speech sounds. Fast QC passed
+  the project. Noise 4, section 2 had 32/36 in its last sentence while
+  speech continued. Counts include substitutions and recognition errors.
+  They cannot establish how many words the voice omitted.
+- **Before processing.** `speech-trace-20261215-000308-5826` and
+  `speech-trace-20261215-143800-1bbc` show all five alerts in decoder
+  output before watermarking. Both gates returned 4. On the saved Noise 4
+  section the recognizers returned 30 and 31 final syllables. Neither
+  matched 33 of the intended 36. Each needed 71 edits across 89 Hangul
+  letters, versus 2 to 10 on three other readings. One came from a
+  refused project and stayed out of the recovery test. All four received
+  the same 253 text tokens by step 254 (about 20.3 s). The affected
+  section reached its stop token at 83.68 s. A different decoder chunk
+  schedule reproduced the same samples. The cause remains unresolved.
+- **[Paired check](reference/qc.md#does-a-missing-sentence-follow-the-recording).**
+  `fed4057e`, `mac-core-20261215-090746-YrUpvHSc`, `ko-rejoin-dec15-02`.
+  Use `--step report` only. In 1.38 s after compilation the assembler
+  reproduced eight originals within the allowed timestamp difference
+  and built eight combinations. Both recognizers and the speaker model
+  scored the combinations once in about nine minutes. The five alerts
+  followed their section after changing its neighbor. No other alert
+  appeared in the 157 remaining sentences. Replacing only the affected
+  section with a saved alternate brought the counts to 0/29, 0/73 and
+  1/36. Both groups had three Fast QC passes and five warnings. Noise 4
+  kept the identical 45,044-sample dropout at 51.35 s in section 1.
+- **[Voice comparison](reference/qc.md#check-the-voice-across-a-replacement).**
+  Add `--voice-content joined-korean-dec14-01` to that replay. In 3.7 s
+  all 16 files matched a separate calculation. Of 2,223 speaker windows,
+  70 touched a pause and 26 more lacked sufficient speech. The remaining
+  2,127 showed closer nearby windows for projects 2 and 4, but greater
+  distances between the section averages. In Control 5 the nearest usable
+  window ended 9.36 s before the pause. Excluding quiet windows reduced
+  its original spread from 0.844 to 0.373. The replacement measured 0.272.
+  Check the whole voice and transition before keeping a retake.
+- **Separate [Neon check](reference/qc.md#optional-neon-listening-checks).**
+  The authorized subscription comparison used only 16 s excerpts from
+  marked synthetic Built-in recordings. Credit overages were disabled.
+  Ten responses verified locally, including two identical ties. All
+  three alternates won in both orders. In project 7 neither recording
+  triggered a sentence alert. Both orders favored the second set, but
+  only the first excerpt ended during a recognized speech sound. Keep
+  the crop limitation. The ten requests took 4.6 minutes. Use the
+  private `model-review` receipts for replay. This supplies no human
+  vote, release decision or estimate of future retake success.
+- **Action.** Both apps and the CLI caution about skipped words.
+  [Regenerate the affected segment](reference/long-form-generation.md#planning-and-execution-on-main)
+  and verify it. Resume reuses completed recordings. Preserve the
+  sampling, segmentation, voice choices, thresholds and 144 reserved
+  texts. Leave all nine human ballots blank by request.
+- **Limits.** Full-project runs `f05e` and `cfb4` still return 2 for missing
+  phoneme and rate inputs. The joined checks use complete ASR and shorter
+  phone tracks. Standard review planning rejects those two errored runs.
+  On `bd5a` and `c0f6` the broader content check kept the 3/336 review count.
+  Just 24 multi-sentence Korean rows exercised it. Both gates return 4.
+- **Toolchain and checks.** This Mac updated to Xcode 27.3. CI pins 27.2.
+  First launch and the matching Metal toolchain are complete. Retain
+  `ko-rejoin-dec15-01` at `a7b38cbe` (`mac-core-20261215-085835-35qCr0zS`).
+  Scoring stopped before evaluation because XCTest wrote the Xcode
+  version into WAV provenance. `fed4057e` gets the product version from
+  the test bundle. All 16 WAVs kept identical PCM and Fast QC outcomes.
+  At `7fd92427` the Mac checks passed 2,084 core tests and 32 contracts
+  with five opt-in skips in `Ugz1XOGl`. All 267 iOS policy tests passed
+  on the Mac in `sbf6hnzI`. The voice change passed 1,131 Python tests
+  and 2,136 subtests. The locked ONNX runtime passed all three Japanese
+  reading checks including the one skipped by the host.
+- **Next.** The generic iOS compile is blocked on the matching iOS 27.3
+  component. Download approval is pending. After installation check the
+  [platform inventory](reference/ios-device-testing.md#host-toolchain-prerequisite)
+  and run `scripts/dev.sh check --since eb2d0919`. No phone is needed.
+  Keep `R400-09` open. No push, tag or release. Stable stays at 3.2.1.
+
 ### December 15, 2026 · Model listening pilot
 
 - **Skip the human pass.** The nine independent ballots stay blank by
@@ -58,11 +144,11 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
   reading had low kana error rates and a long pause. Two model transcripts
   contained annotations and were withheld from edit rates. Compare
   readings, timing and fixed seeds before attributing a pronunciation error.
-- **Next.** The delivery pass rated 16 of 18 clips unusable, including
-  ten without severe blind flags. Prioritize the Korean ending with
-  continuing sound but 33 of 36 final units unmatched by both local
-  recognizers. Even the closest match in Neon's blind transcript took
-  33 edits. Compare paired recordings in both orders after an audible change.
+- **Handoff.** The delivery pass rated 16 of 18 clips unusable, including
+  ten without severe blind flags. The Korean investigation above followed
+  the ending with continuing speech and 33 of 36 final units unmatched by
+  both local recognizers. The closest match in Neon's blind transcript
+  took 33 edits. Keep both presentation orders for paired comparisons.
   Never infer population failure rates or substitute
   Neon for human ratings. Keep the 144 reserved texts sealed.
   Preserve the voice choices, hardware floor and thresholds. The

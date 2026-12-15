@@ -33,9 +33,13 @@ class CloneSupportTests(unittest.TestCase):
             return study._bound(spec, row, record, voice, {"original": 1, "normalized": 1},
                                 {"normalized": {"estimatedFrames": 20}}, prompts)
         self.assertFalse(bind(result, terminal)["limit"])
-        failed = {"seed": 10, "outcome": "failed", "reason": "generation.incomplete"}
-        failure = dict(terminal, finishReason="failed", notes={"nativeRuntimeFailureCode": failed["reason"]})
+        failure = dict(terminal, finishReason="failed", notes={"nativeRuntimeFailureCode": "generation.incomplete"})
+        failed = {"seed": 10, "outcome": "refused", "reason": "generation.incomplete",
+                  "boundGenerationLimit": True, "boundRequest": study.screen.parity.request_key(failure)}
         self.assertTrue(bind(failed, failure)["limit"])
+        for change in ({"outcome": "failed"}, {"boundGenerationLimit": False}, {"boundRequest": "wrong"}):
+            with self.assertRaises(multimodal.MultimodalError):
+                bind(dict(failed, **change), failure)
         for change in ({"retryAttempt": 1}, {"samplingPolicy": {"effectiveSeed": 11}},
                        {"referenceTranscriptDigest": "wrong"}, {"conditioningMode": "speaker_only"}):
             with self.assertRaises(multimodal.MultimodalError):
@@ -120,6 +124,9 @@ class NumericEvidenceTests(unittest.TestCase):
     def test_literals_verbal_forms_and_uncertain_syntax(self):
         for value, form in (("0 1 2", "sameUnits"), ("０ ١ 2", "sameUnits"), ("01 2", "sameDigitsRegrouped"),
                             ("12", "differentDigits"), ("021", "differentDigits"), ("zero 1 two", "verbalOrdered"),
+                            ("Zero, one, two.", "verbalOrdered"), ("zero, three, two.", "verbalDifferent"),
+                            ("0-12", "hyphenatedOrdered"), ("1-2", "hyphenatedDifferent"),
+                            ("0, 1, 2.", "indeterminate"), ("0--1-2", "indeterminate"),
                             ("zero one three", "verbalDifferent"), ("oh 1 2", "indeterminate"), (None, "missing")):
             with self.subTest(form=form):
                 self.assertEqual(numeric_sequence.observe("0 1 2", value, "english")["form"], form)

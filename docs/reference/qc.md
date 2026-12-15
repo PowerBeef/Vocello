@@ -1284,8 +1284,10 @@ Use `firstDrawCases` for the warning and recognition counts on each challenge
 without repeats. `firstDrawDigitGrouping` checks only the isolated numeric
 fixture. It preserves leading zeroes and compares decimal digits in order.
 The `firstDrawDigitForms` counts distinguish unambiguous English digit words
-from literal digits. Verbal forms still need review. Reject comparisons
-that require discarding signs, separators, currency or identifier syntax.
+from literal digits. Comma-separated English digit names and internally
+hyphenated digits have a separate order check. Both still require review.
+Reject equivalence claims that require discarding signs, separators,
+currency or identifier syntax.
 Truncated recognition stays unavailable. Only an explicitly designated
 digit sequence gets this treatment in the review queue. No category
 changes an error rate or certifies the spoken number. Compare whole, worst
@@ -1452,7 +1454,9 @@ QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-contrasts --screen SCREEN 
 ```
 
 The manifest binds all original outcomes to the engine terminals, including
-the generation limit without a final WAV. It selects 23 saved outputs from
+the generation limit without a final WAV. For an older `failed` row use only
+the parity reader's verified refusal and matching request digest. Preserve
+the failed engine terminal and original row. The manifest selects 23 saved outputs from
 12 planned cases over two seed sets. The exact script groups are 4 and 62,
 75/90/95, and 25/92/192. Request 32 lacks an exact script control. Requests
 1, 29 and 89 supply same-language controls for the implicated references.

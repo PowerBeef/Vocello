@@ -81,7 +81,10 @@ def _bound(spec: dict, outcome: dict, t: dict, voice: dict, files: dict, trims: 
     info = {"cross": spec["crossLanguage"], "textChanged": normalized != raw,
             "targetResolved": r["finalModelLanguage"] == spec["language"], "transcriptBacked": True}
     if outcome["outcome"] != "generated":
-        check(outcome["outcome"] == "failed" and t["finishReason"] == "failed"
+        # arm_view binds terminal evidence and derives a refusal from a legacy failed row.
+        check(outcome["outcome"] == "refused" and outcome.get("boundGenerationLimit") is True
+              and outcome.get("boundRequest") == screen.parity.request_key(t)
+              and t["finishReason"] == "failed"
               and outcome["reason"] == t["notes"]["nativeRuntimeFailureCode"] == "generation.incomplete")
         return {**info, "limit": True}
     check(outcome["generationID"].lower() == t["generationID"].lower()

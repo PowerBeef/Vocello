@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 
 # Only the unambiguous, one-word-per-digit spellings for the current English fixture.
@@ -30,7 +31,16 @@ def observe(expected: str, heard: str | None, language: str, *, truncated: bool 
     if heard is None or truncated:
         return {"grouping": "unavailable", "form": "truncated" if truncated else "missing"}
     target = _groups(expected, language, allow_words=False)
+    # A list of English digit names can carry ASR-inserted commas and a final stop.
+    # Never strip the same punctuation from a numeral, sign or identifier.
+    if language == "english" and re.fullmatch(r"[A-Za-z]+(?:,\s+[A-Za-z]+)+\.?", heard.strip()):
+        heard = heard.strip().removesuffix(".").replace(",", "")
     actual = _groups(heard, language, allow_words=True)
+    if target and re.fullmatch(r"\d+(?:-\d+)+", heard.strip()):
+        # Keep the syntax visible as a separate form even if every digit is present.
+        literal = "".join(str(unicodedata.decimal(c)) for c in heard.strip() if c != "-")
+        same = literal == "".join(target[0])
+        return {"grouping": "needsReview", "form": "hyphenatedOrdered" if same else "hyphenatedDifferent"}
     if target is None or actual is None:
         return {"grouping": "needsReview", "form": "indeterminate"}
     groups, words = actual

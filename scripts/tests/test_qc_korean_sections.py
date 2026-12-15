@@ -3,6 +3,7 @@ import copy
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 if str(SCRIPTS) not in sys.path:
@@ -23,6 +24,57 @@ def pair():
 
 
 class KoreanSectionTests(unittest.TestCase):
+    def test_triage_only_relaxes_pitch_and_speaker_requirements(self):
+        layout = sections.store.Layout()
+        models = sections.detectors.load_config(layout)["models"]
+        manifest = {"takes": [{"token": "a"}]}
+        available = {"asrA", "asrB", "phones", "phonesB", "g2p"}
+        recorded = {k: {"id": v, "available": k in available, "results": int(k in available),
+                        "runnerSHA256": "active"} for k, v in models.items()}
+        ok = {"required": True, "inputStatus": "complete", "missingFeatures": [], "decision": "pass"}
+        flags = {"modelIdentities": recorded,
+                 "takes": [{"token": "a", "assessment": {k: ok for k in sections.MISSING}}]}
+        rows = {"a": {"features": {"phones.per": {"value": .15}, "rate.phones_per_second": {"value": 12.}}}}
+        with (mock.patch.object(sections, "Cache") as cache,
+              mock.patch.object(sections.store, "load_takes", return_value=manifest),
+              mock.patch.object(sections.lanes, "_load_run", return_value=(flags, {}, rows, True, {})),
+              mock.patch.object(sections.runtime, "runner_identity", return_value="active")):
+            cache.return_value.retained.return_value = ({}, manifest["takes"])
+            self.assertEqual(sections._score(layout, "sample", manifest, triage=True)[1][0]["phones.per"], .15)
+            with self.assertRaises(ValueError):
+                sections._score(layout, "sample", manifest, triage=False)
+            for key in available:
+                with self.subTest(role=key), mock.patch.dict(recorded[key], results=0), self.assertRaises(ValueError):
+                    sections._score(layout, "sample", manifest, triage=True)
+            with mock.patch.dict(recorded["g2p"], runnerSHA256="old"), self.assertRaises(ValueError):
+                sections._score(layout, "sample", manifest, triage=True)
+
+    def test_triage_keeps_the_two_arms_separate_and_counts_sections_once(self):
+        entries = [{"arm": arm, "ordinal": 1, "segment": 0, "token": arm} for arm in ("control", "noise")]
+        entries.append({"arm": "control", "ordinal": 1, "segment": 1, "unavailable": "overLimit"})
+        binding = {"delivered": 2, "refused": 1, "ranges": entries}
+        scan = {"analysisSHA256": "a" * 64, "projects": 2, "sections": 3, "refused": 1, "sentences": 9,
+                "alerts": [{"arm": "noise", "project": 2, "section": 1, "sentence": i} for i in (1, 2)]}
+        good = {"required": True, "decision": "pass", "inputStatus": "complete"}
+        row = {k: dict(good) for k in (*sections.MISSING, "content.asr")}
+        warning = copy.deepcopy(row)
+        warning["content.phoneme"]["decision"] = "warn"
+        warning["content.asr"]["inputStatus"] = "partial"
+        flags = {"takes": [{"token": "noise", "assessment": warning}, {"token": "control", "assessment": row}]}
+        summary = sections._triage(binding, flags, scan)
+        self.assertEqual((summary["alerts"], summary["sectionsWithAlerts"]), (2, 1))
+        self.assertEqual(summary["bySection"]["alert"]["content.phoneme"], {"warn": 1})
+        self.assertEqual(summary["bySection"]["alert"]["content.asr"], {"incomplete": 1})
+        self.assertEqual(summary["bySection"]["alert"]["prosody.rate"], {"pass": 1})
+        self.assertEqual(summary["bySection"]["other"]["content.phoneme"], {"pass": 1, "overLimit": 1})
+        for mismatch in ({"projects": 1}, {"refused": 0}, {"sections": 4},
+                         {"alerts": [{"arm": "noise", "project": 2, "section": 2}]}):
+            with self.assertRaises(ValueError):
+                sections._triage(binding, flags, {**scan, **mismatch})
+        warning["content.asr"]["required"] = False
+        with self.assertRaises(ValueError):
+            sections._triage(binding, flags, scan)
+
     def test_rebind_slices_without_parent_verdict_or_eos_and_account_for_pause(self):
         records, clips, parents = pair()
         manifest, bound = sections._map(records, clips[::-1], parents, "new")

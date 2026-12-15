@@ -851,10 +851,11 @@ def build_parser() -> argparse.ArgumentParser:
     sections = mm_actions.add_parser("korean-sections", help="bind delivered sections to independent local QC")
     sections.add_argument("--session", required=True, help="verified korean-content session")
     sections.add_argument("--control", required=True, help="same source as korean-block")
-    sections.add_argument("--step", choices=("prepare", "record", "report"), required=True)
+    sections.add_argument("--step", choices=("prepare", "triage", "record", "report"), required=True,
+                          help="triage compares section checks with the joined sentence scan, without recording")
     sections.add_argument("--original", help="prepare only, original full-project QC run for the control block")
     sections.add_argument("--noise", help="prepare only, original full-project QC run for the noise block")
-    sections.add_argument("--run", help="record or report only, separate korean-sections QC run")
+    sections.add_argument("--run", help="required after prepare, separate korean-sections QC run")
     rejoin = mm_actions.add_parser("korean-rejoin", help="compare both section orders from matched Korean projects")
     rejoin.add_argument("--control", required=True, help="same verified source as korean-block")
     rejoin.add_argument("--session", required=True, help="fresh for prepare, reuse for score or report")

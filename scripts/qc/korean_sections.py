@@ -67,7 +67,8 @@ def _map(records: list[dict], clips: list[dict], parents: dict, source: str) -> 
     return {"schema": store.TAKES_SCHEMA, "source": source, "takes": takes}, index
 
 
-def _bind(layout: store.Layout, folder: Path, control: str, block: dict, runs: dict) -> tuple[dict, dict]:
+def _bind(layout: store.Layout, folder: Path, control: str, block: dict,
+          runs: dict) -> tuple[dict, dict, korean_content.Sections]:
     content = korean_content.sections(layout, folder, control, block)
     projects = {(p.arm, p.ordinal): p for p in content.projects}
     parents, evidence = {}, {}
@@ -92,7 +93,7 @@ def _bind(layout: store.Layout, folder: Path, control: str, block: dict, runs: d
     receipt = {"contentSHA256": identity(content.analysis), "manifestSHA256": identity(manifest),
                "parentRuns": runs, "parents": evidence, "ranges": index, "delivered": len(parents),
                "refused": sum(g["outcomes"].get("refused", 0) for g in block["blocks"].values())}
-    return manifest, receipt
+    return manifest, receipt, content
 
 
 def _details(flags: dict, rows: dict, takes: list[dict]) -> list:
@@ -111,21 +112,51 @@ def _details(flags: dict, rows: dict, takes: list[dict]) -> list:
     return details
 
 
-def _score(layout: store.Layout, run: str, manifest: dict) -> tuple[dict, list]:
-    source, takes = Cache(layout).retained(run, LANE)
+def _score(layout: store.Layout, run: str, manifest: dict, *, triage: bool) -> tuple[dict, list, dict]:
+    roles = ("asrA", "asrB", *korean_content.ROLES)
+    cache = Cache(layout, roles) if triage else Cache(layout)
+    source, takes = cache.retained(run, LANE)
     check(takes == manifest["takes"] and store.load_takes(layout.runs / run / "takes.json") == manifest)
     flags, _, rows, _, _ = lanes._load_run(layout, run, LANE)
     registry = {v["id"]: v for v in models.load_registry(layout)}
     for role, name in detectors.load_config(layout)["models"].items():
+        if triage and role not in (*roles, "g2p"):
+            continue
         item = flags["modelIdentities"][role]
-        check(item["id"] == name and item["results"] == len(takes)
+        check(item["id"] == name and item["available"] is True and item["results"] == len(takes)
               and item["runnerSHA256"] == runtime.runner_identity(layout, registry[name]))
-    return source, _details(flags, rows, takes)
+    return source, _details(flags, rows, takes), flags
+
+
+def _triage(binding: dict, flags: dict, scan: dict) -> dict:
+    """Compare whole-project sentence alerts with section checks. Neither is ground truth."""
+    alerts = Counter((a["arm"], a["project"], a["section"]) for a in scan["alerts"])
+    scored = {v["token"]: v["assessment"] for v in flags["takes"]}
+    groups = {group: {k: Counter() for k in (*MISSING, "content.asr")} for group in ("alert", "other")}
+    seen = set()
+    for entry in binding["ranges"]:
+        key = (entry["arm"], entry["ordinal"] + 1, entry["segment"] + 1)
+        check(key not in seen)
+        seen.add(key)
+        group = groups["alert" if key in alerts else "other"]
+        row = None if entry.get("unavailable") == "overLimit" else scored.pop(entry["token"])
+        for name, counts in group.items():
+            if row is None:
+                counts["overLimit"] += 1
+            else:
+                value = row[name]
+                check(value["required"])
+                counts[value["decision"] if value["inputStatus"] == "complete" else "incomplete"] += 1
+    check(not scored and set(alerts) <= seen and len(seen) == scan["sections"]
+          and scan["projects"] == binding["delivered"] and scan["refused"] == binding["refused"])
+    return {"sentences": scan["sentences"], "alerts": sum(alerts.values()), "scanSHA256": scan["analysisSHA256"],
+            "sectionsWithAlerts": len(alerts), "bySection": groups}
 
 
 def analyze(layout: store.Layout, args) -> dict:
     create = args.step == "prepare"
-    check(args.step in ("prepare", "record", "report") and create == bool(args.original) == bool(args.noise)
+    triage = args.step == "triage"
+    check(args.step in ("prepare", "record", "report", "triage") and create == bool(args.original) == bool(args.noise)
           and (not create) == bool(args.run))
     block = korean_block.analyze(layout, args.control)
     folder = multimodal.session_dir(layout, args.session)
@@ -135,7 +166,7 @@ def analyze(layout: store.Layout, args) -> dict:
         receipt, takes, result = (out / k for k in ("binding.json", "takes.json", "result.json"))
         check(all(not path.is_symlink() for path in (receipt, takes, result)))
         runs = ({"control": args.original, "noise": args.noise} if create else store.read_json(receipt)["parentRuns"])
-        manifest, binding = _bind(layout, folder, args.control, block, runs)
+        manifest, binding, content = _bind(layout, folder, args.control, block, runs)
         brief = {"neverGates": True, "independentEvaluation": "NOT_ASSESSED",
                  "delivered": binding["delivered"], "refused": binding["refused"],
                  "sections": len(manifest["takes"]), "overLimit": len(binding["ranges"]) - len(manifest["takes"]),
@@ -146,7 +177,13 @@ def analyze(layout: store.Layout, args) -> dict:
             store.write_json_atomic(receipt, binding)
             return brief
         check(identity(store.read_json(receipt)) == identity(binding) and identity(store.load_takes(takes)) == identity(manifest))
-        source, sections = _score(layout, args.run, manifest)
+        source, sections, flags = _score(layout, args.run, manifest, triage=triage)
+        if triage:
+            scan = korean_content._sentences(layout, folder, head, "scan", content.analysis, content.projects,
+                                             content.takes, binding["refused"])
+            return {**brief, "strictDecision": source["decision"], "triage": _triage(binding, flags, scan),
+                    "runSHA256": identity(source), "bindingSHA256": identity(binding),
+                    "availableResults": {k: v.get("results") for k, v in flags["modelIdentities"].items()}}
         report = {"schema": "vocello.qc.korean-sections/1", "bindingSHA256": identity(binding),
                   "source": source, "neverGates": True, "rows": sections}
         if args.step == "record":

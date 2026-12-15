@@ -17,6 +17,7 @@ SIZE = RATE * 16
 HOP = RATE // 50
 GUARD = 3 * HOP
 FLOOR = -45
+MAX_ADDED = 2 * RATE
 
 
 def _edge(pcm: np.ndarray, position: int, trim: int, frames: int, tracks: dict) -> dict:
@@ -29,7 +30,7 @@ def _edge(pcm: np.ndarray, position: int, trim: int, frames: int, tracks: dict) 
     for role in korean_content.ROLES:
         # Phone observations are relative to the verified *assembled* interval.
         rows = tracks[role]["phones"]
-        touched.append(any(p["start"] < pos / RATE < p["end"] for p in rows))
+        touched.append(any(p["start"] <= pos / RATE <= p["end"] for p in rows))
         near.append(any(p["start"] < (pos + GUARD) / RATE and (pos - GUARD) / RATE < p["end"] for p in rows))
     samples = pcm[position - GUARD:position + GUARD].reshape(-1, HOP)
     peak = float(10 * np.log10(max(float(np.square(samples, dtype=float).mean(axis=1).max()), 1e-12)))
@@ -64,16 +65,44 @@ def _window(pcm: np.ndarray, trim: int, frames: int, tracks: dict, recipe: str) 
     return {"offset": offset, "original": initial, "clear": clear(initial), "suggestedShiftFrames": shift}
 
 
-def _read(path: Path, meta: dict, trim: int, frames: int, tracks: dict, recipe: str) -> dict:
+def _extensions(pcm: np.ndarray, trim: int, frames: int, tracks: dict, offset: int) -> tuple[set[int], set[int]]:
+    # Search outwards only. No padding, gain change, shortening or movement
+    # of an original ending. Unknown coverage is never considered a gap.
+    def side(pos: int, sign: int) -> set[int]:
+        return {n for n in range(0, MAX_ADDED + 1, HOP) if 0 <= pos + sign * n <= len(pcm)
+                and _edge(pcm, pos + sign * n, trim, frames, tracks)["status"] in ("clear", "originalEdge")}
+    return side(offset, -1), side(offset + SIZE, 1)
+
+
+def _match(options: list[tuple[set[int], set[int]]]) -> dict | None:
+    """Shortest common duration, then nearest to centered, then earlier."""
+    check(len(options) == 2)
+    for added in range(0, MAX_ADDED + 1, HOP):
+        margins = []
+        for left, right in options:
+            possible = [v for v in left if added - v in right]
+            if not possible:
+                break
+            lead = min(possible, key=lambda v: (abs(2 * v - added), -v))
+            margins.append({"before": lead, "after": added - lead})
+        if len(margins) == 2:
+            return {"frames": SIZE + added, "addedFrames": margins}
+    return None
+
+
+def _read(path: Path, meta: dict, trim: int, frames: int, tracks: dict,
+          recipe: str) -> tuple[dict, tuple[set[int], set[int]]]:
     check(store.audio_sha256(path) == meta["wavSHA256"])
     with wave.open(str(path), "rb") as wav:
         check(wav.getparams()[:4] == (1, 2, RATE, meta["frames"]))
         raw = wav.readframes(meta["frames"])
     check(len(raw) == 2 * meta["frames"])
-    window = _window(np.frombuffer(raw, dtype="<i2").astype(float) / 32768, trim, frames, tracks, recipe)
+    pcm = np.frombuffer(raw, dtype="<i2").astype(float) / 32768
+    window = _window(pcm, trim, frames, tracks, recipe)
     start = window["offset"]
-    return {**window, "inputSHA256": meta["wavSHA256"],
-            "excerptSHA256": hashlib.sha256(raw[2 * start:2 * (start + SIZE)]).hexdigest()}
+    digest = hashlib.sha256(raw[2 * start:2 * (start + SIZE)]).hexdigest()
+    return ({**window, "inputSHA256": meta["wavSHA256"], "excerptSHA256": digest},
+            _extensions(pcm, trim, frames, tracks, start))
 
 
 def audit(plan: dict, paired: list, content: korean_content.Sections) -> dict:
@@ -81,7 +110,7 @@ def audit(plan: dict, paired: list, content: korean_content.Sections) -> dict:
     rows = []
     for (number, section, mode), pair, planned in zip(PILOT, paired, plan["pairs"], strict=True):
         check(number == planned["ordinal"] + 1)
-        results = []
+        results, options = [], []
         j = section - 1
         for arm, original in zip(("control", "noise"), pair, strict=True):
             source = original.saved
@@ -90,10 +119,14 @@ def audit(plan: dict, paired: list, content: korean_content.Sections) -> dict:
             step = source.document["assembly"]["segments"][j]
             span = step["contentOutputRange"]
             check(span["upperBound"] - span["lowerBound"] == frames)
-            results.append(_read(source.paths[j], item, step["trimmedLeadingFrames"], frames, tracks, mode))
+            result, margins = _read(source.paths[j], item, step["trimmedLeadingFrames"], frames, tracks, mode)
+            results.append(result)
+            options.append(margins)
         rows.append({"project": number, "section": section, "mode": mode, "originals": results,
+                     "outwardPair": _match(options),
                      "bothClear": all(v["clear"] for v in results),
                      "bothHaveOption": all(v["suggestedShiftFrames"] is not None for v in results)})
     return {"schema": "vocello.qc.korean-cuts/1", "neverGates": True, "independentEvaluation": "NOT_ASSESSED",
             "contentSHA256": identity(content.analysis), "planSHA256": identity(plan), "rows": rows,
-            "guardMS": 60, "floorDBFS": FLOOR, "lengthSeconds": 16, "maxMiddleShiftSeconds": 1}
+            "guardMS": 60, "floorDBFS": FLOOR, "lengthSeconds": 16, "maxMiddleShiftSeconds": 1,
+            "maxExtraFrames": MAX_ADDED, "sampleRate": RATE}

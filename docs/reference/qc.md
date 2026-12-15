@@ -1569,6 +1569,27 @@ lack coverage. A successful report cannot qualify the parent, change
 its error exit or rule out a problem at a join. The speech rate uses
 expected sounds per active second. Omitted words can bias it.
 
+For a content question, start with the [sentence scan](#locate-a-missing-sentence).
+To cross-check it against an existing section run, use only the last
+command below. For a new study, after `prepare` the following shorter
+alternative to full scoring requests five roles. It requires the two
+recognizers, both phoneme models and the script pronunciation model.
+Keep the gate exit. Skip `record` and `report` for this diagnostic.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc run --lane korean-sections --models asrA,asrB,phones,phonesB,g2p --takes "build/private/qc/multimodal/CONTENT/section-qc/takes.json"
+scripts/dev.sh qc gate --lane korean-sections --run RUN --json
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-sections --control CONTROL --session CONTENT --step triage --run RUN
+```
+
+`triage` reads the saved decisions and reruns the joined sentence scan
+from cache. It groups whole sections by whether any sentence triggered.
+The results separate incomplete input and sections over the limit.
+A mismatch is evidence to inspect. Neither check provides ground truth.
+The ordinary scorer can also read cached results for roles it did
+not request. Inspect `availableResults`. Triage never records a full
+report and cannot verify speaker similarity or pitch.
+
 #### Locate a missing sentence
 
 After a verified `korean-content` run, use the same `CONTROL` and `CONTENT`
@@ -1694,9 +1715,17 @@ on either side or a 20 ms RMS bin there reaches −45 dBFS.
 Require both sides of a pair to clear. For middle excerpts the report
 also checks shifts up to one second in 20 ms steps, closest first,
 keeping the central 14 seconds and the full length. Ending excerpts
-stay fixed. A proposed shift cannot validate the old comparison.
-If no clear pair exists, omit the short comparison or assess the
-complete sections locally. These conservative controls cannot prove
+stay fixed in that check.
+
+For a future comparison, `outwardPair` looks for pauses while keeping
+every original sample. Extend both to the shortest common duration
+up to 18 seconds, in 20 ms steps. Prefer the least change to the
+center, then the earlier start. `addedFrames` gives the extra original
+audio before and after each range at 24 kHz, control first. Never
+extend past a source endpoint. No padding or time stretching.
+A proposal cannot validate the old comparison. If no clear pair
+exists, omit the short comparison or assess the complete sections
+locally. These conservative controls cannot prove
 equivalent content, silence, listener acceptance or authorization to
 send clips.
 

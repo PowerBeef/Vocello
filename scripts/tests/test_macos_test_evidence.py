@@ -339,11 +339,11 @@ build_mac_test_bundles() {{
 cmd_test() {{ [[ -z "${{VOCELLO_TEST_BENCH_FIXTURE+x}}" ]]; }}
 run_mac_test_bundle() {{
   [[ "$VOCELLO_TEST_BENCH_FIXTURE" == "$QV_SANDBOX/local" ]] || return 1
-  if [[ "$4" == Metal4HostIntegrationTests/* ]]; then
+  if [[ "$4" == Metal4HostIntegrationTests/* || "$4" == LongFormRejoinTests/* ]]; then
     [[ "$QVOICE_XCODE_MACOS_DERIVED" == "$QVOICE_XCODE_MACOS_OPTIMIZED_DERIVED" ]] || return 1
     [[ -s "$(dirname "$2")/build-receipt.json" ]] || return 1
   fi
-  qv_record run_mac_test_bundle
+  qv_record run_mac_test_bundle "$4"
   cp "$QV_SANDBOX/fixture.log" "$2"
 }}
 main {args}
@@ -368,6 +368,7 @@ main {args}
         self.assertNotIn("optimized", shell.names())
 
     def test_optimized_model_fixtures_are_exclusive_and_lead_only(self):
+        self.check_optimized_fixture("LongFormRejoinTests/testPairedSectionsWithLocalFixture")
         for selection in ("TokenizerModelTransitions", "BatchRows", "SpeechTrace"):
             with self.subTest(selection=selection):
                 self.check_optimized_fixture(f"Metal4HostIntegrationTests/testMetal4{selection}WithLocalFixture")
@@ -378,6 +379,7 @@ main {args}
             self.assertNotEqual(result.returncode, 0)
         shell, result = self.lane(f"core-test --only {only}")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(shell.calls_to("run_mac_test_bundle"), [[only]])
         self.assertLess(shell.index("require_quiet_host"), shell.index("build_mac_test_bundles"))
         self.assertIn("isolated local model fixture", result.stderr)
         [settings] = shell.calls_to("optimized")

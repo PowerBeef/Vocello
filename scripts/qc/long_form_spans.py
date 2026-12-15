@@ -91,15 +91,21 @@ def bind(plan: dict, text: str, language: str, seed: int, saved: project_evidenc
 
 def verify_assembly(saved: project_evidence.Saved, wav: Path) -> tuple[tuple[int, int], ...]:
     """Reconcile trims, gain, documented linear fades, inserted silence and every output frame."""
-    assembly = saved.document["assembly"]
+    return verify_join(saved.paths, saved.document["plan"]["segments"], saved.document["assembly"], wav)
+
+
+def verify_join(paths: dict[int, Path], planned: list[dict], assembly: dict, wav: Path, *,
+                shipping_grid: bool = False) -> tuple[tuple[int, int], ...]:
+    """Verify the audio itself without inventing a project manifest for a diagnostic join."""
     samples, rate = read_wav_mono_float(wav)
     _check(assembly["schemaVersion"] == 1 and assembly["algorithmVersion"] == 3
+           and len(paths) == len(planned) == len(assembly["segments"]) > 0
            and rate == assembly["sampleRate"] == 24000 and assembly["outputReadable"] is True
            and len(samples) == assembly["outputFrameCount"])
-    cursor = 0
+    cursor = nominal = 0
     pauses = []
     for i, segment in enumerate(assembly["segments"]):
-        raw, hz = read_wav_mono_float(saved.paths[i])
+        raw, hz = read_wav_mono_float(paths[i])
         a, b = _range(segment["contentOutputRange"], len(samples))
         left, right = _range(segment["insertedPauseOutputRange"], len(samples))
         before, after, fade_in, fade_out = [segment[k] for k in (
@@ -110,6 +116,19 @@ def verify_assembly(saved: project_evidence.Saved, wav: Path) -> tuple[tuple[int
                and type(gain) in (int, float) and math.isfinite(gain) and gain > 0)
         _check(hz == rate and a == cursor and b == left and b - a == len(raw) - before - after
                and fade_in + fade_out < b - a and max(fade_in, fade_out) <= rate // 100)
+        if shipping_grid:
+            # The assembler first keeps a little more leading non-speech. Only
+            # if that cannot place the mark on its grid can it extend a pause.
+            audible = np.flatnonzero(np.abs(raw) > 192 / 32768)
+            _check(bool(audible.size))
+            candidate = min(int(audible[0]), rate // 2)
+            residue = nominal % 320
+            padding = candidate - residue + 320 if candidate < residue else 0
+            trim = candidate if padding else candidate - (candidate - residue) % 320
+            _check(a == nominal + padding and before == trim
+                   and after == min(len(raw) - int(audible[-1]) - 1, rate // 2)
+                   and fade_in == min(rate // 100, int(audible[0]) - before)
+                   and fade_out == min(rate // 100, len(raw) - int(audible[-1]) - 1 - after))
         content = raw[before:len(raw) - after] * gain
         if fade_in:
             content[:fade_in] *= np.arange(1, fade_in + 1) / fade_in
@@ -118,8 +137,10 @@ def verify_assembly(saved: project_evidence.Saved, wav: Path) -> tuple[tuple[int
         # Half a 16-bit step allows ties in either rounding direction.
         scaled = np.clip(content, -1, 32767 / 32768)
         _check(np.max(np.abs(scaled - samples[a:b])) <= 0.500001 / 32768)
-        pause_ms = saved.document["plan"]["segments"][i]["intendedPauseMilliseconds"]
-        _check(right - left == pause_ms * (rate // 1000) and not np.any(samples[left:right]))
+        pause_ms = planned[i]["intendedPauseMilliseconds"]
+        nominal = left + pause_ms * (rate // 1000)
+        limit = 319 if shipping_grid and i + 1 < len(planned) else 0
+        _check(nominal <= right <= nominal + limit and not np.any(samples[left:right]))
         pauses.append((left, right))
         cursor = right
     _check(cursor == len(samples))

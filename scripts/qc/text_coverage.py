@@ -105,23 +105,29 @@ class Alignment:
                 "spans": {key: self.bounds(*span) for key, span in spans.items()}}
 
 
+def sentences(text: str, language: str) -> list[tuple[int, int]]:
+    """Sentence boundaries in normalized units. Abstain if splitting changes the sequence."""
+    ranges = []
+    joined: list[str] = []
+    for piece in re.split(r"[.?!。？！]+", text):
+        units = screen.normalized_units(piece, language)
+        if units:
+            ranges.append((len(joined), len(joined) + len(units)))
+            joined.extend(units)
+    return ranges if joined == screen.normalized_units(text, language) else []
+
+
 def regions(text: str, language: str) -> dict[str, tuple[int, int]]:
     """Thirds by script progress and terminal sentence spans, fixed before looking at any audio."""
     n = len(screen.normalized_units(text, language))
     spans: dict[str, tuple[int, int]] = {}
     if n >= 3:
         spans.update(first=(0, n // 3), middle=(n // 3, 2 * n // 3), last=(2 * n // 3, n))
-    ends = []
-    total = 0
-    for piece in re.split(r"[.?!。？！]+", text):
-        units = screen.normalized_units(piece, language)
-        if units:
-            total += len(units)
-            ends.append(total)
-    if n and total == n:
-        spans["lastSentence"] = (ends[-2] if len(ends) > 1 else 0, n)
-        if len(ends) >= 3:
-            spans["lastThree"] = (ends[-4] if len(ends) > 3 else 0, n)
+    ranges = sentences(text, language)
+    if ranges:
+        spans["lastSentence"] = ranges[-1]
+        if len(ranges) >= 3:
+            spans["lastThree"] = (ranges[-3][0], n)
     return spans
 
 

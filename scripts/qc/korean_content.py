@@ -17,12 +17,16 @@ MAX_FRAMES = 24_000 * 120  # wav2vec2_phones default, never override it
 
 def content_review(joint: dict) -> str:
     """Screen a possible final-sentence mismatch, including continued sound without a quiet tail."""
-    last = joint.get("lastSentence")
-    if not last or not last.get("units"):
+    return sentence_review(joint.get("lastSentence"))
+
+
+def sentence_review(span: dict | None) -> str:
+    """Require joint mismatches on the same units, even if the whole-take error rate looks low."""
+    if not span or not span.get("units"):
         return "unavailable"
-    loss = last["unmatchedBoth"]
+    loss = span["unmatchedBoth"]
     rule = speech_support.SCREEN
-    return ("review" if loss >= rule["minimumUnmatched"] and loss >= last["units"] * rule["terminalFraction"]
+    return ("review" if loss >= rule["minimumUnmatched"] and loss >= span["units"] * rule["terminalFraction"]
             else "noTrigger")
 
 

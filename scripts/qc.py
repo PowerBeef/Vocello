@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-panel|speech-trace|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-rejoin|korean-panel|speech-trace|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -461,6 +461,10 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             _print_json(korean_panel.analyze(layout, args.original, args.run, args.control, args.secondary,
                                              args.step, args.session))
             return EXIT_OK
+        if args.action == "korean-rejoin":
+            from qc import korean_rejoin
+            _print_json(korean_rejoin.run(layout, args.session, args.control, args.step))
+            return EXIT_OK
         if args.action == "korean-content":
             from qc import korean_content
             _print_json(korean_content.analyze(layout, args.session, args.control, fill=args.fill_missing))
@@ -823,6 +827,11 @@ def build_parser() -> argparse.ArgumentParser:
     content.add_argument("--control", required=True, help="same verified source as korean-block")
     content.add_argument("--session", required=True)
     content.add_argument("--fill-missing", action="store_true", help="score two phone tracks on verified content spans")
+    rejoin = mm_actions.add_parser("korean-rejoin", help="compare both section orders from matched Korean projects")
+    rejoin.add_argument("--control", required=True, help="same verified source as korean-block")
+    rejoin.add_argument("--session", required=True, help="fresh for prepare, reuse for score or report")
+    rejoin.add_argument("--step", choices=("prepare", "score", "report"), required=True,
+                        help="only score may run the local ASR and speaker models")
     trace = mm_actions.add_parser("speech-trace", help="prepare or verify a private optimized Mac decoder replay")
     trace.add_argument("--session", required=True)
     trace.add_argument("--step", choices=("prepare", "index", "report"), required=True)

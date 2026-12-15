@@ -1994,61 +1994,61 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Long Korean scripts often fail a quality check partway through. Shorter scripts are more reliable."
+            "value": "Long Korean scripts may stop early or skip words. Try shorter scripts and check each segment."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Les longs textes coréens échouent souvent à un contrôle de qualité en cours de route. Les textes plus courts sont plus fiables."
+            "value": "Les longs textes en coréen peuvent être écourtés ou perdre des mots. Raccourcissez le texte et vérifiez chaque segment."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Los guiones largos en coreano suelen fallar una comprobación de calidad a mitad de camino. Los más cortos son más fiables."
+            "value": "En textos largos en coreano, la voz puede detenerse antes de tiempo u omitir palabras. Acorta el texto y revisa cada segmento."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lange koreanische Texte scheitern oft unterwegs an einer Qualitätsprüfung. Kürzere Texte sind zuverlässiger."
+            "value": "Bei langen koreanischen Texten kann die Stimme abbrechen oder Wörter auslassen. Kürze den Text und prüfe jeden Abschnitt."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "I testi lunghi in coreano spesso non superano un controllo di qualità a metà strada. Quelli più brevi sono più affidabili."
+            "value": "La lettura di testi lunghi in coreano può interrompersi o saltare parole. Accorcia il testo e controlla ogni segmento."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Textos longos em coreano costumam falhar em uma verificação de qualidade no meio do caminho. Textos mais curtos são mais confiáveis."
+            "value": "A leitura de textos longos em coreano pode parar antes do fim ou pular palavras. Encurte o texto e confira cada segmento."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "较长的韩语文本常在中途未通过质量检查。较短的文本更可靠。"
+            "value": "朗读较长的韩语文本时，语音可能提前中断或漏读词语。请尝试缩短文本，并逐段检查。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "長い韓国語の原稿は、途中で品質チェックに合格しないことがよくあります。短い原稿のほうが安定します。"
+            "value": "長い韓国語の原稿では、読み上げが途中で止まったり、単語が抜けたりすることがあります。原稿を短くし、各区間を確認してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "긴 한국어 원고는 중간에 품질 검사를 통과하지 못하는 경우가 많습니다. 짧은 원고가 더 안정적입니다."
+            "value": "긴 한국어 원고는 읽다가 중간에 멈추거나 단어를 건너뛸 수 있습니다. 원고를 줄이고 각 구간을 확인하세요."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Длинные корейские тексты часто не проходят проверку качества на полпути. Короткие тексты надёжнее."
+            "value": "При чтении длинных текстов на корейском речь может прерываться или пропускать слова. Сократите текст и проверьте каждый фрагмент."
           }
         }
       }

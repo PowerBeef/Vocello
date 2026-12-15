@@ -48,6 +48,43 @@ class ContentReviewTests(unittest.TestCase):
         self.assertEqual(review.classify(source, 1, evidence)[-1], "noTrigger")
         self.assertEqual(review.classify(dict(source, text=head + end), 1, evidence)[-1], "outOfScope")
 
+    def test_earlier_substitutions_survive_a_readable_ending_and_low_overall_rates(self):
+        head, middle, end = "가" * 40, "나" * 12, "다" * 40
+        source = {"language": "korean", "text": head + ". " + middle + "?! " + end}
+        a, b = head + "라" * 12 + end, head + "마" * 12 + end
+        evidence = outputs(a, b)
+        self.assertEqual(review._inspect(source, 1, evidence), ("below", True, "noTrigger", "review"))
+        self.assertEqual(review.classify(source, 1, evidence), ("below", True, "noTrigger"))
+        # One family recovering the missing content is enough to withhold the alert.
+        self.assertEqual(review._inspect(source, 1, outputs(a, head + middle + end))[-1], "noTrigger")
+        # Two identical possible locations for a lost sentence must not pick a traceback.
+        repeated = dict(source, text=head + "." + middle + "." + middle + "." + end)
+        heard = head + middle + end
+        self.assertEqual(review._inspect(repeated, 1, outputs(heard, heard))[-1], "noTrigger")
+        evidence["asrA"]["truncated"] = True
+        self.assertEqual(review._inspect(source, 1, evidence)[2:], ("unavailable", "unavailable"))
+
+    def test_expanded_review_counts_a_row_once_and_keeps_the_original_union(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sample.wav"
+            with wave.open(str(path), "wb") as dst:
+                dst.setparams((1, 2, 24000, 0, "NONE", ""))
+                dst.writeframes(b"\x01\x00" * 2400)
+            head, end = "가" * 40, "다" * 10
+            base = {"audio": str(path), "audioSHA256": store.sha256_file(path),
+                    "text": head + "." + "나" * 10 + "." + end, "language": "korean"}
+            takes = [dict(base, token=k) for k in ("a", "b")]
+            cache = Mock(digests={})
+            cache.read.side_effect = [{"asrA": {"text": h}, "asrB": {"text": h}} for h in (head + end, head)]
+            plan = {"takes": [takes[0]], "flags": {k: {"assessment": {"content.asr": {"decision": "pass"}},
+                                                       "flags": []} for k in ("a", "b")}}
+            summary = review.summarize(takes, plan, cache)
+            self.assertEqual(cache.read.call_count, 2)
+            self.assertEqual(summary["reviewUnion"]["rows"], 1)
+            self.assertEqual(summary["koreanEarlierSentences"]["review"]["rows"], 2)
+            self.assertEqual(summary["reviewIncludingEarlier"]["rows"], 2)
+            self.assertEqual(summary["reviewIncludingEarlier"]["selected"], 1)
+
     def test_row_counts_selection_and_alert_overlap_without_control_leakage(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sample.wav"

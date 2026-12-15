@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-12
+reviewed: 2026-12-15
 summary: Qwen3-TTS checkpoints, prompt and sampling behavior on Metal 4, with archived 3.x generation, research and parity notes.
 sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Config.swift
@@ -865,7 +865,11 @@ updated for RF-18. The upstream readings in the clone, loop and number rows were
   2026-11-13 to document the limitation and warn up front: both apps show a caution under a
   long-form script that Auto sends as Korean (`GenerationSemantics.resolvesToKorean`, before
   Generate and in the Mac batch sheet; also surfaced directly in the Mac and iOS UIs since `bb006502`),
-  and `vocello` adds a `long_form_korean` warning. Korean single takes refuse far less often (Speed
+  and `vocello` adds a `long_form_korean` warning. Explicit Korean requests receive the
+  same caution. Even a completed section can diverge from the script while the voice
+  continues. Check each ending separately. See [segment replacement](long-form-generation.md#planning-and-execution-on-main)
+  and the [paired Mac check](qc.md#does-a-missing-sentence-follow-the-recording).
+  Korean single takes refuse far less often (Speed
   4 of 52 exploratory takes, Quality none). The iPhone's Korean long-form rate is not measured.
 - **Single takes see their whole text (D1, adopted 2026-10-20, RF-21).** With the streaming text
   layout, a short take that opened with a sigh or a long pause could feed its whole script before

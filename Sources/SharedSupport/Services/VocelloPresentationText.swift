@@ -164,7 +164,7 @@ struct VocelloPresentationText: Sendable {
     /// Shown before a Korean long-form project starts (RF-60). It wraps; keep
     /// it near two caption lines on the iPhone.
     var longFormKoreanCaution: String {
-        localization.string(localized: "vocello.presentation.longFormKoreanCaution", defaultValue: "Long Korean scripts often fail a quality check partway through. Shorter scripts are more reliable.",
+        localization.string(localized: "vocello.presentation.longFormKoreanCaution", defaultValue: "Long Korean scripts may stop early or skip words. Try shorter scripts and check each segment.",
                comment: "Caution under a long Korean script before its long-form project starts. Keep it to two short sentences.")
     }
 

@@ -1124,7 +1124,8 @@ cmd_core_test() {
     || die "core-test --only must contain comma-separated TestClass or TestClass/testMethod identifiers"
   if [[ -n "${VOCELLO_TEST_BENCH_FIXTURE:-}" ]]; then
     local fixture_test="GenerationTerminalDiagnosticEvidenceTests/testBenchFailureReceiptsWithLocalModelFixture"
-    if [[ "$test_filter" == "Metal4HostIntegrationTests/testMetal4TokenizerModelTransitionsWithLocalFixture" ||
+    if [[ "$test_filter" == "LongFormRejoinTests/testPairedSectionsWithLocalFixture" ||
+          "$test_filter" == "Metal4HostIntegrationTests/testMetal4TokenizerModelTransitionsWithLocalFixture" ||
           "$test_filter" == "Metal4HostIntegrationTests/testMetal4SpeechTraceWithLocalFixture" ||
           "$test_filter" == "Metal4HostIntegrationTests/testMetal4BatchRowsWithLocalFixture" ]]; then
       fixture_test="$test_filter"

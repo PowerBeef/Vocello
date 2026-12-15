@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-13
+reviewed: 2026-12-15
 summary: Long-form v4 planning, sequential and batched Metal 4 execution, per-segment QC, assembly, History acceptance, resume and replacement.
 sourceOfTruth:
   - scripts/lib/ui_lane_data.py
@@ -39,6 +39,11 @@ check and `vocello generate` use the same predicate:
    from the base seed. Under `RF-60`/`RF-69` (`bb006502`, `b1a560e2`), Korean long-form projects
    surface an upfront caution in both apps' UIs and emit `long_form_korean` in the CLI for both
    Auto-detected and explicit `--language korean` requests.
+   Long Korean readings can also continue speaking while losing words.
+   Check each segment against the script, especially its final sentence.
+   Fast QC measures the signal and cannot verify the words. If only one
+   segment is affected in Studio, use the in-session replacement below
+   and check the new take. See the [paired Mac diagnostic](qc.md#does-a-missing-sentence-follow-the-recording).
 2. **Execution.** [`IOSLongFormProjectRunner`](../../Sources/iOS/Studio/IOSLongFormProject.swift)
    is shared by both apps. iOS and floor-tier Macs execute one streaming take per segment.
    On a mid- or high-memory Mac, `preferredParallelBatchSize` allows a group of two to four

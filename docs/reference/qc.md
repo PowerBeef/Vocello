@@ -29,6 +29,8 @@ sourceOfTruth:
   - scripts/qc/project_evidence.py
   - scripts/qc/korean_block.py
   - scripts/qc/korean_content.py
+  - scripts/qc/korean_rejoin.py
+  - Tests/VocelloCoreTests/LongFormRejoinTests.swift
   - scripts/qc/korean_panel.py
   - scripts/qc/speech_trace.py
   - scripts/qc/speech_dynamics.py
@@ -1180,13 +1182,20 @@ Missing, empty, out-of-range or oversized comparisons are unavailable.
 With two usable readings, compare full edit rates including substitutions
 at the existing 50% screen boundary. `split` means only one reaches it.
 Two available off-target language labels can disagree with each other.
-For multi-sentence Korean, the last-sentence check can also call for
-review below the whole-file boundary. Keep the assembled section analysis
-for long projects. A final sentence cannot reveal every earlier loss.
+For multi-sentence Korean, scan the entire reading for a local loss even
+when the full-file error rate is low. Split only the source at sentence
+punctuation and require the normalized units to reconstruct the original.
+Check every span against all optimal full-file alignments from both
+recognizers. Keep the assembled section analysis for long projects.
 
 `reviewUnion` counts each non-control source row once across high errors
 from both families, capped or unavailable recognition, two off-target
 labels and the Korean ending trigger. A split alone stays separate.
+`koreanEarlierSentences` counts rows where one or more earlier sentences
+met the same criterion of at least eight joint mismatches covering at
+least half of that sentence. `reviewIncludingEarlier` adds these to the
+union once per source row. This does not change the frozen review-cost
+definition, blind selection, thresholds or detector scores.
 `selected` counts exact source tokens in the draw. `contentPass` counts
 the original content detector's passes. `noWarnOrFail` includes rows
 with advisory flags alone. These counts estimate listening workload.
@@ -1525,6 +1534,55 @@ units covering at least half the sentence that neither recognizer
 can match on any minimum-edit alignment. Continued sound can still
 accompany a mismatch. Read both counts and their intersection.
 These review prompts have no human calibration or release authority.
+
+#### Does a missing sentence follow the recording?
+
+Use `korean-rejoin` for the existing two-section Korean block only.
+It tests whether changing the neighboring section changes recognition,
+and whether replacing just the affected section can recover the words.
+The input is the verified repeat and both original scored blocks. Pair
+every completed control with its completed alternate at the same project
+ordinal. Never use the saved pieces of a refused project. Keep all source
+outcomes and the failed reset noise floor. This is a diagnostic using
+already marked recordings, with no synthesis, seed search or tuning.
+
+Start on a clean commit with exclusive host ownership, a fresh `SESSION`
+and verified QC runtimes. Use that commit through scoring. `CONTROL` is
+the same directory name used with `korean-block`. Keep the native run ID,
+its optimized build receipt and any failed attempt. Check the native
+verdict with `scripts/dev.sh triage` before scoring.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-rejoin --control CONTROL --session SESSION --step prepare
+REJOIN_ROOT="$PWD/build/private/qc/multimodal/SESSION"
+QVOICE_LEAD_ONLY=1 QWENVOICE_DEBUG=1 VOCELLO_TEST_BENCH_FIXTURE="$REJOIN_ROOT" scripts/macos_test.sh --lead-only core-test --only LongFormRejoinTests/testPairedSectionsWithLocalFixture
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-rejoin --control CONTROL --session SESSION --step score
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-rejoin --control CONTROL --session SESSION --step report
+```
+
+The native test uses Studio's assembler and joined pause allowance. For
+each pair it builds both originals and both combinations that exchange the
+second section. The plan and result hashes, exact join order, source
+digests, watermark declaration, alignment, trims, fades, gain and joined
+PCM must verify. Only the creation time can differ on rebuilt originals.
+For each retained section compare aligned PCM after the leading fade
+through the very last retained sample. A grid adjustment can move the
+leading trim by less than 320 samples or extend the pause when there is
+too little leading silence. It cannot explain a different sentence.
+
+Only `score` starts evaluators. It runs both ASR families and the speaker
+model serially on new joins. Whole projects can exceed the phone models'
+limits. Use `korean-content` for their acoustic support. The private
+`comparison.json` records every sentence alert by section, the full-file
+edits, speaker spread and Fast QC outcomes. `report` recomputes from
+cache. In `sameRecording` compare each sentence to the same recording
+in the other context. Check both directions and any new alerts before
+attributing an issue to the original section. A different saved reading
+does not establish how often a future regeneration will succeed. No
+diagnostic join updates History, clears an original refusal or changes a
+release decision.
+
+#### Korean listening packet and decoder traces
 
 The separate Korean listening packet uses six original saved sections,
 four second sections on a matched script and four planned 300 ms joins

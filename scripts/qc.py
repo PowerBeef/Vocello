@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|speech-trace|clone-contrasts|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-panel|speech-trace|clone-contrasts|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -435,6 +435,11 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             from qc import bridge_panel
             _print_json(bridge_panel.run(layout, args.original, args.followup, args.step, args.session))
             return EXIT_OK
+        if args.action == "korean-panel":
+            from qc import korean_panel
+            _print_json(korean_panel.analyze(layout, args.original, args.run, args.control, args.secondary,
+                                             args.step, args.session))
+            return EXIT_OK
         if args.action == "korean-content":
             from qc import korean_content
             _print_json(korean_content.analyze(layout, args.session, args.control, fill=args.fill_missing))
@@ -748,6 +753,13 @@ def build_parser() -> argparse.ArgumentParser:
     mm_pairs.add_argument("--followup", required=True)
     mm_pairs.add_argument("--step", choices=("plan", "blind", "fidelity", "report"), default="plan")
     mm_pairs.add_argument("--session", help="private listening session, omit for plan")
+    ko_panel = mm_actions.add_parser("korean-panel", help="private blind Korean endings and planned joins")
+    ko_panel.add_argument("--original", required=True, help="verified bridge session")
+    ko_panel.add_argument("--run", required=True, help="retained six-segment Korean run")
+    ko_panel.add_argument("--control", required=True, help="verified Korean paired blocks")
+    ko_panel.add_argument("--secondary", required=True, help="retained four-ending Korean run")
+    ko_panel.add_argument("--step", choices=("plan", "blind", "fidelity", "report"), default="plan")
+    ko_panel.add_argument("--session", help="fresh for blind, reuse for later steps, omit for plan")
     segments = mm_actions.add_parser("segments", help="replay Korean segment and joined coverage from private caches")
     segments.add_argument("--session", required=True)
     segments.add_argument("--run", required=True, help="matching retained korean-segments lane")

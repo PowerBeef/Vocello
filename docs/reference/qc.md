@@ -22,6 +22,7 @@ sourceOfTruth:
   - scripts/qc/project_evidence.py
   - scripts/qc/korean_block.py
   - scripts/qc/korean_content.py
+  - scripts/qc/korean_panel.py
   - scripts/qc/speech_trace.py
   - scripts/qc/clone_support.py
   - scripts/qc/clone_contrasts.py
@@ -1405,6 +1406,32 @@ units covering at least half the sentence that neither recognizer
 can match on any minimum-edit alignment. Continued sound can still
 accompany a mismatch. Read both counts and their intersection.
 These review prompts have no human calibration or release authority.
+
+The separate Korean listening packet uses six original saved sections,
+four second sections on a matched script and four planned 300 ms joins
+from two other scripts. It includes parts from refused projects without
+changing their status. The plan rebinds source files, effective seeds
+and take manifests. The original Japanese and French ballots stay separate.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal korean-panel --original BRIDGE --run SEGMENTS --control CONTROL --secondary ENDINGS
+```
+
+Add `--step blind --session SESSION` once for a new private session. Each
+of three Korean listeners gets one shuffled `blind/{a,b,c}.json` ballot
+and the opaque `focus` and `context` WAVs under that session. Judge audible
+acceptability within each 16-second excerpt. Ignore the cut at the edges,
+use full context if needed and choose uncertain for unclear cases.
+Keep the key and scripts hidden. No audio plays during preparation.
+
+Only after three complete independent blind passes, repeat with
+`--step fidelity --session SESSION` to prepare the ten complete sections
+and their intended texts. Use the full context WAVs to judge script
+fidelity. The join excerpts have no separate intended sentence. Repeat
+with `--step report --session SESSION` after all three second passes.
+Changing a source, playback copy or first ballot invalidates the
+corresponding report. Keep the three item groups separate. The packet
+cannot establish a false-alarm rate or qualify a judge.
 
 The opt-in optimized test captures the five Korean segments and eighteen
 Japanese cases from these frozen Mac comparisons. It needs a clean

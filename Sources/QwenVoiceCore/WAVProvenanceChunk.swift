@@ -14,11 +14,21 @@ import Foundation
 /// the chunk and the AudioSeal watermark flip on together (one byte-identity
 /// discontinuity for the fixed-seed evidence methodology).
 public enum WAVProvenanceChunk {
-    /// Marketing version of the process embedding the chunk (the macOS or iOS
-    /// app, or the CLI; all targets carry `MARKETING_VERSION`). `nil` when the
-    /// host bundle has no version so the field is omitted rather than invented.
+    #if os(macOS) && VOCELLO_INTERNAL_DIAGNOSTICS
+    private final class BundleAnchor {}
+    #endif
+
+    /// The product's marketing version. Omit the field if it is unavailable.
     public static let generatorVersion: String? = {
-        guard let raw = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+        #if os(macOS) && VOCELLO_INTERNAL_DIAGNOSTICS
+        // The local test bundle statically links this module and carries the
+        // same MARKETING_VERSION as the CLI. Its xctest host reports Xcode's.
+        let owner = Bundle(for: BundleAnchor.self)
+        let producer = owner.bundleURL.pathExtension == "xctest" ? owner : Bundle.main
+        #else
+        let producer = Bundle.main
+        #endif
+        guard let raw = producer.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
               !raw.isEmpty else { return nil }
         return raw
     }()

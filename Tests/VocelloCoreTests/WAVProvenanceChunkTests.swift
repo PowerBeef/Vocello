@@ -133,4 +133,15 @@ final class WAVProvenanceChunkTests: XCTestCase {
         XCTAssertEqual(WAVProvenanceChunk.generatorSoftware(version: "9.9.9"), "Vocello 9.9.9")
         XCTAssertEqual(WAVProvenanceChunk.generatorSoftware(version: nil), "Vocello")
     }
+
+    func testDiagnosticWAVUsesTheProductVersionFromTheTestBundle() throws {
+        let producer = RuntimeDebugGate.internalDiagnosticsAvailable ? Bundle(for: Self.self) : Bundle.main
+        let version = try XCTUnwrap(producer.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        XCTAssertFalse(version.isEmpty)
+        XCTAssertEqual(WAVProvenanceChunk.generatorSoftware(), "Vocello \(version)")
+        let comment = WAVProvenanceChunk.comment(
+            modelID: "m", mode: "custom", createdAt: Date(timeIntervalSince1970: 0), watermarkPayload: 0x56C0
+        )
+        XCTAssertTrue(comment.contains("; version=\(version); "))
+    }
 }

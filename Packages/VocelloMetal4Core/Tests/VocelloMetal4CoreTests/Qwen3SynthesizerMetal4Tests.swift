@@ -245,6 +245,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         let result: Metal4Qwen3Synthesizer.SynthesisResult
         let reference: Metal4Qwen3VoiceClonePrompt?
         let sameCodeAudio: [Float]
+        let prepareAllocations: Int
     }
 
     /// Two real kernel selections on one Mac. This deliberately does not
@@ -255,6 +256,8 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         let portable = try Metal4Runtime(portableKernelSourcesAt: TestMetal4Runtime.shaderSourceDirectoryURL)
         XCTAssertEqual(ordinary.shaderLibrarySource, .runtimeCompiledSources)
         XCTAssertEqual(ordinary.capabilities, portable.capabilities)
+        XCTAssertTrue(ordinary.usesApple10Kernels)
+        XCTAssertFalse(portable.usesApple10Kernels)
         let root = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/QwenVoice/models")
         let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -306,8 +309,78 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         XCTAssertTrue(ordinary.compiledKernelNamesForTesting.contains("vocello_talker_cp_top50_f32"))
     }
 
+    /// On the portable pipelines only, isolate the two existing reductions
+    /// in temporary allocation from the accelerated math paths.
+    func testRealInstalledPortableCloneWorkspace() throws {
+        guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.metal4) else {
+            throw XCTSkip("Metal 4 required.")
+        }
+        let runtime = try Metal4Runtime(portableKernelSourcesAt: TestMetal4Runtime.shaderSourceDirectoryURL)
+        XCTAssertFalse(runtime.usesApple10Kernels)
+        let model = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/QwenVoice/models/Qwen3-TTS-12Hz-1.7B-Base-hybrid-attn")
+        guard FileManager.default.isReadableFile(atPath: model.appendingPathComponent("model.safetensors").path) else {
+            throw XCTSkip("Installed Base stack unavailable.")
+        }
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        for count in [192_000, 1_182_720] {
+            for probe in [Probe.speaker, .transcript] {
+                let label = "\(probe.rawValue)-\(count)"
+                let baseline = try autoreleasepool {
+                    try kernelProbe(probe, model: model, cache: cache, runtime: runtime, control: nil, samples: count)
+                }
+                let candidate = try autoreleasepool {
+                    try kernelProbe(
+                        probe, model: model, cache: cache, runtime: runtime,
+                        control: baseline, samples: count, compact: true
+                    )
+                }
+                let before = try XCTUnwrap(baseline.reference)
+                let after = try XCTUnwrap(candidate.reference)
+                XCTAssertTrue(before == after, label)
+                XCTAssertTrue(before.speakerEmbedding?.map(\.bitPattern) == after.speakerEmbedding?.map(\.bitPattern), label)
+                XCTAssertTrue(baseline.result.codes == candidate.result.codes, label)
+                XCTAssertTrue(baseline.result.audio.elementsEqual(candidate.result.audio) {
+                    $0.bitPattern == $1.bitPattern
+                }, label)
+                // Compact pooling saves five buffers. Joining the front-end
+                // output across tiles uses one new buffer for transcripts.
+                let saved = baseline.prepareAllocations - candidate.prepareAllocations
+                XCTAssertEqual(saved, probe == .transcript ? 4 : 5, label)
+                TestMetal4Runtime.writeRecord("[PORTABLE_CLONE] \(label) frames=\(after.refFrameCount) saved=\(saved)")
+            }
+        }
+        XCTAssertFalse(runtime.compiledKernelNamesForTesting.contains { $0.contains("_nax_") })
+    }
+
+    private func compactPortablePrompt(
+        synth: Metal4Qwen3Synthesizer, model: URL, reference: [Float], transcript: String?
+    ) throws -> Metal4Qwen3VoiceClonePrompt {
+        XCTAssertFalse(synth.runtime.usesApple10Kernels)
+        let samples = transcript == nil ? reference : Metal4Qwen3ReferenceAudio.edgesTrimmedAndFaded(reference)
+        let speaker = try XCTUnwrap(synth.speakerEncoder)
+        let (features, frames) = try Metal4SpeakerMelFrontend().extract(monoPCM: samples)
+        XCTAssertGreaterThanOrEqual(frames, 256)
+        let embedding = try speaker.encode(melFeatures: features, frameCount: frames, compactPooling: true)
+        guard let transcript else { return .init(speakerEmbedding: embedding, iclMode: false) }
+        try synth.runtime.requireIdle()
+        return try autoreleasepool {
+            let encoder = try Metal4MimiEncoder(
+                weightsURL: model.appendingPathComponent("speech_tokenizer/model.safetensors"), runtime: synth.runtime
+            )
+            let pcm = Metal4Qwen3ReferenceAudio.encoderInput(samples)
+            XCTAssertGreaterThan(pcm.count, 2 * Metal4MimiEncoder.FrontEnd.core)
+            let result = try encoder.encode(monoPCM: pcm, tiled: true, useNAX: false)
+            try synth.runtime.requireIdle()
+            return .init(speakerEmbedding: embedding, refCodes: result.codes, refFrameCount: result.frameCount,
+                         refText: transcript, iclMode: true)
+        }
+    }
+
     private func kernelProbe(
-        _ probe: Probe, model: URL, cache: URL, runtime: Metal4Runtime, control: KernelProbe?
+        _ probe: Probe, model: URL, cache: URL, runtime: Metal4Runtime, control: KernelProbe?,
+        samples: Int = 192_000, compact: Bool = false
     ) throws -> KernelProbe {
         let clone = probe == .transcript || probe == .speaker
         let synth = try Metal4Qwen3Synthesizer(
@@ -317,21 +390,24 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
                 loadSpeakerEncoder: clone, loadSpeechTokenizerEncoder: probe == .transcript, deferSpeechTokenizerEncoder: true
             )
         )
-        let label = probe.rawValue + (control == nil ? "-default" : "-portable")
-        XCTAssertEqual(runtime.usesApple10Kernels, control == nil)
+        let route = runtime.usesApple10Kernels ? "default" : "portable"
+        let label = "\(probe.rawValue)-\(samples)-\(route)" + (compact ? "-compact" : "")
         if control != nil { XCTAssertTrue(synth.mimiDecoder.derivedFP16CacheHit) }
         let text = String(repeating: "0123456789", count: 4)
         let seed: UInt64 = 19_790_615
         func extract() throws -> Metal4Qwen3VoiceClonePrompt? {
             guard clone else { return nil }
-            // The 8 s deterministic signal crosses both the speaker pooling
+            // Both deterministic signals cross the speaker pooling
             // cutoff and the two-tile Mimi front-end boundary.
-            let reference: [Float] = (0 ..< 192_000).map { i in
+            let reference: [Float] = (0 ..< samples).map { i in
                 Float(sin(Double(i) * 0.071) * 0.16 + cos(Double(i) * 0.039) * 0.08)
             }
-            let prompt = try synth.extractVoiceClonePrompt(
-                referenceAudio24kHz: reference, refText: probe == .transcript ? text : nil, iclMode: probe == .transcript
-            )
+            let transcript = probe == .transcript ? text : nil
+            let prompt = compact
+                ? try compactPortablePrompt(synth: synth, model: model, reference: reference, transcript: transcript)
+                : try synth.extractVoiceClonePrompt(
+                    referenceAudio24kHz: reference, refText: transcript, iclMode: probe == .transcript
+                )
             let embedding = try XCTUnwrap(prompt.speakerEmbedding)
             XCTAssertFalse(embedding.isEmpty)
             XCTAssertTrue(embedding.allSatisfy(\.isFinite))
@@ -361,7 +437,10 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
             XCTAssertTrue(result.audio.allSatisfy(\.isFinite) && result.audio.contains { $0 != 0 })
             return result
         }
-        let reference = try TestMetal4Runtime.workspace(runtime, label + "-prepare") { try extract() }
+        var allocations = 0
+        let reference = try TestMetal4Runtime.workspace(
+            runtime, label + "-prepare", created: { allocations = $0 }
+        ) { try extract() }
         let first = try TestMetal4Runtime.workspace(runtime, label + "-render") { try render(reference) }
         try runtime.requireIdle()
         synth.hibernate()
@@ -378,7 +457,7 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         let fixedCodes = (control?.result ?? first).codes.flatMap { $0 }
         let sameCodeAudio = try synth.mimiDecoder.decodeWhole(codes: fixedCodes, frameCount: probe.count)
         try runtime.requireIdle()
-        return KernelProbe(result: first, reference: reference, sameCodeAudio: sameCodeAudio)
+        return KernelProbe(result: first, reference: reference, sameCodeAudio: sameCodeAudio, prepareAllocations: allocations)
     }
     #endif
 

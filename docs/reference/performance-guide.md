@@ -294,6 +294,22 @@ bitwise agreement across paths. `WORKSPACE` reports entry and observed
 peak Metal allocation during each call. Keep this separate from app memory,
 marked audio, real-language quality, energy and device eligibility.
 
+To isolate Clone memory without enabling accelerated kernels, follow with
+the installed comparison below. The test constructs an alternate prompt
+using compact speaker pooling and, for transcript-backed input, the tiled
+Mimi front end. The ordinary portable path remains the control.
+
+```sh
+scripts/macos_test.sh --lead-only metal-test --installed --only Qwen3SynthesizerMetal4Tests/testRealInstalledPortableCloneWorkspace
+```
+
+Both preparations use the same synthetic signals of 8 and 49.28 seconds.
+Check all four `PORTABLE_CLONE` records. Require five fewer temporary
+buffers for speaker-only input and four fewer with transcripts. Compare
+peak minus entry within each `WORKSPACE` record. Require identical prompt
+contents, speaker embedding bits, generated codes and streamed samples.
+Keep the portable production path until separate physical verification.
+
 ## Memory and device behavior
 
 [`MappedSafetensors`](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/MappedSafetensors.swift)

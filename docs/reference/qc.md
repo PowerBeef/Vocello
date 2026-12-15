@@ -12,6 +12,7 @@ sourceOfTruth:
   - scripts/qc/multimodal_audio.py
   - scripts/qc/review_contract.py
   - scripts/qc/review_queue.py
+  - scripts/qc/review_shortcut.py
   - scripts/qc/review_coverage.py
   - scripts/qc/review_panel.py
   - scripts/qc/review_reserve.py
@@ -22,6 +23,9 @@ sourceOfTruth:
   - scripts/qc/korean_block.py
   - scripts/qc/korean_content.py
   - scripts/qc/speech_trace.py
+  - scripts/qc/clone_support.py
+  - scripts/qc/clone_contrasts.py
+  - scripts/qc/numeric_sequence.py
   - Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift
   - scripts/qc/bridge_analysis.py
   - scripts/qc/bridge_panel.py
@@ -1278,9 +1282,12 @@ mix does not estimate a population rate.
 
 Use `firstDrawCases` for the warning and recognition counts on each challenge
 without repeats. `firstDrawDigitGrouping` checks only the isolated numeric
-fixture. It compares normalized decimal units in order, preserving leading
-zeroes. Matching joined digits can explain a high edit rate even when unit
-boundaries differ. Words or an empty recognition need review. No category
+fixture. It preserves leading zeroes and compares decimal digits in order.
+The `firstDrawDigitForms` counts distinguish unambiguous English digit words
+from literal digits. Verbal forms still need review. Reject comparisons
+that require discarding signs, separators, currency or identifier syntax.
+Truncated recognition stays unavailable. Only an explicitly designated
+digit sequence gets this treatment in the review queue. No category
 changes an error rate or certifies the spoken number. Compare whole, worst
 window and late Clone scores only where both versions supply that measure.
 A zero pair count leaves the change unknown.
@@ -1428,6 +1435,60 @@ ranks are estimates from teacher forcing. Suppress them if entropy or
 probability differs by at least 0.0001 at any step. Development-only
 observations do not change the independent gate or establish human
 perception, latency, or a release decision.
+
+#### Clone references and matched readings
+
+Use only the pinned public corpus in the original `metal4-parity-clone`
+base and independent arms. `SCREEN` names their parent under the Mac
+quality-screen artifacts, `REFERENCES` is the matching 48-input reference
+QC run and `SESSION` is a new local directory name. Complete the same
+ownership and model checks first. No enrollment or generation is needed.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-contrasts --screen SCREEN --references REFERENCES --session SESSION
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc run --lane clone-contrasts --takes "build/private/qc/multimodal/SESSION/takes.json" --models phones,phonesB,g2p,pitchA,pitchB
+scripts/dev.sh qc gate --lane clone-contrasts --run RUN --json
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-contrasts --screen SCREEN --references REFERENCES --session SESSION --run RUN
+```
+
+The manifest binds all original outcomes to the engine terminals, including
+the generation limit without a final WAV. It selects 23 saved outputs from
+12 planned cases over two seed sets. The exact script groups are 4 and 62,
+75/90/95, and 25/92/192. Request 32 lacks an exact script control. Requests
+1, 29 and 89 supply same-language controls for the implicated references.
+Changing voices also changes the sample stream. Keep the comparisons
+descriptive. Historical screen rates and usable full-recognition counts
+are separate. Never infer accent, speaker acceptance or a corrected
+transcript from these numbers.
+
+Verify the recorded normalized text digest, transcript digest, original
+and resampled audio hashes, conditioning mode and reference frame count.
+Recompute the 24 kHz edge bounds as estimates. The enrollment check uses
+Whisper word times with the app's audible-span allowance, plus two
+phone and two pitch tracks after a 250 ms guard. The app uses its own
+recognition. An uncovered edge may contain speech, noise or an alignment
+error. Keep the source frozen. Any changed conditioning requires a
+separate registered comparison, including identity and adverse outcomes.
+
+#### Testing proposed review shortcuts
+
+Use the retained Mac quality-screen directories for a cache-only check.
+The rule selects a native slow-speech warning or two present recognition
+language IDs that both differ from the target. The latter still requires
+both recognizers. A disagreement between them on the alternative language
+cannot establish which language was spoken.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal review-shortcut --single metal4-parity-single-dec13a --clone metal4-parity-clone-dec13a --stress n08-panels-20261212
+```
+
+Count missed high-error cases by recording and normalized script. Preserve
+every source outcome, exclude language and normalized-text overlap from
+the stress readout, reject repeated audio across populations and keep
+each arm separate. The historical RF-57 comparison includes capped ASR
+results. Show those counts and misses without truncation separately.
+This is a retrospective comparison to a machine endpoint. It cannot
+establish human sensitivity, alter the review queue or waive scoring.
 
 The stable release receipt and source tag alone do not supply a matching executable.
 Verify both builds, hardware, models, normalization, conditioning, format and

@@ -444,7 +444,7 @@ def cached_alignments(layout: store.Layout, take: dict[str, Any], identities: di
     """Inspect only retained, content-addressed recognizer output for this take."""
     from quality_screen import normalized_units
 
-    from qc import models
+    from qc import models, numeric_sequence
 
     registry = {m["id"]: m for m in models.load_registry(layout)}
     result: dict[str, Any] = {}
@@ -456,9 +456,19 @@ def cached_alignments(layout: store.Layout, take: dict[str, Any], identities: di
             continue
         cached = store.read_result(layout, model["id"], take["audioSHA256"], store.take_variant(model, take),
                                    meta["runnerSHA256"])
-        text = ((cached or {}).get("outputs") or {}).get("text")
-        if isinstance(text, str):
+        output = (cached or {}).get("outputs") or {}
+        text = output.get("text")
+        if isinstance(text, str) and text.strip() and output.get("truncated", False) is False:
             expected, lang = take["text"], take["language"]
             result[role] = {"literalWhitespace": alignment_summary(expected.split(), text.split()),
                             "screenNormalized": alignment_summary(normalized_units(expected, lang), normalized_units(text, lang))}
+            # Normalization erases punctuation, signs and decimal separators.
+            # Retain the literal edit counts, withhold numeric equivalence in prose.
+            if any(c.isdigit() for c in expected):
+                sequence = take.get("cell") == "numeric-sequence"
+                observation = numeric_sequence.observe(expected, text, lang) if sequence else None
+                result[role]["numericEvidence"] = observation or {"form": "requiresContext"}
+                for key in ("literalWhitespace", "screenNormalized"):
+                    if observation is None or observation["grouping"] == "needsReview":
+                        result[role][key]["numericSequenceMatches"] = None
     return result

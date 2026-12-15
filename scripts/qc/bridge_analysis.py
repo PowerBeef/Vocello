@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import quality_screen as screen
-from qc import project_evidence, review_bridge, runtime, store
+from qc import numeric_sequence, project_evidence, review_bridge, runtime, store
 from qc.multimodal import session_dir
 from qc.review_contract import MultimodalError
 
@@ -70,29 +70,25 @@ def refusal_counts(rows: list[dict]) -> dict:
 
 def _digit_grouping(expected: str, heard: str | None, language: str) -> str:
     """Only for the isolated digit fixture. Never infer how words were spoken."""
-    if heard is None:
-        return "unavailable"
-    target = screen.normalized_units(expected, language)
-    result = screen.normalized_units(heard, language)
-    if not "".join(target).isdecimal() or not "".join(result).isdecimal():
-        return "needsReview"
-    if target == result:
-        return "sameUnits"
-    return "sameDigitsRegrouped" if "".join(target) == "".join(result) else "differentDigits"
+    return numeric_sequence.observe(expected, heard, language)["grouping"]
 
 
 def digit_counts(layout: store.Layout, entries: list[dict], first: set[str],
-                 registry: dict, identities: dict) -> dict:
+                 registry: dict, identities: dict) -> tuple[dict, dict]:
     counts = {model: Counter() for model in screen.ASR_MODELS}
+    forms = {model: Counter() for model in screen.ASR_MODELS}
     for take in entries:
         if take["cell"] != "numeric-sequence" or take["takeID"] not in first:
             continue
         for model, tally in counts.items():
             key = store.take_variant(registry[model], take)
             cached = store.read_result(layout, model, take["audioSHA256"], key, identities[model])
-            heard = ((cached or {}).get("outputs") or {}).get("text")
-            tally[_digit_grouping(take["text"], heard, take["language"])] += 1
-    return counts
+            output = (cached or {}).get("outputs") or {}
+            finding = numeric_sequence.observe(take["text"], output.get("text"), take["language"],
+                                               truncated=output.get("truncated", False) is not False)
+            tally[finding["grouping"]] += 1
+            forms[model][finding["form"]] += 1
+    return counts, forms
 
 
 def summary(rows: list[dict], scores: dict[str, dict], attempts: list[dict]) -> dict:
@@ -238,20 +234,21 @@ def score(layout: store.Layout, session: str, *, cache_only: bool = False, japan
                     report = runtime.run_runner(model, list(unique.values()), layout=layout, echo=lambda _: None)
                     counts[model_id] = {"cached": report.cached, "ran": report.ran, "failed": len(report.failed)}
             scores = {}
-            digits = {}
+            digits, forms = {}, {}
             for arm, entries in takes.items():
                 arm_scores, _, runners = screen.cached_scores(entries, True)
                 if runners != identities:
                     raise MultimodalError("evaluator identity changed")
                 scores[arm] = arm_scores
                 first = {r["takeID"] for r, item in zip(outcomes[arm], attempts, strict=True) if not item["repeat"]}
-                digits[arm] = digit_counts(layout, entries, first, registry, identities)
+                digits[arm], forms[arm] = digit_counts(layout, entries, first, registry, identities)
             result = {"status": "diagnostic-only", "neverGates": True, "independentEvaluation": "NOT_ASSESSED",
                       "renderSHA256": store.sha256_file(directory / "render.json"), "scoredAtCommit": checkpoint,
                       "evaluatorSHA256": identities, "pairedOutcomes": paired, "runnerCounts": counts,
                       "perArm": {arm: summary(rows, scores[arm], attempts) for arm, rows in outcomes.items()},
                       "refusals": {arm: refusal_counts(rows) for arm, rows in outcomes.items()},
                       "firstDrawDigitGrouping": digits,
+                      "firstDrawDigitForms": forms,
                       "firstDrawCases": {arm: first_draw_cases(rows, scores[arm], attempts)
                                          for arm, rows in outcomes.items()},
                       "firstDrawComparison": paired_metrics(outcomes, scores, attempts)}

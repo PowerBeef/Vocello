@@ -35,13 +35,14 @@ def locked(layout: store.Layout, *, operation: str = "cache-only") -> Iterator[s
 
 
 class Cache:
-    def __init__(self, layout: store.Layout):
+    def __init__(self, layout: store.Layout, roles: tuple[str, ...] = ROLES):
         self.layout = layout
         ids = detectors.load_config(layout)["models"]
         check((ids["asrA"], ids["asrB"]) == screen.ASR_MODELS and ids["speaker"] == screen.SPEAKER_MODEL
-              and len({ids[role] for role in ROLES}) == len(ROLES))
+              and {"asrA", "asrB"} <= set(roles) <= {*ROLES, "pitchA", "pitchB"}
+              and len({ids[role] for role in roles}) == len(roles))
         registry = {v["id"]: v for v in models.load_registry(layout)}
-        self.evaluators = {role: registry[ids[role]] for role in ROLES}
+        self.evaluators = {role: registry[ids[role]] for role in roles}
         self.runners = {role: {"id": model["id"], "runnerSHA256": runtime.runner_identity(layout, model)}
                         for role, model in self.evaluators.items()}
         self.digests: dict[str, str] = {}
@@ -63,10 +64,10 @@ class Cache:
                   "documentsSHA256": {name: store.sha256_file(folder / name) for name in files}}
         return source, store.load_takes(folder / "takes.json")["takes"]
 
-    def read(self, take: dict, seconds: float, *, roles: tuple[str, ...] = ROLES) -> dict:
+    def read(self, take: dict, seconds: float, *, roles: tuple[str, ...] | None = None) -> dict:
         """Cache keys include all model-specific variants. Missing results stay unavailable."""
         output = {}
-        for role in roles:
+        for role in roles if roles is not None else self.evaluators:
             model = self.evaluators[role]
             key = store.take_variant(model, take)
             sha = take["audioSHA256"]

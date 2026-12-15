@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|speech-trace|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal coverage|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|speech-trace|clone-contrasts|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -439,6 +439,14 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             from qc import korean_content
             _print_json(korean_content.analyze(layout, args.session, args.control, fill=args.fill_missing))
             return EXIT_OK
+        if args.action == "review-shortcut":
+            from qc import review_shortcut
+            _print_json(review_shortcut.analyze(layout, args.single, args.clone, args.stress))
+            return EXIT_OK
+        if args.action == "clone-contrasts":
+            from qc import clone_contrasts
+            _print_json(clone_contrasts.analyze(layout, args.session, args.screen, args.references, args.run))
+            return EXIT_OK
         if args.action == "korean-block":
             from qc import korean_block
             _print_json(korean_block.analyze(layout, args.control, record=args.record))
@@ -758,6 +766,15 @@ def build_parser() -> argparse.ArgumentParser:
     trace.add_argument("--original", help="prepare only, original Mac comparison")
     trace.add_argument("--followup", help="prepare only, Japanese follow-up")
     trace.add_argument("--run", help="report only, retained speech-trace QC run")
+    clones = mm_actions.add_parser("clone-contrasts", help="verify frozen Clone references and matched outputs")
+    clones.add_argument("--session", required=True, help="fresh private directory for preparation, reuse with --run")
+    clones.add_argument("--screen", required=True, help="name under the Mac quality-screen artifacts directory")
+    clones.add_argument("--references", required=True, help="retained corpus-reference run from the same 48 inputs")
+    clones.add_argument("--run", help="verify the retained clone-contrasts run after preparation")
+    shortcut = mm_actions.add_parser("review-shortcut", help="test a queue filter against retained challenge arms")
+    shortcut.add_argument("--single", required=True, help="single parity screen directory name")
+    shortcut.add_argument("--clone", required=True, help="Clone parity screen directory name")
+    shortcut.add_argument("--stress", required=True, help="replicated hash-merges screen directory name")
     mm_phones = mm_actions.add_parser("phonemes", help="compare Japanese and French phone sequences on the Mac bridge")
     mm_phones.add_argument("--session", required=True)
     phone_operation = mm_phones.add_mutually_exclusive_group()

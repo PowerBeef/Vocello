@@ -30,6 +30,7 @@ sourceOfTruth:
   - scripts/qc/korean_content.py
   - scripts/qc/korean_panel.py
   - scripts/qc/speech_trace.py
+  - scripts/qc/speech_dynamics.py
   - scripts/qc/clone_support.py
   - scripts/qc/clone_contrasts.py
   - scripts/qc/clone_isolation.py
@@ -1553,6 +1554,38 @@ ranks are estimates from teacher forcing. Suppress them if entropy or
 probability differs by at least 0.0001 at any step. Development-only
 observations do not change the independent gate or establish human
 perception, latency, or a release decision.
+
+#### Decoder diversity and paired timing
+
+After the ownership check, reuse both indexed traces, the original
+Korean section scores and the Japanese phone caches on a clean checkout.
+The same command with `--record` once binds the private `dynamics.json`
+to the four-ending session. A later read checks the saved analysis.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal speech-dynamics --session trace-dec14-01 --run speech-trace-20261215-000308-5826 --endings endings-trace-dec14-01
+```
+
+For each recording, find the earliest complete window with the fewest
+distinct leading Talker codes at 2, 4 and 8 seconds. Include windows
+that straddle decoder chunks. Exclude the end-of-sequence decision.
+Report the other 15 codebooks, distinct complete frames, raw entropy
+and unmarked signal level in the same interval. Compare Korean endings
+to both recognizers on the marked samples. Retain the simulated stop
+and refused parent separately. These are descriptive contrasts on
+selected recordings. A quiet stretch can legitimately use few codes.
+
+Compare all 45 pairs of Japanese whole-request code sequences after
+checking the first logits and prompt digests. Keep the ten version
+comparisons separate from these within-version comparisons. For each
+phone recognizer partition each version's time into aligned phones
+(including substitutions), inserted phones and unassigned time.
+Deletion placeholders carry no duration. Compute each candidate minus
+stable difference first, then the median for each group. Medians of
+components need not add up. Measure 20 ms bins without either phone
+track and time below four acoustic levels separately. An unassigned
+interval can contain speech. A recognizer insertion does not establish
+that words were invented or repeated.
 
 #### Clone references and matched readings
 

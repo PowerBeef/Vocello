@@ -1,0 +1,21 @@
+{
+  "korean": {
+    "session": "korean-review-dec14-01",
+    "original": "mac-bridge-dec14-01",
+    "run": "korean-segments-20261214-223525-7911",
+    "control": "korean-reset-dec14-01",
+    "secondary": "korean-secondary-20261215-001155-bf44"
+  },
+  "paired": {
+    "session": "paired-dec14-01",
+    "original": "mac-bridge-dec14-01",
+    "followup": "mac-japanese-dec14-01"
+  },
+  "clone": {
+    "session": "clone-review-dec14-01",
+    "directory": "metal4-parity-clone-dec13a",
+    "isolation": "isolation-dec14-01",
+    "run": "clone-isolation-20261215-033710-93be",
+    "references": "corpus-reference-20261214-225016-d4fc"
+  }
+}

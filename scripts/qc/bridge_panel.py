@@ -108,7 +108,8 @@ def _copies(rows: list) -> tuple[list, float]:
     return copies, round(frames / 24000, 3)
 
 
-def _round(root: Path, items: dict, binding: dict, *, prepare: bool, fidelity: bool) -> tuple[list, list]:
+def _round(root: Path, items: dict, binding: dict, *, prepare: bool, fidelity: bool,
+           reader: review_panel.BallotReader | None = None) -> tuple[list, list]:
     directory = root / ("fidelity" if fidelity else "blind")
     if directory.is_symlink():
         raise MultimodalError("linked ballot directory")
@@ -128,7 +129,9 @@ def _round(root: Path, items: dict, binding: dict, *, prepare: bool, fidelity: b
         path = directory / f"{slot}.json"
         if path.is_symlink():
             raise MultimodalError("linked ballot")
-        if prepare:
+        if reader:
+            reader(path, template)
+        elif prepare:
             store.write_json_atomic(path, template)
         else:
             ballot = store.read_json(path)
@@ -148,12 +151,12 @@ def _paired(items: dict, votes: list) -> dict:
     return groups
 
 
-def _study(root: Path, rows: list, copies: list, step: str) -> dict:
+def _study(root: Path, rows: list, copies: list, step: str, *, reader: review_panel.BallotReader | None = None) -> dict:
     key = root / "key.json"
     audio = root / "audio"
     if root.is_symlink() or key.is_symlink() or audio.is_symlink():
         raise MultimodalError("linked local study")
-    prepare = step == "blind"
+    prepare = step == "blind" and reader is None
     if prepare:
         root.mkdir(mode=0o700, parents=True)
         audio.mkdir(mode=0o700)
@@ -179,11 +182,13 @@ def _study(root: Path, rows: list, copies: list, step: str) -> dict:
         if path.is_symlink() or digest(path) != hashlib.sha256(files[token]).hexdigest():
             raise MultimodalError("changed bridge playback copy")
     binding: dict = {"packetSHA256": _hash(manifest)}
-    blind, hashes = _round(root, items, binding, prepare=prepare, fidelity=False)
-    if prepare:
+    blind, hashes = _round(root, items, binding, prepare=prepare, fidelity=False,
+                           reader=reader if step == "blind" else None)
+    if step == "blind":
         return binding
     binding["blindBallotSHA256"] = hashes
-    votes, second = _round(root, items, binding, prepare=step == "fidelity", fidelity=True)
+    votes, second = _round(root, items, binding, prepare=step == "fidelity" and reader is None,
+                           fidelity=True, reader=reader)
     if step == "fidelity":
         return binding
     meta = {k: {"selection": {"reason": "paired"}, "screen": {"asr": r["asr"]}} for k, r in items.items()}

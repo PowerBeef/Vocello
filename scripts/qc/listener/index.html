@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vocello · Listening review</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/listen.css">
+  <script src="/listen.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><svg aria-hidden="true" width="29" height="30" viewBox="0 0 30 30">
+        <path stroke="currentColor" stroke-width="3.6" stroke-linecap="round" d="M3 12v6m6-11v16m6-20v24m6-18v12m6-9v6"/>
+      </svg>Vocello</div>
+      <div class="private">Local listening <span id="slot"></span></div>
+    </header>
+    <section class="session">
+      <div class="top"><strong id="title">Checking ballot…</strong><span id="count"></span></div>
+      <progress id="total" aria-label="Answered items" value="0" max="1"></progress>
+      <nav id="index" aria-label="Review items"></nav>
+    </section>
+    <section id="trial" hidden>
+      <div class="card">
+        <p id="number" aria-live="polite"></p>
+        <h1 id="prompt"></h1>
+        <p class="muted" id="instruction"></p>
+        <blockquote id="script" hidden></blockquote>
+        <div id="tracks" role="group" aria-label="Recordings"></div>
+        <div class="transport">
+          <button id="play" aria-label="Play"><span>Play</span></button>
+          <button id="restart" aria-label="Replay from start" title="Replay from start">↺</button>
+          <div class="time">
+            <progress id="position" aria-label="Playback position" value="0" max="1"></progress>
+            <span id="duration">0:00</span>
+          </div>
+          <label for="volume">Volume <output id="level">5%</output></label>
+          <input id="volume" type="range" min="0" max="100" value="5">
+        </div>
+        <div id="options" role="group" aria-label="Your judgment"></div>
+        <p id="hint" class="muted"></p>
+      </div>
+      <div class="actions">
+        <button id="prev">← Back</button>
+        <button id="next">Next →</button>
+        <button id="submit" hidden>Finish ballot</button>
+      </div>
+      <aside id="confirm" hidden>
+        <strong>Submit your responses?</strong>
+        <p>You can review your answers before submitting. Submitted ballots are locked.</p>
+        <button id="cancel">Keep reviewing</button>
+        <button id="finish">Submit responses</button>
+      </aside>
+    </section>
+    <section id="thanks" class="card" hidden><h1>Ballot submitted</h1>
+      <p>Thank you. Your responses are saved on this Mac. You may close this page.</p>
+    </section>
+    <footer>
+      <span id="status" role="status">Loading…</span>
+      <span id="keys"><kbd>Space</kbd> Play / pause · <kbd>R</kbd> Replay · <kbd>1–5</kbd> Vote · <kbd>←</kbd> <kbd>→</kbd> Navigate</span>
+    </footer>
+  </main>
+</body>
+</html>

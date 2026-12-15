@@ -16,6 +16,11 @@ sourceOfTruth:
   - scripts/qc/review_shortcut.py
   - scripts/qc/review_coverage.py
   - scripts/qc/review_panel.py
+  - scripts/qc/listen.py
+  - scripts/qc/listener/index.html
+  - scripts/qc/listener/listen.css
+  - scripts/qc/listener/listen.js
+  - config/qc/listening-studies.json
   - scripts/qc/review_reserve.py
   - scripts/audio_qc_script_pool.py
   - scripts/qc/review_bridge.py
@@ -291,6 +296,7 @@ All commands go through `python3 scripts/qc.py`.
 | `controls build [--sources <corpus>:<language> …] [--per-language 200] [--per-speaker 5]` | Writes a takes manifest of human read speech from the speaker corpora, each take marked `control`; score it with `run --lane controls`. The [corpora per language](#calibration-on-human-controls) cover eight languages. |
 | `controls report --runs <controls runs…> [--generated <runs…>]` | Each detector's flag rate on the human controls (with bounds) beside the generated takes', and every feature's p50 and p90. |
 | `multimodal` | Use `plan`, `prepare`, `ballots`, `panel`, `bridge`, `render-bridge` and `score-bridge` for [local development review](#local-review-loop). The separate advisory path provides `prepare-screen`, `prepare-q1`, `prepare-q2`, `workflow`, `aggregate`, `qualify` and `report`. |
+| `listen --study korean --slot a` | [Open one private listening ballot](#private-listening-player) on the Mac. Append `--check` to verify it without a server or playback. |
 
 ## Models and runtimes
 
@@ -1063,6 +1069,45 @@ Re-labelling appends a new line, and the latest line per rater and token wins; a
 | `config/qc/norms-v<N>.json` | Per-language percentiles for the provisional rules, committed; aggregates only. |
 
 ## Multimodal audio QC complement (RF-72)
+
+### Private listening player
+
+Use a clean checkpoint and the lead-only check. This works with the three
+existing Mac studies in [listening-studies.json](../../config/qc/listening-studies.json).
+Keep one slot per independent listener for the entire study. Use a quiet
+room and set a comfortable listening level before judging. The player
+starts at 5% on each load and leaves the Mac's volume alone.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc listen --study korean --slot a --check
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc listen --study korean --slot a
+```
+
+Open the printed loopback URL on the same Mac. Keep the listener away
+from the private files and results. Stop the server with Control-C after
+each sitting. Run the same command to resume. It serves one slot and
+one prepared stage. No clip plays automatically. Use Space to play or
+pause, R to replay, the number keys to vote and arrows to navigate.
+Play each required clip through its end. Korean full context is optional
+in the blind pass. A vote saves a private draft beside the ballot and
+advances to an open item. Revisit an item to correct it. **Finish ballot**
+requires confirmation and locks the completed answers. A stale tab cannot
+overwrite a newer draft. This tool cannot verify who listened.
+
+| Study | Blind | Fidelity | Identity |
+|---|---|---|---|
+| `korean` | 14 excerpts including joins | 10 full sections | — |
+| `paired` | 24 Japanese and French recordings | 24 scripts | — |
+| `clone` | 21 recordings | 21 scripts | 10 reference comparisons |
+
+Use slots `a`, `b` and `c` separately. Once all three are submitted,
+prepare the next stage with the corresponding `multimodal korean-panel`,
+`bridge-panel` or `clone-identity` command below and the same source and
+session identifiers. Then add `--stage fidelity` or `--stage identity`
+to `listen`. The player rebuilds the shuffled order and verifies the earlier
+ballots and native WAVs before opening. It never creates missing stages.
+Use the original study command with `--step report` only after all passes.
+Draft, incomplete or missing responses supply no evidence for a pass.
 
 ### Local review loop
 

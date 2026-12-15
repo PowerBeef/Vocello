@@ -69,7 +69,8 @@ def _pairs(items: dict, salt: str) -> dict:
     return pairs
 
 
-def _identity(root: Path, binding: dict, items: dict, pairs: dict, references: dict, prepare: bool) -> dict:
+def _identity(root: Path, binding: dict, items: dict, pairs: dict, references: dict, prepare: bool,
+              reader: review_panel.BallotReader | None = None) -> dict:
     directory = root / "identity"
     check(not directory.is_symlink())
     if prepare:
@@ -96,14 +97,16 @@ def _identity(root: Path, binding: dict, items: dict, pairs: dict, references: d
                   "items": prompts, "choices": list(CHOICES)}
         file = directory / f"{slot}.json"
         check(not file.is_symlink())
-        if prepare:
+        if reader:
+            reader(file, ballot)
+        elif prepare:
             store.write_json_atomic(file, ballot)
         else:
             saved = store.read_json(file)
             for pair, vote in review_panel._votes(ballot, saved).items():
                 tallies[pair][positions[pair].get(vote, vote)] += 1
             digests.append(identity(saved))
-    if prepare:
+    if prepare or reader:
         return {}
     grouped: dict = {}
     for pair, tally in tallies.items():
@@ -128,8 +131,9 @@ def _seconds(data: bytes) -> float:
         return src.getnframes() / src.getframerate()
 
 
-def study(root: Path | None, rows: list, receipt: str, step: str) -> dict:
-    prepare = step == "blind"
+def study(root: Path | None, rows: list, receipt: str, step: str, *,
+          reader: review_panel.BallotReader | None = None) -> dict:
+    prepare = step == "blind" and reader is None
     if root is not None:
         check(root.resolve() == root.absolute() and not (root / "key.json").is_symlink())
     salt = secrets.token_hex(32) if root is None or prepare else store.read_json(root / "key.json")["salt"]
@@ -166,13 +170,16 @@ def study(root: Path | None, rows: list, receipt: str, step: str) -> dict:
     for token, data in files.items():
         _copy(root / f"audio/{token}.wav", data, prepare)
     binding: dict = {"packetSHA256": identity(doc)}
-    blind, hashes = bridge_panel._round(root, items, binding, prepare=prepare, fidelity=False)
-    if not prepare:
+    blind, hashes = bridge_panel._round(root, items, binding, prepare=prepare, fidelity=False,
+                                        reader=reader if step == "blind" else None)
+    if step != "blind":
         binding["blindBallotSHA256"] = hashes
-        script, second = bridge_panel._round(root, items, binding, prepare=step == "fidelity", fidelity=True)
+        script, second = bridge_panel._round(root, items, binding, prepare=step == "fidelity" and reader is None,
+                                             fidelity=True, reader=reader if step == "fidelity" else None)
         if step in ("identity", "report"):
             binding["fidelityBallotSHA256"] = second
-            summary.update(_identity(root, binding, items, pairs, references, step == "identity"))
+            summary.update(_identity(root, binding, items, pairs, references, step == "identity" and reader is None,
+                                     reader=reader))
             if step == "report":
                 summary.update(acceptability=_summary(items, blind), fidelity=_summary(items, script))
     return {**summary, **binding}

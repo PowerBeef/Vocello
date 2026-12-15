@@ -7,6 +7,7 @@ import io
 import random
 import wave
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from qc import multimodal, store
 from qc.review_contract import MultimodalError, digest
 
 RATERS = ("a", "b", "c")
+BallotReader = Callable[[Path, dict], None]
 CHOICES = ("acceptable", "objectionable", "uncertain")
 FIDELITY = ("faithful", "mismatch", "uncertain")
 SCHEMA = "vocello.qc.local-ballot/1"

@@ -1,0 +1,68 @@
+* { box-sizing:border-box }
+:root { color-scheme:light dark; --paper:#f2f5f3; --card:#fff; --ink:#142e32; --soft:#516b6b; --rule:#d3e0da; --tint:#e6f3ed; --active:#066359; --selected:white; --focus:#b45321 }
+@media (prefers-color-scheme:dark) {
+  :root { --paper:#102025; --card:#162d30; --ink:#f4f9f6; --soft:#bdd0cb; --rule:#42615d;
+          --tint:#243f42; --active:#81e0cd; --selected:#0d2d25; --focus:#ffc69b }
+}
+[hidden] { display:none!important }
+body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif }
+main { width:min(800px,94%); margin:36px auto; padding-bottom:48px }
+header,.top,footer,.brand,.actions,.transport,#tracks { display:flex; align-items:center; gap:.65rem }
+header,.top,footer,.actions { justify-content:space-between }
+header { margin-bottom:30px }
+.brand { font-size:24px; font-weight:740; letter-spacing:-.04em; color:var(--active) }
+.private,.muted,footer,#count { color:var(--soft); font-size:.92rem }
+#slot { font-weight:600 }
+progress { display:block; appearance:none; -webkit-appearance:none; width:100%; border:none; height:5px; background:var(--rule); border-radius:6px; overflow:hidden; accent-color:var(--active) }
+progress::-webkit-progress-bar { background:var(--rule) }
+progress::-webkit-progress-value { background:var(--active) }
+#total { margin:12px 0 16px }
+button,input { font:inherit; color:inherit; touch-action:manipulation; accent-color:var(--active) }
+button { background:var(--card); font-weight:550; border:1px solid var(--rule); padding:10px 16px; border-radius:11px; min-height:44px; cursor:pointer }
+button:enabled:hover,button[aria-pressed=true] { border-color:var(--active); color:var(--active); background:var(--tint) }
+button:disabled { cursor:default; opacity:.62 }
+button:focus-visible,input:focus-visible { outline:3px solid var(--focus); outline-offset:3px }
+nav { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:20px }
+nav button { min-height:28px; padding:2px 0; min-width:26px; flex:1 0 26px; border-radius:7px; font-size:13px; font-variant-numeric:tabular-nums }
+nav .done { color:var(--active); background:var(--tint); font-weight:750; text-decoration:underline }
+nav button[aria-current=true],#play,#submit,#finish { background:var(--active); color:var(--selected); border-color:var(--active) }
+.card,aside { border:1px solid var(--rule); padding:clamp(20px,4vw,38px); border-radius:21px; background:var(--card); box-shadow:0 8px 20px #123e3205 }
+#number { color:var(--active); font-weight:700; font-size:.77rem; text-transform:uppercase; letter-spacing:.1em; margin:0 0 12px }
+h1 { font-size:clamp(24px,4.7vw,34px); line-height:1.14; letter-spacing:-.035em; margin:0 0 12px }
+p { margin:8px 0 12px }
+blockquote { margin:20px 0; padding:16px 20px; border-left:4px solid var(--active); background:var(--tint); white-space:pre-wrap; overflow-wrap:anywhere }
+#tracks { margin-top:22px; flex-wrap:wrap }
+#tracks button { font-size:.91rem; flex:auto }
+.transport { margin:16px 0 26px; background:var(--paper); border-radius:16px; padding:16px; flex-wrap:wrap }
+.time { flex:1; min-width:95px; margin:0 8px }
+#duration { display:block; font-size:.78rem; font-variant-numeric:tabular-nums; margin-top:5px; color:var(--soft) }
+label { font-size:.8rem; font-weight:550 }
+#level { display:inline-block; min-width:3ch }
+input { width:94px }
+#play { min-width:75px }
+#restart { font-size:22px; padding:3px 11px }
+#options { display:flex; flex-wrap:wrap; gap:9px }
+#options button { flex:1 0 auto; padding-inline:13px }
+kbd { display:inline-block; font:inherit; font-size:.8rem; padding:0 5px; border:1px solid var(--rule); border-radius:5px }
+#options kbd { margin-right:8px }
+#hint { margin:14px 0 0; font-size:.85rem }
+.actions { margin:16px 0 }
+#next { margin-left:auto }
+aside { padding:24px; margin:16px 0 }
+footer { flex-wrap:wrap; margin-top:18px; font-size:.79rem; line-height:1.85 }
+#status { color:var(--active); font-weight:620 }
+#status.error { color:var(--focus) }
+@media(max-width:560px) {
+  main { margin-top:17px }
+  header { margin-bottom:16px }
+  .brand { font-size:20px }
+  .private,#count,.top { font-size:.84rem }
+  nav button { flex-basis:28px; min-height:30px }
+  #options { flex-direction:column }
+  #options button { text-align:left }
+  .transport { padding:10px; gap:7px; margin:14px 0 18px }
+  .time { flex-basis:calc(100% - 150px) }
+  input { flex:auto; min-height:33px }
+  .actions button { padding-inline:10px; font-size:.88rem }
+  #keys { display:none }
+}

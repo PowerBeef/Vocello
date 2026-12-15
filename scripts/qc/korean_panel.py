@@ -102,7 +102,8 @@ def _sources(layout: store.Layout, original: str, run: str, control: str, second
     return rows, identity([origin, bound, other, inputs])
 
 
-def _votes(root: Path, items: dict, binding: dict, *, prepare: bool, fidelity: bool) -> tuple[list, list]:
+def _votes(root: Path, items: dict, binding: dict, *, prepare: bool, fidelity: bool,
+           reader: review_panel.BallotReader | None = None) -> tuple[list, list]:
     directory = root / ("fidelity" if fidelity else "blind")
     check(not directory.is_symlink())
     if prepare:
@@ -123,7 +124,9 @@ def _votes(root: Path, items: dict, binding: dict, *, prepare: bool, fidelity: b
                   "choices": list(review_panel.FIDELITY if fidelity else review_panel.CHOICES)}
         path = directory / f"{slot}.json"
         check(not path.is_symlink())
-        if prepare:
+        if reader:
+            reader(path, ballot)
+        elif prepare:
             store.write_json_atomic(path, ballot)
             check(store.read_json(path) == ballot)
         else:
@@ -143,9 +146,10 @@ def _summary(items: dict, votes: list) -> dict:
             for k, tallies in groups.items()}
 
 
-def _study(root: Path | None, rows: list, receipt: str, step: str) -> dict:
+def _study(root: Path | None, rows: list, receipt: str, step: str, *,
+           reader: review_panel.BallotReader | None = None) -> dict:
     """Bind blind, optional full context and subsequent full-text ballots to the same native samples."""
-    prepare = step == "blind"
+    prepare = step == "blind" and reader is None
     key = root / "key.json" if root else None
     if root and key:
         check(root.resolve() == root.absolute() and not key.is_symlink())
@@ -189,10 +193,12 @@ def _study(root: Path | None, rows: list, receipt: str, step: str) -> dict:
             store.write_json_atomic(key, bound)
         check(bound == store.read_json(key))
         binding: dict = {"packetSHA256": identity(bound)}
-        blind, hashes = _votes(root, items, binding, prepare=prepare, fidelity=False)
-        if not prepare:
+        blind, hashes = _votes(root, items, binding, prepare=prepare, fidelity=False,
+                               reader=reader if step == "blind" else None)
+        if step != "blind":
             binding["blindBallotSHA256"] = hashes
-            script, receipts = _votes(root, items, binding, prepare=step == "fidelity", fidelity=True)
+            script, receipts = _votes(root, items, binding, prepare=step == "fidelity" and reader is None,
+                                      fidelity=True, reader=reader)
             if step == "report":
                 result.update(blind=_summary(items, blind), fidelity=_summary(items, script),
                               fidelityBallotSHA256=receipts)

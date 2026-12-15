@@ -4,7 +4,7 @@
     python3 scripts/qc.py models list|fetch|verify|prune
     python3 scripts/qc.py runtimes setup|verify
     python3 scripts/qc.py label sample|serve|export
-    python3 scripts/qc.py run | gate | report | queue | calibrate | fit | eval | norms
+    python3 scripts/qc.py run | gate | report | queue | listen | calibrate | fit | eval | norms
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
@@ -423,6 +423,23 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
     return EXIT_OK
 
 
+def cmd_listen(args: argparse.Namespace, layout: Layout) -> int:
+    from qc import listen
+
+    try:
+        ballot = listen.verified(layout, args.study, args.stage, args.slot)
+        if args.check:
+            state = ballot.state()
+            _print_json({"stage": args.stage, "items": len(state["items"]), "finished": state["finished"],
+                         "answered": sum(v is not None for v in state["answers"]), "neverGates": True})
+        else:
+            listen.serve(ballot, args.port)
+        return EXIT_OK
+    except (KeyError, TypeError, ValueError, RuntimeError, OSError, OverflowError, AttributeError, IndexError):
+        print("qc listen: verify the clean checkout, source packet, earlier ballots and local port.", file=sys.stderr)
+        return EXIT_ERROR
+
+
 def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
     from qc import multimodal, multimodal_workflow, review_bridge, review_panel, review_queue
 
@@ -598,6 +615,14 @@ def build_parser() -> argparse.ArgumentParser:
     check = runtime_actions.add_parser("verify", help="check runtimes against their pins")
     check.add_argument("--runtime", choices=("mlx", "onnx", "torch"))
     runtimes.set_defaults(handler=cmd_runtimes)
+
+    listen = commands.add_parser("listen", help="open one verified private ballot on this Mac")
+    listen.add_argument("--study", choices=("korean", "paired", "clone"), required=True)
+    listen.add_argument("--stage", choices=("blind", "fidelity", "identity"), default="blind")
+    listen.add_argument("--slot", choices=("a", "b", "c"), required=True)
+    listen.add_argument("--port", type=int, default=0, help="local port, default chooses a free port")
+    listen.add_argument("--check", action="store_true", help="verify and show counts without opening a listener")
+    listen.set_defaults(handler=cmd_listen)
 
     label = commands.add_parser("label", help="the maintainer's labels: sample, serve, export")
     label_actions = label.add_subparsers(dest="action", required=True)

@@ -18,7 +18,7 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### December 15, 2026 · Items 1–3 checked, item 4 in progress
+### December 15, 2026 · Items 1–5 checked, item 6 next
 
 The [CI run](https://github.com/PowerBeef/Vocello/actions/runs/49671142583)
 on `8143e3b2` passed all required jobs. The website check was skipped.
@@ -37,9 +37,15 @@ builds and all five Qwen3 captures intact. Do not repeat the cleanup.
 - **Cache precision.** At `7867dc8e` the [feedback replay](reference/qwen3-tts-guide.md#how-long-residual-changes-affect-later-codes)
   matched the dense controls and found effects at 13 or more steps.
   Preserve FP16 KV and full history. No higher-precision quality claim.
-- **French Clone.** Use [the paired mode report](reference/qc.md#compare-mode-and-recording-against-one-independent-speaker-sample)
-  on the two saved corpus studies. Preserve the adverse outcomes and
-  compare both enrollment changes at the same independent recording.
+- **French Clone.** At `38436ccc`, the [two-study report](reference/qc.md#compare-mode-and-recording-against-one-independent-speaker-sample)
+  verified 14 shared attempts and 13 delivered PCM pairs. Neither
+  intervention improved edits while preserving both speaker measures
+  on the four selected French takes. Keep the enrollment policy.
+- **Predictor.** The [submission gaps](reference/qwen3-tts-guide.md#predictor-work-and-gaps-between-submissions)
+  agree across four instrumented 11-take runs. Keep the 15 passes in
+  one submission. Check prefill and cold tokenizer setup next. The
+  Mac has Xcode 27.3 and Swift 6.4.4. CI still pins 27.2 and 6.4.2.
+  Do not issue a synthetic receipt for a different toolchain.
 
 ### December 15, 2026 · Ordered Qwen3 work for R400-09
 

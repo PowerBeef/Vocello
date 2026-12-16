@@ -1970,6 +1970,15 @@ these runs local and compare the same fixed-seed workload with the setting absen
   Mimi work within synthesis. The summary prints coverage and medians for each phase.
   Missing GPU feedback, missing requested counter readings or truncation leaves the
   diagnostic incomplete. A missing duration is never a zero-cost measurement.
+- For complete coverage the summary also reports gaps in the union of
+  this request's GPU intervals. Track the furthest end even across
+  overlapping commands. Clip encoding start and commit preparation to each
+  uncovered interval, then report its three parts. `afterDecode` describes
+  a decode submission following a decode ending that union. `afterOther`
+  covers decode after another phase. Both use arithmetic means including
+  zero gaps. Partial or out-of-order commit evidence and single commands
+  have no gap report. CPU waits overlap the intervals. Other GPU clients
+  may still be active. These measurements cannot establish device idle time.
 
 The optional `metal4SubmissionProfile.startup` array records up to 64
 boundaries between model preparation and the first complete audio code

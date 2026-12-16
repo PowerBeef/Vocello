@@ -49,6 +49,51 @@ def test_metal_profiles_report_partial_coverage_and_overlap_without_summing():
     assert sgt.metal_submission_summary(None) is None
 
 
+def test_metal_submission_gaps_use_the_union_of_observed_gpu_intervals():
+    def span(phase, start, commit, gpu, end):
+        return {"phase": phase, "encodeStartMS": start, "commitMS": commit, "gpuStartMS": gpu, "gpuEndMS": end}
+
+    # The short Mimi command is contained in the first decode. The next
+    # encode crosses the end of that decode, leaving 1 ms visible.
+    spans = [span("decode", 0, 1, 2, 6), span("mimi", 2, 3, 4, 5), span("decode", 5, 7, 9, 14),
+             span("mimi", 10, 11, 14, 15), span("decode", 16, 17, 18, 20)]
+    profile = {"submissions": spans, "attempted": 5, "timed": 5, "feedbackErrors": 0,
+               "framesSelected": 0, "framesTimed": 0, "requestedTimestampHeap": False}
+    out = sgt.metal_submission_summary(profile)
+    assert out is not None and out["complete"]
+    gaps = out["gaps"]
+    assert gaps is not None
+    assert gaps["elapsedMS"] == 18 and gaps["gapMS"] == 6
+    assert gaps["means"]["afterDecode"] == dict(
+        count=1, gapMS=3, beforeEncodeMS=0, encodingMS=1, afterCommitMS=2)
+    assert gaps["means"]["afterOther"] == dict(
+        count=1, gapMS=3, beforeEncodeMS=1, encodingMS=1, afterCommitMS=1)
+    assert gaps["means"]["all"]["count"] == 4
+    for values in gaps["means"].values():
+        assert values["gapMS"] == values["beforeEncodeMS"] + values["encodingMS"] + values["afterCommitMS"]
+    for change in ({"attempted": 6}, {"timed": 4}, {"requestedTimestampHeap": True}, {"framesTimed": False},
+                   {"submissions": [*spans, {}]}, {"submissions": spans[::-1]},
+                   {"submissions": [*spans[:-1], dict(spans[-1], commitMS=float("nan"))]}):
+        invalid = sgt.metal_submission_summary({**profile, **change})
+        assert invalid is not None and invalid["gaps"] is None
+
+
+def test_metal_gaps_do_not_double_count_earlier_commands_or_waits():
+    profile = {"attempted": 2, "timed": 2, "feedbackErrors": 0, "requestedTimestampHeap": False,
+               "framesSelected": 0, "framesTimed": 0, "submissions": [
+                   {"phase": "prefill", "encodeStartMS": 0, "commitMS": 1, "gpuStartMS": 2, "gpuEndMS": 7,
+                    "waitStartMS": 1, "waitEndMS": 10},
+                   {"phase": "decode", "encodeStartMS": 3, "commitMS": 5, "gpuStartMS": 8, "gpuEndMS": 9}]}
+    out = sgt.metal_submission_summary(profile)
+    assert out is not None and out["gaps"] is not None
+    assert out["gaps"]["means"]["afterOther"] == dict(
+        count=1, gapMS=1, beforeEncodeMS=0, encodingMS=0, afterCommitMS=1)
+    output = io.StringIO()
+    with redirect_stdout(output):
+        sgt.print_metal_timings([{"mode": "design", "metalTimings": out}])
+    assert "afterOther" in output.getvalue()
+
+
 def test_pipeline_summary_requires_whole_counts_and_bounded_durations():
     sample = {"created": 10, "hits": 4, "elapsedMS": 1.4, "longestMS": 0.5}
     p = {"submissions": [], "compilation": {**sample, "unrelated": 7}}

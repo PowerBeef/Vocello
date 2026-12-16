@@ -744,6 +744,41 @@ timing boundaries differ from Vocello's
 [5/10, 7/14 and 10/20 delivery schedules](mimi-codec-guide.md#decode-schedule).
 Use a local control for first audio.
 
+### Predictor work and gaps between submissions
+
+The [interval report](telemetry-and-benchmarking.md#67-per-chunk-timeline-streaming-only)
+counts gaps in each request's recorded GPU work. On the counter run above,
+all 1,053 submissions had GPU feedback and 73 had frame counters.
+The 11 prefill and 911 decode submissions covered 911 audio groups and
+11 terminal queries. There were no redraws. The single-row path encodes
+all 15 predictor passes before the CPU can inspect the stop. That means
+13,830 passes, including 165 on terminal queries. The 15 passes use two
+rows first and one thereafter. The five layers' K and V buffers reserve
+17 positions each, 340 KiB together at FP16 for this model.
+They are reused across groups.
+
+| Warm mode | Gap after decode | Before encoding | During encoding | After commit preparation starts | Gap after another phase |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Built-in | 0.280 ms | 0.107 ms | 0.083 ms | 0.089 ms | 0.087 ms |
+| Design | 0.275 ms | 0.109 ms | 0.080 ms | 0.088 ms | 0.069 ms |
+| Clone | 0.280 ms | 0.107 ms | 0.080 ms | 0.093 ms | 0.075 ms |
+
+These are medians of per-take means, with each component computed
+separately. The next submission is always decode. Across the earlier
+feedback-only runs `2bd7e42f`, `fe2b7949` and `2999daf0` at `13a0f724`,
+the same nine mode medians for gaps after decode ranged from 0.270 to
+0.289 ms. All 33 outputs matched the ordinary 11-take control above
+by request, code and chunk counts, marked WAV apart from its date, and
+Fast QC. Use the earlier runs as a cross-check only. Do not pool revisions
+or count these diagnostics as memory qualification.
+
+At about 15 ms of GPU work, eliminating **all** uncovered host encoding
+would save about half a percent on the measured consecutive steps.
+Splitting the submission to observe EOS would add a dependency on every
+step to avoid 11 terminal predictor evaluations in this sample. Keep the
+single submission, ordering and cancellation boundary. This does not
+bound potential GPU kernel gains or timings on a phone.
+
 ### Would predicting multiple residuals together help?
 
 The [2026 RVQ position-aware experiment](https://arxiv.org/html/2609.37007v1)

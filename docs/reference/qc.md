@@ -2206,6 +2206,30 @@ prompt layout. A different recording changes the transcript, delivery
 and embedding together. This design cannot isolate a transcript edit,
 qualify a voice or demonstrate perceptual equivalence.
 
+At `38436ccc` the cache-only comparison took six seconds. The first
+implementation rejected the extra anchor fields in one study. Verifying
+those three fields separately and requiring equality of **all** common
+fields and PCM resolved the mismatch. The two selected English voices
+gave three severe results on four French attempts. Of the 12 other
+English-to-French attempts, none were severe. The two voices also had
+zero severe outcomes in 12 English attempts. All 48 French-to-French
+attempts stayed below the severe criterion. Only one of the two selected
+scripts had a same-text French control. Both draws of that control
+avoided a severe outcome. All target languages resolved as requested.
+
+| Same four English-to-French requests | Severe | Both recognizers reported English | Improved edits without an increase | Also maintained both speaker measures |
+| --- | ---: | ---: | ---: | ---: |
+| Original transcript and recording | 3 | 2 | — | — |
+| Original recording, speaker only | 0 | 0 | 4 | 0 |
+| Alternate recording and its transcript | 2 | 2 | 2 | 0 |
+
+On speaker-only enrollment the median third-recording similarity change
+was −0.139 for the full take and −0.134 for the weakest supported window.
+Both fell on all four. Changing the recording also reduced both measures
+on all four selected English controls. The controlled French cases are too
+few to choose a policy. Keep current enrollment behavior. All three strict
+gates returned 4. Preserve the refusal on a different language pair.
+
 #### Testing proposed review shortcuts
 
 Use the retained Mac quality-screen directories for a cache-only check.

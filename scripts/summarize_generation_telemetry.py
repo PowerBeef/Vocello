@@ -668,6 +668,47 @@ def _pipeline_summary(data: object) -> dict | None:
     return {"hits": hits, "created": created, "elapsedMS": elapsed, "longestMS": longest}
 
 
+def _submission_gaps(observed):
+    """Portions of inter-submission gaps in the request's GPU intervals, never device utilization.
+
+    Clip host boundaries to the uncovered span. A prior command can still be
+    executing when encoding or commit starts. Keep the furthest end so an
+    overlapping short submission cannot create a fictitious gap.
+    """
+    if len(observed) < 2:
+        return None
+    ordered = sorted(observed, key=lambda s: s["gpuStartMS"])
+    if any(a["commitMS"] > b["commitMS"] for a, b in zip(observed, observed[1:])):
+        return None
+    previous = ordered[0]
+    frontier = previous["gpuEndMS"]
+    start = previous["gpuStartMS"]
+    spans = defaultdict(list)
+    for item in ordered[1:]:
+        opening = item["gpuStartMS"]
+        end = item["gpuEndMS"]
+        gap = max(0., opening - frontier)
+        before = max(0., item["encodeStartMS"] - frontier)
+        encode = max(0., item["commitMS"] - max(frontier, item["encodeStartMS"]))
+        queue = max(0., opening - max(frontier, item["commitMS"]))
+        values = gap, before, encode, queue
+        spans["all"].append(values)
+        if item["phase"] == "decode":
+            source = "afterDecode" if previous["phase"] == "decode" else "afterOther"
+            spans[source].append(values)
+        if end > frontier:
+            frontier = end
+            previous = item
+    if not math.isfinite(frontier - start):
+        return None
+    result = {}
+    for name, samples in spans.items():
+        fields = ("gapMS", "beforeEncodeMS", "encodingMS", "afterCommitMS")
+        result[name] = {"count": len(samples), **{
+            key: sum(row[i] for row in samples) / len(samples) for i, key in enumerate(fields)}}
+    return {"elapsedMS": frontier - start, "gapMS": sum(x[0] for x in spans["all"]), "means": result}
+
+
 def metal_submission_summary(profile):
     """Independent timings in ms. Report the set of *observed* submissions.
     GPU execution can overlap encoding and waiting. It is never added to either.
@@ -676,6 +717,7 @@ def metal_submission_summary(profile):
         return None
     data = defaultdict(lambda: defaultdict(list))
     observed = waits = frames = 0
+    measured = []
 
     def finite(value: object) -> TypeGuard[int | float]:
         return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
@@ -700,6 +742,7 @@ def metal_submission_summary(profile):
             samples["queueMS"].append(gpu - commit)
             samples["gpuMS"].append(end - gpu)
             observed += 1
+            measured.append(item)
         frame = item.get("frame")
         if phase in ("prefill", "decode") and isinstance(frame, dict):
             keys = ("talkerMS", "sampleMS", "predictorMS")
@@ -707,15 +750,20 @@ def metal_submission_summary(profile):
                 for key in keys:
                     samples[key].append(frame[key])
                 frames += 1
+    counts = ("attempted", "timed", "framesSelected", "framesTimed", "feedbackErrors")
+    complete = (all(type(profile.get(k)) is int for k in counts)
+                and 0 < observed == len(profile["submissions"]) == profile["attempted"] == profile["timed"]
+                and profile["feedbackErrors"] == 0
+                and frames == profile["framesSelected"] == profile["framesTimed"]
+                and type(profile.get("requestedTimestampHeap")) is bool
+                and (not profile.get("requestedTimestampHeap") or frames > 0))
     return {
         "attempted": profile.get("attempted"), "observed": observed, "waits": waits,
         "startup": _startup_spans(profile),
         "compilation": _pipeline_summary(profile.get("compilation")),
         "selected": profile.get("framesSelected"), "frames": frames,
-        "complete": (observed > 0 and observed == profile.get("attempted") == profile.get("timed")
-                     and profile.get("feedbackErrors") == 0
-                     and frames == profile.get("framesSelected") == profile.get("framesTimed")
-                     and (not profile.get("requestedTimestampHeap") or frames > 0)),
+        "complete": complete,
+        "gaps": _submission_gaps(measured) if complete else None,
         "phases": {phase: {k: med(v) for k, v in values.items()} for phase, values in data.items()},
     }
 
@@ -768,6 +816,14 @@ def print_metal_timings(runs):
             keys = ("encodeMS", "queueMS", "gpuMS", "waitMS", "talkerMS", "sampleMS", "predictorMS")
             cells = " ".join(f"{fmt(metrics.get(key), 3):>7}" for key in keys)
             print(f"{mode:<8} {phase:<9} {cells}")
+        if gaps := profile.get("gaps"):
+            print(f"  Gaps between this request's GPU intervals, {gaps['gapMS']:.2f} ms "
+                  f"over {gaps['elapsedMS']:.2f} ms")
+            for label, mean in gaps["means"].items():
+                if label != "all":
+                    print(f"  decode {label} n={mean['count']} mean {mean['gapMS']:.3f} ms "
+                          f"(before encode {mean['beforeEncodeMS']:.3f}, encoding {mean['encodingMS']:.3f}, "
+                          f"after commit {mean['afterCommitMS']:.3f})")
 
 
 def _engine_run(e, app_lookup, *, cell_override=None):

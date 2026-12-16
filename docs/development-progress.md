@@ -18,9 +18,110 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 16, 2026 · Korean reading progress, Japanese Design and French Clone
+
+The eight pending commits were pushed through `77043be5`.
+[CI required passed](https://github.com/PowerBeef/Vocello/actions/runs/49916729145),
+including both Mac jobs. Website and iOS jobs were skipped by routing.
+This supersedes the previous push's infrastructure failure. Public
+3.2.1 and unpublished 4.0.0 build 37 are unchanged.
+
+**Korean endings.** [Replaying four first sections](reference/voice-controls.md#trace-the-repeated-korean-section-ending)
+at `a033f211` reproduced each waveform, every decoder float under the
+original chunk schedule and all 2,991 leading-code draws including the
+four stops. Both affected takes had received all 309 target tokens
+before stopping. The five-head readout spent zero and two frames on
+sentences 8–11, compared with 354 and 450 in the two other 11-sentence
+sections. The filtered stop probabilities were 0.48% and 93.71% on the
+affected pair, 1.63% and nearly 100% on the comparisons. Stop probability
+alone would not separate them. This supports investigating lost reading
+progress before the join, without certifying what listeners heard.
+
+Use [the section order](reference/voice-controls.md#prioritize-korean-sections-for-inspection)
+for a short initial review. The first four sections covered 15/17 alerts
+on the newer set but only 10/17 on the older. The original whole-file
+errors still stand. Keep every section, seed and refusal.
+
+**Japanese Voice Design.** [The language-label comparison](reference/voice-controls.md#test-the-language-label-in-japanese-voice-design)
+kept the same 12 scripts and two profiles. The first attempt stopped
+after the alternate baseline refused one take. `ef123b90` retains the
+refusal and limits speaker comparisons to the same texts. The new
+collection at `0de4ef77` reproduced all 36 control outcomes, including
+the refusal. Both word recognizers matched 4/12 original and 9/12
+labelled readings at the first seed set. At the second, they matched
+7/11 original deliveries and 9/12 labelled. Of the 11 paired deliveries,
+exact matches rose from seven to eight. Mean bounded character error increased on one
+recognizer for those pairs (2.02% to 3.01%). Neither set lost an exact
+match among paired recordings.
+
+On the 11 texts delivered in all conditions, adding the label at the
+first seed set increased the median speaker distance over seed drift
+by 0.0254 and 0.0881 on the two models, both above 0.020. Keep the
+incomplete status. Do not automatically change voice briefs or claim
+better pronunciation, accent or identity. Retain `dec16-design-cue-01`
+and use `dec16-design-cue-02` for replay.
+
+Two scripts, one per profile, missed an exact match in all four
+conditions. For one, both public recordings and both Clone routes
+matched exactly. Built-in and Design missed. For the other, both
+public recordings matched the dictionary reading but neither matched
+the written text exactly with both recognizers. All four synthetic
+routes missed exact text. Distinguish a possible normalization issue
+from a generation error before tuning either one.
+
+**French Clone.** [Padding the reference](reference/voice-controls.md#test-the-pause-at-a-french-clone-reference-boundary)
+at `0de4ef77` reproduced all 64 baseline outcomes. All 32 audio-only
+controls were unchanged. All transcript-backed references gained six
+or seven frames. With Korean references both recognizers agreed exactly
+on 1/16 before and after. Large discrepancies fell from 11 to nine,
+including one new case. Even the French-hinted recognizers agreed
+exactly on just one. Median speaker scores changed by −0.0011 and
+−0.0124. With French references exact matches rose from 12 to 13.
+Keep the unpadded default. Replay `dec16-padding-01` with
+`dec16-padding-check-01`.
+
+The [delayed French target](reference/voice-controls.md#replay-the-delayed-french-clone-text)
+at `3ed5b3f8` reproduced all 64 controls. The 32 audio-only takes
+were identical. Of 32 transcript-backed requests, 29 were refused,
+25 with the no-speech reason and four for other quality rejections.
+Only 2/16 with Korean references and 1/16 with French references
+delivered. The two recognizers lacked joint coverage on both
+Korean-reference takes. Both needed edits on the French-reference
+take. These three cannot establish a wording or speaker benefit.
+The diagnostic was removed. Keep `dec16-deferred-01` and
+`dec16-deferred-check-01` for replay.
+
+**Language coverage.** The saved `dec16-voices-02` report replayed
+all 30 combinations of ten languages and three modes. Among 620
+requests, 611 generated audio, three were refused and six lacked a
+reference. Both recognizers matched the normalized text on 307 of
+the 611 deliveries. This describes the retained baseline. A new
+candidate requires new takes. The ordinary voice-matrix gates for
+the study runs returned 4 (`NOT_ASSESSED`) with complete execution
+and zero runner errors. The Korean whole-file gate remains an error.
+No listener verdict, MLX parity, training approval or release
+qualification follows from these studies.
+
+**Next on the Mac.** Start from the saved Korean sections. Compare
+sections with similar script length and duration but different sentence
+alerts before testing a smaller section size. Any sample change needs
+a registered comparison with a same-build repeat and seed controls.
+Check the joined audio, boundaries, pace and speaker continuity in
+addition to the section text. For Japanese, isolate the first
+recurring Design miss against the two public controls and check the
+second for alternate written forms. For French, inspect how the
+model attends to reference and target text in the original prompt
+before making another change. Keep both speaker checks. Avoid any
+automatic fallback to audio-only Clone.
+
+Require a successful focused comparison before regenerating all 30
+language and mode combinations. Reserve the wireless iPhone window for
+a candidate that passes the Mac comparisons. Keep the original models,
+production generation, Fast QC, public links and device floor unchanged.
+
 ### December 16, 2026 · French, Japanese and Korean checks on fresh material
 
-`R400-09` remains in qualification. Public 3.2.1 is unchanged. Keep
+At this earlier checkpoint, `R400-09` was in qualification. Keep
 4.0.0 build 37 unpublished. The [35-commit push](https://github.com/PowerBeef/Vocello/actions/runs/49886109007)
 ended at `11920ea4`. **CI required failed.** Neither hosted Mac job
 obtained a runner in 15 minutes. Both were cancelled before their first
@@ -117,11 +218,9 @@ establishes what a listener would hear.
   and all phone tracks agreed on 41/42. These controls share sections
   and models. They do not measure the rate of actual omissions.
 
-**Investigate the repeated Korean ending next.** Compare how the Talker
-attends to the final sentences before EOS in the affected section and
-an intact section of the same size. For Japanese, separate the Design
-wording gap from short Built-in overruns. For French, retain both voice
-measures alongside wording. These studies added no automatic retries,
+**Follow-up.** The [newer comparison](#resume-now) examines the
+repeated Korean ending, the Japanese Design wording gap and both
+French speaker measures. These studies added no automatic retries,
 trimming, fallback to audio-only Clone or changes to the hardware floor.
 Register the
 [comparison and self-test](reference/qc.md#paired-screens-for-a-change-that-alters-samples)

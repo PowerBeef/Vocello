@@ -47,11 +47,14 @@ sourceOfTruth:
   - scripts/qc/japanese_comparison.py
   - scripts/qc/japanese_observations.py
   - scripts/qc/japanese_reading.py
+  - scripts/qc/design_reading.py
   - scripts/qc/japanese_tempo.py
   - scripts/qc/bridge_japanese.py
   - scripts/check_delivery_instructions.py
   - Sources/QwenVoiceCore/SpokenTextPlanning.swift
   - scripts/qc/long_phones.py
+  - scripts/qc/speech_trace.py
+  - scripts/qwen3_codec.py
   - scripts/qc/fleurs.py
   - scripts/qc/delivery.py
   - scripts/qc/speech_controls.py
@@ -336,6 +339,86 @@ at the existing 50% subset cost. Report repeated overlap only for
 sections with the same script and boundaries on both seeds. Delivery
 and sentence numbers start at one. This summary was added after the
 first study. It identifies cases to investigate and carries no gate.
+
+### Trace the repeated Korean section ending
+
+The four-section probe is specific to the verified December 16 draw.
+Use the first sections of deliveries 3 and 5 as controls and
+6 and 7 as the alert pair. All have 11 sentences.
+The refused first request remains in the evidence. The two controls
+differ in text from the affected pair. An unflagged section has no
+positive label for correctness.
+
+For the saved analysis use the [reading replay](testing-runbook.md#compare-reading-progress-to-stopping-decisions).
+After the host and worker checks, run just this command. It reads the
+saved model history without generating audio.
+
+```sh
+QVOICE_LEAD_ONLY=1 "$(python3 scripts/select_python.py)" scripts/qwen3_reference.py \
+  --replay --session dec16-ends-01 --trace dec16-first-01 --dense-talker --reading
+```
+
+At `a033f211` all four marked sections matched the original PCM and the
+same decoder schedule reproduced every float. The independent sampler
+matched 2,991 successive decisions, including the four stops. The
+independent dense FP32 calculation met its numerical limits. With
+the [five fixed heads](qwen3-tts-guide.md#where-the-model-attends-as-speech-progresses),
+count the winning positions on sentences 8 through 11. A frame is 80 ms
+of model time. A visit does not establish that a word was audible.
+
+| Delivery | Target tokens | Audio frames | Visits to 8–11 | First sustained 90% | Final filtered stop probability |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3 | 256 | 854 | 354 | 774 | 1.63% |
+| 5 | 292 | 1,084 | 450 | 963 | 100% rounded |
+| 6 | 309 | 479 | 0 | absent | 0.48% |
+| 7 | 309 | 570 | 2 | absent | 93.71% |
+
+One and nine heads give 340–451 visits in the comparison sections
+and at most one in the affected sections. In the affected pair, text
+padding began on step 310 in both cases. The model had received all
+target rows. The five-head readout never reached halfway on delivery 6.
+On delivery 7 it reached halfway and barely visited sentence 8. These
+observations support investigating loss of reading progress before the
+stop. They cannot justify suppressing stop tokens, increasing the length
+cap, automatically splitting projects or overriding Fast QC.
+
+To collect another trace with a documented reason, use
+`qc multimodal speech-trace --step prepare --control dec16-ko-fresh-01 --first-sections --session NEW`
+under the [private trace procedure](qc.md#korean-listening-packet-and-decoder-traces).
+Use the optimized fixture and index from that procedure. Keep a failed
+comparison. For matched files reuse the source section scores and
+collect the [Talker history](testing-runbook.md#independent-qwen3-calculation)
+with a new reference ID and `--trace NEW --talker-history`.
+
+### Prioritize Korean sections for inspection
+
+After verifying the section WAVs and alignments, the
+`long-phones --sentences report` output includes `reviewOrder`.
+Divide each section’s requested normalized character count by its
+assembled duration, excluding the planned pause. Start with the largest
+value. Break ties by delivery and section number. The recognizer flags
+are displayed after sorting and do not contribute to the order.
+For each prefix the report shows total duration and the number of
+sentence alerts reached so far. The ratio measures script length relative
+to audio duration. Missing speech could inflate it. It cannot tell how
+fast someone actually spoke.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal long-phones \
+  --run korean-projects-20261216-212504-af5b \
+  --session dec16-ko-fresh-01-windows --sentences report
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal long-phones \
+  --run korean-projects-20261215-205609-9d33 \
+  --session dec16-ko-span-03 --sentences report
+```
+
+As an exploratory example, the first four sections on this list
+contained 15 of the 17 alerts in the newer study (189 of 876 seconds)
+and 10 of 17 in the older one (205 of 2,892 seconds). The ordering
+was chosen after examining the data. It also leaves seven older
+alerts outside the first four. Keep every section for complete checks.
+This report orders existing evidence only. It does not skip any QC
+work, measure actual omissions or establish a new rejection threshold.
 
 ### Check the pitch instruments
 
@@ -1117,6 +1200,42 @@ and evidence of repetition or an unexplained interval. An interval
 that lowers phone edit distance need not contain spoken words. None
 of these exploratory measurements can authorize trimming the file.
 
+### Test the language label in Japanese Voice Design
+
+This is a diagnostic for the exact 12 Design inputs above. It tests
+whether adding the language name at the beginning of the two English
+briefs helps the model read Japanese. Keep the Japanese text, explicit
+language selection, voice description and seeds otherwise identical.
+First reproduce the earlier input receipts and files. Repeat the baseline,
+then run alternate seeds before adding the cue on both sets. Check
+wording and dictionary readings separately. Measure each model's median
+speaker distance between cues against its distance between seeds.
+
+After checking the host, workers and evaluator environments, replay
+the saved evidence with this command. For a new registered collection
+use a clean optimized CLI, a fresh session and `--step collect`.
+Do not include this optional study in ordinary release testing.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls ja-design \
+  --source voice-engineering-dec16-01 --parent dec16-ja-fresh-01 \
+  --session dec16-design-cue-02 --step report
+```
+
+The `pairedReadings` section recomputes each recognizer’s mean
+bounded character error on the same scripts within a seed set.
+Refused or unassessed takes stay visible in the original results
+and cannot change one side’s denominator. The `neverExact` list
+contains scripts assessed in all four conditions with no exact
+two-recognizer match. Positions start at one within the Design
+requests. Compare exact text and dictionary readings on both public
+recordings before attributing a recurring mismatch to synthesis.
+This extra view leaves the saved decision intact.
+
+Read the four original QC gates separately. Neither dictionary agreement
+nor similarity to another synthetic reading can establish pronunciation,
+pitch accent or subjective fidelity to the brief.
+
 ### Look for pitch falls inside Japanese words
 
 The [UniDic accent field](https://github.com/polm/unidic-py)
@@ -1672,6 +1791,62 @@ a loss limit of 0.020. Both speaker models scored 11 of 16 pairs
 lower. Keep the rejection. The Mac and iOS production path is
 unchanged. See the [checkpoint](../development-progress.md#resume-now)
 for results and the separate QC decisions.
+
+### Test the pause at a French Clone reference boundary
+
+The separate `french-boundary` study uses the original `french-clone`
+panel and its repeat and noise checks. Require a reproduction of all
+64 controls at the new build before adding 12,000 samples of silence
+to the input of the reference codec encoder. The speaker reference,
+full transcript, target and seed remain fixed. Check that the 32
+audio-only takes are identical. For each transcript-backed request
+require a change in the reference and prompt digests, six or seven
+additional codec frames and the same increase in prompt rows. Keep
+the number of target tokens fixed.
+
+Use this replay after the host and worker checks. It includes the second
+speaker verification and French-hinted recognition. Inspect the original
+voice-matrix gates separately.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls reading \
+  --source voice-engineering-dec16-01 --short dec16-short-01 \
+  --session dec16-fr-01 --step compare --padding dec16-padding-01 \
+  --verify dec16-padding-check-01
+```
+
+On a new optimized build, use the same input sessions and a fresh
+`--padding` name. Start with `--step padding` and omit `--verify`.
+For a successful collection, use `--step compare` with that padding
+name, a fresh verification name and `--record` once. Omit `--record`
+on all subsequent reads. A missing witness blocks interpretation.
+The two source languages have separate wording and similarity checks.
+Do not replace a requested transcript-backed voice with audio-only Clone.
+
+### Replay the delayed French Clone text
+
+The earlier overlay allowed the beginning of the French target to
+overlap the recorded reference. The second Mac probe opened the target
+on the last reference frame or after the last transcript token,
+whichever came later. It used text padding for the intervening rows
+and passed the remaining tokens to the decoder. Neither probe changed
+the reference codes. The two layouts can have the same number of prompt
+rows, so check the override value digest and the prompt digest as well.
+
+The `french-deferred` rule uses the same 64 controls, wording criteria
+and two speaker models as the padding study. Replay the saved comparison
+after the host checks. The command does not regenerate any audio.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls reading \
+  --source voice-engineering-dec16-01 --short dec16-short-01 \
+  --session dec16-fr-01 --step compare --deferred dec16-deferred-01 \
+  --verify dec16-deferred-check-01
+```
+
+The two native layout overrides were removed. The saved sessions
+remain readable. Use `--deferred` only for the delayed trial. Omit it
+and `--padding` to replay the original overlay with its verification.
 
 ### Compare Clone routes on fresh target passages
 

@@ -4,6 +4,104 @@ import XCTest
 
 @MainActor
 extension VocelloMacSmokeUITests {
+
+    /// A real Design take in a fresh library must survive relaunch as a selectable
+    /// Clone voice. Never change the persisted Auto-play or consent settings.
+    func test16_DesignSavedVoiceReuse() throws {
+        continueAfterFailure = false
+        let capture = try XCTUnwrap(ProcessInfo.processInfo.environment["QVOICE_MAC_BENCH_CAPTURE_DIR"])
+        let profile = URL(fileURLWithPath: capture, isDirectory: true).deletingLastPathComponent()
+            .appendingPathComponent("design-reuse-profile", isDirectory: true)
+        let files = FileManager.default
+        let models = profile.appendingPathComponent("models", isDirectory: true)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: models.path).count, 3)
+        let history = profile.appendingPathComponent("history.sqlite")
+        XCTAssertFalse(files.fileExists(atPath: history.path))
+        let outputs = profile.appendingPathComponent("takes", isDirectory: true)
+        try files.createDirectory(at: outputs, withIntermediateDirectories: false)
+        let name = "StudyNarrator"
+        let original = VocelloUIBenchMatrix.text(for: .short)
+        let second = VocelloUIBenchMatrix.text(for: .medium)
+        XCTAssertNotEqual(original, second)
+
+        func start() {
+            beginSession(
+                additionalArguments: ["-outputDirectory", outputs.path, "-autoPlay", "NO"],
+                appSupportDirectory: profile
+            )
+            openSettingsCategory("audio")
+            let autoPlay = element("preferences_autoPlayToggle")
+            XCTAssertTrue(VocelloUIWait.exists(autoPlay, timeout: 20))
+            XCTAssertEqual(VocelloUIToggle.state(of: autoPlay), false)
+            openSettingsCategory("cloning")
+            let consent = element("voiceCloning_consentAcknowledgment")
+            XCTAssertTrue(VocelloUIWait.exists(consent, timeout: 20))
+            _ = VocelloUIScroll.intoView(consent, in: element("screen_settings"))
+            XCTAssertEqual(VocelloUIToggle.state(of: consent), true, "Requires existing Clone consent")
+        }
+        start()
+        defer { endSession() }
+        prepare(mode: .design)
+        replaceScript(with: original)
+        generateAndWaitForCompletion(mode: .design, timeout: 300)
+        // The History database and take must be in this run before enrollment may write any voice.
+        XCTAssertTrue(VocelloUIWait.condition("the isolated History database", timeout: 20) {
+            files.fileExists(atPath: history.path)
+        })
+        let design = outputs.appendingPathComponent("VoiceDesign", isDirectory: true)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: design.path).filter { $0.hasSuffix(".wav") }.count, 1)
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: button("voiceDesign_saveVoiceButton"), timeout: 20))
+        XCTAssertTrue(VocelloUIWait.exists(element("voicesEnroll_generatedTranscriptNotice"), timeout: 20))
+        XCTAssertTrue(VocelloUITextEntry.replace(in: element("voicesEnroll_nameField"), with: name, timeout: 20))
+        let confirm = button("voicesEnroll_confirmButton")
+        XCTAssertTrue(VocelloUIWait.condition("the enrollment decision to be available", timeout: 90) {
+            (confirm.exists && confirm.isEnabled) || self.button("voicesEnroll_useAudioOnlyButton").exists
+        })
+        if !confirm.exists || !confirm.isEnabled {
+            VocelloUIScreenshot.attach(app.windows.firstMatch, named: "mac-design-reuse-audio-only")
+            XCTAssertTrue(VocelloUIPrimaryAction.perform(on: button("voicesEnroll_useAudioOnlyButton"), timeout: 20))
+        }
+        VocelloUIScreenshot.attach(app.windows.firstMatch, named: "mac-design-reuse-enroll")
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: confirm, timeout: 60))
+        let keep = button("voicesEnroll_keepDespiteWarning")
+        let saved = app.alerts.containing(
+            NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", name, name)
+        ).buttons["OK"].firstMatch
+        XCTAssertTrue(VocelloUIWait.condition("the enrollment review to complete", timeout: 60) {
+            keep.exists || saved.exists
+        })
+        if keep.exists {
+            VocelloUIScreenshot.attach(app.windows.firstMatch, named: "mac-design-reuse-reference-warning")
+            XCTAssertTrue(VocelloUIPrimaryAction.perform(on: keep, timeout: 20))
+        }
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: saved, timeout: 30))
+        XCTAssertTrue(VocelloUIWait.value(element("voiceDesign_saveVoiceCompleted"), contains: name, timeout: 20))
+        assertHistoryRows(matching: original, expected: 1)
+        endSession()
+
+        start()
+        navigate(to: .voices)
+        let rows = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "voicesRow_"))
+        func savedRow() -> XCUIElement? {
+            rows.allElementsBoundByIndex.first { $0.label == name || ($0.value as? String) == name }
+        }
+        XCTAssertTrue(VocelloUIWait.condition("the saved Design voice to reload", timeout: 30) { savedRow() != nil })
+        let identifier = try XCTUnwrap(savedRow()?.identifier)
+        let voiceID = String(identifier.dropFirst("voicesRow_".count))
+        XCTAssertFalse(voiceID.isEmpty)
+        let use = element("voicesRow_use_\(voiceID)")
+        XCTAssertTrue(VocelloUIScroll.intoView(use, in: element("screen_voices")))
+        VocelloUIScreenshot.attach(app.windows.firstMatch, named: "mac-design-reuse-saved")
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: use, timeout: 20))
+        XCTAssertTrue(VocelloUIWait.exists(element("screen_voiceCloning"), timeout: 20))
+        XCTAssertTrue(VocelloUIWait.value(button("studioChip_reference"), contains: name, timeout: 20))
+        replaceScript(with: second)
+        generateAndWaitForCompletion(mode: .clone, timeout: 300)
+        XCTAssertTrue(VocelloUIWait.value(button("studioChip_reference"), contains: name, timeout: 20))
+        VocelloUIScreenshot.attach(app.windows.firstMatch, named: "mac-design-reuse-clone")
+        assertHistoryRows(matching: second, expected: 1)
+    }
+
     /// A genuine filesystem failure, limited to this run's disposable output
     /// folders. No model, engine response or UI state is substituted.
     func test11_GenerationErrorAndRecovery() throws {

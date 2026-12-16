@@ -18,7 +18,8 @@
       "VocelloMacSmokeUITests/test12_CrossLanguageStudioContent",
       "VocelloMacSmokeUITests/test13_LongFormRecoveryDiscard",
       "VocelloMacSmokeUITests/test14_SavedVoicesEmptyAndErrorStates",
-      "VocelloMacSmokeUITests/test15_ModelUpdateFromAnEarlierVocello"
+      "VocelloMacSmokeUITests/test15_ModelUpdateFromAnEarlierVocello",
+      "VocelloMacSmokeUITests/test16_DesignSavedVoiceReuse"
     ],
     "macos-perf": [
       "VocelloMacPerfUITests/test01IdleBaseline",

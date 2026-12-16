@@ -220,6 +220,53 @@ cleanup_macos_run
         self.assertFalse((root / "long-form-profile/models").exists())
         self.assertEqual(marker.read_text(), "original")
 
+    def test_design_reuse_has_all_models_and_retires_only_its_copies(self) -> None:
+        root = self.shell.path / "reuse check"
+        root.mkdir()
+        models = self.shell.home / "installed three"
+        originals = []
+        for mode in ("Base", "CustomVoice", "VoiceDesign"):
+            data = models / f"Qwen3-TTS-12Hz-1.7B-{mode}-hybrid-attn"
+            data.mkdir(parents=True)
+            (data / "receipt").write_text("original")
+            originals.append(data / "receipt")
+        result = self.shell.run(("prepare_design_reuse_profile", "retire_long_form_models", "cleanup_macos_run"), f"""
+out={quote(root)}
+debug_models_dir() {{ echo {quote(models)}; }}
+terminate_macos_app() {{ return 0; }}
+MAC_TAKE_MANIFEST="$out/temporary"
+prepare_design_reuse_profile "$out"
+for model in "$out"/design-reuse-profile/models/*; do
+  basename "$model" >> "$out/staged-models"
+  echo updated > "$model/receipt"
+done
+echo keep > "$out/design-reuse-profile/evidence"
+cleanup_macos_run
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertCountEqual((root / "staged-models").read_text().splitlines(), [p.parent.name for p in originals])
+        self.assertEqual([v.read_text() for v in originals], ["original"] * 3)
+        self.assertFalse((root / "design-reuse-profile/models").exists())
+        self.assertTrue((root / "design-reuse-profile/evidence").is_file())
+
+    def test_design_reuse_refuses_cleanup_through_a_redirected_profile(self) -> None:
+        out = self.shell.path / "redirect check"
+        out.mkdir()
+        elsewhere = self.shell.home / "unrelated"
+        marker = elsewhere / "models" / "untouched"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("keep")
+        (out / "design-reuse-profile").symlink_to(elsewhere, target_is_directory=True)
+        result = self.shell.run(("retire_long_form_models", "cleanup_macos_run"), f"""
+out={quote(out)}
+terminate_macos_app() {{ return 0; }}
+design_reuse_models_dir="$out/design-reuse-profile/models"
+MAC_TAKE_MANIFEST="$out/temporary"
+cleanup_macos_run
+""")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(marker.read_text(), "keep")
+
     def test_the_launch_only_output_directory_cannot_fall_back_to_the_profile_default(self) -> None:
         default = self.profile / "outputs/CustomVoice"
         default.mkdir(parents=True)

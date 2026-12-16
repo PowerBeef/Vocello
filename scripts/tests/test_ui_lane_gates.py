@@ -477,7 +477,7 @@ class MacLaneSigningTests(unittest.TestCase):
         self.assertIn("identity=-", completed.stdout)
 
     def test_an_ad_hoc_run_that_reaches_speech_recognition_stops_with_the_cause(self) -> None:
-        for scenario in ("", "design-enrollment", "clone-reference"):
+        for scenario in ("", "design-enrollment", "design-reuse", "clone-reference"):
             with self.subTest(scenario=scenario):
                 completed = self.preflight("-", "smoke", scenario)
                 self.assertNotEqual(completed.returncode, 0)

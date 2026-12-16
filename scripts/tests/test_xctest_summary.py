@@ -6,7 +6,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import os
 import pathlib
 import re
 import sys
@@ -15,9 +14,9 @@ from typing import Any
 import unittest
 import xml.etree.ElementTree as ET
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import xctest_summary as summary  # noqa: E402
+from lib import xctest_summary as summary  # noqa: E402
 
 XCTEST_LOG = """\
 Test Suite 'All tests' started at 2026-09-11 04:32:19.001.
@@ -264,7 +263,7 @@ class ExpectedLaneTests(unittest.TestCase):
                 self.assertEqual(summary.expected_tests(LANE_CONFIG, lane), listed)
         # The parser reads one class's methods, not its neighbours in the same file.
         self.assertEqual(methods_by_dir[MAC_UI_TESTS]["VocelloMacAutoLanguageUITests"], ["testAutoLanguageReachesTheEngine"])
-        self.assertEqual(len(config["lanes"]["macos-smoke"]), 16)
+        self.assertEqual(len(config["lanes"]["macos-smoke"]), 17)
         self.assertEqual(config["lanes"]["macos-benchmark"], ["VocelloMacBenchmarkUITests/testOrderedConfigurableMatrix"])
         self.assertEqual(len(config["lanes"]["ios-perf"]), 12)
         self.assertEqual(config["lanes"]["ios-benchmark"], ["VocelloiOSBenchmarkUITests/testOrderedConfigurableMatrix"])

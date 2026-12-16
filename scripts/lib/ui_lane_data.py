@@ -17,6 +17,8 @@ inline code did:
                                       OUT with an index.json (test, name, time, failure flag)
                                       for review; text stubs of unfinished captures are skipped
     long-form-model FROM TO           stage a private copy of the installed Built-in Voice model
+    design-reuse-models FROM TO       stage isolated Mac loading and generation models
+    design-reuse-summary RUN         verify the Design, enrollment and Clone artifacts
     long-form-summary RUN             pair the timed original manifest and its engine rows
                                       in the run's isolated Mac long-form profile
     virtual-mic [PATH]                the recording journey's synthetic microphone WAV
@@ -26,12 +28,15 @@ uses whichever `python3` is on PATH.
 """
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import math
 import os
 import re
 import shutil
 import signal
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -119,6 +124,8 @@ def run_metadata(values: dict[str, str], directory: Path) -> dict[str, Any]:
         if scenario in ("design-enrollment", "clone-reference", "long-form", "line-batch"):
             mode = {"design-enrollment": "design", "clone-reference": "clone"}.get(scenario, "custom")
             _focus(payload, scenario, "focused-smoke", [mode])
+        if scenario == "design-reuse":
+            _focus(payload, scenario, "focused-smoke", ["design", "clone"])
         if scenario in ("long-form-recovery", "saved-voices-states", "model-update"):
             _focus(payload, scenario, "focused-smoke", [])
     if platform == "ios" and lane == "smoke":
@@ -313,25 +320,118 @@ def index_screenshots(attachments: Path, out: Path) -> int:
     return len(indexed)
 
 
-def copy_long_form_model(source: Path, destination: Path) -> None:
-    """Use the installed Built-in model without sharing writable install metadata."""
+def copy_profile_models(source: Path, destination: Path, *, design_reuse: bool = False) -> None:
+    """Keep model inventory and writable install metadata local to one smoke profile."""
     catalog_path = Path(__file__).resolve().parents[2] / "Sources/Resources/qwenvoice_production_model_catalog.json"
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    names = [item["folder"] for item in catalog["artifacts"]
-             if item["modelID"] == "pro_custom" and item["variantID"] == "speed" and "macOS" in item["platforms"]]
-    if len(names) != 1 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]+", names[0]):
-        raise Refusal("missing or ambiguous Built-in Voice artifact")
-    model = source / names[0]
-    if not model.is_dir() or model.is_symlink() or any(p.is_symlink() for p in model.rglob("*")):
-        raise Refusal("long-form smoke needs the installed Built-in Voice model without nested links")
-    target = destination / model.name
+    requested = ("pro_custom", "pro_design", "pro_clone") if design_reuse else ("pro_custom",)
+    folders = []
+    for model_id in requested:
+        names = [item["folder"] for item in catalog["artifacts"]
+                 if item["modelID"] == model_id and item["variantID"] == "speed" and "macOS" in item["platforms"]]
+        if len(names) != 1 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]+", names[0]):
+            raise Refusal("missing or ambiguous installed model")
+        model = source / names[0]
+        if not model.is_dir() or model.is_symlink() or any(p.is_symlink() for p in model.rglob("*")):
+            raise Refusal("isolated smoke needs installed models without nested links")
+        folders.append(model)
     if destination.is_symlink() or not destination.is_dir() or any(destination.iterdir()):
         raise Refusal("expected a new empty profile models directory")
-    if sys.platform == "darwin":
-        # Prefer filesystem cloning like copy_tree_clone_first in build_cache.sh.
-        subprocess.run(["/bin/cp", "-cR", str(model), str(target)], check=True, capture_output=True)
-    else:
-        shutil.copytree(model, target)
+    for model in folders:
+        target = destination / model.name
+        if sys.platform == "darwin":
+            # Prefer filesystem cloning like copy_tree_clone_first in build_cache.sh.
+            subprocess.run(["/bin/cp", "-cR", str(model), str(target)], check=True, capture_output=True)
+        else:
+            shutil.copytree(model, target)
+
+
+def _read_studio_take(directory: Path) -> tuple[Path, int, bytes]:
+    """Exactly one complete mono PCM16 generation. Compare the audio separately from WAV metadata."""
+    if directory.is_symlink() or not directory.is_dir():
+        raise Refusal("missing a private Studio output directory")
+    paths = list(directory.glob("*.wav"))
+    if len(paths) != 1 or paths[0].is_symlink() or not paths[0].is_file():
+        raise Refusal("expected one regular Studio WAV per mode")
+    with wave.open(str(paths[0]), "rb") as audio:
+        frames = audio.getnframes()
+        if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 24000) or frames < 1:
+            raise Refusal("expected a 24 kHz mono PCM16 Studio take")
+        digest = hashlib.sha256()
+        remaining, audible = frames, False
+        while remaining:
+            width = min(remaining, 24000)
+            chunk = audio.readframes(width)
+            if len(chunk) != width * 2:
+                raise Refusal("truncated Studio take")
+            audible |= bool(chunk.strip(b"\x00"))
+            digest.update(chunk)
+            remaining -= width
+        if not audible:
+            raise Refusal("empty Studio waveform")
+    return paths[0], frames, digest.digest()
+
+
+def _check_studio_history(profile: Path, design: Path, clone: Path, transcript: str | None) -> str:
+    """Bind the two published files to the actual model inputs. Only read the new run's History."""
+    database = profile / "history.sqlite"
+    if (not database.is_file() or any(p.is_symlink() for p in profile.glob("history.sqlite*"))
+            or database.resolve() != profile.resolve() / database.name):
+        raise Refusal("missing isolated Studio History")
+    uri = database.absolute().as_uri() + "?mode=ro"
+    with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
+        rows = conn.execute("SELECT mode, audioPath, completionReceipt FROM generations LIMIT 3").fetchall()
+    if len(rows) != 2 or {r[0] for r in rows} != {"design", "clone"}:
+        raise Refusal("expected one Design and one Clone History row")
+    conditioning = "clone_transcript_backed" if transcript else "clone_audio_only"
+    digest = hashlib.sha256(transcript.encode("utf-8")).hexdigest() if transcript else None
+    for mode, path, raw in rows:
+        take = design if mode == "design" else clone
+        if not isinstance(path, str) or not Path(path).is_absolute() or Path(path).resolve() != take.resolve():
+            raise Refusal("unexpected Studio file in History")
+        receipt = json.loads(raw) if isinstance(raw, (bytes, str)) else None
+        if (not isinstance(receipt, dict) or receipt.get("schemaVersion") != 1
+                or receipt.get("outputWAVDigest") != jsonio.sha256_file(take)):
+            raise Refusal("Studio output digest differs from History")
+        request = receipt.get("request")
+        if (not isinstance(request, dict) or request.get("schemaVersion") != 3
+                or request.get("conditioningMode") != ("voice_design" if mode == "design" else conditioning)
+                or request.get("referenceAudioDigest") != (jsonio.sha256_file(design) if mode == "clone" else None)
+                or request.get("referenceTranscriptDigest") != (digest if mode == "clone" else None)):
+            raise Refusal("Studio conditioning differs from the saved Design voice")
+    return conditioning
+
+
+def design_reuse_summary(run: Path) -> dict[str, Any]:
+    profile = run / "design-reuse-profile"
+    takes, voices = profile / "takes", profile / "voices"
+    if any(p.is_symlink() or not p.is_dir() for p in (run, profile, takes, voices)):
+        raise Refusal("expected private Design and Clone directories")
+    design, first, source = _read_studio_take(takes / "VoiceDesign")
+    clone, second, reused = _read_studio_take(takes / "Clones")
+    enrolled, saved_frames, saved = _read_studio_take(voices)
+    if (source == reused or (source, first) != (saved, saved_frames) or design.samefile(enrolled)
+            or jsonio.sha256_file(design) != jsonio.sha256_file(enrolled)):
+        raise Refusal("expected an independent copy of the Design take and a distinct Clone waveform")
+    path = enrolled.with_suffix(".voice.json")
+    if path.is_symlink() or not path.is_file():
+        raise Refusal("missing enrollment metadata")
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(metadata, dict) or metadata.get("schemaVersion") != 1
+            or metadata.get("generatedSourceMode") != "design"):
+        raise Refusal("expected a saved voice from Voice Design")
+    sidecar = enrolled.with_suffix(".txt")
+    route = metadata.get("transcriptSource")
+    if (sidecar.is_symlink() or route not in ("sidecar", "automatic", "manual", "audio_only")
+            or (sidecar.exists() if route == "audio_only" else not sidecar.is_file())):
+        raise Refusal("enrollment transcript source and sidecar disagree")
+    transcript = None if route == "audio_only" else sidecar.read_bytes().decode("utf-8").strip()
+    if transcript == "":
+        raise Refusal("empty enrollment transcript")
+    conditioning = _check_studio_history(profile, design, clone, transcript)
+    return {"schemaVersion": 1, "sampleRate": 24000, "designFrames": first, "cloneFrames": second,
+            "conditioningMode": conditioning, "historyReceiptsVerified": True,
+            "referenceCopyVerified": True, "differentClonePCM": True, "transcriptSource": route}
 
 
 def _read_project_manifest(path: Path) -> dict[str, Any]:
@@ -511,6 +611,8 @@ def write_virtual_mic(path: str, sample_rate: int = 24000) -> None:
 ARITY = {
     "script-file": (1, 1), "matrix": (3, 3), "run-metadata": (1 + len(RUN_METADATA_FIELDS),) * 2,
     "export-attachments": (2, 2), "index-screenshots": (2, 2), "long-form-summary": (1, 1), "long-form-model": (2, 2),
+    "design-reuse-models": (2, 2),
+    "design-reuse-summary": (1, 1),
     "virtual-mic": (0, 1),
 }
 
@@ -538,15 +640,27 @@ def main(argv: list[str] | None = None) -> int:
     elif command == "index-screenshots":
         count = index_screenshots(Path(values[0]), Path(values[1]))
         print(f"==> {count} screenshot(s) indexed in {values[1]}")
-    elif command == "long-form-model":
+    elif command in ("long-form-model", "design-reuse-models"):
         try:
-            copy_long_form_model(Path(values[0]), Path(values[1]))
+            copy_profile_models(Path(values[0]), Path(values[1]), design_reuse=command == "design-reuse-models")
         except Refusal as refusal:
             print(f"error: {refusal}", file=sys.stderr)
             return 1
         except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError):
-            print("error: could not stage the installed Built-in Voice model", file=sys.stderr)
+            print("error: could not stage the installed smoke models", file=sys.stderr)
             return 1
+    elif command == "design-reuse-summary":
+        run = Path(values[0])
+        try:
+            data = design_reuse_summary(run)
+            write_json_atomically(run / "design-reuse-summary.json", data)
+        except Refusal as refusal:
+            print(f"error: {refusal}", file=sys.stderr)
+            return 1
+        except (OSError, EOFError, OverflowError, wave.Error, ValueError, struct.error, RuntimeError, sqlite3.Error):
+            print("error: invalid or unreadable Design and Clone evidence", file=sys.stderr)
+            return 1
+        print("==> Verified the enrolled Design WAV and a distinct Clone waveform.")
     elif command == "long-form-summary":
         run = Path(values[0])
         try:

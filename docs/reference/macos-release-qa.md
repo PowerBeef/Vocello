@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-12
+reviewed: 2026-12-16
 summary: The standing macOS release-QA checklist — deterministic gates, the per-candidate smoke step, release-notes and performance-surface obligations, packaging and verification.
 sourceOfTruth:
   - scripts/release.sh
@@ -73,8 +73,8 @@ release-readiness and artifact checks.
    If the visible Settings state is incomplete, run `scripts/macos_test.sh models ensure` only as
    an explicit repair/bootstrap action, then start a fresh smoke run.
    XCUITest is the only UI evidence and targets its configured native test host; what it cannot
-   drive is the maintainer's, by hand. What smoke's sixteen
-   journeys (about 11 minutes) and the 29-take benchmark prove is in
+   drive is the maintainer's, by hand. What smoke's seventeen
+   journeys and the 29-take benchmark prove is in
    [`macos-testing.md`](macos-testing.md#explicit-xcuitest-lanes). Both lanes fail on a new crash.
    On PASS, the benchmark publishes one compact `ui-generation` record; raw `.xcresult`,
    screenshots, telemetry, and WAVs stay untracked.

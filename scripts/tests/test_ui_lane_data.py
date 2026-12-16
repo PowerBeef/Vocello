@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -88,6 +90,7 @@ class RunMetadataTests(LaneDataCase):
     def test_focused_smoke_scenarios_narrow_the_matrix(self) -> None:
         cases: list[tuple[str, str, str, list[str]]] = [
             ("macos", "design-enrollment", "focused-smoke", ["design"]),
+            ("macos", "design-reuse", "focused-smoke", ["design", "clone"]),
             ("macos", "clone-reference", "focused-smoke", ["clone"]),
             ("macos", "line-batch", "focused-smoke", ["custom"]),
             ("macos", "saved-voices-states", "focused-smoke", []),
@@ -229,6 +232,123 @@ class ScreenshotIndexTests(LaneDataCase):
         out = self.directory / "screenshots"
         self.assertEqual(lane.index_screenshots(export, out), 0)
         self.assertEqual(json.loads((out / "index.json").read_text())["screenshots"], [])
+
+
+class DesignReuseSummaryTests(LaneDataCase):
+    def setUp(self) -> None:
+        super().setUp()
+        profile = self.directory / "design-reuse-profile"
+        self.design = profile / "takes/VoiceDesign/one.wav"
+        self.clone = profile / "takes/Clones/two.wav"
+        self.saved = profile / "voices/test.wav"
+        self.saved.parent.mkdir(parents=True)
+        for i, path in enumerate((self.design, self.clone), start=1):
+            path.parent.mkdir(parents=True)
+            with wave.open(str(path), "wb") as audio:
+                audio.setparams((1, 2, 24000, 0, "NONE", ""))
+                audio.writeframes(bytes([i, 0]) * (24001 * i))
+        self.saved.write_bytes(self.design.read_bytes())
+        self.metadata = {"generatedSourceMode": "design", "schemaVersion": 1, "transcriptSource": "audio_only"}
+        self.meta = self.saved.with_suffix(".voice.json")
+        self.meta.write_text(json.dumps(self.metadata))
+        self.database = profile / "history.sqlite"
+        self.receipts = {}
+        for mode, path in [("design", self.design), ("clone", self.clone)]:
+            request = {"schemaVersion": 3, "conditioningMode": "voice_design"}
+            if mode == "clone":
+                request.update(conditioningMode="clone_audio_only",
+                               referenceAudioDigest=hashlib.sha256(self.saved.read_bytes()).hexdigest())
+            self.receipts[mode] = {"request": request, "outputWAVDigest": hashlib.sha256(path.read_bytes()).hexdigest(),
+                                   "schemaVersion": 1}
+        self.save_history()
+
+    def save_history(self) -> None:
+        with contextlib.closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS generations(mode, audioPath, completionReceipt)")
+            db.execute("DELETE FROM generations")
+            db.executemany("INSERT INTO generations VALUES (?, ?, ?)",
+                           [(mode, str(path), json.dumps(self.receipts[mode]))
+                            for mode, path in [("design", self.design), ("clone", self.clone)]])
+
+    def check_result(self, expected: int) -> None:
+        status, out, err = self.run_main("design-reuse-summary", str(self.directory))
+        self.assertEqual(status, expected, err)
+        self.assertNotIn(str(self.directory), out + err)
+
+    def test_audio_and_transcript_paths_must_agree_with_the_sidecar(self) -> None:
+        self.check_result(0)
+        evidence = json.loads((self.directory / "design-reuse-summary.json").read_text())
+        self.assertEqual((evidence["cloneFrames"], evidence["transcriptSource"]), (48002, "audio_only"))
+        self.metadata["transcriptSource"] = "automatic"
+        self.meta.write_text(json.dumps(self.metadata))
+        self.check_result(1)
+        self.saved.with_suffix(".txt").write_bytes(b"  \n")
+        self.check_result(1)
+        self.saved.with_suffix(".txt").write_bytes(b"\xff")
+        self.check_result(1)
+        self.saved.with_suffix(".txt").write_bytes(b"x")
+        self.check_result(1)
+        self.receipts["clone"]["request"].update(conditioningMode="clone_transcript_backed",
+                                                  referenceTranscriptDigest=hashlib.sha256(b"y").hexdigest())
+        self.save_history()
+        self.check_result(1)
+        self.receipts["clone"]["request"]["referenceTranscriptDigest"] = hashlib.sha256(b"x").hexdigest()
+        self.save_history()
+        self.check_result(0)
+        self.metadata["generatedSourceMode"] = "custom"
+        self.meta.write_text(json.dumps(self.metadata))
+        self.check_result(1)
+
+    def test_wrong_reference_duplicate_pcm_and_redirected_paths_fail(self) -> None:
+        self.saved.write_bytes(self.clone.read_bytes())
+        self.check_result(1)
+        self.saved.write_bytes(self.design.read_bytes())
+        self.clone.write_bytes(self.clone.read_bytes()[:-2])
+        self.check_result(1)
+        self.clone.write_bytes(self.design.read_bytes() + b"metadata")
+        # Make the Clone receipt match the new file. Only the equal PCM should reject this pair.
+        self.receipts["clone"]["outputWAVDigest"] = hashlib.sha256(self.clone.read_bytes()).hexdigest()
+        self.save_history()
+        self.check_result(1)
+        self.clone.unlink()
+        self.clone.symlink_to(self.design)
+        self.check_result(1)
+
+    def test_redirected_history_and_incorrect_take_path_are_ineligible(self) -> None:
+        other = self.database.with_name("other.sqlite")
+        self.database.rename(other)
+        self.database.symlink_to(other)
+        self.check_result(1)
+        self.database.unlink()
+        other.rename(self.database)
+        with contextlib.closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE generations SET audioPath = ? WHERE mode = 'clone'", (str(self.design),))
+        self.check_result(1)
+
+    def test_stale_history_and_wrong_conditioning_cannot_pass_with_independent_wavs(self) -> None:
+        self.check_result(0)
+        initial = self.database.read_bytes()
+        for key, value in (("referenceAudioDigest", "1" * 64), ("conditioningMode", "clone_transcript_backed"),
+                           ("referenceTranscriptDigest", "2" * 64)):
+            with self.subTest(key=key):
+                request = self.receipts["clone"]["request"]
+                original = dict(request)
+                request[key] = value
+                self.save_history()
+                self.check_result(1)
+                self.receipts["clone"]["request"] = original
+        self.receipts["design"]["outputWAVDigest"] = "3" * 64
+        self.save_history()
+        self.check_result(1)
+        self.database.write_bytes(initial)
+        self.check_result(0)
+        self.assertEqual(self.database.read_bytes(), initial)
+        with contextlib.closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("INSERT INTO generations SELECT * FROM generations LIMIT 1")
+        self.check_result(1)
+        self.database.unlink()
+        self.check_result(1)
+        self.assertFalse(self.database.exists())
 
 
 class VirtualMicTests(LaneDataCase):

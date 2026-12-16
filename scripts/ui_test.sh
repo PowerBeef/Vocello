@@ -35,7 +35,7 @@ usage() {
 Usage:
   scripts/ui_test.sh macos marketing [--scenario all|models]
   scripts/ui_test.sh macos localization
-  scripts/ui_test.sh macos smoke [--scenario layout|studio-content|generation-errors|design-enrollment|clone-reference|long-form|line-batch|long-form-recovery|saved-voices-states|model-update] [--long-form-segments N]
+  scripts/ui_test.sh macos smoke [--scenario layout|studio-content|generation-errors|design-enrollment|design-reuse|clone-reference|long-form|line-batch|long-form-recovery|saved-voices-states|model-update] [--long-form-segments N]
   scripts/ui_test.sh macos benchmark [--modes custom,design,clone] [--lengths short,medium,long] [--warm 3] [--label RUN_ID] [--seed-policy cell-hash-v2|cell-hash-v1|generated] [--matrix-version NAME] [--no-publish]
   scripts/ui_test.sh macos perf [--label RUN_ID] [--no-publish]
   scripts/ui_test.sh macos auto-language
@@ -204,6 +204,7 @@ candidate_collection_needed=0
 candidate_collection_attempted=0
 ui_test_attempted=0
 long_form_models_dir=""
+design_reuse_models_dir=""
 mac_crash_delta_attempted=0
 attachments_attempted=0
 attachments_status=0
@@ -296,10 +297,11 @@ elif [[ "$platform" == "ios" && "$lane" == "smoke" && -n "$scenario_argument" ]]
 elif [[ "$platform" == "macos" && "$lane" == "smoke" && -n "$scenario_argument" ]]; then
   [[ "$scenario_argument" == "layout" || "$scenario_argument" == "studio-content" \
       || "$scenario_argument" == "generation-errors" || "$scenario_argument" == "design-enrollment" \
+      || "$scenario_argument" == "design-reuse" \
       || "$scenario_argument" == "clone-reference" || "$scenario_argument" == "long-form" \
       || "$scenario_argument" == "line-batch" || "$scenario_argument" == "long-form-recovery" \
       || "$scenario_argument" == "saved-voices-states" || "$scenario_argument" == "model-update" ]] \
-    || die "macos smoke --scenario must be layout, studio-content, generation-errors, design-enrollment, clone-reference, long-form, line-batch, long-form-recovery, saved-voices-states, or model-update"
+    || die "macos smoke --scenario must be layout, studio-content, generation-errors, design-enrollment, design-reuse, clone-reference, long-form, line-batch, long-form-recovery, saved-voices-states, or model-update"
 elif [[ "$platform" == "ios" && "$lane" == "purchase" ]]; then
   scenario_argument="${scenario_argument:-lifecycle}"
   [[ "$scenario_argument" == "lifecycle" || "$scenario_argument" == "exports" ]] \
@@ -722,10 +724,11 @@ mac_lane_signing_identity() {
 }
 
 # Whether this run reaches Speech Recognition, which has no fixture: the full smoke lane and
-# the two smoke scenarios that open a reference or save a voice.
+# the smoke scenarios that open a reference or save a voice.
 mac_lane_requests_speech_recognition() {
   [[ "$lane" == "smoke" ]] || return 1
   [[ -z "$scenario_argument" || "$scenario_argument" == "design-enrollment" \
+      || "$scenario_argument" == "design-reuse" \
       || "$scenario_argument" == "clone-reference" ]]
 }
 
@@ -932,6 +935,14 @@ prepare_long_form_profile() {
   python3 "$UI_LANE_DATA" long-form-model "$(debug_models_dir)" "$long_form_models_dir"
 }
 
+prepare_design_reuse_profile() {
+  local profile="$1/design-reuse-profile"
+  mkdir -m 700 "$profile" || return 1
+  mkdir -m 700 "$profile/models" || return 1
+  design_reuse_models_dir="$profile/models"
+  python3 "$UI_LANE_DATA" design-reuse-models "$(debug_models_dir)" "$design_reuse_models_dir"
+}
+
 retire_long_form_models() {
   local owned="${long_form_models_dir:-}"
   [[ -n "$owned" ]] || return 0
@@ -944,6 +955,11 @@ cleanup_macos_run() {
   # A failed ownership check must not suppress cleanup of the temporary copy.
   local status=0
   (terminate_macos_app) || status=$?
+  if [[ -n "${design_reuse_models_dir:-}" ]]; then
+    [[ "$design_reuse_models_dir" == "$out/design-reuse-profile/models" && ! -L "$out" &&
+       ! -L "$out/design-reuse-profile" && ! -L "$design_reuse_models_dir" ]] || return 1
+    rm -rf "$design_reuse_models_dir" || return 1
+  fi
   retire_long_form_models || return 1
   (( status == 0 )) || return "$status"
   rm -f "$MAC_TAKE_MANIFEST" "$MAC_TAKE_MANIFEST.next"
@@ -1842,20 +1858,22 @@ elif [[ "$platform" == "macos" ]]; then
   elif [[ "$lane" == "smoke" ]]; then
     # test01's ten-interface-language walk (~21 min) is the localization lane's.
     export TEST_RUNNER_QVOICE_MAC_SKIP_LANGUAGE_WALK=1
-    # The smoke class runs its sixteen ordered journeys (test00-test15: window
+    # The smoke class runs its seventeen ordered journeys (test00-test16: window
     # sizes + Settings scene, navigation/readiness, completed generation +
     # History, mid-generation cancellation, virtual-mic recording, library
     # surfaces, long-form project, line batch, Design brief/player, Clone
     # reference/player, missing models + Studio links, generation error +
     # recovery, cross-language Studio content, long-form recovery Discard,
     # Saved Voices empty and error states, model update from an earlier
-    # Vocello) in method-name order; config/ui-lane-tests.json lists them.
+    # Vocello, Design enrollment through relaunch and Clone).
+    # config/ui-lane-tests.json lists these tests in method-name order.
     only_test="VocelloMacUITests/VocelloMacSmokeUITests"
     case "$scenario_argument" in
       layout) only_test+="/test00_WindowSizesAndSettingsScene" ;;
       studio-content) only_test+="/test12_CrossLanguageStudioContent" ;;
       generation-errors) only_test+="/test11_GenerationErrorAndRecovery" ;;
       design-enrollment) only_test+="/test08_DesignBriefAndCompletedPlayer" ;;
+      design-reuse) only_test+="/test16_DesignSavedVoiceReuse" ;;
       clone-reference) only_test+="/test09_CloneReferenceAndCompletedPlayer" ;;
       long-form) only_test+="/test06_LongFormProjectJourney" ;;
       line-batch) only_test+="/test07_LineBatchJourney" ;;
@@ -1872,6 +1890,9 @@ elif [[ "$platform" == "macos" ]]; then
     mkdir -p "$out/playback-capture"
     if [[ -z "$scenario_argument" || "$scenario_argument" == "long-form" ]]; then
       prepare_long_form_profile "$out" || die "could not prepare the isolated long-form profile"
+    fi
+    if [[ -z "$scenario_argument" || "$scenario_argument" == "design-reuse" ]]; then
+      prepare_design_reuse_profile "$out" || die "could not prepare the isolated Design and Clone profile"
     fi
     export TEST_RUNNER_QVOICE_MAC_BENCH_RUN_ID="$run_id"
     export TEST_RUNNER_QVOICE_MAC_BENCH_CAPTURE_DIR="$out/playback-capture"
@@ -2016,6 +2037,9 @@ elif [[ "$platform" == "macos" ]]; then
   required_step_run "$step_ledger" crash-delta check_mac_crash_delta \
     || die "new Vocello crash report detected (see $out/new-crashes.txt)"
   summarize_long_form_project_if_present "$out"
+  if [[ "$lane" == "smoke" && ( -z "$scenario_argument" || "$scenario_argument" == "design-reuse" ) ]]; then
+    python3 "$UI_LANE_DATA" design-reuse-summary "$out" || die "incomplete Design and Clone evidence"
+  fi
   # The lane rebuilt the app product in the shared cache; re-preserve
   # their dSYMs so the build-output symbol-identity check stays consistent
   # (mirrors preserve_ios_ui_dsym on the device lane).

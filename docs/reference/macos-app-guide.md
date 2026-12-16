@@ -1,7 +1,7 @@
 ---
 status: active
 owner: macos
-reviewed: 2026-12-12
+reviewed: 2026-12-16
 summary: Consolidated macOS app map — screens, elements, and options, and how XCUITest addresses each through the stable accessibility surface — plus macOS permissions (TCC), code signing and the dev loop, the UI test runner's grants, and permissions_doctor.sh diagnosis (§7).
 sourceOfTruth:
   - Sources/Views
@@ -390,7 +390,7 @@ owns each lane's journeys, flags and evidence:
 | Lane | Purpose |
 |------|---------|
 | `scripts/macos_test.sh test` | Core and runtime tests; no UI driving |
-| `scripts/ui_test.sh macos smoke` | Sixteen journeys, `test00`–`test15` in `VocelloMacSmokeUITests` and its `+Acceptance` extension, with named window captures and failure evidence from the app; `--scenario` runs one |
+| `scripts/ui_test.sh macos smoke` | Seventeen journeys, `test00`–`test16` in `VocelloMacSmokeUITests` and its `+Acceptance` extension, with named window captures and failure evidence. Use `--scenario design-reuse` to save a Design take, relaunch and use it for Clone. |
 | `scripts/ui_test.sh macos localization` | `test01` with the ten-language walk |
 | `scripts/ui_test.sh macos benchmark` | UI-driven generation matrix plus merged telemetry proof |
 | `scripts/ui_test.sh macos perf` | Twelve frame-health scenarios (`VocelloMacPerfUITests`) against ceilings that warn unless `config/ui-perf-thresholds.json` enforces the scenario |
@@ -547,7 +547,7 @@ identities matter:
   unanswered dialog covered the window and the journeys behind it timed out (2026-10-18, and
   twice on the 3.1 release tree). Without an Apple Development certificate the lanes still
   sign ad hoc: a run that reaches Speech Recognition (the full smoke lane, and its
-  `design-enrollment` and `clone-reference` scenarios) then stops in `ui-preflight` with the
+  `design-enrollment`, `design-reuse` and `clone-reference` scenarios) then stops in `ui-preflight` with the
   cause named, unless `QVOICE_UI_ALLOW_ADHOC_SIGNING=1` says someone is there to answer the
   dialog; other lanes warn and run. The first run after the change may ask once, because the
   row left by an ad hoc build does not match the new signature. The TCC part of `ui-preflight`

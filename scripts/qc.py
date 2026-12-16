@@ -477,7 +477,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
             elif args.action == "reading":
                 from qc import reading_screen
                 result = reading_screen.analyze(layout, args.source, args.short, args.session, args.step,
-                                               verify=args.verify, record=args.record)
+                                               verify=args.verify, record=args.record, padding=args.padding)
             elif args.action == "crossed":
                 from qc import crossed_clone
                 result = crossed_clone.analyze(layout, args.source, args.session, args.short, args.step,
@@ -1069,8 +1069,9 @@ def build_parser() -> argparse.ArgumentParser:
     reading.add_argument("--source", required=True, help="private synthetic study inputs")
     reading.add_argument("--short", required=True, help="completed short-reference study")
     reading.add_argument("--session", required=True)
-    reading.add_argument("--step", choices=("plan", "base", "repeat", "noise", "report", "compare"), required=True,
+    reading.add_argument("--step", choices=("plan", "base", "repeat", "noise", "report", "compare", "padding"), required=True,
                          help="compare verifies the archived Mac layout experiment without regenerating it")
+    reading.add_argument("--padding", help="separate reference-padding session for padding or compare")
     reading.add_argument("--verify", help="check words, phone support and a second speaker model in this session")
     reading.add_argument("--record", action="store_true", help="collect verification once on a complete report")
     crossed = control_actions.add_parser("crossed", help="hold text and seed fixed across Clone sources and routes")

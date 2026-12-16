@@ -42,6 +42,44 @@ def fixture():
 
 
 class FrenchLayoutTests(unittest.TestCase):
+    def test_boundary_only_accepts_codec_padding_in_the_transcript_path(self):
+        rule, draws, arms, floor = fixture()
+        for d in draws:
+            if d["route"] == voice_plan.ROUTES[1]:
+                t = arms["candidate"]["bindings"][d["id"]]["trace"]
+                t.update(Reference="new", ReferenceFrames=17, PrefillRows=38)
+        result = layout.evaluate(rule, draws, arms, floor, padding=True)
+        self.assertEqual(result["verifiedStructures"], 64)
+        self.assertFalse(result["stop"])
+        self.assertFalse(layout.evaluate(rule, draws, arms, floor)["investigateFurther"])
+        target = next(d for d in draws if d["route"] == voice_plan.ROUTES[1])
+        control, trial = [arms[k]["bindings"][target["id"]] for k in ("control", "candidate")]
+        for added in (5, 6, 7, 8):
+            trial["trace"].update(ReferenceFrames=11+added, PrefillRows=32+added)
+            self.assertEqual(layout.compare_trace(target, control, trial, padding=True) is None, added in (6, 7))
+        for field, value in (("TargetTokens", 99), ("PrefillRows", 32), ("Prompt", "p"), ("Reference", "q")):
+            trial["trace"].update(ReferenceFrames=18, PrefillRows=39)
+            altered = dict(trial, trace={**trial["trace"], field: value})
+            self.assertEqual(layout.compare_trace(target, control, altered, padding=True), "wrongPadding")
+
+    def test_either_source_or_verifier_can_block_a_boundary_trial(self):
+        rule, _, _, _ = fixture()
+        data = {k: {"layout": {"speakerMeasured": 16, "medianChange": [-.02, .01]}} for k in rule["sourceLanguages"]}
+        witness = {"arms": {"candidate": data}}
+        result = {"stop": []}
+        self.assertTrue(layout.include_witness(result, witness, rule)["investigateFurther"])
+        data["korean"]["layout"]["medianChange"][1] = -.021
+        data["french"]["layout"]["speakerMeasured"] = 15
+        actual = layout.include_witness({"stop": ["prior"]}, witness, rule)
+        self.assertEqual(actual["stop"], ["french-speakerCheck", "korean-speakerCheck", "prior"])
+        self.assertFalse(actual["investigateFurther"])
+
+    def test_boundary_must_have_separate_evidence_and_use_its_own_steps(self):
+        for step, padding, verify in (("padding", None, None), ("padding", "control", None),
+                                      ("compare", "trial", None), ("report", "trial", "witness")):
+            with self.assertRaises(MultimodalError):
+                reading_screen.analyze(store.Layout(), "s", "short", "control", step, padding=padding, verify=verify)
+
     def test_archived_arms_cannot_generate(self):
         bundle = {"plan": {"draws": [], "picks": {}}, "pins": {}}
         with tempfile.TemporaryDirectory() as directory:

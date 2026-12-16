@@ -11,13 +11,13 @@ from qc.speech_cache import Cache, check, identity
 SCHEMA = "vocello.qc.french-verification/1"
 
 
-def inputs(layout: store.Layout, session: str, arms: dict) -> tuple[dict, list[dict]]:
+def inputs(layout: store.Layout, session: str, arms: dict, trial: str | None = None) -> tuple[dict, list[dict]]:
     """Use only the synthetic arm and reference data just validated by the parent replay."""
     jobs, items = {}, []
-    root = multimodal.session_dir(layout, session)
     for arm, entry in arms.items():
         check(arm in ("base", "noise", "candidate"))
-        folder = root / (session + "-" + arm)
+        origin = trial if arm == "candidate" and trial else session
+        folder = multimodal.session_dir(layout, origin) / (origin + "-" + arm)
         for name, stage, mode in (("refs", "references", "design"), ("takes", "reuse", "clone")):
             for key, take in sorted(entry[name].items()):
                 path = voice_render._wav(folder / stage, {"id": key})
@@ -92,11 +92,12 @@ def _summary(evidence: dict) -> dict:
     return results
 
 
-def analyze(layout: store.Layout, source: str, parent: str, name: str, arms: dict, head: str, *, create: bool) -> dict:
+def analyze(layout: store.Layout, source: str, parent: str, name: str, arms: dict, head: str, *,
+            create: bool, trial: str | None = None) -> dict:
     folder = multimodal.session_dir(layout, name)
     path = folder / "verification.json"
     check(parent != name and path.absolute() == path.resolve() and (not folder.exists() if create else path.is_file()))
-    jobs, items = inputs(layout, parent, arms)
+    jobs, items = inputs(layout, parent, arms, trial)
     binding = {k: v["parent"] for k, v in arms.items()}
     cache = Cache(layout, clone_positions.ROLES)
     ids = detectors.load_config(layout)["models"]
@@ -104,7 +105,7 @@ def analyze(layout: store.Layout, source: str, parent: str, name: str, arms: dic
         folder.mkdir(parents=True, mode=0o700, exist_ok=False)
     vectors, pins = wespeaker_cache.verify(layout, source, folder, jobs, create=create)
     raw = clone_language._readings(cache, items, folder / "language", create, binding)
-    check(inputs(layout, parent, arms) == (jobs, items))
+    check(inputs(layout, parent, arms, trial) == (jobs, items))
     targets = {d["text"] for d in arms["base"]["draws"].values()}
     check(len(targets) == 8)
     evidence = {arm: {} for arm in arms}

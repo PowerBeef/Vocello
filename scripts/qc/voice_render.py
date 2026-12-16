@@ -118,7 +118,11 @@ def render(layout: store.Layout, folder: Path, stage: str, draws: list[dict], he
         # Record per-generation receipts for the registered reading controls.
         trace = {screen.parity.SWITCH: "1"}
         trailing = trace | {"QWENVOICE_FULL_TEXT_CONDITIONING": "off"}
-        check(diagnostics in ({}, trace, trailing))
+        padding = trace | {"QWENVOICE_REFERENCE_PADDING": "half-second"}
+        check(diagnostics in ({}, trace, trailing, padding))
+        if diagnostics == padding:
+            check(stage == "reuse" and len(picks) == 64 and len(references) == 4 and
+                  all(r["mode"] == "clone" and r["language"] == "french" for r in draws if r["stage"] == stage))
         if diagnostics == trailing:
             check(stage == "voices" and bool(draws) and
                   all(r["mode"] == "custom" and r["language"] == "japanese" for r in draws))

@@ -1,4 +1,4 @@
-"""Verify the archived Mac layout probe. These keys describe previous receipts only."""
+"""Verify the archived Mac layout and the distinct reference-padding probe."""
 from __future__ import annotations
 
 import hashlib
@@ -9,6 +9,7 @@ from qc import voice_measure, voice_plan
 from qc.speech_cache import check
 
 ALTERNATE = {"QWENVOICE_ICL_LAYOUT": "interleaved"}
+PADDING = {"QWENVOICE_REFERENCE_PADDING": "half-second"}
 TRACE = {screen.parity.SWITCH: "1"}
 
 
@@ -32,7 +33,7 @@ def control_matches(original: dict, control: dict) -> bool:
         for key, c in control.items())
 
 
-def compare_trace(draw: dict, control: dict, candidate: dict) -> str | None:
+def compare_trace(draw: dict, control: dict, candidate: dict, *, padding: bool = False) -> str | None:
     if "refused" in candidate:
         return "refused"
     a, b = control["trace"], candidate["trace"]
@@ -40,6 +41,14 @@ def compare_trace(draw: dict, control: dict, candidate: dict) -> str | None:
         return "inputOrFinish"
     if draw["route"] == voice_plan.ROUTES[0]:
         return None if control == candidate else "changedAudioOnly"
+    if padding:
+        added = b["ReferenceFrames"] - a["ReferenceFrames"]
+        # 12,000 samples at the 1,920-sample codec stride, rounded at the two file ends.
+        if (a["ReferenceFrames"] <= 0 or added not in (6, 7) or b["PrefillRows"] - a["PrefillRows"] != added
+                or a["TargetTokens"] != b["TargetTokens"] or a["Reference"] == b["Reference"]
+                or a["Prompt"] == b["Prompt"]):
+            return "wrongPadding"
+        return None
     if any(a[k] != b[k] for k in ("Reference", "ReferenceFrames", "TargetTokens")):
         return "changedReferenceOrTokens"
     # Explicit French has three role rows, four language rows, speaker, pad and codec BOS.
@@ -49,13 +58,14 @@ def compare_trace(draw: dict, control: dict, candidate: dict) -> str | None:
     return None
 
 
-def evaluate(rule: dict, draws: list[dict], arms: dict, floor: dict) -> dict:
+def evaluate(rule: dict, draws: list[dict], arms: dict, floor: dict, *, padding: bool = False) -> dict:
     base, control, candidate = (arms[k] for k in ("base", "control", "candidate"))
     a, b = base["scores"], candidate["scores"]
     check(floor["investigate"] and control_matches(base["bindings"], control["bindings"])
           and control["pins"] == candidate["pins"] and a["runners"] == b["runners"])
     targets = [r for r in draws if r["stage"] == "reuse"]
-    faults = [compare_trace(r, control["bindings"][r["id"]], candidate["bindings"][r["id"]]) for r in targets]
+    faults = [compare_trace(r, control["bindings"][r["id"]], candidate["bindings"][r["id"]], padding=padding)
+              for r in targets]
     stops = {v for v in faults if v}
     if b["errors"] or b["runnerFailures"]:
         stops.add("runnerFailure")
@@ -89,3 +99,13 @@ def evaluate(rule: dict, draws: list[dict], arms: dict, floor: dict) -> dict:
                     stops.add(source + "-" + k)
     return {"investigateFurther": not stops, "stop": sorted(stops), "effects": effects,
             "verifiedStructures": faults.count(None), "neverGates": True}
+
+
+def include_witness(result: dict, witness: dict, rule: dict) -> dict:
+    stops = set(result["stop"])
+    for language in rule["sourceLanguages"]:
+        pairs = witness["arms"]["candidate"][language]["layout"]
+        changes = pairs["medianChange"]
+        if pairs["speakerMeasured"] != 16 or len(changes) != 2 or min(changes) < -rule["maxMedianSimilarityLoss"]:
+            stops.add(language + "-speakerCheck")
+    return dict(result, stop=sorted(stops), investigateFurther=not stops)

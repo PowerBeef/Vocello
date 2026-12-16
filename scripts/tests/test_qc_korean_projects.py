@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import quality_screen as screen
 from qc import korean_challenge as challenge, korean_projects as projects, korean_recurrence as recurrence
-from qc import korean_subsets, long_phones, passage_placement, store
+from qc import korean_locations, korean_subsets, long_phones, passage_placement, store
 from qc.review_contract import MultimodalError
 
 
@@ -170,6 +170,52 @@ class KoreanProjectTests(unittest.TestCase):
             data[group]["rows"][0][field] = value
             with self.subTest(group=group, field=field), self.assertRaises(MultimodalError):
                 recurrence.link(plan, takes, data)
+
+
+class KoreanLocationTests(unittest.TestCase):
+    def setUp(self):
+        plan, takes = population()
+        self.rows = recurrence.link(plan, takes, sections(2))
+        self.facts = [{"outcome": "refused"}] + [
+            {"script": t["scriptID"], "replicate": t["replicate"], "outcome": "generated",
+             "segments": [{"index": 0, "writtenQC": "pass"}, {"index": 1, "writtenQC": "warn"}]} for t in takes]
+        self.takes = [dict(t, token=str(i)) for i, t in enumerate(takes)]
+        self.scores = [{"token": "0", "flags": [{"detector": "content.asr", "level": "report-only"}]},
+                       {"token": "1", "flags": [{"detector": "content.asr", "level": "warn"}]}]
+        for r in self.rows:
+            if 8 <= r["position"] <= 10:
+                r.update(alert=True, joined=True, isolated=True, relative="absent", targetVote="omit")
+
+    def inspect(self):
+        return korean_locations.inspect(self.rows, self.facts, self.takes, self.scores)
+
+    def test_adjacent_alerts_across_a_seam_are_two_runs_and_never_override_qc(self):
+        result = self.inspect()
+        self.assertEqual(result["all"]["runs"], 4)
+        self.assertEqual(result["all"]["alertsInEndingRuns"], 4)
+        self.assertEqual(result["byWrittenQC"]["pass"]["alerts"], 4)
+        self.assertEqual(result["whole"]["content.asr"], {"warnOrFail": 1, "alsoAlerted": 1, "alertedWithoutWarning": 1})
+        self.assertEqual(result["paired"]["repeatedOverlap"], [
+            {"deliveries": [1, 2], "startSentence": 9, "endSentence": 10, "atSectionEnd": True},
+            {"deliveries": [1, 2], "startSentence": 11, "endSentence": 11, "atSectionEnd": False}])
+        self.assertTrue(result["neverGates"])
+        self.assertEqual(result["omissionTruth"], "NOT_ASSESSED")
+
+    def test_all_comparisons_required_and_changed_boundaries_do_not_count(self):
+        for field, change in (("relative", "mixed"), ("targetVote", "missing"), ("isolated", False)):
+            with patch.dict(self.rows[29], {field: change}):
+                self.assertEqual(self.inspect()["paired"]["repeatedOverlap"][0]["endSentence"], 9)
+        self.rows[29].update(last=False)
+        self.rows[30].update(last=True, segment=0)
+        paired = self.inspect()["paired"]
+        self.assertEqual(paired["pairedPositions"], 0)
+        self.assertEqual(paired["repeatedOverlap"], [])
+
+    def test_mixed_receipts_and_position_gaps_stop_the_report(self):
+        for record, change in ((self.scores[0], {"token": "1"}), (self.rows[3], {"position": 4}),
+                               (self.rows[0], {"last": True}), (self.facts[1], {"script": "other"})):
+            with patch.dict(record, change), self.assertRaises(MultimodalError):
+                self.inspect()
 
 
 class KoreanChallengeTests(unittest.TestCase):

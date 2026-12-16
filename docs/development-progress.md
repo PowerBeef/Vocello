@@ -18,6 +18,139 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 16, 2026 · French, Japanese and Korean checks on fresh material
+
+`R400-09` remains in qualification. Public 3.2.1 is unchanged. Keep
+4.0.0 build 37 unpublished. The [35-commit push](https://github.com/PowerBeef/Vocello/actions/runs/49886109007)
+ended at `11920ea4`. **CI required failed.** Neither hosted Mac job
+obtained a runner in 15 minutes. Both were cancelled before their first
+step. The Linux checks passed. Local Mac checks cannot clear the GitHub
+requirement. No rerun, tag or release.
+
+The app, production engine, model weights and QC thresholds are unchanged.
+The ordinary gates for three French and five Japanese runs returned 4
+(`NOT_ASSESSED`) with complete execution and no runner failures. An exact
+match requires both recognizers to reproduce the normalized text. A large
+discrepancy means that each required at least half as many edits as the
+number of words in French or characters in Japanese. Neither metric
+establishes what a listener would hear.
+
+- **French recognition fell with Korean reference transcripts.**
+  With two synthetic Korean references on eight
+  fresh French texts, [adding the transcript](reference/voice-controls.md#check-the-french-clone-wording-loss-on-new-text)
+  reduced exact matches from 13/16 to 1/16. On the second seed set
+  the count fell from 12 to two. With French references, the changes
+  were 13 to 12 and 12 to 12. Both speaker scores improved on all 16
+  Korean-reference pairs in the first comparison. Supplying a French
+  hint to the recognizers reduced the 11 large discrepancies to four
+  but left only one exact match.
+- **The French change missed the speaker requirement.** At `19206e71`,
+  a temporary Mac experiment changed how the model receives text and speech.
+  All 64 input checks matched the planned comparison. With Korean
+  references, the transcript route improved to 9/16 with zero large
+  discrepancies. The primary median speaker similarity fell by 0.0792,
+  beyond the 0.020 limit. WeSpeaker fell by 0.0298. Both fell on 11/16
+  pairs. The diagnostic was removed at `2743d1c3`. Native files match
+  the pushed source and the archived comparison reproduced after removal.
+- **Japanese Voice Design had the fewest exact matches.**
+  [Twelve new texts](reference/voice-controls.md#check-japanese-reading-length-on-other-sentences)
+  had 24 public recordings and 48 synthetic takes. Exact matches were
+  19/24 recorded, 9/12 Built-in, 4/12 Design, 10/12 audio-only Clone
+  and 11/12 Clone with text. On the eight texts where both recordings
+  matched, the synthetic counts were six, three, eight and eight. No fresh
+  take exceeded both duration limits. The two public recordings per text
+  included time outside the detected phone span. The median across
+  text pairs was 2.59 seconds. Check span and level before inferring pace
+  from file duration.
+- **The Japanese timing change cost accuracy.** All 16 earlier Built-in probes and
+  all 28 repeat waveforms reproduced. Two short scripts ran past six
+  seconds, and two different ones did so after changing the seed. Moving
+  text out of the initial prompt removed the two original overruns but
+  lowered exact matches from nine to four on fresh scripts and caused
+  four new large discrepancies on earlier probes. Keep full conditioning.
+  On the 28.8-second outlier, 10.68 seconds were below −50 dBFS and
+  another 10.80 seconds had neither phone track active. Fast QC warned
+  but the written-file check passed. No outlier showed an extra complete
+  reading, a shared repeated phrase or a spectral repeat above the saved
+  boundary (0.82653 in `dec16-loops-01`). A missed repetition is still
+  possible. Keep the complete files.
+- **One of eight Korean attempts was refused.** The earlier run `9d33` reproduced 17
+  sentence alerts on 424 positions in 21 deliveries. On [four new
+  projects](reference/voice-controls.md#check-new-korean-projects-across-seeds)
+  at `cb96bb0f`, two seeds per script produced seven deliveries and
+  one refusal. Both sections of the refused attempt failed for dropouts.
+  Every delivered project had two verified sections. Three sections
+  passed written Fast QC and 11 had warnings. All 16 section records
+  matched their requests and retained outcomes.
+- **Preserve the full-file error.** Both word recognizers completed
+  `korean-projects-20261216-212504-af5b`. The second phone recognizer
+  returned `audio-too-long` on the three files above 120 seconds. The
+  other four had complete phone tracks. The gate returned 2. Of 49
+  required checks, 39 were complete and calibrated, three had partial
+  phone inputs and seven pause checks lacked calibration. At `79d4cbd2`
+  a local replay verified those three duration rejections against the
+  WAVs and saved scores before inspecting shorter sections. No whole-file
+  score was replaced. On the four shorter files, comparing section
+  recognition against whole-file recognition required 245 edits over
+  3,556 phone symbols on one model and 482 over 3,388 on the other.
+  These differences measure sensitivity to context. Neither the
+  seven joins nor the complete recordings gained a quality decision.
+- **Korean sentence alerts recurred.** Across seven deliveries, the two
+  word recognizers flagged 17/140 sentences in five projects. Sixteen
+  also triggered in isolation. Fifteen were in the first section. The
+  whole-file wording detector warned on only one of those five projects.
+  The phone detector warned on all five. Four alerts fell in a section
+  with a passing written Fast QC result.
+- **The clearest case repeated on both seeds.** Sixty of 80 original
+  positions had both readings. Four flagged twice, nine once and 47
+  neither time. The last four sentences of the first section of the
+  fourth project (8–11) triggered in both contexts on both seeds. All
+  four phone tracks supported absence at the Korean limits and omission
+  at the 50% subset cost. The sections ended with EOS. Inspect the
+  section ending before attributing the problem to the join.
+- **Keep this evidence exploratory.** Across all 140 positions, that
+  combination of word and phone results occurred 15 times. The Korean
+  placement limits indicated absence for 16/17 alerts and 1/123 other
+  sentences. The generic limits suggested absence for 117/123 of those
+  other sentences. In a separate control, an extra sentence was added to
+  the expected text alone. Both word contexts flagged 42/42 insertions
+  and all phone tracks agreed on 41/42. These controls share sections
+  and models. They do not measure the rate of actual omissions.
+
+**Investigate the repeated Korean ending next.** Compare how the Talker
+attends to the final sentences before EOS in the affected section and
+an intact section of the same size. For Japanese, separate the Design
+wording gap from short Built-in overruns. For French, retain both voice
+measures alongside wording. These studies added no automatic retries,
+trimming, fallback to audio-only Clone or changes to the hardware floor.
+Register the
+[comparison and self-test](reference/qc.md#paired-screens-for-a-change-that-alters-samples)
+before changing samples. These optional Mac studies do not require an
+iPhone. Reserve wireless testing for a source-bound candidate.
+
+**Resume from saved audio.** The new local sessions are `dec16-fr-01`
+and `dec16-fr-check-01`, `dec16-ja-fresh-01` and `dec16-ko-fresh-01`.
+Keep their source sessions listed below. The Korean study also uses
+the sibling folders ending in `-windows`, `-omissions`, `-subsets`,
+`-fixed` and `-relative`. After checking workers and the host, use
+the [French replay](reference/voice-controls.md#check-the-french-clone-wording-loss-on-new-text)
+or just the affected comparison below. No build or generation is needed.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls ja-reading \
+  --source voice-engineering-dec16-01 --controls dec16-prosodic-01 \
+  --short dec16-short-01 --marked dec16-word-panel-01 \
+  --session dec16-ja-fresh-01 --step compare --relative-time
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls ko-projects \
+  --session dec16-ko-fresh-01 --step compare --phone-reference dec16-fleurs-01
+```
+
+Local replay took about 28 seconds each for French and Japanese and
+43 seconds for the Korean comparison in this session. These are approximate
+command times on this Mac, including verification. Reuse the saved evidence
+to investigate the same audio. Generate fresh takes for any candidate.
+Keep research separate from routine checks.
+
 ### December 16, 2026 · Optional Mac voice controls and Qwen3 preparation
 
 `R400-09` stays in qualification. Public 3.2.1 is unchanged. Keep 4.0.0
@@ -170,10 +303,8 @@ The names below omit the common `dec16-` prefix.
 | Speaker and word measurements | `verifier-01`, `all-rivals-01`, `prosodic-01`, `abx-01`, `word-time-01`, `word-panel-01`, `word-text-01` |
 | Reconstruction and numeric exercises | `export-01`, `native-a-01`, `native-d-01`, `sensitivity-01`, `options-01`, `teacher-02` through `05`, `factors-02` through `05` |
 
-Prioritize the French cross-language wording loss, Japanese reading
-length and Korean passages on independent material. Require a
-[registered comparison](reference/qc.md#paired-screens-for-a-change-that-alters-samples)
-before a sample change. No qualifying matched training corpus was
+The [fresh comparisons](#resume-now) above extend this checkpoint.
+No qualifying matched training corpus was
 identified. See the [trial criteria](reference/qwen3-tts-guide.md#when-a-training-trial-is-worth-running).
 Avoid further downloads, training or release actions without authorization.
 

@@ -4,7 +4,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from functools import partial
 
-from qc import korean_challenge, korean_content, korean_projects, korean_subsets, long_phones, multimodal, store
+from qc import korean_challenge, korean_content, korean_locations, korean_projects, korean_subsets
+from qc import long_phones, multimodal, store
 from qc.speech_cache import check, identity, locked
 
 FILES = {"windows": "sections/sentences.json", "omissions": "contrast.json", "subsets": "subsets.json",
@@ -150,8 +151,13 @@ def analyze(layout: store.Layout, session: str, phone_reference: str, *, record:
         content = {"schema": "vocello.qc.korean-recurrence/1", "inputs": identity(evidence), "study": identity(main),
                    "parents": {k: identity(v) for k, v in subjects.items()}, "rows": rows, "results": results,
                    "extraText": challenge}
+        # Derived after the first study. Recompute from verified inputs without changing its frozen record.
+        flags = layout.runs / run / "flags.json"
+        check(store.sha256_file(flags) == main["quality"]["documents"]["flags.json"])
+        places = korean_locations.inspect(rows, evidence["facts"], manifest["takes"], store.read_json(flags)["takes"])
         if record:
             store.write_json_atomic(target, {"analysis": content, "commit": head})
         else:
             check(identity(store.read_json(target)["analysis"]) == identity(content))
-        return {"projects": main, "sentences": results, "extraText": challenge["summary"], "neverGates": True}
+        return {"projects": main, "sentences": results, "extraText": challenge["summary"],
+                "exploratoryLocations": places, "neverGates": True}

@@ -24,6 +24,7 @@ sourceOfTruth:
   - scripts/qc/korean_omissions.py
   - scripts/qc/korean_projects.py
   - scripts/qc/korean_recurrence.py
+  - scripts/qc/korean_locations.py
   - scripts/qc/korean_challenge.py
   - scripts/qc/korean_subsets.py
   - scripts/qc/omission_controls.py
@@ -310,11 +311,10 @@ runner failure is the second phone recognizer rejecting files above
 120 seconds, the diagnostic checks every WAV length, error record,
 shorter track and the saved run digests. The whole-file execution
 remains an error (gate exit 2). Any other runner failure stops the
-diagnostic. Use the
-existing Korean window, isolated section, omission, subset and placement
-checks for localization. Compare the half-length and language-specific
-phone limits separately. The four tracks share two phone models and
-two views of each section.
+diagnostic. Use the existing Korean window, isolated section, omission,
+subset and placement checks for localization. Compare the half-length
+and language-specific phone limits separately. The four tracks share
+two phone models and two views of each section.
 
 Follow each sentence by its original position in the project. Count
 word alerts on either view and on both, paired alerts across seeds
@@ -326,6 +326,16 @@ length rule as the omission test. The added text is absent from the
 request. Leave the audio and all recognizer outputs unchanged. These
 controls share material and cannot estimate the real omission rate
 or certify speech quality.
+
+The exploratory section summary groups adjacent alerts within each
+section, including those that reach its final sentence. It shows the
+original written Fast QC result and the whole-file detector warnings.
+An overlap requires the word alert in both contexts, an absence signal
+from all four phone tracks at the Korean limits and an omission vote
+at the existing 50% subset cost. Report repeated overlap only for
+sections with the same script and boundaries on both seeds. Delivery
+and sentence numbers start at one. This summary was added after the
+first study. It identifies cases to investigate and carries no gate.
 
 ### Check the pitch instruments
 

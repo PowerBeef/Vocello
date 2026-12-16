@@ -1,0 +1,95 @@
+"""Exploratory overlap of existing Korean alerts. A shared alert is not an omission label."""
+from __future__ import annotations
+
+from collections import defaultdict
+from itertools import groupby
+
+from qc.speech_cache import check, identity
+
+
+def _overlap(row: dict) -> bool:
+    """Both text contexts, four reference-relative tracks and the 50% subset comparison."""
+    return row["joined"] and row["isolated"] and row["relative"] == "absent" and row["targetVote"] == "omit"
+
+
+def _runs(rows: list[dict]) -> list[list[dict]]:
+    """Contiguous alert runs within one verified section only."""
+    return [list(group) for alert, group in groupby(rows, lambda r: r["alert"]) if alert]
+
+
+def _sections(items: list[tuple]) -> dict:
+    rows = [r for _, section in items for r in section]
+    groups = [group for _, section in items for group in _runs(section)]
+    endings = [group for group in groups if group[-1]["last"]]
+    return {"sections": len(items), "sentences": len(rows), "alerts": sum(r["alert"] for r in rows),
+            "withAlert": sum(any(r["alert"] for r in section) for _, section in items),
+            "overlap": sum(_overlap(r) for r in rows), "runs": len(groups),
+            "longest": max(map(len, groups), default=0), "runsToSectionEnd": len(endings),
+            "alertsInEndingRuns": sum(map(len, endings))}
+
+
+def _paired(sections: list[tuple]) -> dict:
+    """A moved boundary is not a repeat of the same section. Keep unmatched positions visible."""
+    paired = defaultdict(dict)
+    for _, group in sections:
+        first, last = group[0], group[-1]
+        key = first["script"], first["position"], last["position"]
+        seed = first["seedSet"]
+        check(seed in (1, 2) and seed not in paired[key])
+        paired[key][seed] = group
+    matched = unmatched = positions = 0
+    repeated = []
+    for (_, left, right), attempts in paired.items():
+        if len(attempts) != 2:
+            unmatched += 1
+            continue
+        matched += 1
+        positions += right-left+1
+        rows = []
+        for a, b in zip(attempts[1], attempts[2], strict=True):
+            check(a["position"] == b["position"] and a["last"] == b["last"])
+            rows.append(dict(a, alert=_overlap(a) and _overlap(b)))
+        for run in _runs(rows):
+            repeated.append({"deliveries": [attempts[i][0]["project"]+1 for i in (1, 2)],
+                             "startSentence": run[0]["position"]+1, "endSentence": run[-1]["position"]+1,
+                             "atSectionEnd": run[-1]["last"]})
+    return {"pairedSections": matched, "unpairedSections": unmatched,
+            "pairedPositions": positions, "repeatedOverlap": repeated}
+
+
+def inspect(rows: list, facts: list, takes: list, scores: list) -> dict:
+    """Bind every row to its delivered section, original Fast QC and whole-file warning state."""
+    delivered = [f for f in facts if f["outcome"] == "generated"]
+    sections, projects, used = [], set(), 0
+    check(len(takes) == len(delivered) == len(scores) > 0)
+    check(len(set(t["token"] for t in takes)) == len(takes))
+    for j, (item, take, score) in enumerate(zip(delivered, takes, scores, strict=True)):
+        check(take["token"] == score["token"] and item["script"] == take["family"])
+        block = [r for r in rows if r["project"] == j]
+        check([r["position"] for r in block] == list(range(len(block)))
+              and all(r["script"] == item["script"] and r["seedSet"] == item["replicate"] for r in block))
+        if any(r["alert"] for r in block):
+            projects.add(j)
+        offset = 0
+        for index, part in enumerate(item["segments"]):
+            group = [r for r in block if r["segment"] == index]
+            check(bool(group) and part["index"] == index and part["writtenQC"] in ("pass", "warn")
+                  and group == block[offset:offset+len(group)] and group[-1]["last"]
+                  and not any(r["last"] for r in group[:-1]))
+            sections.append((part["writtenQC"], group))
+            offset += len(group)
+        check(offset == len(block) > 0)
+        used += offset
+    check(used == len(rows))
+    whole = {}
+    for name in ("content.asr", "content.phoneme", "boundary.cutoff"):
+        warned = {j for j, t in enumerate(scores) if any(
+            f["detector"] == name and f["level"] in ("warn", "fail") for f in t["flags"])}
+        whole[name] = {"warnOrFail": len(warned), "alsoAlerted": len(warned & projects),
+                       "alertedWithoutWarning": len(projects - warned)}
+    return {"all": _sections(sections), "byWrittenQC": {
+                key: _sections([(k, s) for k, s in sections if k == key]) for key in ("pass", "warn")},
+            "bySection": {str(i+1): _sections([(k, s) for k, s in sections if s[0]["segment"] == i])
+                          for i in sorted({r["segment"] for r in rows})},
+            "whole": whole, "paired": _paired(sections), "source": identity([rows, facts, scores]),
+            "neverGates": True, "omissionTruth": "NOT_ASSESSED"}

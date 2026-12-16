@@ -15,7 +15,7 @@ import wave
 import numpy as np
 
 import quality_screen as screen
-from qc import evidence, features, korean_content, lanes, long_form_spans, models, multimodal
+from qc import evidence, features, input_report, korean_content, lanes, long_form_spans, models, multimodal
 from qc import phones, project_evidence, review_coverage, speech_support, store, text_coverage
 from qc.multimodal_audio import read_wav_mono_float
 from qc.speech_cache import Cache, check, identity, locked
@@ -66,18 +66,54 @@ def windows(total: int, pauses: tuple[tuple[int, int], ...]) -> tuple[list[Windo
     return sections, joins
 
 
+def _duration_errors(layout: store.Layout, cache: Cache, flags: dict, takes: list[dict]) -> int:
+    """Account for every failed file before using separate, bounded clips. Keep the original error."""
+    role = "phonesB"
+    model = cache.evaluators[role]
+    summary = flags["assessment"]
+    check(summary["runnerFailures"] == [{"reason": "runner-failed", "role": role}]
+          and summary["execution"] == "error" and summary["coverage"] == "incomplete"
+          and summary["decision"] == "not-assessed" and not flags["errors"])
+    report = flags["models"][role]
+    check(model["runner"] == "qc.runners.wav2vec2_phones"
+          and model.get("options", {}).get("maxSeconds", 120) * RATE == korean_content.MAX_FRAMES
+          and not store.model_uses_variant(model) and report["id"] == model["id"]
+          and report["timedOut"] is False and report["exitCode"] == 1 and not report.get("error")
+          and report["ran"] + report["cached"] == len(takes) == flags["modelIdentities"][role]["results"]
+          and 0 < report["failed"] <= report["ran"])
+    runner = cache.runners[role]["runnerSHA256"]
+    rejected = 0
+    for take in takes:
+        with wave.open(take["audio"], "rb") as stream:
+            check(stream.getframerate() == RATE and stream.getnchannels() == 1)
+            frames = stream.getnframes()
+        seconds = frames / RATE
+        status, output = input_report._record(layout, model, take, runner)
+        if frames > korean_content.MAX_FRAMES:
+            check(status == "lengthError")
+            raw = store.read_result(layout, model["id"], take["audioSHA256"], None, runner) or {}
+            check(raw.get("error") == "audio-too-long" and "outputs" not in raw
+                  and text_coverage.valid_time(raw.get("durationSeconds"))
+                  and abs(raw["durationSeconds"] - seconds) <= .001)
+            rejected += 1
+        else:
+            check(status == "outputRecord" and speech_support.track(output, seconds) is not None)
+    check(rejected == report["failed"])
+    return rejected
+
+
 def _sources(layout: store.Layout, run: str, cache: Cache) -> tuple[list[dict], dict]:
     review_coverage._private_run(layout, run)
     folder = layout.runs / run
     docs = {n: store.sha256_file(folder / n) for n in ("takes.json", "flags.json", "features.json")}
     flags, _, _, current, effective = lanes._load_run(layout, run, "korean-projects")
-    check(current and flags["assessment"]["runnerFailures"] == []
-          and not str(effective.get("reason", "")).startswith("stale")
+    check(current and not str(effective.get("reason", "")).startswith("stale")
           and all(e["detector"] == "content.phoneme" and e["reason"] == "missing-inputs" for e in flags["errors"]))
     for role, runner in cache.runners.items():
         recorded = flags["modelIdentities"][role]
         check(recorded["available"] is True and all(recorded[k] == v for k, v in runner.items()))
-    sources = store.load_takes(folder / "takes.json")["takes"]
+    manifest = store.load_takes(folder / "takes.json")
+    sources = manifest["takes"]
     check(bool(sources))
     for row in sources:
         path = Path(row["audio"])
@@ -85,6 +121,13 @@ def _sources(layout: store.Layout, run: str, cache: Cache) -> tuple[list[dict], 
               and row["finishReason"] == "eos" and not row.get("control") and not row.get("reference")
               and path.absolute() == path.resolve() and path.is_relative_to(layout.private.resolve())
               and store.audio_sha256(path) == row["audioSHA256"])
+    if flags["assessment"]["runnerFailures"] != []:
+        # Only the independently bound ko-projects receipt can enter this diagnostic branch.
+        path = multimodal.session_dir(layout, manifest["source"]) / "score.json"
+        check(path.absolute() == path.resolve() and path.is_file())
+        bound = store.read_json(path)
+        check(bound["run"] == run and bound["documents"] == docs)
+        _duration_errors(layout, cache, flags, sources)
     return sources, docs
 
 

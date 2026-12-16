@@ -4,12 +4,101 @@ from __future__ import annotations
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+import wave
 
 import numpy as np
 
 from qc import long_phones as lp, store
 from qc.review_contract import MultimodalError
+
+
+class DurationRejectionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.layout = store.Layout(Path(tmp.name).resolve())
+        self.cache = Mock()
+        self.model = {"id": "phones.test", "runner": "qc.runners.wav2vec2_phones"}
+        self.cache.evaluators = {"phonesB": self.model}
+        self.cache.runners = {"phonesB": {"runnerSHA256": "r", "id": "phones.test"}}
+        self.flags = {"assessment": {"runnerFailures": [{"role": "phonesB", "reason": "runner-failed"}],
+                                     "execution": "error", "decision": "not-assessed", "coverage": "incomplete"},
+                      "models": {"phonesB": {"id": "phones.test", "ran": 2, "failed": 1, "cached": 0,
+                                            "timedOut": False, "exitCode": 1}},
+                      "modelIdentities": {"phonesB": {"available": True, "results": 2, "runnerSHA256": "r",
+                                                     "id": "phones.test"}}, "errors": []}
+        self.takes = []
+        for i in (0, 1):
+            file = self.layout.private / f"{i}.wav"
+            file.parent.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(file), "wb") as writer:
+                writer.setparams((1, 2, lp.RATE, 0, "NONE", ""))
+                writer.writeframes(bytes(2 * (120 * lp.RATE + i)))
+            digest = store.audio_sha256(file)
+            self.takes.append({"audio": str(file), "audioSHA256": digest, "language": "korean",
+                               "finishReason": "eos", "mode": "custom", "cell": "long-form"})
+            path = store.result_path(self.layout, "phones.test", digest)
+            record = {"schema": store.RESULT_SCHEMA, "model": "phones.test", "runnerSHA256": "r",
+                      "audioSHA256": digest, "durationSeconds": 120., "variantKey": None}
+            if i == 0:
+                record["outputs"] = {"frames": 6000, "frameSeconds": .02, "phones": [
+                    {"phone": "a", "start": .04, "end": .08}], "posteriors": path.with_suffix(".npz").name}
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.with_suffix(".npz").touch()
+            else:
+                record["error"] = "audio-too-long"
+            store.write_json_atomic(path, record)
+
+    def test_one_extra_frame_and_rounded_duration_do_not_change_the_original_error(self):
+        before = lp.identity(self.flags)
+        self.assertEqual(lp._duration_errors(self.layout, self.cache, self.flags, self.takes), 1)
+        self.assertEqual(lp.identity(self.flags), before)
+        with self.assertRaises(MultimodalError):
+            lp._duration_errors(self.layout, self.cache, self.flags, [self.takes[0]]*2)
+
+    def test_other_failures_stale_or_missing_outputs_and_unexpected_runner_are_blocked(self):
+        args = self.layout, self.cache, self.flags, self.takes
+        for entry, edit in ((self.model, {"runner": "other"}), (self.model, {"options": {"maxSeconds": 110}}),
+                            (self.flags["models"]["phonesB"], {"failed": 2}),
+                            (self.flags["models"]["phonesB"], {"timedOut": True}),
+                            (self.flags["assessment"], {"decision": "pass"}),
+                            (self.flags["assessment"], {"runnerFailures": [{"role": "asrA", "reason": "runner-failed"}]}),
+                            (self.flags, {"errors": [{}]})):
+            with patch.dict(entry, edit), self.assertRaises(MultimodalError):
+                lp._duration_errors(*args)
+        path = store.result_path(self.layout, "phones.test", self.takes[1]["audioSHA256"])
+        original = store.read_json(path)
+        for change in ({"runnerSHA256": "old"}, {"error": "audio-too-short"}, {"durationSeconds": 119.},
+                       {"outputs": {}}, {"audioSHA256": self.takes[0]["audioSHA256"]}):
+            store.write_json_atomic(path, dict(original, **change))
+            with self.assertRaises(MultimodalError):
+                lp._duration_errors(*args)
+        store.write_json_atomic(path, original)
+        store.result_path(self.layout, "phones.test", self.takes[0]["audioSHA256"]).with_suffix(".npz").unlink()
+        with self.assertRaises(MultimodalError):
+            lp._duration_errors(*args)
+
+    def test_no_diagnostic_without_the_exact_original_run_and_all_three_documents(self):
+        run = "korean-projects-test"
+        root = self.layout.runs / run
+        docs = {}
+        for name in ("flags.json", "features.json", "takes.json"):
+            path = root / name
+            store.write_json_atomic(path, {})
+            docs[name] = store.sha256_file(path)
+        path = lp.multimodal.session_dir(self.layout, "fixture") / "score.json"
+        manifest = {"source": "fixture", "takes": self.takes}
+        with (patch.object(lp.review_coverage, "_private_run"), patch.object(store, "load_takes", return_value=manifest),
+              patch.object(lp.lanes, "_load_run", return_value=(self.flags, {}, {}, True, {}))):
+            with self.assertRaises(MultimodalError):
+                lp._sources(self.layout, run, self.cache)
+            for wrong in ({"run": "other", "documents": docs}, {"run": run, "documents": {}}):
+                store.write_json_atomic(path, wrong)
+                with self.assertRaises(MultimodalError):
+                    lp._sources(self.layout, run, self.cache)
+            store.write_json_atomic(path, {"run": run, "documents": docs})
+            self.assertEqual(lp._sources(self.layout, run, self.cache), (self.takes, docs))
 
 
 class LongPhonesTests(unittest.TestCase):

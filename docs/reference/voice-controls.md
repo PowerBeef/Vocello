@@ -305,7 +305,12 @@ The plan alternates 40 shorter and 40 longer fresh sentences across
 four projects of 20. The same scripts use two fixed seeds each. A
 project refusal leaves 20 positions unpaired. Check every delivered
 file with `qc report` and `qc gate` on the returned `korean-projects`
-run. A missing whole-file phoneme result stays missing. Use the
+run. A missing whole-file phoneme result stays missing. If the only
+runner failure is the second phone recognizer rejecting files above
+120 seconds, the diagnostic checks every WAV length, error record,
+shorter track and the saved run digests. The whole-file execution
+remains an error (gate exit 2). Any other runner failure stops the
+diagnostic. Use the
 existing Korean window, isolated section, omission, subset and placement
 checks for localization. Compare the half-length and language-specific
 phone limits separately. The four tracks share two phone models and

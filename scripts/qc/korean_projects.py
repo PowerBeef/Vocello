@@ -179,9 +179,11 @@ def _score(layout: store.Layout, folder: Path, manifest: dict, evidence: dict, *
     rows, docs = long_phones._sources(layout, run, cache)
     check(rows == manifest["takes"] and docs == record["documents"])
     flags = store.read_json(layout.runs / run / "flags.json")
+    assessment = flags["assessment"]
     return {"run": run, "lane": LANE, "documents": docs, "scoringSHA256": flags["scoringSHA256"],
-            "execution": flags["assessment"]["execution"], "coverage": flags["assessment"]["coverage"],
-            "errors": len(flags["errors"]), "runnerFailures": len(flags["assessment"]["runnerFailures"])}
+            "execution": assessment["execution"], "coverage": assessment["coverage"], "decision": assessment["decision"],
+            "errors": len(flags["errors"]), "runnerFailures": len(assessment["runnerFailures"]),
+            "durationRejections": flags["models"]["phonesB"]["failed"] if assessment["runnerFailures"] else 0}
 
 
 def analyze(layout: store.Layout, session: str, step: str) -> dict:

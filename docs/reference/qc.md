@@ -28,6 +28,7 @@ sourceOfTruth:
   - scripts/qc/speaker_controls.py
   - scripts/qc/speaker_gallery.py
   - scripts/qc/speaker_changes.py
+  - scripts/qc/speaker_intervals.py
   - scripts/qc/acted_controls.py
   - scripts/qc/cue_controls.py
   - scripts/qc/voice_plan.py
@@ -36,6 +37,7 @@ sourceOfTruth:
   - scripts/qc/voice_pairs.py
   - scripts/qc/voice_rivals.py
   - scripts/qc/register_panel.py
+  - scripts/qc/combined_design.py
   - scripts/qc/voice_matrix.py
   - scripts/qc/crossed_clone.py
   - scripts/qc/recurrence.py
@@ -46,6 +48,7 @@ sourceOfTruth:
   - scripts/qc/word_locations.py
   - scripts/qc/sound_choices.py
   - scripts/qc/regional_controls.py
+  - scripts/qc/regional_likelihood.py
   - scripts/qc/regional_reference.py
   - scripts/qc/instruments.py
   - scripts/qc/review_panel.py
@@ -1117,6 +1120,19 @@ searches seven windows without adjusting its threshold. Neither error
 rate estimates quality on generated speech. Participants recur and words
 may differ. This experiment cannot identify anyone or qualify Clone.
 
+To test one-second changes, repeat both commands with `--short-windows`
+and a fresh session. This uses the next eight eligible families per language,
+with the same four-second enrollments for every comparison. Each edit
+produces a ten-second file and thirteen one-second crops. Keep only pairs
+with every view in both arms. Compare the known center, a half-second
+timing error on either side and two searches at seven equally spaced
+centers. A third search uses six intervening centers. Count a unique
+minimum as localized at the true center or either nearest center for the
+offset search. Keep location ties separate. The descriptive AUC counts
+all same-edit versus different-edit target score orderings with half
+credit for ties. Compare it with the paired drops and forced choice
+against the known rival. No cutoff transfers to the shorter windows.
+
 ### Compare the three shipping voice paths in development
 
 This one-time local study requires a clean checkpoint, a quiet Mac with no
@@ -1215,6 +1231,30 @@ characters in Chinese, Japanese and Korean, three words elsewhere.
 Shorter fragments, paraphrases and translation can escape this check.
 An overlap is a review lead, never proof that sound was copied.
 
+### Test pitch and speed in the same Design brief
+
+Use the same private phrases, optimized CLI and clean checkpoint.
+This separate comparison has 160 requests. Use a new session.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --source PRIVATE --session NEW --combined-design --step plan
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --source PRIVATE --session NEW --combined-design --step collect --stage voices
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --source PRIVATE --session NEW --combined-design --step report --stage voices
+```
+
+For each language, use two fresh calibration scripts after excluding
+reserved passages and the earlier panels. Each script gets one fixed
+seed, two pitch levels, two speeds and both phrase orders. Hold speed
+and order fixed for the pitch comparison. Hold pitch and order fixed
+for speed. Also check whether both phone decoders find more vowel events
+per second. Count refusals and keep the subset with two exact readings
+on both recognizers separate. The requested direction must hold on
+all four comparisons within an order. For the stricter test, the
+smaller effect across orders must exceed both absolute changes from
+reordering alone, on every comparison. Use semitones and log duration
+ratios, converting the median speed effect to percent for display.
+Neither result establishes that a rendition sounds good.
+
 ### Check sensitivity to different pronunciation conventions
 
 Use only the installed, locked eSpeak NG runtime with its
@@ -1245,6 +1285,25 @@ agreement on the words from direction of movement. The dictionaries
 and artificial readings share a source and can embed the same errors.
 Regional models are broad proxies. They cannot establish an authentic
 accent or cover the other seven languages.
+
+Compare the same dictionaries against the stored CTC outputs with a
+separate session. The original report must still reproduce. This runs
+locally without new inference.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls regional --source PRIVATE --voices MAIN --session PREVIOUS --step report --posterior-session NEW --record
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls regional --source PRIVATE --voices MAIN --session PREVIOUS --step report --posterior-session NEW
+```
+
+Sum the probabilities of every frame sequence that spells each entire
+broad pronunciation. Collapse raw token repeats before projecting to
+broad characters. Distinct token IDs may represent the same character.
+Preserve the two frame clocks and normalize each log ratio by its frame
+count. Positive scores favor the second path. Equal paths, uncovered
+symbols, impossible readings and over-budget comparisons abstain.
+The comparison table includes only texts usable at both rates, with both
+dictionaries, decoders and methods. The receipt binds the posterior bytes
+read now. The original runner JSON does not attest to their digest.
 
 ### Compare Clone routes on fresh target passages
 

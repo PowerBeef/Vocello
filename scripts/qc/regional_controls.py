@@ -10,14 +10,17 @@ import json
 import subprocess
 import wave
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
 from qc import features, korean_content, models, multimodal, phones, regional_reference as ref
+from qc import regional_likelihood as likelihood
 from qc import review_reserve, runtime, sound_choices as sounds, store, text_coverage as tc, voice_matrix, voice_plan
 from qc.speech_cache import Cache, check, identity, locked
 
 SCHEMA = "vocello.qc.regional-controls/1"
 PER_LANGUAGE = 20
+Scorer = Callable[[Cache, list[list[str]], dict | None], dict]
 
 
 def _plan(layout: store.Layout, stage: dict) -> list[dict]:
@@ -136,7 +139,7 @@ def _controls(scores: list[dict]) -> dict:
             "aboveRate": specific}
 
 
-def _panel(cache: Cache, stage: dict, examples: dict, language: str) -> list[dict]:
+def _panel(cache: Cache, stage: dict, examples: dict, language: str, score: Scorer = _scores) -> list[dict]:
     groups = defaultdict(dict)
     for r in stage["draws"]:
         if r["language"] == language and r["trait"] == "accent":
@@ -151,7 +154,7 @@ def _panel(cache: Cache, stage: dict, examples: dict, language: str) -> list[dic
             a, b = group["0"], group["1"]
         check(a["seed"] == b["seed"] and a["text"] == b["text"])
         info = examples[a["text"]]
-        scores = [_scores(cache, info["paths"], stage["takes"].get(row["id"])) for row in (a, b)]
+        scores = [score(cache, info["paths"], stage["takes"].get(row["id"])) for row in (a, b)]
         readings = [stage["record"]["measurements"][r["id"]] for r in (a, b)]
         result.append({"pair": a["pair"], "mode": a["mode"], "scores": scores,
                        "response": _response(*scores), "aboveRate": info["controls"]["aboveRate"],
@@ -175,7 +178,25 @@ def _summary(controls: list[dict], panel: list[dict]) -> dict:
             "aboveRate": sum(c["aboveRate"] is True for c in changes), "panel": by_mode}
 
 
-def analyze(layout: store.Layout, source: str, session: str, voices: str, step: str) -> dict:
+def _assess(cache: Cache, stage: dict, planned: list[dict], rendered: list[dict], clips: list[dict],
+            score: Scorer) -> tuple[dict, dict, dict]:
+    examples = {}
+    for i, (entry, data) in enumerate(zip(planned, rendered, strict=True)):
+        scores = [score(cache, data["paths"], item) for item in clips[i * 4:i * 4 + 4]]
+        examples[entry["text"]] = {"language": entry["language"], "paths": data["paths"], "scores": scores,
+                                   "controls": _controls(scores)}
+    panels = {lang: _panel(cache, stage, examples, lang, score) for lang in ref.VOICES}
+    summary = {k: _summary([x for x in examples.values() if x["language"] == k], rows)
+               for k, rows in panels.items()}
+    result = {"byLanguage": summary, "otherLanguages": sorted(set(store.LANGUAGES) - set(panels)),
+              "neverGates": True, "accentAuthenticity": "NOT_ASSESSED"}
+    return examples, panels, result
+
+
+def analyze(layout: store.Layout, source: str, session: str, voices: str, step: str, *,
+            posterior_session: str | None = None, create: bool = False) -> dict:
+    check((posterior_session is None and not create)
+          or (bool(posterior_session) and posterior_session not in (session, voices) and step == "report"))
     folder = multimodal.session_dir(layout, session)
     manifest, output = folder / "controls.json", folder / "analysis.json"
     check(manifest.absolute() == manifest.resolve() and output.absolute() == output.resolve()
@@ -205,20 +226,29 @@ def analyze(layout: store.Layout, source: str, session: str, voices: str, step: 
             check({r["model"] for r in verified} == {cache.evaluators[k]["id"] for k in sounds.ROLES}
                   and all(v["status"] == "ok" for v in verified))
             work = korean_content._evaluate(layout, cache, sounds.ROLES, clips)
-        examples = {}
-        for i, (entry, data) in enumerate(zip(planned, rendered, strict=True)):
-            scores = [_scores(cache, data["paths"], item) for item in clips[i * 4:i * 4 + 4]]
-            examples[entry["text"]] = {"language": entry["language"], "paths": data["paths"], "scores": scores,
-                                       "controls": _controls(scores)}
-        panels = {lang: _panel(cache, stage, examples, lang) for lang in ref.VOICES}
-        summary = {k: _summary([x for x in examples.values() if x["language"] == k], rows)
-                   for k, rows in panels.items()}
-        result = {"byLanguage": summary, "otherLanguages": sorted(set(store.LANGUAGES) - set(panels)),
-                  "neverGates": True, "accentAuthenticity": "NOT_ASSESSED"}
+        examples, panels, result = _assess(cache, stage, planned, rendered, clips, _scores)
         record = {"schema": SCHEMA, "manifest": store.sha256_file(manifest), "controls": identity(examples),
                   "panel": panels, "cache": identity(cache.digests), "models": cache.runners, "summary": result}
         if step == "score":
             store.write_json_atomic(output, {"commit": head, "analysis": record, "counts": work})
         else:
             check(identity(store.read_json(output)["analysis"]) == identity(record))
+        if posterior_session:
+            extra = multimodal.session_dir(layout, posterior_session)
+            path = extra / "regional-likelihood.json"
+            check(path.absolute() == path.resolve() and (not extra.exists() if create else path.is_file()))
+            score = likelihood.PosteriorScores()
+            other, additional, result = _assess(cache, stage, planned, rendered, clips, score)
+            check(identity(cache.digests) == record["cache"] and set(score.vocabularies) == set(sounds.ROLES))
+            result["matched"] = {k: likelihood.matched(examples, other, k) for k in panels}
+            result["coverage"] = {k: dict(v) for k, v in score.counts.items()}
+            result["binding"] = "observed-cache-bytes-not-runner-attested"
+            data = {"schema": likelihood.SCHEMA, "base": identity(record), "controls": identity(other),
+                    "vocabularies": score.vocabularies, "inputs": identity(score.bindings),
+                    "panel": additional, "summary": result}
+            if create:
+                extra.mkdir(mode=0o700, parents=True, exist_ok=False)
+                store.write_json_atomic(path, {"commit": head, "analysis": data})
+            else:
+                check(identity(store.read_json(path)["analysis"]) == identity(data))
         return result

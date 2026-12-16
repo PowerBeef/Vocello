@@ -163,8 +163,9 @@ def _pitch_panel(draws: list[dict], bank: list[dict], book: dict, speakers: list
     return out
 
 
-def plan(layout: store.Layout, source: str, *, short: bool = False, pitch_panel: bool = False) -> dict:
-    check(not (short and pitch_panel))
+def plan(layout: store.Layout, source: str, *, short: bool = False, pitch_panel: bool = False,
+         combined_design: bool = False) -> dict:
+    check(sum((short, pitch_panel, combined_design)) <= 1)
     pool = layout.root / "config/audio-qc-script-pool.json"
     briefs = layout.private / multimodal.validate_session_name(source) / "briefs.json"
     contract = layout.root / "Sources/Resources/qwenvoice_contract.json"
@@ -180,6 +181,12 @@ def plan(layout: store.Layout, source: str, *, short: bool = False, pitch_panel:
         draws = _short(draws, bank)
     elif pitch_panel:
         draws = _pitch_panel(draws, bank, book, speakers)
+    elif combined_design:
+        from qc import combined_design as combined
+        draws = combined.draws(layout, draws, bank, book, speakers)
+        return {"schema": "vocello.qc.combined-design/1", "briefs": BRIEFS, "pool": POOL,
+                "contract": store.sha256_file(contract), "version": combined.VERSION, "draws": draws,
+                "evaluationOnly": True, "neverGates": True}
     return {"schema": "vocello.qc.voice-matrix/1", "briefs": BRIEFS, "pool": POOL,
             "contract": store.sha256_file(contract), "version": VERSION, "draws": draws,
             "evaluationOnly": True, "neverGates": True}

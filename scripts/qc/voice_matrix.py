@@ -44,21 +44,24 @@ def _score(layout: store.Layout, folder: Path, stage: str, takes: dict, outcomes
 
 
 def analyze(layout: store.Layout, source: str, session: str, step: str, stage: str | None,
-            *, short: bool = False, pitch_panel: bool = False) -> dict:
+            *, short: bool = False, pitch_panel: bool = False, combined_design: bool = False) -> dict:
     check(not (short and stage == "voices"))
-    check(not pitch_panel or not short and stage in (None, "voices"))
+    check(sum((short, pitch_panel, combined_design)) <= 1)
+    check(not (pitch_panel or combined_design) or stage in (None, "voices"))
     check((step == "plan" and stage is None) or
           (step in ("collect", "score", "report") and stage in voice_plan.STAGES))
     with locked(layout, operation="voice-matrix" if step != "report" else "cache-only") as head:
-        return _run_locked(layout, source, session, step, stage, head, short, pitch_panel=pitch_panel)
+        return _run_locked(layout, source, session, step, stage, head, short, pitch_panel=pitch_panel,
+                           combined_design=combined_design)
 
 
 def _run_locked(layout: store.Layout, source: str, session: str, step: str, stage: str | None,
-                head: str, short: bool, replay: dict | None = None, *, pitch_panel: bool = False) -> dict:
+                head: str, short: bool, replay: dict | None = None, *, pitch_panel: bool = False,
+                combined_design: bool = False) -> dict:
     folder = multimodal.session_dir(layout, session)
     path = folder / "plan.json"
     check(path.absolute() == path.resolve() and (replay is None or step == "report"))
-    plan = voice_plan.plan(layout, source, short=short, pitch_panel=pitch_panel)
+    plan = voice_plan.plan(layout, source, short=short, pitch_panel=pitch_panel, combined_design=combined_design)
     draws = plan["draws"]
     if step == "plan":
         pins = voice_render.build(layout, head)[1]
@@ -71,7 +74,7 @@ def _run_locked(layout: store.Layout, source: str, session: str, step: str, stag
     refs, picks, scores, runs = {}, {}, {}, {}
     refusals = Counter()
     observations = {}
-    for part in (("voices",) if pitch_panel else voice_plan.STAGES):
+    for part in (("voices",) if pitch_panel or combined_design else voice_plan.STAGES):
         create = part == stage and step != "report"
         if part == "reuse":
             picks = voice_plan.selections(draws, scores)
@@ -81,6 +84,9 @@ def _run_locked(layout: store.Layout, source: str, session: str, step: str, stag
         if pitch_panel:
             from qc import register_panel
             observations = register_panel.bind(draws, outcomes)
+        elif combined_design:
+            from qc import combined_design as combined
+            observations = combined.bind(draws, outcomes)
         refusals.update(r["evidence"]["reason"] for r in outcomes.values() if r["outcome"] == "refused")
         target = folder / part / "analysis.json"
         check(target.absolute() == target.resolve() and (not create or not target.exists()))
@@ -103,4 +109,7 @@ def _run_locked(layout: store.Layout, source: str, session: str, step: str, stag
     if pitch_panel:
         from qc import register_panel
         return {**summary, "inputChecks": observations, **register_panel.summarize(draws, scores)}
+    if combined_design:
+        from qc import combined_design as combined
+        return {**summary, "inputChecks": observations, **combined.summarize(draws, scores)}
     return {**summary, "paired": voice_pairs.comparisons(draws, scores), **voice_measure.summarize(draws, scores)}

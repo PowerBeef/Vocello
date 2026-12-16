@@ -418,7 +418,8 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
             if args.action == "voices":
                 from qc import voice_matrix
                 result = voice_matrix.analyze(layout, args.source, args.session, args.step, args.stage,
-                                              short=args.short_references, pitch_panel=args.pitch_panel)
+                                              short=args.short_references, pitch_panel=args.pitch_panel,
+                                              combined_design=args.combined_design)
             elif args.action == "crossed":
                 from qc import crossed_clone
                 result = crossed_clone.analyze(layout, args.source, args.session, args.short, args.step)
@@ -430,14 +431,18 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 from qc import speaker_changes
                 if args.record:
                     raise ValueError("use --fill-missing to stage speaker changes")
-                result = speaker_changes.analyze(layout, args.run, args.changes_from, args.session, fill=args.fill_missing)
+                result = speaker_changes.analyze(layout, args.run, args.changes_from, args.session,
+                                                 fill=args.fill_missing, short_windows=args.short_windows)
             elif args.action == "speakers":
                 from qc import speaker_controls
+                if args.short_windows:
+                    raise ValueError("--short-windows requires --changes-from")
                 result = speaker_controls.analyze(layout, args.run, args.session, create=args.record or args.fill_missing,
                                                   fill=args.fill_missing, gallery_from=args.gallery_from)
             elif args.action == "regional":
                 from qc import regional_controls
-                result = regional_controls.analyze(layout, args.source, args.session, args.voices, args.step)
+                result = regional_controls.analyze(layout, args.source, args.session, args.voices, args.step,
+                                                   posterior_session=args.posterior_session, create=args.record)
             elif args.action == "rivals":
                 from qc import voice_rivals
                 result = voice_rivals.analyze(layout, args.source, args.session, args.voices, args.short,
@@ -924,6 +929,7 @@ def build_parser() -> argparse.ArgumentParser:
     panel = voices.add_mutually_exclusive_group()
     panel.add_argument("--short-references", action="store_true", help="separate short-reference study")
     panel.add_argument("--pitch-panel", action="store_true", help="separate low, neutral and high register study")
+    panel.add_argument("--combined-design", action="store_true", help="test pitch and speed together in Voice Design")
     crossed = control_actions.add_parser("crossed", help="hold text and seed fixed across Clone sources and routes")
     crossed.add_argument("--source", required=True, help="private synthetic study inputs")
     crossed.add_argument("--short", required=True, help="completed short-reference study")
@@ -938,6 +944,7 @@ def build_parser() -> argparse.ArgumentParser:
     speakers = control_actions.add_parser("speakers", help="test speaker recognition with the target present and absent")
     speakers.add_argument("--session", required=True)
     speakers.add_argument("--run", required=True, help="completed controls run with speaker families")
+    speakers.add_argument("--short-windows", action="store_true", help="use new controls for one-second changes")
     follow = speakers.add_mutually_exclusive_group()
     follow.add_argument("--changes-from", help="use the verified speaker session to probe temporary changes")
     follow.add_argument("--gallery-from", help="vary the rival count and reverse a verified speaker comparison")
@@ -949,6 +956,8 @@ def build_parser() -> argparse.ArgumentParser:
     regional.add_argument("--voices", required=True, help="completed primary voice session")
     regional.add_argument("--session", required=True)
     regional.add_argument("--step", choices=("prepare", "score", "report"), required=True)
+    regional.add_argument("--posterior-session", help="on report, compare both paths with the retained CTC matrices")
+    regional.add_argument("--record", action="store_true", help="save a separate posterior comparison on first use")
     rivals = control_actions.add_parser("rivals", help="test specific reference choice and a larger voice gallery")
     rivals.add_argument("--source", required=True, help="private synthetic study inputs")
     rivals.add_argument("--voices", required=True, help="completed primary voice session")

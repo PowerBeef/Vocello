@@ -123,10 +123,10 @@ def _contrast(first: np.ndarray, other: np.ndarray, vocab: list[str]) -> dict:
             "firstPhones": len(a), "secondPhones": len(b), "edits": screen.edit_distance(a, b)}
 
 
-def _frames(role: str, samples: int) -> int:
-    """Exact natural ends for the two pinned 16 kHz encoders on the runner's 2/3 resampler."""
-    check(role in ROLES)
-    n = samples * 2 // 3
+def _frames(role: str, samples: int, rate: int = RATE) -> int:
+    """Natural ends after speech_common.resample floors the output length at 16 kHz."""
+    check(role in ROLES and rate in (16000, 22050, RATE) and samples > 0)
+    n = samples * 16000 // rate
     if role == "phones":
         # snip_edges=false, 160-sample Kaldi feature hop, then ZIPA subsampling.
         features_10ms = (n + 80) // 160

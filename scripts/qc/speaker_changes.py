@@ -12,6 +12,7 @@ from statistics import median
 import numpy as np
 
 from qc import calibrate, controls, features, korean_content, models, multimodal, review_coverage, speaker_controls, store
+from qc import speaker_intervals
 from qc.multimodal_audio import write_wav_pcm16
 from qc.speech_cache import Cache, check, identity, locked
 
@@ -81,7 +82,7 @@ def _variant(folder: Path, name: str, y: np.ndarray, rate: int, *, create: bool)
 
 
 def _variants(layout: store.Layout, folder: Path, pairs: dict, selected: list[str], start: int,
-              *, create: bool) -> list[dict]:
+              *, create: bool, short_windows: bool = False) -> list[dict]:
     check(len(set(selected)) == len(selected) == PER_LANGUAGE)
     trials = []
     for i, person in enumerate(selected):
@@ -92,13 +93,19 @@ def _variants(layout: store.Layout, folder: Path, pairs: dict, selected: list[st
         check(rate == other and len({t["audioSHA256"] for t in (*a, *b)}) == 4)
         x, y = (_center(v, SECONDS * rate) for v in (base, source))
         prefix = f"check-{i + start}-"
-        variants = {"clean": _variant(folder, prefix + "clean", x, rate, create=create)}
-        for seconds in DURATIONS:
+        variants = {}
+        if not short_windows:
+            variants["clean"] = _variant(folder, prefix + "clean", x, rate, create=create)
+        for seconds in ((1,) if short_windows else DURATIONS):
             for label, segment in (("same", x), ("different", y)):
                 tag = label + str(seconds)
                 pcm = _patch(x, segment, rate, seconds)
                 if pcm is not None:
                     variants[tag] = _variant(folder, prefix + tag, pcm, rate, create=create)
+                    if short_windows:
+                        for center, crop in speaker_intervals.crops(pcm, rate).items():
+                            key = f"{tag}-{center}"
+                            variants[key] = _variant(folder, prefix + key, crop, rate, create=create)
         trials.append({"person": person, "other": opponent, "enrollments": [a[0], b[0]],
                        "queries": [a[1]["audioSHA256"], b[1]["audioSHA256"]], "variants": variants})
     return trials
@@ -166,9 +173,10 @@ def _summary(trials: list[dict], seconds: int, view: str) -> dict:
             "medianDrop": round(median(drops), 7) if drops else None, **counts}
 
 
-def analyze(layout: store.Layout, run: str, baseline: str, session: str, *, fill: bool) -> dict:
+def analyze(layout: store.Layout, run: str, baseline: str, session: str, *, fill: bool,
+            short_windows: bool = False) -> dict:
     folder = multimodal.session_dir(layout, session)
-    path = folder / "speaker-changes.json"
+    path = folder / ("speaker-intervals.json" if short_windows else "speaker-changes.json")
     check(session != baseline and path.resolve() == path.absolute() and (not fill or not folder.exists()))
     calibration = speaker_controls.analyze(layout, run, baseline, create=False)
     cuts = {key: v["cutExclusive"] for key, v in calibration["views"].items()}
@@ -186,10 +194,14 @@ def analyze(layout: store.Layout, run: str, baseline: str, session: str, *, fill
             if half != calibrate.CHECK:
                 continue
             eligible = _cohort(layout, pairs)
+            if short_windows:
+                # Reserve the entire first group, even families without usable interventions.
+                eligible = eligible[PER_LANGUAGE:]
             lengths[language] = len(eligible)
             if len(eligible) < PER_LANGUAGE:
                 continue
-            for item in _variants(layout, folder, pairs, eligible[:PER_LANGUAGE], len(trials), create=fill):
+            for item in _variants(layout, folder, pairs, eligible[:PER_LANGUAGE], len(trials),
+                                  create=fill, short_windows=short_windows):
                 trials.append({**item, "language": language})
         check(bool(trials) and len({t["person"] for t in trials}) == len(trials))
         items = [v for trial in trials for v in trial["variants"].values()]
@@ -199,13 +211,19 @@ def analyze(layout: store.Layout, run: str, baseline: str, session: str, *, fill
             verified = models.verify_models(layout, [model])
             check(bool(verified) and all(v["model"] == model["id"] and v["status"] == "ok" for v in verified))
             counts = korean_content._evaluate(layout, cache, ("speaker",), items)
-        results = [_measure(cache, trial, cuts) for trial in trials]
-        scores = {str(n): {view: _summary(results, n, view) for view in VIEWS} for n in DURATIONS}
-        summary = {"eligible": lengths, "planned": len(trials), "takes": len(items), "cuts": cuts,
-                   "byLanguage": dict(Counter(t["language"] for t in results)), "durations": scores,
-                   "neverGates": True, "generatedVoice": "NOT_ASSESSED"}
-        check(any(cell["paired"] for row in scores.values() for cell in row.values()))
-        data = {"schema": SCHEMA, "source": inputs, "run": run, "controls": identity(calibration),
+        if short_windows:
+            results = [speaker_intervals.measure(cache, trial) for trial in trials]
+            summary = speaker_intervals.summary(results, lengths, len(items))
+            check(summary["paired"] > 0)
+        else:
+            results = [_measure(cache, trial, cuts) for trial in trials]
+            scores = {str(n): {view: _summary(results, n, view) for view in VIEWS} for n in DURATIONS}
+            summary = {"eligible": lengths, "planned": len(trials), "takes": len(items), "cuts": cuts,
+                       "byLanguage": dict(Counter(t["language"] for t in results)), "durations": scores,
+                       "neverGates": True, "generatedVoice": "NOT_ASSESSED"}
+            check(any(cell["paired"] for row in scores.values() for cell in row.values()))
+        schema = speaker_intervals.SCHEMA if short_windows else SCHEMA
+        data = {"schema": schema, "source": inputs, "run": run, "controls": identity(calibration),
                 "model": cache.runners["speaker"], "inputs": identity(cache.digests), "trials": results, "summary": summary}
         if fill:
             store.write_json_atomic(path, {"commit": head, "analysis": data, "runnerCounts": counts})

@@ -52,8 +52,9 @@ def _draws(texts: list[dict]) -> list[dict]:
     return requests
 
 
-def _panel(layout: store.Layout, source: str, short: str, head: str) -> tuple[dict, dict, dict, dict]:
-    archive = {}
+def _panel(layout: store.Layout, source: str, short: str, head: str,
+           replay: dict | None = None) -> tuple[dict, dict, dict, dict]:
+    archive = {} if replay is None else replay
     base = voice_matrix._run_locked(layout, source, short, "report", "reuse", head, True, archive)
     study = archive["references"]
     choices = study["draws"]
@@ -191,6 +192,38 @@ def _summary(draws: list[dict], record: dict, outcomes: dict, takes: dict, refs:
                      for target in TARGETS} for source in SOURCES}
 
 
+def _stage(layout: store.Layout, folder: Path, head: str, plan: dict, picks: dict, originals: dict,
+           baseline: dict, action: str) -> tuple[dict, dict, dict, dict]:
+    """Always verify the parent and all retained sources before handing off a comparison."""
+    path = folder / "plan.json"
+    report = folder / "reuse" / "analysis.json"
+    creating = action != "report"
+    check(action in ("collect", "score", "report") and path.absolute() == path.resolve()
+          and report.resolve() == report.absolute())
+    saved = store.read_json(path)
+    check(saved["plan"] == plan and (not creating or not report.exists()))
+    draws = plan["draws"]
+    refs = _copies(folder / "references", originals, create=action == "collect")
+    if action == "collect":
+        voice_render.render(layout, folder, "reuse", draws, head, saved["pins"], picks, refs)
+    outcomes, takes = voice_render.retained(folder, "reuse", draws, saved["pins"], picks, refs)
+    scoring_done = (folder / "reuse" / "run.json").exists()
+    info = voice_matrix._score(layout, folder, "reuse", takes, outcomes, plan, refs,
+                               create=creating and not scoring_done)
+    cache = Cache(layout, voice_measure.ASR)
+    totals = _summary(draws, info, outcomes, takes, refs, cache)
+    result = {"plan": identity(plan), "run": info["run"], "errors": info["errors"],
+              "originalLabels": _original(baseline, refs, cache),
+              "runnerFailures": info["runnerFailures"], "results": totals,
+              "neverGates": True, "accent": "NOT_ASSESSED", "identity": "NOT_ASSESSED"}
+    data = {"record": info, "inputs": identity(cache.digests), "summary": result}
+    if creating:
+        store.write_json_atomic(report, {"commit": head, "analysis": data})
+    else:
+        check(identity(store.read_json(report)["analysis"]) == identity(data))
+    return data, refs, outcomes, takes
+
+
 def analyze(layout: store.Layout, source: str, session: str, short: str, step: str, *,
             repeat_of: str | None = None, stage: str | None = None,
             language_session: str | None = None, create_language: bool = False) -> dict:
@@ -205,7 +238,6 @@ def analyze(layout: store.Layout, source: str, session: str, short: str, step: s
     path = folder / "plan.json"
     report = folder / "reuse" / "analysis.json"
     action = "report" if follow else step
-    creating = action != "report"
     check(session != short and path.absolute() == path.resolve() and report.resolve() == report.absolute()
           and step in ("plan", "collect", "score", "report"))
     with locked(layout, operation="voice-matrix" if step != "report" or create_language else "cache-only") as head:
@@ -216,29 +248,9 @@ def analyze(layout: store.Layout, source: str, session: str, short: str, step: s
             folder.mkdir(mode=0o700, parents=True, exist_ok=False)
             store.write_json_atomic(path, {"pins": pins, "plan": plan})
             return {"plan": identity(plan), "requests": len(picks), "references": len(originals), "neverGates": True}
-        saved = store.read_json(path)
-        check(saved["plan"] == plan and (not creating or not report.exists()))
-        draws = plan["draws"]
-        refs = _copies(folder / "references", originals, create=action == "collect")
-        if action == "collect":
-            voice_render.render(layout, folder, "reuse", draws, head, saved["pins"], picks, refs)
-        outcomes, takes = voice_render.retained(folder, "reuse", draws, saved["pins"], picks, refs)
-        scoring_done = (folder / "reuse" / "run.json").exists()
-        info = voice_matrix._score(layout, folder, "reuse", takes, outcomes, plan, refs,
-                                   create=creating and not scoring_done)
-        cache = Cache(layout, voice_measure.ASR)
-        totals = _summary(draws, info, outcomes, takes, refs, cache)
-        result = {"plan": identity(plan), "run": info["run"], "errors": info["errors"],
-                  "originalLabels": _original(baseline, refs, cache),
-                  "runnerFailures": info["runnerFailures"], "results": totals,
-                  "neverGates": True, "accent": "NOT_ASSESSED", "identity": "NOT_ASSESSED"}
-        data = {"record": info, "inputs": identity(cache.digests), "summary": result}
-        if creating:
-            store.write_json_atomic(report, {"commit": head, "analysis": data})
-        else:
-            check(identity(store.read_json(report)["analysis"]) == identity(data))
+        data, refs, outcomes, _ = _stage(layout, folder, head, plan, picks, originals, baseline, action)
         if follow:
             from qc import clone_repeats
-            return clone_repeats.run(layout, source, session, step, stage, head, draws, data, refs, outcomes,
-                                     language_session=language_session, create_language=create_language)
-    return result
+            return clone_repeats.run(layout, source, session, step, stage, head, plan["draws"], data, refs,
+                                     outcomes, language_session=language_session, create_language=create_language)
+    return data["summary"]

@@ -79,18 +79,22 @@ def summarize(plan: dict, scores: dict) -> dict:
             "pairs": {k: crossed_clone._summarize(v) for k, v in groups.items()}}
 
 
-def run(layout: store.Layout, source: str, session: str, step: str, stage: str | None, head: str,
-        draws: list[dict], data: dict, refs: dict, outcomes: dict, *,
-        language_session: str | None = None, create_language: bool = False) -> dict:
-    """Enter only after the crossed comparison has been fully replayed under the host lock."""
+def _plan(draws: list[dict], data: dict, refs: dict, outcomes: dict) -> dict:
     models = {outcomes[r["id"]]["result"]["modelIntegrityManifestDigest"] for r in _targets(draws)
               if outcomes[r["id"]]["outcome"] == "generated"}
     check(len(models) == 1)
     originals = [screen.pcm_digest(Path(refs[r["id"]]["audio"])) for r in draws
                  if r["stage"] == "references" and r["language"] == "korean"]
-    plan = {"schema": "vocello.qc.clone-repeats/1", "version": VERSION, "draws": _repeat(draws),
+    return {"schema": "vocello.qc.clone-repeats/1", "version": VERSION, "draws": _repeat(draws),
             "parent": identity(data), "originalPCM": originals, "model": models.pop(),
             "neverGates": True, "evaluationOnly": True}
+
+
+def run(layout: store.Layout, source: str, session: str, step: str, stage: str | None, head: str,
+        draws: list[dict], data: dict, refs: dict, outcomes: dict, *,
+        language_session: str | None = None, create_language: bool = False) -> dict:
+    """Enter only after the crossed comparison has been fully replayed under the host lock."""
+    plan = _plan(draws, data, refs, outcomes)
     archive = {} if language_session is not None else None
     summary = voice_matrix._run_locked(layout, source, session, step, stage, head, True, archive, repeat_plan=plan)
     if archive is not None and language_session is not None:

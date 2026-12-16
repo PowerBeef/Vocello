@@ -159,6 +159,36 @@ def _fill(layout: store.Layout, cache: Cache, items: list[dict]) -> dict:
     return korean_content._evaluate(layout, cache, ("speaker",), items)
 
 
+def _snapshot(layout: store.Layout, run: str, *, fill: bool, collect: bool) -> tuple[dict, dict, list[dict], dict]:
+    """Reconstruct the same public trials before any secondary comparison."""
+    review_coverage._private_run(layout, run)
+    # The original controls lane can predate the speaker model. Preserve its
+    # identity separately from the new enrollment and query measurements.
+    pins, items = Cache(layout, ("asrA", "asrB")).retained(run, controls.CONTROLS_LANE)
+    cache = Cache(layout, ("asrA", "asrB", "speaker"))
+    groups, prior = _groups(items)
+    selected = [row for pairs in groups.values() for pair in pairs.values() for row in pair]
+    counts = _fill(layout, cache, selected) if fill else {}
+    trials = []
+    recordings = {}
+    for (language, half), pairs in groups.items():
+        bank = {k: _read(cache, pair[0]) for k, pair in pairs.items()}
+        for person, pair in pairs.items():
+            test = _read(cache, pair[1])
+            if collect:
+                recordings.setdefault((language, half), {})[person] = (bank[person], test)
+            result = {key: _trial(person, {s: vectors[key] for s, vectors in bank.items()}, test[key])
+                      for key in VIEWS}
+            trials.append({"language": language, "split": half, "person": person,
+                           "takes": [r["audioSHA256"] for r in pair], **result})
+    check(bool(trials) and len({v["person"] for v in trials}) == len(trials))
+    summary = _summarize(trials, prior)
+    check(summary["views"]["whole"]["calibration"]["assessed"] > 0)
+    data = {"schema": SCHEMA, "source": pins, "run": run, "inputs": identity(cache.digests),
+            "model": cache.runners["speaker"], "trials": trials, "summary": summary}
+    return data, recordings, selected, counts
+
+
 def analyze(layout: store.Layout, run: str, session: str, *, create: bool, fill: bool = False,
             gallery_from: str | None = None, normalize_from: str | None = None) -> dict:
     check(gallery_from is None or normalize_from is None)
@@ -170,31 +200,8 @@ def analyze(layout: store.Layout, run: str, session: str, *, create: bool, fill:
     check(create or not fill)
     check(path.resolve() == path.absolute() and (not create or not folder.exists()))
     with locked(layout, operation="speaker-controls" if fill else "cache-only") as head:
-        review_coverage._private_run(layout, run)
-        # The original controls lane can predate the speaker model. Preserve its
-        # identity separately from the new enrollment and query measurements.
-        pins, items = Cache(layout, ("asrA", "asrB")).retained(run, controls.CONTROLS_LANE)
-        cache = Cache(layout, ("asrA", "asrB", "speaker"))
-        groups, prior = _groups(items)
-        selected = [row for pairs in groups.values() for pair in pairs.values() for row in pair]
-        counts = _fill(layout, cache, selected) if fill else {}
-        trials = []
-        recordings = {}
-        for (language, half), pairs in groups.items():
-            bank = {k: _read(cache, pair[0]) for k, pair in pairs.items()}
-            for person, pair in pairs.items():
-                test = _read(cache, pair[1])
-                if parent:
-                    recordings.setdefault((language, half), {})[person] = (bank[person], test)
-                result = {key: _trial(person, {s: vectors[key] for s, vectors in bank.items()}, test[key])
-                          for key in VIEWS}
-                trials.append({"language": language, "split": half, "person": person,
-                               "takes": [r["audioSHA256"] for r in pair], **result})
-        check(bool(trials) and len({v["person"] for v in trials}) == len(trials))
-        summary = _summarize(trials, prior)
-        check(summary["views"]["whole"]["calibration"]["assessed"] > 0)
-        data = {"schema": SCHEMA, "source": pins, "run": run, "inputs": identity(cache.digests),
-                "model": cache.runners["speaker"], "trials": trials, "summary": summary}
+        data, recordings, _, counts = _snapshot(layout, run, fill=fill, collect=bool(parent))
+        summary = data["summary"]
         if parent:
             from qc import speaker_gallery, speaker_normalization
             prior_path = multimodal.session_dir(layout, parent) / "speaker-controls.json"

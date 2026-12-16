@@ -1084,6 +1084,55 @@ common inputs and report the coverage gain separately. The hashes bind
 saved score bytes at the time of analysis. They cannot retroactively
 establish which runner wrote those bytes.
 
+### Check passage omissions against known changes
+
+Use the single-sound session below as the parent and a new destination.
+Omit `--record` to replay. This test uses saved measurements only.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls sounds --fleurs DONE --session SOUNDS --omissions-session NEW --record
+```
+
+Group public readings by language in sets of five. Choose by hash and
+unique normalized wording, before reading the results. The first four
+form the script and the fifth supplies an unrelated passage. Assemble the
+saved token sequences in seven orders. Include the original order, one
+absent passage in the middle or at the end, two absent passages together,
+a replacement, an extra passage and an exchange of two positions.
+
+Test the joint word alert and both phone models on the same groups.
+For the phones, compare the one-at-a-time omission test with all six
+costs for simultaneous losses. Check lost passages found, flags on
+retained passages, exact sets and the unavailable counts. A replacement
+also removes an intended passage. Reordering preserves every passage
+but changes its context. An alert there can indicate an order problem.
+Even the original readings may contain recognition or delivery errors.
+This tests alignment of independently recognized passages. It cannot
+measure the effect of continuous audio on a recognizer or establish a
+threshold for real long-form speech.
+
+#### Check omissions on assembled audio
+
+For a controlled test of the recognizers as well as the alignments, use
+four different recordings from the same Built-in voice and language.
+This optional local collection runs two word and two phone measurements
+on as many as 360 files. Omit `--fill-missing` for subsequent checks.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls passages --source PRIVATE --voices MAIN --pitch PITCH --session NEW --fill-missing
+```
+
+Use the main neutral, low pitch and both second-script takes. Rotate
+their positions in a fixed speaker order within each language. If a
+take is missing, keep that group unavailable. Preserve every sample.
+Join with 200 ms of silence in four ways, keeping everything, omitting
+the second passage, omitting both middle passages and omitting the last
+passage. Recheck the waveform bytes and the same source measurements.
+Compare signals when scoring each passage separately and when scoring
+the assembled WAV. The interventions are known. Source wording can
+already differ from its script. These joins do not test the app's own
+long-form generation, transitions or watermarking.
+
 ### Check one sound at a time
 
 Use the same held-out public readings and two existing phone tracks.
@@ -1412,6 +1461,52 @@ scores above it. Keep the original boundaries for the reversed trial.
 Inspect both new and resolved wrong accepts and missed target voices.
 These are repeated, previously examined public data. No boundary
 applies to a generated or personal voice.
+
+#### Compare a second local verifier
+
+This optional comparison replays the approved public controls, the
+synthetic panels below and the repeated Korean references. It has no
+arbitrary file input. It does not access personal voices, listeners,
+the model hub or any online judge. Never train on these recordings.
+
+Use an authorized local copy of WeSpeaker's
+[VoxCeleb ResNet34-LM](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/tree/f0c48c298fd835726c27956a5d617bad7115627e)
+(the model card lists CC BY 4.0). The file belongs at
+`build/private/qc/PRIVATE/wespeaker/voxceleb_resnet34_LM.onnx`.
+The runner verifies its exact size and SHA-256. It needs the existing
+locked Torch and ONNX environments. No download or install occurs.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls verifier --source PRIVATE --run CONTROLS \
+  --speakers ORIGINAL --main MAIN --short SHORT --crossed CROSSED --repeated REPEATED \
+  --pitch PITCH --combined COMBINED --session NEW --measure
+```
+
+Omit `--measure` to reproduce the comparison with saved vectors. A new
+collection uses a new session. Run only with the Mac free. Check the
+private parent plans and exact inputs before any measurement. The
+[WeSpeaker front end](https://github.com/wenet-e2e/wespeaker/blob/master/wespeaker/cli/speaker.py)
+uses unnormalized PCM, 16 kHz mono, 80 Kaldi filterbanks, 25 ms Hamming
+frames at 10 ms, no dither and per-recording mean subtraction. The
+[ONNX export](https://github.com/wenet-e2e/wespeaker/blob/master/wespeaker/bin/export_onnx.py)
+returns 256 values. Features pass through an anonymous temporary file.
+Keep vectors in the ignored study directory with the input, model,
+implementation and runtime digests.
+
+Use identical enrollment and query assignments for both models. Test
+each and an equal mean of the cosine scores. Derive each boundary only
+from the original development speakers. A fourth comparison requires
+both models to select the same unique winner above their respective
+boundaries. Count ties separately and retain the original cutoffs for
+reversed assignments. The public check already exposed false accepts.
+It cannot qualify a new scoring rule.
+
+For synthetic requests, retain every planned rival and compare rankings
+and changes within each model. Compare two Clone routes only on the same
+reference. Track the words separately even when both scores improve.
+For complete Design groups, compare phrasing order with pitch and pace
+changes. A requested profile describes a voice without identifying a person.
+No result certifies naturalness, a particular speaker or accent.
 
 ### Compare the three shipping voice paths in development
 

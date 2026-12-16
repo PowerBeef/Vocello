@@ -138,22 +138,30 @@ def _summary(rows: list[dict]) -> dict:
 
 
 def analyze(layout: store.Layout, session: str, signals: str, *, create: bool,
-            posterior_session: str | None = None) -> dict:
-    from qc import sound_likelihood
+            posterior_session: str | None = None, omissions_session: str | None = None) -> dict:
+    from qc import omission_controls, sound_likelihood
+    check(omissions_session is None or (bool(omissions_session) and omissions_session not in (session, signals)
+                                       and posterior_session is None))
     directory = multimodal.session_dir(layout, session)
     path = directory / "sounds.json"
     check(path.absolute() == path.resolve() and posterior_session not in (session, signals))
     output = (path if posterior_session is None else
               multimodal.session_dir(layout, posterior_session) / "likelihood.json")
+    if omissions_session is not None:
+        output = multimodal.session_dir(layout, omissions_session) / "omissions.json"
     check(output.absolute() == output.resolve() and (not create or not output.parent.exists()))
     with locked(layout) as head:
         comparison = sound_likelihood.Comparison(output, create=create) if posterior_session is not None else None
+        readings = Cache(layout, repeat_controls.ASR) if omissions_session is not None else None
+        packets = []
         cache = Cache(layout, (*repeat_controls.ASR, *ROLES))
         study = multimodal.session_dir(layout, signals) / "study.json"
         groups, pins = repeat_controls.public_rows(layout, cache, study)
         ids = detectors.load_config(layout)["models"]
         g2p = next(v for v in models.load_registry(layout) if v["id"] == ids["g2p"])
         versions = {**cache.runners, "g2p": {"id": g2p["id"], "runnerSHA256": runtime.runner_identity(layout, g2p)}}
+        if readings is not None:
+            check(all(versions[k] == v for k, v in readings.runners.items()))
         for run in pins["runs"]:
             recorded = store.read_json(layout.runs / run / "flags.json")["modelIdentities"]
             check(all(recorded[k]["available"] and all(recorded[k][name] == value for name, value in pin.items())
@@ -169,6 +177,10 @@ def analyze(layout: store.Layout, session: str, signals: str, *, create: bool,
                          if record and available else []})
             if comparison is not None:
                 comparison.add(cache, rows[-1], record, results, len(samples), rate)
+            if readings is not None:
+                duration = len(samples) / rate
+                raw = results | readings.read(take, duration)
+                packets.append(omission_controls.packet(take, record, raw, duration))
         check(len(rows) == 1141 and set(r["language"] for r in rows) == set(store.LANGUAGES))
         result = _summary(rows)
         analysis = {"schema": SCHEMA, "inputs": pins, "evaluators": versions, "records": identity(cache.digests),
@@ -176,6 +188,10 @@ def analyze(layout: store.Layout, session: str, signals: str, *, create: bool,
         if comparison is not None:
             check(identity(store.read_json(path)["analysis"]) == identity(analysis))
             analysis = comparison.finish(analysis, rows)
+            result = analysis["summary"]
+        if readings is not None:
+            check(identity(store.read_json(path)["analysis"]) == identity(analysis))
+            analysis = omission_controls.analyze(analysis, packets, readings.digests)
             result = analysis["summary"]
         if create:
             output.parent.mkdir(mode=0o700, parents=True, exist_ok=False)

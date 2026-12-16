@@ -138,6 +138,37 @@ def _window_ranks(output: dict, seconds: float, key: str | int, bank: dict, expe
             "first": scored[0], "last": scored[-1], "weakestMargin": min(scored, key=lambda r: r["margin"])}
 
 
+def galleries(planned: list[dict], outcomes: dict, takes: dict) -> dict:
+    """Freeze enrollment IDs before choosing an embedding model. Keep absent alternatives visible."""
+    choices = {}
+    banks = defaultdict(dict)
+    for row in planned:
+        if row["id"] not in outcomes:
+            continue
+        if row["stage"] == "references" and row["order"] == 0:
+            banks[("design", row["language"], row.get("repetition"))][row["profile"]] = row["id"]
+        elif row["cell"] == "second":
+            banks[row["language"]][row["speaker"]] = row["id"]
+        elif row["mode"] == "clone":
+            ref = outcomes[row["id"]]["reference"]
+            banks[(row["refLanguage"], row["route"], row.get("repetition"))][row["profile"]] = ref
+    for row in planned:
+        key = row["id"]
+        if key not in takes:
+            continue
+        if row["stage"] == "references" and row["order"] != 0:
+            target, bank, size = row["profile"], banks[("design", row["language"], row.get("repetition"))], 2
+        elif row["mode"] == "custom" and row["cell"] != "second":
+            target, bank, size = row["speaker"], banks[row["language"]], 9
+        elif row["mode"] == "clone":
+            name = (row["refLanguage"], row["route"], row.get("repetition"))
+            target, bank, size = row["profile"], banks[name], 2
+        else:
+            continue
+        choices[key] = target, bank, size
+    return choices
+
+
 def measure(cache: Cache, planned: list[dict], outcomes: dict, takes: dict, features_by_token: dict,
             reference_takes: dict) -> dict:
     results, vectors, signals = {}, {}, {}
@@ -154,29 +185,15 @@ def measure(cache: Cache, planned: list[dict], outcomes: dict, takes: dict, feat
         out = cache.read(ref, len(pcm) / rate, roles=("speaker", *ASR))
         signals[key] = out | {"seconds": len(pcm) / rate}
         vectors[key] = out.get("speaker", {}).get("whole")
-    banks = defaultdict(dict)
-    for row in planned:
-        if row["id"] not in outcomes:
-            continue
-        if row["stage"] == "references" and row["order"] == 0:
-            banks[("design", row["language"], row.get("repetition"))][row["profile"]] = vectors.get(row["id"])
-        elif row["cell"] == "second":
-            banks[row["language"]][row["speaker"]] = vectors.get(row["id"])
-        elif row["mode"] == "clone":
-            ref = outcomes[row["id"]]["reference"]
-            banks[(row["refLanguage"], row["route"], row.get("repetition"))][row["profile"]] = vectors.get(ref)
+    choices = galleries(planned, outcomes, takes)
     for row in planned:
         key = row["id"]
-        if key not in takes:
+        if key not in choices:
             continue
+        target, identifiers, size = choices[key]
+        bank = {k: vectors.get(v) for k, v in identifiers.items()}
         test = vectors.get(key)
-        if row["stage"] == "references" and row["order"] != 0:
-            target, bank, size = row["profile"], banks[("design", row["language"], row.get("repetition"))], 2
-        elif row["mode"] == "custom" and row["cell"] != "second":
-            target, bank, size = row["speaker"], banks[row["language"]], 9
-        elif row["mode"] == "clone":
-            name = (row["refLanguage"], row["route"], row.get("repetition"))
-            target, bank, size = row["profile"], banks[name], 2
+        if row["mode"] == "clone":
             if "repetition" in row:
                 from qc import crossed_clone
                 labels = crossed_clone.labels_for(row, signals[key])
@@ -184,8 +201,6 @@ def measure(cache: Cache, planned: list[dict], outcomes: dict, takes: dict, feat
             ref = outcomes[key]["reference"]
             results[key]["overlap"] = _overlap(takes[key], signals[key], signals[key]["seconds"],
                                                 reference_takes[ref], signals[ref], signals[ref]["seconds"])
-        else:
-            continue
         results[key]["rank"] = _rank(test, target, bank, size)
         results[key]["windowRanks"] = _window_ranks(signals[key]["speaker"], signals[key]["seconds"],
                                                     target, bank, size)

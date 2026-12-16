@@ -27,14 +27,23 @@ class SpeakerControlTests(unittest.TestCase):
             link.symlink_to(clip)
             sample = {"audio": str(clip), "audioSHA256": store.audio_sha256(clip)}
             cache = Mock(evaluators={"speaker": {"id": "local"}})
-            with (patch.object(study.models, "verify_models", return_value=[{"status": "ok"}]),
+            valid = {"status": "ok", "model": "local"}
+            with (patch.object(study.models, "verify_models") as verify,
                   patch.object(study.korean_content, "_evaluate", return_value={}) as evaluate):
                 for invalid in (dict(sample, audioSHA256="changed"), dict(sample, audio=str(link)),
                                 dict(sample, audio=str(root / "unrelated.wav"))):
                     with self.assertRaises(MultimodalError):
                         study._fill(layout, cache, [sample, invalid])
                     evaluate.assert_not_called()
+                verify.assert_not_called()
+                for rows in ([], [valid, dict(valid, status="missing")], [valid, dict(valid, model="other")]):
+                    verify.return_value = rows
+                    with self.assertRaises(MultimodalError):
+                        study._fill(layout, cache, [sample])
+                    evaluate.assert_not_called()
+                verify.return_value = [dict(valid, path=str(i)) for i in range(15)]
                 study._fill(layout, cache, [sample])
+                verify.assert_called_with(layout, [cache.evaluators["speaker"]])
                 evaluate.assert_called_once_with(layout, cache, ("speaker",), [sample])
             with self.assertRaises(MultimodalError):
                 study.analyze(layout, "controls", "test", create=False, fill=True)

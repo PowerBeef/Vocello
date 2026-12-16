@@ -152,8 +152,10 @@ def _summarize(trials: list[dict], prior: dict) -> dict:
 def _fill(layout: store.Layout, cache: Cache, items: list[dict]) -> dict:
     for row in items:
         _verify(layout, row)
-    verified = models.verify_models(layout, [cache.evaluators["speaker"]])
-    check(len(verified) == 1 and verified[0]["status"] == "ok")
+    model = cache.evaluators["speaker"]
+    verified = models.verify_models(layout, [model])
+    # The registry reports one row per pinned file, including the evaluator code.
+    check(bool(verified) and all(v["model"] == model["id"] and v["status"] == "ok" for v in verified))
     return korean_content._evaluate(layout, cache, ("speaker",), items)
 
 

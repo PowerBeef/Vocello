@@ -16,6 +16,7 @@ import numpy as np
 
 from qc import speech_trace, store, text_influence
 from qwen3_dense import Weights, check
+from qwen3_feedback import measure
 from qwen3_history import compare, read_logits
 from qwen3_reading import Reading, sentence_widths
 
@@ -121,7 +122,8 @@ def selection(count: int, indices: list[int]) -> list[int]:
 
 
 def analyze(folder: Path, model: Path, requests: list[dict], captured: list[dict], indices: list[int],
-            *, reading: bool = False, probes: dict | None = None) -> dict:
+            *, reading: bool = False, probes: dict | None = None,
+            feedback: str | None = None, predictor: list[dict] | None = None) -> dict:
     check(len(requests) == len(captured), "wrong history count")
     selected = selection(len(captured), indices)
     config = store.read_json(model / "config.json")["talker_config"]
@@ -158,6 +160,18 @@ def analyze(folder: Path, model: Path, requests: list[dict], captured: list[dict
                 result["reading"] = {**observer.report(baseline, codes[:, 0], request["seed"], probe),
                                      "denseLogitsSHA256": hashlib.sha256(logits.tobytes()).hexdigest(),
                                      "denseHiddenSHA256": hashlib.sha256(hidden.tobytes()).hexdigest()}
+        if feedback:
+            if predictor is None or len(predictor) != len(captured):
+                raise ValueError("incomplete predictor history")
+            check(predictor[i]["traceSHA256"] == native["traceSHA256"], "changed predictor order")
+
+            def compute(edited: np.ndarray) -> np.ndarray:
+                sequence, offset = inputs(w, ids, controls, edited, request["longForm"])
+                check(first == offset, "changed prompt layout")
+                return w.linear(w.stack(sequence)[first:], "codec_head")
+
+            result["feedback"] = measure(folder / "native", i, predictor[i], codes, request["seed"],
+                                         logits, compute, feedback)
         rows.append({"index": i, "samePublishedIDs": same, "steps": len(logits), **result})
     return summary(rows)
 

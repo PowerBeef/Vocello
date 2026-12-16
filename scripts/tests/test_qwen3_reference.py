@@ -204,6 +204,10 @@ class ReferenceReplayTests(unittest.TestCase):
                 self.assertNotIn("denseTalker", result)
                 with self.assertRaisesRegex(ValueError, "Talker or predictor"):
                     reference.replay(layout, "sample", [], dense_indices=[])
+                with self.assertRaisesRegex(ValueError, "predictor capture"):
+                    reference.replay(layout, "sample", [], dense_indices=[], feedback="first")
+                with self.assertRaisesRegex(ValueError, "dense Talker"):
+                    reference.replay(layout, "sample", [], feedback="both")
                 self.assertEqual(out.read_bytes(), original)
                 changed = deepcopy(saved)
                 changed["passed"] = False

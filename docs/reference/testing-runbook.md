@@ -342,6 +342,36 @@ crossing, including gaps. `saved` records whether marked audio matched.
 A reconstructed refusal stays refused. Neither a visit nor a strong
 response establishes that a sentence was spoken.
 
+### Measure feedback from changes to residual codes
+
+Use `--feedback first` with a [dense replay](#recompute-the-entire-talker-on-selected-histories)
+of a **predictor** capture. Start with a selected history after the
+same lead-only checks. This is an optional, more expensive CPU diagnostic.
+
+```sh
+QVOICE_LEAD_ONLY=1 "$(python3 scripts/select_python.py)" scripts/qwen3_reference.py --replay --session dec15-04 --trace trace-dec14-01 --trace endings-trace-dec14-01 --dense-talker --history-index 5 --feedback first
+```
+
+- Each pair names the Talker and predictor KV precision in that order.
+  The recorded FP16/FP16 groups supply the common dense FP32 control.
+  The other arms substitute only the 15 residuals of the first differing
+  group. `all` substitutes every differing group. `both` computes both
+  and shares exact duplicate inputs. The original first codes, text
+  schedule, sampler policy and random numbers stay fixed.
+- The [probe](../../scripts/qwen3_feedback.py) checks every file against
+  the replayed receipt and requires byte-identical logits through the
+  prediction of the first changed group. `lag.next` is the first query
+  after each substitution. Other buckets measure steps since the
+  most recent substitution. Sum TV and divide by the corresponding
+  step count. Each terminal query counts once. Empty buckets provide
+  no estimate. Compare `baselineOffRecorded` separately because the
+  dense control can itself differ from the original Metal draw.
+- The residuals were computed using the **original** earlier groups.
+  The `all` diagnostic feeds those saved groups back without updating
+  them in response to the new history. Neither analysis is a rollout,
+  audio-quality judgment or acceptance test. The numerical tolerance
+  remains on the dense control only.
+
 ## Agent QA shortcuts
 
 Use [Codex setup](development-workflow.md#codex-setup-and-tool-routing) and the eight entries

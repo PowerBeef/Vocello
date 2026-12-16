@@ -156,6 +156,21 @@ def residual_changes(control: np.ndarray, alternate: np.ndarray) -> dict:
             "allDifferentPositions": int(off.sum())}
 
 
+def read_residuals(native: Path, i: int, label: str, count: int) -> tuple[np.ndarray, str]:
+    name = f"predictor-{i}-{label}.json"
+    file = speech_trace._file(native, name)
+    check(0 < file.stat().st_size < 200_000, "invalid predictor file length")
+    data = file.read_bytes()
+    digest = hashlib.sha256(data).digest()
+    check(speech_trace._file(native, name + ".sha256").read_bytes() == digest, "changed predictor codes")
+    values = json.loads(data)
+    check(isinstance(values, list) and len(values) == count
+          and all(isinstance(group, list) and len(group) == 15
+                  and all(type(x) is int and 0 <= x < 2048 for x in group) for group in values),
+          "invalid predictor history")
+    return np.asarray(values, dtype=np.int32), digest.hex()
+
+
 def predictor(folder: Path, histories: list[dict]) -> list[dict]:
     rows = []
     for i, h in enumerate(histories):
@@ -166,19 +181,7 @@ def predictor(folder: Path, histories: list[dict]) -> list[dict]:
         # First precision selects the Talker hidden state. Second selects the predictor's KV.
         arms, hashes = {}, {}
         for label in ("fp16-fp16", "fp16-fp32", "fp32-fp16", "fp32-fp32"):
-            name = f"predictor-{i}-{label}.json"
-            file = speech_trace._file(native, name)
-            check(0 < file.stat().st_size < 200_000, "invalid predictor file length")
-            data = file.read_bytes()
-            digest = hashlib.sha256(data).digest()
-            check(speech_trace._file(native, name + ".sha256").read_bytes() == digest, "changed predictor codes")
-            hashes[label] = digest.hex()
-            values = json.loads(data)
-            check(isinstance(values, list) and len(values) == len(actual)
-                  and all(isinstance(group, list) and len(group) == 15
-                          and all(type(x) is int and 0 <= x < 2048 for x in group) for group in values),
-                  "invalid predictor history")
-            arms[label] = np.asarray(values)
+            arms[label], hashes[label] = read_residuals(native, i, label, len(actual))
         check(np.array_equal(actual, arms["fp16-fp16"]), "isolated predictor differs from the generated codes")
         rows.append({"traceSHA256": h["traceSHA256"], "frames": len(actual), "sha256": hashes,
                      "vsRecorded": {k: residual_changes(actual, y) for k, y in arms.items()},

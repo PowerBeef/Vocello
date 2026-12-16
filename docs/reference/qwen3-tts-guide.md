@@ -529,6 +529,43 @@ alongside speech and phoneme evidence. These observations are from known
 development cases. They cannot qualify an acceptance gate, retry, new
 attention mask, seed change or sentence split.
 
+### Compare the sentence visited to the sentence influencing the next code
+
+At `4f07ff86`, [replaying both probes together](testing-runbook.md#compare-reading-progress-to-stopping-decisions)
+took 118 s for all 27 traces on the M6. The underlying CPU results,
+including all 351 sentence counts, matched the previous replay.
+The [sentence scan](qc.md#locate-a-missing-sentence) identified the
+same five alerts in the whole projects and the isolated audio. It
+found none in the other 217 sentences. Only six selected **delivered**
+sections have both probes. Compare within those 56 sentences separately.
+
+| Section and sentence | Frames visiting it | Mean TV during visits | Frames with strongest response to that sentence |
+| --- | ---: | ---: | ---: |
+| Control 5, sentence 8 | 97 | 0.006 | 11 |
+| Control 5, sentence 9 | 53 | 0.014 | 10 |
+| Control 5, sentence 10 | 3 | 0.010 | 1 |
+| Control 2, sentence 6 | 36 | 0.314 | 17 |
+| Control 6, same text and sentence | 93 | 0.363 | 71 |
+| Noise 4, sentence 8 | 193 | 0.093 | 100 |
+| Control 4 and Control 8, same final sentence | 157 / 133 | 0.316 / 0.376 | 124 / 108 |
+
+Control 5 lost text sensitivity before the final near-absence of
+attention. Control 2 still responded when it visited sentence 6, but
+did so briefly. Noise 4 kept visiting the ending without the usual
+sensitivity. These observations support separate checks for time
+spent and response to the intended text.
+
+For **exploratory sorting only**, sum that sentence's TV over its
+visited frames (visits times unrounded mean, zero for no visits).
+All five alerts ranked lowest among the 56 with one, five and nine
+heads. For five heads the last alert and first other sentence were
+close at 17.86 and 18.24. This is a post hoc ranking on selected,
+correlated cases and can penalize short sentences. Do not fit a gate
+or choose retries with it. The other three Korean histories belong to
+refused projects and stay outside that ranking. One was reconstructed.
+Preserve all five project refusals and the unassessed joins. Keep the
+rejected reset experiment closed.
+
 ### Why a different stop rule is risky
 
 On `dec15-02` the [fixed-prefix replay](testing-runbook.md#compare-reading-progress-to-stopping-decisions)

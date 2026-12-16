@@ -18,7 +18,7 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### December 15, 2026 · Item 1 checked, item 2 in progress
+### December 15, 2026 · Items 1 and 2 checked, item 3 in progress
 
 The [CI run](https://github.com/PowerBeef/Vocello/actions/runs/49671142583)
 on `8143e3b2` passed all required jobs. The website check was skipped.
@@ -31,11 +31,12 @@ builds and all five Qwen3 captures intact. Do not repeat the cleanup.
   heads. [Extra voiced time](reference/qwen3-tts-guide.md#why-a-different-stop-rule-is-risky)
   occurs on both sides of the late crossing. No stop, split or sample
   change. Private summaries are under `build/private/qc/qwen3-priorities-dec15-01`.
-- **Korean.** The same five sentences raised alerts in joined and
-  isolated audio. All other 217 agreed. Replay `dec15-02` with
-  `trace-dec14-01`, then `endings-trace-dec14-01`, adding the two
-  influence sessions to the reading comparison. Preserve the five
-  refusals, failed reset controls and unassessed joins.
+- **Korean.** At `4f07ff86` the [paired probes](reference/qwen3-tts-guide.md#compare-the-sentence-visited-to-the-sentence-influencing-the-next-code)
+  found short visits and weak responses with long visits. Keep these
+  findings diagnostic. No language-wide repair, retry or reset.
+- **Cache precision.** Use [the feedback check](reference/testing-runbook.md#measure-feedback-from-changes-to-residual-codes)
+  on predictor capture `dec15-04`. Compare the dense control to
+  `dec15-02` before interpreting changed groups.
 
 ### December 15, 2026 · Ordered Qwen3 work for R400-09
 

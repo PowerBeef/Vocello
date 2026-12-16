@@ -164,8 +164,8 @@ def _pitch_panel(draws: list[dict], bank: list[dict], book: dict, speakers: list
 
 
 def plan(layout: store.Layout, source: str, *, short: bool = False, pitch_panel: bool = False,
-         combined_design: bool = False) -> dict:
-    check(sum((short, pitch_panel, combined_design)) <= 1)
+         combined_design: bool = False, rotation: int | None = None) -> dict:
+    check(sum((short, pitch_panel, combined_design, rotation is not None)) <= 1)
     pool = layout.root / "config/audio-qc-script-pool.json"
     briefs = layout.private / multimodal.validate_session_name(source) / "briefs.json"
     contract = layout.root / "Sources/Resources/qwenvoice_contract.json"
@@ -177,6 +177,13 @@ def plan(layout: store.Layout, source: str, *, short: bool = False, pitch_panel:
     book = store.read_json(briefs)
     draws = [row for lang in LANGUAGES for row in _requests(lang, bank, speakers, book)]
     _validate(draws)
+    if rotation is not None:
+        from qc import voice_rotation
+        subset = voice_rotation.select(draws, _short(draws, bank), _pitch_panel(draws, bank, book, speakers),
+                                       speakers, rotation)
+        return {"schema": "vocello.qc.voice-rotation/1", "briefs": BRIEFS, "pool": POOL,
+                "contract": store.sha256_file(contract), "version": VERSION, "draws": subset,
+                "rotation": rotation, "evaluationOnly": True, "outcomeInformed": True, "neverGates": True}
     if short:
         draws = _short(draws, bank)
     elif pitch_panel:

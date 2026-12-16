@@ -32,6 +32,7 @@ sourceOfTruth:
   - scripts/qc/acted_controls.py
   - scripts/qc/cue_controls.py
   - scripts/qc/voice_plan.py
+  - scripts/qc/voice_rotation.py
   - scripts/qc/voice_render.py
   - scripts/qc/voice_measure.py
   - scripts/qc/voice_pairs.py
@@ -1333,6 +1334,41 @@ on both files. Exclude phrases in the target. The minimum is six normalized
 characters in Chinese, Japanese and Korean, three words elsewhere.
 Shorter fragments, paraphrases and translation can escape this check.
 An overlap is a review lead, never proof that sound was copied.
+
+#### Run a short rotation
+
+Use this optional Mac diagnosis for a change that could affect a known
+problem. It does not replace RF-57, a release check or independent
+validation. It intentionally includes findings from earlier runs.
+Keep the usual lead-only, build, privacy and fixed-seed rules above.
+
+Set one rotation from 1 through 9 before generating. Use the same number
+for paired runs and a new session for each. Use the next number on a
+later investigation. No routine check invokes this work.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --rotation 1 --source PRIVATE --session NEW --step plan
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --rotation 1 --source PRIVATE --session NEW --step collect --stage references
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --rotation 1 --source PRIVATE --session NEW --step collect --stage reuse
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --rotation 1 --source PRIVATE --session NEW --step collect --stage voices
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --rotation 1 --source PRIVATE --session NEW --step report --stage voices
+```
+
+The rotation selects up to 118 original requests. It covers all ten
+languages, the three modes, two Clone paths, and Korean sources for French
+and Italian. It preserves the Japanese extension, earlier refusals and
+four pitch contrasts. Each language rotates through nine Built-in voices
+and five Design contrasts. Overlaps run only once. The fixed reference
+must meet both recognizers' exact reading, duration and stop criteria.
+Keep both missing Clone requests if it fails. Never replace a recording.
+
+Compare the plan identity, three run records, refusals and missing inputs.
+The `rotation` block keeps major word discrepancies, absent outputs and
+high-minus-low semitones on supported exact pairs. Examine the matched
+Clone and instruction tables separately. Direction alone cannot prove
+quality. The short selection omits full speaker galleries, most scripts
+and all long projects. [Replay Korean sentences](#locate-a-missing-sentence)
+separately. Never infer population rates from this selection.
 
 ### Test pitch and speed in the same Design brief
 

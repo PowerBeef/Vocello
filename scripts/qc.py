@@ -419,7 +419,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 from qc import voice_matrix
                 result = voice_matrix.analyze(layout, args.source, args.session, args.step, args.stage,
                                               short=args.short_references, pitch_panel=args.pitch_panel,
-                                              combined_design=args.combined_design)
+                                              combined_design=args.combined_design, rotation=args.rotation)
             elif args.action == "nuclei":
                 from qc import japanese_nuclei
                 result = japanese_nuclei.analyze(layout, args.source, args.session, args.fleurs, args.voices,
@@ -940,6 +940,8 @@ def build_parser() -> argparse.ArgumentParser:
     panel.add_argument("--short-references", action="store_true", help="separate short-reference study")
     panel.add_argument("--pitch-panel", action="store_true", help="separate low, neutral and high register study")
     panel.add_argument("--combined-design", action="store_true", help="test pitch and speed together in Voice Design")
+    panel.add_argument("--rotation", type=int, choices=range(1, 10),
+                       help="short development check with fixed problems plus rotating voices and directions")
     crossed = control_actions.add_parser("crossed", help="hold text and seed fixed across Clone sources and routes")
     crossed.add_argument("--source", required=True, help="private synthetic study inputs")
     crossed.add_argument("--short", required=True, help="completed short-reference study")

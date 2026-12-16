@@ -44,28 +44,31 @@ def _score(layout: store.Layout, folder: Path, stage: str, takes: dict, outcomes
 
 
 def analyze(layout: store.Layout, source: str, session: str, step: str, stage: str | None,
-            *, short: bool = False, pitch_panel: bool = False, combined_design: bool = False) -> dict:
+            *, short: bool = False, pitch_panel: bool = False, combined_design: bool = False,
+            rotation: int | None = None) -> dict:
     check(not (short and stage == "voices"))
-    check(sum((short, pitch_panel, combined_design)) <= 1)
+    check(sum((short, pitch_panel, combined_design, rotation is not None)) <= 1)
     check(not (pitch_panel or combined_design) or stage in (None, "voices"))
     check((step == "plan" and stage is None) or
           (step in ("collect", "score", "report") and stage in voice_plan.STAGES))
     with locked(layout, operation="voice-matrix" if step != "report" else "cache-only") as head:
         return _run_locked(layout, source, session, step, stage, head, short, pitch_panel=pitch_panel,
-                           combined_design=combined_design)
+                           combined_design=combined_design, rotation=rotation)
 
 
 def _run_locked(layout: store.Layout, source: str, session: str, step: str, stage: str | None,
                 head: str, short: bool, replay: dict | None = None, *, pitch_panel: bool = False,
-                combined_design: bool = False, repeat_plan: dict | None = None) -> dict:
+                combined_design: bool = False, repeat_plan: dict | None = None, rotation: int | None = None) -> dict:
     folder = multimodal.session_dir(layout, session)
     path = folder / "plan.json"
     check(path.absolute() == path.resolve() and (replay is None or step == "report"))
     if repeat_plan is not None:
-        check(short and not pitch_panel and not combined_design and stage in (None, "references", "reuse"))
+        check(short and not pitch_panel and not combined_design and rotation is None
+              and stage in (None, "references", "reuse"))
         plan = repeat_plan
     else:
-        plan = voice_plan.plan(layout, source, short=short, pitch_panel=pitch_panel, combined_design=combined_design)
+        plan = voice_plan.plan(layout, source, short=short, pitch_panel=pitch_panel, combined_design=combined_design,
+                               rotation=rotation)
     draws = plan["draws"]
     if step == "plan":
         pins = voice_render.build(layout, head)[1]
@@ -84,6 +87,9 @@ def _run_locked(layout: store.Layout, source: str, session: str, step: str, stag
             if repeat_plan is not None:
                 from qc import clone_repeats
                 picks = clone_repeats.selections(draws, scores)
+            elif rotation is not None:
+                from qc import voice_rotation
+                picks = voice_rotation.selections(draws, scores)
             else:
                 picks = voice_plan.selections(draws, scores)
         if create and step == "collect":
@@ -127,4 +133,7 @@ def _run_locked(layout: store.Layout, source: str, session: str, step: str, stag
     if combined_design:
         from qc import combined_design as combined
         return {**summary, "inputChecks": observations, **combined.summarize(draws, scores)}
+    if rotation is not None:
+        from qc import voice_rotation
+        summary["rotation"] = voice_rotation.summary(draws, scores, rotation)
     return {**summary, "paired": voice_pairs.comparisons(draws, scores), **voice_measure.summarize(draws, scores)}

@@ -422,8 +422,17 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                                               combined_design=args.combined_design, rotation=args.rotation)
             elif args.action == "nuclei":
                 from qc import japanese_nuclei
-                result = japanese_nuclei.analyze(layout, args.source, args.session, args.fleurs, args.voices,
-                                                 create=args.record)
+                if args.additional:
+                    from qc import japanese_check
+                    if args.record:
+                        raise ValueError("use --fill-missing for additional Japanese controls")
+                    result = japanese_check.analyze(layout, args.source, args.session, args.fleurs,
+                                                    fill=args.fill_missing)
+                else:
+                    if args.fill_missing:
+                        raise ValueError("use --record for the original Japanese check")
+                    result = japanese_nuclei.analyze(layout, args.source, args.session, args.fleurs, args.voices,
+                                                     create=args.record)
             elif args.action == "crossed":
                 from qc import crossed_clone
                 result = crossed_clone.analyze(layout, args.source, args.session, args.short, args.step,
@@ -998,10 +1007,13 @@ def build_parser() -> argparse.ArgumentParser:
     sounds.add_argument("--record", action="store_true", help="new private record, cached results only")
     nuclei = control_actions.add_parser("nuclei", help="Japanese pitch at word-internal vowel pairs")
     nuclei.add_argument("--source", required=True, help="private controls and study inputs")
-    nuclei.add_argument("--voices", required=True, help="completed primary voice session")
+    japanese = nuclei.add_mutually_exclusive_group(required=True)
+    japanese.add_argument("--voices", help="completed primary voice session")
+    japanese.add_argument("--additional", action="store_true", help="480 further Japanese controls")
     nuclei.add_argument("--fleurs", required=True, help="completed Japanese and Russian controls")
     nuclei.add_argument("--session", required=True)
     nuclei.add_argument("--record", action="store_true", help="new private report, cached audio evidence only")
+    nuclei.add_argument("--fill-missing", action="store_true", help="stage and measure the additional controls")
     places = control_actions.add_parser("locations", help="local word changes on saved readings and public controls")
     places.add_argument("--source", required=True, help="private synthetic study inputs")
     places.add_argument("--voices", required=True, help="completed primary voice session")

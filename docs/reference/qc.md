@@ -50,6 +50,7 @@ sourceOfTruth:
   - scripts/qc/reading_paths.py
   - scripts/qc/japanese_moras.py
   - scripts/qc/japanese_nuclei.py
+  - scripts/qc/japanese_check.py
   - scripts/qc/hint_controls.py
   - scripts/qc/wording_controls.py
   - scripts/qc/word_locations.py
@@ -1147,6 +1148,27 @@ These are dictionary hypotheses. A [study of Japanese accent](https://doi.org/10
 also finds cues in the following phrase. Regional variation, word
 combinations, focus and devoicing can change the result. This test
 cannot establish pitch-accent accuracy or naturalness.
+
+#### Repeat the Japanese check on additional readings
+
+Use the same pinned public archives and an existing FLEURS session.
+Skip the original 160 distinct texts per split. Take the next 336 and
+144 in the original hash order before examining their speech. Verify
+separation by text, token and waveform. There are no speaker IDs.
+Keep the same alignment, dictionary, voicing, pitch and timing rules.
+No voice generation or transcription is required.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls nuclei --source PRIVATE --fleurs CONTROLS --session NEW --additional --fill-missing
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls nuclei --source PRIVATE --fleurs CONTROLS --session NEW --additional
+```
+
+Inspect the two splits separately, including the number of usable marked
+falls and the early and late controls. The sensitivity calculation
+resamples eligible passages with replacement, keeping their positions
+together. Some speakers may recur. It cannot estimate uncertainty across
+speakers or establish that the accent was appropriate. Keep the first
+comparison even if a later check looks better.
 
 ### Check speaker identification and rejection
 

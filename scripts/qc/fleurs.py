@@ -21,6 +21,8 @@ REVISION = "70bb2e84b976b7e960aa89f1c648e09c59f894dd"
 LANGUAGES = {"ja_jp": "japanese", "ru_ru": "russian"}
 SPLITS = {"train": calibrate.CALIBRATION, "test": calibrate.CHECK}
 PER_SPLIT = 160
+# Separate, evaluation-only follow-up. Skip the whole initial selection before reading any scores.
+ADDITIONAL_JA = {"train": 336, "test": 144}
 LANE = "fleurs-controls"
 PINS = {
     ("ja_jp", "train"): ("728ddfac77544b63692c9b3f39b998b9604822832b2cf733a2620ae1da1aa227",
@@ -83,12 +85,15 @@ def _copy(archive: Path, split: str, chosen: dict[str, dict], folder: Path) -> N
             found.add(name)
     check(found == set(chosen))
 
-def _manifest(layout: store.Layout, inputs: Path, folder: Path, *, create: bool) -> dict:
+def _manifest(layout: store.Layout, inputs: Path, folder: Path, *, create: bool,
+              extra_japanese: bool = False) -> dict:
     # Avoid the entire prospective frame without consulting its private draw.
     known, frame = review_reserve._frame(layout, review_reserve.contract(layout))
     withheld = known | {review_reserve._compact(t["text"], t["language"]) for t in frame}
     takes = []
     for name, language in LANGUAGES.items():
+        if extra_japanese and language != "japanese":
+            continue
         groups, texts = set(), set()
         for split in SPLITS:
             metadata = inputs / name / (split + ".tsv")
@@ -98,7 +103,10 @@ def _manifest(layout: store.Layout, inputs: Path, folder: Path, *, create: bool)
                     check(path.absolute() == path.resolve() and store.sha256_file(path) == digest)
             with metadata.open(encoding="utf-8", newline="") as stream:
                 rows = list(csv.reader(stream, delimiter="\t", quoting=csv.QUOTE_NONE))
-            selected = _select(rows, language, withheld, PER_SPLIT)
+            count = PER_SPLIT + (ADDITIONAL_JA[split] if extra_japanese else 0)
+            selected = _select(rows, language, withheld, count)
+            if extra_japanese:
+                selected = dict(list(selected.items())[PER_SPLIT:])
             if create:
                 try:
                     _copy(archive, split, selected, folder)

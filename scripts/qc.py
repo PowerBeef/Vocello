@@ -5,7 +5,7 @@
     python3 scripts/qc.py runtimes setup|verify
     python3 scripts/qc.py label sample|serve|export
     python3 scripts/qc.py run | gate | report | queue | listen | calibrate | fit | eval | norms
-    python3 scripts/qc.py controls build|report|fleurs|waves|instruments|speech|linguistics|hints|wording|locations|sounds|speakers|voices|loops|doubles|rivals|regional|crossed|nuclei
+    python3 scripts/qc.py controls build|report|fleurs|waves|instruments|speech|linguistics|hints|wording|locations|sounds|speakers|voices|loops|doubles|rivals|regional|crossed|nuclei|prominence
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
     python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|long-phones|korean-sections|korean-rejoin|korean-panel|speech-trace|text-influence|japanese-timing|japanese-pitch|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
@@ -411,7 +411,7 @@ def cmd_norms(args: argparse.Namespace, layout: Layout) -> int:
 def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
     from qc import controls
 
-    if args.action in ("fleurs", "waves", "instruments", "speech", "linguistics", "hints", "wording", "nuclei",
+    if args.action in ("fleurs", "waves", "instruments", "speech", "linguistics", "hints", "wording", "nuclei", "prominence",
                        "speakers", "voices", "loops", "locations", "sounds", "doubles", "rivals", "regional", "crossed"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
@@ -420,6 +420,10 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 result = voice_matrix.analyze(layout, args.source, args.session, args.step, args.stage,
                                               short=args.short_references, pitch_panel=args.pitch_panel,
                                               combined_design=args.combined_design, rotation=args.rotation)
+            elif args.action == "prominence":
+                from qc import word_prominence
+                result = word_prominence.analyze(layout, args.source, args.session, args.fleurs, args.voices,
+                                                  create=args.fill_missing)
             elif args.action == "nuclei":
                 from qc import japanese_nuclei
                 if args.additional:
@@ -1005,6 +1009,12 @@ def build_parser() -> argparse.ArgumentParser:
     sounds.add_argument("--session", required=True)
     sounds.add_argument("--posterior-session", help="compare the same contrasts using all saved CTC alignments")
     sounds.add_argument("--record", action="store_true", help="new private record, cached results only")
+    emphasis = control_actions.add_parser("prominence", help="word stress cues on six languages")
+    emphasis.add_argument("--source", required=True, help="private study inputs")
+    emphasis.add_argument("--voices", required=True, help="completed primary voice panel")
+    emphasis.add_argument("--fleurs", required=True, help="completed Japanese and Russian controls")
+    emphasis.add_argument("--session", required=True)
+    emphasis.add_argument("--fill-missing", action="store_true", help="new study, complete held public pitch tracks")
     nuclei = control_actions.add_parser("nuclei", help="Japanese pitch at word-internal vowel pairs")
     nuclei.add_argument("--source", required=True, help="private controls and study inputs")
     japanese = nuclei.add_mutually_exclusive_group(required=True)

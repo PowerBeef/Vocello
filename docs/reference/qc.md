@@ -1138,6 +1138,35 @@ outside this set can change the result. Unsupported paths abstain.
 Only both models preferring the same complete sequence yields a joint
 choice. There is no validated loop or leakage threshold.
 
+### Check prominence inside words
+
+Use the first command once per new study. It completes only missing
+pitch tracks for public comparison clips. Repeat without `--fill-missing`
+to read the evidence without running any evaluator.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls prominence --source PRIVATE --fleurs DONE --voices MAIN --session NEW --fill-missing
+```
+
+For English, German, Spanish, Italian, Portuguese and Russian, compare
+two separated vowels in a word with exactly one
+[primary stress mark](https://github.com/espeak-ng/espeak-ng/blob/master/docs/phonemes.md).
+Group eligible words by their pronunciation without the mark. Exclude
+forms eligible on development recordings. Hide vowel identity when locating
+both sounds. Both phone readers must yield a unique position on every
+best alignment and agree to within 60 ms.
+
+Compare pitch, level, spacing between nearby phone emissions and the
+relative frequencies of each decoded vowel at marked positions in
+development. Spacing is a proxy for local timing. Report both the
+available checks and the subset supporting all four. Give each mark
+position equal weight, half credit to a tie and no estimate for a
+missing direction. Repeat level measurements 120 ms later as a control.
+[Cue use varies across languages](https://pubmed.ncbi.nlm.nih.gov/24686836/).
+The dictionary supplies hypotheses. Neither it nor the listeners in
+that paper supply labels for the recordings here. Do not treat the
+agreement as lexical accuracy or an accent rating.
+
 ### Look for pitch falls inside Japanese words
 
 The [UniDic accent field](https://github.com/polm/unidic-py)

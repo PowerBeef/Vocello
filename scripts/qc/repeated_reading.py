@@ -127,7 +127,10 @@ def _matrix(layout: store.Layout, ids: dict, cache: Cache, archive: dict) -> lis
 
 
 def analyze(layout: store.Layout, source: str, session: str, signals: str, sounds_from: str, voices: str, pitch: str,
-            *, fill: bool) -> dict:
+            *, fill: bool, posterior_session: str | None = None, record_paths: bool = False) -> dict:
+    check((posterior_session is None and not record_paths) or
+          (bool(posterior_session) and not fill and posterior_session not in
+           (session, signals, sounds_from, voices, pitch)))
     folder = multimodal.session_dir(layout, session)
     path = folder / "doubles.json"
     check(path.absolute() == path.resolve() and (not fill or not folder.exists()))
@@ -176,4 +179,8 @@ def analyze(layout: store.Layout, source: str, session: str, signals: str, sound
             store.write_json_atomic(path, {"analysis": record, "commit": head, "work": [counts, fresh]})
         else:
             check(identity(record) == identity(store.read_json(path)["analysis"]))
+        if posterior_session is not None:
+            from qc import reading_paths
+            return reading_paths.analyze_locked(cache, ids, record, folder, groups["held"], comparisons,
+                                                first, second, original, new, posterior_session, head, record=record_paths)
         return result

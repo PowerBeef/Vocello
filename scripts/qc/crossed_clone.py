@@ -192,9 +192,13 @@ def _summary(draws: list[dict], record: dict, outcomes: dict, takes: dict, refs:
 
 
 def analyze(layout: store.Layout, source: str, session: str, short: str, step: str, *,
-            repeat_of: str | None = None, stage: str | None = None) -> dict:
+            repeat_of: str | None = None, stage: str | None = None,
+            language_session: str | None = None, create_language: bool = False) -> dict:
     # The parent must be fully replayed before any follow-up, even on the planning call.
     follow = repeat_of is not None
+    check((language_session is None and not create_language) or
+          (bool(language_session) and follow and step == "report" and stage == "reuse"
+           and language_session not in (session, short, repeat_of)))
     check((not follow and stage is None) or (follow and repeat_of not in (session, short) and
           ((step == "plan" and stage is None) or (step != "plan" and stage in ("references", "reuse")))))
     folder = multimodal.session_dir(layout, repeat_of if repeat_of is not None else session)
@@ -204,7 +208,7 @@ def analyze(layout: store.Layout, source: str, session: str, short: str, step: s
     creating = action != "report"
     check(session != short and path.absolute() == path.resolve() and report.resolve() == report.absolute()
           and step in ("plan", "collect", "score", "report"))
-    with locked(layout, operation="voice-matrix" if step != "report" else "cache-only") as head:
+    with locked(layout, operation="voice-matrix" if step != "report" or create_language else "cache-only") as head:
         plan, picks, originals, baseline = _panel(layout, source, short, head)
         if action == "plan":
             _, pins = voice_render.build(layout, head)
@@ -235,5 +239,6 @@ def analyze(layout: store.Layout, source: str, session: str, short: str, step: s
             check(identity(store.read_json(report)["analysis"]) == identity(data))
         if follow:
             from qc import clone_repeats
-            return clone_repeats.run(layout, source, session, step, stage, head, draws, data, refs, outcomes)
+            return clone_repeats.run(layout, source, session, step, stage, head, draws, data, refs, outcomes,
+                                     language_session=language_session, create_language=create_language)
     return result

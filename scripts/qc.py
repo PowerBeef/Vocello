@@ -5,7 +5,7 @@
     python3 scripts/qc.py runtimes setup|verify
     python3 scripts/qc.py label sample|serve|export
     python3 scripts/qc.py run | gate | report | queue | listen | calibrate | fit | eval | norms
-    python3 scripts/qc.py controls build|report|fleurs|waves|instruments|speech|linguistics|hints|wording|locations|sounds|speakers|voices|loops|doubles|rivals|regional|crossed
+    python3 scripts/qc.py controls build|report|fleurs|waves|instruments|speech|linguistics|hints|wording|locations|sounds|speakers|voices|loops|doubles|rivals|regional|crossed|nuclei
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
     python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|long-phones|korean-sections|korean-rejoin|korean-panel|speech-trace|text-influence|japanese-timing|japanese-pitch|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
@@ -411,7 +411,7 @@ def cmd_norms(args: argparse.Namespace, layout: Layout) -> int:
 def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
     from qc import controls
 
-    if args.action in ("fleurs", "waves", "instruments", "speech", "linguistics", "hints", "wording",
+    if args.action in ("fleurs", "waves", "instruments", "speech", "linguistics", "hints", "wording", "nuclei",
                        "speakers", "voices", "loops", "locations", "sounds", "doubles", "rivals", "regional", "crossed"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
@@ -420,10 +420,15 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 result = voice_matrix.analyze(layout, args.source, args.session, args.step, args.stage,
                                               short=args.short_references, pitch_panel=args.pitch_panel,
                                               combined_design=args.combined_design)
+            elif args.action == "nuclei":
+                from qc import japanese_nuclei
+                result = japanese_nuclei.analyze(layout, args.source, args.session, args.fleurs, args.voices,
+                                                 create=args.record)
             elif args.action == "crossed":
                 from qc import crossed_clone
                 result = crossed_clone.analyze(layout, args.source, args.session, args.short, args.step,
-                                               repeat_of=args.repeat_of, stage=args.stage)
+                                               repeat_of=args.repeat_of, stage=args.stage,
+                                               language_session=args.language_session, create_language=args.record)
             elif args.action == "loops":
                 from qc import repeat_controls
                 result = repeat_controls.analyze(layout, args.source, args.session, args.fleurs, args.voices,
@@ -452,7 +457,8 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
             elif args.action == "doubles":
                 from qc import repeated_reading
                 result = repeated_reading.analyze(layout, args.source, args.session, args.fleurs, args.sounds, args.voices,
-                                                  args.pitch, fill=args.fill_missing)
+                                                  args.pitch, fill=args.fill_missing,
+                                                  posterior_session=args.posterior_session, record_paths=args.record)
             elif args.action == "sounds":
                 from qc import sound_choices
                 result = sound_choices.analyze(layout, args.session, args.fleurs, create=args.record,
@@ -939,6 +945,8 @@ def build_parser() -> argparse.ArgumentParser:
     crossed.add_argument("--short", required=True, help="completed short-reference study")
     crossed.add_argument("--session", required=True)
     crossed.add_argument("--repeat-of", help="completed crossed study with the original Korean references")
+    crossed.add_argument("--language-session", help="compare both word recognizers with and without a language hint")
+    crossed.add_argument("--record", action="store_true", help="new language session, local language-only recognition")
     crossed.add_argument("--stage", choices=("references", "reuse"), help="stage of the repeated reference study")
     crossed.add_argument("--step", choices=("plan", "collect", "score", "report"), required=True)
     loops = control_actions.add_parser("loops", help="test recurrence on copies, retakes and controls")
@@ -979,11 +987,19 @@ def build_parser() -> argparse.ArgumentParser:
     doubles.add_argument("--sounds", required=True, help="completed single-sound contrasts")
     doubles.add_argument("--session", required=True)
     doubles.add_argument("--fill-missing", action="store_true", help="new private session, phone models only")
+    doubles.add_argument("--posterior-session", help="compare passage orders on both saved CTC matrices")
+    doubles.add_argument("--record", action="store_true", help="record a new comparison of the saved probabilities")
     sounds = control_actions.add_parser("sounds", help="single-sound contrasts on held-out speech")
     sounds.add_argument("--fleurs", required=True, help="completed supplemental speech controls")
     sounds.add_argument("--session", required=True)
     sounds.add_argument("--posterior-session", help="compare the same contrasts using all saved CTC alignments")
     sounds.add_argument("--record", action="store_true", help="new private record, cached results only")
+    nuclei = control_actions.add_parser("nuclei", help="Japanese pitch at word-internal vowel pairs")
+    nuclei.add_argument("--source", required=True, help="private controls and study inputs")
+    nuclei.add_argument("--voices", required=True, help="completed primary voice session")
+    nuclei.add_argument("--fleurs", required=True, help="completed Japanese and Russian controls")
+    nuclei.add_argument("--session", required=True)
+    nuclei.add_argument("--record", action="store_true", help="new private report, cached audio evidence only")
     places = control_actions.add_parser("locations", help="local word changes on saved readings and public controls")
     places.add_argument("--source", required=True, help="private synthetic study inputs")
     places.add_argument("--voices", required=True, help="completed primary voice session")

@@ -41,9 +41,14 @@ sourceOfTruth:
   - scripts/qc/voice_matrix.py
   - scripts/qc/crossed_clone.py
   - scripts/qc/clone_repeats.py
+  - scripts/qc/clone_language.py
+  - scripts/qc/language_probe.py
   - scripts/qc/recurrence.py
   - scripts/qc/repeat_controls.py
   - scripts/qc/repeated_reading.py
+  - scripts/qc/reading_paths.py
+  - scripts/qc/japanese_moras.py
+  - scripts/qc/japanese_nuclei.py
   - scripts/qc/hint_controls.py
   - scripts/qc/wording_controls.py
   - scripts/qc/word_locations.py
@@ -1089,6 +1094,59 @@ time enters the detector. Short, missing and oversized inputs abstain.
 This test targets a complete repeated reading. A partial repeat or
 unrelated extra speech can escape it. Neither threshold is calibrated.
 
+#### Compare complete passage orders
+
+Use the completed doubles session for an optional check of the saved
+probabilities. This command revalidates the earlier result and starts
+no evaluator. Keep the two session names distinct. To replay, omit
+`--record` and keep every session name.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls doubles --source PRIVATE --fleurs DONE --sounds SOUNDS --voices MAIN --pitch PITCH --session DOUBLES --posterior-session ORDER --record
+```
+
+Compare one complete reading with two. On the synthetic challenges
+also offer each model a different passage by itself and in either order
+with the original. Keep all five choices fixed across the unchanged
+recording, quieter copy, fresh reading and different ending. Exclude
+no changed ending merely because the binary comparison calls it a
+repeat. Never supply the splice time or the recognized words.
+
+For the primary Clone pairs the competing script is the synthetic
+reference in its own language. These are broad phone comparisons.
+Length, accent, errors in the script or dictionary, and extra material
+outside this set can change the result. Unsupported paths abstain.
+Only both models preferring the same complete sequence yields a joint
+choice. There is no validated loop or leakage threshold.
+
+### Look for pitch falls inside Japanese words
+
+The [UniDic accent field](https://github.com/polm/unidic-py)
+offers possible accent positions. Use only common nouns with a single
+entry, away from adjacent nouns and affixes. Group contracted sounds,
+count special timing units and skip boundaries without two separate
+vowel anchors. Use the locked dictionary locally and require the cached
+katakana reading to match. The 160 development and 160 check readings
+stay separate. The generated sample counts a script and PCM once.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls nuclei --source PRIVATE --fleurs DONE --voices MAIN --session NEW --record
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls nuclei --source PRIVATE --fleurs DONE --voices MAIN --session NEW
+```
+
+Both phoneme decoders must match the adjacent vowel positions on every
+best alignment, with centers within 60 ms between tracks. Require three
+supported pitch samples in each five-frame window. Compare the fall at
+dictionary positions against other internal boundaries. Check the same
+vowel pair and position, fresh readings and time shifts of 120 ms.
+Missing comparisons stay unassessed. An area under the curve of 0.5 is
+chance ordering. Count the readings and boundaries separately.
+
+These are dictionary hypotheses. A [study of Japanese accent](https://doi.org/10.1250/ast.e26.42)
+also finds cues in the following phrase. Regional variation, word
+combinations, focus and devoicing can change the result. This test
+cannot establish pitch-accent accuracy or naturalness.
+
 ### Check speaker identification and rejection
 
 Use one completed human controls run with known speaker groups. If some
@@ -1432,6 +1490,28 @@ reference report. Otherwise count missing pairs in the 144 requests.
 Check distinct PCM and compare within each profile. Across profiles the
 source script may differ. Multiple readings share the same targets and
 recordings, so the request count is not an independent sample size.
+
+#### Isolate language identification in the recognizers
+
+Use the completed Korean replication above. This optional comparison
+keeps all audio fixed. Its first command runs both installed recognizers
+in separate local processes. The engines get only audio and the target
+language. Check the effect against the saved unconstrained decodes.
+The second command replays the private evidence without loading models.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls crossed --source PRIVATE --short SHORT --repeat-of CROSSED --session NEW --step report --stage reuse --language-session CHECK --record
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls crossed --source PRIVATE --short SHORT --repeat-of CROSSED --session NEW --step report --stage reuse --language-session CHECK
+```
+
+As a negative control, decode each eligible Korean source under each
+incorrect hint. Check every reading against all three targets in the
+hinted language. Separately rank the intended broad phone path among
+its language peers and among all eight scripts using both saved phone
+models. Path lengths and dictionary accuracy influence the ranking.
+Keep missing and split preferences. A closed choice can pick the right
+script even when words are badly spoken. Hinted readings stay isolated
+from the scoring cache and supply no language, accuracy or identity gate.
 
 ### Check the specific reference and competing voices
 

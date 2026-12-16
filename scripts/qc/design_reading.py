@@ -38,12 +38,15 @@ def comparison(a: dict, b: dict) -> dict:
 
 
 def drift(bank: dict, hashes: dict) -> dict:
+    common = set.intersection(*(set(h) for h in hashes.values()))
+    check(bool(common))
+
     def distance(left: str, right: str) -> float:
-        similarities = [fidelity.similarity(bank[key], bank[hashes[right][k]]) for k, key in hashes[left].items()]
+        similarities = [fidelity.similarity(bank[hashes[left][k]], bank[hashes[right][k]]) for k in common]
         check(all(s is not None for s in similarities))
         return round(1 - median(s for s in similarities if s is not None), 6)
 
-    return {"betweenSeeds": distance("original", "alternate"), "label": distance("original", "label"),
+    return {"matched": len(common), "betweenSeeds": distance("original", "alternate"), "label": distance("original", "label"),
             "labelAlternate": distance("alternate", "label-alternate")}
 
 
@@ -53,8 +56,15 @@ def assess(arms: dict, distances: dict, limit: float) -> dict:
     report = {"arms": summaries, "speakerDistance": distances, "neverGates": True,
               "runs": {k: v["runs"]["voices"]["run"] for k, v in arms.items() if k != "repeat"},
               "accent": "NOT_ASSESSED", "preference": "NOT_ASSESSED"}
-    if not complete or len(distances) != 2:
-        return dict(report, stop=["incomplete"])
+    if not complete or len(distances) != 2 or any(d["matched"] != 12 for d in distances.values()):
+        matched = {}
+        for name, alt in (("original", "label"), ("alternate", "label-alternate")):
+            a, b = arms[name]["rows"], arms[alt]["rows"]
+            ids = a.keys() & b.keys()
+            matched[alt] = {"matched": len(ids), "lostDeliveries": len(a.keys()-b.keys()),
+                            "additionalDeliveries": len(b.keys()-a.keys()),
+                            "changes": comparison({k: a[k] for k in ids}, {k: b[k] for k in ids}) if ids else {}}
+        return dict(report, stop=["incomplete"], paired=matched)
     changes, stop = {}, set()
     for name, alt in (("original", "label"), ("alternate", "label-alternate")):
         old, new = summaries[name], summaries[alt]
@@ -91,7 +101,7 @@ def speakers(layout: store.Layout, source: str, folder: Path, plan: dict, arms: 
             hashes[arm][k] = sha
             outputs = cache.read(take, record["rows"][k]["seconds"], roles=("speaker",))
             primary[sha] = outputs.get("speaker", {}).get("whole")
-    if any(len(h) != 12 for h in hashes.values()) or any(v is None for v in primary.values()):
+    if not set.intersection(*(set(h) for h in hashes.values())) or any(v is None for v in primary.values()):
         return {}, {}
     second, proof = wespeaker_cache.verify(layout, source, folder, dict(sorted(jobs.items())), create=create)
     return ({"primary": drift(primary, hashes), "second": drift(second, hashes)},
@@ -123,7 +133,7 @@ def analyze(layout: store.Layout, source: str, parent: str, session: str, *, cre
                 check(controls == arms["repeat"]["bindings"] == {k: before["bindings"][k] for k in controls})
             if arm == "label":
                 base, noise = (arms[k]["bindings"] for k in ("original", "alternate"))
-                check(len(base) == len(noise) == 12 and all("pcm" in r for r in [*base.values(), *noise.values()]))
+                check(len(base) == 12 and base.keys() == noise.keys() and all("pcm" in r for r in base.values()))
                 check({r["seed"] for r in requests(plan, "original")}.isdisjoint(
                     {r["seed"] for r in requests(plan, "alternate")}))
             arms[arm] = reading._collect(layout, folder, head, bundle, arm, {}, natural, create=create,
@@ -132,7 +142,11 @@ def analyze(layout: store.Layout, source: str, parent: str, session: str, *, cre
             for k, record in arms[after]["bindings"].items():
                 if "refused" in record:
                     continue
-                old = arms[before]["bindings"][k]["trace"]
+                # A refused control has no prompt trace. The first seed has identical conditioning.
+                baseline = arms[before]["bindings"][k]
+                old = arms["original"]["bindings"][k]["trace"]
+                if "refused" not in baseline:
+                    check(old["Prompt"] == baseline["trace"]["Prompt"])
                 check(record["trace"]["Prompt"] != old["Prompt"] and record["trace"]["TargetTokens"] == old["TargetTokens"])
         distances, proof = speakers(layout, source, folder, plan, arms, pins, create=create)
         report = assess(arms, distances, rule["maxAdditionalDistance"])

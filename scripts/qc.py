@@ -414,7 +414,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
 
     if args.action in ("fleurs", "waves", "instruments", "speech", "linguistics", "hints", "wording", "nuclei", "prominence",
                        "speakers", "voices", "voice-compare", "loops", "locations", "sounds", "doubles",
-                       "rivals", "regional", "crossed", "verifier", "passages", "prosodic", "word-panel"):
+                       "rivals", "regional", "crossed", "verifier", "passages", "prosodic", "word-panel", "reading"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
             if args.action == "voices":
@@ -454,6 +454,9 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                         raise ValueError("use --record for the original Japanese check")
                     result = japanese_nuclei.analyze(layout, args.source, args.session, args.fleurs, args.voices,
                                                      create=args.record)
+            elif args.action == "reading":
+                from qc import reading_screen
+                result = reading_screen.analyze(layout, args.source, args.short, args.session, args.step)
             elif args.action == "crossed":
                 from qc import crossed_clone
                 result = crossed_clone.analyze(layout, args.source, args.session, args.short, args.step,
@@ -1023,6 +1026,11 @@ def build_parser() -> argparse.ArgumentParser:
     changes.add_argument("--short", help="with --pitch, compare a rotation to the three original studies")
     changes.add_argument("--pitch", help="with --short, supply the original pitch study")
     changes.add_argument("--record", action="store_true", help="create the comparison without new scoring")
+    reading = control_actions.add_parser("reading", help="test French wording across matched Clone sources and routes")
+    reading.add_argument("--source", required=True, help="private synthetic study inputs")
+    reading.add_argument("--short", required=True, help="completed short-reference study")
+    reading.add_argument("--session", required=True)
+    reading.add_argument("--step", choices=("plan", "base", "repeat", "noise", "report"), required=True)
     crossed = control_actions.add_parser("crossed", help="hold text and seed fixed across Clone sources and routes")
     crossed.add_argument("--source", required=True, help="private synthetic study inputs")
     crossed.add_argument("--short", required=True, help="completed short-reference study")

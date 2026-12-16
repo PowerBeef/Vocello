@@ -103,7 +103,7 @@ def _copy_assets(layout: store.Layout, source: Path, data: Path) -> Path:
 
 
 def render(layout: store.Layout, folder: Path, stage: str, draws: list[dict], head: str, pins: dict,
-           picks: dict, references: dict) -> None:
+           picks: dict, references: dict, *, diagnostics: dict | None = None) -> None:
     binary, receipt = build(layout, head)
     check(receipt == pins)
     models = bridge_render.check_models(layout)
@@ -114,11 +114,17 @@ def render(layout: store.Layout, folder: Path, stage: str, draws: list[dict], he
     assets = _copy_assets(layout, models, data)
     common = ["--data-dir", str(data), "--json", "--quiet", "--no-input"]
     env = {k: v for k, v in os.environ.items() if not k.startswith(screen.PASS_THROUGH_PREFIXES)}
+    if diagnostics is not None:
+        # Record per-generation receipts for the registered reading controls.
+        check(diagnostics == {})
+        env["QWENVOICE_DEBUG"] = "1"
     enrolled: dict[str, dict] = {}
     by_id = {r["id"]: r for r in draws}
     population = [r for r in draws if r["stage"] == stage]
     records = {}
     for index, row in enumerate(population, 1):
+        if diagnostics is not None:
+            screen.parity.preserve_records(directory, index)
         key = row["id"]
         wav = _wav(directory, row)
         ref_id, voice = picks.get(key), None

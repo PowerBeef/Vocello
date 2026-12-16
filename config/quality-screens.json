@@ -2,6 +2,41 @@
   "schemaVersion": 1,
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
+  "diagnostics": {
+    "french-clone": {
+      "name": "french-clone",
+      "version": 1,
+      "recorded": "2026-12-16",
+      "driver": "qc controls reading",
+      "question": "Does adding a verified transcript reduce exact French word agreement more with the two Korean recordings than with the two French controls on new texts?",
+      "language": "french",
+      "quotas": [
+        [
+          8,
+          10,
+          4
+        ],
+        [
+          11,
+          14,
+          4
+        ]
+      ],
+      "sourceLanguages": [
+        "korean",
+        "french"
+      ],
+      "seedSet": 1,
+      "noiseSeedSet": 2,
+      "requiresSelfTest": true,
+      "controls": "The first dual-exact synthetic Design recording per short-study profile and source. Cross both routes with the same seed per text and profile. Test defaults twice and a distinct seed set on the same optimized CLI. A refusal is retained. Missing results, a mismatch or runner failure block the next step.",
+      "floor": "For both seed sets require at least four net dual-exact losses in the Korean group, a larger loss than the French control, and a higher mean bounded edit rate from each recognizer. Each Korean effect must exceed its own between-seed drift. Otherwise stop the layout experiment.",
+      "minNetLoss": 4,
+      "investigation": "Only after a sufficient floor, compare a Mac-only interleaved reference and target text diagnostic on seed set 1. Reproduce every audio-only control. Require at least four net dual-exact recoveries, lower error for both recognizers beyond the corresponding seed drift, no new large discrepancies or refusals, no loss in French-control exact count, and median paired similarity loss at most 0.02 for each group.",
+      "maxMedianSimilarityLoss": 0.02,
+      "decision": "Diagnostic only. No product change or ADOPT decision. Record all attempts, durations, language labels and each reference separately. Generalization to new speakers, pronunciation, accent, naturalness and listener preference remain unassessed."
+    }
+  },
   "screens": {
     "metal4-parity-single": {
       "version": 1,

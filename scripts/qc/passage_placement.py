@@ -47,13 +47,18 @@ def locate(targets: list[list[str]], heard: list[str]) -> list[tuple[int, int, i
     return [_bounds(encode(part), observed) for part in targets]
 
 
-def signals(targets: list[list[str]], heard: list[str]) -> dict | None:
+def signals(targets: list[list[str]], heard: list[str], rule: dict | None = None) -> dict | None:
     """Independent passage support, definite inversions and unclaimed internal spans."""
     regions = locate(targets, heard)
-    if regions is None:
+    if regions is None or (rule is not None and not rule["usable"]):
         return None
     sizes = list(map(len, targets))
-    found = [i for i, (cost, _, _) in enumerate(regions) if 2 * cost < sizes[i]]
+    if rule is None:
+        found = [i for i, (cost, _, _) in enumerate(regions) if 2 * cost < sizes[i]]
+    else:
+        a, b = rule["limit"]
+        check(0 <= a <= b and b > 0)
+        found = [i for i, (cost, _, _) in enumerate(regions) if b * cost <= a * sizes[i]]
     absent = [i for i in range(len(targets)) if i not in found]
     swaps = [(i, j) for i, j in combinations(found, 2) if regions[j][2] <= regions[i][1]]
     gaps = []
@@ -80,9 +85,10 @@ def agree(rows: list[dict | None]) -> dict | None:
     return result
 
 
-def trial(group: list, items: list) -> dict:
-    per = [signals([r["words" if k in control.ASR else "phones"] for r in group[:4]], control._observed(items, k))
-           for k in ROLES]
+def trial(group: list, items: list, reference: dict | None = None) -> dict:
+    limits = {} if reference is None else reference["languages"][group[0]["language"]]["roles"]
+    per = [signals([r["words" if k in control.ASR else "phones"] for r in group[:4]],
+                   control._observed(items, k), limits.get(k)) for k in ROLES]
     return {"words": agree(per[:2]), "phones": agree(per[2:]), "both": agree(per)}
 
 
@@ -119,30 +125,39 @@ def _save(layout: store.Layout, session: str, head: str, source: dict, examples:
     return report
 
 
-def public(layout: store.Layout, session: str, head: str, parent: dict, packets: list, *, record: bool) -> dict:
+def _condition(summary: dict, reference: dict | None) -> dict:
+    return summary if reference is None else {**summary, "development": reference["languages"],
+                                               "phoneReference": identity(reference)}
+
+
+def public(layout: store.Layout, session: str, head: str, parent: dict, packets: list, *, record: bool,
+           reference: dict | None = None) -> dict:
     check(identity(packets) == parent["inputs"])
     items = []
     for lang in store.LANGUAGES:
         groups, _ = control.groups([r for r in packets if r["language"] == lang])
         for group in groups:
-            views = {key: trial(group, [group[i] for i in order]) for key, order in control.ARMS.items()}
+            views = {key: trial(group, [group[i] for i in order], reference) for key, order in control.ARMS.items()}
             items.append({"language": lang, "views": views})
     check(len(items) == parent["summary"]["groups"])
-    return assembled(layout, session, head, parent, items, record=record)
+    return assembled(layout, session, head, parent, items, record=record, reference=reference)
 
 
-def assembled(layout: store.Layout, session: str, head: str, parent: dict, items: list, *, record: bool) -> dict:
+def assembled(layout: store.Layout, session: str, head: str, parent: dict, items: list, *, record: bool,
+              reference: dict | None = None) -> dict:
     report = {"total": _summary(items), "languages": {k: _summary(items, k) for k in store.LANGUAGES}}
-    return _save(layout, session, head, parent, items, report, record=record)
+    return _save(layout, session, head, parent, items, _condition(report, reference), record=record)
 
 
-def korean(layout: store.Layout, session: str, head: str, parent: dict, sequences: list, *, record: bool) -> dict:
+def korean(layout: store.Layout, session: str, head: str, parent: dict, sequences: list, *, record: bool,
+           reference: dict | None = None) -> dict:
     """Use four phone tracks per section. The word flags only group completed measurements."""
     rows, sentences = [], []
     check(parent["sequences"] == identity(sequences))
     for targets, _, streams in sequences:
         check(len(streams) == 4)
-        verdict = agree([signals(targets, v) for v in streams.values()])
+        limits = {} if reference is None else reference["languages"]["korean"]["roles"]
+        verdict = agree([signals(targets, v, limits.get(key.rsplit("-", 1)[-1])) for key, v in streams.items()])
         rows.append(verdict)
         for i in range(len(targets)):
             ref = parent["rows"][len(sentences)]
@@ -154,7 +169,7 @@ def korean(layout: store.Layout, session: str, head: str, parent: dict, sequence
               "orderSignals": sum(bool(v and v["swaps"]) for v in rows),
               "gapSignals": sum(bool(v and v["gaps"]) for v in rows),
               "alerts": counts(sentences, True), "others": counts(sentences, False)}
-    return _save(layout, session, head, parent, rows, report, record=record)
+    return _save(layout, session, head, parent, rows, _condition(report, reference), record=record)
 
 
 def counts(sentences: list[dict], flag: bool) -> dict:

@@ -169,7 +169,7 @@ def _run(layout: store.Layout, groups: list, folder: Path, model: Path, output: 
 
 
 def analyze_locked(layout: store.Layout, folder: Path, session: str, head: str, parent: dict, rows: list,
-                   *, measure: bool) -> dict:
+                   *, measure: bool, word_session: str | None = None, measure_words: bool = False) -> dict:
     path = multimodal.session_dir(layout, session) / "abx.json"
     raw = path.with_name("distances.jsonl")
     check(path.absolute() == path.resolve() and raw.absolute() == raw.resolve() and
@@ -192,4 +192,8 @@ def analyze_locked(layout: store.Layout, folder: Path, session: str, head: str, 
         store.write_json_atomic(path, {"commit": head, "analysis": evidence})
     else:
         check(identity(store.read_json(path)["analysis"]) == identity(evidence))
+        if word_session is not None:
+            from qc import prosodic_matches
+            return prosodic_matches.analyze_locked(layout, folder, word_session, head, evidence, groups, vectors,
+                                                     measure=measure_words)
     return summary

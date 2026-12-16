@@ -97,7 +97,7 @@ def _report(rows: list[dict]) -> dict:
 
 def analyze_locked(layout: store.Layout, parent: dict, sentences: dict, sequences: list, head: str,
                    session: str, *, create: bool, placement_session: str | None = None,
-                   record_placement: bool = False) -> dict:
+                   record_placement: bool = False, phone_reference: str | None = None) -> dict:
     from qc import korean_omissions as single
 
     folder = multimodal.session_dir(layout, session)
@@ -135,6 +135,8 @@ def analyze_locked(layout: store.Layout, parent: dict, sentences: dict, sequence
     else:
         check(identity(store.read_json(path)["analysis"]) == identity(content))
         if placement_session is not None:
-            from qc import passage_placement
-            return passage_placement.korean(layout, placement_session, head, content, sequences, record=record_placement)
+            from qc import passage_placement, phone_reference_controls
+            reference = phone_reference_controls.learn(layout, phone_reference) if phone_reference else None
+            return passage_placement.korean(layout, placement_session, head, content, sequences,
+                                            record=record_placement, reference=reference)
     return summary

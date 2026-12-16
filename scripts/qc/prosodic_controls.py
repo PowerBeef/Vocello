@@ -148,13 +148,17 @@ def analyze_language(rows: list[dict]) -> dict:
 
 
 def analyze(layout: store.Layout, source: str, session: str, step: str, *,
-            abx_session: str | None = None, measure_abx: bool = False) -> dict:
+            abx_session: str | None = None, measure_abx: bool = False,
+            word_session: str | None = None, measure_words: bool = False) -> dict:
+    check((word_session is None and not measure_words) or (bool(word_session) and bool(abx_session)
+          and not measure_abx and word_session not in (source, session, abx_session)))
     check((abx_session is None and not measure_abx) or
           (bool(abx_session) and step == "report" and abx_session not in (source, session)))
     folder = multimodal.session_dir(layout, session)
     path = folder / "prosodic.json"
     check(step in ("prepare", "score", "report") and path.resolve() == path.absolute())
-    with locked(layout, operation="cache-only" if step == "report" and not measure_abx else "prosodic-controls") as head:
+    operation = "prosodic-controls" if step != "report" or measure_abx or measure_words else "cache-only"
+    with locked(layout, operation=operation) as head:
         check(path.is_file() if step == "report" else not path.exists())
         manifest, files = inputs.records(layout, source, folder, head, step=step)
         if step == "prepare":
@@ -178,5 +182,6 @@ def analyze(layout: store.Layout, source: str, session: str, step: str, *,
             if abx_session is not None:
                 from qc import prosodic_abx
                 return prosodic_abx.analyze_locked(layout, folder, abx_session, head, record, manifest["rows"],
-                                                    measure=measure_abx)
+                                                    measure=measure_abx, word_session=word_session,
+                                                    measure_words=measure_words)
         return summary

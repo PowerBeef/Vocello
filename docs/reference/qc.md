@@ -1155,6 +1155,25 @@ reordering and additional material. Keep disagreements and missing
 tracks visible. One occurrence may support two similar passages. There
 is no test here for leading or trailing extras, or for naturalness.
 
+#### Check how often an intact passage fails the phone rule
+
+The half-length cutoff failed on intact Korean speech. Do not infer
+an omission from that check. Test a separate development estimate with
+`--phone-reference FLEURS` alongside `--placement-session NEW` and
+`--record-placement` on each of the three routes. Use the completed
+supplemental study, identical to the `--fleurs` value on `controls sounds`.
+Keep the first result. Omit `--record-placement` for replay.
+
+Use only the original eight-language development recordings and the
+two FLEURS development sets. Exclude repeated and held-out normalized
+scripts. In each language, take four recordings and replace each one
+in turn by a fifth. For each phone model, find the smallest normalized
+substring edit limit that gives the best balanced accuracy, preferring
+fewer incorrect matches. With no improvement over chance, leave that
+model unavailable. Use the same limits on all later comparisons. Count
+the controls under both settings and keep the word results unchanged.
+This tests the phone representation. It cannot change any QC gate.
+
 ### Check one sound at a time
 
 Use the same held-out public readings and two existing phone tracks.
@@ -1398,6 +1417,81 @@ keeps a matched carrier per contrast. Counts, model, frame cost and
 weighting are specific to this implementation. The check assumes known
 word boundaries and two labeled examples. It cannot verify an isolated
 voice or score an arbitrary sentence.
+
+#### Find a marked word using another speaker’s timing
+
+Append `--word-session NEW --measure-words` to the previous ABX replay,
+without `--measure-abx`. Omit `--measure-words` for subsequent replays.
+Use only the verified public sentences. A single run uses the same
+locked XLSR model, without labels or text as inputs. It recomputes
+the earlier anchor distances and checks them before making a comparison.
+
+Temporarily hide one reading’s marks. Align each other speaker’s
+reading of the same carrier using the log-mel spectral shape. Transfer
+the two word boundaries along a minimum-cost path. Take a median within
+each speaker, then across speakers. Compare the error with simply
+scaling times by the length of the recording. Keep the longer of the
+two boundary errors, plus the individual start and end statistics.
+
+Compare the estimated interval with the original marked one. Use the
+previous development layer choice. Require two or more other speakers
+offering both labels and exclude the same English sentence. Each
+speaker gets one vote over all their eligible example pairs. Report
+ties, inadequate support and out-of-range windows separately. The
+alternate count requiring two thirds of the speakers is descriptive.
+This checks a known word in a known context. It assumes the passage
+is present. It cannot independently verify language, wording or
+pronunciation.
+
+#### Compare marked words across the three generation modes
+
+This optional exercise tests the installed models with public evaluation
+sentences from [Prosodic ABX](https://huggingface.co/datasets/HaitongSUN/prosodic-abx)
+by Sun and colleagues, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Keep the original source, license and revision with the private results.
+Use only the marked text for generation. No recorded speaker supplies a
+voice reference. The four synthetic sources come from a verified
+[main voice study](#compare-the-three-shipping-voice-paths-in-development).
+All stages require the pinned tables and isolated reader, including replay.
+
+After the word timing comparison above, use a clean optimized CLI build
+and a fresh session. Keep the same checkout throughout collection.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/build.sh cli-optimized
+vocello_marked_word_study() {
+  QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls word-panel --source PRIVATE \
+    --controls PROSODIC --abx ABX --timing TIMING --voices MAIN --session NEW "$@"
+}
+vocello_marked_word_study --step plan
+vocello_marked_word_study --step collect --stage voices
+vocello_marked_word_study --step collect --stage reuse
+vocello_marked_word_study --step measure
+vocello_marked_word_study --step report
+```
+
+Replay only the final command using the original arguments. For an
+interruption after all render receipts exist but before the stage
+analysis, use `--step score --stage STAGE`. Keep failed attempts and
+refusals. Never change a seed or substitute a new reference to fill a gap.
+
+Choose eight forms per language with at least eight recorded speakers
+supporting each sentence label. Keep two different labels for each
+form. Exclude earlier script pool and reserved text overlaps. Fix the
+same seed within a contrast across Built-in, Design and both same-language
+Clone routes. Alternate two Design briefs and the corresponding synthetic
+references. Use one Built-in voice per language. Count distinct waveforms.
+
+Score words separately. Measure the local contrast on each available
+interval with the same timing and speaker votes as the natural controls.
+On the selected natural controls check the two readings within each
+speaker, separating missing recordings and labels that differ from
+the requested contrast. The evaluator never sees that speaker in its
+own labeled comparisons.
+For generated pairs require both recognizers to reproduce both complete
+scripts. Keep one-sided and inconclusive responses in the counts. A
+consensus label is one reference for the requested form. No result
+certifies a pronunciation or applies to unmarked everyday speech.
 
 ### Look for pitch falls inside Japanese words
 

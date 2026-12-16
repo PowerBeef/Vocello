@@ -139,8 +139,10 @@ def _summary(rows: list[dict]) -> dict:
 
 def analyze(layout: store.Layout, session: str, signals: str, *, create: bool,
             posterior_session: str | None = None, omissions_session: str | None = None,
-            placement_session: str | None = None, record_placement: bool = False) -> dict:
+            placement_session: str | None = None, record_placement: bool = False,
+            phone_reference: str | None = None) -> dict:
     from qc import omission_controls, sound_likelihood
+    check(phone_reference is None or (phone_reference == signals and bool(placement_session)))
     check((placement_session is None and not record_placement) or
           (bool(placement_session) and not create and bool(omissions_session) and
            placement_session not in (session, signals, omissions_session)))
@@ -203,7 +205,8 @@ def analyze(layout: store.Layout, session: str, signals: str, *, create: bool,
         else:
             check(identity(store.read_json(output)["analysis"]) == identity(analysis))
             if placement_session is not None:
-                from qc import passage_placement
+                from qc import passage_placement, phone_reference_controls
+                reference = phone_reference_controls.learn(layout, signals) if phone_reference else None
                 return passage_placement.public(layout, placement_session, head, analysis, packets,
-                                                 record=record_placement)
+                                                 record=record_placement, reference=reference)
     return result

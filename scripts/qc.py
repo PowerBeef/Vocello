@@ -5,7 +5,7 @@
     python3 scripts/qc.py runtimes setup|verify
     python3 scripts/qc.py label sample|serve|export
     python3 scripts/qc.py run | gate | report | queue | listen | calibrate | fit | eval | norms
-    python3 scripts/qc.py controls build|report|fleurs|prosodic|waves|instruments|speech|linguistics|hints|wording|locations|sounds
+    python3 scripts/qc.py controls build|report|fleurs|prosodic|word-panel|waves|instruments|speech|linguistics|hints|wording|locations|sounds
     python3 scripts/qc.py controls speakers|verifier|voices|voice-compare|passages|loops|doubles|rivals|regional|crossed|nuclei|prominence
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
@@ -414,7 +414,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
 
     if args.action in ("fleurs", "waves", "instruments", "speech", "linguistics", "hints", "wording", "nuclei", "prominence",
                        "speakers", "voices", "voice-compare", "loops", "locations", "sounds", "doubles",
-                       "rivals", "regional", "crossed", "verifier", "passages", "prosodic"):
+                       "rivals", "regional", "crossed", "verifier", "passages", "prosodic", "word-panel"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
             if args.action == "voices":
@@ -426,7 +426,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 from qc import passage_loss
                 result = passage_loss.analyze(layout, args.source, args.session, args.voices, args.pitch,
                                               fill=args.fill_missing, placement_session=args.placement_session,
-                                              record_placement=args.record_placement)
+                                              record_placement=args.record_placement, phone_reference=args.phone_reference)
             elif args.action == "verifier":
                 from qc import speaker_verifier
                 names = {k: getattr(args, k) for k in speaker_verifier.PANELS}
@@ -501,7 +501,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                                                posterior_session=args.posterior_session,
                                                omissions_session=args.omissions_session,
                                                placement_session=args.placement_session,
-                                               record_placement=args.record_placement)
+                                               record_placement=args.record_placement, phone_reference=args.phone_reference)
             elif args.action == "locations":
                 from qc import word_locations
                 result = word_locations.analyze(layout, args.source, args.session, args.fleurs, args.wording,
@@ -529,10 +529,15 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
             elif args.action == "waves":
                 from qc import wave_controls
                 result = wave_controls.analyze(layout, args.source, args.fleurs, args.session, create=args.record)
+            elif args.action == "word-panel":
+                from qc import word_panel
+                result = word_panel.analyze(layout, args.source, args.session, args.voices, args.controls,
+                                             args.abx, args.timing, args.step, args.stage)
             elif args.action == "prosodic":
                 from qc import prosodic_controls
                 result = prosodic_controls.analyze(layout, args.source, args.session, args.step,
-                                                    abx_session=args.abx_session, measure_abx=args.measure_abx)
+                                                    abx_session=args.abx_session, measure_abx=args.measure_abx,
+                                                    word_session=args.word_session, measure_words=args.measure_words)
             elif args.action == "fleurs":
                 result = fleurs.analyze(layout, args.source, args.session, args.step)
             else:
@@ -618,7 +623,7 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
                                             sentences=args.sentences, omission_session=args.omission_session,
                                             score_omissions=args.score_omissions, subset_session=args.subset_session,
                                             record_subsets=args.record_subsets, placement_session=args.placement_session,
-                                            record_placement=args.record_placement))
+                                            record_placement=args.record_placement, phone_reference=args.phone_reference))
             return EXIT_OK
         if args.action == "korean-content":
             from qc import korean_content
@@ -952,12 +957,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     controls = commands.add_parser("controls", help="human speech and diagnostic signal controls")
     control_actions = controls.add_subparsers(dest="action", required=True)
+    words = control_actions.add_parser("word-panel", help="marked English and Japanese contrasts on the optimized CLI")
+    words.add_argument("--source", required=True, help="verified public tables, reader and private synthetic briefs")
+    words.add_argument("--controls", required=True, help="completed prosodic controls")
+    words.add_argument("--abx", required=True, help="verified across-speaker measurements")
+    words.add_argument("--timing", required=True, help="verified word timing comparison")
+    words.add_argument("--voices", required=True, help="main study with complete synthetic Design references")
+    words.add_argument("--session", required=True)
+    words.add_argument("--step", required=True, choices=("plan", "collect", "score", "measure", "report"))
+    words.add_argument("--stage", choices=("voices", "reuse"), help="only for collection or interrupted scoring")
     prosody = control_actions.add_parser("prosodic", help="verified Japanese and English lexical contrasts")
     prosody.add_argument("--source", required=True, help="approved private directory with the two pinned tables")
     prosody.add_argument("--session", required=True)
     prosody.add_argument("--step", required=True, choices=("prepare", "score", "report"))
     prosody.add_argument("--abx-session", help="test clipped word contrasts after a complete prosodic replay")
     prosody.add_argument("--measure-abx", action="store_true", help="measure local word distances with frozen XLSR")
+    prosody.add_argument("--word-session", help="locate a word without its own marks on a verified ABX replay")
+    prosody.add_argument("--measure-words", action="store_true", help="record estimated-interval distances locally")
     fleur = control_actions.add_parser("fleurs", help="Japanese and Russian research controls, no live fit")
     fleur.add_argument("--source", required=True, help="private directory containing pinned fleurs/data")
     fleur.add_argument("--session", required=True)
@@ -1168,6 +1184,7 @@ def build_parser() -> argparse.ArgumentParser:
     for placement in (long_phones, sounds, passages):
         placement.add_argument("--placement-session", help="check passage order and support after a verified replay")
         placement.add_argument("--record-placement", action="store_true", help="create a new placement record from cache")
+        placement.add_argument("--phone-reference", help="test phone limits from the development split of FLEURS and the eight controls")
     content = mm_actions.add_parser("korean-content", help="check joined content within the phone models' limits")
     content.add_argument("--control", required=True, help="same verified source as korean-block")
     content.add_argument("--session", required=True)

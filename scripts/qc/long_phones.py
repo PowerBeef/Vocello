@@ -382,7 +382,9 @@ def _sentences(layout: store.Layout, folder: Path, head: str, step: str,
 def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False, sentences: str | None = None,
             omission_session: str | None = None, score_omissions: bool = False,
             subset_session: str | None = None, record_subsets: bool = False,
-            placement_session: str | None = None, record_placement: bool = False) -> dict:
+            placement_session: str | None = None, record_placement: bool = False,
+            phone_reference: str | None = None) -> dict:
+    check(phone_reference is None or (bool(placement_session) and bool(phone_reference)))
     check((placement_session is None and not record_placement) or
           (bool(placement_session) and bool(subset_session) and not record_subsets and
            placement_session not in (session, omission_session, subset_session)))
@@ -431,6 +433,6 @@ def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False,
                                                        fill=score_omissions, subset_session=subset_session,
                                                        record_subsets=record_subsets,
                                                        placement_session=placement_session,
-                                                       record_placement=record_placement)
+                                                       record_placement=record_placement, phone_reference=phone_reference)
             return report
     return result["summary"] | {"runnerCounts": counts, "terminalContent": _terminal(records)}

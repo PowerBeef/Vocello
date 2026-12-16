@@ -207,7 +207,7 @@ def _observe(cache: Cache, entry: dict, targets: list[list[str]], rivals: list[l
 def analyze_locked(layout: store.Layout, folder: Path, plans: list[dict], source: dict, head: str,
                    session: str, run: str, *, fill: bool, subset_session: str | None = None,
                    record_subsets: bool = False, placement_session: str | None = None,
-                   record_placement: bool = False) -> dict:
+                   record_placement: bool = False, phone_reference: str | None = None) -> dict:
     target = multimodal.session_dir(layout, session)
     path = target / "contrast.json"
     check(target != folder and path.absolute() == path.resolve() and
@@ -268,5 +268,5 @@ def analyze_locked(layout: store.Layout, folder: Path, plans: list[dict], source
             from qc import korean_subsets
             return korean_subsets.analyze_locked(layout, analysis, parent, sequences, head, subset_session,
                                                   create=record_subsets, placement_session=placement_session,
-                                                  record_placement=record_placement)
+                                                  record_placement=record_placement, phone_reference=phone_reference)
     return summary

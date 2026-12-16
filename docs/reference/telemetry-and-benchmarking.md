@@ -6,6 +6,7 @@ summary: Benchmark lanes, Metal 4 timing fields, per-generation telemetry, memor
 sourceOfTruth:
   - Sources/QwenVoiceCore/NativeTelemetrySampler.swift
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
+  - Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift
   - Sources/QwenVoiceCore/Metal4MemoryAllocatorBackend.swift
   - Sources/QwenVoiceCore/Metal4TokenizerSupport.swift
   - Tests/VocelloCoreTests/Metal4HostIntegrationTests.swift
@@ -732,6 +733,31 @@ lines and checks the legacy Unicode scalar rule. The ordinary host tests
 cover malformed IDs, Unicode escapes and repair of a malformed cache with
 a matching checksum. See the [first-use comparison](qwen3-tts-guide.md#first-use-and-the-first-chunk).
 These measurements do not qualify performance or output quality for release.
+
+#### Mac Clone watermark memory
+
+Use a new ignored fixture under `build/private/qc/` with the verified
+CustomVoice and Base directories under `models/`. Export its absolute path
+as `VOCELLO_TEST_BENCH_FIXTURE`. Use the same quiet host, exclusive access
+and optimized receipt checks as for [tokenizer transitions](#mac-tokenizer-transitions).
+
+```sh
+QVOICE_LEAD_ONLY=1 QWENVOICE_DEBUG=1 scripts/dev.sh test --only Metal4HostIntegrationTests/testMetal4CloneMarkerLifetimeWithLocalFixture
+```
+
+The actor processes a synthetic signal with one unchanged AudioSeal file.
+The test records Metal buffer creation during each mark. A cold mark must
+allocate. A Built-in Voice take, model loading by itself and consecutive
+batch publications must preserve reuse. Clone prompt extraction, single
+and batched synthesis must each make the next mark allocate again.
+All marks must differ from the input and agree bit for bit with each other.
+This test requires no personal recording or playback.
+
+For [process footprint and timing](qwen3-tts-guide.md#mac-clone-memory-between-takes),
+run the ordinary private Mac memory lane separately. Compare the kernel
+high-water mark and the sampled peak, then compare time to the first chunk
+and the interval from `before_marking` to `after_marking`.
+Verify [retained outputs](#recheck-saved-mac-audio) on every candidate.
 
 #### Mac batch comparison
 

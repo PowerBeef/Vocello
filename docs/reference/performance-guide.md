@@ -10,6 +10,7 @@ sourceOfTruth:
   - Sources/QwenVoiceCore/Metal4MemoryAllocatorBackend.swift
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
   - Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4AudioSealGenerator.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift
@@ -369,6 +370,14 @@ For watermarking, the generator now borrows one CPU view while packing the
 AudioSeal source. It closes that mapping before creating the single packed
 Metal weight buffer. Compare marking against the **same request's** observed
 pre-marking high water, even after an optimization lowers that high water.
+
+On macOS, hibernation detaches AudioSeal residency and makes idle scratch
+purgeable. The packed weights stay allocated. Before Clone reference
+extraction or synthesis, the actor releases a hibernated standalone marker
+if both the GPU event and driver feedback have completed. Consecutive marks
+from one batch can still share it. Include the cost of rebuilding the marker
+in publication timing. See the [Mac measurements](qwen3-tts-guide.md#mac-clone-memory-between-takes)
+and [lifetime test](telemetry-and-benchmarking.md#mac-clone-watermark-memory).
 
 ### Reading one memory sample
 

@@ -18,6 +18,29 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 15, 2026 · Mac Clone peak reduced
+
+At `4e10cee9`, the Mac releases idle AudioSeal weights before Clone
+inference. Consecutive marks can still share the generator. The
+[Mac comparison](reference/qwen3-tts-guide.md#mac-clone-memory-between-takes)
+found median peak footprint of 320.2 MiB across five runs, down from
+363.8 MiB across five controls. Kernel high water fell from 364.4 to
+321.8 MiB. Warm first audio changed by 0.4 ms. Marking added 13.2 ms
+and a warm take took 17.2 ms longer overall. Minor faults increased.
+No iOS memory policy, weights, sampling or QC thresholds changed.
+
+- All 55 final takes matched both `573f55b1` and `f1c0dff9`, with three
+  distinct marked outputs. Six shorter comparisons matched 26 more
+  takes on their respective routes. The 60 tokenizer requests and
+  [marker lifetime test](reference/telemetry-and-benchmarking.md#mac-clone-watermark-memory)
+  passed. Keep the process and heap evidence under
+  `build/private/qc/clone-footprint-dec15-01`. No need to repeat the
+  allocator trial or the experiment that evicted the marker after each file.
+- **Next.** Keep `R400-09` in qualification. Coordinate a wireless
+  window before using the iPhone. Mac results cannot qualify a phone
+  or lower the hardware floor. All changes after `8143e3b2` are local.
+  No push, tag or release.
+
 ### December 15, 2026 · All seven Qwen3 checks complete on the Mac
 
 The [CI run](https://github.com/PowerBeef/Vocello/actions/runs/49671142583)
@@ -50,8 +73,9 @@ builds and all five Qwen3 captures intact. Do not repeat the cleanup.
   `x0BPCKUg`, `qUBmJ9rl`, `2blQvl7B` matched the v1 recipe. All 33
   ordinary CLI outputs and 11 more at `5e28f09c` matched the control.
   There are three distinct outputs. The last run `46134913` still
-  peaked at 363.7 MiB versus 342.5 MiB in `f1c0dff9`. The cause is
-  open. See the cache-hit controls and rejected autorelease pools.
+  peaked at 363.7 MiB versus 342.5 MiB in `f1c0dff9`. See the
+  [heap measurements](reference/qwen3-tts-guide.md#mac-clone-memory-between-takes)
+  and change to the lifetime of the watermark generator.
 - **History.** The [capacity replay](reference/telemetry-and-benchmarking.md#replay-history-capacity)
   verified all 336 deliveries at `043a622f` and reproduced the totals
   at `13a0f724`. A 384-row start for some single requests risks an

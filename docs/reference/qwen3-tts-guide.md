@@ -9,6 +9,8 @@ sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
+  - Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4AudioSealGenerator.swift
   - Sources/QwenVoiceCore/Metal4TokenizerSupport.swift
   - Tests/VocelloCoreTests/Metal4HostIntegrationTests.swift
   - Sources/QwenVoiceCore/NativeInferenceBackend.swift
@@ -853,7 +855,7 @@ to 226.4–229.5 MiB. End-of-take Metal allocation on Clone stayed at
 1,814.5 MiB. Two same-executable controls with an existing verified
 cache peaked at 361.0 and 361.1 MiB around a fresh-cache run at
 365.8 MiB. All 33 outputs matched. The higher process charge was also
-present when the new decoding path never ran. Its cause remains open.
+present when the new decoding path never ran.
 Explicit autorelease pools at `4d4c1a0e` reproduced all 33 recordings
 but reached 368.4–368.6 MiB, so we removed them. Monitor physical
 footprint separately on a phone before drawing conclusions about
@@ -874,6 +876,100 @@ below 2 MiB in both before the cold Clone request. Within 0.05 ms of
 145.9 MiB and resident size was 134.4 versus 169.2 MiB. Check the
 transition before attributing the later peak to audio generation.
 These snapshots cannot identify the owner of the extra pages.
+
+### Mac Clone memory between takes
+
+On the same M6, a fresh Clone process and a process that ran Voice Design
+before Clone had very similar live heap sizes. While the latter was
+synthesizing, more empty heap regions still counted against it.
+These separate samples use `heap` and `vmmap` at `56416451` during
+the second Clone take. The tools interrupt the process, so their timings
+are excluded.
+
+| Sequence | Live heap | Dirty empty large regions | Dirty empty small regions |
+| --- | ---: | ---: | ---: |
+| Clone alone | 46.3 MiB | 47.5 MiB | 3.4 MiB |
+| Design then Clone | 47.6 MiB | 58.2 MiB | 12.1 MiB |
+| Built-in Voice, Design, Clone with a verified cache | 46.3 MiB | 60.6 MiB | 5.0 MiB |
+
+The allocator kept some free pages charged. This also happened in the
+final build, where empty large and small regions totaled 47.4 MiB for
+Clone alone and 65.4 MiB after Design. The samples cannot attribute
+those pages to a particular parser or establish a leak. At `81f3c134`
+we asked the default malloc zone to [release 24 MiB](https://github.com/apple-oss-distributions/libmalloc/blob/main/include/malloc/malloc.h).
+Peak footprint reached 366.7–370.1 MiB across three runs. All 33 takes
+matched. We removed the call.
+
+The largest peak came on a warm Clone take. The standalone AudioSeal
+generator detaches from GPU residency after publication, but the packed
+weights and scratch still occupy Metal allocations. The first mark added
+40.09 MiB. Discarding the generator after each mark at `db4b2cfb` reduced
+the median peak to 328.2 MiB across three runs. It would also rebuild the
+generator for consecutive files in one batch.
+
+At `4e10cee9`, a Mac with Clone encoders loaded keeps the hibernated
+generator until prompt extraction or synthesis needs a workspace. The
+actor releases it only once the GPU event and driver feedback agree that
+nothing is in flight. A prompt cache hit skips extraction. Consecutive
+marks reuse the generator. The [optimized fixture](telemetry-and-benchmarking.md#mac-clone-watermark-memory)
+`kSr1iZEX` verified eight bit-identical marks and the expected allocation
+events across a model switch, an uncached prompt, a single take and a batch.
+The iOS policy is unchanged.
+
+The three fresh tokenizer fixtures `lThyakns`, `k0zSQ2GE` and `l3zBBQh0`
+matched the v1 tables and all 60 short within-mode checks. Median first
+setup took 399.7 ms, compared with 395.4 ms after direct decoding and
+575.1 ms before it. Median reopen and reuse took 244.9 and 3.15 ms.
+
+We compared five private, optimized memory runs per executable. The earlier
+runs `a7af4767`, `de393dd1`, `33a55852`, `46134913` and `573f55b1` span
+`217dd150` through `56416451` with the same CLI digest.
+The final runs were `7d1c62d9`, `3d1ec79e`, `c1d4dfd1`, `ec616b35` and
+`11e93d6d`. The table reports the median of the five run values. Each
+warm timing uses the median of the two warm Clone takes in one run.
+
+| Measure | Previous | `4e10cee9` |
+| --- | ---: | ---: |
+| Peak sampled process footprint | 363.8 MiB | 320.2 MiB |
+| Kernel footprint high-water mark | 364.4 MiB | 321.8 MiB |
+| Peak sampled resident size | 226.5 MiB | 214.8 MiB |
+| Process footprint at the end of the last take | 274.9 MiB | 271.4 MiB |
+| Warm peak graphics charge | 239.0 MiB | 198.9 MiB |
+| Warm peak Metal allocation at engine events | 1,903.5 MiB | 1,863.4 MiB |
+| Metal allocation after marking | 1,814.5 MiB | 1,814.5 MiB |
+| Cold Clone model load | 236.4 ms | 240.3 ms |
+| Warm first chunk | 277.3 ms | 277.7 ms |
+| Warm marking interval | 31.0 ms | 44.2 ms |
+| Warm take wall time | 1,736.4 ms | 1,753.7 ms |
+
+All five final sampled peaks (319.7–323.1 MiB) were below the earlier
+342.5 MiB observation. The 40.09 MiB shift in warm graphics charge
+explains most of the 43.7 MiB median reduction. Repacking added
+about 13 ms to the first mark after each synthesis. Median minor page
+faults across the two warm takes rose from 1,563 to 9,347. Neither
+build had a warm major fault. Cold mode preparation varied by hundreds
+of milliseconds, so the runs do not establish a cold startup gain.
+
+All 55 final takes matched both `573f55b1` and `f1c0dff9` on marked PCM,
+frame, code and chunk counts, Fast QC and WAV provenance checks.
+That covers three distinct outputs. All memory and marking gates passed.
+Marking never raised the recorded kernel high-water mark on Clone.
+On cold Built-in Voice and Design, the sampler fell up to 11.7 MiB
+below the engine's observed Metal allocation peak in both builds.
+On cold Clone, it sometimes caught a higher value. Keep the sampler,
+engine events and kernel measures separate. The installed AudioSeal
+test `Y8raIOui` passed its MLX CPU reference check and compared
+whole-file and windowed marking.
+
+In six shorter checks, direct generation, two successive Clone takes
+and four model switch sequences matched all 26 earlier takes
+on the corresponding route. After Design, the sampled peak fell from
+362.4 to 321.6 MiB with a fresh tokenizer cache, and from 359.9 to
+319.5 MiB with a verified existing cache. These are single comparisons.
+The first direct Clone take peaked at 266.6 versus 258.6 MiB. There was
+no previous marker to release on this path. The second take in a separate
+Clone-only run peaked at 345.1 versus 296.9 MiB. These observations do
+not establish device eligibility, language-wide accuracy or release readiness.
 
 ### Predictor work and gaps between submissions
 

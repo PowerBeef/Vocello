@@ -32,6 +32,7 @@ sourceOfTruth:
   - scripts/qwen3_export.py
   - scripts/qwen3_precision.py
   - scripts/qwen3_precision_native.py
+  - scripts/qwen3_precision_probe.py
   - scripts/qwen3_sensitivity.py
   - scripts/qwen3_targets.py
   - scripts/qwen3_teacher.py
@@ -270,6 +271,33 @@ later positions do not estimate how free-running speech would end.
 Bytes describe the extra weight payload for one model. Resident memory,
 latency and audio quality require their own tests. The decoder never runs
 in the comparison. All histories are Korean or Japanese Built-in cases.
+
+### Compare smaller changes at fixed weight sizes
+
+Repeat the sensitivity command above with a new `--session` and add
+`--options-from FIRST` where FIRST is the original sensitivity session.
+Use the same parents, export, capture and traces. Verify every original
+row before choosing any assignments. This CPU study changes no installed
+tensors and writes only diagnostics in the new folder.
+
+For the 51 predictor matrices, try all attention layer subsets, all
+projection families across layers, each complete block, individual
+attention and feed-forward matrices and the original component tests.
+All assignments keep the deployed Talker state. Count only the extra
+packed matrix bytes per parent. At each size limit, minimize mean total
+variation from the BF16 parent across the same four earlier positions
+per history. Break ties by size then identifier. Test the selected
+assignments at four disjoint positions in each history, the odd eighths
+of the recorded code groups rounded down. Keep all four original and
+four new positions distinct. Inspect both languages and the changes
+in first choices as separate outcomes.
+
+For the leading code, separate the two text projections and the output
+matrix from the full Talker variant. Use the same seed and recorded
+history at every position. All checks reuse scripts and speakers.
+Different positions do not give an independent test of speech, speed
+or memory. They can suggest a smaller comparison before any change to
+the app, weights or registered sample generation.
 
 ### Test higher precision on the same Mac backend
 

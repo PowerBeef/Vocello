@@ -14,6 +14,7 @@ import numpy as np
 
 import qwen3_full_history as full
 import qwen3_history as history
+import qwen3_precision_probe as probe
 import qwen3_reference as reference
 from qc import multimodal, speech_trace, store
 from qc.speech_cache import locked
@@ -189,7 +190,8 @@ def _setup(layout: store.Layout, source: str, transport: str, installed: Path, t
 
 
 def _compare(folder: Path, index: int, capture: dict, request: dict, tokenizer: full.TraceTokens,
-             config: dict, base: Weights, parent: Parent, higher: Uniform, alternatives: dict) -> dict:
+             config: dict, base: Weights, parent: Parent, higher: Uniform, alternatives: dict,
+             study: probe.Study | None = None) -> dict:
     path = speech_trace._file(folder, f"trace-{index}.json")
     check(store.sha256_file(path) == capture["traceSHA256"] and request["cell"] == capture["cell"],
           "trace changed")
@@ -202,8 +204,8 @@ def _compare(folder: Path, index: int, capture: dict, request: dict, tokenizer: 
     check(codes.shape == (capture["steps"] - 1, 16) and bool(np.all((0 <= codes) & (codes < 2048))),
           "invalid captured codes")
 
-    def state(w: Weights) -> np.ndarray:
-        prompt, first = full.inputs(w, ids, controls, codes, request["longForm"])
+    def state(w: Weights, inputs: Weights | None = None) -> np.ndarray:
+        prompt, first = full.inputs(inputs or w, ids, controls, codes, request["longForm"])
         check(first + 1 == trace["promptRows"], "incorrect history prefix")
         return w.stack(prompt)[first:]
 
@@ -225,15 +227,21 @@ def _compare(folder: Path, index: int, capture: dict, request: dict, tokenizer: 
              "uniform": predict(higher, promoted), "talker": predict(base, promoted)}
     for key, weights in alternatives.items():
         paths[key] = predict(weights, installed)
-    return {"index": index, "language": lang, "samePublishedIDs": same, "frames": positions,
-            "primary": history.compare(a, b, codes[:, 0], request["seed"]),
-            "higher": history.compare(a, h, codes[:, 0], request["seed"]),
-            "control": history.compare(native, b, codes[:, 0], request["seed"]),
-            "residual": {name: _distance(target, values) for name, values in paths.items()}}
+    row = {"index": index, "language": lang, "samePublishedIDs": same, "frames": positions,
+           "primary": history.compare(a, b, codes[:, 0], request["seed"]),
+           "higher": history.compare(a, h, codes[:, 0], request["seed"]),
+           "control": history.compare(native, b, codes[:, 0], request["seed"]),
+           "residual": {name: _distance(target, values) for name, values in paths.items()}}
+    if study is not None:
+        study.add(row, request["seed"], codes, original, installed, promoted, state(base, higher), a)
+    return row
 
 
-def run(layout: store.Layout, source: str, transport: str, capture: str, traces: list[str], session: str) -> dict:
+def run(layout: store.Layout, source: str, transport: str, capture: str, traces: list[str], session: str,
+        options_from: str | None = None) -> dict:
     directory = layout.private / "sensitivity" / multimodal.validate_session_name(session)
+    if options_from is not None:
+        check(multimodal.validate_session_name(options_from) != session, "requires a separate comparison")
     check(directory.absolute() == directory.resolve() and not directory.exists(), "use an unused session")
     with locked(layout, operation="precision-history") as head:
         root, models = reference.models(layout)
@@ -246,21 +254,26 @@ def run(layout: store.Layout, source: str, transport: str, capture: str, traces:
             base, parent, higher, alternatives, sizes, export, q8 = _setup(
                 layout, source, transport, installed, Path(temporary)
             )
+            study = (probe.Study(layout, options_from, directory, installed / "model.safetensors", base,
+                                 higher, parent, captured, export, q8, sizes) if options_from else None)
             results = []
             for i, (request, report) in enumerate(zip(requests, reports, strict=True)):
-                row = _compare(folder, i, report, request, tokenizer, config, base, parent, higher, alternatives)
+                row = _compare(folder, i, report, request, tokenizer, config, base, parent, higher, alternatives, study)
                 results.append(row)
                 store.write_json_atomic(directory / f"row-{i}.json", row)
                 print(f"histories {i + 1}/{len(reports)}", file=sys.stderr, flush=True)
+            details = {"options": study.finish(results, _distance)} if study is not None else {}
         summary = _summary(results)
         split = {lang: _summary([r for r in results if r["language"] == lang]) for lang in ("korean", "japanese")}
         control = summary["primary"]["nativeFP32ControlDrawChanges"]
         data = {"schema": "vocello.qwen3.sensitivity/1", "commit": head, "capture": captured, "export": export, "uniformSHA256": q8,
                 "additionalPackedBytesPerParent": sizes, "summary": summary, "byLanguage": split,
                 "rows": reference.digest(results), "audioQuality": "NOT_ASSESSED", "neverGates": True}
+        if details:
+            data["optionsSHA256"] = store.sha256_file(directory / "options.json")
         store.write_json_atomic(directory / "result.json", data)
         return {"summary": summary, "additionalPackedBytesPerParent": sizes, "nativeControl": control == 0,
-                "audioQuality": "NOT_ASSESSED", "neverGates": True}
+                "audioQuality": "NOT_ASSESSED", "neverGates": True, **details}
 
 
 def main() -> int:
@@ -268,6 +281,7 @@ def main() -> int:
     for name in ("source", "transport", "capture", "session"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--trace", action="append", dest="traces", required=True)
+    parser.add_argument("--options-from", help="recheck an earlier sensitivity study and test smaller Q8 changes")
     args = parser.parse_args()
     try:
         result = run(store.Layout(), **vars(args))

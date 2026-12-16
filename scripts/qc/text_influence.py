@@ -160,14 +160,19 @@ def _verified(folder: Path, bound: dict, source: dict, *, record: bool = False,
     return result
 
 
-def replay(layout: store.Layout, folder: Path, language: str) -> tuple[dict, dict, list[np.ndarray]]:
+def verified_vectors(layout: store.Layout, folder: Path) -> tuple[dict, dict, dict, list[np.ndarray]]:
     """Rebind each native vector under the caller's host and cache locks."""
     check(folder.resolve() == folder.absolute() and folder.resolve().is_relative_to(layout.private.resolve()))
     source = store.read_json(speech_trace._file(folder, "source.json"))
-    check(source["language"] == language)
     bound = _bind(layout, folder, source, create=False)
     vectors: list[np.ndarray] = []
     result = _verified(folder, bound, source, vectors=vectors)
+    return source, bound, result, vectors
+
+
+def replay(layout: store.Layout, folder: Path, language: str) -> tuple[dict, dict, list[np.ndarray]]:
+    source, _, result, vectors = verified_vectors(layout, folder)
+    check(source["language"] == language)
     return source, result, vectors
 
 

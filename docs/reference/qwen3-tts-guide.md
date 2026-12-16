@@ -529,6 +529,38 @@ alongside speech and phoneme evidence. These observations are from known
 development cases. They cannot qualify an acceptance gate, retry, new
 attention mask, seed change or sentence split.
 
+### Why a different stop rule is risky
+
+On `dec15-02` the [fixed-prefix replay](testing-runbook.md#compare-reading-progress-to-stopping-decisions)
+reproduced all 11,209 first codes and 27 stops, and the CPU hidden-state
+and logit hashes. Compare the two slow Japanese readings to the eight
+**other Metal readings of the same text**. This differs from the
+[paired product comparison](qc.md#account-for-elapsed-time-in-japanese-readings).
+Use the five-head late crossing, with no alignment to recognized words.
+
+| Mean time per draw | Slow, before | Other, before | Slow, from crossing | Other, from crossing |
+| --- | ---: | ---: | ---: | ---: |
+| All codec frames | 18.48 s | 10.74 s | 9.20 s | 2.66 s |
+| Both pitch tracks agree, neither phone track assigned a phone | 6.45 s | 2.93 s | 3.36 s | 0.57 s |
+
+Rebind the 18 candidate WAVs to the retained pitch and timing reports.
+Keep four 20 ms bins per 80 ms frame. Count pitch agreement at or above
+−55 dBFS on the unassigned bins. Both differences persist at −60,
+−50 and −45 dBFS. This evidence includes ambiguous voicing. It cannot
+tell which syllable, if any, was spoken. Before the crossing, reversing
+the first sentence gave mean total variation 0.114 vs 0.292. From the
+crossing, reversing the second gave 0.147 vs 0.340. Each number averages
+frames within a draw first.
+
+Holding the filtered support and random number fixed, the smallest
+stop odds multipliers that could end the slow readings at least one
+second early were just above 30.14 and 198.13 (rounded boundaries).
+One ordinary same-text draw needed only 4.43. One Korean history
+needed 10.37 with 39.60 s still to go. A gain that changes a slow
+reading could truncate other material. Keep the stop policy, original
+seeds and sentence structure. The two outliers alone cannot establish
+a safe treatment or a language-wide effect.
+
 ## Where a frame costs time and memory
 
 ### Weight storage and traffic

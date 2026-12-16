@@ -18,18 +18,24 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### December 15, 2026 · Item 1 in progress
+### December 15, 2026 · Item 1 checked, item 2 in progress
 
 The [CI run](https://github.com/PowerBeef/Vocello/actions/runs/49671142583)
 on `8143e3b2` passed all required jobs. The website check was skipped.
 The 19 approved storage removals left the active environments, native
 builds and all five Qwen3 captures intact. Do not repeat the cleanup.
 
-The optional [reading diagnostic](reference/testing-runbook.md#compare-reading-progress-to-stopping-decisions)
-now has synthetic coverage. Check the original Japanese positions 5
-and 6, then all 27 on `dec15-02` with `trace-dec14-01` followed by
-`endings-trace-dec14-01`. Compare the saved CPU hashes, sentence visits,
-pitch and stop data before drawing conclusions. No changes to generation.
+- **Japanese.** At `c5151026` the [reading replay](reference/testing-runbook.md#compare-reading-progress-to-stopping-decisions)
+  took 35 s for positions 5 and 6, 116 s for all 27. It matched
+  the earlier 351 sentence measurements across one, five and nine
+  heads. [Extra voiced time](reference/qwen3-tts-guide.md#why-a-different-stop-rule-is-risky)
+  occurs on both sides of the late crossing. No stop, split or sample
+  change. Private summaries are under `build/private/qc/qwen3-priorities-dec15-01`.
+- **Korean.** The same five sentences raised alerts in joined and
+  isolated audio. All other 217 agreed. Replay `dec15-02` with
+  `trace-dec14-01`, then `endings-trace-dec14-01`, adding the two
+  influence sessions to the reading comparison. Preserve the five
+  refusals, failed reset controls and unassessed joins.
 
 ### December 15, 2026 · Ordered Qwen3 work for R400-09
 

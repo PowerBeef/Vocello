@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from qc import multimodal, store, text_influence
 from qwen3_dense import check
 from qwen3_history import EOS, distribution, draw, uniforms
 
@@ -41,6 +42,49 @@ def visits(positions: np.ndarray, widths: list[int]) -> list[dict]:
     return rows
 
 
+def influences(layout: store.Layout, names: list[str], selected: list[str]) -> dict:
+    """Match by trace contents. Trace ordinals restart in each source session."""
+    found = {}
+    for name in names:
+        folder = multimodal.session_dir(layout, name)
+        _, bound, report, vectors = text_influence.verified_vectors(layout, folder)
+        used = 0
+        for take, row, a in zip(bound["takes"], report["rows"], vectors, strict=True):
+            key = take["traceSHA256"]
+            if key not in selected:
+                continue
+            check(key not in found, "duplicate influence trace")
+            found[key] = {"language": bound["language"], "resultsSHA256": report["resultsSHA256"],
+                          "saved": row["saved"], "ranges": [s["tokensChangedRange"] for s in row["sentences"]],
+                          "tv": a}
+            used += 1
+        check(used > 0, "unused influence session")
+    check(len(selected) == len(found) and set(selected) == found.keys(), "missing or ambiguous influence trace")
+    return found
+
+
+def responses(pos: np.ndarray, widths: list[int], probe: dict, late: int | None) -> dict:
+    """Compare only the same steps. A visit need not be a spoken word or a causal dependency."""
+    tv = probe["tv"]
+    ends = np.cumsum(widths)
+    ranges = [[int(b) - n + 1, int(b) - 1] for b, n in zip(ends, widths, strict=True)]
+    check(probe["ranges"] == ranges and tv.shape == (len(widths), len(pos)), "different sentence boundaries or frames")
+    rows = []
+    for i, (width, end) in enumerate(zip(widths, ends, strict=True)):
+        mask = (pos >= end - width) & (pos < end)
+        own = tv[i, mask]
+        counts = {"frames": int(own.size), "meanTV": float(own.mean()) if own.size else None,
+                  "strongest": None, "meanLead": None}
+        if own.size and len(widths) > 1:
+            rival = np.delete(tv[:, mask], i, axis=0).max(axis=0)
+            counts.update(strongest=int((own > rival).sum()), meanLead=float((own - rival).mean()))
+        rows.append(counts)
+    split = None
+    if late is not None and 0 < late < len(pos):
+        split = {"before": tv[:, :late].mean(axis=1).tolist(), "fromLate": tv[:, late:].mean(axis=1).tolist()}
+    return {"resultsSHA256": probe["resultsSHA256"], "saved": probe["saved"], "visits": rows, "splitTV": split}
+
+
 class Reading:
     """Observe just the selected text columns. Discard attention matrices at each layer."""
 
@@ -72,7 +116,7 @@ class Reading:
             self.mass[i] = region.sum(axis=1)
             self.winner[i] = region.argmax(axis=1)
 
-    def describe(self, count: int) -> dict:
+    def describe(self, count: int, probe: dict | None = None) -> dict:
         check(count in (1, 5, 9) and np.all(self.mass <= 1.00001), "incomplete reading")
         mass = self.mass[:count]
         ok = mass >= .01
@@ -81,13 +125,16 @@ class Reading:
         j = np.arange(self.frames)
         middle = (order[np.maximum(0, available - 1) // 2, j] + order[available // 2, j]) / 2
         pos = np.where(available > count // 2, middle, np.nan)
-        return {"meanMass": float(mass.mean(dtype=np.float64)), "missing": int(np.isnan(pos).sum()),
-                "half": crossing(pos, .5 * (self.tokens - 1)), "late": crossing(pos, .9 * (self.tokens - 1)),
-                "visits": visits(pos, self.widths)}
+        late = crossing(pos, .9 * (self.tokens - 1))
+        result = {"meanMass": float(mass.mean(dtype=np.float64)), "missing": int(np.isnan(pos).sum()),
+                  "half": crossing(pos, .5 * (self.tokens - 1)), "late": late, "visits": visits(pos, self.widths)}
+        if probe is not None:
+            result["influence"] = responses(pos, self.widths, probe, late)
+        return result
 
-    def report(self, logits: np.ndarray, codes: np.ndarray, seed: int) -> dict:
+    def report(self, logits: np.ndarray, codes: np.ndarray, seed: int, probe: dict | None = None) -> dict:
         check(len(codes) == self.frames, "different reading length")
-        heads = {str(k): self.describe(k) for k in (1, 5, 9)}
+        heads = {str(k): self.describe(k, probe) for k in (1, 5, 9)}
         raw, filtered = distribution(logits, codes)
         check(np.array_equal(draw(filtered, seed), np.append(codes, EOS)), "unreproduced stop history")
         p, u = filtered[:, -1], uniforms(seed, self.frames + 1)

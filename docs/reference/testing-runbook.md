@@ -325,6 +325,23 @@ one draw to EOS. There is no re-ranking or rollout. The other draws
 and subsequent audio could change in a real generator. This check
 cannot qualify an intervention or prove whether a word was spoken.
 
+Optionally add `--influence ja-influence-dec15-01 --influence ko-influence-dec15-01`
+to the full reading replay. For a subset include only the sessions
+needed to cover it. This revalidates [saved sentence reversals](qc.md#measure-sensitivity-to-a-sentence-using-fixed-audio-codes)
+under the same lock. It joins on each trace digest and checks frame
+count, language and token ranges. Session-local ordinals can repeat.
+An unused session, missing or ambiguous match stops the comparison.
+
+Read `heads.5.influence.visits` in sentence order. On the steps assigned
+to each sentence, `meanTV` measures the effect of reversing that sentence,
+`strongest` counts strict wins over all other sentence reversals and
+`meanLead` averages the difference from the strongest alternative per
+step. Skip missing visits and leave comparisons null for a single
+sentence. `splitTV` uses **all** steps before and from a nonzero late
+crossing, including gaps. `saved` records whether marked audio matched.
+A reconstructed refusal stays refused. Neither a visit nor a strong
+response establishes that a sentence was spoken.
+
 ## Agent QA shortcuts
 
 Use [Codex setup](development-workflow.md#codex-setup-and-tool-routing) and the eight entries

@@ -12,9 +12,10 @@ from unittest.mock import patch
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from qc.store import Layout  # noqa: E402
 from qwen3_dense import attention  # noqa: E402
 from qwen3_history import EOS  # noqa: E402
-from qwen3_reading import HEADS, Reading, crossing, opportunities, sentence_widths, visits  # noqa: E402
+from qwen3_reading import HEADS, Reading, crossing, influences, opportunities, responses, sentence_widths, visits  # noqa: E402
 import qwen3_reference as reference  # noqa: E402
 
 
@@ -150,6 +151,52 @@ class ReadingTests(unittest.TestCase):
         for invalid in (p * 4, p * -1, p * 3, np.array([np.nan]), np.array([.1, .2])):
             with self.assertRaises(ValueError):
                 opportunities(invalid, u, 0)
+
+    def test_responses_use_actual_visits_and_keep_gaps_out_of_denominators(self):
+        tv = np.array([[.2, .7, .5, .6, .2], [.2, .9, .1, .3, .8], [.3, .2, .5, .4, .1]])
+        probe = {"ranges": [[1, 3], [5, 7], [9, 10]], "tv": tv, "saved": None, "resultsSHA256": "sig"}
+        pos = np.array([3.5, np.nan, 2, 4, 5])
+        out = responses(pos, [4, 4, 3], probe, 3)
+        self.assertIsNone(out["saved"])
+        a, b, c = out["visits"]
+        self.assertEqual([i["frames"] for i in (a, b, c)], [2, 2, 0])
+        self.assertAlmostEqual(a["meanTV"], .35)
+        self.assertAlmostEqual(a["meanLead"], -.05)
+        self.assertEqual((a["strongest"], b["strongest"]), (0, 1))  # Exclude ties.
+        self.assertIsNone(c["meanTV"])
+        self.assertIsNone(c["strongest"])
+        np.testing.assert_allclose(out["splitTV"]["before"], tv[:, :3].mean(axis=1))
+        np.testing.assert_allclose(out["splitTV"]["fromLate"], tv[:, 3:].mean(axis=1))
+        json.dumps(out, allow_nan=False)
+        for widths in [[3, 5, 3], [4, 4]]:
+            with self.assertRaisesRegex(ValueError, "boundaries"):
+                responses(pos, widths, probe, 3)
+        with self.assertRaisesRegex(ValueError, "boundaries"):
+            responses(pos[:4], [4, 4, 3], probe, 3)
+        one = responses(pos, [6], {**probe, "tv": tv[:1], "ranges": [[1, 5]]}, None)
+        self.assertIsNone(one["visits"][0]["strongest"])
+        self.assertIsNone(one["visits"][0]["meanLead"])
+        self.assertIsNone(one["splitTV"])
+
+    def test_influence_uses_trace_hashes_across_restarted_session_ordinals(self):
+        def load(folder):
+            keys = ["a", "b"] if folder == "ja" else ["c"]
+            bound = {"language": folder, "takes": [{"traceSHA256": k} for k in keys]}
+            report = {"resultsSHA256": folder,
+                      "rows": [{"saved": True, "sentences": [{"tokensChangedRange": [1, 4]}]} for _ in keys]}
+            return {}, bound, report, keys
+        with patch("qwen3_reading.multimodal.session_dir", side_effect=lambda _, x: x), \
+                patch("qwen3_reading.text_influence.verified_vectors", side_effect=lambda _, x: load(x)):
+            table = influences(Layout(), ["ja", "ko"], ["c", "b"])
+            self.assertEqual((table["b"]["tv"], table["c"]["language"]), ("b", "ko"))
+            for names, keys in [(["ja"], ["c"]), (["ja", "ja"], ["a"]), (["ko"], ["c", "x"]),
+                                (["ja", "ko"], ["a"]), (["ja"], ["b", "b"])]:
+                with self.assertRaises(ValueError):
+                    influences(Layout(), names, keys)
+        with patch.object(sys, "argv", ["test", "--session", "sample", "--influence", "ja"]), \
+                redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            reference.main()
+        self.assertEqual(ctx.exception.code, 2)
 
     def test_reading_only_on_dense_replay(self):
         for flags in [[], ["--dense-talker"], ["--replay"], ["--predictor-history"]]:

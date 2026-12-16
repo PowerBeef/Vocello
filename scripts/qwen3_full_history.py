@@ -121,7 +121,7 @@ def selection(count: int, indices: list[int]) -> list[int]:
 
 
 def analyze(folder: Path, model: Path, requests: list[dict], captured: list[dict], indices: list[int],
-            *, reading: bool = False) -> dict:
+            *, reading: bool = False, probes: dict | None = None) -> dict:
     check(len(requests) == len(captured), "wrong history count")
     selected = selection(len(captured), indices)
     config = store.read_json(model / "config.json")["talker_config"]
@@ -138,6 +138,8 @@ def analyze(folder: Path, model: Path, requests: list[dict], captured: list[dict
         language = request["language"]
         check(language in ("japanese", "korean") and request["cell"] == native["cell"] and
               type(request["longForm"]) is bool, "unexpected conditioning")
+        probe = None if probes is None else probes[native["traceSHA256"]]
+        check(probe is None or (reading and probe["language"] == language), "mismatched influence language")
         ids, same = vocab.chat(request["text"], trace)
         controls = [2154, 2156, config["codec_language_id"][language], 2157, config["spk_id"][request["speaker"]]]
         codes = np.asarray(trace["codes"], dtype=np.int32)
@@ -153,7 +155,7 @@ def analyze(folder: Path, model: Path, requests: list[dict], captured: list[dict
             check(digest == native[kind], "changed history logits")
             result[kind] = compare(baseline, logits, codes[:, 0], request["seed"])
             if kind == "fp16" and observer is not None:
-                result["reading"] = {**observer.report(baseline, codes[:, 0], request["seed"]),
+                result["reading"] = {**observer.report(baseline, codes[:, 0], request["seed"], probe),
                                      "denseLogitsSHA256": hashlib.sha256(logits.tobytes()).hexdigest(),
                                      "denseHiddenSHA256": hashlib.sha256(hidden.tobytes()).hexdigest()}
         rows.append({"index": i, "samePublishedIDs": same, "steps": len(logits), **result})

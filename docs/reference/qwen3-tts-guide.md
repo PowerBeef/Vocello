@@ -9,6 +9,8 @@ sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
+  - Sources/QwenVoiceCore/Metal4TokenizerSupport.swift
+  - Tests/VocelloCoreTests/Metal4HostIntegrationTests.swift
   - Sources/QwenVoiceCore/NativeInferenceBackend.swift
   - Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Contracts.swift
   - Sources/QwenVoiceBackendCore/QwenVoiceBackendCore.swift
@@ -743,6 +745,60 @@ It counts 97 ms waiting for LM tokens and 4 ms decoding the first
 timing boundaries differ from Vocello's
 [5/10, 7/14 and 10/20 delivery schedules](mimi-codec-guide.md#decode-schedule).
 Use a local control for first audio.
+
+### First use and the first chunk
+
+On a v1 tokenizer cache miss or repair, decode the vocabulary directly
+as `[String: Int]`. This avoids the intermediate Foundation dictionary and
+number conversion. Reject invalid IDs before writing a file. Keep the
+source digest, byte checksum, merge order, treatment of lines starting
+with `#`, added-token options and direct-file path. A previously verified
+cache hit skips vocabulary decoding.
+
+On the same 16 GB M6 and Xcode 27.3, three independent
+[optimized transition fixtures](telemetry-and-benchmarking.md#mac-tokenizer-transitions)
+per build used the installed CustomVoice and VoiceDesign models. Each
+started with an empty private cache. Compare medians in milliseconds.
+
+| Stage | Observations per build | `45f17d55` | `217dd150` |
+| --- | ---: | ---: | ---: |
+| First tokenizer setup | 3 | 575.1 | 395.4 |
+| Tokenizer after unload or wake | 27 | 245.5 | 244.7 |
+| Verified adjacent reuse | 24 | 3.12 | 3.12 |
+| First code from a fresh load | 3 | 1,052.2 | 879.4 |
+| First code from a warm model | 3 | 30.5 | 30.5 |
+| First code after hibernation | 3 | 53.7 | 52.2 |
+
+The tokenizer span improved by 31% across these sequential runs. All
+six derived tables had the same canonical digest. The new fixture also
+compared all 151,643 vocabulary keys by UTF-8 and ID and all 151,291
+ordered merge rows to the original inputs after timing. The 20 requests
+in each run reproduced the first four code groups and audio bits for
+their mode. Keep the slowest candidate in the results. It took 1,753 ms
+to first code with 29,603 page-ins. The other five runs recorded 291–409
+page-ins. A faster cache build cannot guarantee a faster cold request.
+
+In separate private CLI memory runs, the first Built-in Voice load took
+595 ms on control `f1c0dff9` and 424, 409 and 405 ms on `a7af4767`,
+`de393dd1` and `33a55852`. First chunks arrived at 1,304 ms versus 1,123,
+655 and 625 ms. The drop after the first candidate includes time outside
+model loading. Warm median prefill stayed close to 56, 62 and 196 ms
+for Built-in Voice, Design and Clone. All 33 requests matched the 11
+control takes by [retained comparison](telemetry-and-benchmarking.md#recheck-saved-mac-audio).
+This covers three distinct marked outputs. Every run passed the
+retention and marking checks. None measures playback latency.
+
+Peak sampled process footprint occurred during Clone. It rose from
+342.5 MiB to 363.8–366.9 MiB. Peak resident size rose from 225.2 MiB
+to 226.4–229.5 MiB. End-of-take Metal allocation on Clone stayed at
+1,814.5 MiB. Two same-executable controls with an existing verified
+cache peaked at 361.0 and 361.1 MiB around a fresh-cache run at
+365.8 MiB. All 33 outputs matched. The higher process charge was also
+present when the new decoding path never ran. Its cause remains open.
+Explicit autorelease pools at `4d4c1a0e` reproduced all 33 recordings
+but reached 368.4–368.6 MiB, so we removed them. Monitor physical
+footprint separately on a phone before drawing conclusions about
+device eligibility.
 
 ### Predictor work and gaps between submissions
 

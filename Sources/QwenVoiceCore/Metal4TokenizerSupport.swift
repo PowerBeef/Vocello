@@ -76,12 +76,8 @@ enum Metal4TokenizerLoader {
             )
         }
 
+        let hub = HubApi.shared
         func open(_ url: URL, config: URL) throws -> Metal4TokenizersAdapter {
-            try autoreleasepool { try parse(url, config: config) }
-        }
-
-        func parse(_ url: URL, config: URL) throws -> Metal4TokenizersAdapter {
-            let hub = HubApi.shared
             let tokenizerConfig = try hub.configuration(fileURL: config)
             let data = try hub.configuration(fileURL: url)
             // Upstream BPE indexes both fields of each merge without a
@@ -112,17 +108,9 @@ enum Metal4TokenizerLoader {
             try Task.checkCancellation()
             return Loaded(adapter: adapter, verified: identity, reused: false)
         }
-        // Release temporary Foundation objects from synthesis before opening
-        // the large merge and vocabulary tables, including on a repair.
-        func derivedFile(rebuilding: Bool) throws -> (url: URL, wasHit: Bool, identity: Identity) {
-            try autoreleasepool {
-                try ensureSynthesizedTokenizerJSON(
-                    in: modelDirectory, configData: configData, cacheDirectory: cacheDirectory,
-                    forceRebuild: rebuilding
-                )
-            }
-        }
-        let derived = try derivedFile(rebuilding: false)
+        let derived = try ensureSynthesizedTokenizerJSON(
+            in: modelDirectory, configData: configData, cacheDirectory: cacheDirectory
+        )
         try Task.checkCancellation()
         if derived.wasHit, let previous, previous.verified == derived.identity {
             return Loaded(adapter: previous.adapter, verified: derived.identity, reused: true)
@@ -133,7 +121,10 @@ enum Metal4TokenizerLoader {
             // Only retry a derived hit. Errors in the source model are never
             // repaired in place, and a failed fresh build cannot loop.
             try Task.checkCancellation()
-            let replacement = try derivedFile(rebuilding: true)
+            let replacement = try ensureSynthesizedTokenizerJSON(
+                in: modelDirectory, configData: configData, cacheDirectory: cacheDirectory,
+                forceRebuild: true
+            )
             do {
                 return try loadAdapter(replacement.url, identity: replacement.identity)
             } catch {
@@ -172,7 +163,7 @@ enum Metal4TokenizerLoader {
         in modelDirectory: URL,
         configData: Data,
         cacheDirectory: URL,
-        forceRebuild: Bool
+        forceRebuild: Bool = false
     ) throws -> (url: URL, wasHit: Bool, identity: Identity) {
         let vocabURL = modelDirectory.appendingPathComponent("vocab.json")
         let mergesURL = modelDirectory.appendingPathComponent("merges.txt")

@@ -18,7 +18,7 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### December 15, 2026 · Items 1–5 checked, item 6 next
+### December 15, 2026 · Items 1–6 checked, item 7 next
 
 The [CI run](https://github.com/PowerBeef/Vocello/actions/runs/49671142583)
 on `8143e3b2` passed all required jobs. The website check was skipped.
@@ -43,8 +43,17 @@ builds and all five Qwen3 captures intact. Do not repeat the cleanup.
   on the four selected French takes. Keep the enrollment policy.
 - **Predictor.** The [submission gaps](reference/qwen3-tts-guide.md#predictor-work-and-gaps-between-submissions)
   agree across four instrumented 11-take runs. Keep the 15 passes in
-  one submission. Check prefill and cold tokenizer setup next. The
-  Mac has Xcode 27.3 and Swift 6.4.4. CI still pins 27.2 and 6.4.2.
+  one submission.
+- **First use.** [Direct vocabulary decoding](reference/qwen3-tts-guide.md#first-use-and-the-first-chunk)
+  at `217dd150` reduced median cold tokenizer setup from 575 to 395 ms.
+  Control fixtures `5470gTZg`, `wIeVtE04`, `huEx7ixw` and candidate
+  `x0BPCKUg`, `qUBmJ9rl`, `2blQvl7B` matched the v1 recipe. All 33
+  ordinary CLI outputs matched. Keep the measured increase in Clone
+  process footprint visible. The cache-hit controls and rejected
+  autorelease pools are recorded with the timings.
+- **Next.** Check actual history use against capacity, growth and the
+  cost of holding multiple slots without discarding any context.
+  The Mac has Xcode 27.3 and Swift 6.4.4. CI still pins 27.2 and 6.4.2.
   Do not issue a synthetic receipt for a different toolchain.
 
 ### December 15, 2026 · Ordered Qwen3 work for R400-09

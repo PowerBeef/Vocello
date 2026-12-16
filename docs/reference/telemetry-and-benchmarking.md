@@ -7,6 +7,8 @@ sourceOfTruth:
   - Sources/QwenVoiceCore/NativeTelemetrySampler.swift
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
   - Sources/QwenVoiceCore/Metal4MemoryAllocatorBackend.swift
+  - Sources/QwenVoiceCore/Metal4TokenizerSupport.swift
+  - Tests/VocelloCoreTests/Metal4HostIntegrationTests.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
   - scripts/lib/trace_intervals.py
   - scripts/macos_test.sh
@@ -701,6 +703,8 @@ for that test alone. The runner checks host availability and refuses a mixed fil
 The test checks one matching journal row per attempt, complete receipt equality with the engine
 and the retained rejection digest. Keep all fixture files local. This is a diagnostic regression check.
 
+#### Mac tokenizer transitions
+
 The ordinary CLI speech matrix forces an unload before each cold cell.
 It cannot demonstrate reuse between two live models. For this separate Mac
 check, point `VOCELLO_TEST_BENCH_FIXTURE` at a fresh ignored directory with
@@ -721,11 +725,12 @@ The next sixteen counterbalance explicit unloads and uninterrupted switches.
 Every take checks four generated groups and unmarked decoder samples
 against the first result for that mode. The clock starts at actor load.
 It excludes product validation, marking and playback. After timing, the test
-also checks every legacy merge in the derived tokenizer against the original
-Unicode scalar rule. The check covers the installed table. The ordinary host
-tests cover malformed fields, non-ASCII text and repair of a malformed cache
-with a matching checksum. These measurements do not qualify performance or
-output quality for release.
+checks every vocabulary key by UTF-8 and token ID against the original
+Foundation parser. It compares the full ordered merge table to the source
+lines and checks the legacy Unicode scalar rule. The ordinary host tests
+cover malformed IDs, Unicode escapes and repair of a malformed cache with
+a matching checksum. See the [first-use comparison](qwen3-tts-guide.md#first-use-and-the-first-chunk).
+These measurements do not qualify performance or output quality for release.
 
 #### Mac batch comparison
 

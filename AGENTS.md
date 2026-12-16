@@ -71,13 +71,10 @@ version. `config/roadmap.json` and `config/roadmap-archive.json` own work (`road
 
 ## Architecture
 
-- **Targets** (`project.yml`, 16 targets, Release-only, macOS/iOS 26.0, Swift 6, strict memory
-  safety, `NonisolatedNonsendingByDefault`, `InferIsolatedConformances`, `MemberImportVisibility`,
-  warnings-as-errors except `VocelloiOSPurchaseUITests`): `QwenVoice`, `VocelloiOS` (`QVoiceiOS`),
-  `VocelloCLI`; `VocelloMetal4Shaders` AOT shader bundle (`default.metallib`); 6 static frameworks
-  (`QwenVoiceBackendCore`, `QwenVoiceCore`, `VocelloSharedPolicies`, `VocelloiOSPolicies`,
-  `VocelloDesktopCore`, `VocelloCLICore`); 2 unit-test and 4 XCUITest bundles
-  (`docs/ARCHITECTURE.md` §1).
+- **Build.** See [the 16 targets](docs/ARCHITECTURE.md) and `project.yml`.
+  Use Release, macOS/iOS 26.0, Swift 6, strict memory safety,
+  `NonisolatedNonsendingByDefault`, `InferIsolatedConformances`, `MemberImportVisibility`
+  and warnings-as-errors except in `VocelloiOSPurchaseUITests`.
 - **Layering:** `QwenVoiceBackendCore` ← `QwenVoiceCore` ← {`VocelloSharedPolicies`,
   `VocelloiOSPolicies`} ← hosts (`VocelloiOSPolicies` links only `VocelloiOS`, `VocelloCoreTests`,
   `VocelloiOSLogicTests`, zero link on macOS/CLI; `VocelloDesktopCore` ← `VocelloCLICore` ← CLI).
@@ -113,12 +110,12 @@ version. `config/roadmap.json` and `config/roadmap-archive.json` own work (`road
   Check `gate` separately from reports. Preserve exits `0` assessed pass, `1` fail, `2` error,
   `3` warn and `4` `NOT_ASSESSED`. Section results cannot qualify a join or whole file.
   RF-72 v1 Gemini receipts are historical. Keep advisory v2 outside Fast QC and `SCORING_SOURCES`.
-  For [local review](docs/reference/qc.md#local-review-loop) and
-  [Mac comparisons](docs/reference/qc.md#acoustic-phoneme-comparison),
-  [replay saved evidence first](docs/reference/qc.md#choose-the-smallest-audio-check).
-  [Qwen3 CPU replay](docs/reference/testing-runbook.md#repeat-only-the-cpu-checks) checks old runs.
-  These checks are optional. Keep [reserved texts](docs/reference/qc.md#reserve-new-text-before-scoring)
-  out of development draws. Block personal audio.
+  [Replay saved evidence first](docs/reference/qc.md#choose-the-smallest-audio-check).
+  Inspect gaps with `scripts/dev.sh qc report --run RUN --inputs`.
+  [Voice controls](docs/reference/voice-controls.md), [conversion checks](docs/reference/qwen3-tts-guide.md)
+  and [CPU replay](docs/reference/testing-runbook.md#repeat-only-the-cpu-checks) are optional.
+  Block personal audio. Keep confirmation recordings and [reserved texts](docs/reference/qc.md#reserve-new-text-before-scoring)
+  out of development draws. Never train on evaluation material.
   Codex judgments cannot replace [receipts](docs/reference/tooling-and-evidence.md).
   Never count automated judgments as human listening. Regenerate every candidate take.
   [Reuse scores](docs/reference/qc.md#exact-metal-4-comparisons) only for verified exact matches.
@@ -169,10 +166,9 @@ scripts/dev.sh triage RUN_DIR --json
 scripts/dev.sh triage RUN_DIR --screenshots --json    # one-based positions and gaps
 ```
 
-Full tooling requires Python 3.11+. `scripts/select_python.py` and hooks retain 3.9 bootstrap
-compatibility. `scripts/dev.sh` selects an installed interpreter and prefers project-local
-Pyright when present. In a checkout, direct `vocello bench` also selects one interpreter
-for its summary, delivery and history helpers. QC runners use separate hash-locked environments in
+Use Python 3.11+ for tooling. Keep `scripts/select_python.py` and hooks compatible with 3.9.
+`scripts/dev.sh` prefers project-local Pyright. In a checkout, `vocello bench` selects one
+interpreter for all helpers. QC runners use separate hash-locked environments in
 `build/cache/qc/runtimes/locked/`. A lock or target change invalidates matching cache hits.
 Read [the refresh procedure](docs/reference/qc.md#models-and-runtimes) before a dependency change.
 

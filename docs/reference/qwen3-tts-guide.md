@@ -169,8 +169,8 @@ safetensors files in the ignored research area.
 ```sh
 PYTHON="$(python3 scripts/select_python.py)"
 QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_export.py --source PRIVATE --session PROBE probe
-QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_export.py --source PRIVATE --session PACK --arithmetic METHOD export
-QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_export.py --source PRIVATE --session PACK --arithmetic METHOD replay
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_export.py --source PRIVATE --session PACK --arithmetic away export
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_export.py --source PRIVATE --session PACK --arithmetic away replay
 QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_precision.py --source PRIVATE --transport PACK --session CHECK
 QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_supervision.py --source PRIVATE --session LABELS
 QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_supervision.py --source PRIVATE --session DRY --transport PACK
@@ -180,7 +180,12 @@ QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_supervision.py --source PRIVATE --ses
 
 Probe a fixed sample under each arithmetic variant of the
 [MLX affine conversion](https://github.com/ml-explore/mlx/blob/main/mlx/ops.cpp).
-Use one documented method for the entire export. Recreate each mixed layout,
+The December 16 reconstruction used `away` for all three files.
+It uses division and rounds halfway cases away from zero when computing
+the zero point and codes. The command's default, `division`, uses
+nearest-even rounding. Supply the original method on replay. For a
+different source, check the probe before selecting a method for the
+entire export. Recreate each mixed layout,
 transpose the 38 Base speaker convolutions, and verify tensor contents,
 reconstructed file hashes, tokenizer files and generation settings. The
 export and replay commands return 1 for any differing weight file and 2
@@ -343,6 +348,42 @@ comparison even when the maximum logit difference is small. Replay
 rechecks the saved optimized test receipts and CPU calculations without
 Xcode. No speech, activation, sampler change or product qualification
 follows. Native latency, iPhone memory and quality remain separate.
+
+### When a training trial is worth running
+
+The synthetic optimizer check verifies numerical plumbing. It supplies
+no training speech. Keep the three parents separate. The proposed first
+trial uses CustomVoice only if each training example matches its intended
+Built-in identity. Keep a private record of the source revision, hashes,
+speaker permissions, permitted use, storage and deletion terms, planned
+processing location and all parent transformations. Neither a model
+license nor a similar-sounding recording establishes a speaker match.
+
+1. Reproduce a narrow error on fresh development text with two independent
+   measurement families. Check the prompt, labels, inputs, decoding and
+   [measurement controls](voice-controls.md) first. If a small logic
+   change can explain the result, test it before proposing training.
+2. For Built-in, plan separate targeted and retention examples for all
+   nine voices across ten languages. Preserve neutral and instructed
+   delivery. Never substitute another voice to fill an empty cell.
+   Exclude the public QC recordings, earlier test takes, reserved text
+   and audio whose required permissions are missing.
+3. Keep text families and recordings disjoint across training, tuning
+   and confirmation. For a later Design trial, hold out descriptions
+   and combinations of traits. For Base, hold out speakers and compare
+   both Clone routes on the same sources. An identity improvement and
+   a wording loss must stay visible together.
+4. Agree on the data, compute and cost limit before a run. The initial
+   proposal is rank eight on CustomVoice query and value matrices,
+   checking the first 25 updates and stopping at two epochs or 250
+   updates, whichever comes first. This is an experiment proposal.
+   A numerical success gives no authorization to train on recordings.
+5. Compare the original, reconstruction and resulting export separately.
+   Register the [paired screen](qc.md#paired-screens-for-a-change-that-alters-samples)
+   and repeatability measurement before changing samples. Require the
+   intended benefit on fresh free-running speech and acceptable results
+   in each preserved cell. Missing evidence stays open. Keep device
+   memory, speed, marking, stability and release checks separate.
 
 ### Training and what it predicts about failure
 

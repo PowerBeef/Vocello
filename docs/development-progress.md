@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-15
+reviewed: 2026-12-16
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,6 +17,165 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
 through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every checkpoint before them.
 
 ## Resume now
+
+### December 16, 2026 · Optional Mac voice controls and Qwen3 preparation
+
+`R400-09` stays in qualification. Public 3.2.1 is unchanged. Keep 4.0.0
+build 37 unpublished. No new model, release decision, production inference
+change or QC threshold follows from these studies. The results cannot
+establish MLX parity, pronunciation in every language or listener preference.
+
+- **Start with the evidence.** See [the short checks](reference/qc.md#choose-the-smallest-audio-check)
+  and [the separate research guide](reference/voice-controls.md). Inspect
+  missing inputs with `qc report --run RUN --inputs`. Of 114 absent pause
+  excerpts, 109 had a gap below the excerpt length and five had no gap.
+  Nineteen Mandarin warnings had both language labels correct. Preserve
+  the warnings and unavailable measurements.
+- **Korean long takes.** Both word recognizers flagged the same 17 of 424
+  sentences on joined and isolated audio, in six of 21 projects. The
+  bounded phone checks document section and seam behavior. Keep both earlier
+  whole-file errors. The retained `9d33` gate still exits 2. Recheck only the relevant retained evidence.
+- **Three modes.** The main Mac study attempted 620 requests across all
+  30 language and mode combinations. It delivered 611 files with 502
+  distinct PCM digests. Three refusals and six missing references remain.
+  Both recognizers matched the intended wording on 307 deliveries and
+  both had large discrepancies on 13. These are diagnostic counts.
+  The Japanese extended reading remains open. Seven studies in total
+  delivered 1,563 of 1,624 requests with 1,454 distinct waveforms.
+  Adding a transcript increased speaker similarity in 31 of 34 Clone pairs,
+  with five exact wording losses and one gain.
+- **Measurement limits.** Fresh Japanese and Russian public controls
+  supplement the original eight languages without updating calibration.
+  On a separate eight-language speaker check, 275 of 279 recordings
+  ranked the enrolled speaker first. Removing that speaker produced
+  21 false accepts among 279 queries with eight alternatives.
+  Requiring both speaker models to agree reduced this to 11 on those
+  rivals. With equal development risk across all rival sets, agreement
+  performed worse. Keep the second opinion diagnostic.
+  Keep the accent, naturalness and subtle delivery questions open.
+- **Korean references for French and Italian.** The [recording replication](reference/voice-controls.md#change-the-recording-of-the-same-korean-script)
+  retained eight of twelve new recordings under the original reference
+  rule. It delivered 96 distinct signals. Keep the 48 missing items. A
+  transcript raised speaker similarity on 47 of 48 pairs. Agreement with
+  both word recognizers changed from 22/24 to 1/24 in French and from
+  16/24 to 11/24 in Italian. The targets reuse three scripts per
+  language. Explicit language hints for recognition reduced large French
+  discrepancies from ten to four. They restored no exact matches. The two
+  phone models picked the target passage from eight choices on all 96
+  deliveries. This does not certify the words a listener would hear.
+- **Voice direction.** In a balanced high and low comparison, 12 of 53
+  Built-in pairs with two exact readings moved down by at least one
+  semitone instead. On Design, ordering the two requirements differently
+  could change both the voice and delivery. Only four of 16 complete
+  groups showed both effects consistently above the order effect.
+  Keep pace, localized density, lexical tone, regional speech cues and
+  voice identity separate.
+- **Short diagnostic.** On `618716a4`, [rotation 1](reference/voice-controls.md#run-a-short-rotation)
+  took 12 min 7 s for 115 requests on this Mac. The separate report
+  replay took six seconds. It reproduced all 16 targeted large
+  discrepancies and three refusals. The 108 comparable deliveries
+  matched the corresponding original PCM. Four used different
+  references. Keep `dec16-rotation-02` and its parents. The first
+  planning attempt stopped before generation on an older CLI receipt.
+  The mixture is intentionally biased toward prior problems. Keep
+  the iPhone and release checks separate.
+- **Save and reuse.** On `d102330a` the [isolated Mac app check](reference/macos-testing.md#explicit-xcuitest-lanes)
+  generated a Design take, accepted the short-reference warning, saved
+  it, relaunched and generated a different Clone take. The saved WAV
+  matched byte for byte. The automatic reference transcript and both
+  output transcripts matched their normalized scripts. This is one
+  workflow check. Keep the earlier sheet-selection failure.
+- **Marked words.** The [annotated study](reference/voice-controls.md#check-pitch-accent-and-stress-with-marked-natural-speech)
+  added 909 Japanese and 598 English evaluation recordings. A method
+  chosen on separate speakers and forms matched the marked alternative
+  on 79.1% in Japanese and 83.9% in English, averaged over 12 and seven
+  forms. English reached 89.0% on six forms when the query sentence
+  differed from both examples. These are separate closed choices.
+  With the query times hidden, both estimated boundaries fell within
+  40 ms on 805/909 Japanese and 522/598 English clips. On the separate
+  probe subset, the other speakers' votes matched 205/227 and 128/158
+  labels, respectively. This uses a bank of known readings. The
+  denominators include 10 ties and 12 unsupported English examples.
+- **Generated words.** All 128 requests on `bcf33884` produced
+  distinct audio. The automatic comparison preferred both intended
+  readings in 28/32 English pairs. No Japanese pair met the transcript
+  requirement for both sides. Treat every Japanese pair as unassessed.
+  Two Built-in takes exceeded six seconds. At −50 dBFS one had
+  8.96 s of activity in 13.76 s, the other 5.06 s under that level
+  in 7.36 s. Neither supported a full double reading on both phone
+  models. No automatic trimming.
+- **Recognizers on the same text.** Ten speakers per language read the
+  32 sentences. Both recognizers matched 152/160 English recordings
+  and 101/160 Japanese recordings. On the same scripts with four synthetic
+  paths, the counts were 62/64 and 14/64. Each recognizer returned the same text
+  for both sides of 17/80 recorded Japanese contrasts. In those same
+  17 contrasts, the acoustic comparison favored both marked readings.
+  All six large Japanese discrepancies occurred on generated audio.
+  None repeated on two public speakers for either side of its contrast.
+  With the [dictionary comparison](reference/voice-controls.md#check-the-recognizers-on-the-same-natural-sentences)
+  both Japanese transcripts matched the script in kana on 146/160
+  recorded and 23/64 generated readings. This accounts for 45 of 59
+  recorded discrepancies and nine of 50 generated ones. Seven of eight
+  contrasts had identical kana for the two scripts. Keep the original
+  results. Dictionary agreement cannot establish pitch accent.
+- **Known omissions.** On 89 assembled sets, the joint alignment
+  localized 87 two-passage deletions at the half-cost setting. The
+  existing single-passage check localized one. That gain did not
+  extend to substitution. Searching the entire sequence with two
+  recognizers located 204 of 224 constructed replacements on separate
+  public recordings.
+  [Language-specific phone limits](reference/voice-controls.md#look-for-a-passage-anywhere-in-the-recording)
+  improved exact identification of intact Korean groups from 0/23
+  to 19/23 but hurt English, from 23/23 to 12/23. The same pattern
+  appeared on assembled files (Korean 0/9 to 9/9, English 9/9 to 1/9).
+  Keep both rule sets diagnostic.
+  On the long Korean projects, all four tracks indicated absence on
+  15/17 word alerts, disagreed on one and found support on one. On
+  the other 407, none had unanimous absence and 26 had mixed evidence.
+  This narrows the review list. It cannot prove an omission.
+- **Qwen3.** The [reconstruction](reference/qwen3-tts-guide.md#reconstruct-the-unchanged-parent-before-testing-any-update)
+  matched all three hybrid weight files byte for byte. The fixed
+  Japanese and Korean histories reproduced the native FP32 control's
+  11,236 draws. At other positions in those same 27 histories, storing
+  the predictor's five value matrices at Q8 instead of Q4 brought top
+  code disagreements with the BF16 parent from 840 to 738 of 1,620
+  at a packed weight cost of 2.5 MiB per parent. This is a numerical
+  comparison with no generation, speed or resident memory claim.
+  Four 25-step synthetic exercises reproduced their original outputs.
+  Two stopped at the requested point. Keeping separate FP16 factors
+  preserved the intended activation changes more closely but recovered
+  only one extra code on one exercise. No candidate was trained on
+  speech, packed for distribution or installed in a product.
+
+**Next on the Mac.** Replay only the affected control from this
+[guide](reference/voice-controls.md#before-running-a-command). The
+retained source name is `voice-engineering-dec16-01`. For example,
+after checking the workers and the host, use the following to verify
+the short study without a build or generation.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --rotation 1 \
+  --source voice-engineering-dec16-01 --session dec16-rotation-02 --step report --stage voices
+```
+
+Keep the supporting sessions and their input recordings together.
+The names below omit the common `dec16-` prefix.
+
+| Follow-up | Retained sessions |
+| --- | --- |
+| Main, short and combined directions | `voices-02`, `short-01`, `register-01`, `combined-01`, `accents-01` |
+| Source language, recordings and target alignment | `crossed-01`, `references-01`, `hinted-01`, `positions-01` |
+| Public controls and placement | `fleurs-01`, `sounds-01`, `public-losses-01`, `passage-loss-01`, `relative-public-01`, `relative-joined-01` |
+| Long Korean `9d33` | `ko-span-03`, `omissions-01`, `subsets-01`, `relative-korean-01` |
+| Speaker and word measurements | `verifier-01`, `all-rivals-01`, `prosodic-01`, `abx-01`, `word-time-01`, `word-panel-01`, `word-text-01` |
+| Reconstruction and numeric exercises | `export-01`, `native-a-01`, `native-d-01`, `sensitivity-01`, `options-01`, `teacher-02` through `05`, `factors-02` through `05` |
+
+Prioritize the French cross-language wording loss, Japanese reading
+length and Korean passages on independent material. Require a
+[registered comparison](reference/qc.md#paired-screens-for-a-change-that-alters-samples)
+before a sample change. No qualifying matched training corpus was
+identified. See the [trial criteria](reference/qwen3-tts-guide.md#when-a-training-trial-is-worth-running).
+Avoid further downloads, training or release actions without authorization.
 
 ### December 15, 2026 · Mac Clone peak reduced
 
@@ -40,8 +199,9 @@ No iOS memory policy, weights, sampling or QC thresholds changed.
   exposed two Linux tests that depended on directory order. The follow-up
   uses explicit fixtures and [runs the full host suite](reference/development-workflow.md#daily-loop)
   when a changed test file declares no class, including mixed edits.
-  Verify `CI required` on the [main push](https://github.com/PowerBeef/Vocello/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
-  for the exact commit. The earlier green run below covers only `8143e3b2`.
+  [CI required passed](https://github.com/PowerBeef/Vocello/actions/runs/49713914496)
+  on `b8dc6823`. The macOS, iOS and website jobs were skipped.
+  Later local commits need their own CI after an authorized push.
   Public 3.2.1 remains current. The 4.0.0 build 37 candidate is unpublished.
 - **Next.** Keep `R400-09` in qualification. Arrange a [wireless window](reference/ios-device-testing.md#wireless-testing-and-benchmarking)
   to check process footprint on the paired iPhone. The Mac memory change is

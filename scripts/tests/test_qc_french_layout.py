@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 import quality_screen as screen
-from qc import french_checks as checks, french_layout as layout, french_reading, store, voice_plan
+from qc import french_checks as checks, french_layout as layout, french_reading, reading_screen, store, voice_plan
 from qc.review_contract import MultimodalError
 
 
@@ -42,6 +42,15 @@ def fixture():
 
 
 class FrenchLayoutTests(unittest.TestCase):
+    def test_archived_arms_cannot_generate(self):
+        bundle = {"plan": {"draws": [], "picks": {}}, "pins": {}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            for arm in ("control", "candidate"):
+                with self.assertRaises(MultimodalError):
+                    reading_screen._arm(store.Layout(), root, "head", bundle, {}, arm, create=True, replay={})
+            self.assertEqual(list(root.iterdir()), [])
+
     def test_structural_change_and_negative_controls(self):
         inputs = fixture()
         self.assertTrue(layout.evaluate(*inputs)["investigateFurther"])

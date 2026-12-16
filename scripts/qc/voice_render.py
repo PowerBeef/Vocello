@@ -116,9 +116,8 @@ def render(layout: store.Layout, folder: Path, stage: str, draws: list[dict], he
     env = {k: v for k, v in os.environ.items() if not k.startswith(screen.PASS_THROUGH_PREFIXES)}
     if diagnostics is not None:
         # Record per-generation receipts for the registered reading controls.
-        from qc import french_layout
-        check(diagnostics in ({}, french_layout.TRACE, french_layout.TRACE | french_layout.ALTERNATE))
-        env.update({"QWENVOICE_DEBUG": "1", **diagnostics})
+        check(diagnostics == {})
+        env["QWENVOICE_DEBUG"] = "1"
     enrolled: dict[str, dict] = {}
     by_id = {r["id"]: r for r in draws}
     population = [r for r in draws if r["stage"] == stage]

@@ -1001,28 +1001,6 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
 
     // MARK: - sumCodecEmbeddings (Fused & Unfused Mixed-Dtype, > 32 Frames) + Prompt Assembler Ground Truth
 
-    #if os(macOS)
-    func testInterleavedClonePaddingAndSurplusText() throws {
-        let codec: [Float] = [10, 11, 20, 21, 30, 31]
-        let pad: [Float] = [-4, -5]
-        let text: [Float] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-        for n in [2, 3, 5] {
-            var head: [Float] = [80, 81]
-            let remaining = try Metal4Qwen3PromptAssembler.overlayCloneRows(
-                into: &head, text: Array(text.prefix(2 * n)), codec: codec, pad: pad
-            )
-            let expected: [Float] = [80, 81, 11, 13, 23, 25] + (n < 3 ? [26, 26] : [35, 37])
-            XCTAssertEqual(head, expected)
-            XCTAssertEqual(remaining, n > 3 ? [[7, 8], [9, 10]] : [pad])
-        }
-        var empty: [Float] = []
-        XCTAssertThrowsError(try Metal4Qwen3PromptAssembler.overlayCloneRows(
-            into: &empty, text: [1], codec: codec, pad: pad
-        ))
-        XCTAssertTrue(empty.isEmpty)
-    }
-    #endif
-
     func testSumCodecEmbeddingsFusedAndMixedDtypeAndPromptAssemblerModes() throws {
         let runtime = try requireMetal4Runtime()
         let fusedURL = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: true, seed: Self.talkerSeed)
@@ -1231,30 +1209,6 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         // 6b. Repeated ICL conditioning hits prefix cache with 0-ULP bit-identical embeddings,
         // and clears cleanly on clearPrefixCache().
         let iclPrompt = Metal4Qwen3VoiceClonePrompt(speakerEmbedding: spk, refCodes: ref3Codes, refFrameCount: 3, refText: "Ref", iclMode: true)
-        #if os(macOS)
-        let interleaved = try assembler.assembleVoiceClone(
-            text: "Hi", language: "english", prompt: iclPrompt, interleaveCloneText: true
-        )
-        let words = try (refTextIDs + tgtTextIDs).map { try textRow($0) } + [ttsEos]
-        let codes = [codecBos] + (0 ..< 3).map { Array(ref3ExpectedSum[($0 * hidden) ..< (($0 + 1) * hidden)]) }
-        var mixed = Array(expectedXVec.dropLast())
-        for (row, code) in codes.enumerated() {
-            mixed.append(addRows(row < words.count ? words[row] : ttsPad, code))
-        }
-        let deferred = words.count > codes.count ? Array(words.dropFirst(codes.count)) : [ttsPad]
-        XCTAssertFalse(interleaved.prefixCacheHit)
-        XCTAssertEqual(interleaved.seqLen, mixed.count)
-        XCTAssertEqual(interleaved.refCodes, ref3Codes)
-        XCTAssertEqual(interleaved.refFrameCount, 3)
-        XCTAssertEqual(interleaved.targetTokenCount, icl.targetTokenCount)
-        assertVectorsEqual(interleaved.inputEmbeddings, mixed.flatMap { $0 }, context: "overlaid ICL")
-        assertVectorsEqual(interleaved.trailingTextEmbeddings.flatMap { $0 }, deferred.flatMap { $0 }, context: "remaining ICL")
-        XCTAssertEqual(try assembler.assembleVoiceClone(
-            text: "Hi", language: "english", prompt: .init(speakerEmbedding: spk, iclMode: false),
-            interleaveCloneText: true
-        ), xvec)
-        #endif
-
         let iclHit = try assembler.assembleVoiceClone(text: "Hi", language: "english", prompt: iclPrompt)
         XCTAssertTrue(iclHit.prefixCacheHit, "Repeated VoiceClone ICL conditioning must hit prefix cache")
         XCTAssertEqual(iclHit.inputEmbeddings, icl.inputEmbeddings, "Cached ICL prompt embeddings must be 0-ULP bit-identical to uncached")

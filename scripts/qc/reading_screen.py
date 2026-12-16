@@ -76,7 +76,9 @@ def _arm(layout: store.Layout, folder: Path, head: str, bundle: dict, originals:
     stage = "reuse"
     overrides = {}
     if name in ("candidate", "control"):
-        pins = _pins(layout, head, plan["rule"]) if create else store.read_json(target)["pins"]
+        # Keep the recordings and trace checks after retiring the temporary native diagnostic.
+        check(not create)
+        pins = store.read_json(target)["pins"]
         check(pins["machine"] == bundle["pins"]["machine"]
               and pins["build"]["shadersSHA256"] == bundle["pins"]["build"]["shadersSHA256"]
               and pins["build"]["commit"] != bundle["pins"]["build"]["commit"])
@@ -140,7 +142,7 @@ def analyze(layout: store.Layout, source: str, short: str, session: str, step: s
             verify: str | None = None, record: bool = False) -> dict:
     folder = multimodal.session_dir(layout, session)
     path = folder / "plan.json"
-    check(step in ("plan", *ARMS, "report", *french_layout.STEPS)
+    check(step in ("plan", *ARMS, "report", "compare")
           and path.absolute() == path.resolve() and session != short)
     rule = store.read_json(layout.root / "config/quality-screens.json")["diagnostics"]["french-clone"]
     check(rule["recorded"] and rule["requiresSelfTest"] is True and rule["seedSet"] != rule["noiseSeedSet"])
@@ -165,16 +167,13 @@ def analyze(layout: store.Layout, source: str, short: str, session: str, step: s
             if name == step:
                 break
         result = compare(rule, arms)
-        if step in french_layout.STEPS:
+        if step == "compare":
             check(result["floor"]["investigate"])
-            control = _arm(layout, folder, head, saved, originals, "control", create=step == "control", replay=replay)
-            matched = french_layout.control_matches(arms["base"]["bindings"], control["bindings"])
-            if step == "control":
-                return {"matched": matched, "takes": len(control["bindings"]), "neverGates": True}
-            check(matched)
+            control = _arm(layout, folder, head, saved, originals, "control", create=False, replay=replay)
+            check(french_layout.control_matches(arms["base"]["bindings"], control["bindings"]))
             arms["control"] = control
-            arms["candidate"] = _arm(layout, folder, head, saved, originals, "candidate", create=step == "candidate",
-                                     replay=replay, control=control)
+            arms["candidate"] = _arm(layout, folder, head, saved, originals, "candidate", create=False, replay=replay,
+                                     control=control)
             result = compare(rule, arms)
             result["layout"] = french_layout.evaluate(rule, plan["draws"], arms, result["floor"])
             replay.pop("noise")

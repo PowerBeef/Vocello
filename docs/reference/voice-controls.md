@@ -4,6 +4,7 @@ owner: release-qa
 reviewed: 2026-12-16
 summary: Optional local voice and speech experiments for the Mac, with known changes, synthetic generation and cache replay.
 sourceOfTruth:
+  - config/quality-screens.json
   - scripts/qc.py
   - scripts/qc/speech_cache.py
   - scripts/qc/review_reserve.py
@@ -63,6 +64,11 @@ sourceOfTruth:
   - scripts/qc/combined_design.py
   - scripts/qc/voice_matrix.py
   - scripts/qc/crossed_clone.py
+  - scripts/qc/fresh_text.py
+  - scripts/qc/french_reading.py
+  - scripts/qc/french_layout.py
+  - scripts/qc/french_checks.py
+  - scripts/qc/reading_screen.py
   - scripts/qc/clone_repeats.py
   - scripts/qc/clone_language.py
   - scripts/qc/language_probe.py
@@ -1468,6 +1474,64 @@ Keep every selected text even if its artificial control fails. The
 speed contrast tests specificity on each passage. Count exact text
 and paired directions separately. A direction on deliberately selected
 material cannot certify an accent on arbitrary speech.
+
+### Check the French Clone wording loss on new text
+
+Use a completed short-reference study, a clean optimized CLI and
+`diagnostics.french-clone` in `config/quality-screens.json`. Draw eight
+unseen French sentences from the pinned local text source. Exclude the
+published pool, the entire reserve frame and overlaps with earlier
+manifests. Freeze that history before generation. Each text has two
+profiles, French and Korean synthetic sources, and two Clone routes.
+Use the same seed within each comparison. The source contrast also
+changes the reference script and recording. The 16 pairs for a source
+share eight texts and two reference recordings.
+
+```sh
+vocello_french_reading() {
+  QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls reading --source PRIVATE \
+    --short SHORT --session NEW "$@"
+}
+vocello_french_reading --step plan
+vocello_french_reading --step base
+vocello_french_reading --step repeat
+vocello_french_reading --step noise
+vocello_french_reading --step report
+```
+
+Replay only the report on an existing study. The identical repeat
+must recover all 64 waveform digests, prepared inputs and outcomes.
+Recheck both recognizers on the second seed set. For an optional
+second opinion on a complete study, add `--verify CHECK --record`
+to the report once, then omit `--record` on replay. This requires
+the local speaker verifier and recognition environments. It tests
+both speaker scores, the effect of an explicit French hint on both
+recognizers, and aligned word and phone changes over all optimal
+alignments. The hint has no access to the expected transcript. Two
+Korean reference clips serve as negative controls. Count them as
+two recordings even when evaluated against all eight targets.
+
+The extra layout was temporary. To recheck the retained experiment
+and both verification models without regeneration, use the archived
+study names below. The last argument binds a separate verification
+to these two arms. It cannot be interchanged with a base and noise check.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls reading \
+  --source voice-engineering-dec16-01 --short dec16-short-01 \
+  --session dec16-fr-01 --step compare --verify dec16-fr-check-01
+```
+
+At `19206e71`, traces first reproduced the original 64 outputs.
+On the second pass, all 32 audio-only controls stayed identical.
+The other 32 changed to the registered prefill length of reference
+frames plus ten. With Korean references, exact agreement rose
+from 1/16 to 9/16 and large discrepancies fell from 11 to zero.
+The median paired change in speaker similarity was −0.079 against
+a loss limit of 0.020. Both speaker models scored 11 of 16 pairs
+lower. Keep the rejection. The Mac and iOS production path is
+unchanged. See the [checkpoint](../development-progress.md#resume-now)
+for results and the separate QC decisions.
 
 ### Compare Clone routes on fresh target passages
 

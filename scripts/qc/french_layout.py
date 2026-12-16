@@ -1,4 +1,4 @@
-"""Mac prompt-layout probe. Even a favorable result here cannot adopt a production change."""
+"""Verify the archived Mac layout probe. These keys describe previous receipts only."""
 from __future__ import annotations
 
 import hashlib
@@ -10,7 +10,6 @@ from qc.speech_cache import check
 
 ALTERNATE = {"QWENVOICE_ICL_LAYOUT": "interleaved"}
 TRACE = {screen.parity.SWITCH: "1"}
-STEPS = ("control", "candidate", "compare")
 
 
 def trace(notes: dict, digest: str, switches: dict) -> dict:

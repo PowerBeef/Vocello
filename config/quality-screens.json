@@ -3,6 +3,23 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "korean-selective": {
+      "name": "korean-selective",
+      "version": 1,
+      "recorded": "2026-12-16",
+      "parent": "038bef9e7d69f6fea4000bf18aa832c989363dd5b5d7092f8e3979357f350c35",
+      "sentencesSHA256": "7a104d12da09e27ee263222f5a96c46581a2c6a8b51d905781b4dea8f89b3b65",
+      "question": "Can one fresh reading of an affected first section recover the missed Korean ending while keeping the original second section?",
+      "driver": "quality_screen.run_long_form_arm",
+      "requiresSelfTest": true,
+      "target": [6, 7],
+      "followUp": [2, 4],
+      "short": {"QWENVOICE_LONG_FORM_DELIVERY_BUDGET": "100"},
+      "selection": "Use the eight korean-passages requests by zero-based index. Retain refusal 0. Require two consecutive first-section sentence alerts at identical positions in the joined and isolated scans and no second-section alert. Keep 1, 3 and 5 unchanged. No retry on any refusal.",
+      "controls": "Reproduce both target projects twice at 300 before the test. Use absolute differences between those two default seeds for alert count and each recognizer's normalized edit rate. Use the same project seed and only the original first section text at 100. Repeat every successful alternate for PCM identity. Preserve the original files. Never search seeds or use a refused fragment.",
+      "assembly": "Use the native two-part rejoin fixture. Rebuild the originals and verify PCM. Pair each new first section with its original second source. Other-seed suffixes are diagnostic controls only. Verify the watermark grid, accounted frame ranges and unchanged second-section samples after the leading trim and fade.",
+      "decision": "Stop on a refusal, failed repeat, invalid assembly or Fast QC failure. Require both targets to clear the affected joined and isolated alerts, no new joined alert, both recognizers better on each and mean gains beyond default seed drift. Only then try followUp in order with the same repeat checks. Record warnings, pace, joins, and speaker similarity including four-second lower tails. Any wording loss, voice or timing concern or incomplete coverage blocks promotion. Diagnostic only. No automatic replacement."
+    },
     "korean-compact": {
       "name": "korean-compact",
       "version": 1,

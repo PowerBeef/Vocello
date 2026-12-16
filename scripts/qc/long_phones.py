@@ -1,0 +1,262 @@
+"""Recheck Korean project audio with bounded, overlapping CTC windows.
+
+This is an independent measurement of window sensitivity. Never synthesize a
+whole-file runner result, recompute a gate or silently omit a project.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+import wave
+
+import numpy as np
+
+import quality_screen as screen
+from qc import evidence, features, korean_content, lanes, long_form_spans, models, multimodal
+from qc import phones, project_evidence, review_coverage, speech_support, store
+from qc.multimodal_audio import read_wav_mono_float
+from qc.speech_cache import Cache, check, identity, locked
+
+RATE = 24_000
+HOP = RATE // 50
+GRID = 16 * HOP
+CONTEXT = 4 * RATE
+ASR = ("asrA", "asrB")
+ROLES = korean_content.ROLES
+
+
+@dataclass(frozen=True)
+class Window:
+    start: int
+    end: int
+    first: int
+    stop: int
+
+    @property
+    def seconds(self) -> float:
+        return (self.end - self.start) / RATE
+
+
+def windows(total: int, pauses: tuple[tuple[int, int], ...]) -> tuple[list[Window], list[Window]]:
+    """Own CTC frame starts once. Split only inside verified inserted silence.
+
+    Align input offsets to both the 20 ms clock and a coarser 320 ms
+    subsampling grid. Do not add a final blank to compensate for valid convolutions.
+    """
+    check(1 < len(pauses) <= 32 and pauses[-1][1] == total and pauses[-1][0] <= total)
+    edges = [0]
+    for left, right in pauses[:-1]:
+        cut = ((left + right) // 2 + HOP // 2) // HOP * HOP
+        check(edges[-1] < left < cut < right < total)
+        edges.append(cut)
+    check(edges[-1] < pauses[-1][0])
+    edges.append(total)
+    sections, joins = [], []
+    for a, b in zip(edges, edges[1:]):
+        start = max(0, (a - CONTEXT) // GRID * GRID)
+        end = min(total, b + CONTEXT)
+        check(0 < end - start <= korean_content.MAX_FRAMES)
+        sections.append(Window(start, end, a, b))
+        if a:
+            check(start <= a - CONTEXT and total >= a + CONTEXT and b - a > CONTEXT)
+            joins.append(Window(start, a + CONTEXT, a - RATE, a + RATE))
+    return sections, joins
+
+
+def _sources(layout: store.Layout, run: str, cache: Cache) -> tuple[list[dict], dict]:
+    review_coverage._private_run(layout, run)
+    folder = layout.runs / run
+    docs = {n: store.sha256_file(folder / n) for n in ("takes.json", "flags.json", "features.json")}
+    flags, _, _, current, effective = lanes._load_run(layout, run, "korean-projects")
+    check(current and flags["assessment"]["runnerFailures"] == []
+          and not str(effective.get("reason", "")).startswith("stale")
+          and all(e["detector"] == "content.phoneme" and e["reason"] == "missing-inputs" for e in flags["errors"]))
+    for role, runner in cache.runners.items():
+        recorded = flags["modelIdentities"][role]
+        check(recorded["available"] is True and all(recorded[k] == v for k, v in runner.items()))
+    sources = store.load_takes(folder / "takes.json")["takes"]
+    check(bool(sources))
+    for row in sources:
+        path = Path(row["audio"])
+        check(row["language"] == "korean" and row["cell"] == "long-form" and row["mode"] == "custom"
+              and row["finishReason"] == "eos" and not row.get("control") and not row.get("reference")
+              and path.absolute() == path.resolve() and path.is_relative_to(layout.private.resolve())
+              and store.audio_sha256(path) == row["audioSHA256"])
+    return sources, docs
+
+
+def _plan(folder: Path, rows: list[dict], *, create: bool) -> list[dict]:
+    plans = []
+    for i, row in enumerate(rows):
+        path = Path(row["audio"])
+        saved = project_evidence.read_saved(path)
+        check(saved.snapshot["source"] == "assembly")
+        spans = long_form_spans.bind(saved.document["plan"], row["text"], "korean", row["seed"], saved)
+        pauses = long_form_spans.verify_assembly(saved, path)
+        frames = saved.document["assembly"]["outputFrameCount"]
+        sections, joins = windows(frames, pauses)
+        check(len(spans) == len(sections))
+        cuts = []
+        for j, window in enumerate(sections + joins):
+            tag = f"window-{i}-{j}"
+            clip = folder / (tag + ".wav")
+            korean_content._slice(path, window.start, window.end, clip, create=create)
+            take = {"audio": str(clip), "audioSHA256": store.audio_sha256(clip), "language": "korean",
+                    "token": store.take_token(folder.name, tag), "takeID": tag}
+            cuts.append((window, take))
+        plans.append({"row": row, "frames": frames, "pauses": pauses, "sections": cuts[:len(sections)],
+                      "joins": cuts[len(sections):], "assembly": identity(saved.snapshot)})
+    return plans
+
+def _decode(scores: np.ndarray, vocab: list[str]) -> list[str]:
+    return [item["phone"] for item in phones.ctc_greedy(scores, vocab, HOP / RATE)]
+
+
+def _contrast(first: np.ndarray, other: np.ndarray, vocab: list[str]) -> dict:
+    """Separate changes of frame alignment from changes of emitted IPA."""
+    check(len(first) == len(other) > 0)
+    a, b = _decode(first, vocab), _decode(other, vocab)
+    return {"frames": len(first), "differentFrames": int(np.count_nonzero(first.argmax(1) != other.argmax(1))),
+            "firstPhones": len(a), "secondPhones": len(b), "edits": screen.edit_distance(a, b)}
+
+
+def _combine(sections: list[tuple[Window, np.ndarray]], total: int) -> np.ndarray:
+    blocks, cursor = [], 0
+    for w, scores in sections:
+        check(w.first == cursor and w.start % GRID == 0 and w.first % HOP == 0
+              and (w.stop == total or w.stop % HOP == 0)
+              and 0 <= w.start <= w.first < w.stop <= w.end <= total)
+        low = (w.first - w.start) // HOP
+        high = len(scores) if w.stop == total else (w.stop - w.start) // HOP
+        check(low < high <= len(scores))
+        blocks.append(scores[low:high])
+        cursor = w.stop
+    check(cursor == total)
+    result = np.concatenate(blocks)
+    check(abs(len(result) * HOP - total) <= 2 * HOP)
+    return result
+
+
+def _track(layout: store.Layout, cache: Cache, role: str, plan: dict, expected: list[str]) -> tuple[dict, dict]:
+    vocab: list[str] = []
+    bindings = []
+
+    def read(w: Window, item: dict) -> np.ndarray:
+        check(store.audio_sha256(item["audio"]) == item["audioSHA256"])
+        output = cache.read(item, w.seconds, roles=(role,))[role]
+        post, details = evidence.load_posteriors(layout, cache.runners[role]["id"], item["audioSHA256"], output)
+        if post is None:
+            raise ValueError("missing posterior evidence")
+        scores = post["logprobs"]
+        check(post["frameSeconds"] == output["frameSeconds"] == HOP / RATE and output["frames"] == len(scores)
+              and abs(w.end - w.start - HOP * len(scores)) <= 2 * HOP
+              and not output.get("truncated") and np.isfinite(scores.max(axis=1)).all().item()
+              and isinstance(output["phones"], list))
+        if not vocab:
+            vocab.extend(post["vocab"])
+        check(vocab == post["vocab"] and len(set(vocab)) == len(vocab))
+        # The runner decodes float32 before serializing float16. Ties can move.
+        decoded = _decode(scores, vocab)
+        original = [entry["phone"] for entry in output["phones"]]
+        bindings.append({"pcm": item["audioSHA256"], "posterior": details["sha256"],
+                         "bounds": [w.start, w.end, w.first, w.stop],
+                         "roundTripSamePhones": original == decoded})
+        return scores
+
+    frames = plan["frames"]
+    sections = [(w, read(w, item)) for w, item in plan["sections"]]
+    scores = _combine(sections, frames)
+    contrasts = []
+    for j, (w, item) in enumerate(plan["joins"]):
+        a, b = w.first // HOP, w.stop // HOP
+        center = scores[a:b]
+        own = read(w, item)
+        offset = w.start // HOP
+        seam = _contrast(center, own[a - offset:b - offset], vocab)
+        (prior, x), (following, y) = sections[j:j + 2]
+        p, q = prior.start // HOP, following.start // HOP
+        seam["context"] = _contrast(x[a - p:b - p], y[a - q:b - q], vocab)
+        contrasts.append(seam)
+    baseline = None
+    if frames <= korean_content.MAX_FRAMES:
+        whole = read(Window(0, frames, 0, frames), plan["row"])
+        baseline = _contrast(whole, scores, vocab)
+    track = {"phones": phones.ctc_greedy(scores, vocab, HOP / RATE),
+             "frames": len(scores), "frameSeconds": HOP / RATE}
+    check(speech_support.track(track, frames / RATE) is not None)
+    heard = phones.normalize([v["phone"] for v in track["phones"]], language="korean")
+    stats = {"bindings": bindings, "seams": contrasts, "againstWhole": baseline,
+             "expected": len(expected), "heard": len(heard), "broadEdits": screen.edit_distance(expected, heard),
+             "frames": len(scores), "remainingSamples": frames - HOP * len(scores)}
+    return track, stats
+
+
+def _review(layout: store.Layout, cache: Cache, plan: dict) -> dict:
+    row = plan["row"]
+    expected, _ = features.expected_phones(row, {}, layout, {})
+    if not expected:
+        raise ValueError("missing cached Korean reading")
+    broad = phones.normalize(expected, language="korean")
+    outputs = cache.read(row, plan["frames"] / RATE, roles=ASR)
+    details = {}
+    for role in ROLES:
+        outputs[role], details[role] = _track(layout, cache, role, plan, broad)
+    pcm, rate = read_wav_mono_float(row["audio"])
+    check(rate == RATE and len(pcm) == plan["frames"])
+    support = speech_support.assess(row["text"], "korean", pcm, rate, outputs, pauses=plan["pauses"])
+    check(support["content"]["joint"] is not None)
+    return {"audio": row["audioSHA256"], "assembly": plan["assembly"], "frames": plan["frames"],
+            "expectedSHA256": identity(expected), "roles": details, "support": support}
+
+def _summary(records: list[dict]) -> dict:
+    counts = {}
+    for role in ROLES:
+        tracks = [r["roles"][role] for r in records]
+        seams = [s for t in tracks for s in t["seams"]]
+        baselines = [t["againstWhole"] for t in tracks if t["againstWhole"] is not None]
+        counts[role] = {"wholeControls": len(baselines), "controlPhones": sum(b["firstPhones"] for b in baselines),
+                        "controlEdits": sum(b["edits"] for b in baselines),
+                        "differentSeamPhones": sum(s["edits"] > 0 for s in seams),
+                        "differentContextPhones": sum(s["context"]["edits"] > 0 for s in seams),
+                        "float16Disagreements": sum(not b["roundTripSamePhones"] for t in tracks for b in t["bindings"]),
+                        "scriptPhones": sum(t["expected"] for t in tracks),
+                        "broadEdits": sum(t["broadEdits"] for t in tracks)}
+    return {"neverGates": True, "wholeFileQualification": "NOT_ASSESSED", "projects": len(records),
+            "seams": sum(len(r["roles"][ROLES[0]]["seams"]) for r in records),
+            "terminal": dict(Counter(r["support"]["terminalReview"] for r in records)), "tracks": counts}
+
+
+def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False) -> dict:
+    folder = multimodal.session_dir(layout, session)
+    target = folder / "long-phones.json"
+    with locked(layout, operation="long-phones" if fill else "cache-only") as head:
+        check(folder.resolve() == folder.absolute() and not target.is_symlink())
+        cache = Cache(layout, roles=ASR + ROLES)
+        rows, docs = _sources(layout, run, cache)
+        check(not any(store.model_uses_variant(cache.evaluators[k]) for k in ROLES))
+        if fill:
+            check(all(r["status"] == "ok" for r in models.verify_models(layout, [cache.evaluators[k] for k in ROLES])))
+            folder.mkdir(mode=0o700, exist_ok=False)
+        else:
+            check(target.is_file())
+        try:
+            plans = _plan(folder, rows, create=fill)
+        except (wave.Error, EOFError) as error:
+            raise ValueError("invalid project waveform") from error
+        counts = {}
+        if fill:
+            controls = [p["row"] for p in plans if p["frames"] <= korean_content.MAX_FRAMES]
+            clips = [item for p in plans for _, item in p["sections"] + p["joins"]]
+            counts = korean_content._evaluate(layout, cache, ROLES, controls + clips)
+        records = [_review(layout, cache, plan) for plan in plans]
+        check(docs == _sources(layout, run, cache)[1])
+        result = {"schema": "vocello.qc.long-phones/1", "models": cache.runners, "sourceSHA256": docs,
+                  "cacheSHA256": identity(cache.digests), "neverGates": True, "records": records,
+                  "summary": _summary(records)}
+        if fill:
+            store.write_json_atomic(target, {"commit": head, "analysis": result, "runnerCounts": counts})
+        else:
+            check(identity(store.read_json(target)["analysis"]) == identity(result))
+    return result["summary"] | {"runnerCounts": counts}

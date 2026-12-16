@@ -8,7 +8,7 @@
     python3 scripts/qc.py controls build|report
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
-    python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|korean-sections|korean-rejoin|korean-panel|speech-trace|text-influence|japanese-timing|japanese-pitch|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
+    python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|long-phones|korean-sections|korean-rejoin|korean-panel|speech-trace|text-influence|japanese-timing|japanese-pitch|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
 
 Exit codes: 0 success (gate: pass), 1 failure (gate: fail), 2 error or usage,
 3 gate warn, 4 gate not assessed (coverage-v2). See docs/reference/qc.md.
@@ -243,11 +243,16 @@ def coverage_summary(layout: Layout, report: dict) -> dict:
 def cmd_report(args: argparse.Namespace, layout: Layout) -> int:
     from qc import lanes
     try:
+        if args.inputs:
+            from qc import input_report, runtime
+            with runtime.run_lock(layout):
+                _print_json(input_report.inspect(layout, args.run))
+            return EXIT_OK
         value = lanes.report(layout, args.run)
         if args.summary:
             value = coverage_summary(layout, value)
-    except (ValueError, OSError, KeyError, TypeError, AttributeError) as error:
-        message = "unreadable or incomplete retained evidence" if args.summary else str(error)
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError) as error:
+        message = "unreadable or incomplete retained evidence" if args.summary or args.inputs else str(error)
         print(f"qc report: {message}", file=sys.stderr)
         return EXIT_ERROR
     if args.summary or args.json:
@@ -469,6 +474,10 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             from qc import korean_rejoin
             _print_json(korean_rejoin.run(layout, args.session, args.control, args.step,
                                           voice_content=args.voice_content, audit_cuts=args.audit_cuts))
+            return EXIT_OK
+        if args.action == "long-phones":
+            from qc import long_phones
+            _print_json(long_phones.analyze(layout, args.run, args.session, fill=args.fill_missing))
             return EXIT_OK
         if args.action == "korean-content":
             from qc import korean_content
@@ -719,7 +728,10 @@ def build_parser() -> argparse.ArgumentParser:
     report = commands.add_parser("report", help="inspect retained coverage and local phonetic/fidelity evidence")
     report.add_argument("--run", required=True)
     report.add_argument("--json", action="store_true")
-    report.add_argument("--summary", action="store_true",
+    view = report.add_mutually_exclusive_group()
+    view.add_argument("--inputs", action="store_true",
+                      help="retained input gaps and matching cache records by role, aggregate JSON only")
+    view.add_argument("--summary", action="store_true",
                         help="aggregate JSON only, omitting take IDs, paths and private diagnostics")
     report.set_defaults(handler=cmd_report)
 
@@ -841,6 +853,10 @@ def build_parser() -> argparse.ArgumentParser:
     block = mm_actions.add_parser("korean-block", help="bind every Korean terminal and the joined ASR scores")
     block.add_argument("--control", required=True, help="private name containing blocks 40 and 50")
     block.add_argument("--record", action="store_true", help="save one immutable local replay")
+    long_phones = mm_actions.add_parser("long-phones", help="measure CTC window effects on joined Korean projects")
+    long_phones.add_argument("--run", required=True, help="retained korean-projects run")
+    long_phones.add_argument("--session", required=True)
+    long_phones.add_argument("--fill-missing", action="store_true", help="new private session with both recognizers")
     content = mm_actions.add_parser("korean-content", help="check joined content within the phone models' limits")
     content.add_argument("--control", required=True, help="same verified source as korean-block")
     content.add_argument("--session", required=True)

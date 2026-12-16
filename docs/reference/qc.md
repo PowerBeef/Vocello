@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-15
+reviewed: 2026-12-16
 summary: Offline QC v2 coverage and calibration, RF-57 paired and exact Metal 4 screens, and separate RF-72 advisory evidence.
 sourceOfTruth:
   - scripts/qc.py
@@ -16,6 +16,8 @@ sourceOfTruth:
   - scripts/qc/review_cost.py
   - scripts/qc/review_shortcut.py
   - scripts/qc/review_coverage.py
+  - scripts/qc/input_report.py
+  - scripts/qc/long_phones.py
   - scripts/qc/review_panel.py
   - scripts/qc/listen.py
   - scripts/qc/listener/index.html
@@ -663,6 +665,46 @@ The `lanes` map of `config/qc/detectors.json` names each lane's roles. `run` run
 **Spoken content.** The language lanes' two families are Qwen3-ASR (`asrA`, family `qwen3-asr`) and Whisper large-v3 (`asrB`, family `whisper`). Both transcribe a take with neither its script nor its language, so a take in the wrong language fails the language channel. The two must meet each take's outcome on both channels (`lib.language_metrics.qc_take_verdict`); the negative control, a pinned hint over a script in another language, is a language control. The publisher re-scores every transcript, and language records carry the `qcQwen3Asr*` and `qcWhisper*` take metrics (language measurement version 6).
 
 **Clone fidelity.** `qc.fidelity` reads the run's results per take: the register shift from the reference (signed semitones) on the frames where FCPE and SwiftF0 agree, through `qc.pitch.summarize`, and the ReDimNet2+ similarity of the whole take and of its least similar window to the reference embedding.
+
+## Explain missing measurements
+
+Use `scripts/dev.sh qc report --run RUN --inputs` before rerunning models.
+It separates the immutable runner counts from the **current** cache. An
+output record means the record looks usable and any expected phone archive
+exists. It does not verify the archive contents. A cached length error,
+an absent record and an outdated runner each need different follow-up.
+Current runs also show incomplete measurements separately from missing
+calibration. `qualifiedPauseExcerptGaps` counts the subset with a qualified
+boundary. A short or absent gap cannot supply a 400 ms excerpt. A language
+warning with both labels matching still needs independent examination.
+These observations cannot change a scoring identity, stop reason or gate.
+
+### Check recognizer windows on a Korean project
+
+For a retained `korean-projects` run, use the following commands from a clean
+checkpoint after checking worker ownership. The first requires both phone
+models and their locked environments. Omit `--fill-missing` for cache replay.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal long-phones --run RUN --session NEW --fill-missing
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal long-phones --run RUN --session NEW
+```
+
+The diagnostic checks delivered Korean Built-in projects with an EOS stop,
+retained transcription and reading, unchanged source ranges and verified
+assembly. It copies the original PCM into overlapping windows. The two
+recognizers also see each join in isolation and any complete take up to
+120 seconds. An oversized section with context stops the study. Each
+20 ms frame belongs to one section, with a single CTC decode across the
+planned silences. Differences between raw phone strings and changes to
+frame timing are separate. Check float16 round-trip disagreements because
+the archives hold lower precision than the original model decisions.
+The comparison rebinds those observed archive bytes on replay.
+
+Keep original errors and the whole-file gate. Overlap, whole controls and
+the joint transcript and terminal checks can locate problems. They cannot
+qualify pronunciation, a join or a delivered file. A zero command exit
+only means the diagnostic ran.
 
 ## Choose the smallest audio check
 

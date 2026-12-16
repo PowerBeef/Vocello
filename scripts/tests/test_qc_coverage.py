@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-from qc import assessment, detectors, features, fidelity, forensics, lanes, store
+from qc import assessment, detectors, features, fidelity, forensics, input_report, lanes, store
 
 
 class CoverageTests(unittest.TestCase):
@@ -120,6 +120,88 @@ class CoverageTests(unittest.TestCase):
             self.assertNotIn("clone-test", out.getvalue())
             self.assertNotIn("token", out.getvalue())
             self.assertEqual(before, {f.name: f.read_bytes() for f in directory.iterdir()})
+
+    def test_input_inventory_separates_recorded_and_current_results(self):
+        flags = self.qualified()
+        folder = self.write(flags)
+        manifest = store.load_takes(folder / "takes.json")
+        events = []
+        for i, take in enumerate(manifest["takes"]):
+            take.update(audioSHA256=str(i) * 64, text="private-text")
+            events.append(dict(token=take["token"], audioSHA256=take["audioSHA256"],
+                               durationSeconds=120 + i))
+        store.write_json_atomic(folder / "takes.json", manifest)
+        store.write_json_atomic(folder / "events.json", dict(run="clone-test", takes=events,
+                                                            scoringSHA256=flags["scoringSHA256"]))
+        primary, secondary = (self.config["models"][k] for k in ("phones", "phonesB"))
+        for name, digit, err in ((secondary, "1", "audio-too-long"), (primary, "1", "private-error")):
+            store.write_result(self.layout.results_dir(name), model=name, runner_sha="test-runner",
+                               audio_sha=digit * 64, variant=None, duration_seconds=121, error=err)
+        before = {f.name: f.read_bytes() for f in folder.iterdir()}
+        with self.runners():
+            value = input_report.inspect(self.layout, "clone-test")
+            self.assertTrue(value["neverGates"])
+            self.assertEqual(value["roles"]["phonesB"]["currentCache"], {"lengthError": 1, "absent": 1})
+            self.assertFalse(value["roles"]["phonesB"]["scheduled"])
+            self.assertEqual(value["currentPhonePairs"], [
+                {"duration": "overLimit", "phones": "otherError", "phonesB": "lengthError", "count": 1},
+                {"duration": "withinLimit", "phones": "absent", "phonesB": "absent", "count": 1}])
+            self.assertNotIn("private-", json.dumps(value))
+            self.assertEqual(before, {f.name: f.read_bytes() for f in folder.iterdir()})
+        with self.runners("later"):
+            stale = input_report.inspect(self.layout, "clone-test")
+            self.assertEqual(stale["roles"]["phonesB"]["currentCache"]["stale"], 1)
+            self.assertNotIn("languageChecks", stale)
+        events[1]["audioSHA256"] = "a" * 64
+        store.write_json_atomic(folder / "events.json", dict(run="clone-test", takes=events,
+                                                            scoringSHA256=flags["scoringSHA256"]))
+        with self.runners(), self.assertRaises(ValueError):
+            input_report.inspect(self.layout, "clone-test")
+
+    def test_input_inventory_rejects_changed_keys_and_incomplete_outputs(self):
+        model = {"id": "phones.demo", "variant": True}
+        take = {"audioSHA256": "a" * 64, "text": "private-input"}
+        key = store.take_variant(model, take)
+        path = store.write_result(self.layout.results_dir(model["id"]), model=model["id"], runner_sha="current",
+                                  audio_sha=take["audioSHA256"], variant=key, duration_seconds=1, outputs={"phones": []})
+        def status(**updates):
+            return input_report._record(self.layout, model, dict(take, **updates), "current")[0]
+        self.assertEqual(status(), "missingPhoneArtifact")
+        self.assertEqual(status(text="changed"), "absent")
+        store.write_json_atomic(path, dict(store.read_json(path), error="private-contradiction"))
+        self.assertEqual(status(), "malformed")
+        with self.assertRaises(ValueError):
+            status(audioSHA256="../private")
+        path.unlink()
+        path.symlink_to(self.layout.root / "private")
+        with self.assertRaises(ValueError):
+            status()
+
+    def test_short_voicing_is_not_full_coverage_even_when_features_exist(self):
+        fields = self.baseline() | {"pitch.agreeing_seconds": features.feature(.01)}
+        for detector in self.config["detectors"]:
+            if detector["id"] == "prosody.pitch":
+                fields.update({f["name"]: features.feature(.01) for f in detector["features"]})
+        item = {"qualification": "qualified", "inputStatus": "partial", "required": True,
+                "missingFeatures": ["pitch.reference_agreeing_seconds"],
+                "reasons": ["missing-pitch-coverage", "insufficient-agreeing-voiced-duration"]}
+        result = input_report._observations({"a": {"features": fields}}, {
+            "a": {"assessment": {"prosody.pitch": item}}}, {"a": {}}, self.config)
+        self.assertEqual(result["insufficientVoicedDuration"], 1)
+        self.assertEqual(result["featureAndCalibrationStatus"], {"partial/qualified": 1})
+        self.assertEqual(result["requiredFeaturesMissing"], {"pitch.reference_agreeing_seconds": 1})
+
+    def test_language_conflict_is_a_report_only_observation(self):
+        key = "asr.language_mismatch_min"
+        row = {"language": "chinese", "assessment": {"language.wrong": {"decision": "warn"}}}
+        fields = {key: features.feature(.000005), "asr.script_mismatch_min": features.feature(0)}
+        outputs = {"asrA": {"language": "zh"}, "asrB": {"language": "chinese"}}
+        ref = {"features": {key: [0, .000004]}}
+        check = input_report._disagreement(outputs, row, fields, ref)
+        self.assertEqual(check["aboveLanguageRangeWithZeroScriptMismatch"], 1)
+        self.assertEqual(row["assessment"]["language.wrong"]["decision"], "warn")
+        outputs.pop("asrB")
+        self.assertNotIn("bothMatchDespiteFlag", input_report._disagreement(outputs, row, fields, ref))
 
     def test_missing_clone_inputs_are_not_assessed_not_pass(self):
         flags = self.score(self.baseline())

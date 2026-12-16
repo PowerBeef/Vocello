@@ -1,0 +1,86 @@
+"""Local project diagnostics must retain all frames and keep omissions visible."""
+from __future__ import annotations
+
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from qc import long_phones as lp, store
+from qc.review_contract import MultimodalError
+
+
+class LongPhonesTests(unittest.TestCase):
+    def setUp(self):
+        self.total = lp.RATE * 130 + 51
+        self.pauses = ((lp.RATE * 60 + 123, lp.RATE * 60 + 7323), (self.total, self.total))
+        self.sections, self.joins = lp.windows(self.total, self.pauses)
+
+    def test_each_frame_owned_once_even_with_valid_convolution_tails(self):
+        values = np.arange(self.total // lp.HOP - 1)[:, None]
+        def cut(w):
+            self.assertLessEqual(w.end - w.start, 120 * lp.RATE)
+            self.assertEqual(w.start % lp.GRID, 0)
+            return values[w.start // lp.HOP:w.end // lp.HOP - 1]
+        self.assertEqual(self.sections[-1].end, self.total)
+        self.assertEqual(len(self.joins), 1)
+        join = self.joins[0]
+        self.assertLess(join.first, self.pauses[0][0])
+        self.assertGreater(join.stop, self.pauses[0][1])
+        chunks = [(w, cut(w)) for w in self.sections]
+        np.testing.assert_array_equal(lp._combine(chunks, self.total), values)
+        for bad in (chunks[:-1], chunks[::-1], chunks * 2, [(self.sections[0], values[:500]), chunks[1]]):
+            with self.assertRaises(MultimodalError):
+                lp._combine(bad, self.total)
+
+    def test_overlap_cannot_duplicate_a_repeated_ctc_symbol(self):
+        values = np.tile([0., -4., -4.], (self.total // lp.HOP - 1, 1))
+        center = self.sections[0].stop // lp.HOP
+        values[center - 2:center + 2, 1] = 1
+        vocab = ["<blk>", "a", "b"]
+        chunks = [(w, values[w.start // lp.HOP:w.end // lp.HOP]) for w in self.sections]
+        scores = lp._combine(chunks, self.total)
+        self.assertEqual(lp._decode(scores, vocab), ["a"])
+        changed = scores.copy()
+        changed[center, 2] = 2
+        result = lp._contrast(scores, changed, vocab)
+        self.assertEqual((result["differentFrames"], result["edits"]), (1, 2))
+        with self.assertRaises(MultimodalError):
+            lp._contrast(scores, scores[:-1], vocab)
+
+    def test_over_cap_unsplittable_or_unverified_boundaries_stop_the_study(self):
+        for pauses in (((0, 0), self.pauses[1]), ((120 * lp.RATE, 121 * lp.RATE), self.pauses[1]),
+                       ((lp.RATE * 60, lp.RATE * 60 + 5), self.pauses[1]), self.pauses[:1],
+                       (self.pauses[0], (self.total - 1, self.total - 1))):
+            with self.assertRaises(MultimodalError):
+                lp.windows(self.total, pauses)
+
+    def test_scoring_only_submits_new_bounded_clips_and_short_controls(self):
+        with tempfile.TemporaryDirectory() as home:
+            layout = store.Layout(Path(home).resolve())
+            session = "safe-project"
+            lp.multimodal.multimodal_root(layout).mkdir(parents=True)
+            rows = [{"takeID": "long"}, {"takeID": "short"}]
+            plans = [{"row": rows[i], "frames": frames, "sections": [(None, {"takeID": str(i)})],
+                      "joins": [(None, {"takeID": "j" + str(i)})]} for i, frames in enumerate(
+                          (self.total, 120 * lp.RATE))]
+            with (patch.object(lp, "locked") as lease, patch.object(lp, "Cache") as cache,
+                  patch.object(lp, "_sources", return_value=(rows, {})), patch.object(lp, "_plan", return_value=plans),
+                  patch.object(lp.models, "verify_models", return_value=[{"status": "ok"}]),
+                  patch.object(lp.store, "model_uses_variant", return_value=False),
+                  patch.object(lp.korean_content, "_evaluate", return_value={}) as evaluate,
+                  patch.object(lp, "_review", return_value={}), patch.object(lp, "_summary", return_value={})):
+                lease.return_value.__enter__.return_value = "a" * 40
+                cache.return_value.runners = {}
+                cache.return_value.digests = {}
+                lp.analyze(layout, "run", session, fill=True)
+                self.assertEqual([v["takeID"] for v in evaluate.call_args.args[-1]], ["short", "0", "j0", "1", "j1"])
+                lp.analyze(layout, "run", session)
+                evaluate.assert_called_once()
+                cache.return_value.digests = {"changed": "posterior"}
+                with self.assertRaises(MultimodalError):
+                    lp.analyze(layout, "run", session)
+                with self.assertRaises(FileExistsError):
+                    lp.analyze(layout, "run", session, fill=True)

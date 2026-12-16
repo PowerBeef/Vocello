@@ -22,6 +22,10 @@ sourceOfTruth:
   - scripts/qc/delivery.py
   - scripts/qc/speech_controls.py
   - scripts/qc/linguistics.py
+  - scripts/qc/voice_plan.py
+  - scripts/qc/voice_render.py
+  - scripts/qc/voice_measure.py
+  - scripts/qc/voice_matrix.py
   - scripts/qc/hint_controls.py
   - scripts/qc/instruments.py
   - scripts/qc/review_panel.py
@@ -819,6 +823,45 @@ The FLEURS portion also identifies each alert's strongest contributing feature.
 QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls hints --fleurs DONE --session NEW --record
 QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls hints --fleurs DONE --session NEW
 ```
+
+### Compare the three shipping voice paths in development
+
+This one-time local study requires a clean checkpoint, a quiet Mac with no
+workers, all three catalog models, the pinned private synthetic brief set and
+the locked evaluators. It excludes personal voices, confirmation samples
+and the prospective draw. Use only the existing calibration script pool. A
+fresh checkout alone cannot recreate the private brief set.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/build.sh cli-optimized
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --source PRIVATE --session NEW --step plan
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --source PRIVATE --session NEW --step collect --stage references
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --source PRIVATE --session NEW --step collect --stage reuse
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --source PRIVATE --session NEW --step collect --stage voices
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --source PRIVATE --session NEW --step report --stage voices
+```
+
+Keep the plan, all attempts and any incomplete stage. Use `--step score` only
+when rendering finished and no scoring files exist yet. Report rechecks earlier
+stages and their measurement inputs without synthesizing. Keep every refusal,
+missing reference and evaluator gap. Use a fresh session and a recorded reason
+for another collection. Keep output private and clear of training.
+
+1. Render 60 Design references with two profiles and three scripts in each
+   language. Use only synthetic outputs from this session. Enrollment uses its
+   own CLI library. The app's Save Take workflow needs separate UI validation.
+2. Attempt 80 reuse cases. Test both same-language and cross-language Clone,
+   with matched audio-only and transcript-backed conditions where possible.
+   The first eligible candidate in the fixed order with dual normalized ASR
+   agreement supplies the conditioning script. Record that selection bias.
+   This is machine evidence only. Withhold the transcript route if none qualify.
+3. Request 370 Built-in and 110 additional Design takes. Rotate speaker,
+   script length and instruction. Compare neutral, explicit instruction and
+   Auto. Use another script for identity ranking, require all rivals, and check
+   20 fixed-seed repeats separately. Directional analyses require dual-exact
+   words on both sides. Report register in semitones, elapsed pace change in
+   percent, level and periodicity as proxies. Never equate a positive proxy with
+   good delivery. No automatic judgment of accent authenticity or naturalness.
 
 ## Choose the smallest audio check
 

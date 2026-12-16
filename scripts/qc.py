@@ -5,7 +5,7 @@
     python3 scripts/qc.py runtimes setup|verify
     python3 scripts/qc.py label sample|serve|export
     python3 scripts/qc.py run | gate | report | queue | listen | calibrate | fit | eval | norms
-    python3 scripts/qc.py controls build|report|fleurs|instruments|speech|linguistics|hints
+    python3 scripts/qc.py controls build|report|fleurs|instruments|speech|linguistics|hints|voices
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
     python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|long-phones|korean-sections|korean-rejoin|korean-panel|speech-trace|text-influence|japanese-timing|japanese-pitch|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
@@ -408,10 +408,13 @@ def cmd_norms(args: argparse.Namespace, layout: Layout) -> int:
 def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
     from qc import controls
 
-    if args.action in ("fleurs", "instruments", "speech", "linguistics", "hints"):
+    if args.action in ("fleurs", "instruments", "speech", "linguistics", "hints", "voices"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
-            if args.action == "hints":
+            if args.action == "voices":
+                from qc import voice_matrix
+                result = voice_matrix.analyze(layout, args.source, args.session, args.step, args.stage)
+            elif args.action == "hints":
                 result = hint_controls.analyze(layout, args.fleurs, args.session, create=args.record)
             elif args.action == "linguistics":
                 result = linguistics.analyze(layout, args.session, fill=args.fill_missing)
@@ -846,6 +849,11 @@ def build_parser() -> argparse.ArgumentParser:
     linguistics = control_actions.add_parser("linguistics", help="pinned Mandarin and Italian control contrasts")
     linguistics.add_argument("--session", required=True)
     linguistics.add_argument("--fill-missing", action="store_true", help="new private session")
+    voices = control_actions.add_parser("voices", help="diagnostic-only product study with synthetic references")
+    voices.add_argument("--session", required=True)
+    voices.add_argument("--source", required=True, help="private folder holding the pinned synthetic brief set")
+    voices.add_argument("--step", required=True, choices=("plan", "collect", "score", "report"))
+    voices.add_argument("--stage", choices=("references", "reuse", "voices"))
     hints = control_actions.add_parser("hints", help="cache-only speech control check with all target languages")
     hints.add_argument("--session", required=True)
     hints.add_argument("--fleurs", required=True, help="completed controls fleurs session")

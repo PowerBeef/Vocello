@@ -1,0 +1,124 @@
+"""Fixed development draw for local Built-in, Design and synthetic Clone comparisons."""
+from __future__ import annotations
+
+from collections import Counter
+from typing import Any
+
+import quality_screen as screen
+from qc import multimodal, store
+from qc.speech_cache import check, identity
+
+POOL = "7cd1e6f4f4a914b7d710e391cb654be043a1c51c80b8ec3732917df12d0a6a8a"
+BRIEFS = "be09ca10d06507983d59d6f6cc32c578905f5815278d57f483ce294a42cdb1a9"
+LANGUAGES = ("italian", "korean", "portuguese", "russian", "japanese",
+             "french", "english", "german", "chinese", "spanish")
+TRAITS = ("pitch", "pace", "energy", "air", "accent")
+ROUTES = ("clone_audio_only", "clone_transcript_backed")
+STAGES = ("references", "reuse", "voices")
+VERSION = {"name": "voice-matrix", "version": 1}
+
+
+def _script(rows: list[dict]) -> dict:
+    check(1 <= len(rows) <= 3 and len({r["language"] for r in rows}) == 1
+          and all(r["split"] == "calibration" and r["textSHA256"] == store.sha256_text(r["text"]) for r in rows))
+    return {"script": [r["id"] for r in rows], "language": rows[0]["language"],
+            "text": " ".join(r["text"] for r in rows)}
+
+
+def _requests(language: str, pool: list[dict], speakers: list[str], book: dict) -> list[dict]:
+    """Vary one instruction at a time. Keep paired text and seed fixed even for Auto."""
+    i = LANGUAGES.index(language)
+    rows = sorted([r for r in pool if r["language"] == language and r["split"] == "calibration"],
+                  key=lambda r: (-r["length"], r["id"]))
+    check(len(rows) == 60 and len({r["textSHA256"] for r in rows}) == 60)
+    out = []
+
+    def add(stage: str, case: str, cell: str, mode: str, text: list[dict], **fields: Any) -> None:
+        group = language + "-" + case
+        seed = screen.take_seed(VERSION, 1, group)
+        out.append({"stage": stage, "id": group + "-" + cell, "pair": group, "cell": cell, "mode": mode,
+                    "seed": seed, "hint": language, **_script(text), **fields})
+
+    for persona, brief in enumerate(book["profiles"]):
+        # Never use a target text for its own reference. Keep all attempts, including ineligible references.
+        for n, indices in enumerate(((0, 1, 2), (18, 19), (45,))):
+            add("references", f"ref{persona}-{n}", "reference", "design", [rows[k] for k in indices],
+                profile=persona, order=n, brief=brief)
+        for ref in (language, LANGUAGES[(i + 1) % len(LANGUAGES)]):
+            for route in ROUTES:
+                add("reuse", f"clone{persona}", ref + "-" + route, "clone", [rows[39 + persona]],
+                    profile=persona, refLanguage=ref, route=route, cross=language != ref)
+
+    def phrase(key: str, side: int, mode: str) -> str:
+        options = book["traits"][key]
+        return book["frames"][mode].format((options[language] if key == "accent" else options)[side])
+
+    for n, key in enumerate(TRAITS):
+        for side in (0, 1):
+            add("voices", "design-" + key, str(side), "design", [rows[12 + 7 * n]],
+                trait=key, brief=phrase(key, side, "design"))
+        if n == 0:
+            add("voices", "design-" + key, "repeat", "design", [rows[12]],
+                trait=key, brief=phrase(key, 0, "design"))
+
+    for j, speaker in enumerate(speakers):
+        key, side = TRAITS[(i + j) % len(TRAITS)], (i + j) % 2
+        request = {"speaker": speaker, "trait": key, "side": side}
+        # Shared texts across all speakers disallow recognizing identity by the reading.
+        text = [rows[(5, 29, 54)[i % 3]]]
+        for cell in ("neutral", "instructed", "auto", "second", "repeat"):
+            if cell == "repeat" and j != i % len(speakers):
+                continue
+            spec: dict[str, Any] = dict(request)
+            if cell == "instructed":
+                spec["delivery"] = phrase(key, side, "custom")
+            if cell == "auto":
+                spec["hint"] = "auto"
+            add("voices", speaker, cell, "custom", [rows[37]] if cell == "second" else text, **spec)
+    return out
+
+
+
+def plan(layout: store.Layout, source: str) -> dict:
+    pool = layout.root / "config/audio-qc-script-pool.json"
+    briefs = layout.private / multimodal.validate_session_name(source) / "briefs.json"
+    contract = layout.root / "Sources/Resources/qwenvoice_contract.json"
+    check(briefs.resolve() == briefs.absolute() and store.sha256_file(briefs) == BRIEFS
+          and store.sha256_file(pool) == POOL)
+    speakers = store.read_json(contract)["speakers"]["Built-in"]
+    check(set(LANGUAGES) == set(store.LANGUAGES) and len(set(speakers)) == len(speakers) == 9)
+    bank = store.read_json(pool)["entries"]
+    book = store.read_json(briefs)
+    draws = [row for lang in LANGUAGES for row in _requests(lang, bank, speakers, book)]
+    check(len({r["id"] for r in draws}) == len(draws)
+          and Counter(r["stage"] for r in draws) == {"references": 60, "reuse": 80, "voices": 480})
+    for field in ("language", "mode", "stage", "script", "seed"):
+        check(all(len({identity(r[field]) for r in draws if r["pair"] == name}) == 1
+                  for name in {r["pair"] for r in draws}))
+    return {"schema": "vocello.qc.voice-matrix/1", "briefs": BRIEFS, "pool": POOL,
+            "contract": store.sha256_file(contract), "version": VERSION, "draws": draws,
+            "evaluationOnly": True, "neverGates": True}
+
+
+def choose(candidates: list[dict], *, transcript: bool) -> str | None:
+    """Prefer dual-exact references in fixed order. Never infer a transcript from the script alone."""
+    ordered = sorted(candidates, key=lambda r: r["order"])
+    check([r["order"] for r in ordered] == [0, 1, 2] and len({r["id"] for r in ordered}) == 3)
+    usable = [r for r in ordered if r["outcome"] == "generated" and r.get("finishReason") == "eos"
+              and 1 <= r["seconds"] <= 30]
+    exact = [r for r in usable if r["content"] == "dualExact"]
+    options = exact if transcript or exact else usable
+    return options[0]["id"] if options else None
+
+
+def selections(draws: list[dict], scores: dict) -> dict:
+    refs = [r for r in draws if r["stage"] == "references"]
+    check(set(scores) == {r["id"] for r in refs})
+    result = {}
+    for row in draws:
+        if row["stage"] != "reuse":
+            continue
+        group = [{"id": r["id"], "order": r["order"], **scores[r["id"]]} for r in refs
+                 if r["profile"] == row["profile"] and r["language"] == row["refLanguage"]]
+        result[row["id"]] = choose(group, transcript=row["route"] == ROUTES[1])
+    return result

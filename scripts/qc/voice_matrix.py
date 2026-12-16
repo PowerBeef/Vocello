@@ -1,0 +1,85 @@
+"""Mac-only diagnostic, isolated from production model selection, score thresholds and human evaluation."""
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+
+from qc import detectors, lanes, models, multimodal, review_coverage, store, voice_measure, voice_plan, voice_render
+from qc.speech_cache import Cache, check, identity, locked
+
+LANE = "voice-matrix"
+
+
+def _score(layout: store.Layout, folder: Path, stage: str, takes: dict, outcomes: dict,
+           plan: dict, refs: dict, *, create: bool) -> dict:
+    manifest = {"schema": store.TAKES_SCHEMA, "source": folder.name + "-" + stage, "takes": list(takes.values())}
+    directory = folder / stage
+    path, marker = directory / "takes.json", directory / "run.json"
+    check(bool(takes) and not path.is_symlink() and not marker.is_symlink())
+    if create:
+        check(not path.exists() and not marker.exists())
+        registry = {m["id"]: m for m in models.load_registry(layout)}
+        ids = detectors.load_config(layout)["models"]
+        roles = [*voice_measure.EVALUATORS, "g2p"]
+        verified = models.verify_models(layout, [registry[ids[role]] for role in roles])
+        check(bool(verified) and all(v["status"] == "ok" for v in verified))
+        store.write_json_atomic(path, manifest)
+        run = lanes.run(layout, str(path), LANE, roles=roles, echo=lambda _: None)
+        store.write_json_atomic(marker, {"run": run.name})
+    run_id = store.read_json(marker)["run"]
+    check(Path(run_id).name == run_id and run_id.startswith(LANE + "-"))
+    review_coverage._private_run(layout, run_id)
+    run = layout.runs / run_id
+    flags, _, rows, current, effective = lanes._load_run(layout, run_id, LANE)
+    check(current and not str(effective.get("reason", "")).startswith("stale")
+          and store.load_takes(path) == manifest == store.load_takes(run / "takes.json")
+          and all(t["control"] is True for t in flags["takes"]))
+    cache = Cache(layout, voice_measure.EVALUATORS)
+    measurements = voice_measure.measure(cache, plan["draws"], outcomes, takes, rows, refs)
+    return {"run": run_id, "runners": cache.runners, "inputs": identity(cache.digests),
+            "errors": len(flags["errors"]), "runnerFailures": len(flags["assessment"]["runnerFailures"]),
+            "plan": identity(plan), "stage": stage, "measurements": measurements,
+            "sources": {k: store.sha256_file(run / k) for k in ("takes.json", "features.json", "flags.json")},
+            "render": store.sha256_file(directory / "render.json")}
+
+
+def analyze(layout: store.Layout, source: str, session: str, step: str, stage: str | None) -> dict:
+    check((step == "plan" and stage is None) or
+          (step in ("collect", "score", "report") and stage in voice_plan.STAGES))
+    folder = multimodal.session_dir(layout, session)
+    path = folder / "plan.json"
+    check(path.absolute() == path.resolve())
+    with locked(layout, operation="voice-matrix" if step != "report" else "cache-only") as head:
+        plan = voice_plan.plan(layout, source)
+        draws = plan["draws"]
+        if step == "plan":
+            pins = voice_render.build(layout, head)[1]
+            folder.mkdir(parents=True, mode=0o700, exist_ok=False)
+            store.write_json_atomic(path, {"pins": pins, "plan": plan})
+            return {"plan": identity(plan), "stages": dict(Counter(r["stage"] for r in draws)),
+                    "gating": False}
+        saved = store.read_json(path)
+        check(saved["plan"] == plan)
+        refs, picks, scores, runs = {}, {}, {}, {}
+        for part in voice_plan.STAGES:
+            create = part == stage and step != "report"
+            if part == "reuse":
+                picks = voice_plan.selections(draws, scores)
+            if create and step == "collect":
+                voice_render.render(layout, folder, part, draws, head, saved["pins"], picks, refs)
+            outcomes, takes = voice_render.retained(folder, part, draws, saved["pins"], picks, refs)
+            target = folder / part / "analysis.json"
+            check(target.absolute() == target.resolve() and (not create or not target.exists()))
+            record = _score(layout, folder, part, takes, outcomes, plan, refs if part == "reuse" else {}, create=create)
+            if create:
+                store.write_json_atomic(target, {"commit": head, "record": record})
+            else:
+                check(identity(record) == identity(store.read_json(target)["record"]))
+            if part == "references":
+                refs = takes
+            check(not set(scores).intersection(record["measurements"]))
+            scores.update(record["measurements"])
+            runs[part] = {k: record[k] for k in ("run", "errors", "runnerFailures")}
+            if part == stage:
+                break
+    return {"plan": identity(plan), "runs": runs, **voice_measure.summarize(draws, scores)}

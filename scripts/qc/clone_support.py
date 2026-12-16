@@ -12,11 +12,16 @@ from qc import bridge_panel, speech_support, store, text_coverage
 from qc.speech_cache import check
 
 
+def calibration_text(raw: str) -> str:
+    """SpokenTextPlanning punctuation and NFC for simple, unprotected single-paragraph controls."""
+    punctuation = dict.fromkeys("‘’ʼ", "'") | dict.fromkeys("“”", '"')
+    return unicodedata.normalize("NFC", " ".join(raw.split()).translate(str.maketrans(punctuation)))
+
+
 def verified_text(spec: dict, receipt: dict) -> str:
     """Only recognize the changes needed by the frozen corpus. Require the native digest."""
     raw = spec["text"]
-    punctuation = dict.fromkeys("‘’ʼ", "'") | dict.fromkeys("“”", '"')
-    for candidate in (raw, unicodedata.normalize("NFC", " ".join(raw.split()).translate(str.maketrans(punctuation)))):
+    for candidate in (raw, calibration_text(raw)):
         if (len(candidate) == receipt["normalizedTargetTextCharacters"]
                 and store.sha256_text(candidate) == receipt["normalizedTargetTextDigest"]):
             return candidate

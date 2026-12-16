@@ -11,6 +11,7 @@ from statistics import median
 from typing import Any
 
 import quality_screen as screen
+from qc import clone_support
 from qc import features, multimodal, review_reserve, store, voice_matrix, voice_measure, voice_plan, voice_render
 from qc.speech_cache import Cache, check, identity, locked
 
@@ -103,7 +104,7 @@ def _copies(directory: Path, refs: dict, *, create: bool) -> dict:
 
 def _validate(draw: dict, ref: dict, result: dict) -> None:
     transcript = store.sha256_text(ref["text"]) if draw["route"] == voice_plan.ROUTES[1] else None
-    check(result["targetTextDigest"] == store.sha256_text(draw["text"])
+    check(result["targetTextDigest"] == store.sha256_text(clone_support.calibration_text(draw["text"]))
           and result["seed"] == str(draw["seed"]) and result["conditioningMode"] == draw["route"]
           and result["referenceAudioDigest"] == ref["audioSHA256"]
           and result["referenceTranscriptDigest"] == transcript

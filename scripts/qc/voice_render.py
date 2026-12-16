@@ -7,8 +7,9 @@ import shutil
 import subprocess
 import sys
 
+import check_delivery_instructions as diction
 import quality_screen as screen
-from qc import bridge_render, project_evidence, store, voice_plan
+from qc import bridge_render, clone_support, project_evidence, store, voice_plan
 from qc.review_contract import MultimodalError
 from qc.speech_cache import check, identity
 
@@ -148,6 +149,29 @@ def render(layout: store.Layout, folder: Path, stage: str, draws: list[dict], he
     shutil.rmtree(assets)
 
 
+def _verify_input(draw: dict, result: dict, ref: dict | None, rule: tuple[str, list[str], bool]) -> None:
+    """Verify the actual short-form conditioning for this fixed, free-form study."""
+    mode = draw["mode"]
+    route = {"custom": "custom_voice", "design": "voice_design"}.get(mode, draw.get("route"))
+    check(mode in ("clone", "design", "custom") and (mode == "clone") == (ref is not None))
+    if ref is not None:
+        check(route in voice_plan.ROUTES)
+    transcript = store.sha256_text(ref["text"].strip()) if ref is not None and route == voice_plan.ROUTES[1] else None
+    instruction = (draw["brief"].strip().rstrip(".") if mode == "design" else draw.get("delivery", "").strip())
+    # No preset IDs, localized or combined delivery in these private controls.
+    phrase, tokens, _ = rule
+    if mode != "clone" and result["finalModelLanguage"] == "english" and diction.appends_reinforcement(instruction, tokens):
+        instruction = (instruction.rstrip(".") + ". " if instruction else "") + phrase
+    model = result["modelIntegrityManifestDigest"]
+    check(result["modelID"] == f"pro_{mode}_speed" and result["mode"] == mode and result["variant"] == "speed"
+          and isinstance(model, str) and len(model) == 64 and result["seed"] == str(draw["seed"])
+          and result["conditioningMode"] == route and result["storedLanguageSelection"] == draw["hint"]
+          and result["targetTextDigest"] == store.sha256_text(clone_support.calibration_text(draw["text"]))
+          and result["referenceAudioDigest"] == (ref["audioSHA256"] if ref is not None else None)
+          and result["referenceTranscriptDigest"] == transcript
+          and result["deliveryInstructionDigest"] == (store.sha256_text(instruction) if instruction else None))
+
+
 def retained(folder: Path, stage: str, draws: list[dict], pins: dict, picks: dict, references: dict) -> tuple[dict, dict]:
     """Verify the complete denominator and every byte before scoring or using any reference."""
     directory = folder / stage
@@ -158,6 +182,7 @@ def retained(folder: Path, stage: str, draws: list[dict], pins: dict, picks: dic
     if saved["enrolled"]:
         check(stage == "reuse" and saved["enrolled"] == store.read_json(directory / "enrollments.json"))
     outcomes, takes, used = {}, {}, set()
+    rule = diction.load_diction_rule(Path(__file__).resolve().parents[2])
     for row in population:
         key = row["id"]
         path = directory / (key + ".json")
@@ -180,6 +205,7 @@ def retained(folder: Path, stage: str, draws: list[dict], pins: dict, picks: dic
         project_evidence.verify(wav, outcome, record["evidence"])
         if outcome == "refused":
             continue
+        _verify_input(row, record["result"], references[ref] if ref else None, rule)
         check(screen.pcm_digest(wav) == record["pcm"])
         take = {"token": store.take_token(folder.name, key), "takeID": key, "audio": str(wav),
                 "audioSHA256": record["evidence"]["finalSHA256"], "mode": row["mode"], "language": row["language"],

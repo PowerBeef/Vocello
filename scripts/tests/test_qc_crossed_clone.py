@@ -48,6 +48,17 @@ class CrossedCloneTests(unittest.TestCase):
             trial._validate(draw, reference, result)
         result["referenceTranscriptDigest"] = store.sha256_text("a")
         trial._validate(draw, reference, result)
+        # Native punctuation normalization applies to the target. Keep the reference literal.
+        draw["text"] = reference["text"] = "a’b"
+        result["targetTextDigest"] = store.sha256_text("a'b")
+        result["referenceTranscriptDigest"] = store.sha256_text("a’b")
+        trial._validate(draw, reference, result)
+        with self.assertRaises(MultimodalError):
+            trial._validate(draw, reference, dict(result, targetTextDigest=store.sha256_text("a’b")))
+        with self.assertRaises(MultimodalError):
+            trial._validate(draw, reference, dict(result, targetTextDigest=store.sha256_text("ab")))
+        with self.assertRaises(MultimodalError):
+            trial._validate(draw, reference, dict(result, referenceTranscriptDigest=store.sha256_text("a'b")))
 
     def test_failed_pair_stays_in_the_denominator(self):
         def row(i, route, exact, score):

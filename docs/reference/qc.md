@@ -1140,6 +1140,13 @@ stages and their measurement inputs without synthesizing. Keep every refusal,
 missing reference and evaluator gap. Use a fresh session and a recorded reason
 for another collection. Keep output private and clear of training.
 
+For each delivered control, replay the target text normalization and
+check the exact input digests. Include the unmodified reference bytes,
+the trimmed reference script when supplied, Design punctuation removal
+and the current English diction rule. Check the model ID, selection,
+conditioning route and seed. Report any change of resolved language on
+Auto separately. These checks cover the fixed free-form controls only.
+
 1. Render 60 Design references with two profiles and three scripts in each
    language. Use only synthetic outputs from this session. Enrollment uses its
    own CLI library. The app's Save Take workflow needs separate UI validation.
@@ -1260,8 +1267,11 @@ Planning selects three other calibration passages in each of French,
 Italian, Korean and English. Exclude every script in the original panel,
 the short-reference panel and the pitch panel, plus reserved text.
 Collection generates and scores 96 requests. Use `--step score` only
-to recover a full verified render without completed scoring. Verify
-reference, transcript, seed, target, route and language on each delivery.
+to finish a verified render with no analysis receipt. If the QC run
+already completed, this rechecks it without generating or scoring anew.
+Verify reference, literal transcript, seed, normalized target, route
+and language on each delivery. For the simple texts here, check the exact
+target digest after native whitespace, quotation mark and NFC normalization.
 Report missing pairs, both content directions and voice similarity changes
 together. A source-language label from one recognizer is a diagnostic
 lead. It cannot prove a switch, leak, accent or voice identity.

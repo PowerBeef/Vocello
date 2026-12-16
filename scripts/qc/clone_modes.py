@@ -101,7 +101,12 @@ def paired(pairs: list[tuple[dict, dict]]) -> dict:
 
 def validate(a: dict, b: dict, c: dict, other: dict) -> None:
     """Bind originals before considering either intervention, including a refusal."""
-    check(a == other and a["mode"] == c["mode"] == clone_isolation.TEXT and b["mode"] == clone_isolation.AUDIO)
+    # Only the same-speaker study had a third recording. Its report has
+    # already re-derived these three extra fields on every delivery.
+    extra = {"anchorSimilarity", "anchorFirst", "worst"} if a["outcome"] == "generated" else set()
+    check(not extra.intersection(other) and set(a) == set(other) | extra
+          and all(a[k] == value for k, value in other.items()))
+    check(a["mode"] == c["mode"] == clone_isolation.TEXT and b["mode"] == clone_isolation.AUDIO)
     check(a["enrollmentSHA256"] == b["enrollmentSHA256"] != c["enrollmentSHA256"])
     for key in ("requestSHA256", "ordinal", "seedSet"):
         check(a[key] == b[key] == c[key])

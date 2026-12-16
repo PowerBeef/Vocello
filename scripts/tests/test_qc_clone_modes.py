@@ -13,19 +13,25 @@ from qc.multimodal import MultimodalError  # noqa: E402
 
 class CloneModeTests(unittest.TestCase):
     def test_requires_matching_replays_and_enrollments(self):
-        a = dict(mode=clone_isolation.TEXT, requestSHA256="q", enrollmentSHA256="e", ordinal=1, seedSet=40)
-        b = dict(a, mode=clone_isolation.AUDIO)
+        previous = dict(mode=clone_isolation.TEXT, requestSHA256="q", enrollmentSHA256="e",
+                        ordinal=1, seedSet=40, outcome="generated", rates=[0., 1.])
+        a = dict(previous, anchorSimilarity=.8, anchorFirst=True, worst=.5)
+        b = dict(previous, mode=clone_isolation.AUDIO)
         c = dict(a, enrollmentSHA256="y")
-        modes.validate(a, b, c, a.copy())
+        modes.validate(a, b, c, previous)
+        refused = dict(previous, outcome="refused")
+        modes.validate(refused, b, c, refused.copy())
         for changed in [dict(b, ordinal=2), dict(b, seedSet=41), dict(b, requestSHA256="other"),
                         dict(b, enrollmentSHA256="other"), a]:
             with self.assertRaises(MultimodalError):
-                modes.validate(a, changed, c, a)
-        for other in [dict(a, outcome="refused"), dict(a, rates=[1., 0.])]:
+                modes.validate(a, changed, c, previous)
+        for other in [refused, dict(previous, rates=[1., 0.]), a, dict(previous, extra=1)]:
             with self.assertRaises(MultimodalError):
                 modes.validate(a, b, c, other)
         with self.assertRaises(MultimodalError):
-            modes.validate(a, b, a, a)
+            modes.validate(a, b, a, previous)
+        with self.assertRaises(MultimodalError):
+            modes.validate(previous, b, c, previous)
 
     def test_different_references_change_which_window_is_weakest(self):
         data = np.zeros(24000)

@@ -1763,7 +1763,7 @@ for index, row in enumerate(rows):
     }
 
     #if os(macOS)
-    func testTokenizerHeapReliefOnlyOnFreshCloneConstruction() throws {
+    func testReleaseOfPackedMarkerRequiresDrainedCloneWork() {
         func key(clone: Bool) -> Metal4SpeechEngineActor.LoadKey {
             .init(
                 modelID: "fixture", modelDirectory: FileManager.default.temporaryDirectory,
@@ -1771,22 +1771,10 @@ for index, row in enumerate(rows):
                 mimiDecoderWeightPrecision: .fp32
             )
         }
-        var requests: [Int] = []
-        for (clone, reused) in [(false, false), (false, true), (true, true)] {
-            try key(clone: clone).relieveTokenizerHeap(reused: reused, admission: nil) {
-                requests.append($0)
-            }
-        }
-        XCTAssertTrue(requests.isEmpty)
-        let admission = ProactiveModelAdmission()
-        XCTAssertThrowsError(
-            try key(clone: true).relieveTokenizerHeap(reused: false, admission: admission) { goal in
-                requests.append(goal)
-                admission.cancel()
-            }
-        ) { XCTAssertTrue($0 is CancellationError) }
-        XCTAssertEqual(requests, [24 * 1024 * 1024])
-        XCTAssertFalse(Task.isCancelled)
+        XCTAssertFalse(key(clone: false).shouldReleaseIdleMarker(drained: false))
+        XCTAssertFalse(key(clone: false).shouldReleaseIdleMarker(drained: true))
+        XCTAssertFalse(key(clone: true).shouldReleaseIdleMarker(drained: false))
+        XCTAssertTrue(key(clone: true).shouldReleaseIdleMarker(drained: true))
     }
     #endif
 

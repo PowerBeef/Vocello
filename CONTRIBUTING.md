@@ -13,7 +13,9 @@ apply only in that client.
   components, the pinned command-line tools, Python 3.11+ and Node 24. The no-phone
   `-destination generic/platform=iOS` compile needs the selected Xcode's iOS platform component; it
   never authorizes Simulator testing.
-- Read the current checkpoint in [`docs/development-progress.md`](docs/development-progress.md).
+- Read the [current checkpoint](docs/development-progress.md#resume-now) and the
+  [active roadmap](docs/ROADMAP.md). Changes after the freeze name a release item
+  in the commit subject. Qualification currently uses `R400-09`.
 - Check existing [issues](https://github.com/PowerBeef/Vocello/issues) and pull requests before starting overlapping work.
 - Keep changes focused. Do not mix unrelated refactors into a bug fix or feature.
 
@@ -28,18 +30,20 @@ active engineering guides from dated records by summary.
 
 ```sh
 scripts/dev.sh doctor --json             # discover installed tools without installing anything
+scripts/dev.sh build                     # generate the project as needed and build the Mac app
 scripts/dev.sh check --dry-run --json    # review the planned commands and test selection
 scripts/dev.sh check                     # verify the current working changes
-scripts/dev.sh check --since origin/main # include committed changes
+scripts/dev.sh check --since origin/main # include queued commits and working changes
 scripts/dev.sh test --metal              # synthetic Metal 4 tests, no installed weights needed
-./scripts/regenerate_project.sh --fast   # after editing project.yml (never edit the .xcodeproj)
+./scripts/regenerate_project.sh --fast   # after project.yml edits or adding, moving or removing Swift files
 scripts/dev.sh ci                        # run local equivalents of push checks
 ```
 
 `scripts/dev.sh check` selects Python, native and website lanes, including Playwright for the
 website. It does not run native UI acceptance, model generation or release operations.
-Run `scripts/hooks/commit_lint.sh --staged` after staging your assigned paths. Push CI on
-`main` supplies the required verdict. Use the [development workflow](docs/reference/development-workflow.md)
+Run `scripts/hooks/commit_lint.sh --staged` after staging your assigned paths. Verify
+[push CI](https://github.com/PowerBeef/Vocello/actions/workflows/ci.yml) for the exact commit on
+`main`. Use the [development workflow](docs/reference/development-workflow.md)
 for the single-lane commands and cache policy. State exactly what ran and any deferred acceptance in the pull request.
 `CI required` runs on every push to `main` and on pull requests against `main`. A pull request runs
 only the Linux jobs (contracts, Python, website) with a read-only token and no secrets; the macOS
@@ -47,6 +51,12 @@ lanes run when a maintainer pushes the change to `main`. Jobs skipped by path ro
 docs-only changes) count as passing, and a red push is fixed forward or reverted.
 
 The Xcode project is generated from [`project.yml`](project.yml). Never edit `QwenVoice.xcodeproj/project.pbxproj` directly. Native output belongs under the paths declared by [`config/build-output-policy.json`](config/build-output-policy.json); do not add another DerivedData root or a `.build` directory inside vendored source.
+
+For engine changes, start with the [Qwen3 guide](docs/reference/qwen3-tts-guide.md) and
+[short test sequence](docs/reference/testing-runbook.md#keep-the-feedback-loop-short).
+Use [retained comparisons](docs/reference/telemetry-and-benchmarking.md#recheck-saved-mac-audio)
+to investigate prior runs. Generate new candidate takes to verify an optimization.
+Matching samples across two Metal builds cannot establish parity with the 3.x MLX engine.
 
 ## Project layout
 
@@ -69,7 +79,10 @@ docs/                    architecture, references, audits, release notes, README
 ## Platform and UI rules
 
 - macOS and iOS application UI acceptance uses XCUITest only.
-- iOS runtime and UI work uses a paired physical iPhone. Simulator is not supported for Vocello.
+- Run `scripts/dev.sh ios` for an unsigned iOS compile without a phone. Runtime and UI
+  checks require a paired physical iPhone. Use [Wi-Fi](docs/reference/ios-device-testing.md#wireless-testing-and-benchmarking)
+  by default and confirm the unlocked connection with `scripts/ios_device.sh connection`.
+  Keep Auto-Lock enabled. Simulator and iPhone Mirroring are unsupported.
 - UI suites run only when frontend acceptance is explicitly needed:
 
 ```sh

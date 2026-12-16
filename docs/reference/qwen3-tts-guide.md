@@ -973,7 +973,7 @@ not establish device eligibility, language-wide accuracy or release readiness.
 
 ### Predictor work and gaps between submissions
 
-The [interval report](telemetry-and-benchmarking.md#67-per-chunk-timeline-streaming-only)
+The [interval report](telemetry-and-benchmarking.md#gpu-submission-timing)
 counts gaps in each request's recorded GPU work. On the counter run above,
 all 1,053 submissions had GPU feedback and 73 had frame counters.
 The 11 prefill and 911 decode submissions covered 911 audio groups and

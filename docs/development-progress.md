@@ -36,10 +36,15 @@ No iOS memory policy, weights, sampling or QC thresholds changed.
   passed. Keep the process and heap evidence under
   `build/private/qc/clone-footprint-dec15-01`. No need to repeat the
   allocator trial or the experiment that evicted the marker after each file.
-- **Next.** Keep `R400-09` in qualification. Coordinate a wireless
-  window before using the iPhone. Mac results cannot qualify a phone
-  or lower the hardware floor. All changes after `8143e3b2` are local.
-  No push, tag or release.
+- **Integration.** Verify `CI required` on the [main push](https://github.com/PowerBeef/Vocello/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
+  matching the exact commit. The earlier green run below covers only `8143e3b2`.
+  Public 3.2.1 remains current. The 4.0.0 build 37 candidate is unpublished.
+- **Next.** Keep `R400-09` in qualification. Arrange a [wireless window](reference/ios-device-testing.md#wireless-testing-and-benchmarking)
+  to check process footprint on the paired iPhone. The Mac memory change is
+  platform-specific. Keep the [designated hardware checks](reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment),
+  pressure recovery and sustained energy separate. Independent audio evidence,
+  purchase and restore after StoreKitTest cleanup, and [candidate verification](reference/quality-promotion.md)
+  remain open. No tag, TestFlight build or release.
 
 ### December 15, 2026 · All seven Qwen3 checks complete on the Mac
 
@@ -93,7 +98,7 @@ builds and all five Qwen3 captures intact. Do not repeat the cleanup.
 
 The maintainer authorized pushing the 16 commits through `d10b15f9`
 and this roadmap checkpoint. The CI result is recorded above.
-The next work stays on local `main`. Public 3.2.1 and internal build
+Work continued on `main`. Public 3.2.1 and internal build
 37 stay distinct. No release, TestFlight or tag. Keep device checks
 in a separate wireless window.
 

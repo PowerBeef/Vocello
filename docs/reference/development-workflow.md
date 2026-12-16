@@ -262,6 +262,13 @@ scripts/dev.sh ci                    # serial replay of the local equivalents of
 Stage explicit assigned paths, check the staged diff, run the commit lint and commit on local
 `main`. A push needs an explicit request that includes queued commits.
 
+Before pushing a batch, use `scripts/dev.sh check --since origin/main --dry-run --json`
+to see the combined scope. Run `scripts/dev.sh check --since origin/main` for that scope.
+After an authorized fast-forward push, match the `push` run on `main` to the full commit SHA.
+Watch that run with `gh run watch RUN_ID --exit-status` in the background and verify the
+`CI required` job. Report skipped jobs separately. A previous green run, even on the same
+build number, only covers its own commit. Reruns and manual dispatch require explicit approval.
+
 `scripts/ci/classify_changes.py` supplies shared routing. The local router adds a synthetic
 `metal-test` for changes to `.swift`, `.metal` or `.h` under `Packages/VocelloMetal4Core/`.
 The static `scripts/dev.sh ci` sequence and the required Mac push job also run it.
@@ -694,7 +701,7 @@ and local commands. No Antigravity Python runner or remote model is required for
 
 | Antigravity entry point | Codex request | Required evidence |
 | --- | --- | --- |
-| `swift_adversarial_review.py` | Swift review with a base or working diff and optional files | Three review passes, cited findings and test gaps, including untracked sources |
+| `swift_adversarial_review.py` | Swift review with a base or working diff and optional files | Read-only review of architecture, concurrency, Metal ownership and shipping boundaries, cited findings and test gaps, including untracked sources |
 | `xcuitest_visual_qa.py` | Visual QA with a finished XCUITest run directory | Runner verdict plus separate frame coverage and defects |
 | `debt_burndown_pipeline.py` | Debt burndown with approved files, goals and checks | Serial lead edits, scoped checks and integrated gate on main |
 | `qc_experiment_synthesizer.py` | QC synthesis with hypothesis, lane, run IDs and optional retained trace | Coverage, baseline compatibility, RF-57 evidence and limits of inference |
@@ -710,6 +717,8 @@ and local commands. No Antigravity Python runner or remote model is required for
 | Website layouts | `npm --prefix website run build` then `npm --prefix website run review:layouts` | Local Chromium captures at four sizes in ignored `website/.review/layouts/`. Keep the separate Chromium and WebKit acceptance suite. |
 | Historical benchmark | `scripts/dev.sh compare RUN --json` | Compatible baseline, build identity, cell counts and median changes. No publication. |
 | Saved Mac audio | [Compare two retained runs](telemetry-and-benchmarking.md#recheck-saved-mac-audio) using `pcm_identity.py compare-retained` | Check complete marked WAVs and Fast QC without synthesis. Inspect sampled and engine allocation peaks separately from footprint. |
+| Qwen3 reading or prediction | [Replay saved histories](testing-runbook.md#repeat-only-the-cpu-checks), then select [reading progress](testing-runbook.md#compare-reading-progress-to-stopping-decisions) or [residual feedback](testing-runbook.md#measure-feedback-from-changes-to-residual-codes) | Diagnose a particular draw without generating a new take. Preserve refusals. Attention alone cannot confirm spoken words. |
+| Mac memory | [Replay history capacity](telemetry-and-benchmarking.md#replay-history-capacity) for buffer sizing. For watermark residency see the [Clone lifetime test](telemetry-and-benchmarking.md#mac-clone-watermark-memory). | Separate a capacity estimate from observed process footprint. Only the lifetime test here requires a new model run. |
 | Audio investigation | `scripts/dev.sh qc report --run RUN --summary` | Effective aggregate coverage. Use the strict gate separately and preserve its exit code. |
 
 Use the read-only profiles under `.codex/agents/` for Swift review and native triage. They share

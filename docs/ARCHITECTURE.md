@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-14
+reviewed: 2026-12-15
 summary: System architecture — pure Swift 6 + Metal 4 engine core, the in-process request lifecycle on macOS and iOS, model management, telemetry layers, and the engine invariants each surface must preserve.
 sourceOfTruth:
   - project.yml
@@ -9,10 +9,12 @@ sourceOfTruth:
   - Sources/Resources/qwenvoice_contract.json
   - Packages/VocelloMetal4Core/Package.swift
   - Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift
+  - Sources/QwenVoiceCore/Metal4TokenizerSupport.swift
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
   - Sources/QwenVoiceCore/AudioPublicationMarking.swift
   - Sources/QwenVoiceCore/WAVProvenanceChunk.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4AudioSealGenerator.swift
   - Sources/QwenVoiceCore/NativeCloneSupport.swift
   - Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift
 ---
@@ -336,7 +338,7 @@ actors and coordinators that own the isolated work:
 | --- | --- | --- |
 | `Metal4SpeechEngineActor` | `Metal4SpeechEngineActor.swift` | Single-owner Swift 6 actor bound to a dedicated serial `DispatchSerialQueue` (`com.vocello.metal4.speech-engine`) off `MainActor` and off the cooperative pool; owns `Metal4Runtime`, `Metal4Qwen3Synthesizer`, `MTLResidencySet` hibernation/wake, bounded LRU clone-prompt cache, and `Metal4AudioSealGenerator`. |
 | `Metal4GenerationBridge` | `Metal4GenerationBridge.swift` | Prepares requests and clone inputs, drives single and batch synthesis, stages PCM, marks and checks the WAV, publishes atomically and records telemetry. |
-| `Metal4TokenizerLoader` | `Metal4TokenizerSupport.swift` | Loads the local tokenizer for the selected model. |
+| `Metal4TokenizerLoader` | `Metal4TokenizerSupport.swift` | Opens a local tokenizer or derives and verifies the v1 BPE cache. Reuses a loaded adapter only on a matching verified cache hit. |
 | `NativePreparedCloneConditioningCache` | `NativeCloneSupport.swift` | Supplies reference fingerprint, transcript resolution and normalization helpers. The Metal actor owns the live prompt cache. |
 | `VocelloQwen3Engine` | `Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Engine.swift` | Compatibility actor for `Qwen3RuntimeTests`. Public `load` throws `modelLoadingUnavailable` without mutating a session. Hosts use `NativeRuntimeFactory.make`. |
 | `NativeMemoryPolicyResolver` | `NativeMemoryPolicyResolver.swift` | Per-device-tier memory, clone-slot, idle-unload, and KV policy (see [§4.5](#45-memory-policy)). |
@@ -407,6 +409,14 @@ prepares each item and coordinates the following work with
 [`Metal4SpeechEngineActor`](../Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift).
 Single takes and batched rows share `finalizeAndPublishStagedWAV`.
 
+**Tokenizer reuse.** [The loader](../Sources/QwenVoiceCore/Metal4TokenizerSupport.swift)
+opens a supplied `tokenizer.json` directly without lending that adapter to another load.
+Otherwise it keys the derived table by recipe version, configuration, vocabulary and
+ordered merges. On a miss or repair it decodes vocabulary IDs directly. Reusing the
+previous adapter requires both the same source key and a matching SHA-256 digest of
+the cached JSON. A failed cache hit gets one rebuild. Source files stay untouched.
+See [first use and the first chunk](reference/qwen3-tts-guide.md#first-use-and-the-first-chunk).
+
 ```mermaid
 flowchart TD
     Req["Admit request and check support"] --> Load["Resolve installed descriptor and load profile"]
@@ -438,6 +448,14 @@ PCM16 sample in each core window, including any partial tail, before writing the
 These embedding checks cannot establish detection or payload recovery. A marking error or
 failing Fast QC blocks publication. The diagnostic marking override requires the internal capability and master
 gate. Long-form assembly keeps each segment's watermark and appends provenance to the stitched file.
+
+**Watermark memory between takes.** Hibernating the generator removes its GPU residency
+but keeps packed weights for consecutive marks from the same model. On macOS, when
+the loaded model includes Clone encoders and GPU submissions have drained, the actor
+releases the hibernated generator before extracting an uncached prompt or starting
+synthesis, including a batch. A model load or prompt cache hit alone does not trigger this release.
+The next mark repacks the weights. This [memory and timing tradeoff](reference/qwen3-tts-guide.md#mac-clone-memory-between-takes)
+is specific to macOS. See the [lifetime test](reference/telemetry-and-benchmarking.md#mac-clone-watermark-memory).
 
 **Reading the mark (measured 2026-11-11, RF-44).** The mark is embedded at 24 kHz with no
 resampling, on a 320-sample frame counted from the take's first sample

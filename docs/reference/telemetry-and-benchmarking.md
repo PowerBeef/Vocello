@@ -712,8 +712,8 @@ It cannot demonstrate reuse between two live models. For this separate Mac
 check, point `VOCELLO_TEST_BENCH_FIXTURE` at a fresh ignored directory with
 the verified CustomVoice and VoiceDesign trees under `models/`. Run with
 the lead alone on a quiet host. This opt-in selection uses the optimized
-Mac build directory and whole-module `-O` with testability. Both optimized
-fixtures reject TSan, Main Thread Checker and coverage instrumentation. Normal unit
+Mac build directory and whole-module `-O` with testability. The optimized
+fixtures in `scripts/macos_test.sh` reject TSan, Main Thread Checker and coverage instrumentation. Normal unit
 tests keep the development build. Preserve `build-receipt.json` in the
 native test evidence directory. Check the revision and optimization.
 

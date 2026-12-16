@@ -1,9 +1,8 @@
 # AGENTS.md
 
-Codex leads development on local `main` and owns implementation, verification and
-integration. Carry authorized work to a reviewable result, run the smallest meaningful checks, fix
-failures and commit scoped changes. Pushes need an explicit request (including queued commits).
-Preserve unrelated edits and prior commits; stage explicit paths, never stash or broadly stage.
+Codex implements, verifies and integrates on local `main`. Run the smallest meaningful checks,
+fix failures and commit scoped changes. Pushes need an explicit request, including queued commits.
+Preserve unrelated edits and prior commits. Stage explicit paths. Never stash or broadly stage.
 
 ## Start here
 
@@ -27,7 +26,7 @@ Preserve unrelated edits and prior commits; stage explicit paths, never stash or
    `--trailer 'Reviewed-by: vocello-swift-review'` after the review. Give hooks, security,
    persistence and release edits focused review.
 5. Report the commit, checks, evidence and limits. Update the roadmap and checkpoint on status
-   changes. Keep one work ledger. Preserve any unrelated changes.
+   changes. Keep one work ledger.
 
 ## Codex in this checkout
 
@@ -58,8 +57,8 @@ without model weights or cloud inference. The website uses React and Vite.
 - **Public stable** is `3.2.1` for Mac, CLI and the iOS App Store. The last recorded iOS rollout
   covers 174 territories including the EU-27. Keep public links and release claims on the
   stable version until the public facts change.
-- **Local `main`** carries unpublished `4.0.0` build `37` in `R400-09` qualification. Its Swift 6
-  engine uses Metal 4 directly. Prior device results belong to their recorded commits.
+- **Development on `main`** is qualifying unpublished `4.0.0` build `37` under `R400-09`.
+  Prior device results apply only to their commits. MLX and Metal 4 audio parity remains open.
   Routine iOS validation compiles against the device SDK. Device and iOS UI tests require a paired
   physical iPhone. The iOS app targets iPhone (`TARGETED_DEVICE_FAMILY=1`) and admits
   eligible 8 GB+ iPads in portrait compatibility mode.
@@ -93,6 +92,7 @@ version. `config/roadmap.json` and `config/roadmap-archive.json` own work (`road
   publication. App persistence uses the outbox and GRDB. The CLI uses `DesktopEngineHost`
   and `TTSEngineStore`. `bench` drives `MLXTTSEngine` directly. Mac line and long-form runners
   can batch two to four items on mid- and high-memory Macs. iOS stays sequential.
+  See [tokenizer reuse and Mac Clone watermark lifetime](docs/ARCHITECTURE.md#44-synthesis-pipeline).
 - **Owned packages:** `Packages/VocelloMetal4Core` is the pure Swift 6 + Metal 4 Qwen3-TTS engine
   (28-layer hybrid Q8/Q4 Talker, 5-layer 15-pass Code Predictor, 12 Hz Mimi encoder/decoder,
   ECAPA-TDNN speaker encoder, AudioSeal watermark generator, `MAP_SHARED` `MappedSafetensors`,
@@ -141,7 +141,7 @@ scripts/dev.sh qc runtimes verify        # installed evaluator environments only
 ```sh
 scripts/dev.sh check                     # dirty tree, including untracked paths
 scripts/dev.sh check --record-metal-receipt # package edit on a pinned Apple10+ host
-scripts/dev.sh check --since origin/main # include the local batch of commits
+scripts/dev.sh check --since origin/main # queued commits plus working changes
 scripts/dev.sh check --paths AGENTS.md   # focus while unrelated work waits
 scripts/dev.sh py scripts/tests/test_agent_hooks.py::CodexHooksTests
 scripts/dev.sh test --only RequestLocalSamplingPolicyTests
@@ -155,10 +155,9 @@ scripts/dev.sh ios --diagnostics         # separate unsigned diagnostic runner a
 scripts/dev.sh regen                     # refresh generated files when inputs change
 ```
 
-Replace `RUN` with a retained ID, `LANE` with the QC lane and `RUN_DIR` with a native run directory.
-See [lane prerequisites](docs/reference/testing-runbook.md).
-Use [compare-retained](docs/reference/telemetry-and-benchmarking.md#recheck-saved-mac-audio)
-for two saved Mac audio runs of the same kind (11 memory or 29 engine takes).
+See [lane prerequisites](docs/reference/testing-runbook.md). Use retained IDs, the QC lane
+and a native run directory below. [Mac audio comparisons](docs/reference/telemetry-and-benchmarking.md#recheck-saved-mac-audio)
+need two runs of the same kind (11 memory or 29 engine takes).
 
 ```sh
 scripts/dev.sh compare RUN --json                     # optional --baseline EARLIER_RUN
@@ -177,15 +176,15 @@ for its summary, delivery and history helpers. QC runners use separate hash-lock
 `build/cache/qc/runtimes/locked/`. A lock or target change invalidates matching cache hits.
 Read [the refresh procedure](docs/reference/qc.md#models-and-runtimes) before a dependency change.
 
-When a source moves, update the active guides that list it under `sourceOfTruth`.
-`python3 scripts/docs_index.py --check` verifies those paths and index freshness.
-Use `scripts/dev.sh regen` to refresh generated files.
+When a source moves, update active guides listing it under `sourceOfTruth`.
+`python3 scripts/docs_index.py --check` verifies those paths and the index.
 
 See the [daily loop](docs/reference/development-workflow.md#daily-loop) for flags and other commands.
 Run targeted tests while editing, `check` before committing, and the smallest relevant
 model/UI/device/perf lane at checkpoints. Adding/moving/deleting Swift files requires
-`./scripts/regenerate_project.sh --fast` in the same commit. Check `config/toolchain.json` when
-local Xcode differs from CI; watch CI (`gh run watch`, backgrounded) only after an authorized push.
+`./scripts/regenerate_project.sh --fast` in the same commit. Check `config/toolchain.json` for drift.
+After an authorized push, watch the pushed SHA's run with `gh run watch ID --exit-status`
+in the background. Verify `CI required`. Reruns need explicit approval.
 Measured lanes need `QVOICE_LEAD_ONLY=1` or `--lead-only` (before the subcommand on
 `scripts/macos_test.sh`) after confirming zero active workers.
 

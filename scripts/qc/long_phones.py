@@ -122,7 +122,19 @@ def _contrast(first: np.ndarray, other: np.ndarray, vocab: list[str]) -> dict:
             "firstPhones": len(a), "secondPhones": len(b), "edits": screen.edit_distance(a, b)}
 
 
-def _combine(sections: list[tuple[Window, np.ndarray]], total: int) -> np.ndarray:
+def _frames(role: str, samples: int) -> int:
+    """Exact natural ends for the two pinned 16 kHz encoders on the runner's 2/3 resampler."""
+    check(role in ROLES)
+    n = samples * 2 // 3
+    if role == "phones":
+        # snip_edges=false, 160-sample Kaldi feature hop, then ZIPA subsampling.
+        features_10ms = (n + 80) // 160
+        return (features_10ms - 7) // 2
+    # XLS-R has a 400-sample receptive field and advances by 320 samples.
+    return 1 + (n - 400) // 320
+
+
+def _combine(sections: list[tuple[Window, np.ndarray]], total: int, role: str) -> np.ndarray:
     blocks, cursor = [], 0
     for w, scores in sections:
         check(w.first == cursor and w.start % GRID == 0 and w.first % HOP == 0
@@ -135,7 +147,7 @@ def _combine(sections: list[tuple[Window, np.ndarray]], total: int) -> np.ndarra
         cursor = w.stop
     check(cursor == total)
     result = np.concatenate(blocks)
-    check(abs(len(result) * HOP - total) <= 2 * HOP)
+    check(len(result) == _frames(role, total))
     return result
 
 
@@ -151,7 +163,7 @@ def _track(layout: store.Layout, cache: Cache, role: str, plan: dict, expected: 
             raise ValueError("missing posterior evidence")
         scores = post["logprobs"]
         check(post["frameSeconds"] == output["frameSeconds"] == HOP / RATE and output["frames"] == len(scores)
-              and abs(w.end - w.start - HOP * len(scores)) <= 2 * HOP
+              and len(scores) == _frames(role, w.end - w.start)
               and not output.get("truncated") and np.isfinite(scores.max(axis=1)).all().item()
               and isinstance(output["phones"], list))
         if not vocab:
@@ -167,7 +179,7 @@ def _track(layout: store.Layout, cache: Cache, role: str, plan: dict, expected: 
 
     frames = plan["frames"]
     sections = [(w, read(w, item)) for w, item in plan["sections"]]
-    scores = _combine(sections, frames)
+    scores = _combine(sections, frames, role)
     contrasts = []
     for j, (w, item) in enumerate(plan["joins"]):
         a, b = w.first // HOP, w.stop // HOP

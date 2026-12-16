@@ -30,10 +30,21 @@ class LongPhonesTests(unittest.TestCase):
         self.assertLess(join.first, self.pauses[0][0])
         self.assertGreater(join.stop, self.pauses[0][1])
         chunks = [(w, cut(w)) for w in self.sections]
-        np.testing.assert_array_equal(lp._combine(chunks, self.total), values)
+        np.testing.assert_array_equal(lp._combine(chunks, self.total, "phonesB"), values)
         for bad in (chunks[:-1], chunks[::-1], chunks * 2, [(self.sections[0], values[:500]), chunks[1]]):
             with self.assertRaises(MultimodalError):
-                lp._combine(bad, self.total)
+                lp._combine(bad, self.total, "phonesB")
+
+    def test_encoder_frame_counts_include_the_exact_unpadded_tail(self):
+        for role, expected in (("phones", 496), ("phonesB", 499)):
+            samples = 10 * lp.RATE
+            self.assertEqual(lp._frames(role, samples), expected)
+            self.assertEqual(lp._frames(role, samples + 119), expected)
+            self.assertEqual(lp._frames(role, samples + 120), expected + 1)
+            w = lp.Window(0, samples, 0, samples)
+            for n in (expected - 1, expected + 1):
+                with self.assertRaises(MultimodalError):
+                    lp._combine([(w, np.zeros((n, 3)))], samples, role)
 
     def test_overlap_cannot_duplicate_a_repeated_ctc_symbol(self):
         values = np.tile([0., -4., -4.], (self.total // lp.HOP - 1, 1))
@@ -41,7 +52,7 @@ class LongPhonesTests(unittest.TestCase):
         values[center - 2:center + 2, 1] = 1
         vocab = ["<blk>", "a", "b"]
         chunks = [(w, values[w.start // lp.HOP:w.end // lp.HOP]) for w in self.sections]
-        scores = lp._combine(chunks, self.total)
+        scores = lp._combine(chunks, self.total, "phonesB")
         self.assertEqual(lp._decode(scores, vocab), ["a"])
         changed = scores.copy()
         changed[center, 2] = 2

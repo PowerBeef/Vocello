@@ -23,11 +23,11 @@ STAGES = ("voices", "reuse")
 
 
 def _controls(layout: store.Layout, source: str, base: str, prior: str, timing: str,
-              checked: dict) -> tuple[dict, list, list, dict, dict]:
+              checked: dict) -> tuple[dict, list, list, dict, dict, list]:
     folder = multimodal.session_dir(layout, base)
     directory = multimodal.session_dir(layout, prior)
     completion = multimodal.session_dir(layout, timing)
-    control, _ = inputs.records(layout, source, folder, "", step="report")
+    control, files = inputs.records(layout, source, folder, "", step="report")
     raw = store.read_json(folder/"prosodic.json")["analysis"]
     labels = store.read_json(directory/"abx.json")["analysis"]
     clocks = store.read_json(completion/"word-transfer.json")["analysis"]
@@ -38,7 +38,7 @@ def _controls(layout: store.Layout, source: str, base: str, prior: str, timing: 
           and labels["groups"] == identity(groups) and labels["distances"] == store.sha256_file(distances))
     vectors = [json.loads(line) for line in distances.read_text().splitlines()]
     check(labels["summary"] == abx.evaluate(groups, vectors) and labels["distances"] == store.sha256_file(distances))
-    return control, groups, vectors, labels, clocks
+    return control, groups, vectors, labels, clocks, files
 
 
 def _plan(layout: store.Layout, source: str, voices: str, head: str, control: dict,
@@ -158,7 +158,9 @@ def natural_check(lines: list, selected: list, detail: dict) -> dict:
 
 
 def analyze(layout: store.Layout, source: str, session: str, voices: str, base: str, prior: str, timing: str,
-            step: str, stage: str | None) -> dict:
+            step: str, stage: str | None, *, text_session: str | None = None, recognize: bool = False) -> dict:
+    check((text_session is None and not recognize) or (step == "report" and bool(text_session)
+          and text_session not in (source, session, voices, base, prior, timing)))
     check(len({source, session, voices, base, prior, timing}) == 6 and
           ((step in ("plan", "measure", "report") and stage is None)
            or (step in ("collect", "score") and stage in STAGES)))
@@ -167,8 +169,9 @@ def analyze(layout: store.Layout, source: str, session: str, voices: str, base: 
     result = folder / "words.json"
     check(path.absolute() == path.resolve() and result.absolute() == result.resolve())
     checked = studies.analyze(layout, source, base, "report", abx_session=prior, word_session=timing)
-    with locked(layout, operation="cache-only" if step == "report" else "voice-matrix") as head:
-        control, groups, vectors, anchor, clocks = _controls(layout, source, base, prior, timing, checked)
+    operation = "voice-matrix" if step != "report" else ("prosodic-controls" if recognize else "cache-only")
+    with locked(layout, operation=operation) as head:
+        control, groups, vectors, anchor, clocks, files = _controls(layout, source, base, prior, timing, checked)
         plan, picks, refs, lines = _plan(layout, source, voices, head, control, clocks)
         if step == "plan":
             pins = voice_render.build(layout, head)[1]
@@ -216,4 +219,8 @@ def analyze(layout: store.Layout, source: str, session: str, voices: str, base: 
             store.write_json_atomic(result, {"commit": head, "analysis": measurement})
         else:
             check(identity(store.read_json(result)["analysis"]) == identity(measurement))
+            if text_session is not None:
+                from qc import word_panel_readings
+                return word_panel_readings.analyze_locked(layout, text_session, head, measurement, lines, files,
+                                                          tested, takes, measure=recognize)
         return summary

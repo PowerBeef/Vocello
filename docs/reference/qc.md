@@ -1493,6 +1493,34 @@ scripts. Keep one-sided and inconclusive responses in the counts. A
 consensus label is one reference for the requested form. No result
 certifies a pronunciation or applies to unmarked everyday speech.
 
+#### Check the recognizers on the same natural sentences
+
+If exact transcription makes a contrast unavailable, inspect the
+same words on the original public recordings. Reuse the shell function
+and completed session above. Only the first command runs the local
+recognizers on any missing controls. For replay use only the second.
+
+```sh
+vocello_marked_word_study --step report --text-session CHECK --recognize-controls
+vocello_marked_word_study --step report --text-session CHECK
+```
+
+This optional follow-up compares the ordered pair of normalized
+transcripts from the two standard recognizers. Require both to match
+their respective outputs on the same recording by at least two other
+speakers. Count matches for the requested sentence, its paired alternative,
+both or neither. The control's own speaker cannot contribute to either
+count. Report the original exactness and large discrepancies alongside
+this comparison. A recurring spelling can still be wrong. The study
+does not excuse discrepancies or change eligibility.
+
+For each generated take, also report complete 20 ms frame levels
+at −60, −50 and −40 dBFS. Compare the longest quiet interval with
+the earlier [single addition](#locate-a-possible-addition),
+[repeated script and repeated text](#separate-repeated-words-from-repeated-audio)
+checks. Activity is not a speech label. These checks cannot justify
+cutting audio or overriding Fast QC.
+
 ### Look for pitch falls inside Japanese words
 
 The [UniDic accent field](https://github.com/polm/unidic-py)

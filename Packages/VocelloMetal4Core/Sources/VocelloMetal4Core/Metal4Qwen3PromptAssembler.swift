@@ -385,7 +385,8 @@ public final class Metal4Qwen3PromptAssembler {
         text: String,
         language: String,
         prompt: Metal4Qwen3VoiceClonePrompt,
-        iclTargetSpaceOnlyBeforeSpacedScripts: Bool = true
+        iclTargetSpaceOnlyBeforeSpacedScripts: Bool = true,
+        interleaveCloneText: Bool = false
     ) throws -> Metal4Qwen3PromptInputs {
         if prompt.iclMode {
             guard let refCodes = prompt.refCodes,
@@ -403,7 +404,8 @@ public final class Metal4Qwen3PromptAssembler {
                 refText: refText,
                 speakerEmbedding: prompt.speakerEmbedding,
                 language: language,
-                iclTargetSpaceOnlyBeforeSpacedScripts: iclTargetSpaceOnlyBeforeSpacedScripts
+                iclTargetSpaceOnlyBeforeSpacedScripts: iclTargetSpaceOnlyBeforeSpacedScripts,
+                interleaveCloneText: interleaveCloneText
             )
         }
         guard let speakerEmbedding = prompt.speakerEmbedding else {
@@ -728,7 +730,8 @@ public final class Metal4Qwen3PromptAssembler {
         refText: String,
         speakerEmbedding: [Float]?,
         language: String,
-        iclTargetSpaceOnlyBeforeSpacedScripts: Bool
+        iclTargetSpaceOnlyBeforeSpacedScripts: Bool,
+        interleaveCloneText: Bool
     ) throws -> Metal4Qwen3PromptInputs {
         let hidden = talker.configuration.hiddenSize
         let tc = config.talkerConfig
@@ -772,7 +775,7 @@ public final class Metal4Qwen3PromptAssembler {
 
         let cachedPrefix: CachedICLPrefix
         let prefixCacheHit: Bool
-        if let hit = iclPrefixCache[cacheKey] {
+        if !interleaveCloneText, let hit = iclPrefixCache[cacheKey] {
             touchICLPrefixCacheKey(cacheKey)
             cachedPrefix = hit
             prefixCacheHit = true
@@ -822,6 +825,29 @@ public final class Metal4Qwen3PromptAssembler {
                 for d in 0 ..< hidden {
                     staticHead.append(textRow[d] + codecPrefixFlat[base + d])
                 }
+            }
+            if interleaveCloneText {
+                #if os(macOS)
+                // The second layout in Qwen3 generate_icl_prompt mixes the target into
+                // the reference. These rows can neither read nor fill the static ICL cache.
+                let target = try talker.embedTextProjected(tokenIDs: targetTextInt32)
+                let trailing = try Self.overlayCloneRows(
+                    into: &staticHead, text: refTextFlat + target + ttsEos,
+                    codec: codecBos + refCodecSumFlat, pad: ttsPad
+                )
+                return Metal4Qwen3PromptInputs(
+                    inputEmbeddings: staticHead,
+                    seqLen: staticHead.count / hidden,
+                    trailingTextEmbeddings: trailing,
+                    ttsPadEmbedding: ttsPad,
+                    refCodes: refCodes,
+                    refFrameCount: refFrameCount,
+                    targetTokenCount: targetTokenCount,
+                    prefixCacheHit: false
+                )
+                #else
+                throw Metal4Error.invalidInput("The alternate Clone layout requires macOS.")
+                #endif
             }
             // 3a. Reference text overlay with codec_pad
             for row in 0 ..< refTextInt32.count {
@@ -893,6 +919,28 @@ public final class Metal4Qwen3PromptAssembler {
             unsafe Data(SHA256.hash(data: bytes))
         }
     }
+
+    #if os(macOS)
+    /// Overlay one text row for every reference codec row, including codec BOS.
+    /// Only surplus text reaches the decode loop. Always supply its pad fallback.
+    static func overlayCloneRows(
+        into head: inout [Float], text: [Float], codec: [Float], pad: [Float]
+    ) throws -> [[Float]] {
+        let width = pad.count
+        guard width > 0, !text.isEmpty, !codec.isEmpty, head.count.isMultiple(of: width),
+              text.count.isMultiple(of: width), codec.count.isMultiple(of: width) else {
+            throw Metal4Error.invalidInput("The reference and text must contain complete prompt rows.")
+        }
+        head.reserveCapacity(head.count + codec.count)
+        for i in codec.indices {
+            head.append(codec[i] + (i < text.count ? text[i] : pad[i % width]))
+        }
+        guard text.count > codec.count else { return [pad] }
+        return stride(from: codec.count, to: text.count, by: width).map { start in
+            Array(text[start ..< (start + width)])
+        }
+    }
+    #endif
 
     private func touchICLPrefixCacheKey(_ key: ICLPrefixCacheKey) {
         if let idx = iclPrefixCacheOrder.firstIndex(of: key) {

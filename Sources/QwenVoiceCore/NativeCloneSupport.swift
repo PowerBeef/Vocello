@@ -123,6 +123,7 @@ enum CloneConditioningDiagnostics {
         "QWENVOICE_MIMI_DECODER_WEIGHTS",
         "QWENVOICE_CLONE_DECODER_HISTORY",
         "QWENVOICE_ICL_TARGET_SPACE",
+        "QWENVOICE_ICL_LAYOUT",
         "QWENVOICE_REFERENCE_EDGES",
     ]
     #endif

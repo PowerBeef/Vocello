@@ -763,6 +763,7 @@ macos_only_package_keys = {
     "QWENVOICE_CODE_PREDICTOR_BITS",
     "QWENVOICE_MIXED_PRECISION",
     "QWENVOICE_ICL_TARGET_SPACE",
+    "QWENVOICE_ICL_LAYOUT",
     "QWENVOICE_REFERENCE_EDGES",
 }
 registered -= macos_only_package_keys

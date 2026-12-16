@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 import quality_screen as screen
-from qc import crossed_clone, french_reading, multimodal, store, voice_matrix, voice_render
+from qc import crossed_clone, french_layout, french_reading, multimodal, store, voice_matrix, voice_render
 from qc.speech_cache import check, identity, locked
 
 ARMS = ("base", "repeat", "noise")
@@ -58,13 +58,15 @@ def _bindings(directory: Path, draws: list[dict], outcomes: dict, overrides: dic
             check(screen.parity.sha(receipt["normalizedReferenceAudioDigest"]))
         bindings[key] = {"input": screen.parity.request_key(row), "pcm": item["pcm"],
                          "finish": result["finishReason"]}
+        if overrides:
+            bindings[key]["trace"] = french_layout.trace(row["notes"], provenance["activeOverrideDigest"], overrides)
     check(not any((r.get("outputMetrics") or {}).get("atomicallyPublished") for r in records.values()))
     check(bool(bindings) and set(bindings) == set(outcomes))
     return bindings
 
 
 def _arm(layout: store.Layout, folder: Path, head: str, bundle: dict, originals: dict, name: str,
-         *, create: bool) -> dict:
+         *, create: bool, replay: dict, control: dict | None = None) -> dict:
     plan, pins = bundle["plan"], bundle["pins"]
     directory = folder / (folder.name + "-" + name)
     target = directory / "analysis.json"
@@ -72,17 +74,27 @@ def _arm(layout: store.Layout, folder: Path, head: str, bundle: dict, originals:
     draws = plan["alternate" if name == "noise" else "draws"]
     picks = plan["picks"]
     stage = "reuse"
+    overrides = {}
+    if name in ("candidate", "control"):
+        pins = _pins(layout, head, plan["rule"]) if create else store.read_json(target)["pins"]
+        check(pins["machine"] == bundle["pins"]["machine"]
+              and pins["build"]["shadersSHA256"] == bundle["pins"]["build"]["shadersSHA256"]
+              and pins["build"]["commit"] != bundle["pins"]["build"]["commit"])
+        overrides = french_layout.TRACE
+        if name == "candidate":
+            check(control is not None and pins == control["pins"])
+            overrides = overrides | french_layout.ALTERNATE
     if create:
         check(_pins(layout, head, plan["rule"]) == pins)
         directory.mkdir(mode=0o700, exist_ok=False)
     refs = crossed_clone._copies(directory / "references", originals, create=create)
     if create:
-        voice_render.render(layout, directory, stage, draws, head, pins["build"], picks, refs, diagnostics={})
+        voice_render.render(layout, directory, stage, draws, head, pins["build"], picks, refs, diagnostics=overrides)
     outcomes, takes = voice_render.retained(directory, stage, draws, pins["build"], picks, refs)
-    bindings = _bindings(directory / stage, draws, outcomes, {})
+    bindings = _bindings(directory / stage, draws, outcomes, overrides)
     record = {"arm": name, "pins": pins, "bundle": identity(bundle), "bindings": bindings,
               "render": store.sha256_file(directory / stage / "render.json")}
-    if name != "repeat":
+    if name not in ("repeat", "control"):
         scoring = {"draws": draws, "study": record["bundle"], "arm": name}
         info = voice_matrix._score(layout, directory, stage, takes, outcomes, scoring, refs, create=create)
         record["scores"] = info
@@ -91,6 +103,11 @@ def _arm(layout: store.Layout, folder: Path, head: str, bundle: dict, originals:
         store.write_json_atomic(target, record)
     else:
         check(identity(store.read_json(target)) == identity(record))
+        if name in ("base", "noise", "candidate"):
+            replay[name] = {"refs": refs, "takes": takes, "parent": identity(record),
+                            "anchors": [r for r in draws if r["stage"] == "references"],
+                            "draws": {r["id"]: r for r in draws if r["stage"] == "reuse"},
+                            "scores": record["scores"]["measurements"]}
     return record
 
 
@@ -119,13 +136,17 @@ def compare(rule: dict, arms: dict) -> dict:
     return report
 
 
-def analyze(layout: store.Layout, source: str, short: str, session: str, step: str) -> dict:
+def analyze(layout: store.Layout, source: str, short: str, session: str, step: str, *,
+            verify: str | None = None, record: bool = False) -> dict:
     folder = multimodal.session_dir(layout, session)
     path = folder / "plan.json"
-    check(step in ("plan", *ARMS, "report") and path.absolute() == path.resolve() and session != short)
+    check(step in ("plan", *ARMS, "report", *french_layout.STEPS)
+          and path.absolute() == path.resolve() and session != short)
     rule = store.read_json(layout.root / "config/quality-screens.json")["diagnostics"]["french-clone"]
     check(rule["recorded"] and rule["requiresSelfTest"] is True and rule["seedSet"] != rule["noiseSeedSet"])
-    with locked(layout, operation="cache-only" if step == "report" else "voice-matrix") as head:
+    reading = step in ("report", "compare")
+    check((verify is None and not record) or (bool(verify) and reading and verify not in (short, session)))
+    with locked(layout, operation="cache-only" if reading and not record else "voice-matrix") as head:
         saved = store.read_json(path) if step != "plan" else None
         manifests = saved["plan"]["texts"]["manifests"] if saved is not None else None
         plan, originals = french_reading.panel(layout, source, short, head, rule, manifests)
@@ -136,10 +157,29 @@ def analyze(layout: store.Layout, source: str, short: str, session: str, step: s
             return {"plan": identity(plan), "requests": len(plan["picks"]), "neverGates": True}
         check(plan == saved["plan"])
         arms: dict[str, dict] = {}
+        replay: dict[str, dict] = {}
         for name in ARMS:
             if name == "noise":
                 check(arms["base"]["bindings"] == arms["repeat"]["bindings"])
-            arms[name] = _arm(layout, folder, head, saved, originals, name, create=step == name)
+            arms[name] = _arm(layout, folder, head, saved, originals, name, create=step == name, replay=replay)
             if name == step:
                 break
-        return compare(rule, arms)
+        result = compare(rule, arms)
+        if step in french_layout.STEPS:
+            check(result["floor"]["investigate"])
+            control = _arm(layout, folder, head, saved, originals, "control", create=step == "control", replay=replay)
+            matched = french_layout.control_matches(arms["base"]["bindings"], control["bindings"])
+            if step == "control":
+                return {"matched": matched, "takes": len(control["bindings"]), "neverGates": True}
+            check(matched)
+            arms["control"] = control
+            arms["candidate"] = _arm(layout, folder, head, saved, originals, "candidate", create=step == "candidate",
+                                     replay=replay, control=control)
+            result = compare(rule, arms)
+            result["layout"] = french_layout.evaluate(rule, plan["draws"], arms, result["floor"])
+            replay.pop("noise")
+        if verify:
+            from qc import french_checks
+            check(all(not run["errors"] and not run["runnerFailures"] for run in result["runs"].values()))
+            result["witness"] = french_checks.analyze(layout, source, session, verify, replay, head, create=record)
+        return result

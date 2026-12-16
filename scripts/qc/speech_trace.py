@@ -106,7 +106,42 @@ def _secondary(layout: store.Layout, control: str, run: str) -> dict:
     return {"schemaVersion": 1, "korean": identity([receipt, bindings]), "takes": takes}
 
 
+def _first_sections(layout: store.Layout, control: str) -> dict:
+    """Compare two same-size first sections to the recurring four-sentence alert on both seeds."""
+    from qc import fresh_text, korean_omissions, korean_projects
+
+    folder = multimodal.session_dir(layout, control)
+    bundle = store.read_json(_file(folder, "plan.json"))
+    rule = store.read_json(screen.CONFIG)["diagnostics"]["korean-passages"]
+    material = fresh_text.draw(layout, "korean", rule["quotas"], bundle["plan"]["material"]["manifests"])
+    plan = korean_projects.build(rule, material)
+    # The ordinal selection is specific to this draw. Rebuild it from public material first.
+    check(plan == bundle["plan"] and plan["planSHA256"] ==
+          "038bef9e7d69f6fea4000bf18aa832c989363dd5b5d7092f8e3979357f350c35")
+    root = folder / korean_projects.ARM
+    evidence, _ = korean_projects._evidence(root, bundle)
+    check(store.read_json(_file(folder, "bindings.json")) == evidence and
+          [f["outcome"] for f in evidence["facts"]] == ["refused"] + ["generated"] * 7)
+    takes = []
+    # The refused request stays in slot zero. Delivery numbers below are one-based.
+    for number in (3, 5, 6, 7):
+        request = plan["takes"][number]
+        project = project_evidence.read_saved(root / "wav" / (request["takeID"] + ".wav"))
+        spans = long_form_spans.bind(project.document["plan"], request["text"], "korean", request["seed"], project)
+        check(len(spans) == 2 and len(korean_omissions._parts(spans[0].text)) == 11)
+        takes.append({"text": spans[0].text, "speaker": request["speaker"], "language": "korean",
+                      "seed": spans[0].seed, "longForm": True, "streaming": True, "delivery": number,
+                      "cell": "korean-first", "expectedPCM": screen.pcm_digest(project.paths[0]),
+                      "expectedSeconds": evidence["facts"][number]["segments"][0]["seconds"]})
+    check(len({t["seed"] for t in takes}) == 4 and len({t["text"] for t in takes}) == 3
+          and takes[2]["text"] == takes[3]["text"])
+    return {"schemaVersion": 1, "korean": identity(evidence), "takes": takes}
+
+
 def _rebuild(layout: store.Layout, source: dict) -> dict:
+    if "firstSections" in source:
+        check(source["firstSections"] is True and not {"secondary", "original", "followup"}.intersection(source))
+        return _first_sections(layout, source["control"])
     if "secondary" in source:
         check("original" not in source and "followup" not in source)
         return _secondary(layout, source["control"], source["secondary"])
@@ -114,9 +149,12 @@ def _rebuild(layout: store.Layout, source: dict) -> dict:
 
 
 def prepare(layout: store.Layout, session: str, control: str, original: str | None,
-            followup: str | None, secondary: str | None = None) -> dict:
+            followup: str | None, secondary: str | None = None, first_sections: bool = False) -> dict:
     check(bool(control))
-    if secondary and not original and not followup:
+    if first_sections:
+        check(not (original or followup or secondary))
+        inputs = {"firstSections": True}
+    elif secondary and not original and not followup:
         inputs = {"secondary": secondary}
     elif original and followup and not secondary:
         inputs = {"original": original, "followup": followup}
@@ -277,16 +315,17 @@ def _capture(folder: Path, source: dict, planned: list[dict]) -> tuple[dict, dic
                      "traceSHA256": store.sha256_file(path), "stages": stages, "stats": stats})
     matched = sum(r["markedReproduced"] is True for r in rows)
     missing = sum(r["markedReproduced"] is None for r in rows)
-    secondary = "secondary" in source
-    if secondary:
-        check(len(rows) == 4 and all(t["cell"] == "korean-secondary" and t["expectedPCM"] for t in planned))
-    verified = matched + missing == len(rows) and missing == (0 if secondary else 1)
+    four = "secondary" in source or "firstSections" in source
+    if four:
+        cell = "korean-first" if "firstSections" in source else "korean-secondary"
+        check(len(rows) == 4 and all(t["cell"] == cell and t["expectedPCM"] for t in planned))
+    verified = matched + missing == len(rows) and missing == (0 if four else 1)
     manifest = _manifest(folder, planned, rows) if verified else {}
     capture = {"schema": "vocello.qc.speech-trace/1", "scope": "development-only", "neverGates": True,
                "independentEvaluation": "NOT_ASSESSED", "commit": source["commit"],
                "planSHA256": source["planSHA256"], "sourcesSHA256": identity(source),
                "verifiedSaved": verified, "reproduced": matched, "withoutOriginal": missing,
-               "rows": rows, "japanese": _japanese_groups(japanese) if verified and not secondary else None,
+               "rows": rows, "japanese": _japanese_groups(japanese) if verified and not four else None,
                "manifestSHA256": identity(manifest)}
     return capture, manifest
 
@@ -309,7 +348,7 @@ def _report(layout: store.Layout, manifest: dict, capture: dict, run: str) -> di
 
 
 def run_step(layout: store.Layout, args) -> dict:
-    prep = (args.control, args.original, args.followup, args.secondary)
+    prep = (args.control, args.original, args.followup, args.secondary, args.first_sections)
     if args.step == "prepare":
         check(not args.run)
         return prepare(layout, args.session, *prep)

@@ -36,6 +36,18 @@ def wav(path: Path, value=0):
 
 
 class SpeechTraceTests(unittest.TestCase):
+    def test_first_sections_cannot_mix_with_previous_trace_sources(self):
+        layout = store.Layout()
+        with patch.object(trace, "_first_sections", return_value={}) as first:
+            source = {"control": "fixture", "firstSections": True}
+            self.assertEqual(trace._rebuild(layout, source), {})
+            first.assert_called_once_with(layout, "fixture")
+            for extra in ({"secondary": "s"}, {"original": "a"}, {"followup": "b"}, {"firstSections": False}):
+                with self.assertRaises(multimodal.MultimodalError):
+                    trace._rebuild(layout, {**source, **extra})
+            with self.assertRaises(multimodal.MultimodalError):
+                trace.prepare(layout, "invalid", "ctl", "a", "b", first_sections=True)
+
     def test_secondary_requires_separate_complete_sources(self):
         layout = store.Layout()
         for a, b, c in (("a", "b", "s"), ("a", None, None), (None, "b", "s"), (None, None, None)):
@@ -66,6 +78,13 @@ class SpeechTraceTests(unittest.TestCase):
             self.assertEqual(result["withoutOriginal"], 0)
             self.assertIsNone(result["japanese"])
             self.assertEqual(len(manifest["takes"]), 4)
+            fresh = {"planSHA256": "synthetic", "commit": "test", "firstSections": True}
+            with self.assertRaises(multimodal.MultimodalError):
+                trace._capture(folder, fresh, specs)
+            first = [dict(t, cell="korean-first") for t in specs]
+            self.assertTrue(trace._capture(folder, fresh, first)[0]["verifiedSaved"])
+            first[2]["expectedPCM"] = "changed"
+            self.assertFalse(trace._capture(folder, fresh, first)[1])
             with self.assertRaises(multimodal.MultimodalError):
                 trace._capture(folder, source, specs[:3])
             wav(native / "marked-3.wav", 5)

@@ -1261,6 +1261,8 @@ def build_parser() -> argparse.ArgumentParser:
     trace.add_argument("--original", help="prepare only, original Mac comparison")
     trace.add_argument("--followup", help="prepare only, Japanese follow-up")
     trace.add_argument("--secondary", help="prepare only, four saved Korean endings instead of the two bridge sessions")
+    trace.add_argument("--first-sections", action="store_true",
+                       help="prepare only, use the registered four Korean first sections from --control")
     trace.add_argument("--run", help="report only, retained speech-trace QC run")
     influence = mm_actions.add_parser("text-influence", help="probe text sensitivity on saved Korean or Japanese codes")
     influence.add_argument("--session", required=True, help="fresh for prepare, reuse for record and report")

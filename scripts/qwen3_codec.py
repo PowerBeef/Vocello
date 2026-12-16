@@ -22,10 +22,10 @@ def traces(layout: store.Layout, sessions: list[str], folder: Path, *, prepare: 
     sources = set()
     for name in sessions:
         origin, source, _, capture, _ = speech_dynamics._restore(layout, name)
-        secondary = "secondary" in source
-        check(secondary not in sources and len(capture["rows"]) == (4 if secondary else 23),
+        four = "secondary" in source or "firstSections" in source
+        check(four not in sources and len(capture["rows"]) == (4 if four else 23),
               "unexpected trace source")
-        sources.add(secondary)
+        sources.add(four)
         for row in capture["rows"]:
             original = speech_trace._file(origin / "native", f"trace-{row['index']}.json")
             dest = folder / f"trace-{len(bound)}.json"

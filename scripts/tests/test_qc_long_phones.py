@@ -107,6 +107,25 @@ class LongPhonesTests(unittest.TestCase):
                 with self.assertRaises(FileExistsError):
                     lp.analyze(layout, "run", session, fill=True)
 
+    def test_four_way_intersection_respects_tied_alignments_and_section_offsets(self):
+        def path(a, b, start):
+            return lp.text_coverage.Alignment(list(a), list(b)), start
+        repeated = [path("aab", "ab", 0)] * 4
+        partial = lp._intersect(repeated, 2)
+        self.assertEqual(partial["minimumDeletionsInEveryReading"], 1)
+        self.assertEqual(partial["forcedDeletionAll"], 0)
+        self.assertEqual(partial["unmatchedAll"], 0)
+        cases = [path("xabcde", "xawe", 1)] * 2 + [path("abcde", "awe", 0)] * 2
+        altered = lp._intersect(cases, 5)
+        self.assertEqual(altered["unmatchedAll"], 3)
+        self.assertEqual(altered["forcedSubstitutionAll"], 0)
+        exact = [path("xabcde", "xae", 1), path("abcde", "ae", 0)] * 2
+        self.assertEqual(lp._intersect(exact, 5)["longestForcedDeletion"], 3)
+        with self.assertRaises(MultimodalError):
+            lp._intersect(cases[:2], 5)
+        with self.assertRaises(MultimodalError):
+            lp._intersect(cases, 6)
+
     def test_all_sentences_are_scored_without_reinserting_planned_pauses(self):
         with tempfile.TemporaryDirectory() as home:
             root = Path(home).resolve()
@@ -130,6 +149,7 @@ class LongPhonesTests(unittest.TestCase):
             with (patch.object(lp, "Cache") as cache,
                   patch.object(lp.models, "verify_models", return_value=[{"status": "ok"}]),
                   patch.object(lp.korean_content, "sentence_alignment", side_effect=align),
+                  patch.object(lp, "_concordance", return_value={}),
                   patch.object(lp.korean_content, "_evaluate", return_value={}) as score):
                 cache.return_value.runners = cache.return_value.digests = {}
                 result = lp._sentences(layout, root, "a" * 40, "score", plans, record)

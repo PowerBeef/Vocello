@@ -48,8 +48,7 @@ def _take(root: Path, clip: dict) -> dict:
             "audioSHA256": clip["wavSHA256"], "language": clip["language"], "control": True}
 
 
-def _chinese(layout: store.Layout) -> list[dict]:
-    root, clips = _clips(layout, CHINESE)
+def _readings(root: Path) -> dict:
     words = root.parent / "test/content.txt"
     check(words.absolute() == words.resolve() and store.sha256_file(words) == READINGS)
     readings = {}
@@ -58,6 +57,20 @@ def _chinese(layout: store.Layout) -> list[dict]:
         name = Path(key).stem
         check(name not in readings)
         readings[name] = units
+    return readings
+
+
+def _syllables(readings: dict, clip: dict) -> list[str]:
+    parts = readings[clip["sourceID"]]
+    syllables = [v.lower() for v in parts[1::2]]
+    check("".join(parts[::2]) == clip["text"] and len(syllables) * 2 == len(parts)
+          and len(syllables) >= 2 and all(v[-1] in "12345" for v in syllables))
+    return syllables
+
+
+def _chinese(layout: store.Layout) -> list[dict]:
+    root, clips = _clips(layout, CHINESE)
+    readings = _readings(root)
     strata, groups = defaultdict(set), defaultdict(list)
     for r in clips:
         strata[r["accent"], r["gender"]].add(r["speaker"])
@@ -74,10 +87,7 @@ def _chinese(layout: store.Layout) -> list[dict]:
                 if clip["text"] in texts:
                     continue
                 texts.add(clip["text"])
-                parts = readings[clip["sourceID"]]
-                syllables = [v.lower() for v in parts[1::2]]
-                check("".join(parts[::2]) == clip["text"] and len(syllables) * 2 == len(parts)
-                      and len(syllables) >= 2 and all(v[-1] in "12345" for v in syllables))
+                syllables = _syllables(readings, clip)
                 result.append({"speaker": identity(person), "half": split, "region": region, "pair": pair,
                                "take": _take(root, clip), "syllables": syllables})
                 selected += 1

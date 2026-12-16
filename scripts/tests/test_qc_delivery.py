@@ -10,6 +10,34 @@ from qc.review_contract import MultimodalError
 
 
 class DeliveryTests(unittest.TestCase):
+    def test_separate_pitch_panel_changes_the_frequencies_and_binds_the_waveforms(self):
+        self.assertTrue(set(i.PROBE_HZ).isdisjoint(f for values in i.REGISTERS.values() for f in values))
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory).resolve()
+            examples = i._probes(folder, create=True)
+            self.assertEqual(len(examples), 59)
+            self.assertEqual(i._probes(folder, create=False), examples)
+            path = Path(examples[0]["audio"])
+            buf = bytearray(path.read_bytes())
+            buf[-150] ^= 1
+            path.write_bytes(buf)
+            with self.assertRaises(MultimodalError):
+                i._probes(folder, create=False)
+
+    def test_withheld_correct_pitch_is_never_a_gain_and_missed_octaves_are_retained(self):
+        f0 = np.full(240, 116.)
+        f0[40:60] *= 2
+        f0[80:90] = np.nan
+        flags = np.zeros(240, dtype=bool)
+        flags[30:55] = True
+        values = i._tally(pitch.Track(.01, f0), flags, "damped", 116)
+        self.assertEqual((values["frames"], values["supported"], values["retained"]), (216, 206, 181))
+        self.assertEqual((values["correctDropped"], values["within50Retained"]), (10, 176))
+        self.assertEqual((values["octaveBefore"], values["octaveAfter"]), (20, 5))
+        null = i._tally(pitch.Track(.01, f0), flags, "bandNoise", 0)
+        self.assertEqual(null["falseVoicedRetained"], 181)
+        self.assertEqual(null["within50Retained"], 0)
+
     def test_every_declared_contour_has_the_intended_direction_and_finite_support(self):
         t = np.arange(240) * d.STEP
         for shape in i.SHAPES:

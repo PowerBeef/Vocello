@@ -7,6 +7,7 @@ whole-file runner result, recompute a gate or silently omit a project.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import wave
@@ -15,7 +16,7 @@ import numpy as np
 
 import quality_screen as screen
 from qc import evidence, features, korean_content, lanes, long_form_spans, models, multimodal
-from qc import phones, project_evidence, review_coverage, speech_support, store
+from qc import phones, project_evidence, review_coverage, speech_support, store, text_coverage
 from qc.multimodal_audio import read_wav_mono_float
 from qc.speech_cache import Cache, check, identity, locked
 
@@ -268,6 +269,55 @@ def _terminal(records: list[dict]) -> dict:
     return dict(counts)
 
 
+def _intersect(segments: Sequence[tuple[text_coverage.Alignment, int]], units: int) -> dict:
+    """Intersect individual expected positions across the two recognizers and both contexts."""
+    check(len(segments) == 4 and units > 0 and all(0 <= i and i + units <= a.n for a, i in segments))
+    rows = list(zip(*(a.options[i:i + units] for a, i in segments), strict=True))
+    unmatched = [all(not x & text_coverage.MATCH for x in row) for row in rows]
+    deleted = [all(x == text_coverage.DELETE for x in row) for row in rows]
+    replaced = [all(x == text_coverage.SUBSTITUTE for x in row) for row in rows]
+    maximum = run = 0
+    for unit in deleted:
+        run = run + 1 if unit else 0
+        maximum = max(maximum, run)
+    minimum = min(a.bounds(i, i + units)["deletions"][0] for a, i in segments)
+    check(sum(deleted) <= minimum <= units)
+    return {"units": units, "unmatchedAll": sum(unmatched), "forcedDeletionAll": sum(deleted),
+            "forcedSubstitutionAll": sum(replaced), "longestForcedDeletion": maximum,
+            "minimumDeletionsInEveryReading": minimum}
+
+
+def _concordance(cache: Cache, plans: list[dict], rows: list[dict], takes: list[tuple], alerts: list[dict]) -> dict:
+    """Recompute paths only at alerted sentences. Leave the original retained record unchanged."""
+    def paths(text: str, take: dict, seconds: float) -> list:
+        observed = cache.read(take, seconds)
+        expected = screen.normalized_units(text, "korean")
+        check(all(text_coverage.usable(observed.get(role), seconds) for role in ASR))
+        return [text_coverage.Alignment(expected, screen.normalized_units(observed[role]["text"], "korean"))
+                for role in ASR]
+
+    sections = {(r["ordinal"], r["segment"]): (r, pair) for r, pair in zip(rows, takes, strict=True)}
+    joined, isolated, records = {}, {}, []
+    for alert in alerts:
+        i, j, k = (alert[key] - 1 for key in ("project", "section", "sentence"))
+        plan = plans[i]
+        row, (span, clip) = sections[i, j]
+        if i not in joined:
+            joined[i] = paths(plan["row"]["text"], plan["row"], plan["frames"] / RATE)
+        if (i, j) not in isolated:
+            isolated[i, j] = paths(span.text, clip, (row["end"] - row["start"]) / RATE)
+        start, end = text_coverage.sentences(span.text, "korean")[k]
+        check(end - start == alert["units"])
+        offset = span.start - plan["spans"][0].start + start
+        indices = [(p, offset) for p in joined[i]] + [(p, start) for p in isolated[i, j]]
+        detail = _intersect(indices, end - start)
+        check(detail["unmatchedAll"] <= min(alert["joined"], alert["isolated"]))
+        records.append({"project": i + 1, "section": j + 1, "sentence": k + 1, **detail})
+    return {"alertedOnly": True, "rows": records,
+            "totals": {k: sum(r[k] for r in records) for k in
+                       ("units", "unmatchedAll", "forcedDeletionAll", "forcedSubstitutionAll")}}
+
+
 def _sentences(layout: store.Layout, folder: Path, head: str, step: str,
                plans: list[dict], source: dict) -> dict:
     """Bind both ASRs to every delivered section, including those without an alert."""
@@ -316,13 +366,17 @@ def _sentences(layout: store.Layout, folder: Path, head: str, step: str,
     summary = korean_content._location_summary(rows, 0, paired=step != "scan")
     # These retained WAVs contain deliveries only, without an attempted-project denominator.
     del summary["refused"]
+    inputs = identity(cache.digests)
+    detail = _concordance(cache, plans, rows, takes, summary["alerts"]) if step != "scan" else None
+    check(identity(cache.digests) == inputs)
     analysis = {"schema": "vocello.qc.long-sentences/1", "sourceSHA256": identity(source),
                 "models": cache.runners, "cacheSHA256": identity(cache.digests), "rows": rows, "summary": summary}
     if step == "score":
         store.write_json_atomic(target, {"analysis": analysis, "commit": head, "runnerCounts": counts})
     elif step == "report":
         check(identity(store.read_json(target)["analysis"]) == identity(analysis))
-    return summary | {"runnerCounts": counts, "terminalContent": _terminal(source["records"])}
+    return summary | {"runnerCounts": counts, "terminalContent": _terminal(source["records"]),
+                      "fourReadings": detail}
 
 
 def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False, sentences: str | None = None) -> dict:

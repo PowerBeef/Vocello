@@ -18,6 +18,47 @@ def population(language="korean"):
 
 
 class VoiceMatrixTests(unittest.TestCase):
+    def test_only_reference_specific_words_common_to_both_recognizers_trigger_review(self):
+        def readings(value):
+            return {k: {"text": value} for k in m.ASR}
+        ref = {"language": "english", "text": "aa bb cc dd"}
+        take = {"text": "bb cc dd"}
+        sample = readings(ref["text"])
+        def compare(value, original):
+            return m._overlap(take, value, 3., ref, original, 4.)
+        score = compare(sample, sample)
+        self.assertEqual(score, {"width": 3, "assessable": 1, "matches": 1, "result": "review"})
+        self.assertNotIn("aa", str(score))
+        self.assertEqual(compare(readings(take["text"]), sample)["result"], "noSharedPhrase")
+        one = sample | {"asrA": {"text": take["text"]}}
+        self.assertEqual(compare(one, sample)["result"], "noSharedPhrase")
+        self.assertEqual(compare(sample, one)["result"], m.delivery.UNAVAILABLE)
+        self.assertEqual(compare({"asrA": sample["asrA"]}, sample)["result"], m.delivery.UNAVAILABLE)
+        self.assertEqual(compare(sample, sample | {"asrA": {"text": "aa bb cc", "truncated": True}})["result"],
+                         m.delivery.UNAVAILABLE)
+        self.assertEqual(m._overlap(take, sample, 2., ref | {"language": "korean"}, sample, 2.)["width"], 6)
+
+    def test_window_competition_keeps_the_weakest_interval(self):
+        bank = {0: [1., 0.], 1: [0., 1.]}
+        def rank(rows):
+            return m._window_ranks({"windows": rows}, 6., 0, bank, 2)
+        rows = [{"start": i, "end": i + 4, "embedding": bank[i % 2]} for i in range(3)]
+        result = rank(rows)
+        if result is None:
+            self.fail("Three valid windows expected")
+        self.assertEqual(result["counts"], {"correct": 2, "swapped": 1})
+        self.assertEqual(result["weakestMargin"]["start"], 1)
+        self.assertIsNone(rank(rows[::-1]))
+        self.assertIsNone(rank([dict(rows[0], end=2.)]))
+        self.assertIsNone(rank([dict(rows[0], embedding=None)]))
+
+    def test_unknown_or_split_language_is_not_agreement(self):
+        items = {k: {"language": "zh"} for k in m.ASR}
+        self.assertEqual(m._language(items, "chinese"), "expected")
+        self.assertEqual(m._language(items, "french"), "other")
+        self.assertEqual(m._language(items | {"asrB": {"language": "ja"}}, "chinese"), "split")
+        self.assertEqual(m._language(items | {"asrB": {}}, "chinese"), m.delivery.UNAVAILABLE)
+
     def test_full_matrix_pairing_balance_and_untouched_splits(self):
         pool = store.read_json(store.Layout().root / "config/audio-qc-script-pool.json")["entries"]
         allowed = {r["id"] for r in pool if r["split"] == "calibration"}

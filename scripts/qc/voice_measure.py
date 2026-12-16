@@ -6,10 +6,12 @@ from statistics import median
 
 import numpy as np
 
+import quality_screen as screen
 from qc import acoustics, calibrate, delivery, features, fidelity, speech_support, text_coverage
 from qc.speech_cache import Cache, ROLES, check
 
 EVALUATORS = ROLES + ("pitchA", "pitchB")
+ASR = ("asrA", "asrB")
 
 
 def _content(coverage: dict) -> str:
@@ -40,7 +42,7 @@ def _pitch(samples: np.ndarray, rate: int, outputs: dict) -> dict:
     return result
 
 
-def _describe(cache: Cache, take: dict, outcome: dict, row_features: dict) -> tuple[dict, list | None]:
+def _describe(cache: Cache, take: dict, outcome: dict, row_features: dict) -> tuple[dict, dict]:
     audio, rate = features.read_wav(take["audio"])
     seconds = len(audio) / rate
     metadata = outcome["result"]
@@ -58,7 +60,8 @@ def _describe(cache: Cache, take: dict, outcome: dict, row_features: dict) -> tu
             "missing": sorted(set(EVALUATORS) - set(out)), "content": _content(comparison), "coverage": comparison,
             "phoneErrorRate": calibrate._value(row_features, "phones.per"), "packing": densities,
             "speaker": windows, "anchor": similarity, "acoustics": acoustics_summary,
-            **_pitch(audio, rate, out)}, voice
+            "languageAgreement": _language(out, take["language"]),
+            **_pitch(audio, rate, out)}, {k: out.get(k, {}) for k in ("speaker", *ASR)} | {"seconds": seconds}
 
 
 def _rank(test: list | None, key: str | int, anchors: dict, expected: int) -> dict | None:
@@ -75,19 +78,81 @@ def _rank(test: list | None, key: str | int, anchors: dict, expected: int) -> di
             "result": "correct" if gap > 1e-6 else "swapped" if gap < -1e-6 else "tie"}
 
 
+def _language(outputs: dict, language: str) -> str:
+    a, b = [features.asr_language(outputs.get(k, {}).get("language")) for k in ASR]
+    if not a or not b:
+        return delivery.UNAVAILABLE
+    return "split" if a != b else "expected" if a == language else "other"
+
+
+def _ngrams(text: str, language: str, width: int) -> set[tuple]:
+    units = screen.normalized_units(text, language)
+    return {tuple(units[i:i + width]) for i in range(len(units) - width + 1)}
+
+
+def _shared(outputs: dict, seconds: float, language: str, width: int) -> set[tuple] | None:
+    heard = []
+    for role in ASR:
+        data = outputs.get(role)
+        if not data or not text_coverage.usable(data, seconds) or not data["text"].strip():
+            return None
+        heard.append(_ngrams(data["text"], language, width))
+    return heard[0] & heard[1]
+
+
+def _overlap(take: dict, output: dict, seconds: float, ref: dict, reference: dict, ref_seconds: float) -> dict:
+    """Compare a reference-only phrase with what both ASRs recovered. Never return the phrases."""
+    lang = ref["language"]
+    width = 6 if lang in screen.CHARACTER_LANGUAGES else 3
+    reading = _shared(reference, ref_seconds, lang, width)
+    query = _shared(output, seconds, lang, width)
+    info = {"width": width, "result": delivery.UNAVAILABLE}
+    if reading is None or query is None:
+        return info
+    possible = (reading & _ngrams(ref["text"], lang, width)) - _ngrams(take["text"], lang, width)
+    if not possible:
+        return info
+    matches = len(possible & query)
+    return {"width": width, "assessable": len(possible), "matches": matches,
+            "result": "review" if matches else "noSharedPhrase"}
+
+
+def _window_ranks(output: dict, seconds: float, key: str | int, bank: dict, expected: int) -> dict | None:
+    scored = []
+    prior = -1.
+    for row in output.get("windows") or []:
+        lo, hi = row.get("start"), row.get("end")
+        if not (text_coverage.valid_time(lo) and text_coverage.valid_time(hi)
+                and prior < lo < hi <= seconds + .001):
+            return None
+        prior = lo
+        if abs(hi - lo - 4.) > .001:
+            continue
+        rank = _rank(row.get("embedding"), key, bank, expected)
+        if rank is None:
+            return None
+        scored.append({"start": lo, "end": hi, **rank})
+    if not scored:
+        return None
+    return {"windows": len(scored), "counts": dict(Counter(r["result"] for r in scored)),
+            "first": scored[0], "last": scored[-1], "weakestMargin": min(scored, key=lambda r: r["margin"])}
+
+
 def measure(cache: Cache, planned: list[dict], outcomes: dict, takes: dict, features_by_token: dict,
             reference_takes: dict) -> dict:
-    results, vectors = {}, {}
+    results, vectors, signals = {}, {}, {}
     for key, record in outcomes.items():
         if key not in takes:
             results[key] = {"outcome": record["outcome"]}
             continue
         take = takes[key]
         features_for_take = features_by_token[take["token"]]["features"]
-        results[key], vectors[key] = _describe(cache, take, record, features_for_take)
+        results[key], signals[key] = _describe(cache, take, record, features_for_take)
+        vectors[key] = signals[key]["speaker"].get("whole")
     for key, ref in reference_takes.items():
         pcm, rate = features.read_wav(ref["audio"])
-        out = cache.read(ref, len(pcm) / rate, roles=("speaker",))
+        out = cache.read(ref, len(pcm) / rate, roles=("speaker", *ASR))
+        signals[key] = out | {"seconds": len(pcm) / rate}
         vectors[key] = out.get("speaker", {}).get("whole")
     banks = defaultdict(dict)
     for row in planned:
@@ -106,12 +171,19 @@ def measure(cache: Cache, planned: list[dict], outcomes: dict, takes: dict, feat
             continue
         test = vectors.get(key)
         if row["stage"] == "references" and row["order"] != 0:
-            results[key]["rank"] = _rank(test, row["profile"], banks[("design", row["language"])], 2)
+            target, bank, size = row["profile"], banks[("design", row["language"])], 2
         elif row["mode"] == "custom" and row["cell"] != "second":
-            results[key]["rank"] = _rank(test, row["speaker"], banks[row["language"]], 9)
+            target, bank, size = row["speaker"], banks[row["language"]], 9
         elif row["mode"] == "clone":
-            bank = banks[(row["refLanguage"], row["route"])]
-            results[key]["rank"] = _rank(test, row["profile"], bank, 2)
+            target, bank, size = row["profile"], banks[(row["refLanguage"], row["route"])], 2
+            ref = outcomes[key]["reference"]
+            results[key]["overlap"] = _overlap(takes[key], signals[key], signals[key]["seconds"],
+                                                reference_takes[ref], signals[ref], signals[ref]["seconds"])
+        else:
+            continue
+        results[key]["rank"] = _rank(test, target, bank, size)
+        results[key]["windowRanks"] = _window_ranks(signals[key]["speaker"], signals[key]["seconds"],
+                                                    target, bank, size)
     return results
 
 
@@ -121,6 +193,11 @@ def _count(rows: list[dict]) -> dict:
     per = [r["phoneErrorRate"] for r in delivered if r.get("phoneErrorRate") is not None]
     return {"attempts": len(rows), "outcomes": dict(Counter(r["outcome"] for r in rows)),
             "content": dict(Counter(r["content"] for r in delivered)),
+            "language": dict(Counter(r["languageAgreement"] for r in delivered)),
+            "referenceOverlap": dict(Counter(r["overlap"]["result"] for r in delivered if "overlap" in r)),
+            "takesWithWindowRank": sum(r.get("windowRanks") is not None for r in delivered),
+            "withWindowRival": sum(bool(r.get("windowRanks"))
+                                   and r["windowRanks"]["weakestMargin"]["result"] != "correct" for r in delivered),
             "finish": dict(Counter(r.get("finishReason") or "unknown" for r in delivered)),
             "rank": dict(Counter((r.get("rank") or {}).get("result", delivery.UNAVAILABLE) for r in delivered)),
             "inputGaps": dict(Counter(k for r in delivered for k in r.get("missing", []))),

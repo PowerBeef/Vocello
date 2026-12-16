@@ -724,6 +724,12 @@ for the three commands below. The first looks for aligned dual-ASR mismatches in
 every sentence of the assembled project. The second transcribes the exact
 section samples once. The last replays both measurements. Count alerts appearing
 only in isolation too. This study has no record of attempted but refused projects.
+For each alerted sentence the paired result also intersects the same expected
+positions across both recognizers and both contexts. A forced deletion or
+substitution must survive every tied optimal alignment in all four readings.
+The minimum deletion count can be higher because the exact position can be
+ambiguous. Both contexts use the same audio and models. These counts cannot
+identify what a listener heard.
 
 ```sh
 QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal long-phones --run RUN --session DONE --sentences scan
@@ -749,6 +755,15 @@ The contour names describe movement inside a known interval. Lexical
 tone, perceived delivery and a regional accent require separate evidence.
 The local packing measure counts vowel-bearing events on a sliding time
 grid. A count depends on the recognizer and its phone inventory.
+
+For a separate check of the subharmonic flag, add `--challenge` to
+both instrument commands and use a new session. This set has 59 new
+signals at seven other pitches. It includes resonances, vibrato, sweeps,
+amplitude modulation, weak odd harmonics, missing components, added
+high-frequency noise and three noise controls. The report counts
+supported and retained frames, octave errors before and after withholding
+suspect estimates, withheld accurate estimates and retained false voicing.
+Report the lost coverage with every improvement in error rate.
 
 ### Check local timing and labeled speech
 
@@ -777,6 +792,18 @@ tones from this comparison. Vocalic nuclei have estimated times. Keep missing
 observations in each confusion matrix. Count-matched fricative sequences test
 a narrower pronunciation contrast. Compare retention within the 11 matched
 speaker pairs as an exploratory regional signal only.
+
+The fixed 150 ms contour can leave a tone without enough examples to
+form a template. Keep those abstentions. For an independent script check,
+add `--boundaries` to the linguistics command with a new session. Replay
+with the same flag and no `--fill-missing`. This preserves the development
+recordings and selects eight different utterances per test speaker. All
+scripts from the first study are excluded from that test. Estimate vowel
+locations using both phone models. Measure three parts of one connected
+voiced interval, with two agreeing pitch trackers and local waveform
+support. Inspect the confusion matrix, missing labels, largest class and
+coverage before interpreting any accuracy. Speaker overlap between studies
+means the second test cannot validate a general-purpose tone classifier.
 [Emozionalmente](https://zenodo.org/records/12616095) supplies 51 matched Italian
 triples. The labels here are the intended delivery. Each speaker contributes once.
 Sign tests are unadjusted and scripts recur. Neither control certifies an accent,
@@ -824,6 +851,32 @@ QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls hints --fleurs DONE --session NEW 
 QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls hints --fleurs DONE --session NEW
 ```
 
+### Check speaker identification and rejection
+
+Use one completed human controls run with known speaker groups and the
+installed speaker evaluator. This command reads existing local results.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls speakers --run RUN --session NEW --record
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls speakers --run RUN --session NEW
+```
+
+Keep families in their original halves. Exclude IDs with more than one
+language, duplicate normalized scripts and families without two recordings.
+Choose an enrollment and an unseen script in a fixed order. Compare each
+query to its enrollment and eight other speakers from the same language
+and half. Remove the enrollment to test what happens when the right
+speaker is absent. Withhold a result when any required embedding is missing.
+Repeat for the four-second window nearest the center of each clip.
+
+Report rank separately from absolute rejection. For each duration, use at
+least 100 calibration probes to set a strict boundary with at most 5% false
+accepts among the eight-rival trials. Report errors on the other speakers.
+Rivals recur across trials. The development target does not guarantee a
+population error rate. These speaker IDs, recordings and boundaries have
+no authority over product takes, cross-language similarity or perception.
+FLEURS lacks the speaker identities needed for this check.
+
 ### Compare the three shipping voice paths in development
 
 This one-time local study requires a clean checkpoint, a quiet Mac with no
@@ -862,6 +915,16 @@ for another collection. Keep output private and clear of training.
    words on both sides. Report register in semitones, elapsed pace change in
    percent, level and periodicity as proxies. Never equate a positive proxy with
    good delivery. No automatic judgment of accent authenticity or naturalness.
+
+The report separates the two top language labels from the calibrated
+wrong-language detector. It also compares each full four-second window
+with the same complete bank as the whole clip. A rank change can reflect
+short speech or background noise. Check the weakest interval in context.
+For Clone, look for reference-only phrases supported by both recognizers
+on both files. Exclude phrases in the target. The minimum is six normalized
+characters in Chinese, Japanese and Korean, three words elsewhere.
+Shorter fragments, paraphrases and translation can escape this check.
+An overlap is a review lead, never proof that sound was copied.
 
 ## Choose the smallest audio check
 

@@ -5,7 +5,7 @@
     python3 scripts/qc.py runtimes setup|verify
     python3 scripts/qc.py label sample|serve|export
     python3 scripts/qc.py run | gate | report | queue | listen | calibrate | fit | eval | norms
-    python3 scripts/qc.py controls build|report|fleurs|instruments|speech|linguistics|hints|voices
+    python3 scripts/qc.py controls build|report|fleurs|instruments|speech|linguistics|hints|speakers|voices
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
     python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|long-phones|korean-sections|korean-rejoin|korean-panel|speech-trace|text-influence|japanese-timing|japanese-pitch|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
@@ -408,14 +408,20 @@ def cmd_norms(args: argparse.Namespace, layout: Layout) -> int:
 def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
     from qc import controls
 
-    if args.action in ("fleurs", "instruments", "speech", "linguistics", "hints", "voices"):
+    if args.action in ("fleurs", "instruments", "speech", "linguistics", "hints", "speakers", "voices"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
             if args.action == "voices":
                 from qc import voice_matrix
                 result = voice_matrix.analyze(layout, args.source, args.session, args.step, args.stage)
+            elif args.action == "speakers":
+                from qc import speaker_controls
+                result = speaker_controls.analyze(layout, args.run, args.session, create=args.record)
             elif args.action == "hints":
                 result = hint_controls.analyze(layout, args.fleurs, args.session, create=args.record)
+            elif args.action == "linguistics" and args.boundaries:
+                from qc import tone_boundaries
+                result = tone_boundaries.analyze(layout, args.session, fill=args.fill_missing)
             elif args.action == "linguistics":
                 result = linguistics.analyze(layout, args.session, fill=args.fill_missing)
             elif args.action == "speech":
@@ -423,7 +429,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
             elif args.action == "fleurs":
                 result = fleurs.analyze(layout, args.source, args.session, args.step)
             else:
-                result = instruments.analyze(layout, args.session, fill=args.fill_missing)
+                result = instruments.analyze(layout, args.session, fill=args.fill_missing, challenge=args.challenge)
             _print_json(result)
             return EXIT_OK
         except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError, IndexError, OverflowError):
@@ -840,6 +846,7 @@ def build_parser() -> argparse.ArgumentParser:
     fleur.add_argument("--step", required=True, choices=("prepare", "score", "report"))
     instrument = control_actions.add_parser("instruments", help="characterize pitch trackers on known signals")
     instrument.add_argument("--session", required=True)
+    instrument.add_argument("--challenge", action="store_true", help="use the separate pitch and octave error set")
     instrument.add_argument("--fill-missing", action="store_true", help="new private measurement, no playback")
     speech = control_actions.add_parser("speech", help="test pitch and local pacing on benchmark derivatives")
     speech.add_argument("--session", required=True)
@@ -848,12 +855,17 @@ def build_parser() -> argparse.ArgumentParser:
     speech.add_argument("--fill-missing", action="store_true", help="new private session")
     linguistics = control_actions.add_parser("linguistics", help="pinned Mandarin and Italian control contrasts")
     linguistics.add_argument("--session", required=True)
+    linguistics.add_argument("--boundaries", action="store_true", help="separate Mandarin test with new utterances")
     linguistics.add_argument("--fill-missing", action="store_true", help="new private session")
     voices = control_actions.add_parser("voices", help="diagnostic-only product study with synthetic references")
     voices.add_argument("--session", required=True)
     voices.add_argument("--source", required=True, help="private folder holding the pinned synthetic brief set")
     voices.add_argument("--step", required=True, choices=("plan", "collect", "score", "report"))
     voices.add_argument("--stage", choices=("references", "reuse", "voices"))
+    speakers = control_actions.add_parser("speakers", help="test speaker recognition with the target present and absent")
+    speakers.add_argument("--session", required=True)
+    speakers.add_argument("--run", required=True, help="completed controls run with speaker families")
+    speakers.add_argument("--record", action="store_true", help="record the display-only control analysis")
     hints = control_actions.add_parser("hints", help="cache-only speech control check with all target languages")
     hints.add_argument("--session", required=True)
     hints.add_argument("--fleurs", required=True, help="completed controls fleurs session")

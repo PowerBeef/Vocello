@@ -15,11 +15,12 @@ import numpy as np
 
 from qc import multimodal, runtime, store
 from qc.speech_cache import locked
+import qwen3_factors as factors
 from qwen3_dense import CASES, Weights, check, prompt, softmax
 from qwen3_export import PARENTS, verify
 from qwen3_packing import ARITHMETIC
 from qwen3_precision import Parent, history, residual, states
-from qwen3_reference import models
+from qwen3_reference import digest, models
 from qwen3_targets import EOS, IGNORE, RANK, targets
 from qwen3_teacher import Teacher
 from qwen3_transfer import compare, gradient_check
@@ -194,7 +195,52 @@ def _greedy(engine: Teacher, weights: Weights, fixture: np.ndarray) -> dict:
     return {"stopped": stop, "groups": i if stop else 4, "matchedCodes": matches}
 
 
-def _dry_run(t: Any, path: Path, installed: Weights, reconstructed: Weights, policy: str, recipe: str) -> dict:
+def _prior(layout: store.Layout, name: str, expected: dict, recipe: str) -> tuple[str, dict]:
+    path = layout.private / "supervision" / multimodal.validate_session_name(name) / "result.json"
+    check(path.resolve() == path.absolute(), "unexpected factor baseline")
+    digest = store.sha256_file(path)
+    receipt = store.read_json(path)
+    check(digest == store.sha256_file(path) and "factors" not in receipt
+          and all(receipt[k] == expected[k] for k in
+                  ("schema", "seed", "torchLock", "device", "audioQuality", "checks", "transport"))
+          and receipt["synthetic"]["recipe"]["name"] == recipe, "incompatible factor baseline")
+    return digest, receipt["synthetic"]
+
+
+def _factor_trial(engine: Teacher, installed: Weights, codes: np.ndarray, probes: dict, fixture: tuple,
+                  initial: tuple, converted: tuple, baseline: dict, holdout: str) -> dict:
+    t = engine.t
+    check(not t.is_grad_enabled() and engine.mode == "hybrid" and holdout != CASE, "unverified inputs")
+    alternate = _batch(installed, [holdout], [history(holdout)[1][:6]])
+    bare = Teacher(t, installed)
+    default, default_logits = _inspect(bare, fixture)
+    check(default == {k: v for k, v in baseline.items() if k != "freeRun"}
+          and all(np.array_equal(a, b) for a, b in zip(default_logits, initial, strict=True)),
+          "packed starting point changed")
+    anchor = factors.read_logits(bare, alternate)
+    repacked = factors.read_logits(engine, alternate)
+    fp32, full = factors.independent_student(engine, installed, half=False)
+    fp16, small = factors.independent_student(engine, installed, half=True)
+    result: dict[str, Any] = {"testOnly": True, "audioQuality": "NOT_ASSESSED", "otherCase": holdout,
+                              "merged": factors.stability(anchor, repacked),
+                              "actions": factors.project(fp32, fp16, probes, engine.parent.header)}
+    logits = []
+    other = []
+    for name, candidate, payload in (("fp32", fp32, full), ("fp16", fp16, small)):
+        metrics, output = _inspect(candidate, fixture)
+        metrics["freeRun"] = _greedy(candidate, installed, codes)
+        trial = factors.read_logits(candidate, alternate)
+        result[name] = {**payload, "exercise": metrics, "effect": compare(baseline, metrics),
+                        "repackedDifference": _delta(converted, output), "untouchedCase": factors.stability(anchor, trial)}
+        logits.append(output)
+        other.append(trial)
+    result["storageDrift"] = _delta(*logits)
+    result["otherDrift"] = factors.stability(*other)
+    return result
+
+
+def _dry_run(t: Any, path: Path, installed: Weights, reconstructed: Weights, policy: str, recipe: str,
+             prior: tuple[str, dict] | None) -> tuple[dict, dict | None]:
     parent = Parent(path)
     codes = _training_fixture(parent)
     batch = _batch(parent, [CASE], [codes])
@@ -241,7 +287,7 @@ def _dry_run(t: Any, path: Path, installed: Weights, reconstructed: Weights, pol
     final["freeRun"] = _greedy(engine, installed, codes)
     conditions = {"A": "hybridParent", "B": "original", "C": "reconstructed", "D": "uniformQ8",
                   "E": ["trained", "merged", "mergedBF16"], "F": "hybridUpdated"}
-    return {**result, "original": before, "zeroAdapterEqual": True, "trained": after, "merged": merged,
+    trial = {**result, "original": before, "zeroAdapterEqual": True, "trained": after, "merged": merged,
             "directionalChecks": derivative,
             "recipe": {"name": recipe, "alpha": alpha, "rank": RANK, "startLR": lr, "updates": STEPS},
             "conditions": conditions, "actualNativeBackend": False, "testOnly": True,
@@ -253,6 +299,12 @@ def _dry_run(t: Any, path: Path, installed: Weights, reconstructed: Weights, pol
             "hybridEffect": _delta(initial, converted),
             "trainingObjectiveFell": after["objective"] < before["objective"],
             "packedObjectiveFell": final["objective"] < packed["objective"]}
+    if prior is None:
+        return trial, None
+    check(digest(prior[1]) == digest(trial), "synthetic update did not reproduce")
+    with t.no_grad():
+        delivery = _factor_trial(engine, installed, codes, probes, packed_batch, initial, converted, packed, holdout)
+    return trial, {"sourceSHA256": prior[0], "reproduced": True, **delivery}
 
 
 def _control(t: Any, weights: Weights, codes: np.ndarray) -> tuple[dict, tuple]:
@@ -262,8 +314,10 @@ def _control(t: Any, weights: Weights, codes: np.ndarray) -> tuple[dict, tuple]:
     return metrics, logits
 
 
-def run(layout: store.Layout, source: str, session: str, transport: str | None, recipe: str = "exercise") -> dict:
-    check(recipe in RECIPES and bool(transport or recipe == "exercise"), "invalid recipe")
+def run(layout: store.Layout, source: str, session: str, transport: str | None, recipe: str = "exercise",
+        factors_from: str | None = None) -> dict:
+    check(recipe in RECIPES and bool(transport or (recipe == "exercise" and factors_from is None))
+          and session != factors_from, "invalid recipe or missing comparison")
     directory = layout.private / "supervision" / multimodal.validate_session_name(session)
     check(directory.resolve() == directory.absolute(), "unexpected supervision directory")
     with locked(layout, operation="qwen3-supervision") as head:
@@ -297,9 +351,13 @@ def run(layout: store.Layout, source: str, session: str, transport: str | None, 
                       == model["installed"] == store.sha256_file(installed[mid] / "model.safetensors"),
                       "different export baseline")
             result["transport"] = store.sha256_file(receipt)
-            result["synthetic"] = _dry_run(t, sources["pro_custom"] / "model.safetensors",
-                                          Weights(installed["pro_custom"] / "model.safetensors"),
-                                          Weights(receipt.parent / "pro_custom.safetensors"), data["policy"], recipe)
+            prior = _prior(layout, factors_from, result, recipe) if factors_from is not None else None
+            result["synthetic"], storage = _dry_run(t, sources["pro_custom"] / "model.safetensors",
+                                                    Weights(installed["pro_custom"] / "model.safetensors"),
+                                                    Weights(receipt.parent / "pro_custom.safetensors"),
+                                                    data["policy"], recipe, prior)
+            if storage is not None:
+                result["factors"] = storage
         store.write_json_atomic(directory / "result.json", result)
     return result
 
@@ -310,6 +368,7 @@ def main() -> int:
     parser.add_argument("--session", required=True)
     parser.add_argument("--transport", help="also check synthetic updates after a byte-identical export")
     parser.add_argument("--recipe", choices=sorted(RECIPES), default="exercise")
+    parser.add_argument("--factors-from", help="compare unmerged factors after reproducing an earlier exercise")
     args = parser.parse_args()
     try:
         layout = store.Layout()
@@ -317,7 +376,7 @@ def main() -> int:
             python = runtime.runtime_python(layout, "torch")
             check(not runtime.verify_runtime(layout, "torch"), "install the approved torch runtime first")
             os.execv(str(python), [str(python), "-B", str(Path(__file__).resolve()), *sys.argv[1:]])
-        result = run(layout, args.source, args.session, args.transport, args.recipe)
+        result = run(layout, args.source, args.session, args.transport, args.recipe, args.factors_from)
         print(json.dumps(result, allow_nan=False))
         if "synthetic" in result:
             trial = result["synthetic"]

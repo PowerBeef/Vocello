@@ -38,6 +38,7 @@ sourceOfTruth:
   - scripts/qwen3_teacher.py
   - scripts/qwen3_transfer.py
   - scripts/qwen3_supervision.py
+  - scripts/qwen3_factors.py
   - scripts/qwen3_codec.py
   - scripts/qwen3_context.py
   - scripts/qwen3_history.py
@@ -173,6 +174,7 @@ QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_export.py --source PRIVATE --session 
 QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_precision.py --source PRIVATE --transport PACK --session CHECK
 QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_supervision.py --source PRIVATE --session LABELS
 QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_supervision.py --source PRIVATE --session DRY --transport PACK
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_supervision.py --source PRIVATE --session FACTORS --transport PACK --factors-from DRY
 QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_supervision.py --source PRIVATE --session SMALL --transport PACK --recipe small
 ```
 
@@ -236,6 +238,24 @@ the FP32 change against BF16 rounding and against the difference between
 dequantized exports. Track changed Q8 codes, scales, offsets and neighboring
 weights. Also apply the changes to the same normalized activations from
 the unused synthetic trailing-text case. Zero denominators stay undefined.
+
+To separate repacking loss from limited learning, repeat a named exercise
+with its original recipe, a fresh session and `--factors-from DRY`. Require
+the same parent export, Torch lock, forward checks and exact numerical
+exercise before testing the alternative. In memory only, apply the
+unmerged rank-eight factors to the installed hybrid. Compare FP32 factors
+with factors rounded to FP16 and widened before multiplication. Count the
+storage for one parent and measure the output of the two matrix products
+on the same saved activations. This does not time FP16 arithmetic or
+implement a product loading path.
+
+Compare forced code hits and greedy feedback on the exercise. Also
+check seven next-group decisions and 90 residual decisions on an unused
+six-group trailing-text history. Restrict primary choices to speech and
+allow the end token only after the first two groups in this test.
+Report shifts in probability and stop behavior without assuming the
+unchanged synthetic history has a correct target. No trained weights
+survive this optional check.
 
 ### Locate precision effects on recorded code histories
 

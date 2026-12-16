@@ -3,6 +3,21 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "korean-compact": {
+      "name": "korean-compact",
+      "version": 1,
+      "recorded": "2026-12-16",
+      "driver": "quality_screen.run_long_form_arm",
+      "question": "Can a 100-unit section budget restore the recurring Korean ending on both seeds without costing a delivery?",
+      "parent": "038bef9e7d69f6fea4000bf18aa832c989363dd5b5d7092f8e3979357f350c35",
+      "requiresSelfTest": true,
+      "target": [6, 7],
+      "comparisons": [3, 5],
+      "controls": "Use the two fixed project seeds in korean-passages. First reproduce the two target PCM digests twice under the default Mac settings. Compare with 3.2.1 on those same inputs. Use the absolute between-seed alert and error differences under the default as the noise floor. Segment seeds necessarily follow the changed boundaries.",
+      "short": {"QWENVOICE_LONG_FORM_DELIVERY_BUDGET": "100"},
+      "shortFull": {"QWENVOICE_LONG_FORM_DELIVERY_BUDGET": "100", "QWENVOICE_FULL_TEXT_CONDITIONING": "on"},
+      "decision": "Try short, then shortFull if short misses. Stop an arm at the first new refusal. Require both deliveries, both recognizers, no new sentence alerts, recovery of sentences 8 through 11 on both seeds, fewer alerts and lower mean error for each recognizer beyond seed drift. Only then repeat the candidate and compare deliveries 3 and 5. Preserve failures. Check pace, speaker, joins and all eight outcomes before any expanded study. Exploratory only. No production or training decision."
+    },
     "french-deferred": {
       "name": "french-deferred",
       "version": 1,

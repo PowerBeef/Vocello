@@ -64,17 +64,23 @@ extension VocelloMacSmokeUITests {
         VocelloUIScreenshot.attach(app.windows.firstMatch, named: "mac-design-reuse-enroll")
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: confirm, timeout: 60))
         let keep = button("voicesEnroll_keepDespiteWarning")
-        let saved = app.alerts.containing(
-            NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", name, name)
-        ).buttons["OK"].firstMatch
+        // AppKit can expose the confirmation as a sheet or an alert. Only
+        // accept the save confirmation for this voice in the English session.
+        let title = NSPredicate(format: "label == %@ OR value == %@", "Saved Voice Added", "Saved Voice Added")
+        let message = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", name, name)
+        let sheetOK = app.sheets.containing(title).containing(message).buttons["OK"].firstMatch
+        let alertOK = app.alerts.containing(title).containing(message).buttons["OK"].firstMatch
         XCTAssertTrue(VocelloUIWait.condition("the enrollment review to complete", timeout: 60) {
-            keep.exists || saved.exists
+            keep.exists || sheetOK.exists || alertOK.exists
         })
         if keep.exists {
             VocelloUIScreenshot.attach(app.windows.firstMatch, named: "mac-design-reuse-reference-warning")
             XCTAssertTrue(VocelloUIPrimaryAction.perform(on: keep, timeout: 20))
         }
-        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: saved, timeout: 30))
+        XCTAssertTrue(VocelloUIWait.condition("the saved voice confirmation", timeout: 30) {
+            sheetOK.exists || alertOK.exists
+        })
+        XCTAssertTrue(VocelloUIPrimaryAction.perform(on: sheetOK.exists ? sheetOK : alertOK, timeout: 20))
         XCTAssertTrue(VocelloUIWait.value(element("voiceDesign_saveVoiceCompleted"), contains: name, timeout: 20))
         assertHistoryRows(matching: original, expected: 1)
         endSession()

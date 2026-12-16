@@ -46,6 +46,16 @@ class LongPhonesTests(unittest.TestCase):
                 with self.assertRaises(MultimodalError):
                     lp._combine([(w, np.zeros((n, 3)))], samples, role)
 
+    def test_whole_comparator_counts_starts_once_and_rejects_truncated_tracks(self):
+        window = lp.Window(0, 8 * lp.RATE, lp.RATE, 7 * lp.RATE)
+        output = {"frames": 399, "frameSeconds": .02, "phones": [
+            {"start": s, "end": s + .1, "phone": str(s)} for s in (0, 1, 3, 7)]}
+        self.assertEqual(lp._owned_phones("phonesB", window, output), ["1", "3"])
+        with self.assertRaises(MultimodalError):
+            lp._owned_phones("phonesB", window, dict(output, truncated=True))
+        with self.assertRaises(MultimodalError):
+            lp._owned_phones("phonesB", window, dict(output, frames=398))
+
     def test_overlap_cannot_duplicate_a_repeated_ctc_symbol(self):
         values = np.tile([0., -4., -4.], (self.total // lp.HOP - 1, 1))
         center = self.sections[0].stop // lp.HOP

@@ -151,13 +151,24 @@ def _combine(sections: list[tuple[Window, np.ndarray]], total: int, role: str) -
     return result
 
 
+def _owned_phones(role: str, w: Window, output: dict) -> list[str]:
+    """Compare runner-native decisions at their starts without opening a whole-recording matrix."""
+    check(output["frameSeconds"] == HOP / RATE and output["frames"] == _frames(role, w.end - w.start)
+          and speech_support.track(output, w.seconds) is not None)
+    return [p["phone"] for p in output["phones"]
+            if w.first <= w.start + round(RATE * p["start"]) < w.stop]
+
+
 def _track(layout: store.Layout, cache: Cache, role: str, plan: dict, expected: list[str]) -> tuple[dict, dict]:
     vocab: list[str] = []
     bindings = []
+    native: list[str] = []
 
-    def read(w: Window, item: dict) -> np.ndarray:
+    def read(w: Window, item: dict, *, section: bool = False) -> np.ndarray:
         check(store.audio_sha256(item["audio"]) == item["audioSHA256"])
         output = cache.read(item, w.seconds, roles=(role,))[role]
+        if section:
+            native.extend(_owned_phones(role, w, output))
         post, details = evidence.load_posteriors(layout, cache.runners[role]["id"], item["audioSHA256"], output)
         if post is None:
             raise ValueError("missing posterior evidence")
@@ -178,7 +189,7 @@ def _track(layout: store.Layout, cache: Cache, role: str, plan: dict, expected: 
         return scores
 
     frames = plan["frames"]
-    sections = [(w, read(w, item)) for w, item in plan["sections"]]
+    sections = [(w, read(w, item, section=True)) for w, item in plan["sections"]]
     scores = _combine(sections, frames, role)
     contrasts = []
     for j, (w, item) in enumerate(plan["joins"]):
@@ -193,8 +204,13 @@ def _track(layout: store.Layout, cache: Cache, role: str, plan: dict, expected: 
         contrasts.append(seam)
     baseline = None
     if frames <= korean_content.MAX_FRAMES:
-        whole = read(Window(0, frames, 0, frames), plan["row"])
-        baseline = _contrast(whole, scores, vocab)
+        # A 110 s XLS-R result fits the runner but exceeds the separate
+        # 2M-cell posterior budget. Compare both controls at float32 using
+        # the runner's original CTC emissions rather than mixing precisions.
+        raw = cache.read(plan["row"], frames / RATE, roles=(role,))[role]
+        whole = _owned_phones(role, Window(0, frames, 0, frames), raw)
+        baseline = {"firstPhones": len(whole), "secondPhones": len(native),
+                    "edits": screen.edit_distance(whole, native), "source": "runner-emissions"}
     track = {"phones": phones.ctc_greedy(scores, vocab, HOP / RATE),
              "frames": len(scores), "frameSeconds": HOP / RATE}
     check(speech_support.track(track, frames / RATE) is not None)

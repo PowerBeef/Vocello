@@ -702,6 +702,9 @@ recognizers also see each join in isolation and any complete take up to
 planned silences. Differences between raw phone strings and changes to
 frame timing are separate. Check float16 round-trip disagreements because
 the archives hold lower precision than the original model decisions.
+The whole controls compare the recognizers' original float32 phone
+strings against the section emissions owned by start time. This avoids
+reading a full matrix above the separate two-million-cell archive limit.
 The comparison rebinds those observed archive bytes on replay.
 
 Keep original errors and the whole-file gate. Overlap, whole controls and

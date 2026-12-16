@@ -20,6 +20,9 @@ sourceOfTruth:
   - scripts/qc/long_phones.py
   - scripts/qc/fleurs.py
   - scripts/qc/delivery.py
+  - scripts/qc/speech_controls.py
+  - scripts/qc/linguistics.py
+  - scripts/qc/hint_controls.py
   - scripts/qc/instruments.py
   - scripts/qc/review_panel.py
   - scripts/qc/listen.py
@@ -712,6 +715,18 @@ the joint transcript and terminal checks can locate problems. They cannot
 qualify pronunciation, a join or a delivered file. A zero command exit
 only means the diagnostic ran.
 
+Check content even if the recording stays loud. Reuse the completed phone session
+for the three commands below. The first looks for aligned dual-ASR mismatches in
+every sentence of the assembled project. The second transcribes the exact
+section samples once. The last replays both measurements. Count alerts appearing
+only in isolation too. This study has no record of attempted but refused projects.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal long-phones --run RUN --session DONE --sentences scan
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal long-phones --run RUN --session DONE --sentences score
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal long-phones --run RUN --session DONE --sentences report
+```
+
 ### Check the pitch instruments
 
 After checking the host and workers, run the first command once. The
@@ -730,6 +745,38 @@ The contour names describe movement inside a known interval. Lexical
 tone, perceived delivery and a regional accent require separate evidence.
 The local packing measure counts vowel-bearing events on a sliding time
 grid. A count depends on the recognizer and its phone inventory.
+
+### Check local timing and labeled speech
+
+Use a quiet Mac with the same host checks. Both commands are optional research
+checks. Leave out `--fill-missing` to replay the saved session without a model run.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls speech --session NEW --signals DONE --runs MAC1 MAC2 --fill-missing
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls linguistics --session OTHER --fill-missing
+```
+
+The first needs a completed pitch-instrument session, two verified 22-take
+language benchmarks with their negative controls and local FFmpeg. It compares
+gain, a 9/8 resampling ratio and opposing half-tempo changes. The last intervention
+moves the midpoint by about one sixth of the take while keeping similar total
+duration. Require unambiguous anchors on both phone tracks. Count missing anchors,
+voiced support and pitch errors. The extra subharmonic check can withhold suspect
+frames. It was designed after inspecting the generated signals and cannot serve
+as an independent confirmation on those same signals.
+
+The second uses the existing pinned corpora locally, without modifying them.
+[AISHELL-3](https://arxiv.org/abs/2010.11567) supplies recorded Mandarin readings
+including contextual tone changes. Split speakers and deduplicate text before
+estimating four pitch templates separately at each boundary. Exclude neutral
+tones from this comparison. Vocalic nuclei have estimated times. Keep missing
+observations in each confusion matrix. Count-matched fricative sequences test
+a narrower pronunciation contrast. Compare retention within the 11 matched
+speaker pairs as an exploratory regional signal only.
+[Emozionalmente](https://zenodo.org/records/12616095) supplies 51 matched Italian
+triples. The labels here are the intended delivery. Each speaker contributes once.
+Sign tests are unadjusted and scripts recur. Neither control certifies an accent,
+an emotion, a voice match, listener preference or a safe release.
 
 ### Characterize Japanese and Russian controls
 
@@ -759,6 +806,19 @@ repeated speakers as limitations. The exploratory reference uses only the
 training split. Test alerts on nominally clean speech do not establish
 error sensitivity or justify promotion. The dedicated lane cannot be
 fed to the regular speaker calibration. Keep thresholds and labels intact.
+
+To test wrong-language detection, take the eight existing speaker-disjoint
+check halves and both FLEURS test sets. The following commands use retained
+scores only. They check each recording once against its own label and nine
+times against swapped targets. Separate missing and conflicting labels.
+The latter comparisons share recordings. They simulate a fully wrong
+language, without testing a mid-sentence language switch or an accent.
+The FLEURS portion also identifies each alert's strongest contributing feature.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls hints --fleurs DONE --session NEW --record
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls hints --fleurs DONE --session NEW
+```
 
 ## Choose the smallest audio check
 

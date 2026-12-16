@@ -128,3 +128,87 @@ def contrast(heard: list[str], targets: list[list[str]], alternatives: list[list
         return UNAVAILABLE
     observed = key(heard)
     return "target" if observed in positive else "alternative" if observed in negative else UNAVAILABLE
+
+
+def subharmonics(samples: np.ndarray, rate: int, track: pitch.Track) -> np.ndarray:
+    """Flag stationary frames with a coherent comb at half the proposed frequency.
+
+    Return uncertain support, never move a measured pitch down an octave.
+    Require spectral peaks above the local floor on multiple odd multiples,
+    including the candidate fundamental. No inference on consonants or missing tracks.
+    """
+    _valid(rate in (16_000, 24_000) and samples.ndim == 1 and np.isfinite(samples).all().item()
+           and track.hop == STEP and abs(len(track.f0) * STEP - len(samples) / rate) < .02)
+    samples_per_hop = rate // 100
+    half = 6 * samples_per_hop
+    taper = np.hanning(2 * half)
+    size = 1 << (len(taper) - 1).bit_length()
+    flags = np.zeros(len(track.f0), dtype=bool)
+    for i in range(6, len(flags) - 6, 4):
+        region = track.f0[i - 4:i + 5]
+        active = region[np.isfinite(region)]
+        if len(active) < 7:
+            continue
+        f0 = float(np.median(active))
+        if not 120 <= f0 <= 800 or np.ptp(active) > f0 * .04:
+            continue
+        center = i * samples_per_hop
+        spectrum = np.abs(np.fft.rfft(samples[center - half:center + half] * taper, n=size))
+        hz = f0 * size / rate
+        carrier = float(np.max(spectrum[round(.92 * hz):round(1.08 * hz) + 1]))
+        if carrier < 1e-5:
+            continue
+        votes = 0
+        for n in (.5, 1.5, 2.5, 3.5, 4.5):
+            middle = int(round(hz * n))
+            width = max(1, int(round(.055 * hz)))
+            side = int(round(.20 * hz))
+            peak = np.max(spectrum[middle - width:middle + width + 1])
+            floor = np.median(np.r_[spectrum[middle - side:middle - 2 * width],
+                                    spectrum[middle + 2 * width + 1:middle + side + 1]])
+            if peak > max(.003 * carrier, 6 * floor):
+                votes += 1
+            elif n == .5:
+                break
+        if votes >= 3:
+            flags[i - 4:i + 5] = True
+    return flags & track.voiced
+
+
+def pace(first: dict, second: dict, a: float, b: float) -> dict:
+    """Estimate local timing shifts from unambiguous matching phone onsets.
+
+    Compare independent recordings of the same words. Remove uniform speed
+    from the displacement calculation, but also report the global rate ratio.
+    """
+    from qc import text_coverage
+
+    _valid(assessment.finite(a) and assessment.finite(b) and 0 < a <= 240 and 0 < b <= 240)
+    empty = {"status": UNAVAILABLE}
+    if not speech_support.track(first, a) or not speech_support.track(second, b):
+        return empty
+    x, y = first["phones"], second["phones"]
+    try:
+        alignment = text_coverage.Alignment([t["phone"] for t in x], [t["phone"] for t in y])
+    except ValueError:
+        return empty
+    anchors = []
+    for i, flags in enumerate(alignment.options):
+        if flags != text_coverage.MATCH:
+            continue
+        columns = [j for j in alignment.columns[i + 1] if alignment.edges[i + 1][j] & text_coverage.MATCH]
+        if len(columns) == 1:
+            t = x[i]["start"] / a
+            u = y[columns[0] - 1]["start"] / b
+            anchors.append((t, u))
+    out = {"matched": len(anchors), "source": len(x), "other": len(y), "globalRateRatio": round(a / b, 5)}
+    if len(anchors) < max(12, .35 * len(x), .35 * len(y)):
+        return out | empty
+    changes = []
+    for left in (.15, .4, .65):
+        offsets = [u - t for t, u in anchors if left <= t < left + .2]
+        if len(offsets) < 3:
+            return out | empty
+        changes.append(round(float(np.median(offsets)), 5))
+    return out | {"status": "observed", "normalizedShifts": changes,
+                  "peakDisplacementSeconds": round(max(map(abs, changes)) * b, 4)}

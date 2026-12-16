@@ -5,7 +5,7 @@
     python3 scripts/qc.py runtimes setup|verify
     python3 scripts/qc.py label sample|serve|export
     python3 scripts/qc.py run | gate | report | queue | listen | calibrate | fit | eval | norms
-    python3 scripts/qc.py controls build|report|fleurs|instruments
+    python3 scripts/qc.py controls build|report|fleurs|instruments|speech|linguistics|hints
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
     python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|long-phones|korean-sections|korean-rejoin|korean-panel|speech-trace|text-influence|japanese-timing|japanese-pitch|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
@@ -408,11 +408,19 @@ def cmd_norms(args: argparse.Namespace, layout: Layout) -> int:
 def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
     from qc import controls
 
-    if args.action in ("fleurs", "instruments"):
-        from qc import fleurs, instruments
+    if args.action in ("fleurs", "instruments", "speech", "linguistics", "hints"):
+        from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
-            result = (fleurs.analyze(layout, args.source, args.session, args.step) if args.action == "fleurs"
-                      else instruments.analyze(layout, args.session, fill=args.fill_missing))
+            if args.action == "hints":
+                result = hint_controls.analyze(layout, args.fleurs, args.session, create=args.record)
+            elif args.action == "linguistics":
+                result = linguistics.analyze(layout, args.session, fill=args.fill_missing)
+            elif args.action == "speech":
+                result = speech_controls.analyze(layout, args.runs, args.session, args.signals, fill=args.fill_missing)
+            elif args.action == "fleurs":
+                result = fleurs.analyze(layout, args.source, args.session, args.step)
+            else:
+                result = instruments.analyze(layout, args.session, fill=args.fill_missing)
             _print_json(result)
             return EXIT_OK
         except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError, IndexError, OverflowError):
@@ -488,7 +496,8 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             return EXIT_OK
         if args.action == "long-phones":
             from qc import long_phones
-            _print_json(long_phones.analyze(layout, args.run, args.session, fill=args.fill_missing))
+            _print_json(long_phones.analyze(layout, args.run, args.session, fill=args.fill_missing,
+                                            sentences=args.sentences))
             return EXIT_OK
         if args.action == "korean-content":
             from qc import korean_content
@@ -829,6 +838,18 @@ def build_parser() -> argparse.ArgumentParser:
     instrument = control_actions.add_parser("instruments", help="characterize pitch trackers on known signals")
     instrument.add_argument("--session", required=True)
     instrument.add_argument("--fill-missing", action="store_true", help="new private measurement, no playback")
+    speech = control_actions.add_parser("speech", help="test pitch and local pacing on benchmark derivatives")
+    speech.add_argument("--session", required=True)
+    speech.add_argument("--signals", required=True, help="completed controls instruments session")
+    speech.add_argument("--runs", nargs=2, required=True, help="two current Mac language-bench runs")
+    speech.add_argument("--fill-missing", action="store_true", help="new private session")
+    linguistics = control_actions.add_parser("linguistics", help="pinned Mandarin and Italian control contrasts")
+    linguistics.add_argument("--session", required=True)
+    linguistics.add_argument("--fill-missing", action="store_true", help="new private session")
+    hints = control_actions.add_parser("hints", help="cache-only speech control check with all target languages")
+    hints.add_argument("--session", required=True)
+    hints.add_argument("--fleurs", required=True, help="completed controls fleurs session")
+    hints.add_argument("--record", action="store_true", help="record a fresh comparison without invoking a runner")
     build = control_actions.add_parser("build", help="a takes manifest of human read speech, marked control")
     build.add_argument("--sources", nargs="+", default=list(controls_lib.DEFAULT_SOURCES),
                        help="<corpus>:<language> pairs from config/audio-qc-corpora.json")
@@ -874,7 +895,10 @@ def build_parser() -> argparse.ArgumentParser:
     long_phones = mm_actions.add_parser("long-phones", help="measure CTC window effects on joined Korean projects")
     long_phones.add_argument("--run", required=True, help="retained korean-projects run")
     long_phones.add_argument("--session", required=True)
-    long_phones.add_argument("--fill-missing", action="store_true", help="new private session with both recognizers")
+    long_mode = long_phones.add_mutually_exclusive_group()
+    long_mode.add_argument("--fill-missing", action="store_true", help="new private session with both recognizers")
+    long_mode.add_argument("--sentences", choices=("scan", "score", "report"),
+                           help="scan all sentences or compare to isolated section transcriptions")
     content = mm_actions.add_parser("korean-content", help="check joined content within the phone models' limits")
     content.add_argument("--control", required=True, help="same verified source as korean-block")
     content.add_argument("--session", required=True)

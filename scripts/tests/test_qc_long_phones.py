@@ -92,7 +92,8 @@ class LongPhonesTests(unittest.TestCase):
                   patch.object(lp.models, "verify_models", return_value=[{"status": "ok"}]),
                   patch.object(lp.store, "model_uses_variant", return_value=False),
                   patch.object(lp.korean_content, "_evaluate", return_value={}) as evaluate,
-                  patch.object(lp, "_review", return_value={}), patch.object(lp, "_summary", return_value={})):
+                  patch.object(lp, "_review", return_value={}), patch.object(lp, "_summary", return_value={}),
+                  patch.object(lp, "_terminal", return_value={})):
                 lease.return_value.__enter__.return_value = "a" * 40
                 cache.return_value.runners = {}
                 cache.return_value.digests = {}
@@ -105,3 +106,45 @@ class LongPhonesTests(unittest.TestCase):
                     lp.analyze(layout, "run", session)
                 with self.assertRaises(FileExistsError):
                     lp.analyze(layout, "run", session, fill=True)
+
+    def test_all_sentences_are_scored_without_reinserting_planned_pauses(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home).resolve()
+            layout = store.Layout(root)
+            whole = root / "whole.wav"
+            with lp.wave.open(str(whole), "wb") as output:
+                output.setparams((1, 2, lp.RATE, 0, "NONE", ""))
+                output.writeframes(np.arange(600, dtype="<i2").tobytes())
+            spans = [lp.long_form_spans.Span(str(i), i, i + 1, i, str(i)) for i in range(2)]
+            plans = [{"row": {"audio": str(whole), "text": "0 1"}, "frames": 600,
+                      "pauses": ((201, 309), (600, 600)), "spans": spans}]
+            clean = {"units": 10, "unmatchedBoth": 0}
+            loss = {"units": 10, "unmatchedBoth": 9}
+            content = {"joint": {"lastSentence": loss, "all": loss}}
+            record = {"records": [{"support": {"content": content, "terminalReview": "noTrigger"}}]}
+            def align(_text, sections, seconds, _models):
+                if len(sections) == 2:
+                    return content, [[clean], [loss]]
+                self.assertEqual(seconds * lp.RATE, [201, 291][sections[0].start])
+                return {}, [[loss]]
+            with (patch.object(lp, "Cache") as cache,
+                  patch.object(lp.models, "verify_models", return_value=[{"status": "ok"}]),
+                  patch.object(lp.korean_content, "sentence_alignment", side_effect=align),
+                  patch.object(lp.korean_content, "_evaluate", return_value={}) as score):
+                cache.return_value.runners = cache.return_value.digests = {}
+                result = lp._sentences(layout, root, "a" * 40, "score", plans, record)
+                self.assertEqual(result["comparison"], {"onlyIsolated": 1, "both": 1})
+                self.assertEqual(len(score.call_args.args[-1]), 2)
+                self.assertEqual(result, lp._sentences(layout, root, "a" * 40, "report", plans, record))
+                score.assert_called_once()
+                changed = root / "sections/section-0-1.wav"
+                changed.write_bytes(changed.read_bytes()[:-2] + b"\x00\x00")
+                with self.assertRaises(MultimodalError):
+                    lp._sentences(layout, root, "a" * 40, "report", plans, record)
+
+    def test_content_only_alert_survives_a_quiet_tail_non_trigger(self):
+        def item(loss, tail):
+            last = {"units": 20, "unmatchedBoth": loss}
+            return {"support": {"terminalReview": tail, "content": {"joint": {"lastSentence": last}}}}
+        self.assertEqual(lp._terminal([item(15, "noTrigger"), item(2, "noTrigger"), item(10, "review")]),
+                         {"review": 2, "withoutTailAlert": 1, "alsoQuietTail": 1, "noTrigger": 1})

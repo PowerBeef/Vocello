@@ -106,7 +106,7 @@ def _plan(folder: Path, rows: list[dict], *, create: bool) -> list[dict]:
             take = {"audio": str(clip), "audioSHA256": store.audio_sha256(clip), "language": "korean",
                     "token": store.take_token(folder.name, tag), "takeID": tag}
             cuts.append((window, take))
-        plans.append({"row": row, "frames": frames, "pauses": pauses, "sections": cuts[:len(sections)],
+        plans.append({"row": row, "spans": spans, "frames": frames, "pauses": pauses, "sections": cuts[:len(sections)],
                       "joins": cuts[len(sections):], "assembly": identity(saved.snapshot)})
     return plans
 
@@ -256,10 +256,80 @@ def _summary(records: list[dict]) -> dict:
             "terminal": dict(Counter(r["support"]["terminalReview"] for r in records)), "tracks": counts}
 
 
-def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False) -> dict:
+def _terminal(records: list[dict]) -> dict:
+    """Preserve content-only alerts even when sound continues through the ending."""
+    counts = Counter()
+    for r in records:
+        support = r["support"]
+        content = korean_content.content_review(support["content"]["joint"])
+        counts[content] += 1
+        if content == "review":
+            counts["alsoQuietTail" if support["terminalReview"] == "review" else "withoutTailAlert"] += 1
+    return dict(counts)
+
+
+def _sentences(layout: store.Layout, folder: Path, head: str, step: str,
+               plans: list[dict], source: dict) -> dict:
+    """Bind both ASRs to every delivered section, including those without an alert."""
+    directory = folder / "sections"
+    target = directory / "sentences.json"
+    check(directory.resolve() == directory.absolute() and not target.is_symlink())
+    if step == "score":
+        directory.mkdir(mode=0o700, exist_ok=False)
+    if step == "report":
+        check(target.is_file())
+    cache = Cache(layout, ASR)
+    rows, takes = [], []
+    for i, (plan, recorded) in enumerate(zip(plans, source["records"], strict=True)):
+        whole, seconds = plan["row"], plan["frames"] / RATE
+        coverage, groups = korean_content.sentence_alignment(whole["text"], plan["spans"], seconds,
+                                                            cache.read(whole, seconds))
+        prior = recorded["support"]["content"]
+        check(coverage["joint"]["all"] == prior["joint"]["all"] and
+              coverage["joint"]["lastSentence"] == prior["joint"]["lastSentence"])
+        start = 0
+        for j, (span, (end, after), sentences) in enumerate(zip(
+                plan["spans"], plan["pauses"], groups, strict=True)):
+            key = f"section-{i}-{j}"
+            row = {"arm": "delivered", "ordinal": i, "segment": j, "id": key,
+                   "start": start, "end": end, "joined": sentences, "isolated": None}
+            if step != "scan":
+                wav = directory / (key + ".wav")
+                korean_content._slice(Path(whole["audio"]), start, end, wav, create=step == "score")
+                row["sha256"] = store.audio_sha256(wav)
+                takes.append((span, {"token": store.take_token(folder.name, key), "takeID": key,
+                                     "audio": str(wav), "audioSHA256": row["sha256"], "language": "korean"}))
+            rows.append(row)
+            start = after
+    counts = {}
+    if step == "score":
+        verified = models.verify_models(layout, cache.evaluators.values())
+        check(bool(verified) and all(v["status"] == "ok" for v in verified))
+        counts = korean_content._evaluate(layout, cache, ASR, [t for _, t in takes])
+    if step != "scan":
+        for row, (span, take) in zip(rows, takes, strict=True):
+            check(store.audio_sha256(take["audio"]) == take["audioSHA256"])
+            duration = (row["end"] - row["start"]) / RATE
+            _, (isolated,) = korean_content.sentence_alignment(span.text, [span], duration,
+                                                              cache.read(take, duration))
+            row["isolated"] = isolated
+    summary = korean_content._location_summary(rows, 0, paired=step != "scan")
+    # These retained WAVs contain deliveries only, without an attempted-project denominator.
+    del summary["refused"]
+    analysis = {"schema": "vocello.qc.long-sentences/1", "sourceSHA256": identity(source),
+                "models": cache.runners, "cacheSHA256": identity(cache.digests), "rows": rows, "summary": summary}
+    if step == "score":
+        store.write_json_atomic(target, {"analysis": analysis, "commit": head, "runnerCounts": counts})
+    elif step == "report":
+        check(identity(store.read_json(target)["analysis"]) == identity(analysis))
+    return summary | {"runnerCounts": counts, "terminalContent": _terminal(source["records"])}
+
+
+def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False, sentences: str | None = None) -> dict:
     folder = multimodal.session_dir(layout, session)
     target = folder / "long-phones.json"
-    with locked(layout, operation="long-phones" if fill else "cache-only") as head:
+    check(sentences is None or not fill and sentences in ("scan", "score", "report"))
+    with locked(layout, operation="long-phones" if fill or sentences == "score" else "cache-only") as head:
         check(folder.resolve() == folder.absolute() and not target.is_symlink())
         cache = Cache(layout, roles=ASR + ROLES)
         rows, docs = _sources(layout, run, cache)
@@ -287,4 +357,6 @@ def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False)
             store.write_json_atomic(target, {"commit": head, "analysis": result, "runnerCounts": counts})
         else:
             check(identity(store.read_json(target)["analysis"]) == identity(result))
-    return result["summary"] | {"runnerCounts": counts}
+        if sentences:
+            return _sentences(layout, folder, head, sentences, plans, result)
+    return result["summary"] | {"runnerCounts": counts, "terminalContent": _terminal(records)}

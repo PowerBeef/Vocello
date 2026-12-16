@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from qc import delivery as d, instruments as i, pitch
+from qc import delivery as d, instruments as i, pitch, speech_controls
 from qc.review_contract import MultimodalError
 
 
@@ -46,6 +46,44 @@ class DeliveryTests(unittest.TestCase):
         self.assertFalse(d.packing({}, 3.)["available"])
         with self.assertRaises(ValueError):
             d.local_density([0, .4, .4, 1.2], 2.)
+
+    def test_only_a_coherent_half_frequency_comb_marks_an_ambiguous_octave(self):
+        for f0 in (70, 90, 105, 150, 175, 210, 300):
+            for case in ("weakOdd", "level", "missingFundamental", "sine"):
+                audio = i._signal(case, f0, "development")
+                suspect = d.subharmonics(audio, i.RATE, pitch.Track(.01, np.full(240, f0 * (
+                    2. if case == "weakOdd" else 1.))))
+                self.assertEqual(int(suspect[12:-12].sum()), 216 if case == "weakOdd" else 0)
+
+    def test_time_warp_removes_uniform_speed_and_tracks_local_shifts(self):
+        def track(seconds, mapping):
+            return {"frameSeconds": .02, "frames": round(seconds / .02), "phones": [
+                {"phone": str(j), "start": mapping(j / 10), "end": mapping(j / 10) + .02}
+                for j in range(40)]}
+        original = track(4., lambda t: t)
+        quick = track(2., lambda t: t / 2)
+        packed = track(4., lambda t: t / 1.5 if t < 2 else 2 / 1.5 + (t - 2) / .75)
+        steady = d.pace(original, quick, 4., 2.)
+        early = d.pace(original, packed, 4., 4.)
+        self.assertEqual(steady["globalRateRatio"], 2.)
+        self.assertEqual(steady["peakDisplacementSeconds"], 0.)
+        self.assertLess(early["normalizedShifts"][1], -.12)
+        self.assertEqual(speech_controls._movement({"phones": early, "phonesB": early}), "early")
+        self.assertEqual(speech_controls._movement({"phones": early, "phonesB": steady}), "uncertain")
+        self.assertEqual(speech_controls._movement({"phones": early, "phonesB": {}}), d.UNAVAILABLE)
+        for t in original["phones"]:
+            t["phone"] = "other"
+        self.assertEqual(d.pace(original, quick, 4., 2.)["status"], d.UNAVAILABLE)
+
+    def test_transposition_pairs_only_present_frames(self):
+        src = pitch.Track(.01, np.full(225, 150.))
+        dst = pitch.Track(.01, np.full(200, 150. * 9 / 8))
+        dst.f0[:10] = np.nan
+        result = speech_controls.pitch_delta(src, dst, 9 / 8)
+        self.assertLess(result["matched"], 225)
+        self.assertEqual(result["matched"], result["within50"])
+        self.assertEqual(result["gross"], 0)
+        self.assertAlmostEqual(result["medianCents"], 203.91, places=2)
 
     def test_targets_keep_raw_marks_and_only_compare_representable_alternatives(self):
         for left, right in (("i", "iː"), ("ɹ", "ʁ"), ("a1", "a2"), ("ˈai", "aˈi"), ("ɾ", "r")):

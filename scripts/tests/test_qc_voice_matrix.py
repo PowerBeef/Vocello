@@ -18,6 +18,17 @@ def population(language="korean"):
 
 
 class VoiceMatrixTests(unittest.TestCase):
+    def test_complete_plan_requires_distinct_reference_and_matched_delivery_words(self):
+        draws = [r for language in plan.LANGUAGES for r in population(language)]
+        plan._validate(draws)
+        cells = {r["cell"]: r for r in draws if r["pair"] == "korean-v0"}
+        for key, field, wrong in (("second", "script", cells["neutral"]["script"]),
+                                  ("second", "text", cells["neutral"]["text"]),
+                                  ("auto", "text", cells["second"]["text"]),
+                                  ("instructed", "seed", 0)):
+            with self.subTest(key=key, field=field), self.assertRaises(MultimodalError):
+                plan._validate([dict(r, **{field: wrong}) if r is cells[key] else r for r in draws])
+
     def test_only_reference_specific_words_common_to_both_recognizers_trigger_review(self):
         def readings(value):
             return {k: {"text": value} for k in m.ASR}

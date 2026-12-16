@@ -416,7 +416,8 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 result = voice_matrix.analyze(layout, args.source, args.session, args.step, args.stage)
             elif args.action == "speakers":
                 from qc import speaker_controls
-                result = speaker_controls.analyze(layout, args.run, args.session, create=args.record)
+                result = speaker_controls.analyze(layout, args.run, args.session, create=args.record or args.fill_missing,
+                                                  fill=args.fill_missing)
             elif args.action == "hints":
                 result = hint_controls.analyze(layout, args.fleurs, args.session, create=args.record)
             elif args.action == "linguistics" and args.boundaries:
@@ -865,7 +866,9 @@ def build_parser() -> argparse.ArgumentParser:
     speakers = control_actions.add_parser("speakers", help="test speaker recognition with the target present and absent")
     speakers.add_argument("--session", required=True)
     speakers.add_argument("--run", required=True, help="completed controls run with speaker families")
-    speakers.add_argument("--record", action="store_true", help="record the display-only control analysis")
+    creation = speakers.add_mutually_exclusive_group()
+    creation.add_argument("--record", action="store_true", help="record using only existing results")
+    creation.add_argument("--fill-missing", action="store_true", help="record and evaluate missing speaker embeddings")
     hints = control_actions.add_parser("hints", help="cache-only speech control check with all target languages")
     hints.add_argument("--session", required=True)
     hints.add_argument("--fleurs", required=True, help="completed controls fleurs session")

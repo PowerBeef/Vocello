@@ -8,7 +8,7 @@ import unicodedata
 
 import numpy as np
 
-from qc import calibrate, controls, features, multimodal, review_coverage, store
+from qc import calibrate, controls, features, korean_content, models, multimodal, review_coverage, store
 from qc.speech_cache import Cache, check, identity, locked
 
 RIVALS = 8
@@ -84,11 +84,16 @@ def _views(out: dict, duration: float) -> dict:
     return result
 
 
-def _read(cache: Cache, row: dict) -> dict:
+def _verify(layout: store.Layout, row: dict) -> Path:
     wav = Path(row["audio"])
-    corpus = cache.layout.root / "build/cache/audio-qc-corpora"
-    check(wav.resolve() == wav.absolute() and wav.resolve().is_relative_to(corpus)
+    corpus = layout.root / "build/cache/audio-qc-corpora"
+    check(wav.resolve() == wav.absolute() and wav.resolve().is_relative_to(corpus) and wav.suffix == ".wav"
           and store.audio_sha256(wav) == row["audioSHA256"])
+    return wav
+
+
+def _read(cache: Cache, row: dict) -> dict:
+    wav = _verify(cache.layout, row)
     pcm, rate = features.read_wav(wav)
     seconds = len(pcm) / rate
     output = cache.read(row, seconds, roles=("speaker",)).get("speaker", {})
@@ -144,15 +149,28 @@ def _summarize(trials: list[dict], prior: dict) -> dict:
             "neverGates": True, "perceivedIdentity": "NOT_ASSESSED"}
 
 
-def analyze(layout: store.Layout, run: str, session: str, *, create: bool) -> dict:
+def _fill(layout: store.Layout, cache: Cache, items: list[dict]) -> dict:
+    for row in items:
+        _verify(layout, row)
+    verified = models.verify_models(layout, [cache.evaluators["speaker"]])
+    check(len(verified) == 1 and verified[0]["status"] == "ok")
+    return korean_content._evaluate(layout, cache, ("speaker",), items)
+
+
+def analyze(layout: store.Layout, run: str, session: str, *, create: bool, fill: bool = False) -> dict:
     folder = multimodal.session_dir(layout, session)
     path = folder / "speaker-controls.json"
+    check(create or not fill)
     check(path.resolve() == path.absolute() and (not create or not folder.exists()))
-    with locked(layout) as head:
+    with locked(layout, operation="speaker-controls" if fill else "cache-only") as head:
         review_coverage._private_run(layout, run)
+        # The original controls lane can predate the speaker model. Preserve its
+        # identity separately from the new enrollment and query measurements.
+        pins, items = Cache(layout, ("asrA", "asrB")).retained(run, controls.CONTROLS_LANE)
         cache = Cache(layout, ("asrA", "asrB", "speaker"))
-        pins, items = cache.retained(run, controls.CONTROLS_LANE)
         groups, prior = _groups(items)
+        selected = [row for pairs in groups.values() for pair in pairs.values() for row in pair]
+        counts = _fill(layout, cache, selected) if fill else {}
         trials = []
         for (language, half), pairs in groups.items():
             bank = {k: _read(cache, pair[0]) for k, pair in pairs.items()}
@@ -164,11 +182,12 @@ def analyze(layout: store.Layout, run: str, session: str, *, create: bool) -> di
                                "takes": [r["audioSHA256"] for r in pair], **result})
         check(bool(trials) and len({v["person"] for v in trials}) == len(trials))
         summary = _summarize(trials, prior)
+        check(summary["views"]["whole"]["calibration"]["assessed"] > 0)
         data = {"schema": SCHEMA, "source": pins, "run": run, "inputs": identity(cache.digests),
                 "model": cache.runners["speaker"], "trials": trials, "summary": summary}
         if create:
             folder.mkdir(mode=0o700, parents=True, exist_ok=False)
-            store.write_json_atomic(path, {"commit": head, "analysis": data})
+            store.write_json_atomic(path, {"commit": head, "analysis": data, "runnerCounts": counts})
         else:
             check(identity(store.read_json(path)["analysis"]) == identity(data))
     return summary

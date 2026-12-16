@@ -853,8 +853,11 @@ QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls hints --fleurs DONE --session NEW
 
 ### Check speaker identification and rejection
 
-Use one completed human controls run with known speaker groups and the
-installed speaker evaluator. This command reads existing local results.
+Use one completed human controls run with known speaker groups. If some
+embeddings are missing, substitute `--fill-missing` for `--record` on
+the first command. This runs only the speaker evaluator on the selected
+public controls. It preserves the original run and records the new
+measurements separately. Both commands below read existing local results.
 
 ```sh
 QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls speakers --run RUN --session NEW --record

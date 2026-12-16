@@ -3,16 +3,42 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from qc import calibrate, speaker_controls as study  # noqa: E402
+from qc import calibrate, speaker_controls as study, store  # noqa: E402
 from qc.review_contract import MultimodalError  # noqa: E402
 
 
 class SpeakerControlTests(unittest.TestCase):
+    def test_fill_checks_every_control_before_running_only_the_speaker_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            layout = store.Layout(root)
+            folder = root / "build/cache/audio-qc-corpora"
+            folder.mkdir(parents=True)
+            clip = folder / "control.wav"
+            clip.write_bytes(b"input")
+            link = folder / "link.wav"
+            link.symlink_to(clip)
+            sample = {"audio": str(clip), "audioSHA256": store.audio_sha256(clip)}
+            cache = Mock(evaluators={"speaker": {"id": "local"}})
+            with (patch.object(study.models, "verify_models", return_value=[{"status": "ok"}]),
+                  patch.object(study.korean_content, "_evaluate", return_value={}) as evaluate):
+                for invalid in (dict(sample, audioSHA256="changed"), dict(sample, audio=str(link)),
+                                dict(sample, audio=str(root / "unrelated.wav"))):
+                    with self.assertRaises(MultimodalError):
+                        study._fill(layout, cache, [sample, invalid])
+                    evaluate.assert_not_called()
+                study._fill(layout, cache, [sample])
+                evaluate.assert_called_once_with(layout, cache, ("speaker",), [sample])
+            with self.assertRaises(MultimodalError):
+                study.analyze(layout, "controls", "test", create=False, fill=True)
+
     @staticmethod
     def row(k, person, script, language="english"):
         who = f"human:source:{person}"

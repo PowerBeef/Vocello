@@ -79,6 +79,24 @@ def _requests(language: str, pool: list[dict], speakers: list[str], book: dict) 
 
 
 
+def _validate(draws: list[dict]) -> None:
+    check(len({r["id"] for r in draws}) == len(draws)
+          and Counter(r["stage"] for r in draws) == {"references": 60, "reuse": 80, "voices": 480})
+    for name in {r["pair"] for r in draws}:
+        group = [row for row in draws if row["pair"] == name]
+        cells = {r["cell"]: r for r in group}
+        check(len(cells) == len(group)
+              and all(len({identity(r[field]) for r in group}) == 1 for field in ("language", "mode", "stage", "seed")))
+        if group[0]["mode"] == "custom":
+            check(set(cells) - {"repeat"} == {"neutral", "auto", "instructed", "second"}
+                  and len({r["speaker"] for r in group}) == 1)
+            # This anchor is intentionally on different words. All delivery comparisons must agree.
+            anchor = cells.pop("second")
+            check(set(anchor["script"]).isdisjoint(cells["neutral"]["script"])
+                  and anchor["text"] != cells["neutral"]["text"])
+        check(len({identity([r["script"], r["text"]]) for r in cells.values()}) == 1)
+
+
 def plan(layout: store.Layout, source: str) -> dict:
     pool = layout.root / "config/audio-qc-script-pool.json"
     briefs = layout.private / multimodal.validate_session_name(source) / "briefs.json"
@@ -90,11 +108,7 @@ def plan(layout: store.Layout, source: str) -> dict:
     bank = store.read_json(pool)["entries"]
     book = store.read_json(briefs)
     draws = [row for lang in LANGUAGES for row in _requests(lang, bank, speakers, book)]
-    check(len({r["id"] for r in draws}) == len(draws)
-          and Counter(r["stage"] for r in draws) == {"references": 60, "reuse": 80, "voices": 480})
-    for field in ("language", "mode", "stage", "script", "seed"):
-        check(all(len({identity(r[field]) for r in draws if r["pair"] == name}) == 1
-                  for name in {r["pair"] for r in draws}))
+    _validate(draws)
     return {"schema": "vocello.qc.voice-matrix/1", "briefs": BRIEFS, "pool": POOL,
             "contract": store.sha256_file(contract), "version": VERSION, "draws": draws,
             "evaluationOnly": True, "neverGates": True}

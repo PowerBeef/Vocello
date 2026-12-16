@@ -12,7 +12,7 @@ import subprocess
 import wave
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 
 SWITCH = "QWENVOICE_METAL4_PARITY"
@@ -56,16 +56,20 @@ def context(screen: dict, receipt: dict) -> dict:
 def require_context(screen: dict, a: dict, b: dict) -> None:
     if a.get("parity") != b.get("parity"):
         raise ParityError("parity needs the same chip, OS, toolchain and registered protocol")
-    for arm in (a, b):
-        machine = arm.get("parity") or {}
-        if (machine.get("schema") != 1 or machine.get("screenSHA256") != digest(screen)
-                or not all(machine.get(key) for key in ("architecture", "chip", "osBuild", "xcode"))
-                or not arm.get("commit") or not sha(arm.get("executableSHA256"))
-                or arm.get("dirtyPaths") != 0 or arm.get("optimization") != "-O"
-                or arm.get("environment") != {SWITCH: "1"} or arm.get("activeOverrideKeys") != [SWITCH]
-                or arm.get("variant") != screen["variant"] or arm.get("manifestSHA256")
-                or arm.get("transcriptForm") != "as-given"):
-            raise ParityError("missing clean optimized build, exact screen or override identity")
+    require_arm(screen, a)
+    require_arm(screen, b)
+
+
+def require_arm(screen: dict, arm: dict) -> None:
+    machine = arm.get("parity") or {}
+    if (machine.get("schema") != 1 or machine.get("screenSHA256") != digest(screen)
+            or not all(machine.get(key) for key in ("architecture", "chip", "osBuild", "xcode"))
+            or not arm.get("commit") or not sha(arm.get("executableSHA256"))
+            or arm.get("dirtyPaths") != 0 or arm.get("optimization") != "-O"
+            or arm.get("environment") != {SWITCH: "1"} or arm.get("activeOverrideKeys") != [SWITCH]
+            or arm.get("variant") != screen["variant"] or arm.get("manifestSHA256")
+            or arm.get("transcriptForm") != "as-given"):
+        raise ParityError("missing clean optimized build, exact screen or override identity")
 
 
 def _chunks(data: bytes) -> Iterator[tuple[bytes, bytes]]:
@@ -264,7 +268,7 @@ def bind_limit(arm_dir: Path, take: dict, mode: str, row: dict, records: dict) -
     row.update(outcome="refused", boundGenerationLimit=True, boundRequest=request_key(record))
 
 
-def bind(arm_dir: Path, plan: dict, rows: dict) -> None:
+def bind(arm_dir: Path, plan: dict, rows: dict, *, on_delivery: Callable[[dict], None] | None = None) -> None:
     """Require one engine record per published take, including single-take long-form plans."""
     log = arm_dir / "data/diagnostics/engine/generations.jsonl"
     records: dict[str, dict] = {}
@@ -305,6 +309,8 @@ def bind(arm_dir: Path, plan: dict, rows: dict) -> None:
             row["fastQC"] = {**(row.get("fastQC") or {}), "verdict": qc["verdict"],
                              "writtenOutputVerdict": qc["writtenOutputVerdict"], "flags": qc.get("flags")}
             row["boundRequest"] = request_key(record)
+            if on_delivery is not None:
+                on_delivery(record)
     except (OSError, AttributeError, KeyError, TypeError, json.JSONDecodeError) as error:
         raise ParityError("unreadable or incomplete per-take evidence") from error
     if any((row.get("outputMetrics") or {}).get("atomicallyPublished") for row in records.values()):

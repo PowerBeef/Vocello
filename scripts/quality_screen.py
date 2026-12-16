@@ -38,6 +38,7 @@ benchmark-history evidence.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from contextlib import contextmanager
 import hashlib
 import json
@@ -1345,7 +1346,8 @@ def same_takes_other_seeds(plan: dict, other: dict) -> bool:
             and all(left["seed"] != right["seed"] for left, right in zip(plan["takes"], other["takes"])))
 
 
-def arm_view(run_dir: Path, name: str, plan: dict, *, read_scores: bool = True) -> dict:
+def arm_view(run_dir: Path, name: str, plan: dict, *, read_scores: bool = True,
+             on_delivery: Callable[[dict], None] | None = None) -> dict:
     arm_dir = run_dir / "arms" / name
     arm = read_json(arm_dir / "arm.json")
     if arm.get("arm") != name or arm.get("planSHA256") != plan["planSHA256"] or not arm.get("complete"):
@@ -1359,7 +1361,7 @@ def arm_view(run_dir: Path, name: str, plan: dict, *, read_scores: bool = True) 
                    or (row["outcome"] == "generated" and not row.get("pcmSHA256")) for key, row in rows.items())):
         raise ScreenError(f"arm '{name}' must report one valid outcome per planned take and seed")
     if arm.get("parity"):
-        parity.bind(arm_dir, plan, rows)
+        parity.bind(arm_dir, plan, rows, on_delivery=on_delivery)
     if "projectEvidenceSHA256" in arm or any("evidence" in row for row in rows.values()):
         if arm.get("projectEvidenceSHA256") != sha256_file(takes_path):
             raise ScreenError("project outcomes changed after rendering")

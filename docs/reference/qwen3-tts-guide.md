@@ -20,6 +20,11 @@ sourceOfTruth:
   - Sources/QwenVoiceCore/NativeCloneSupport.swift
   - Sources/Resources/qwenvoice_contract.json
   - scripts/qwen3_reference.py
+  - scripts/qwen3_capacity.py
+  - scripts/lib/quality_parity.py
+  - scripts/quality_screen.py
+  - scripts/qc/speech_dynamics.py
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift
   - scripts/qwen3_dense.py
   - scripts/qwen3_codec.py
   - scripts/qwen3_context.py
@@ -683,6 +688,60 @@ the result as a hardware bandwidth counter.
   decoder state, transient model changes, pressure and thermal headroom
   on the target device before changing a memory tier.
 
+### How much history fits before a copy
+
+The [capacity replay](telemetry-and-benchmarking.md#replay-history-capacity)
+checks the single-request allocator events against the 1.7B engine. The
+Talker keeps the prompt plus one row per generated group. The EOS query
+does not add an audio group. Mimi keeps every primed reference frame
+and output frame. For a 2,048-group limit the streaming estimate reserves
+`min(512, max(96, 32 + 7 × min(targetTokens, 69)))` frames. Include the
+two-frame minimum when the reference itself fills a bucket. Offline
+Mimi can start from the final count.
+
+On `043a622f` the seed-40 single-ends and Clone screens delivered all
+336 requests without resizing either history. The same plans on
+`13a0f724` reproduced the counts. Count each request once.
+
+| Mode | Requests | Talker rows used / allocated | Decoder rows used / allocated |
+| --- | ---: | ---: | ---: |
+| Built-in Voice | 120 | 22,262 / 54,784 | 16,278 / 46,848 |
+| Voice Design | 24 | 3,878 / 10,240 | 2,361 / 6,144 |
+| Clone | 192 | 56,356 / 92,160 | 41,615 / 88,576 |
+
+These sums across requests describe utilization. They do not measure
+simultaneous demand. Consider an extra starting size of 384 for estimates
+of 257 through 384 now rounded to 512. Assume the first miss restores
+512 before normal growth resumes. This would save 14 MiB on 145 Talker
+allocations and 8 MiB on 171 decoder allocations, averaging 10.1 MiB
+of initial KV storage per request. No request here would need another
+copy. Untouched pages may cost little in physical memory.
+
+Two other workloads change the decision. These are projections from
+verified lengths, with no allocator events for the proposed sizes.
+
+- **Long speech.** Of 18 Japanese traces at `beb57110`, 14 would start
+  with the smaller Talker allocation. Positions 5 and 6 reached 384
+  and 408 rows. The second would need a copy with up to 98 MiB of
+  Talker payload live, compared with 56 MiB today. All nine long
+  Korean sections across this capture and `c61257a6` exceed 512
+  Talker rows. The longest needs 1,056. Four streaming decoder
+  histories grow and five offline decodes know the final length.
+  Keep the missing original section and the explicitly refused
+  parent separate. Isolated traces cannot qualify either project.
+- **Four concurrent slots.** At `a29a6bae`, 120 Built-in Voice controls
+  matched their batch results. Each allocation covers all four slots.
+  A 256-row start cuts Talker storage from 224 to 112 MiB but forces
+  copies in 10 of 30 quartets, reaching 336 MiB during replacement.
+  At 384 rows all fit in 168 MiB with no margin on the longest. One
+  miss would require 392 MiB during replacement. The same requests
+  on `c4a4c285` and `2475ac2e` give the same counts.
+
+Keep the current sizes and full history. A smaller reservation alone
+cannot justify another synchronous copy or a lower hardware floor.
+Revisit only with evidence of lower peak process footprint and adequate
+headroom during growth on the target device.
+
 ### Mac evidence on 15 December 2026
 
 On the 16 GB M6, macOS 27.2.1 and Xcode 27.3, clean `913e7f40`,
@@ -799,6 +858,22 @@ Explicit autorelease pools at `4d4c1a0e` reproduced all 33 recordings
 but reached 368.4–368.6 MiB, so we removed them. Monitor physical
 footprint separately on a phone before drawing conclusions about
 device eligibility.
+
+The final build at `5e28f09c` produced the same CLI executable digest
+as `217dd150`. Run `46134913` matched all 11 control requests again
+(1,740,480 audio frames, three distinct outputs), including Fast QC and
+marking checks. Its sampled footprint peaked at 363.7 MiB, the kernel
+high-water mark at 364.4 MiB and sampled resident size at 226.3 MiB.
+
+The difference was already visible when Clone finished loading.
+At the end of Voice Design the process footprint was 219.4 MiB in
+`f1c0dff9` and 213.9 MiB in `46134913`. Metal allocation dropped
+below 2 MiB in both before the cold Clone request. Within 0.05 ms of
+`model_loaded`, both reported 1,698.3 MiB allocated to Metal and
+32.3 MiB charged to graphics. Process footprint was 91.1 versus
+145.9 MiB and resident size was 134.4 versus 169.2 MiB. Check the
+transition before attributing the later peak to audio generation.
+These snapshots cannot identify the owner of the extra pages.
 
 ### Predictor work and gaps between submissions
 

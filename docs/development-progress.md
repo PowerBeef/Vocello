@@ -18,7 +18,7 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### December 15, 2026 · Items 1–6 checked, item 7 next
+### December 15, 2026 · All seven Qwen3 checks complete on the Mac
 
 The [CI run](https://github.com/PowerBeef/Vocello/actions/runs/49671142583)
 on `8143e3b2` passed all required jobs. The website check was skipped.
@@ -48,11 +48,20 @@ builds and all five Qwen3 captures intact. Do not repeat the cleanup.
   at `217dd150` reduced median cold tokenizer setup from 575 to 395 ms.
   Control fixtures `5470gTZg`, `wIeVtE04`, `huEx7ixw` and candidate
   `x0BPCKUg`, `qUBmJ9rl`, `2blQvl7B` matched the v1 recipe. All 33
-  ordinary CLI outputs matched. Keep the measured increase in Clone
-  process footprint visible. The cache-hit controls and rejected
-  autorelease pools are recorded with the timings.
-- **Next.** Check actual history use against capacity, growth and the
-  cost of holding multiple slots without discarding any context.
+  ordinary CLI outputs and 11 more at `5e28f09c` matched the control.
+  There are three distinct outputs. The last run `46134913` still
+  peaked at 363.7 MiB versus 342.5 MiB in `f1c0dff9`. The cause is
+  open. See the cache-hit controls and rejected autorelease pools.
+- **History.** The [capacity replay](reference/telemetry-and-benchmarking.md#replay-history-capacity)
+  verified all 336 deliveries at `043a622f` and reproduced the totals
+  at `13a0f724`. A 384-row start for some single requests risks an
+  extra copy in Japanese. A 256-row start for four slots would grow
+  in 10 of 30 batches. Keep the [current sizes](reference/qwen3-tts-guide.md#how-much-history-fits-before-a-copy).
+- **Next.** Keep `R400-09` in qualification. Check process footprint
+  on the current phone during a separate wireless window before any
+  claim about device memory. The designated lower-memory devices,
+  independent audio evidence and delivery gates remain open. No
+  change to public 3.2.1 or the unpublished 4.0.0 build 37.
   The Mac has Xcode 27.3 and Swift 6.4.4. CI still pins 27.2 and 6.4.2.
   Do not issue a synthetic receipt for a different toolchain.
 
@@ -92,7 +101,7 @@ results. This sequence does not widen the release test suite.
   No release, TestFlight or tag.
 - **Product evidence.** The signed 3.2.1 CLI (`1d0cd995`) and optimized
   Metal 4 CLI at `913e7f40` used the same hybrid models. Product sources
-  have not changed in this follow-up. Fixed seeds do not synchronize
+  were unchanged for that comparison. Fixed seeds do not synchronize
   MLX categorical and Metal Philox sampling. On both products all
   22 ordinary Mac requests met the language and accuracy criteria.
   The deliberate wrong-hint control is separate. Zero errors from both

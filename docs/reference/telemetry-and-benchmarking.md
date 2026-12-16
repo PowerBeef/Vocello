@@ -16,6 +16,7 @@ sourceOfTruth:
   - scripts/ui_test.sh
   - scripts/benchmark_history.py
   - scripts/pcm_identity.py
+  - scripts/qwen3_capacity.py
   - scripts/lib/retained_pcm.py
   - scripts/check_language_hints.py
   - scripts/check_language_output.py
@@ -742,6 +743,7 @@ shell before running these commands.
 ```sh
 PY="$(python3 scripts/select_python.py)"
 "$PY" scripts/quality_screen.py plan --screen metal4-parity-single-ends --seed-set 40 --out "${VOCELLO_TEST_BENCH_FIXTURE:?}"
+"$PY" scripts/publish_benchmark_history.py snapshot --output "$VOCELLO_TEST_BENCH_FIXTURE/benchmark-source.json" --crash-scope macos
 QVOICE_LEAD_ONLY=1 QWENVOICE_DEBUG=1 scripts/dev.sh test --only Metal4HostIntegrationTests/testMetal4BatchRowsWithLocalFixture
 ```
 
@@ -755,6 +757,41 @@ first audio, lead completion and total elapsed time. Separate the first
 batch, which opens lazy pipelines. The probe exercises the engine with
 natural stops and a real tokenizer. It bypasses host text preparation,
 file staging, watermarking and playback. Keep it separate from RF-57.
+
+#### Replay history capacity
+
+Use [the capacity report](../../scripts/qwen3_capacity.py) on a completed
+local capture. These three independent commands read evidence without
+inference or playback. Set `RUN` to a parity plan directory, `ARM` to a
+completed streaming arm, `SESSION` to a verified speech trace and
+`TEST_RUN` to the matching `mac-core-…` test ID.
+
+```sh
+PY="$(python3 scripts/select_python.py)"
+"$PY" scripts/qwen3_capacity.py screen --run "${RUN:?}" --arm "${ARM:?}"
+"$PY" scripts/qwen3_capacity.py trace --session "${SESSION:?}"
+"$PY" scripts/qwen3_capacity.py batch --fixture "${VOCELLO_TEST_BENCH_FIXTURE:?}" --test-run "${TEST_RUN:?}"
+```
+
+- `screen` binds published WAVs and Fast QC to the engine rows before
+  using `metal4HistoryRows`. It needs complete allocation and completion
+  events for each delivered take. Clone needs the initial priming events.
+  A restored snapshot alone cannot establish the initial allocation.
+  Refused takes remain in the attempt count.
+- `trace` projects from verified Japanese and Korean lengths. Preserve
+  original project outcomes, including missing sections and refusals.
+- `batch` checks the registered plan, its digest in each quartet, the
+  optimized test receipt at the captured commit, completion order,
+  timings and equality with all single controls. The receipt identifies
+  the test and build. It does not sign the row file. Keep the original
+  fixture and the reported row digest together.
+
+Only `screen` observes actual allocation sizes. The
+[smaller starting sizes](qwen3-tts-guide.md#how-much-history-fits-before-a-copy)
+are projections of KV payload. They exclude weights, scratch and other
+live buffers. This report never gates, changes scores or estimates
+physical memory. Exit 2 with no JSON means the evidence is incompatible
+or incomplete.
 
 ### 4.6b Fidelity lanes (engine/artifact promotion battery)
 

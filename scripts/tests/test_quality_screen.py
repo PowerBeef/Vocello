@@ -1136,6 +1136,9 @@ class ExactOutputTests(unittest.TestCase):
             screen.parity.bind(first / "arms/base", plan_for(definition, 40), {"one": retained})
             self.assertEqual(retained["fastQC"]["verdict"], "warn")
             self.assertNotIn("trailingSilenceMS", retained["fastQC"])
+            deliveries: list[dict] = []
+            screen.arm_view(first, "base", plan_for(definition, 40), read_scores=False, on_delivery=deliveries.append)
+            self.assertEqual([entry["generationID"] for entry in deliveries], ["base"])
             proof = screen.read_json(floor)
             self.assertEqual(proof["summary"]["fastQCWarned"], {"a": 1, "b": 1})
             proof["summary"]["fastQCWarned"] = {"a": 0, "b": 0}
@@ -1189,6 +1192,9 @@ class ExactOutputTests(unittest.TestCase):
                 self.assertEqual((result["verdict"], result["firstDifferences"]), ("REJECT", {stage: 1}))
             put(first, "candidate", build="b", missing="metal4CodesSHA256")
             self.assertEqual(screen.main(compare), 2)
+            with self.assertRaises(screen.parity.ParityError):
+                screen.arm_view(first, "candidate", plan_for(definition, 40), on_delivery=deliveries.append)
+            self.assertEqual(len(deliveries), 1, "Never count an unverified delivery")
             put(first, "candidate", build="b", missing="metal4PrefillRows")
             self.assertEqual(screen.main(compare), 2)
             put(first, "candidate", build="b")

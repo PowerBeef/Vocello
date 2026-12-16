@@ -114,7 +114,7 @@ def compare(expected: dict, row: dict, precision: str) -> dict:
             "minResidualGap": expected["minResidualGap"], "passed": passed}
 
 
-def native_receipt(folder: Path, head: str) -> dict:
+def native_receipt(folder: Path, head: str, *, selection: str = TEST) -> dict:
     build = store.read_json(folder / "build-receipt.json")
     summary = store.read_json(folder / "core.test-results.json")
     check(build["gitRevision"] == head and build["status"] == "passed" and build["configuration"] == "Release"
@@ -124,7 +124,7 @@ def native_receipt(folder: Path, head: str) -> dict:
           summary["counts"] == {"failed": 0, "passed": 1, "skipped": 0, "total": 1}
           and len(summary["tests"]) == 1, "missing or incomplete native evaluation")
     test = summary["tests"][0]
-    check(f"{test['suite']}/{test['test']}" == TEST and test["verdict"] == "passed", "wrong test selection")
+    check(f"{test['suite']}/{test['test']}" == selection and test["verdict"] == "passed", "wrong test selection")
     return {"run": folder.name, "buildSHA256": store.sha256_file(folder / "build-receipt.json"),
             "summarySHA256": store.sha256_file(folder / "core.test-results.json")}
 

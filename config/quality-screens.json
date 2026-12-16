@@ -3,6 +3,18 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "japanese-design": {
+      "name": "japanese-design",
+      "version": 1,
+      "recorded": "2026-12-16",
+      "driver": "qc controls ja-design",
+      "planSHA256": "5ef8f2006b19d0917746b3e230d55bf7f0c3e44fbd585566366be76d178331dd",
+      "question": "Does prefixing the English language name to the two English voice briefs improve the 12 Japanese Design readings on both seed sets?",
+      "requiresSelfTest": true,
+      "controls": "Reproduce the parent Design inputs and waveforms and repeat them on the current build. Measure the second seed set before trying the cue. Keep scripts, profiles and explicit language. Run both sets with the cue and retain refusals.",
+      "maxAdditionalDistance": 0.02,
+      "decision": "Diagnostic only. Each paired gain in exact wording and in kana must exceed the corresponding between-seed drift. Require lower mean edits on both recognizers, no new long or severe readings, all language labels expected and no refusals or missing scores. Each speaker model's median cosine distance to the original must stay within the between-seed distance plus the allowance."
+    },
     "korean-passages": {
       "name": "korean-passages",
       "version": 1,

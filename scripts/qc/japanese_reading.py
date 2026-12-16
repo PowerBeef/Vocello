@@ -68,7 +68,7 @@ def _natural(layout: store.Layout, source: str, folder: Path, plan: dict, *, cre
 
 
 def _collect(layout: store.Layout, folder: Path, head: str, bundle: dict, arm: str, originals: dict,
-             natural: dict, *, create: bool) -> dict:
+             natural: dict, *, create: bool, design_draws: list[dict] | None = None) -> dict:
     directory = folder / (folder.name + "-" + arm)
     target = directory / "analysis.json"
     check(target.absolute() == target.resolve())
@@ -76,7 +76,10 @@ def _collect(layout: store.Layout, folder: Path, head: str, bundle: dict, arm: s
     if create:
         check(reading_screen._pins(layout, head, plan["rule"]) == pins)
         directory.mkdir(mode=0o700, exist_ok=False)
-    draws = panel.subset(plan, arm)
+    draws = panel.subset(plan, arm) if design_draws is None else design_draws
+    if design_draws is not None:
+        check("diagnostic" in bundle and arm not in ("base", "trial") and bool(draws)
+              and all(d["mode"] == "design" and d["language"] == "japanese" and d["stage"] == "voices" for d in draws))
     overrides = french_layout.TRACE | (TRAILING if arm == "trial" else {})
     bindings, runs, rows, jobs = {}, {}, {}, []
     cache = Cache(layout, voice_measure.EVALUATORS)

@@ -415,7 +415,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
     if args.action in ("fleurs", "waves", "instruments", "speech", "linguistics", "hints", "wording", "nuclei", "prominence",
                        "speakers", "voices", "voice-compare", "loops", "locations", "sounds", "doubles",
                        "rivals", "regional", "crossed", "verifier", "passages", "prosodic", "word-panel", "reading",
-                       "ja-reading", "ko-projects"):
+                       "ja-reading", "ja-design", "ko-projects"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
             if args.action == "voices":
@@ -466,6 +466,10 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                     if args.phone_reference:
                         raise ValueError("the phone comparison applies to completed projects")
                     result = korean_projects.analyze(layout, args.session, args.step)
+            elif args.action == "ja-design":
+                from qc import design_reading
+                result = design_reading.analyze(layout, args.source, args.parent, args.session,
+                                                create=args.step == "collect")
             elif args.action == "ja-reading":
                 from qc import japanese_reading
                 result = japanese_reading.analyze(layout, args.source, args.short, args.controls, args.marked,
@@ -1047,6 +1051,11 @@ def build_parser() -> argparse.ArgumentParser:
     ko_projects.add_argument("--session", required=True, help="new collection name or completed project session")
     ko_projects.add_argument("--step", choices=("plan", "render", "bind", "score", "report", "locate", "compare"), required=True)
     ko_projects.add_argument("--phone-reference", help="completed FLEURS comparison for locate or compare")
+    design = control_actions.add_parser("ja-design", help="check a language cue on the matched Japanese Design panel")
+    design.add_argument("--source", required=True, help="local evaluation material")
+    design.add_argument("--parent", required=True, help="verified Japanese reading session")
+    design.add_argument("--session", required=True, help="separate private study")
+    design.add_argument("--step", choices=("collect", "report"), required=True)
     ja_reading = control_actions.add_parser("ja-reading", help="check Japanese timing and wording on matched fresh scripts")
     ja_reading.add_argument("--source", required=True, help="local evaluation material")
     ja_reading.add_argument("--short", required=True, help="completed short synthetic references")

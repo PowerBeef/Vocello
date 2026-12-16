@@ -18,7 +18,7 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### December 15, 2026 · Items 1 and 2 checked, item 3 in progress
+### December 15, 2026 · Items 1–3 checked, item 4 in progress
 
 The [CI run](https://github.com/PowerBeef/Vocello/actions/runs/49671142583)
 on `8143e3b2` passed all required jobs. The website check was skipped.
@@ -34,9 +34,12 @@ builds and all five Qwen3 captures intact. Do not repeat the cleanup.
 - **Korean.** At `4f07ff86` the [paired probes](reference/qwen3-tts-guide.md#compare-the-sentence-visited-to-the-sentence-influencing-the-next-code)
   found short visits and weak responses with long visits. Keep these
   findings diagnostic. No language-wide repair, retry or reset.
-- **Cache precision.** Use [the feedback check](reference/testing-runbook.md#measure-feedback-from-changes-to-residual-codes)
-  on predictor capture `dec15-04`. Compare the dense control to
-  `dec15-02` before interpreting changed groups.
+- **Cache precision.** At `7867dc8e` the [feedback replay](reference/qwen3-tts-guide.md#how-long-residual-changes-affect-later-codes)
+  matched the dense controls and found effects at 13 or more steps.
+  Preserve FP16 KV and full history. No higher-precision quality claim.
+- **French Clone.** Use [the paired mode report](reference/qc.md#compare-mode-and-recording-against-one-independent-speaker-sample)
+  on the two saved corpus studies. Preserve the adverse outcomes and
+  compare both enrollment changes at the same independent recording.
 
 ### December 15, 2026 · Ordered Qwen3 work for R400-09
 

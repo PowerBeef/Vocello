@@ -467,6 +467,36 @@ exact first row for this purpose. The predictor experiment measures
 sensitivity on fixed histories. It says nothing about the naturalness
 of a second, freely generated take.
 
+### How long residual changes affect later codes
+
+A [feedback replay](testing-runbook.md#measure-feedback-from-changes-to-residual-codes)
+at `7867dc8e` used `--feedback both` on all 27 histories of `dec15-04`.
+The run took 537 s. All control hashes matched `dec15-02`, including
+each dense logit sequence. Hold the first code of every frame fixed.
+Change only residuals, then probe what the **same dense FP32 Talker**
+would have drawn at every subsequent position. Require bit-identical
+logits up to and including the prediction at the first edited group.
+
+| Source of replacement groups, Talker / predictor KV | Draws changed after one group per history | Of those, at least 13 steps later | Draws changed after all substitutions | Changed at the very next step after a substitution |
+| --- | ---: | ---: | ---: | ---: |
+| FP32 / FP16 | 129 | 106 | 770 | 259 / 1,210 |
+| FP16 / FP32 | 125 | 105 | 888 | 358 / 1,986 |
+| FP32 / FP32 | 133 | 110 | 947 | 378 / 2,090 |
+
+After substituting one group from FP32 / FP32, filtered TV averaged
+0.1714 at the next step and 0.00231 from step 13 onward. That latter
+interval contains 10,800 queries. Small differences can matter over many
+draws. All three cumulative comparisons changed draws on all 27 histories.
+FP32 / FP32 also changed one earlier choice to EOS on a separate Japanese
+sentence (position 21 in the combined list). All 27 final choices still
+gave EOS. Neither original slow reading changed an EOS decision.
+
+These are alternate inputs taken from fixed prefixes. A real generator
+would receive different feedback after a changed draw. The evidence
+establishes sensitivity, with no direction of benefit to accuracy or
+identity. Keep FP16 KV for both stages. Changing either cache would
+require the registered sample-changing comparison.
+
 ### Where the model attends as speech progresses
 
 [Wang et al.](https://arxiv.org/html/2609.16989v1) describe attention

@@ -238,7 +238,8 @@ def _report(layout: store.Layout, run: str, references: str, alt: dict, evidence
 def analyze(layout: store.Layout, args) -> dict:
     step = args.step
     choices = getattr(args, "choices", False)
-    check(not choices or step == "report")
+    mode = getattr(args, "compare_mode", None)
+    check(not (choices and mode) and (not (choices or mode) or step == "report"))
     check((step == "plan") == (args.session is None)
           and (step in ("plan", "sources")) == (args.sources is None)
           and (step == "report") == bool(args.run) == bool(args.references))
@@ -288,10 +289,17 @@ def analyze(layout: store.Layout, args) -> dict:
                              observations, takes, digest)
             report["conditioning"] = conditioning
             path = root / "report.json"
+            if mode:
+                check(not path.is_symlink() and path.is_file())
             if not path.exists():
                 store.write_json_atomic(path, {"commit": head, "report": report})
             check(identity(store.read_json(path)["report"]) == identity(report))
             summary["comparisons"] = report["comparisons"]
+            if mode:
+                from qc import clone_modes
+                summary["modes"] = clone_modes.replay(
+                    layout, head, args.screen, args.references, (mode[0], mode[1]),
+                    plans[40], pilot, alt, outputs, report, takes)
             if choices:
                 from qc import clone_choices
                 summary["selection"] = clone_choices.compare(

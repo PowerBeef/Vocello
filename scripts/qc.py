@@ -902,7 +902,10 @@ def build_parser() -> argparse.ArgumentParser:
     speaker.add_argument("--sources", help="clone-source run with three proposed enrollments and their separate anchors")
     speaker.add_argument("--references", help="report only, original 48 corpus-reference run")
     speaker.add_argument("--run", help="report only, the retained clone-speaker run")
-    speaker.add_argument("--choices", action="store_true", help="compare fixed per-speaker choices on replay")
+    speaker_reports = speaker.add_mutually_exclusive_group()
+    speaker_reports.add_argument("--choices", action="store_true", help="compare fixed per-speaker choices on replay")
+    speaker_reports.add_argument("--compare-mode", nargs=2, metavar=("SESSION", "RUN"),
+                                 help="report only, compare with the retained clone-isolation session and QC run")
     probe = mm_actions.add_parser("clone-isolation", help="separate recording choice and enrollment mode")
     probe.add_argument("--screen", required=True, help="original Mac Clone parity screen directory name")
     probe.add_argument("--step", choices=("plan", "render", "verify", "report"), default="plan")

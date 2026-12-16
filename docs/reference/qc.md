@@ -2168,6 +2168,44 @@ There are no matched alternative recordings for those other references.
 This retrospective analysis selects no product default and does not
 establish safety for personal voices.
 
+#### Compare mode and recording against one independent speaker sample
+
+For the two completed local studies, use a single cache-only report
+after the same lead-only preflight. Give `--compare-mode` the previous
+isolation session and run. Leave off `--choices`. This checks existing
+reports without generating, scoring, playing or exporting audio.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal clone-speaker \
+  --screen metal4-parity-clone-dec13a --step report --session clone-speaker-dec14-01 \
+  --sources clone-source-20261215-044028-cea2 --references corpus-reference-20261214-225016-d4fc \
+  --run clone-speaker-20261215-044647-b512 \
+  --compare-mode isolation-dec14-01 clone-isolation-20261215-033710-93be
+```
+
+The [comparison](../../scripts/qc/clone_modes.py) verifies the common
+14 original attempts, including the refusal. Check the actual PCM of
+the 13 deliveries across studies, since the WAV date can differ.
+Compare each case against speaker-only enrollment of the original and
+transcript-backed enrollment of another recording of that same speaker.
+Each speaker has a third recording excluded from synthesis. Recalculate
+whole-file and minimum window similarities against that common anchor.
+Keep the overall minimum separate from the minimum with enough phone
+coverage. Both valid phone tracks are needed to establish support.
+
+Read `modes.groups` separately by reference language, target language and
+control status. Compare the severe screen count with `bothHigh` on two
+usable recognizers. Among pairs with both readings and supported windows,
+`lowerErrorWithoutIncrease` requires an improvement on at least one
+recognizer without a loss on either. `alsoMaintainWholeAndSupported`
+counts that subset where neither common-anchor similarity falls. No
+tolerance or acceptance criterion is implied. Separate selected cases,
+other French material, exact script matches and English controls in
+`modes.populations`. Changing mode also changes reference codes and
+prompt layout. A different recording changes the transcript, delivery
+and embedding together. This design cannot isolate a transcript edit,
+qualify a voice or demonstrate perceptual equivalence.
+
 #### Testing proposed review shortcuts
 
 Use the retained Mac quality-screen directories for a cache-only check.

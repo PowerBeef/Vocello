@@ -1001,37 +1001,6 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
 
     // MARK: - sumCodecEmbeddings (Fused & Unfused Mixed-Dtype, > 32 Frames) + Prompt Assembler Ground Truth
 
-    #if os(macOS)
-    func testDeferredCloneTargetUsesFinalFrameOrWaitsForLongerTranscript() throws {
-        let codes: [Float] = [10, 11, 20, 21, 30, 31]
-        let pad: [Float] = [-4, -5]
-        let reference: [Float] = [1, 2, 3, 4, 5, 6, 7, 8]
-        let target: [Float] = [11, 12, 13, 14]
-        for count in 1 ... 4 {
-            var prefix: [Float] = [80, 81]
-            let remainder = try Metal4Qwen3PromptAssembler.deferredCloneRows(
-                into: &prefix, reference: Array(reference.prefix(2 * count)), target: target, codec: codes, pad: pad
-            )
-            let middle: [Float] = count == 1 ? [16, 16] : [23, 25]
-            let final: [Float] = count <= 2 ? [41, 43] : [35, 37]
-            XCTAssertEqual(prefix, [80, 81, 11, 13] + middle + final)
-            var expected: [[Float]] = [[13, 14]]
-            if count > 2 { expected.insert([11, 12], at: 0) }
-            if count > 3 { expected.insert([7, 8], at: 0) }
-            XCTAssertEqual(remainder, expected)
-        }
-        var scratch: [Float] = []
-        XCTAssertThrowsError(try Metal4Qwen3PromptAssembler.deferredCloneRows(
-            into: &scratch, reference: [1], target: target, codec: codes, pad: pad
-        ))
-        XCTAssertTrue(scratch.isEmpty)
-        let fallback = try Metal4Qwen3PromptAssembler.deferredCloneRows(
-            into: &scratch, reference: [1, 2], target: [11, 12], codec: codes, pad: pad
-        )
-        XCTAssertEqual(fallback, [pad])
-    }
-    #endif
-
     func testSumCodecEmbeddingsFusedAndMixedDtypeAndPromptAssemblerModes() throws {
         let runtime = try requireMetal4Runtime()
         let fusedURL = try TalkerMetal4Tests.writeSyntheticTalker(withMTP: true, seed: Self.talkerSeed)
@@ -1240,32 +1209,6 @@ final class Qwen3SynthesizerMetal4Tests: XCTestCase {
         // 6b. Repeated ICL conditioning hits prefix cache with 0-ULP bit-identical embeddings,
         // and clears cleanly on clearPrefixCache().
         let iclPrompt = Metal4Qwen3VoiceClonePrompt(speakerEmbedding: spk, refCodes: ref3Codes, refFrameCount: 3, refText: "Ref", iclMode: true)
-        #if os(macOS)
-        let deferredTarget = try assembler.assembleVoiceClone(
-            text: "Hi", language: "english", prompt: iclPrompt, deferCloneTarget: true
-        )
-        let reference = try refTextIDs.map { try textRow($0) }
-        let gap = Array(repeating: ttsPad, count: max(0, 3 - reference.count))
-        let words = reference + gap + (try tgtTextIDs.map { try textRow($0) }) + [ttsEos]
-        let codes = [codecBos] + (0 ..< 3).map { Array(ref3ExpectedSum[($0 * hidden) ..< (($0 + 1) * hidden)]) }
-        var mixed = Array(expectedXVec.dropLast())
-        for (row, code) in codes.enumerated() {
-            mixed.append(addRows(row < words.count ? words[row] : ttsPad, code))
-        }
-        let deferred = words.count > codes.count ? Array(words.dropFirst(codes.count)) : [ttsPad]
-        XCTAssertFalse(deferredTarget.prefixCacheHit)
-        XCTAssertEqual(deferredTarget.seqLen, mixed.count)
-        XCTAssertEqual(deferredTarget.refCodes, ref3Codes)
-        XCTAssertEqual(deferredTarget.refFrameCount, 3)
-        XCTAssertEqual(deferredTarget.targetTokenCount, icl.targetTokenCount)
-        assertVectorsEqual(deferredTarget.inputEmbeddings, mixed.flatMap { $0 }, context: "overlaid ICL")
-        assertVectorsEqual(deferredTarget.trailingTextEmbeddings.flatMap { $0 }, deferred.flatMap { $0 }, context: "remaining ICL")
-        XCTAssertEqual(try assembler.assembleVoiceClone(
-            text: "Hi", language: "english", prompt: .init(speakerEmbedding: spk, iclMode: false),
-            deferCloneTarget: true
-        ), xvec)
-        #endif
-
         let iclHit = try assembler.assembleVoiceClone(text: "Hi", language: "english", prompt: iclPrompt)
         XCTAssertTrue(iclHit.prefixCacheHit, "Repeated VoiceClone ICL conditioning must hit prefix cache")
         XCTAssertEqual(iclHit.inputEmbeddings, icl.inputEmbeddings, "Cached ICL prompt embeddings must be 0-ULP bit-identical to uncached")

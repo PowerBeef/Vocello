@@ -490,7 +490,6 @@ enum Metal4GenerationBridge {
         let referenceTrailingSilenceSamples: Int
         let primeCloneDecoder: Bool
         let iclTargetSpaceOnlyBeforeSpacedScripts: Bool
-        let deferCloneTarget: Bool
 
         static let production = ReferenceParityOptions(
             mimiDecoderSlidingWindow: nil,
@@ -499,8 +498,7 @@ enum Metal4GenerationBridge {
             trimReferenceEdges: true,
             referenceTrailingSilenceSamples: 0,
             primeCloneDecoder: true,
-            iclTargetSpaceOnlyBeforeSpacedScripts: true,
-            deferCloneTarget: false
+            iclTargetSpaceOnlyBeforeSpacedScripts: true
         )
 
         static func resolved(
@@ -529,8 +527,7 @@ enum Metal4GenerationBridge {
                 trimReferenceEdges: trimEdges,
                 referenceTrailingSilenceSamples: trailingSilence,
                 primeCloneDecoder: primeHistory,
-                iclTargetSpaceOnlyBeforeSpacedScripts: spaceOnlySpaced,
-                deferCloneTarget: normalized("QWENVOICE_ICL_LAYOUT") == "deferred"
+                iclTargetSpaceOnlyBeforeSpacedScripts: spaceOnlySpaced
             )
             #endif
         }
@@ -1065,7 +1062,6 @@ enum Metal4GenerationBridge {
             laterChunkFrames: chunkPolicy.laterCodecFrames,
             primeCloneDecoder: parityOptions.primeCloneDecoder,
             iclTargetSpaceOnlyBeforeSpacedScripts: parityOptions.iclTargetSpaceOnlyBeforeSpacedScripts,
-            deferCloneTarget: parityOptions.deferCloneTarget,
             applyWatermark: false // Applied at publication seam via AudioPublicationMarker (RF-53)
         )
 

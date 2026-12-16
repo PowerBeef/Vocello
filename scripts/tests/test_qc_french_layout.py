@@ -82,7 +82,7 @@ class FrenchLayoutTests(unittest.TestCase):
 
     def test_deferred_sessions_cannot_relabel_another_trial_or_omit_the_witness(self):
         for step, padding, deferred, verify in (
-            ("deferred", None, None, None), ("padding", None, "d", None),
+            ("deferred", None, None, None), ("deferred", None, "d", None), ("padding", None, "d", None),
             ("deferred", "p", None, None), ("compare", "p", "d", "v"),
             ("compare", None, "d", None), ("compare", None, "d", "d"),
             ("report", None, "d", "v"), ("compare", None, "control", "v"),
@@ -96,8 +96,10 @@ class FrenchLayoutTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             for arm in ("control", "candidate"):
-                with self.assertRaises(MultimodalError):
-                    reading_screen._arm(store.Layout(), root, "head", bundle, {}, arm, create=True, replay={})
+                for deferred in (False, True):
+                    with self.assertRaises(MultimodalError):
+                        reading_screen._arm(store.Layout(), root, "head", bundle, {}, arm, create=True,
+                                            replay={}, deferred=deferred)
             self.assertEqual(list(root.iterdir()), [])
 
     def test_structural_change_and_negative_controls(self):
@@ -114,6 +116,23 @@ class FrenchLayoutTests(unittest.TestCase):
         arms["control"]["bindings"][draws[1]["id"]]["pcm"] = "wrong"
         with self.assertRaises(MultimodalError):
             layout.evaluate(*inputs)
+
+    def test_refusals_without_audio_or_scores_block_both_language_groups(self):
+        rule, draws, arms, floor = fixture()
+        candidate = arms["candidate"]
+        for d in draws:
+            if d["route"] == voice_plan.ROUTES[1]:
+                candidate["bindings"][d["id"]] = {"refused": "audio.quality_rejected.no_speech"}
+                candidate["scores"]["measurements"][d["id"]] = {"outcome": "refused"}
+        candidate["summary"] = french_reading.describe(draws, candidate["scores"]["measurements"])
+        result = layout.evaluate(rule, draws, arms, floor)
+        self.assertEqual(result["verifiedStructures"], 32)
+        self.assertEqual(result["effects"], {})
+        self.assertEqual(result["stop"], ["french-incomplete", "korean-incomplete", "refused"])
+        witness = {"arms": {"candidate": {k: {"layout": checks.pairs([])} for k in rule["sourceLanguages"]}}}
+        verified = layout.include_witness(result, witness, rule)
+        self.assertFalse(verified["investigateFurther"])
+        self.assertEqual(set(verified["stop"]) - set(result["stop"]), {"french-speakerCheck", "korean-speakerCheck"})
 
     def test_no_pooled_win_can_hide_lost_voice_or_french_control(self):
         rule, draws, arms, floor = fixture()
@@ -132,6 +151,12 @@ class FrenchLayoutTests(unittest.TestCase):
                                                 for k in ("Reference", "Prompt", "Codes", "Decoder")}}
         digest = hashlib.sha256(f"{len(key)}:{key}1:1".encode()).hexdigest()
         self.assertEqual(layout.trace(notes, digest, layout.TRACE)["PrefillRows"], 21)
+        switches = layout.TRACE | layout.DEFERRED
+        data = "".join(f"{len(s)}:{s}" for k in sorted(switches) for s in (k, switches[k]))
+        delayed = hashlib.sha256(data.encode()).hexdigest()
+        self.assertEqual(layout.trace(notes, delayed, switches)["PrefillRows"], 21)
+        with self.assertRaises(MultimodalError):
+            layout.trace(notes, delayed, layout.TRACE | layout.ALTERNATE)
         with self.assertRaises(MultimodalError):
             layout.trace(notes, digest, {key: "0"})
         with self.assertRaises(MultimodalError):

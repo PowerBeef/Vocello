@@ -78,8 +78,8 @@ def _arm(layout: store.Layout, folder: Path, head: str, bundle: dict, originals:
     stage = "reuse"
     overrides = {}
     if name in ("candidate", "control"):
-        # The original native layout probe is retired. Never regenerate it.
-        check(not (padding and deferred) and (not create or padding or deferred))
+        # Both native layout probes are retired. Only padding can generate new arms.
+        check(not (padding and deferred) and (not create or padding))
         pins = _pins(layout, head, plan["rule"]) if create else store.read_json(target)["pins"]
         check(pins["machine"] == bundle["pins"]["machine"]
               and pins["build"]["shadersSHA256"] == bundle["pins"]["build"]["shadersSHA256"]
@@ -146,17 +146,16 @@ def analyze(layout: store.Layout, source: str, short: str, session: str, step: s
             deferred: str | None = None) -> dict:
     folder = multimodal.session_dir(layout, session)
     path = folder / "plan.json"
-    check(step in ("plan", *ARMS, "report", "compare", "padding", "deferred")
+    check(step in ("plan", *ARMS, "report", "compare", "padding")
           and path.absolute() == path.resolve() and session != short)
     rule = store.read_json(layout.root / "config/quality-screens.json")["diagnostics"]["french-clone"]
     check(rule["recorded"] and rule["requiresSelfTest"] is True and rule["seedSet"] != rule["noiseSeedSet"])
     reading = step in ("report", "compare")
     check(padding is None or deferred is None)
     trial_name = padding if padding is not None else deferred
-    if trial_name is not None or step in ("padding", "deferred"):
-        collection = "padding" if padding is not None else "deferred"
+    if trial_name is not None or step == "padding":
         check(bool(trial_name) and trial_name not in (short, session, source, verify))
-        check((step == collection and verify is None) or (step == "compare" and bool(verify)))
+        check((step == "padding" and bool(padding) and verify is None) or (step == "compare" and bool(verify)))
     check((verify is None and not record) or (bool(verify) and reading and verify not in (short, session)))
     with locked(layout, operation="cache-only" if reading and not record else "voice-matrix") as head:
         saved = store.read_json(path) if step != "plan" else None
@@ -177,9 +176,9 @@ def analyze(layout: store.Layout, source: str, short: str, session: str, step: s
             if name == step:
                 break
         result = compare(rule, arms)
-        if step in ("compare", "padding", "deferred"):
+        if step in ("compare", "padding"):
             check(result["floor"]["investigate"])
-            trial, create = folder, step != "compare"
+            trial, create = folder, step == "padding"
             if trial_name:
                 trial = multimodal.session_dir(layout, trial_name)
                 key = "french-deferred" if deferred else "french-boundary"

@@ -309,12 +309,16 @@ test bundles, `ios` runs the generic compile, `python` runs the Python selection
 runs `npm --prefix website run check`. Push CI also runs the TSan subset with `swift`; the local
 check does not.
 
-The `swift` lane runs `core-test --only` for the test classes that changed and for the classes whose
-sources name a changed record or fixture by file name (`config/ios-memory-budget-policy.json`, the
-parity fixtures). Any other input runs the whole `scripts/macos_test.sh test`: product Swift, lane
-scripts and their imports, `scripts/lib/`, build and toolchain configs, project and workflow files,
-and a record that only a helper without a test class or the owned runtime package's tests read (the
-Qwen3 facade tests run together). A `swift` lane that would schedule nothing runs it too.
+The `swift` lane uses `core-test --only` for classes declared in changed host test files and
+classes whose sources name a changed data file, such as `config/ios-memory-budget-policy.json`.
+If a changed host test file was deleted or declares no `XCTestCase` class, the router runs the
+full `scripts/macos_test.sh test` suite. This covers helpers and extensions even when another
+file in the same change declares a selectable class. XCUITest files use their own build route.
+
+The full host suite also covers product Swift, lane scripts and their imports, build and
+toolchain configs, project and workflow files, and fixtures whose readers cannot be narrowed
+to host test classes. The Qwen3 facade tests run together. A host lane that would otherwise
+schedule nothing runs the full suite.
 
 The Python baseline checks include tracked sources plus any selected untracked
 Python additions before staging. Pyright keeps its `scripts/` scope. Ruff

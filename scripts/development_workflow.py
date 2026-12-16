@@ -274,14 +274,21 @@ def all_ios_logic_test_classes(root: Path = ROOT) -> list[str]:
     return sorted(classes)
 
 
-def changed_swift_test_classes(paths: list[str]) -> list[str]:
+def changed_swift_test_classes(paths: list[str]) -> set[str] | None:
+    """Return the focused classes, or None if any host test file needs the full suite."""
     classes: set[str] = set()
     for relative in paths:
         if relative.endswith(".swift") and relative.startswith(CORE_TEST_SOURCES):
             path = ROOT / relative
-            if path.is_file():
-                classes.update(TEST_CLASS_PATTERN.findall(path.read_text(encoding="utf-8")))
-    return sorted(classes)
+            # A deletion, helper or extension cannot be covered by selecting
+            # only the classes declared in the other changed files.
+            if not path.is_file():
+                return None
+            declared = TEST_CLASS_PATTERN.findall(path.read_text(encoding="utf-8"))
+            if not declared:
+                return None
+            classes.update(declared)
+    return classes
 
 
 # ---------------------------------------------------------------- command builders
@@ -426,7 +433,9 @@ def swift_test_commands(paths: list[str], *, everything: bool = False) -> list[l
     push CI runs)."""
     if everything or any(p.startswith(CORE_SWIFT_PREFIXES) for p in paths):
         return [[*MACOS_TESTS]]
-    classes = set(changed_swift_test_classes(paths))
+    classes = changed_swift_test_classes(paths)
+    if classes is None:
+        return [[*MACOS_TESTS]]
     product = [p for p in paths if p.startswith(("Sources/", "Tests/")) and p.endswith(".swift")
                and not p.startswith((*CORE_TEST_SOURCES, *UI_TEST_ONLY_SOURCES))]
     if product:

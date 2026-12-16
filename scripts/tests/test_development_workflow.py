@@ -30,6 +30,10 @@ def commands(plan: dict) -> list[str]:
 
 
 class CheckPlanTests(unittest.TestCase):
+    # A *Tests.swift file can extend a class declared elsewhere. Directory order
+    # must not decide whether a focused class selection is possible.
+    WORD_ERROR_TESTS = "Tests/VocelloCoreTests/WordErrorRateTests.swift"
+
     def test_metal_changes_add_one_synthetic_lane_alongside_host_tests(self):
         prefix = "Packages/VocelloMetal4Core/"
         joined = commands(MODULE.check_plan([prefix + "Sources/X.swift", prefix + "Sources/K.metal"]))
@@ -94,7 +98,7 @@ class CheckPlanTests(unittest.TestCase):
                 self.assertIn(host, mixed)
                 self.assertIn(cli, mixed)
                 self.assertIn("scripts/macos_test.sh metal-test", mixed)
-        mixed = commands(MODULE.check_plan([tests, receipt, "Tests/VocelloCoreTests/WordErrorRateTests.swift"]))
+        mixed = commands(MODULE.check_plan([tests, receipt, self.WORD_ERROR_TESTS]))
         self.assertIn("scripts/macos_test.sh core-test --only WordErrorRateTests", mixed)
         self.assertIn("scripts/macos_test.sh metal-test", mixed)
         self.assertNotIn(cli, mixed)
@@ -120,11 +124,19 @@ class CheckPlanTests(unittest.TestCase):
         self.assertFalse(any("build_foundation_targets" in c for c in joined))
 
     def test_changed_test_file_alone_selects_its_classes(self) -> None:
-        test_file = next(ROOT.glob("Tests/VocelloCoreTests/*Tests.swift")).relative_to(ROOT).as_posix()
-        plan = MODULE.check_plan([test_file])
-        selected = [c for c in commands(plan) if "core-test --only" in c]
-        self.assertEqual(len(selected), 1, commands(plan))
-        self.assertNotIn("scripts/macos_test.sh test", commands(plan))
+        plan = MODULE.check_plan([self.WORD_ERROR_TESTS])
+        self.assertEqual([c for c in commands(plan) if c.startswith("scripts/macos_test.sh ")],
+                         ["scripts/macos_test.sh core-test --only WordErrorRateTests"])
+
+    def test_a_test_extension_or_deletion_cannot_be_hidden_by_a_focused_class(self) -> None:
+        extension = "Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift"
+        self.assertTrue((ROOT / extension).is_file())
+        for path in (extension, "Tests/VocelloiOSLogicTests/DeletedTests.swift"):
+            for paths in ([path], [path, self.WORD_ERROR_TESTS], [self.WORD_ERROR_TESTS, path]):
+                with self.subTest(paths=paths):
+                    plan = MODULE.check_plan(paths)
+                    self.assertEqual([c for c in commands(plan) if c.startswith("scripts/macos_test.sh ")],
+                                     ["scripts/macos_test.sh test"])
 
     def test_project_change_regenerates_first_and_website_change_checks_site(self) -> None:
         with mock.patch.object(MODULE, "project_generation_status", return_value={"needsRegeneration": True}):
@@ -219,10 +231,10 @@ class CheckPlanTests(unittest.TestCase):
         self.assertIn("./scripts/build_ui_test_bundles.sh ios", ios)
         self.assertFalse(any("macos_test.sh" in c for c in ios), ios)
         # Beside a changed test class, a UI-test file never widens core-test to the whole lane.
-        test_file = next(ROOT.glob("Tests/VocelloCoreTests/*Tests.swift")).relative_to(ROOT).as_posix()
-        mixed = commands(MODULE.check_plan([test_file, "Tests/VocelloMacUITests/VocelloMacUITestCase.swift"]))
-        self.assertTrue(any("core-test --only" in c for c in mixed), mixed)
-        self.assertNotIn("scripts/macos_test.sh test", mixed)
+        mixed = commands(MODULE.check_plan([self.WORD_ERROR_TESTS, "Tests/VocelloMacUITests/VocelloMacUITestCase.swift"]))
+        self.assertEqual([c for c in mixed if c.startswith("scripts/macos_test.sh ")],
+                         ["scripts/macos_test.sh core-test --only WordErrorRateTests"])
+        self.assertIn("./scripts/build_ui_test_bundles.sh macos", mixed)
 
     def test_a_clean_tree_routes_no_lane(self) -> None:
         plan = MODULE.check_plan([])
@@ -340,8 +352,7 @@ class CheckPlanTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(plan(path), ["scripts/macos_test.sh test"])
         # Beside a changed test class, the data readers join one focused run.
-        test_file = "Tests/VocelloCoreTests/WordErrorRateTests.swift"
-        mixed = plan(test_file, "config/ios-memory-budget-policy.json")
+        mixed = plan(self.WORD_ERROR_TESTS, "config/ios-memory-budget-policy.json")
         self.assertEqual(mixed, ["scripts/macos_test.sh core-test --only StartupReliabilityDiagnosticsV2Tests,WordErrorRateTests"])
 
     def test_check_never_schedules_ui_device_or_release_lanes(self) -> None:

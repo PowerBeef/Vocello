@@ -36,8 +36,12 @@ No iOS memory policy, weights, sampling or QC thresholds changed.
   passed. Keep the process and heap evidence under
   `build/private/qc/clone-footprint-dec15-01`. No need to repeat the
   allocator trial or the experiment that evicted the marker after each file.
-- **Integration.** Verify `CI required` on the [main push](https://github.com/PowerBeef/Vocello/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
-  matching the exact commit. The earlier green run below covers only `8143e3b2`.
+- **Integration.** [Push `f296d0c3`](https://github.com/PowerBeef/Vocello/actions/runs/49712219950)
+  exposed two Linux tests that depended on directory order. The follow-up
+  uses explicit fixtures and [runs the full host suite](reference/development-workflow.md#daily-loop)
+  when a changed test file declares no class, including mixed edits.
+  Verify `CI required` on the [main push](https://github.com/PowerBeef/Vocello/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
+  for the exact commit. The earlier green run below covers only `8143e3b2`.
   Public 3.2.1 remains current. The 4.0.0 build 37 candidate is unpublished.
 - **Next.** Keep `R400-09` in qualification. Arrange a [wireless window](reference/ios-device-testing.md#wireless-testing-and-benchmarking)
   to check process footprint on the paired iPhone. The Mac memory change is

@@ -15,7 +15,7 @@ from qc.speech_cache import check, identity
 METHODS = ("primary", "secondary", "average")
 
 
-def _assignments(samples: dict, vector: dict, source: dict, *, reverse: bool) -> list:
+def _assignments(samples: dict, vector: dict, source: dict, *, reverse: bool, all_rivals: bool = False) -> list:
     mapping = {r["person"]: r for r in source["trials"]}
     side = int(reverse)
     rows = []
@@ -24,8 +24,8 @@ def _assignments(samples: dict, vector: dict, source: dict, *, reverse: bool) ->
             record = mapping[person]
             check((record["language"], record["split"]) == (language, half))
             choices = sorted((k for k in bank if k != person), key=lambda k: identity([sc.SCHEMA, person, k]))
-            candidates = [person] + choices[:sc.RIVALS]
-            check(len(candidates) == 1 + sc.RIVALS)
+            check(len(choices) >= sc.RIVALS)
+            candidates = [person] + (choices if all_rivals else choices[:sc.RIVALS])
             a = [pair[1-side]["whole"], *(bank[k][side]["whole"] for k in candidates)]
             b = [sc._vector(vector[record["takes"][1-side]])]
             b.extend(sc._vector(vector[mapping[k]["takes"][side]]) for k in candidates)
@@ -40,7 +40,7 @@ def _assignments(samples: dict, vector: dict, source: dict, *, reverse: bool) ->
             if not reverse:
                 trial = record["whole"]
                 primary = scores["primary"]
-                check(trial is not None and (primary[0], max(primary[1:])) ==
+                check(trial is not None and (primary[0], max(primary[1:1 + sc.RIVALS])) ==
                       (trial["match"], trial["strongestRival"]))
             rows.append({"id": person, "language": language, "split": half, "scores": scores})
     check(len(rows) == len(mapping) == len(source["trials"]))

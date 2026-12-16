@@ -34,8 +34,12 @@ def _archives(layout: store.Layout, source: str, names: dict[str, str], head: st
 
 
 def analyze(layout: store.Layout, source: str, session: str, run: str, speakers: str,
-            names: dict[str, str], *, create: bool) -> dict:
+            names: dict[str, str], *, create: bool, all_rivals_session: str | None = None,
+            record_sets: bool = False) -> dict:
     check(set(names) == set(PANELS) and len({source, session, speakers, *names.values()}) == len(PANELS) + 3)
+    check((all_rivals_session is None and not record_sets)
+          or (all_rivals_session is not None and not create
+              and all_rivals_session not in (source, session, speakers, *names.values())))
     target = multimodal.session_dir(layout, session)
     prior = multimodal.session_dir(layout, speakers) / "speaker-controls.json"
     path = target / "comparison.json"
@@ -67,4 +71,16 @@ def analyze(layout: store.Layout, source: str, session: str, run: str, speakers:
             store.write_json_atomic(path, {"commit": head, "analysis": record})
         else:
             check(identity(store.read_json(path)["analysis"]) == identity(record))
+        if all_rivals_session is not None:
+            from qc import rival_sets
+            comparison = multimodal.session_dir(layout, all_rivals_session) / "all-rivals.json"
+            check(comparison.resolve() == comparison.absolute()
+                  and (not comparison.parent.exists() if record_sets else comparison.is_file()))
+            evidence = rival_sets.all_sets(samples, vectors, first, record)
+            if record_sets:
+                comparison.parent.mkdir(mode=0o700, parents=True, exist_ok=False)
+                store.write_json_atomic(comparison, {"commit": head, "analysis": evidence})
+            else:
+                check(identity(store.read_json(comparison)["analysis"]) == identity(evidence))
+            return evidence["summary"]
     return summary

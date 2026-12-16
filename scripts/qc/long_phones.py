@@ -381,7 +381,11 @@ def _sentences(layout: store.Layout, folder: Path, head: str, step: str,
 
 def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False, sentences: str | None = None,
             omission_session: str | None = None, score_omissions: bool = False,
-            subset_session: str | None = None, record_subsets: bool = False) -> dict:
+            subset_session: str | None = None, record_subsets: bool = False,
+            placement_session: str | None = None, record_placement: bool = False) -> dict:
+    check((placement_session is None and not record_placement) or
+          (bool(placement_session) and bool(subset_session) and not record_subsets and
+           placement_session not in (session, omission_session, subset_session)))
     check((subset_session is None and not record_subsets) or
           (bool(subset_session) and subset_session not in (session, omission_session) and
            bool(omission_session) and not score_omissions))
@@ -425,6 +429,8 @@ def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False,
                 from qc import korean_omissions
                 return korean_omissions.analyze_locked(layout, folder, plans, result, head, omission_session, run,
                                                        fill=score_omissions, subset_session=subset_session,
-                                                       record_subsets=record_subsets)
+                                                       record_subsets=record_subsets,
+                                                       placement_session=placement_session,
+                                                       record_placement=record_placement)
             return report
     return result["summary"] | {"runnerCounts": counts, "terminalContent": _terminal(records)}

@@ -226,9 +226,13 @@ def _stage(layout: store.Layout, folder: Path, head: str, plan: dict, picks: dic
 
 def analyze(layout: store.Layout, source: str, session: str, short: str, step: str, *,
             repeat_of: str | None = None, stage: str | None = None,
-            language_session: str | None = None, create_language: bool = False) -> dict:
+            language_session: str | None = None, create_language: bool = False,
+            position_session: str | None = None, record_positions: bool = False) -> dict:
     # The parent must be fully replayed before any follow-up, even on the planning call.
     follow = repeat_of is not None
+    check((position_session is None and not record_positions) or
+          (bool(position_session) and follow and step == "report" and stage == "reuse"
+           and language_session is None and position_session not in (session, short, repeat_of)))
     check((language_session is None and not create_language) or
           (bool(language_session) and follow and step == "report" and stage == "reuse"
            and language_session not in (session, short, repeat_of)))
@@ -248,9 +252,18 @@ def analyze(layout: store.Layout, source: str, session: str, short: str, step: s
             folder.mkdir(mode=0o700, parents=True, exist_ok=False)
             store.write_json_atomic(path, {"pins": pins, "plan": plan})
             return {"plan": identity(plan), "requests": len(picks), "references": len(originals), "neverGates": True}
-        data, refs, outcomes, _ = _stage(layout, folder, head, plan, picks, originals, baseline, action)
+        data, refs, outcomes, takes = _stage(layout, folder, head, plan, picks, originals, baseline, action)
         if follow:
             from qc import clone_repeats
+            if position_session is not None:
+                from qc import clone_positions
+                archive = {}
+                fixed = clone_repeats._plan(plan["draws"], data, refs, outcomes)
+                voice_matrix._run_locked(layout, source, session, "report", "reuse", head, True, archive,
+                                         repeat_plan=fixed)
+                earlier = {"record": data["record"], "draws": plan["draws"], "takes": takes}
+                return clone_positions.analyze_locked(layout, position_session, earlier, archive["reuse"], head,
+                                                      create=record_positions)
             return clone_repeats.run(layout, source, session, step, stage, head, plan["draws"], data, refs,
                                      outcomes, language_session=language_session, create_language=create_language)
     return data["summary"]

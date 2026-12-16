@@ -1133,6 +1133,28 @@ the assembled WAV. The interventions are known. Source wording can
 already differ from its script. These joins do not test the app's own
 long-form generation, transitions or watermarking.
 
+#### Look for a passage anywhere in the recording
+
+Append `--placement-session NEW --record-placement` to a replay of
+`controls sounds --omissions-session DONE`, `controls passages` or
+`multimodal long-phones --sentences report --omission-session DONE --subset-session SUBSETS`.
+Use the same other arguments as the completed comparison, with all
+recording and scoring flags removed. Drop `--record-placement` for replay.
+
+For each expected passage find every best substring in the observed
+sequence. Count support only below half the passage length in edits.
+Test order on disjoint intervals after widening for all ties. Flag
+unclaimed internal spans at least half as long as the intervening
+unsupported text, or half the shorter neighbor without that text.
+Report word and phone agreement separately, as well as their intersection.
+In Korean long takes use only phone tracks from isolated and joined sections.
+The earlier word alerts group the result after the search.
+
+These development choices help distinguish omissions, replacements,
+reordering and additional material. Keep disagreements and missing
+tracks visible. One occurrence may support two similar passages. There
+is no test here for leading or trailing extras, or for naturalness.
+
 ### Check one sound at a time
 
 Use the same held-out public readings and two existing phone tracks.
@@ -1295,6 +1317,87 @@ missing direction. Repeat level measurements 120 ms later as a control.
 The dictionary supplies hypotheses. Neither it nor the listeners in
 that paper supply labels for the recordings here. Do not treat the
 agreement as lexical accuracy or an accent rating.
+
+### Check pitch accent and stress with marked natural speech
+
+Use the two natural recording tables from Sun et al.,
+[Prosodic ABX](https://arxiv.org/abs/2604.02102). The
+[release](https://huggingface.co/datasets/HaitongSUN/prosodic-abx/tree/d607806619aba678030dac10ea086fb19347205a)
+lists [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The authors provide speaker-reviewed lexical labels and word times.
+This local comparison tests acoustic cues. It does not reproduce their
+representation benchmark. Never use these evaluation files for training.
+
+Use approved files only. Keep `japanese_pitch_accent.parquet` and
+`english_stress.parquet` in `build/private/qc/PRIVATE/prosodic/`.
+Preparation and scoring use the private CPython 3.14 Apple Silicon
+[PyArrow 26.0.1](https://pypi.org/project/pyarrow/26.0.1/) wheel and a
+matching `uv pip install --no-index --no-deps --target reader` from that
+wheel in the same folder. Check the sizes, revision and hashes in
+`scripts/qc/prosodic_inputs.py` before use. This optional reader is
+separate from the locked evaluators and is unnecessary for replay.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls prosodic --source PRIVATE --session NEW --step prepare
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls prosodic --source PRIVATE --session NEW --step score
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls prosodic --source PRIVATE --session NEW --step report
+```
+
+Keep the full sentences, filter the 48 kHz audio and decimate to
+16 kHz mono PCM16 with no delay or level normalization. The score step
+recreates and compares every input before running only the two pitch
+models. Retain frames supported by the independent periodicity check
+and remove likely subharmonic errors. Measure pitch and waveform level
+separately in the central portion of equal time slices. Treat slicing
+as an approximation to the actual mora or syllable boundaries.
+
+For Japanese, compare the same speaker and carrier using the earlier
+of two possible falls, or the marked fall against no fall. If it is
+word-final the comparison may enter the following context. For English,
+compare each speaker’s readings of the same word under the two stress
+labels. Use the median per label and require all readings. Count
+missing contrasts, ties and unsupported measurements. Move both windows
+by 40 and 120 ms each way on the same eligible pairs.
+
+For individual recordings, compare a first-position label with all
+other labels. Choose the cutoff with the best balanced accuracy using
+only the first halves of the speakers and forms in fixed hash order.
+Test on the other halves, without sharing speakers or forms. Keep
+mixed cases out of this check. The cuts are diagnostic. The prior
+dictionary check and the generated speech still require their own
+evidence, particularly for unmarked word boundaries.
+
+#### Match a marked word across speakers
+
+Follow the [Prosodic ABX study](https://arxiv.org/abs/2604.02102) with
+an independent comparison using the existing
+[XLSR phone recognizer](https://huggingface.co/facebook/wav2vec2-xlsr-53-espeak-cv-ft/tree/2c733782da5604684829819a5eb744c193fe9398)
+and its locked Torch environment. No training, new weights or extra
+recordings are needed. Omit `--measure-abx` to replay from cached distances.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls prosodic --source PRIVATE --session DONE --step report --abx-session NEW --measure-abx
+```
+
+One speaker supplies both alternatives. A different speaker supplies
+the unknown reading. Require both labels from both people. Clip each
+marked word before extracting the log-mel spectrum, encoder input,
+layers 6, 12, 18 and 24 and square roots of the final phone probabilities.
+The model receives audio only. Use cosine distance and dynamic time
+warping with unit horizontal, vertical and diagonal steps. Minimize
+the sum, prefer the shortest path on ties and divide by its length.
+Save distances without activations.
+
+Count closer matches, giving half credit to a tie. Average by probe
+label, anchor pair, ordered speaker pair, context and form. Retain
+individual method results. Also select a method on the development
+half and report it on the separate speakers and forms. In English
+repeat without any probe sharing a carrier sentence with either
+alternative. Check how far sentence identity alone gets. Japanese
+keeps a matched carrier per contrast. Counts, model, frame cost and
+weighting are specific to this implementation. The check assumes known
+word boundaries and two labeled examples. It cannot verify an isolated
+voice or score an arbitrary sentence.
 
 ### Look for pitch falls inside Japanese words
 
@@ -1504,6 +1607,22 @@ It cannot qualify a new scoring rule.
 For synthetic requests, retain every planned rival and compare rankings
 and changes within each model. Compare two Clone routes only on the same
 reference. Track the words separately even when both scores improve.
+
+To check the effect of rival selection, rerun the verified comparison
+with `--all-rivals-session SETS --record`, omitting `--measure`. Drop
+`--record` for replay. The calculation counts every same-language set
+of one, two, four and eight other speakers with equal probability. A
+unique rival must beat every other selected rival. Under agreement it
+must do so on both scores. When the actual speaker is present the
+rival must also beat them. Ties abstain. Average by query to avoid
+overweighting languages with many possible subsets.
+
+To test whether a higher cutoff alone has the same effect as agreement,
+align the three individual score rules to the agreement rule’s expected
+false acceptance rate on development sets of eight. Freeze these
+boundaries for both evaluation directions. The same recordings and
+speakers recur. This is a sensitivity check with no independent
+confirmation, new human labels or runtime effect.
 For complete Design groups, compare phrasing order with pitch and pace
 changes. A requested profile describes a voice without identifying a person.
 No result certifies naturalness, a particular speaker or accent.
@@ -1851,6 +1970,23 @@ models. Path lengths and dictionary accuracy influence the ranking.
 Keep missing and split preferences. A closed choice can pick the right
 script even when words are badly spoken. Hinted readings stay isolated
 from the scoring cache and supply no language, accuracy or identity gate.
+
+For a separate position-by-position comparison use the same report
+command with `--position-session POSITIONS` in place of `--language-session CHECK`.
+Include `--record` once, then omit it for replay. This reads only the
+existing word and phone results. Compare the audio-only and transcript
+routes on the same source recording, seed and prompt. Keep the original
+English and Korean sources distinct from the later Korean recordings.
+
+At each intended word or broad phone, consider all alignments of minimum
+edit distance. Count support only if both recognizers agree on the target
+on every path. Count contrary evidence only if neither can match it.
+Keep unknowns, optional French phones and missing coverage separate.
+Report gains and losses independently. A recurring change must appear
+on at least half the later available recordings and on both voice
+profiles. Compare those positions with the first two recordings from
+each source language. Neither repeated prompts nor an alternate
+pronunciation establish a verified reading error.
 
 ### Check the specific reference and competing voices
 

@@ -84,10 +84,14 @@ def _read(cache: Cache, take: dict, script: dict | None) -> dict:
     return oc.packet(take, script, result, n / RATE)
 
 
-def _compare(cache: Cache, parts: list, trials: dict, ids: dict) -> dict:
+def _compare(cache: Cache, parts: list, trials: dict, ids: dict, placed: list | None = None) -> dict:
     readings = [features.g2p_cached(r["text"], r["language"], cache.layout, ids) for r in parts]
     group = [_read(cache, v, s) for v, s in zip(parts, readings, strict=True)]
     tracks = {k: _read(cache, t, None) for k, t in trials.items()}
+    if placed is not None:
+        from qc import passage_placement
+        placed.append({"language": parts[0]["language"],
+                       "views": {k: passage_placement.trial(group, [tracks[k]]) for k in ARMS}})
     return {"language": parts[0]["language"], "input": identity([r["audioSHA256"] for r in parts]),
             "scripts": identity(readings), "assembled": identity([v["audioSHA256"] for v in trials.values()]),
             "separate": {k: oc.trial(group, [group[i] for i in oc.ARMS[k]]) for k in ARMS},
@@ -111,8 +115,11 @@ def summary(records: list[dict]) -> dict:
             **{k: oc._summary([v[k] for v in records], ARMS) for k in ("separate", "whole")}}
 
 
-def analyze(layout: store.Layout, source: str, session: str, voices: str, pitch: str, *, fill: bool) -> dict:
+def analyze(layout: store.Layout, source: str, session: str, voices: str, pitch: str, *, fill: bool,
+            placement_session: str | None = None, record_placement: bool = False) -> dict:
     check(len({session, voices, pitch}) == 3)
+    check((placement_session is None and not record_placement) or
+          (bool(placement_session) and not fill and placement_session not in (session, voices, pitch, source)))
     folder = multimodal.session_dir(layout, session)
     path = folder / "losses.json"
     check(path.absolute() == path.resolve() and (not folder.exists() if fill else path.is_file()))
@@ -145,7 +152,8 @@ def analyze(layout: store.Layout, source: str, session: str, voices: str, pitch:
         check(len(rows) + len(missing) == len(plan) == 90)
         check(set(folder.glob("*.wav")) == {Path(t["audio"]) for t in trials})
         counts = korean_content._evaluate(layout, cache, ROLES, trials) if fill else {}
-        records = [_compare(cache, parts, clips, ids) for parts, clips in rows]
+        placed = [] if placement_session is not None else None
+        records = [_compare(cache, parts, clips, ids, placed) for parts, clips in rows]
         languages = {k: summary([r for r in records if r["language"] == k]) for k in voice_plan.LANGUAGES}
         result = {"planned": len(plan), "excluded": len(missing), "scored": len(trials), "total": summary(records),
                   "languages": languages, "neverGates": True, "productAssembly": "NOT_ASSESSED"}
@@ -156,4 +164,8 @@ def analyze(layout: store.Layout, source: str, session: str, voices: str, pitch:
             store.write_json_atomic(path, {"commit": head, "analysis": evidence, "work": counts})
         else:
             check(identity(store.read_json(path)["analysis"]) == identity(evidence))
+            if placement_session is not None and placed is not None:
+                from qc import passage_placement
+                return passage_placement.assembled(layout, placement_session, head, evidence, placed,
+                                                    record=record_placement)
     return result

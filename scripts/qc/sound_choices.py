@@ -138,8 +138,12 @@ def _summary(rows: list[dict]) -> dict:
 
 
 def analyze(layout: store.Layout, session: str, signals: str, *, create: bool,
-            posterior_session: str | None = None, omissions_session: str | None = None) -> dict:
+            posterior_session: str | None = None, omissions_session: str | None = None,
+            placement_session: str | None = None, record_placement: bool = False) -> dict:
     from qc import omission_controls, sound_likelihood
+    check((placement_session is None and not record_placement) or
+          (bool(placement_session) and not create and bool(omissions_session) and
+           placement_session not in (session, signals, omissions_session)))
     check(omissions_session is None or (bool(omissions_session) and omissions_session not in (session, signals)
                                        and posterior_session is None))
     directory = multimodal.session_dir(layout, session)
@@ -198,4 +202,8 @@ def analyze(layout: store.Layout, session: str, signals: str, *, create: bool,
             store.write_json_atomic(output, {"commit": head, "analysis": analysis})
         else:
             check(identity(store.read_json(output)["analysis"]) == identity(analysis))
+            if placement_session is not None:
+                from qc import passage_placement
+                return passage_placement.public(layout, placement_session, head, analysis, packets,
+                                                 record=record_placement)
     return result

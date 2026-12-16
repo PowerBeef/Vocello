@@ -96,7 +96,8 @@ def _report(rows: list[dict]) -> dict:
 
 
 def analyze_locked(layout: store.Layout, parent: dict, sentences: dict, sequences: list, head: str,
-                   session: str, *, create: bool) -> dict:
+                   session: str, *, create: bool, placement_session: str | None = None,
+                   record_placement: bool = False) -> dict:
     from qc import korean_omissions as single
 
     folder = multimodal.session_dir(layout, session)
@@ -133,4 +134,7 @@ def analyze_locked(layout: store.Layout, parent: dict, sentences: dict, sequence
         store.write_json_atomic(path, {"commit": head, "analysis": content})
     else:
         check(identity(store.read_json(path)["analysis"]) == identity(content))
+        if placement_session is not None:
+            from qc import passage_placement
+            return passage_placement.korean(layout, placement_session, head, content, sequences, record=record_placement)
     return summary

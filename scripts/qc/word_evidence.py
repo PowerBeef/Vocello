@@ -13,7 +13,7 @@ from qc import features, models, multimodal, phones, regional_likelihood as ctc,
 from qc import store, text_coverage as tc, word_locations as loc, wording_controls as wc
 from qc.speech_cache import Cache, check, identity
 
-SCHEMA = "vocello.qc.word-evidence/1"
+SCHEMA = "vocello.qc.word-evidence/2"
 TESTS = ("original", "substitution", "omission", "extra")
 VIEWS = ("sameEdit", "decoded", "posterior", "both")
 
@@ -65,14 +65,15 @@ def _plan(entry: tuple, forbidden: set[str]) -> tuple[dict, dict]:
 
 
 def _scores(expected: list[str], heard: list[str],
-            array: tuple[np.ndarray, list[str], list[int]] | None) -> tuple[float | None, float | None]:
+            array: tuple[np.ndarray, list[str], list[int]] | None,
+            *, compact: bool = True) -> tuple[float | None, float | None]:
     """Costs in each view. A smaller cost favors that reading."""
     decoded, posterior = None, None
     if (expected and heard and max(len(expected), len(heard)) <= tc.MAX_UNITS
             and len(expected) * len(heard) <= tc.MAX_CELLS):
         decoded = float(screen.edit_distance(expected, heard))
     if expected and array is not None:
-        mass, _ = ctc._mass(*array, "".join(expected))
+        mass, _ = ctc._mass(*array, "".join(expected), compact=compact)
         if mass is not None:
             posterior = -mass
     return decoded, posterior
@@ -94,7 +95,7 @@ def _compare(a: str | None, b: str | None, targets: dict, scores: dict) -> dict:
     return result
 
 
-def _case(cache: Cache, ids: dict, row: dict, strings: dict, planned: dict) -> dict:
+def _case(cache: Cache, ids: dict, row: dict, strings: dict, planned: dict, *, compact: bool) -> dict:
     audio, rate = features.read_wav(row["audio"])
     digest = row["audioSHA256"]
     lang = row["language"]
@@ -114,7 +115,7 @@ def _case(cache: Cache, ids: dict, row: dict, strings: dict, planned: dict) -> d
         scores[k] = {}
         for key, sequence in targets.items():
             if tuple(sequence) not in costs:
-                costs[tuple(sequence)] = _scores(sequence, heard, array)
+                costs[tuple(sequence)] = _scores(sequence, heard, array, compact=compact)
             scores[k][key] = costs[tuple(sequence)]
     tests = {}
     for kind, pairs in planned.items():
@@ -142,6 +143,7 @@ def analyze_locked(layout: store.Layout, cases: list, primary: list, record: dic
     directory = multimodal.session_dir(layout, session)
     target = directory / "phone-words.json"
     check(target.resolve() == target.absolute() and (not fill or not directory.exists()))
+    schema, compact = ctc.revision(SCHEMA, target, create=fill)
     cache = Cache(layout, (*wc.ROLES, *sound_choices.ROLES))
     ids = config["models"]
     prior = record["summary"]
@@ -159,7 +161,7 @@ def analyze_locked(layout: store.Layout, cases: list, primary: list, record: dic
         model = next(v for v in models.load_registry(layout) if v["id"] == ids["g2p"])
         directory.mkdir(mode=0o700, parents=True, exist_ok=False)
         work = wc._fill(layout, prepared, model, ids)
-    rows = [_case(cache, ids, *item) for item in prepared]
+    rows = [_case(cache, ids, *item, compact=compact) for item in prepared]
     controls, panel = rows[:len(cases)], rows[len(cases):]
 
     def counts(group):
@@ -176,7 +178,7 @@ def analyze_locked(layout: store.Layout, cases: list, primary: list, record: dic
                                                for k in store.LANGUAGES},
               "panel": voices, "outcomes": prior["outcomes"], "binding": "observed-cache-bytes-not-runner-attested",
               "neverGates": True, "wordErrorTruth": "NOT_ASSESSED"}
-    analysis = {"schema": SCHEMA, "parent": identity(record), "runners": cache.runners,
+    analysis = {"schema": schema, "parent": identity(record), "runners": cache.runners,
                 "read": identity(cache.digests), "rows": identity(rows), "summary": result}
     if fill:
         store.write_json_atomic(target, {"commit": head, "analysis": analysis, "work": work})

@@ -12,7 +12,7 @@ from qc import features, multimodal, phones, regional_likelihood as ctc, repeat_
 from qc import repeated_reading as rr, sound_choices as sounds, store
 from qc.speech_cache import Cache, check, identity
 
-SCHEMA = "vocello.qc.reading-paths/1"
+SCHEMA = "vocello.qc.reading-paths/2"
 BINARY = ("once", "twice")
 ORDER = (*BINARY, "other", "followed", "preceded")
 
@@ -47,7 +47,7 @@ def _text(cache: Cache, ids: dict, row: dict) -> list[str]:
     return phones.normalize(target["phones"], keep_rhotics=True, language=lang) if target else []
 
 
-def _item(cache: Cache, row: dict, paths: dict, earlier: str) -> dict:
+def _item(cache: Cache, row: dict, paths: dict, earlier: str, *, compact: bool) -> dict:
     audio, rate = features.read_wav(row["audio"])
     digest = row["audioSHA256"]
     check(store.audio_sha256(row["audio"]) == digest)
@@ -60,7 +60,7 @@ def _item(cache: Cache, row: dict, paths: dict, earlier: str) -> dict:
             matrix, labels, folded = ctc.inputs(packet)
             for name, sequence in paths.items():
                 if sequence:
-                    costs[name] = ctc._mass(matrix, labels, folded, sequence)[0]
+                    costs[name] = ctc._mass(matrix, labels, folded, sequence, compact=compact)[0]
         scores[role] = costs
     return {"input": digest, "language": row["language"], "decoded": earlier,
             "binary": _decision(scores, BINARY), "order": _decision(scores, ORDER) if "other" in paths else None,
@@ -76,7 +76,7 @@ def _classify(rows: list[dict]) -> dict:
             "joint": sum(t["decoded"] == "both" and t["binary"] == "twice" for t in paired)}
 
 
-def _voices(cache: Cache, ids: dict, archive: dict, earlier: list) -> list[dict]:
+def _voices(cache: Cache, ids: dict, archive: dict, earlier: list, *, compact: bool) -> list[dict]:
     prior = {r["id"]: r for r in earlier}
     rows = []
     for stage in archive.values():
@@ -92,7 +92,7 @@ def _voices(cache: Cache, ids: dict, archive: dict, earlier: list) -> list[dict]
                     check(ref["audioSHA256"] == take["referenceSHA256"])
                     rival = _text(cache, ids, ref)
                 paths = _paths(_text(cache, ids, take), rival)
-                item.update(_item(cache, take, paths, prior[key]["single"]["result"]))
+                item.update(_item(cache, take, paths, prior[key]["single"]["result"], compact=compact))
             else:
                 item["excluded"] = prior[key]["excluded"]
             rows.append(item)
@@ -101,7 +101,7 @@ def _voices(cache: Cache, ids: dict, archive: dict, earlier: list) -> list[dict]
 
 
 def _trials(cache: Cache, ids: dict, stage: dict, selected: list[dict], directory: Path,
-            earlier: list[dict], singles: list[dict]) -> dict:
+            earlier: list[dict], singles: list[dict], *, compact: bool) -> dict:
     """Every arm sees the same hypotheses. Never use the intervention boundary or label to score."""
     trials = rc._stimuli(stage, directory, create=False, selected=selected)
     requests = {r["id"]: r for r in singles}
@@ -115,7 +115,7 @@ def _trials(cache: Cache, ids: dict, stage: dict, selected: list[dict], director
         if trial is None:
             groups["single"].append({"excluded": prior["excluded"]})
         else:
-            groups["single"].append(_item(cache, trial, paths[i], prior["single"]["result"]))
+            groups["single"].append(_item(cache, trial, paths[i], prior["single"]["result"], compact=compact))
     for entry, previous in zip(trials, earlier, strict=True):
         check(all(entry[k] == previous[k] for k in ("group", "language", "arm")))
         bucket = groups[entry["arm"]]
@@ -125,7 +125,7 @@ def _trials(cache: Cache, ids: dict, stage: dict, selected: list[dict], director
             bucket.append({"excluded": entry["excluded"]})
             continue
         check(take["audioSHA256"] == previous["sha"])
-        bucket.append(_item(cache, take, paths[entry["group"]], previous["single"]["result"]))
+        bucket.append(_item(cache, take, paths[entry["group"]], previous["single"]["result"], compact=compact))
     check(all(len(v) == 20 for v in groups.values()))
     return groups
 
@@ -135,24 +135,27 @@ def analyze_locked(cache: Cache, ids: dict, parent: dict, folder: Path, held: li
     target = multimodal.session_dir(cache.layout, session)
     path = target / "reading-paths.json"
     check(path.absolute() == path.resolve() and (not target.exists() if record else path.is_file()))
+    schema, compact = ctc.revision(SCHEMA, path, create=record)
     trials, results = {}, {}
     for key, samples, stages, source, panel in (
             ("primary", original, first, "original", "voices"),
             ("additional", fresh, second, "additional", "pitch")):
-        trials[key] = _trials(cache, ids, stages["voices"], samples, folder / key, parent[source], parent[panel])
+        trials[key] = _trials(cache, ids, stages["voices"], samples, folder / key, parent[source], parent[panel],
+                              compact=compact)
         results[key] = {arm: _classify(rows) for arm, rows in trials[key].items()}
     controls = []
     for row, prior in zip(held, comparisons, strict=True):
         check(row["audioSHA256"] == prior["input"])
-        controls.append(_item(cache, row, _paths(_text(cache, ids, row), None), prior["single"]["result"]))
-    voices = _voices(cache, ids, first, parent["voices"])
-    pitch = _voices(cache, ids, second, parent["pitch"])
+        controls.append(_item(cache, row, _paths(_text(cache, ids, row), None), prior["single"]["result"],
+                              compact=compact))
+    voices = _voices(cache, ids, first, parent["voices"], compact=compact)
+    pitch = _voices(cache, ids, second, parent["pitch"], compact=compact)
     check(len(controls) == 1141 and len(voices) == 620 and len(pitch) == 380 and
           identity(cache.digests) == parent["cache"])
     summary = {"trials": results, "controls": _classify(controls), "voices": _classify(voices), "pitch": _classify(pitch),
                "languages": {lang: _classify([r for r in controls if r["language"] == lang]) for lang in store.LANGUAGES},
                "binding": "observed-cache-bytes-not-runner-attested", "neverGates": True, "audibleLoop": "NOT_ASSESSED"}
-    analysis = {"schema": SCHEMA, "prior": identity(parent), "controls": identity(controls), "trials": trials,
+    analysis = {"schema": schema, "prior": identity(parent), "controls": identity(controls), "trials": trials,
                 "voices": voices, "pitch": pitch, "summary": summary}
     if record:
         target.mkdir(mode=0o700, parents=True, exist_ok=False)

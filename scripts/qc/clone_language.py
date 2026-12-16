@@ -124,7 +124,8 @@ def _sounds(cache: Cache, alternatives: dict, texts: dict, sample: dict) -> dict
         if post is not None:
             data, labels, folded = ctc.inputs(post)
             for k, seq in texts.items():
-                costs[role][k] = ctc._mass(data, labels, folded, seq)[0]
+                # This v1 study binds unrounded path scores in its input digest.
+                costs[role][k] = ctc._mass(data, labels, folded, seq, compact=False)[0]
     candidates = {k for k, v in alternatives.items() if v[0] == row["language"]}
     within = _votes(costs, candidates)
     any_lang = _votes(costs, set(texts))

@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 import math
+from pathlib import Path
 
 import numpy as np
 
 from qc import phones, regional_likelihood as ctc, sound_choices as choices, store
 from qc.speech_cache import Cache, check, identity
 
-SCHEMA = "vocello.qc.sound-likelihood/1"
+SCHEMA = "vocello.qc.sound-likelihood/2"
 
 
 def _before(table: dict, boundary: int, exclude: int) -> np.ndarray:
@@ -48,16 +49,17 @@ def _spans(labels: list[str], text: str, probes: list[tuple[int, str]], frames: 
 
 
 def changes(scores: np.ndarray, labels: list[str], folded: list[int], text: str,
-            probes: list[tuple[int, str]]) -> tuple[list[float | None], str]:
+            probes: list[tuple[int, str]], *, compact: bool = True) -> tuple[list[float | None], str]:
     """Natural log mass of the original minus the substituted candidate. Only finite pairs vote."""
     n, t = len(probes), len(scores)
     absent: list[float | None] = [None] * n
     check(0 < n <= 256)
     left, right = {}, {}
-    total, reason = ctc._mass(scores, labels, folded, text, prefixes=left)
+    total, reason = ctc._mass(scores, labels, folded, text, prefixes=left, compact=compact)
     if total is None:
         return absent, reason
-    reverse, reason = ctc._mass(scores[::-1], [s[::-1] for s in labels], folded, text[::-1], prefixes=right)
+    reverse, reason = ctc._mass(scores[::-1], [s[::-1] for s in labels], folded, text[::-1], prefixes=right,
+                                compact=compact)
     if reverse is None:
         check(reason == "budget")
         return absent, reason
@@ -114,7 +116,8 @@ def _matched(first: list[dict], second: list[dict]) -> dict:
 
 
 class Comparison:
-    def __init__(self):
+    def __init__(self, path: Path, *, create: bool):
+        self.schema, self.compact = ctc.revision(SCHEMA, path, create=create)
         self.revised: list[dict] = []
         self.inputs: list[dict] = []
         self.vocabularies: dict[str, str] = {}
@@ -140,7 +143,7 @@ class Comparison:
             if post is not None:
                 vocab = identity(post["vocab"])
                 check(self.vocabularies.setdefault(role, vocab) == vocab)
-                values, status = changes(*ctc.inputs(post), text, offsets)
+                values, status = changes(*ctc.inputs(post), text, offsets, compact=self.compact)
             self.inputs.append({"role": role, "evidence": details, "reason": status, "logRatios": values})
             self.status[role][status] += 1
             for p, value in zip(probes, values, strict=True):
@@ -152,5 +155,5 @@ class Comparison:
         check(original["all"]["joint"]["directions"] == result["all"]["joint"]["directions"])
         result.update(matched=_matched(rows, self.revised), binding="observed-cache-bytes-not-runner-attested",
                       coverage={k: dict(v) for k, v in self.status.items()})
-        return {"schema": SCHEMA, "base": identity(base), "summary": result, "vocabularies": self.vocabularies,
+        return {"schema": self.schema, "base": identity(base), "summary": result, "vocabularies": self.vocabularies,
                 "inputs": identity(self.inputs), "revised": identity(self.revised)}

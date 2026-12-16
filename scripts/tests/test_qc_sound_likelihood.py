@@ -29,6 +29,8 @@ class SoundLikelihoodTests(unittest.TestCase):
                 continue
             probes = [(i, "i" if ch == "a" else "a") for i, ch in enumerate(word)]
             values, _ = sounds.changes(np.log(matrix), labels, [0, 5], word, probes)
+            legacy, _ = sounds.changes(np.log(matrix), labels, [0, 5], word, probes, compact=False)
+            self.assertEqual(values, legacy)
             for (i, other), score in zip(probes, values, strict=True):
                 changed = word[:i] + other + word[i + 1:]
                 if not brute.get(changed):

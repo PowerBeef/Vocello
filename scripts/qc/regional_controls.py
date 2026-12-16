@@ -249,7 +249,8 @@ def analyze(layout: store.Layout, source: str, session: str, voices: str, step: 
             extra = multimodal.session_dir(layout, posterior_session)
             path = extra / "regional-likelihood.json"
             check(path.absolute() == path.resolve() and (not extra.exists() if create else path.is_file()))
-            score = likelihood.PosteriorScores()
+            schema, compact = likelihood.revision(likelihood.SCHEMA, path, create=create)
+            score = likelihood.PosteriorScores(compact=compact)
             other, additional, result = _assess(cache, stage, planned, rendered, clips, score)
             if targeted:
                 result["paired"] = regional_panel.details(stage, other)
@@ -257,7 +258,7 @@ def analyze(layout: store.Layout, source: str, session: str, voices: str, step: 
             result["matched"] = {k: likelihood.matched(examples, other, k) for k in panels}
             result["coverage"] = {k: dict(v) for k, v in score.counts.items()}
             result["binding"] = "observed-cache-bytes-not-runner-attested"
-            data = {"schema": likelihood.SCHEMA, "base": identity(record), "controls": identity(other),
+            data = {"schema": schema, "base": identity(record), "controls": identity(other),
                     "vocabularies": score.vocabularies, "inputs": identity(score.bindings),
                     "panel": additional, "summary": result}
             if create:

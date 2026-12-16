@@ -143,11 +143,11 @@ def analyze(layout: store.Layout, session: str, signals: str, *, create: bool,
     directory = multimodal.session_dir(layout, session)
     path = directory / "sounds.json"
     check(path.absolute() == path.resolve() and posterior_session not in (session, signals))
-    comparison = sound_likelihood.Comparison() if posterior_session is not None else None
     output = (path if posterior_session is None else
               multimodal.session_dir(layout, posterior_session) / "likelihood.json")
     check(output.absolute() == output.resolve() and (not create or not output.parent.exists()))
     with locked(layout) as head:
+        comparison = sound_likelihood.Comparison(output, create=create) if posterior_session is not None else None
         cache = Cache(layout, (*repeat_controls.ASR, *ROLES))
         study = multimodal.session_dir(layout, signals) / "study.json"
         groups, pins = repeat_controls.public_rows(layout, cache, study)

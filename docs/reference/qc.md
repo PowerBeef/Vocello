@@ -1015,6 +1015,23 @@ missing data and unsupported paths cannot confirm an edit. Report gaps,
 the common comparison set and review volume on the original recordings.
 No method here changes QC levels or turns agreement into a true label.
 
+### Reproduce full path scores
+
+The optional sound, word, passage order and regional studies sum valid
+CTC paths through the original token IDs. Revision 2 shares the incoming
+sum at each character boundary. When the previous raw token is the same,
+it adds the eligible alternatives separately. Distinct raw IDs may spell
+the same sound. Folded symbols still break a run. This reduces the work
+on large vocabularies without pruning a path or raising the two-million
+cell budget. An unsupported, impossible or oversized comparison still
+abstains. No product gate uses these scores.
+
+Give a new study its own ID. Replaying a revision 1 result keeps the
+original graph, addition order and exclusions. Compare versions on their
+common inputs and report the coverage gain separately. The hashes bind
+saved score bytes at the time of analysis. They cannot retroactively
+establish which runner wrote those bytes.
+
 ### Check one sound at a time
 
 Use the same held-out public readings and two existing phone tracks.

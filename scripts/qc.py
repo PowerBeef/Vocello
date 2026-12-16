@@ -462,7 +462,8 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 if args.short_windows:
                     raise ValueError("--short-windows requires --changes-from")
                 result = speaker_controls.analyze(layout, args.run, args.session, create=args.record or args.fill_missing,
-                                                  fill=args.fill_missing, gallery_from=args.gallery_from)
+                                                  fill=args.fill_missing, gallery_from=args.gallery_from,
+                                                  normalize_from=args.normalize_from)
             elif args.action == "regional":
                 from qc import regional_controls
                 result = regional_controls.analyze(layout, args.source, args.session, args.voices, args.step,
@@ -593,7 +594,8 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
             from qc import long_phones
             _print_json(long_phones.analyze(layout, args.run, args.session, fill=args.fill_missing,
                                             sentences=args.sentences, omission_session=args.omission_session,
-                                            score_omissions=args.score_omissions))
+                                            score_omissions=args.score_omissions, subset_session=args.subset_session,
+                                            record_subsets=args.record_subsets))
             return EXIT_OK
         if args.action == "korean-content":
             from qc import korean_content
@@ -993,6 +995,7 @@ def build_parser() -> argparse.ArgumentParser:
     follow = speakers.add_mutually_exclusive_group()
     follow.add_argument("--changes-from", help="use the verified speaker session to probe temporary changes")
     follow.add_argument("--gallery-from", help="vary the rival count and reverse a verified speaker comparison")
+    follow.add_argument("--normalize-from", help="compare scores relative to same-language development speakers")
     creation = speakers.add_mutually_exclusive_group()
     creation.add_argument("--record", action="store_true", help="record using only existing results")
     creation.add_argument("--fill-missing", action="store_true", help="record and evaluate missing speaker embeddings")
@@ -1110,6 +1113,8 @@ def build_parser() -> argparse.ArgumentParser:
                            help="scan all sentences or compare to isolated section transcriptions")
     long_phones.add_argument("--omission-session", help="on sentence report, contrast whole sentences on phone tracks")
     long_phones.add_argument("--score-omissions", action="store_true", help="complete isolated phone and reading inputs")
+    long_phones.add_argument("--subset-session", help="compare all subsets after verifying an omission session")
+    long_phones.add_argument("--record-subsets", action="store_true", help="record the subset contrasts from cache")
     content = mm_actions.add_parser("korean-content", help="check joined content within the phone models' limits")
     content.add_argument("--control", required=True, help="same verified source as korean-block")
     content.add_argument("--session", required=True)

@@ -176,9 +176,10 @@ def _records(plans: list[dict], previous: dict, folder: Path) -> list[dict]:
     return bound
 
 
-def _observe(cache: Cache, entry: dict, targets: list[list[str]], rivals: list[list[str]]) -> list[dict]:
+def _observe(cache: Cache, entry: dict, targets: list[list[str]], rivals: list[list[str]],
+             sequences: list | None = None) -> list[dict]:
     row = entry["source"]
-    measured = {}
+    measured, decoded_tracks = {}, {}
     for context in CONTEXTS:
         w, take = entry[context]
         check(store.audio_sha256(take["audio"]) == take["audioSHA256"])
@@ -187,7 +188,11 @@ def _observe(cache: Cache, entry: dict, targets: list[list[str]], rivals: list[l
             check(role in results and not results[role].get("truncated"))
             decoded = lp._owned_phones(role, w, results[role])
             heard = phones.normalize(decoded, language="korean")
-            measured[context + "-" + role] = contrasts(targets, rivals, heard)
+            key = context + "-" + role
+            decoded_tracks[key] = heard
+            measured[key] = contrasts(targets, rivals, heard)
+    if sequences is not None:
+        sequences.append((targets, rivals, decoded_tracks))
     observations = []
     for k, (a, b) in enumerate(zip(row["joined"], row["isolated"], strict=True)):
         tracks = {key: costs[k] if costs is not None else None for key, costs in measured.items()}
@@ -200,7 +205,8 @@ def _observe(cache: Cache, entry: dict, targets: list[list[str]], rivals: list[l
 
 
 def analyze_locked(layout: store.Layout, folder: Path, plans: list[dict], source: dict, head: str,
-                   session: str, run: str, *, fill: bool) -> dict:
+                   session: str, run: str, *, fill: bool, subset_session: str | None = None,
+                   record_subsets: bool = False) -> dict:
     target = multimodal.session_dir(layout, session)
     path = target / "contrast.json"
     check(target != folder and path.absolute() == path.resolve() and
@@ -233,10 +239,11 @@ def analyze_locked(layout: store.Layout, folder: Path, plans: list[dict], source
         check(bool(scripts[text]))
     rivals = _choose(scripts, grouped)
     rows = []
+    sequences = [] if subset_session is not None else None
     for section in sections:
         targets = [scripts[t] for t in section["parts"]]
         foils = [scripts[rivals[section["project"], t]] for t in section["parts"]]
-        rows.extend(_observe(cache, section, targets, foils))
+        rows.extend(_observe(cache, section, targets, foils, sequences))
     notes = parent["summary"]
     check(len(rows) == notes["sentences"] and sum(t["alert"] for t in rows) == len(notes["alerts"]))
     same = sum(phones.normalize(features.expected_phones(p["row"], {}, layout, ids)[0] or [], language="korean")
@@ -256,4 +263,8 @@ def analyze_locked(layout: store.Layout, folder: Path, plans: list[dict], source
         store.write_json_atomic(path, {"commit": head, "analysis": analysis, "work": work})
     else:
         check(identity(store.read_json(path)["analysis"]) == identity(analysis))
+        if subset_session is not None and sequences is not None:
+            from qc import korean_subsets
+            return korean_subsets.analyze_locked(layout, analysis, parent, sequences, head, subset_session,
+                                                  create=record_subsets)
     return summary

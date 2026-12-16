@@ -160,10 +160,13 @@ def _fill(layout: store.Layout, cache: Cache, items: list[dict]) -> dict:
 
 
 def analyze(layout: store.Layout, run: str, session: str, *, create: bool, fill: bool = False,
-            gallery_from: str | None = None) -> dict:
+            gallery_from: str | None = None, normalize_from: str | None = None) -> dict:
+    check(gallery_from is None or normalize_from is None)
+    parent = gallery_from if normalize_from is None else normalize_from
+    check(parent is None or (not fill and bool(parent) and parent != session))
     folder = multimodal.session_dir(layout, session)
-    check(gallery_from is None or (not fill and bool(gallery_from) and gallery_from != session))
-    path = folder / ("speaker-gallery.json" if gallery_from else "speaker-controls.json")
+    filename = "speaker-gallery.json" if gallery_from else "speaker-controls.json"
+    path = folder / ("speaker-normalization.json" if normalize_from else filename)
     check(create or not fill)
     check(path.resolve() == path.absolute() and (not create or not folder.exists()))
     with locked(layout, operation="speaker-controls" if fill else "cache-only") as head:
@@ -181,7 +184,7 @@ def analyze(layout: store.Layout, run: str, session: str, *, create: bool, fill:
             bank = {k: _read(cache, pair[0]) for k, pair in pairs.items()}
             for person, pair in pairs.items():
                 test = _read(cache, pair[1])
-                if gallery_from:
+                if parent:
                     recordings.setdefault((language, half), {})[person] = (bank[person], test)
                 result = {key: _trial(person, {s: vectors[key] for s, vectors in bank.items()}, test[key])
                           for key in VIEWS}
@@ -192,13 +195,13 @@ def analyze(layout: store.Layout, run: str, session: str, *, create: bool, fill:
         check(summary["views"]["whole"]["calibration"]["assessed"] > 0)
         data = {"schema": SCHEMA, "source": pins, "run": run, "inputs": identity(cache.digests),
                 "model": cache.runners["speaker"], "trials": trials, "summary": summary}
-        if gallery_from:
-            from qc import speaker_gallery
-
-            prior_path = multimodal.session_dir(layout, gallery_from) / "speaker-controls.json"
+        if parent:
+            from qc import speaker_gallery, speaker_normalization
+            prior_path = multimodal.session_dir(layout, parent) / "speaker-controls.json"
             check(prior_path.absolute() == prior_path.resolve()
                   and identity(data) == identity(store.read_json(prior_path)["analysis"]))
-            data = speaker_gallery.evidence(recordings, data)
+            follow = speaker_normalization if normalize_from else speaker_gallery
+            data = follow.evidence(recordings, data)
             summary = data["summary"]
         if create:
             folder.mkdir(mode=0o700, parents=True, exist_ok=False)

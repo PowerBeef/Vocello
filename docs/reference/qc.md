@@ -798,6 +798,31 @@ in distance for that position across recordings. These comparisons share
 scripts, audio and two recognizers. A lower edit distance alone cannot
 prove a sentence was absent. Keep the original whole-file errors.
 
+#### Allow several Korean sentences to be missing
+
+Replay the verified sentence and single-omission studies above. Add a
+new subset comparison. Omit `--record-subsets` for later verification.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal long-phones --run RUN --session DONE --sentences report --omission-session PRIOR --subset-session NEW --record-subsets
+```
+
+Realign each complete section, allowing any subset of its sentences to
+be missing. For every position, compare the best cost requiring that
+sentence with the best cost omitting it. Other positions remain free
+under both alternatives. Deleting a whole sentence costs 0%, 10%, 25%,
+50%, 75% or 90% of its phone count. Ordinary edits still cost one
+each. Keep all six settings, strict preferences and ties. No setting
+has a calibrated operating point.
+
+Separately insert one sentence from another project before the intended
+sentence in the scoring script. The audio stays unchanged. Test whether
+the procedure drops this added sentence. Report the earlier alerts,
+the other sentences and any individual omission signals in affected
+sections. Zero units missed by both word recognizers does not guarantee
+that either got every word right. These controls cannot qualify a
+project, change an alert or authorize trimming the recording.
+
 ### Check the pitch instruments
 
 After checking the host and workers, run the first command once. The
@@ -1359,6 +1384,34 @@ offset search. Keep location ties separate. The descriptive AUC counts
 all same-edit versus different-edit target score orderings with half
 credit for ties. Compare it with the paired drops and forced choice
 against the known rival. No cutoff transfers to the shorter windows.
+
+#### Test same-language speaker normalization
+
+Use the same original and reversed assignments when testing the effect
+of changing how scores are compared. The optional comparison needs only
+the verified whole-recording embeddings from the original speaker study
+above. Omit `--record` after the first check.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls speakers --run CONTROLS --normalize-from ORIGINAL --session NEW --record
+```
+
+Choose 12 calibration speakers in the same language by stable hash.
+Exclude the target and all eight alternatives. Keep each comparison
+speaker's first recording fixed. Compare the raw cosine, the cosine
+minus the average of the two background means and
+[symmetric normalization](https://www.isca-archive.org/interspeech_2017/matejka17_interspeech.html).
+The last averages the two standardized scores against the same group.
+If there are too few speakers or either background has negligible
+variation, leave the trial out of all three comparisons.
+
+For each measure, set a common boundary across languages using the
+strongest of eight incorrect scores per calibration query. Require a
+strict excess over the cutoff allowing at most 0%, 1% or 5% of those
+scores above it. Keep the original boundaries for the reversed trial.
+Inspect both new and resolved wrong accepts and missed target voices.
+These are repeated, previously examined public data. No boundary
+applies to a generated or personal voice.
 
 ### Compare the three shipping voice paths in development
 

@@ -40,14 +40,18 @@ sourceOfTruth:
   - scripts/qc/combined_design.py
   - scripts/qc/voice_matrix.py
   - scripts/qc/crossed_clone.py
+  - scripts/qc/clone_repeats.py
   - scripts/qc/recurrence.py
   - scripts/qc/repeat_controls.py
   - scripts/qc/repeated_reading.py
   - scripts/qc/hint_controls.py
   - scripts/qc/wording_controls.py
   - scripts/qc/word_locations.py
+  - scripts/qc/word_evidence.py
   - scripts/qc/sound_choices.py
+  - scripts/qc/sound_likelihood.py
   - scripts/qc/regional_controls.py
+  - scripts/qc/regional_panel.py
   - scripts/qc/regional_likelihood.py
   - scripts/qc/regional_reference.py
   - scripts/qc/instruments.py
@@ -980,6 +984,30 @@ Original readings may differ from the corpus
 text, and the recognizers may share mistakes. Treat these rates as a
 review workload estimate. No new alarm or automatic rejection applies.
 
+#### Ask whether each agreed change fits the sound
+
+Use a completed location study. The first command runs only the local
+text-to-phones dictionary on new text. The second uses saved inputs.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls locations --source PRIVATE --voices MAIN --fleurs DONE --wording WORDS --session LOCATIONS --phone-session NEW --fill-missing
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls locations --source PRIVATE --voices MAIN --fleurs DONE --wording WORDS --session LOCATIONS --phone-session NEW
+```
+
+At each position with exactly the same unambiguous edit from both word
+recognizers, change just that position. Compare the full normalized
+script with that alternative. The known intervention positions are
+used only for counting. This tests a substitution, an omission and
+extra speech on the same public controls, plus the unchanged primary
+panel. It cannot establish which control readings were correct.
+
+Require both phone models to prefer the alternative using either
+decoded edit distance or the sum of all CTC paths. The stricter view
+requires both methods, which share model outputs. Identical pronunciation,
+missing data and unsupported paths cannot confirm an edit. Report gaps,
+the common comparison set and review volume on the original recordings.
+No method here changes QC levels or turns agreement into a true label.
+
 ### Check one sound at a time
 
 Use the same held-out public readings and two existing phone tracks.
@@ -1002,6 +1030,23 @@ abstentions in that denominator. Some contrasts are not meaningful in
 every language and a dictionary reading may not match the recording.
 These diagnostic preferences cannot establish an accent, label a real
 mispronunciation or qualify automatic rejection.
+
+For a deeper comparison reuse those exact choices and change only the
+scoring method. Keep the original session and set a new posterior session.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls sounds --fleurs DONE --session SOUNDS --posterior-session NEW --record
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls sounds --fleurs DONE --session SOUNDS --posterior-session NEW
+```
+
+This sums all CTC paths that spell each broad pronunciation. A raw token
+can cover several characters. Its run appears exactly once between the
+shared prefix and suffix. Count an unsupported or impossible path as
+missing. The matched table first requires both methods on both decoders
+and then applies the same ten-per-direction rule. Report the unfiltered
+table too. A gain accompanied by more votes for the altered sound needs
+investigation. The study binds the observed posterior bytes separately
+because the old runner record lacks their digest.
 
 ### Separate repeated words from repeated audio
 
@@ -1305,6 +1350,35 @@ The comparison table includes only texts usable at both rates, with both
 dictionaries, decoders and methods. The receipt binds the posterior bytes
 read now. The original runner JSON does not attest to their digest.
 
+#### Test both regional requests on more informative words
+
+When the dictionaries coincide on a passage, even a faithful accent
+change can be invisible. A separate optional study looks for clearer
+contrasts. It excludes the previous regional controls, prior primary,
+short, pitch, crossed and combined study texts, digits and reserved
+scripts. In English, Portuguese and Spanish, rank the remaining calibration
+texts by phone edit distance divided by the longer pronunciation. Choose
+four per language **before** either phone model or the CLI runs.
+
+Start from a clean optimized CLI. Planning generates the local dictionary
+controls and fixes the scripts, instructions and seeds. Scoring requests
+both regions explicitly from two Built-in speakers and Voice Design.
+These 72 requests have no neutral arm. Omit the last two commands for
+the cheaper decoded-only analysis.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls regional --source PRIVATE --voices MAIN --session NEW --targeted --step prepare
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls regional --source PRIVATE --voices MAIN --session NEW --targeted --step score
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls regional --source PRIVATE --voices MAIN --session NEW --targeted --step report
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls regional --source PRIVATE --voices MAIN --session NEW --targeted --step report --posterior-session OTHER --record
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls regional --source PRIVATE --voices MAIN --session NEW --targeted --step report --posterior-session OTHER
+```
+
+Keep every selected text even if its artificial control fails. The
+speed contrast tests specificity on each passage. Count exact text
+and paired directions separately. A direction on deliberately selected
+material cannot certify an accent on arbitrary speech.
+
 ### Compare Clone routes on fresh target passages
 
 This optional Mac follow-up tests a wording concern after the short-reference
@@ -1334,6 +1408,30 @@ target digest after native whitespace, quotation mark and NFC normalization.
 Report missing pairs, both content directions and voice similarity changes
 together. A source-language label from one recognizer is a diagnostic
 lead. It cannot prove a switch, leak, accent or voice identity.
+
+#### Change the recording of the same Korean script
+
+To test a concentration of errors on one recording, freeze the crossed
+study as the parent. Each Korean profile keeps its own original source
+text and instructions. Six new seeds per profile give twelve synthetic
+Design requests. Each has the original three French and three Italian
+targets, with both Clone routes and the same target seeds. This is an
+optional follow-up on development examples. Never substitute a different
+recording when one is refused or fails eligibility.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls crossed --source PRIVATE --short SHORT --repeat-of CROSSED --session NEW --step plan
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls crossed --source PRIVATE --short SHORT --repeat-of CROSSED --session NEW --step collect --stage references
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls crossed --source PRIVATE --short SHORT --repeat-of CROSSED --session NEW --step collect --stage reuse
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls crossed --source PRIVATE --short SHORT --repeat-of CROSSED --session NEW --step report --stage reuse
+```
+
+Require a one to thirty second recording, normal end of speech and exact
+text from both recognizers for both routes. If none qualify, stop at the
+reference report. Otherwise count missing pairs in the 144 requests.
+Check distinct PCM and compare within each profile. Across profiles the
+source script may differ. Multiple readings share the same targets and
+recordings, so the request count is not an independent sample size.
 
 ### Check the specific reference and competing voices
 

@@ -167,7 +167,8 @@ def _heard(asrs: dict, lang: str) -> list[list[str]]:
     return [features.normalize_text(asrs[k].get("text") or "", lang) for k in wc.ROLES if k in asrs]
 
 
-def _controls(layout: store.Layout, cache: Cache, signals: str, wording: str, config: dict) -> tuple[list, dict]:
+def _controls(layout: store.Layout, cache: Cache, signals: str, wording: str, config: dict,
+              proposals: list | None = None) -> tuple[list, dict]:
     study = multimodal.session_dir(layout, signals) / "study.json"
     recorded = multimodal.session_dir(layout, wording) / "wording.json"
     check(all(x.absolute() == x.resolve() for x in (recorded, study)))
@@ -206,12 +207,15 @@ def _controls(layout: store.Layout, cache: Cache, signals: str, wording: str, co
                 check(joint["unmatched"] == len(loc["unmatched"]) and joint["identical"] == loc["exact"])
             locations[key] = loc
         rows.append({"item": identity(row["token"]), "language": lang, "tests": locations, "spans": spans})
+        if proposals is not None:
+            proposals.append((row, heard, tests, locations))
     check(identity(original) == expected["observations"] and identity(cache.digests) == expected["recordings"]
           and wc._count(original) == expected["summary"]["totals"])
     return rows, {"source": pins, "wording": store.sha256_file(recorded)}
 
 
-def _matrix(layout: store.Layout, cache: Cache, archive: dict, ids: dict) -> list[dict]:
+def _matrix(layout: store.Layout, cache: Cache, archive: dict, ids: dict,
+            proposals: list | None = None) -> list[dict]:
     result = []
     for stage in archive.values():
         for draw in stage["draws"]:
@@ -230,22 +234,28 @@ def _matrix(layout: store.Layout, cache: Cache, archive: dict, ids: dict) -> lis
             raw = {k: {"outputs": v} for k, v in asrs.items()}
             score = features.asr_phonetic_features(take, raw, layout, ids)
             value = calibrate._value(score, "asr.phonetic_error_min")
-            item["evidence"] = _locations(features.normalize_text(take["text"], lang), _heard(asrs, lang), value)
+            heard = _heard(asrs, lang)
+            item["evidence"] = _locations(features.normalize_text(take["text"], lang), heard, value)
+            if proposals is not None:
+                proposals.append((take, heard, {"original": take}, {"original": item["evidence"]}))
     return result
 
 
 def analyze(layout: store.Layout, source: str, session: str, signals: str, wording: str, voices: str,
-            *, create: bool) -> dict:
+            *, create: bool, phone_session: str | None = None, fill: bool = False) -> dict:
+    check((phone_session is None and not fill) or
+          (bool(phone_session) and phone_session not in (session, signals, wording, voices) and not create))
     folder = multimodal.session_dir(layout, session)
     path = folder / "locations.json"
     check(path.absolute() == path.resolve() and (not create or not folder.exists()))
-    with locked(layout) as head:
+    with locked(layout, operation="wording-controls" if fill else "cache-only") as head:
         archive = {}
         panel = voice_matrix._run_locked(layout, source, voices, "report", "voices", head, False, archive)
         cache = Cache(layout, wc.ROLES)
         config = detectors.load_config(layout)
-        controls, pins = _controls(layout, cache, signals, wording, config)
-        study = _matrix(layout, cache, archive, config["models"])
+        base, primary = [], []
+        controls, pins = _controls(layout, cache, signals, wording, config, base if phone_session else None)
+        study = _matrix(layout, cache, archive, config["models"], primary if phone_session else None)
         check(len(study) == 620 and len(controls) == 1141 and len({r["item"] for r in controls}) == len(controls))
         result = {"controls": _summary(controls),
                   "languages": {k: _summary([r for r in controls if r["language"] == k]) for k in store.LANGUAGES},
@@ -259,4 +269,7 @@ def analyze(layout: store.Layout, source: str, session: str, signals: str, wordi
             store.write_json_atomic(path, {"commit": head, "analysis": record})
         else:
             check(identity(store.read_json(path)["analysis"]) == identity(record))
+        if phone_session is not None:
+            from qc import word_evidence
+            return word_evidence.analyze_locked(layout, base, primary, record, config, phone_session, head, fill=fill)
         return result

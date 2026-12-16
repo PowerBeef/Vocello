@@ -159,23 +159,28 @@ def measure(cache: Cache, planned: list[dict], outcomes: dict, takes: dict, feat
         if row["id"] not in outcomes:
             continue
         if row["stage"] == "references" and row["order"] == 0:
-            banks[("design", row["language"])][row["profile"]] = vectors.get(row["id"])
+            banks[("design", row["language"], row.get("repetition"))][row["profile"]] = vectors.get(row["id"])
         elif row["cell"] == "second":
             banks[row["language"]][row["speaker"]] = vectors.get(row["id"])
         elif row["mode"] == "clone":
             ref = outcomes[row["id"]]["reference"]
-            banks[(row["refLanguage"], row["route"])][row["profile"]] = vectors.get(ref)
+            banks[(row["refLanguage"], row["route"], row.get("repetition"))][row["profile"]] = vectors.get(ref)
     for row in planned:
         key = row["id"]
         if key not in takes:
             continue
         test = vectors.get(key)
         if row["stage"] == "references" and row["order"] != 0:
-            target, bank, size = row["profile"], banks[("design", row["language"])], 2
+            target, bank, size = row["profile"], banks[("design", row["language"], row.get("repetition"))], 2
         elif row["mode"] == "custom" and row["cell"] != "second":
             target, bank, size = row["speaker"], banks[row["language"]], 9
         elif row["mode"] == "clone":
-            target, bank, size = row["profile"], banks[(row["refLanguage"], row["route"])], 2
+            name = (row["refLanguage"], row["route"], row.get("repetition"))
+            target, bank, size = row["profile"], banks[name], 2
+            if "repetition" in row:
+                from qc import crossed_clone
+                labels = crossed_clone.labels_for(row, signals[key])
+                results[key].update(votes="/".join(labels), sourceLabel="source" in labels)
             ref = outcomes[key]["reference"]
             results[key]["overlap"] = _overlap(takes[key], signals[key], signals[key]["seconds"],
                                                 reference_takes[ref], signals[ref], signals[ref]["seconds"])

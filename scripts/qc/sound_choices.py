@@ -137,10 +137,16 @@ def _summary(rows: list[dict]) -> dict:
             "neverGates": True, "heardPronunciation": "NOT_ASSESSED", "regionalAccent": "NOT_ASSESSED"}
 
 
-def analyze(layout: store.Layout, session: str, signals: str, *, create: bool) -> dict:
+def analyze(layout: store.Layout, session: str, signals: str, *, create: bool,
+            posterior_session: str | None = None) -> dict:
+    from qc import sound_likelihood
     directory = multimodal.session_dir(layout, session)
     path = directory / "sounds.json"
-    check(path.absolute() == path.resolve() and (not create or not directory.exists()))
+    check(path.absolute() == path.resolve() and posterior_session not in (session, signals))
+    comparison = sound_likelihood.Comparison() if posterior_session is not None else None
+    output = (path if posterior_session is None else
+              multimodal.session_dir(layout, posterior_session) / "likelihood.json")
+    check(output.absolute() == output.resolve() and (not create or not output.parent.exists()))
     with locked(layout) as head:
         cache = Cache(layout, (*repeat_controls.ASR, *ROLES))
         study = multimodal.session_dir(layout, signals) / "study.json"
@@ -161,13 +167,19 @@ def analyze(layout: store.Layout, session: str, signals: str, *, create: bool) -
             rows.append({"input": take["audioSHA256"], "language": take["language"], "expected": available,
                          "script": identity(record), "probes": _extended(take, record, results)
                          if record and available else []})
+            if comparison is not None:
+                comparison.add(cache, rows[-1], record, results, len(samples), rate)
         check(len(rows) == 1141 and set(r["language"] for r in rows) == set(store.LANGUAGES))
         result = _summary(rows)
         analysis = {"schema": SCHEMA, "inputs": pins, "evaluators": versions, "records": identity(cache.digests),
                     "probes": identity(rows), "scripts": identity([r["script"] for r in rows]), "inventory": CONTRASTS, "summary": result}
-        if create:
-            directory.mkdir(mode=0o700, parents=True, exist_ok=False)
-            store.write_json_atomic(path, {"commit": head, "analysis": analysis})
-        else:
+        if comparison is not None:
             check(identity(store.read_json(path)["analysis"]) == identity(analysis))
+            analysis = comparison.finish(analysis, rows)
+            result = analysis["summary"]
+        if create:
+            output.parent.mkdir(mode=0o700, parents=True, exist_ok=False)
+            store.write_json_atomic(output, {"commit": head, "analysis": analysis})
+        else:
+            check(identity(store.read_json(output)["analysis"]) == identity(analysis))
     return result

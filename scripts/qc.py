@@ -422,7 +422,8 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                                               combined_design=args.combined_design)
             elif args.action == "crossed":
                 from qc import crossed_clone
-                result = crossed_clone.analyze(layout, args.source, args.session, args.short, args.step)
+                result = crossed_clone.analyze(layout, args.source, args.session, args.short, args.step,
+                                               repeat_of=args.repeat_of, stage=args.stage)
             elif args.action == "loops":
                 from qc import repeat_controls
                 result = repeat_controls.analyze(layout, args.source, args.session, args.fleurs, args.voices,
@@ -442,7 +443,8 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
             elif args.action == "regional":
                 from qc import regional_controls
                 result = regional_controls.analyze(layout, args.source, args.session, args.voices, args.step,
-                                                   posterior_session=args.posterior_session, create=args.record)
+                                                   posterior_session=args.posterior_session, create=args.record,
+                                                   targeted=args.targeted)
             elif args.action == "rivals":
                 from qc import voice_rivals
                 result = voice_rivals.analyze(layout, args.source, args.session, args.voices, args.short,
@@ -453,11 +455,13 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                                                   args.pitch, fill=args.fill_missing)
             elif args.action == "sounds":
                 from qc import sound_choices
-                result = sound_choices.analyze(layout, args.session, args.fleurs, create=args.record)
+                result = sound_choices.analyze(layout, args.session, args.fleurs, create=args.record,
+                                               posterior_session=args.posterior_session)
             elif args.action == "locations":
                 from qc import word_locations
                 result = word_locations.analyze(layout, args.source, args.session, args.fleurs, args.wording,
-                                                args.voices, create=args.record)
+                                                args.voices, create=args.record,
+                                                phone_session=args.phone_session, fill=args.fill_missing)
             elif args.action == "wording":
                 from qc import wording_controls
                 result = wording_controls.analyze(layout, args.fleurs, args.session, fill=args.fill_missing)
@@ -934,6 +938,8 @@ def build_parser() -> argparse.ArgumentParser:
     crossed.add_argument("--source", required=True, help="private synthetic study inputs")
     crossed.add_argument("--short", required=True, help="completed short-reference study")
     crossed.add_argument("--session", required=True)
+    crossed.add_argument("--repeat-of", help="completed crossed study with the original Korean references")
+    crossed.add_argument("--stage", choices=("references", "reuse"), help="stage of the repeated reference study")
     crossed.add_argument("--step", choices=("plan", "collect", "score", "report"), required=True)
     loops = control_actions.add_parser("loops", help="test recurrence on copies, retakes and controls")
     loops.add_argument("--source", required=True, help="private synthetic study inputs")
@@ -954,6 +960,7 @@ def build_parser() -> argparse.ArgumentParser:
     regional = control_actions.add_parser("regional", help="compare pronunciation paths with rate controls")
     regional.add_argument("--source", required=True, help="private synthetic study inputs")
     regional.add_argument("--voices", required=True, help="completed primary voice session")
+    regional.add_argument("--targeted", action="store_true", help="new paired generation on distinct dictionary paths")
     regional.add_argument("--session", required=True)
     regional.add_argument("--step", choices=("prepare", "score", "report"), required=True)
     regional.add_argument("--posterior-session", help="on report, compare both paths with the retained CTC matrices")
@@ -975,6 +982,7 @@ def build_parser() -> argparse.ArgumentParser:
     sounds = control_actions.add_parser("sounds", help="single-sound contrasts on held-out speech")
     sounds.add_argument("--fleurs", required=True, help="completed supplemental speech controls")
     sounds.add_argument("--session", required=True)
+    sounds.add_argument("--posterior-session", help="compare the same contrasts using all saved CTC alignments")
     sounds.add_argument("--record", action="store_true", help="new private record, cached results only")
     places = control_actions.add_parser("locations", help="local word changes on saved readings and public controls")
     places.add_argument("--source", required=True, help="private synthetic study inputs")
@@ -982,6 +990,8 @@ def build_parser() -> argparse.ArgumentParser:
     places.add_argument("--fleurs", required=True, help="completed supplemental speech controls")
     places.add_argument("--wording", required=True, help="completed wording session")
     places.add_argument("--session", required=True)
+    places.add_argument("--phone-session", help="contrast each agreed edit with both acoustic decoders")
+    places.add_argument("--fill-missing", action="store_true", help="new phone session, local text to phones only")
     places.add_argument("--record", action="store_true", help="new private record from existing results")
     wording = control_actions.add_parser("wording", help="paired script changes against unchanged local controls")
     wording.add_argument("--session", required=True)

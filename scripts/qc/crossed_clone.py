@@ -140,7 +140,10 @@ def _summarize(rows: list[dict]) -> dict:
 
 
 def _languages(cache: Cache, request: dict, sample: dict, take: dict) -> list[str]:
-    outputs = cache.read(take, sample["seconds"])
+    return labels_for(request, cache.read(take, sample["seconds"]))
+
+
+def labels_for(request: dict, outputs: dict) -> list[str]:
     labels = []
     for role in voice_measure.ASR:
         language = features.asr_language(outputs.get(role, {}).get("language"))
@@ -188,16 +191,22 @@ def _summary(draws: list[dict], record: dict, outcomes: dict, takes: dict, refs:
                      for target in TARGETS} for source in SOURCES}
 
 
-def analyze(layout: store.Layout, source: str, session: str, short: str, step: str) -> dict:
-    folder = multimodal.session_dir(layout, session)
+def analyze(layout: store.Layout, source: str, session: str, short: str, step: str, *,
+            repeat_of: str | None = None, stage: str | None = None) -> dict:
+    # The parent must be fully replayed before any follow-up, even on the planning call.
+    follow = repeat_of is not None
+    check((not follow and stage is None) or (follow and repeat_of not in (session, short) and
+          ((step == "plan" and stage is None) or (step != "plan" and stage in ("references", "reuse")))))
+    folder = multimodal.session_dir(layout, repeat_of if repeat_of is not None else session)
     path = folder / "plan.json"
     report = folder / "reuse" / "analysis.json"
-    creating = step != "report"
+    action = "report" if follow else step
+    creating = action != "report"
     check(session != short and path.absolute() == path.resolve() and report.resolve() == report.absolute()
           and step in ("plan", "collect", "score", "report"))
-    with locked(layout, operation="voice-matrix" if creating else "cache-only") as head:
+    with locked(layout, operation="voice-matrix" if step != "report" else "cache-only") as head:
         plan, picks, originals, baseline = _panel(layout, source, short, head)
-        if step == "plan":
+        if action == "plan":
             _, pins = voice_render.build(layout, head)
             check(not folder.exists())
             folder.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -206,8 +215,8 @@ def analyze(layout: store.Layout, source: str, session: str, short: str, step: s
         saved = store.read_json(path)
         check(saved["plan"] == plan and (not creating or not report.exists()))
         draws = plan["draws"]
-        refs = _copies(folder / "references", originals, create=step == "collect")
-        if step == "collect":
+        refs = _copies(folder / "references", originals, create=action == "collect")
+        if action == "collect":
             voice_render.render(layout, folder, "reuse", draws, head, saved["pins"], picks, refs)
         outcomes, takes = voice_render.retained(folder, "reuse", draws, saved["pins"], picks, refs)
         scoring_done = (folder / "reuse" / "run.json").exists()
@@ -224,4 +233,7 @@ def analyze(layout: store.Layout, source: str, session: str, short: str, step: s
             store.write_json_atomic(report, {"commit": head, "analysis": data})
         else:
             check(identity(store.read_json(report)["analysis"]) == identity(data))
+        if follow:
+            from qc import clone_repeats
+            return clone_repeats.run(layout, source, session, step, stage, head, draws, data, refs, outcomes)
     return result

@@ -18,7 +18,8 @@ SCHEMA = "vocello.qc.regional-likelihood/1"
 CELLS = pronunciation.DEFAULT_LIMITS["cells"]
 
 
-def _mass(scores: np.ndarray, labels: list[str], folded: list[int], text: str) -> tuple[float | None, str]:
+def _mass(scores: np.ndarray, labels: list[str], folded: list[int], text: str,
+          *, prefixes: dict | None = None) -> tuple[float | None, str]:
     """Log sum over the CTC paths spelling text after the declared broad projection.
 
     One blank state per character boundary and one emitting state per (start, token).
@@ -56,7 +57,15 @@ def _mass(scores: np.ndarray, labels: list[str], folded: list[int], text: str) -
     blank[0] = 0.
     active = np.full(len(edges), -np.inf)
     empty = np.logaddexp.reduce(scores[:, folded], axis=1)
-    for row, skip in zip(scores, empty, strict=True):
+    if prefixes is not None:
+        check(not prefixes)
+        prefixes.update(ends=ends, tokens=tokens, blank=np.empty((frames, len(blank))),
+                        active=np.empty((frames, len(active))))
+    for t, (row, skip) in enumerate(zip(scores, empty, strict=True)):
+        if prefixes is not None:
+            # Before frame t, including the empty prefix at t=0.
+            prefixes["blank"][t] = blank
+            prefixes["active"][t] = active
         # Stay on the current symbol, arrive from blank, or skip from a distinct ID.
         incoming = np.logaddexp(active, blank[start])
         np.logaddexp.at(incoming, dest, active[prev])
@@ -67,10 +76,7 @@ def _mass(scores: np.ndarray, labels: list[str], folded: list[int], text: str) -
     return (score, "complete") if math.isfinite(score) else (None, "impossible")
 
 
-def contrast(post: dict, paths: list[list[str]]) -> tuple[float | None, str]:
-    a, b = ("".join(p) for p in paths)
-    if not a or not b or a == b:
-        return None, "indistinguishable"
+def inputs(post: dict) -> tuple[np.ndarray, list[str], list[int]]:
     scores = np.asarray(post["logprobs"], dtype=np.float64)
     vocab = post["vocab"]
     check(scores.ndim == 2 and 0 < scores.size <= CELLS and len(vocab) == scores.shape[1] == len(set(vocab))
@@ -84,14 +90,29 @@ def contrast(post: dict, paths: list[list[str]]) -> tuple[float | None, str]:
         for index in group:
             labels[index] = name
     check(set(folded) == {i for i, label in enumerate(labels) if not label})
-    matrix = scores - sums[:, None]
+    return scores - sums[:, None], labels, folded
+
+
+def contrast(post: dict, paths: list[list[str]]) -> tuple[float | None, str]:
+    a, b = ("".join(p) for p in paths)
+    if not a or not b or a == b:
+        return None, "indistinguishable"
+    matrix, labels, folded = inputs(post)
     first, why = _mass(matrix, labels, folded, a)
     if first is None:
         return None, why
     second, why = _mass(matrix, labels, folded, b)
     if second is None:
         return None, why
-    return round((second - first) / len(scores), 9), "complete"
+    return round((second - first) / len(matrix), 9), "complete"
+
+
+def saved(cache: Cache, role: str, digest: str, out: dict, samples: int, rate: int) -> tuple[dict | None, dict]:
+    post, details = evidence.load_posteriors(cache.layout, cache.runners[role]["id"], digest, out)
+    if post is not None:
+        check(not out.get("truncated") and post["frameSeconds"] == out["frameSeconds"] == .02
+              and out["frames"] == len(post["logprobs"]) == long_phones._frames(role, samples, rate))
+    return post, details
 
 
 class PosteriorScores:
@@ -112,12 +133,10 @@ class PosteriorScores:
         result = {}
         for k in sound_choices.ROLES:
             out = outputs.get(k, {})
-            post, details = evidence.load_posteriors(cache.layout, cache.runners[k]["id"], digest, out)
+            post, details = saved(cache, k, digest, out, len(samples), rate)
             why = "missing"
             value = None
             if post is not None:
-                check(not out.get("truncated") and post["frameSeconds"] == out["frameSeconds"] == .02
-                      and out["frames"] == len(post["logprobs"]) == long_phones._frames(k, len(samples), rate))
                 vocab = identity(post["vocab"])
                 check(self.vocabularies.setdefault(k, vocab) == vocab)
                 value, why = contrast(post, paths)

@@ -57,11 +57,15 @@ def analyze(layout: store.Layout, source: str, session: str, step: str, stage: s
 
 def _run_locked(layout: store.Layout, source: str, session: str, step: str, stage: str | None,
                 head: str, short: bool, replay: dict | None = None, *, pitch_panel: bool = False,
-                combined_design: bool = False) -> dict:
+                combined_design: bool = False, repeat_plan: dict | None = None) -> dict:
     folder = multimodal.session_dir(layout, session)
     path = folder / "plan.json"
     check(path.absolute() == path.resolve() and (replay is None or step == "report"))
-    plan = voice_plan.plan(layout, source, short=short, pitch_panel=pitch_panel, combined_design=combined_design)
+    if repeat_plan is not None:
+        check(short and not pitch_panel and not combined_design and stage in (None, "references", "reuse"))
+        plan = repeat_plan
+    else:
+        plan = voice_plan.plan(layout, source, short=short, pitch_panel=pitch_panel, combined_design=combined_design)
     draws = plan["draws"]
     if step == "plan":
         pins = voice_render.build(layout, head)[1]
@@ -77,10 +81,18 @@ def _run_locked(layout: store.Layout, source: str, session: str, step: str, stag
     for part in (("voices",) if pitch_panel or combined_design else voice_plan.STAGES):
         create = part == stage and step != "report"
         if part == "reuse":
-            picks = voice_plan.selections(draws, scores)
+            if repeat_plan is not None:
+                from qc import clone_repeats
+                picks = clone_repeats.selections(draws, scores)
+            else:
+                picks = voice_plan.selections(draws, scores)
         if create and step == "collect":
             voice_render.render(layout, folder, part, draws, head, saved["pins"], picks, refs)
         outcomes, takes = voice_render.retained(folder, part, draws, saved["pins"], picks, refs)
+        if repeat_plan is not None:
+            check(all(outcomes[k]["result"]["finalModelLanguage"] == t["language"] and
+                      (part != "reuse" or outcomes[k]["result"]["modelIntegrityManifestDigest"] == plan["model"])
+                      for k, t in takes.items()))
         if pitch_panel:
             from qc import register_panel
             observations = register_panel.bind(draws, outcomes)
@@ -106,6 +118,9 @@ def _run_locked(layout: store.Layout, source: str, session: str, step: str, stag
         if part == stage:
             break
     summary = {"plan": identity(plan), "runs": runs, "refusals": dict(refusals)}
+    if repeat_plan is not None:
+        from qc import clone_repeats
+        return {**summary, **clone_repeats.summarize(plan, scores)}
     if pitch_panel:
         from qc import register_panel
         return {**summary, "inputChecks": observations, **register_panel.summarize(draws, scores)}

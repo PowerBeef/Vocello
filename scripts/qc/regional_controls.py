@@ -194,7 +194,8 @@ def _assess(cache: Cache, stage: dict, planned: list[dict], rendered: list[dict]
 
 
 def analyze(layout: store.Layout, source: str, session: str, voices: str, step: str, *,
-            posterior_session: str | None = None, create: bool = False) -> dict:
+            posterior_session: str | None = None, create: bool = False, targeted: bool = False) -> dict:
+    from qc import regional_panel
     check((posterior_session is None and not create)
           or (bool(posterior_session) and posterior_session not in (session, voices) and step == "report"))
     folder = multimodal.session_dir(layout, session)
@@ -206,19 +207,26 @@ def analyze(layout: store.Layout, source: str, session: str, voices: str, step: 
         primary = voice_matrix._run_locked(layout, source, voices, "report", "voices", head, False, archive)
         stage = archive["voices"]
         planned = _plan(layout, stage)
+        if targeted:
+            planned = regional_panel.candidates(layout, source, planned)
         pins = {"schema": SCHEMA, "study": identity(primary), "inputs": identity(planned),
                 "runtime": runtime.environment_identity(layout, "onnx"), "voices": identity(ref.VOICES),
                 "rates": list(ref.RATES), "source": store.sha256_file(Path(ref.__file__))}
+        if targeted:
+            pins["targeted"] = regional_panel.VERSION
         if step == "prepare":
             folder.mkdir(mode=0o700, parents=True, exist_ok=False)
             rendered = _synth(layout, folder, planned)
             clips = _items(folder, planned, rendered)
+            extra_plan = regional_panel.panel(layout, source, folder, planned, rendered, head, step) if targeted else {}
             store.write_json_atomic(manifest, {"commit": head, "inputs": pins, "controls": rendered})
-            return {"recordings": len(clips), "texts": len(planned), "neverGates": True}
+            return {"recordings": len(clips), "texts": len(planned), "neverGates": True, **extra_plan}
         saved = store.read_json(manifest)
         check(saved["inputs"] == pins)
         rendered = saved["controls"]
         clips = _items(folder, planned, rendered)
+        if targeted:
+            stage = regional_panel.panel(layout, source, folder, planned, rendered, head, step)
         cache = Cache(layout, ("asrA", "asrB", *sounds.ROLES))
         work = {}
         if step == "score":
@@ -227,8 +235,12 @@ def analyze(layout: store.Layout, source: str, session: str, voices: str, step: 
                   and all(v["status"] == "ok" for v in verified))
             work = korean_content._evaluate(layout, cache, sounds.ROLES, clips)
         examples, panels, result = _assess(cache, stage, planned, rendered, clips, _scores)
+        if targeted:
+            result["paired"] = regional_panel.details(stage, examples)
         record = {"schema": SCHEMA, "manifest": store.sha256_file(manifest), "controls": identity(examples),
                   "panel": panels, "cache": identity(cache.digests), "models": cache.runners, "summary": result}
+        if targeted:
+            record["panelEvidence"] = identity(stage["record"])
         if step == "score":
             store.write_json_atomic(output, {"commit": head, "analysis": record, "counts": work})
         else:
@@ -239,6 +251,8 @@ def analyze(layout: store.Layout, source: str, session: str, voices: str, step: 
             check(path.absolute() == path.resolve() and (not extra.exists() if create else path.is_file()))
             score = likelihood.PosteriorScores()
             other, additional, result = _assess(cache, stage, planned, rendered, clips, score)
+            if targeted:
+                result["paired"] = regional_panel.details(stage, other)
             check(identity(cache.digests) == record["cache"] and set(score.vocabularies) == set(sounds.ROLES))
             result["matched"] = {k: likelihood.matched(examples, other, k) for k in panels}
             result["coverage"] = {k: dict(v) for k, v in score.counts.items()}

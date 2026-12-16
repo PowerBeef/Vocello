@@ -1,3 +1,6 @@
+#if os(macOS)
+import Darwin
+#endif
 import Dispatch
 import Foundation
 internal import VocelloMetal4Core
@@ -21,6 +24,19 @@ actor Metal4SpeechEngineActor {
         let slidingWindow: Int?
         let splitHalfRotary: Bool
         let mimiDecoderWeightPrecision: Metal4MimiDecoder.WeightPrecision
+
+        #if os(macOS)
+        /// Empty heap regions can stay charged after building the vocabulary
+        /// and merge tables. Request the observed 18–22 MiB excess rounded up.
+        func relieveTokenizerHeap(
+            reused: Bool, admission: ProactiveModelAdmission?, request: (Int) -> Void
+        ) throws {
+            guard loadsCloneEncoders, !reused else { return }
+            request(24 * 1024 * 1024)
+            try Task.checkCancellation()
+            try admission?.check()
+        }
+        #endif
     }
 
     static func defaultDerivedWeightsCacheDirectory() -> URL {
@@ -260,6 +276,14 @@ actor Metal4SpeechEngineActor {
         }
 
         try admission?.check()
+        #if os(macOS)
+        // Ask the default malloc zone once, off the main actor and before
+        // loading weights. A nil zone would request relief from all zones.
+        try desired.relieveTokenizerHeap(reused: tokenizer.reused, admission: admission) { goal in
+            guard let zone = unsafe malloc_default_zone() else { return }
+            _ = unsafe malloc_zone_pressure_relief(zone, goal)
+        }
+        #endif
         let options = Metal4Qwen3Synthesizer.LoadOptions(
             kvCachePrecision: .fp16,
             mimiDecoderSlidingWindow: slidingWindow,

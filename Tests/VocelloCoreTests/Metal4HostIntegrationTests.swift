@@ -1762,6 +1762,34 @@ for index, row in enumerate(rows):
         }
     }
 
+    #if os(macOS)
+    func testTokenizerHeapReliefOnlyOnFreshCloneConstruction() throws {
+        func key(clone: Bool) -> Metal4SpeechEngineActor.LoadKey {
+            .init(
+                modelID: "fixture", modelDirectory: FileManager.default.temporaryDirectory,
+                loadsCloneEncoders: clone, slidingWindow: nil, splitHalfRotary: true,
+                mimiDecoderWeightPrecision: .fp32
+            )
+        }
+        var requests: [Int] = []
+        for (clone, reused) in [(false, false), (false, true), (true, true)] {
+            try key(clone: clone).relieveTokenizerHeap(reused: reused, admission: nil) {
+                requests.append($0)
+            }
+        }
+        XCTAssertTrue(requests.isEmpty)
+        let admission = ProactiveModelAdmission()
+        XCTAssertThrowsError(
+            try key(clone: true).relieveTokenizerHeap(reused: false, admission: admission) { goal in
+                requests.append(goal)
+                admission.cancel()
+            }
+        ) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(requests, [24 * 1024 * 1024])
+        XCTAssertFalse(Task.isCancelled)
+    }
+    #endif
+
     /// The ordinary CLI cold cell deliberately unloads first. Keep a separate
     /// opt-in control for adjacent loads through the real model actor.
     func testMetal4TokenizerModelTransitionsWithLocalFixture() async throws {

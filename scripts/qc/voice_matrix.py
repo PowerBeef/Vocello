@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
-from qc import detectors, lanes, models, multimodal, review_coverage, store, voice_measure, voice_plan, voice_render
+from qc import detectors, lanes, models, multimodal, review_coverage, store, voice_measure, voice_pairs, voice_plan, voice_render
 from qc.speech_cache import Cache, check, identity, locked
 
 LANE = "voice-matrix"
@@ -43,43 +43,56 @@ def _score(layout: store.Layout, folder: Path, stage: str, takes: dict, outcomes
             "render": store.sha256_file(directory / "render.json")}
 
 
-def analyze(layout: store.Layout, source: str, session: str, step: str, stage: str | None) -> dict:
+def analyze(layout: store.Layout, source: str, session: str, step: str, stage: str | None,
+            *, short: bool = False) -> dict:
+    check(not (short and stage == "voices"))
     check((step == "plan" and stage is None) or
           (step in ("collect", "score", "report") and stage in voice_plan.STAGES))
+    with locked(layout, operation="voice-matrix" if step != "report" else "cache-only") as head:
+        return _run_locked(layout, source, session, step, stage, head, short)
+
+
+def _run_locked(layout: store.Layout, source: str, session: str, step: str, stage: str | None,
+                head: str, short: bool, replay: dict | None = None) -> dict:
     folder = multimodal.session_dir(layout, session)
     path = folder / "plan.json"
-    check(path.absolute() == path.resolve())
-    with locked(layout, operation="voice-matrix" if step != "report" else "cache-only") as head:
-        plan = voice_plan.plan(layout, source)
-        draws = plan["draws"]
-        if step == "plan":
-            pins = voice_render.build(layout, head)[1]
-            folder.mkdir(parents=True, mode=0o700, exist_ok=False)
-            store.write_json_atomic(path, {"pins": pins, "plan": plan})
-            return {"plan": identity(plan), "stages": dict(Counter(r["stage"] for r in draws)),
-                    "gating": False}
-        saved = store.read_json(path)
-        check(saved["plan"] == plan)
-        refs, picks, scores, runs = {}, {}, {}, {}
-        for part in voice_plan.STAGES:
-            create = part == stage and step != "report"
-            if part == "reuse":
-                picks = voice_plan.selections(draws, scores)
-            if create and step == "collect":
-                voice_render.render(layout, folder, part, draws, head, saved["pins"], picks, refs)
-            outcomes, takes = voice_render.retained(folder, part, draws, saved["pins"], picks, refs)
-            target = folder / part / "analysis.json"
-            check(target.absolute() == target.resolve() and (not create or not target.exists()))
-            record = _score(layout, folder, part, takes, outcomes, plan, refs if part == "reuse" else {}, create=create)
-            if create:
-                store.write_json_atomic(target, {"commit": head, "record": record})
-            else:
-                check(identity(record) == identity(store.read_json(target)["record"]))
-            if part == "references":
-                refs = takes
-            check(not set(scores).intersection(record["measurements"]))
-            scores.update(record["measurements"])
-            runs[part] = {k: record[k] for k in ("run", "errors", "runnerFailures")}
-            if part == stage:
-                break
-    return {"plan": identity(plan), "runs": runs, **voice_measure.summarize(draws, scores)}
+    check(path.absolute() == path.resolve() and (replay is None or step == "report"))
+    plan = voice_plan.plan(layout, source, short=short)
+    draws = plan["draws"]
+    if step == "plan":
+        pins = voice_render.build(layout, head)[1]
+        folder.mkdir(parents=True, mode=0o700, exist_ok=False)
+        store.write_json_atomic(path, {"pins": pins, "plan": plan})
+        return {"plan": identity(plan), "stages": dict(Counter(r["stage"] for r in draws)),
+                "gating": False}
+    saved = store.read_json(path)
+    check(saved["plan"] == plan)
+    refs, picks, scores, runs = {}, {}, {}, {}
+    refusals = Counter()
+    for part in voice_plan.STAGES:
+        create = part == stage and step != "report"
+        if part == "reuse":
+            picks = voice_plan.selections(draws, scores)
+        if create and step == "collect":
+            voice_render.render(layout, folder, part, draws, head, saved["pins"], picks, refs)
+        outcomes, takes = voice_render.retained(folder, part, draws, saved["pins"], picks, refs)
+        refusals.update(r["evidence"]["reason"] for r in outcomes.values() if r["outcome"] == "refused")
+        target = folder / part / "analysis.json"
+        check(target.absolute() == target.resolve() and (not create or not target.exists()))
+        record = _score(layout, folder, part, takes, outcomes, plan, refs if part == "reuse" else {}, create=create)
+        if create:
+            store.write_json_atomic(target, {"commit": head, "record": record})
+        else:
+            check(identity(record) == identity(store.read_json(target)["record"]))
+        if replay is not None:
+            replay[part] = {"takes": takes, "outcomes": outcomes, "record": record,
+                            "draws": [r for r in draws if r["stage"] == part]}
+        if part == "references":
+            refs = takes
+        check(not set(scores).intersection(record["measurements"]))
+        scores.update(record["measurements"])
+        runs[part] = {k: record[k] for k in ("run", "errors", "runnerFailures")}
+        if part == stage:
+            break
+    return {"plan": identity(plan), "runs": runs, "refusals": dict(refusals),
+            "paired": voice_pairs.comparisons(draws, scores), **voice_measure.summarize(draws, scores)}

@@ -38,7 +38,7 @@ def _summary(records: list[dict]) -> dict:
     return {k: dict(v) for k, v in cells.items()}
 
 
-def _holdout(layout: store.Layout, path, study: dict) -> tuple[dict, dict]:
+def _holdout(layout: store.Layout, path, study: dict, *, key: str = KEY) -> tuple[dict, dict]:
     baseline = store.read_json(path)
     check(baseline["method"] == "human-reference"
           and baseline["scoringSHA256"] == detectors.scoring_identity(layout)["sha256"])
@@ -48,7 +48,7 @@ def _holdout(layout: store.Layout, path, study: dict) -> tuple[dict, dict]:
     control, _, version = calibrate.load_controls(layout, runs)
     check(calibrate.controls_digest(control, version) == baseline["controls"]["digest"])
     sources = {runs[0]: {v["token"] for v in control if v["half"] == calibrate.CHECK}}
-    tables = {k: v for k, v in baseline["detectors"][KEY]["languages"].items() if v.get("features")}
+    tables = {k: v for k, v in baseline["detectors"][key]["languages"].items() if v.get("features")}
     new = study["run"]
     review_coverage._private_run(layout, new)
     check(new.startswith(fleurs.LANE + "-") and new != runs[0])
@@ -59,7 +59,7 @@ def _holdout(layout: store.Layout, path, study: dict) -> tuple[dict, dict]:
     check(current and len(rows) == 4 * fleurs.PER_SPLIT)
     sources[new] = {t["token"] for t in rows if t["split"] == "test"}
     config = detectors.load_config(layout)
-    detector = next(v for v in config["detectors"] if v["id"] == KEY)
+    detector = next(v for v in config["detectors"] if v["id"] == key)
     for lang in fleurs.LANGUAGES.values():
         training = [{"features": measured[t["token"]]["features"], "family": t["family"],
                      "half": calibrate.CALIBRATION} for t in rows if t["language"] == lang and t["split"] == "train"]

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from qc import store, voice_matrix, voice_measure as m, voice_plan as plan, voice_render as render
+from qc import store, voice_matrix, voice_measure as m, voice_pairs, voice_plan as plan, voice_render as render
 from qc.review_contract import MultimodalError
 
 
@@ -18,6 +18,58 @@ def population(language="korean"):
 
 
 class VoiceMatrixTests(unittest.TestCase):
+    def test_pairing_preserves_missing_transcripts_and_distinguishes_word_and_voice_directions(self):
+        a = {"outcome": "generated", "pcm": "x", "reference": "ref", "content": "dualExact",
+             "anchor": .5, "registerST": 4.}
+        b = dict(a, pcm="y", anchor=.6, registerST=1., content="dualEdited")
+        anchor = {"outcome": "generated", "registerST": 0.}
+        draws = [r for r in population() if r["mode"] == "clone"]
+        scores = {r["id"]: a if r["route"] == plan.ROUTES[0] else b for r in draws}
+        scores["ref"] = anchor
+        scores[draws[1]["id"]] = {"outcome": "missingReference"}
+        summary = voice_pairs.comparisons(draws, scores)["transcript"]
+        self.assertEqual(summary["planned"], 4)
+        self.assertEqual(summary["exact"], {"lost": 3, "unpaired": 1})
+        self.assertEqual(summary["differences"]["anchor"]["higher"], 3)
+        self.assertEqual(summary["differences"]["anchorExact"]["eligible"], 0)
+        self.assertEqual(summary["differences"]["registerDistance"]["eligible"], 0)
+        b["content"] = "dualExact"
+        exact = voice_pairs.comparisons(draws, scores)["transcript"]["differences"]
+        self.assertEqual(exact["registerDistance"]["median"], -3.)
+        self.assertEqual(exact["anchorExact"]["median"], .1)
+        with self.assertRaises(MultimodalError):
+            voice_pairs.comparisons([dict(draws[0], seed=0), *draws[1:]], scores)
+        with self.assertRaises(MultimodalError):
+            voice_pairs._contrast(a, dict(b, reference="other"), anchor)
+
+    def test_short_study_keeps_the_original_intact_and_separates_its_references(self):
+        rows = store.read_json(store.Layout().root / "config/audio-qc-script-pool.json")["entries"]
+        draws = [r for language in plan.LANGUAGES for r in population(language)]
+        before = plan.identity(draws)
+        study = plan._short(draws, rows)
+        self.assertEqual(plan.identity(draws), before)
+        refs = [r for r in study if r["stage"] == "references"]
+        trials = [r for r in study if r["stage"] == "reuse"]
+        self.assertEqual([len(refs), len(trials)], [72, 68])
+        used = {v for r in draws for v in r["script"]}
+        self.assertTrue(used.isdisjoint(v for r in refs for v in r["script"]))
+        self.assertEqual({v["refLanguage"] for v in trials if v["language"] == "french"}, set(plan.SHORT))
+        primary = {r["id"]: r for r in draws}
+        self.assertEqual(sum(v["id"] in primary for v in trials), 48)
+        for row in trials:
+            if row["id"] in primary:
+                self.assertEqual(row, primary[row["id"]])
+            other = [r for r in trials if r["pair"] == row["pair"] and r["refLanguage"] == row["refLanguage"]]
+            self.assertEqual({r["route"] for r in other}, set(plan.ROUTES))
+            self.assertEqual(len({(r["text"], r["seed"]) for r in other}), 1)
+        values = {r["id"]: {"outcome": "generated", "seconds": 5., "finishReason": "eos",
+                            "content": "dualExact" if r["order"] == 5 else "singleEdited"} for r in refs}
+        picks = plan.selections(study, values)
+        self.assertEqual(len(picks), 68)
+        self.assertEqual(set(picks.values()), {r["id"] for r in refs if r["order"] == 5})
+        with self.assertRaises(MultimodalError):
+            voice_matrix.analyze(store.Layout(), "unused", "unused", "report", "voices", short=True)
+
     def test_complete_plan_requires_distinct_reference_and_matched_delivery_words(self):
         draws = [r for language in plan.LANGUAGES for r in population(language)]
         plan._validate(draws)

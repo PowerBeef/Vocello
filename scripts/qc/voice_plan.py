@@ -16,6 +16,8 @@ TRAITS = ("pitch", "pace", "energy", "air", "accent")
 ROUTES = ("clone_audio_only", "clone_transcript_backed")
 STAGES = ("references", "reuse", "voices")
 VERSION = {"name": "voice-matrix", "version": 1}
+SHORT = ("korean", "russian", "japanese", "portuguese", "french", "english")
+SHORT_ROWS = (59, 58, 57, 56, 55, 53)
 
 
 def _script(rows: list[dict]) -> dict:
@@ -97,7 +99,43 @@ def _validate(draws: list[dict]) -> None:
         check(len({identity([r["script"], r["text"]]) for r in cells.values()}) == 1)
 
 
-def plan(layout: store.Layout, source: str) -> dict:
+def _short(draws: list[dict], pool: list[dict]) -> list[dict]:
+    """A separate development cohort. Never fill, replace or drop cells in the primary matrix."""
+    out = []
+    existing = {v for r in draws for v in r["script"]}
+    for language in SHORT:
+        rows = sorted([r for r in pool if r["language"] == language and r["split"] == "calibration"],
+                      key=lambda r: (-r["length"], r["id"]))
+        prototypes = [r for r in draws if r["stage"] == "references" and r["language"] == language and r["order"] == 0]
+        check(sorted(r["profile"] for r in prototypes) == [0, 1])
+        for sample in prototypes:
+            for n, index in enumerate(SHORT_ROWS):
+                brief = _script([rows[index]])
+                check(existing.isdisjoint(brief["script"]))
+                group = f"{language}-s{sample['profile']}-{n}"
+                out.append(dict(sample | brief, id=group + "-ref", pair=group, order=n,
+                                seed=screen.take_seed(VERSION, 1, group)))
+    # Keep the original target words and seeds. Add French targets from every short
+    # source and English targets from French. Use one reference for both routes if eligible.
+    for row in draws:
+        if row["stage"] != "reuse":
+            continue
+        if row["refLanguage"] in SHORT:
+            out.append(row)
+        if row["cross"] or row["language"] not in ("english", "french"):
+            continue
+        for ref in (SHORT if row["language"] == "french" else ("french",)):
+            if ref == row["language"]:
+                continue
+            cell = ref + "-" + row["route"]
+            if not any(r["pair"] == row["pair"] and r["cell"] == cell for r in draws):
+                out.append(dict(row, id=row["pair"] + "-" + cell, cell=cell, refLanguage=ref, cross=True))
+    check(len({r["id"] for r in out}) == len(out)
+          and Counter(r["stage"] for r in out) == {"references": 72, "reuse": 68})
+    return out
+
+
+def plan(layout: store.Layout, source: str, *, short: bool = False) -> dict:
     pool = layout.root / "config/audio-qc-script-pool.json"
     briefs = layout.private / multimodal.validate_session_name(source) / "briefs.json"
     contract = layout.root / "Sources/Resources/qwenvoice_contract.json"
@@ -109,6 +147,8 @@ def plan(layout: store.Layout, source: str) -> dict:
     book = store.read_json(briefs)
     draws = [row for lang in LANGUAGES for row in _requests(lang, bank, speakers, book)]
     _validate(draws)
+    if short:
+        draws = _short(draws, bank)
     return {"schema": "vocello.qc.voice-matrix/1", "briefs": BRIEFS, "pool": POOL,
             "contract": store.sha256_file(contract), "version": VERSION, "draws": draws,
             "evaluationOnly": True, "neverGates": True}
@@ -117,7 +157,9 @@ def plan(layout: store.Layout, source: str) -> dict:
 def choose(candidates: list[dict], *, transcript: bool) -> str | None:
     """Prefer dual-exact references in fixed order. Never infer a transcript from the script alone."""
     ordered = sorted(candidates, key=lambda r: r["order"])
-    check([r["order"] for r in ordered] == [0, 1, 2] and len({r["id"] for r in ordered}) == 3)
+    count = len(ordered)
+    check(count in (3, len(SHORT_ROWS)) and [r["order"] for r in ordered] == list(range(count))
+          and len({r["id"] for r in ordered}) == count)
     usable = [r for r in ordered if r["outcome"] == "generated" and r.get("finishReason") == "eos"
               and 1 <= r["seconds"] <= 30]
     exact = [r for r in usable if r["content"] == "dualExact"]

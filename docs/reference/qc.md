@@ -22,11 +22,20 @@ sourceOfTruth:
   - scripts/qc/delivery.py
   - scripts/qc/speech_controls.py
   - scripts/qc/linguistics.py
+  - scripts/qc/tone_boundaries.py
+  - scripts/qc/speaker_controls.py
+  - scripts/qc/speaker_changes.py
+  - scripts/qc/acted_controls.py
+  - scripts/qc/cue_controls.py
   - scripts/qc/voice_plan.py
   - scripts/qc/voice_render.py
   - scripts/qc/voice_measure.py
+  - scripts/qc/voice_pairs.py
   - scripts/qc/voice_matrix.py
+  - scripts/qc/recurrence.py
+  - scripts/qc/repeat_controls.py
   - scripts/qc/hint_controls.py
+  - scripts/qc/wording_controls.py
   - scripts/qc/instruments.py
   - scripts/qc/review_panel.py
   - scripts/qc/listen.py
@@ -851,6 +860,95 @@ QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls hints --fleurs DONE --session NEW 
 QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls hints --fleurs DONE --session NEW
 ```
 
+### Distinguish signal warnings from known waveform changes
+
+Reuse a completed Japanese and Russian FLEURS study with its original
+source folder. The first command records the comparison. The second
+replays the same interventions in memory without writing audio files.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls waves --source PRIVATE --fleurs DONE --session NEW --record
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls waves --source PRIVATE --fleurs DONE --session NEW
+```
+
+Compare near-full-scale samples and flat peaks before and after linear
+gain changes and after limiting followed by attenuation. A flat peak
+means at least three identical consecutive samples within 2% of the
+maximum absolute value. Existing distortion can be present in every
+version. To measure localization, insert one interruption at a time in
+a high-energy region. For an 80 ms dropout or 600 ms added gap, require
+at least 50% intersection over union with the known event. For a spike
+require the strongest click within 5 ms. Padding both ends must preserve
+the longest interior dropout. These are feature checks with known edits.
+The results cannot establish audibility or the final detector decision.
+
+### Compare narrow pronunciation and delivery cues
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls linguistics --session NEW --contrasts --fill-missing
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls linguistics --session NEW --contrasts
+```
+
+The extended Mandarin check fixes the previous speaker split. It keeps
+one copy of each script and reports the first examples, the boundary
+study and the remaining scripts separately. Compare median pitch
+templates against a shared covariance estimate with shrinkage. A larger
+score gap can reduce coverage. Neither score is a calibrated probability.
+For sibilants use the two phone tracks only to locate a consonant. Check
+spectral evidence against the annotated class with equal speaker weight
+in each fitted median. Correct label recovery cannot authenticate an accent.
+
+For Italian, take one complete set of seven acted deliveries per eligible
+speaker. Compare both directions of each contrast by its signed difference
+in duration, register and pitch spread. Exclude the held speaker and text
+from the reference direction. Compare with and without level and test
+the effect of shifting one measured level by six decibels either way.
+The 21 contrasts per speaker are related. They cannot certify a single
+voice, an intended mood in another language or human preference.
+
+### Check known changes in the intended words
+
+Keep both transcripts of each public recording fixed. Change only the
+expected script. The first command calls the local text-to-phoneme
+runner for unseen script variants. The second reconstructs the study
+without model execution. Both require the unchanged human control runs
+and a completed Japanese and Russian session.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls wording --fleurs DONE --session NEW --fill-missing
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls wording --fleurs DONE --session NEW
+```
+
+Count the original and punctuation-normalized controls, a different
+script, single changes and omissions inside or at the end of a reading.
+For this detector Korean uses words, while the separate long-form
+diagnostic uses characters. Report new alarms on originally quiet
+readings and the subset where both recognizers matched the original
+exactly. An alignment can locate a mismatch without an alarm. Neither
+a script edit nor a missed alarm proves a pronunciation error in audio.
+
+### Separate repeated words from repeated audio
+
+Use the complete primary voice matrix and the same human controls as the
+wording study. The first command asks only the two local recognizers to
+read new synthetic assemblies. The second replays existing evidence.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls loops --source PRIVATE --voices FULL --fleurs DONE --session NEW --fill-missing
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls loops --source PRIVATE --voices FULL --fleurs DONE --session NEW
+```
+
+Two prespecified Built-in voices per language supply the first reading,
+a quieter copy, an instructed reading of the same script and another
+script. Preserve refusals, identical retakes and length exclusions.
+The acoustic check compares spectral motion in non-overlapping patches
+around 1.2 seconds long. Its strict boundary is the 1% upper tail among
+assessable development recordings. Check it on held recordings. For
+assemblies, require a patch on each side of the join. The wording check
+requires the same excess phrase from both recognizers. Compare scoring
+against the single and doubled text. Either witness can miss a real
+repetition or flag a legitimate one. Neither is a product gate.
+
 ### Check speaker identification and rejection
 
 Use one completed human controls run with known speaker groups. If some
@@ -879,6 +977,32 @@ Rivals recur across trials. The development target does not guarantee a
 population error rate. These speaker IDs, recordings and boundaries have
 no authority over product takes, cross-language similarity or perception.
 FLEURS lacks the speaker identities needed for this check.
+
+With a verified speaker session, test temporary speaker changes on
+anonymous controls. Use the same controls run. These private edits
+serve only to measure how the score responds. Do not play or distribute them.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls speakers --run RUN --changes-from SPEAKERS --session NEW --fill-missing
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls speakers --run RUN --changes-from SPEAKERS --session NEW
+```
+
+Require four seconds for enrollment and ten for the independent query.
+Use eight eligible check families per language in a stable order. The next
+family supplies a different speaker of the same language. A language with
+too few families has no result. Compare an unchanged ten-second center
+with one-, two- and four-second interventions. Rotate the halves of each
+insert, smooth the three cuts and level-match when possible. The control
+uses the same speaker. The alternative uses the other speaker. Quiet
+interventions and incomplete comparisons count as unavailable.
+
+Report whole, centered and worst four-second results separately. Test
+both rejection at the original calibration boundary and whether the
+other speaker is closer. Pick the worst window by its score against the
+target alone. The centered probe knows the location. The worst probe
+searches seven windows without adjusting its threshold. Neither error
+rate estimates quality on generated speech. Participants recur and words
+may differ. This experiment cannot identify anyone or qualify Clone.
 
 ### Compare the three shipping voice paths in development
 
@@ -918,6 +1042,23 @@ for another collection. Keep output private and clear of training.
    words on both sides. Report register in semitones, elapsed pace change in
    percent, level and periodicity as proxies. Never equate a positive proxy with
    good delivery. No automatic judgment of accent authenticity or naturalness.
+
+An optional short-reference study uses a **new** session. Add
+`--short-references` to every voices command in that study. Run plan,
+collect references, collect reuse, then report reuse. Stop there. The
+study reserves six other short calibration scripts per profile in
+Korean, Russian, Japanese, Portuguese, French and English. It keeps 48 original
+target requests and adds 20 French or English targets with other-language
+references. Show all 140 attempts separately. Never replace the original
+missing references, change the seed or select a transcript by hand.
+
+Read `paired` as the second condition minus the first. For Clone, compare
+transcript-backed with audio-only on the same reference. For Built-in,
+compare the instruction or Auto with neutral. Exact matches gained and
+lost are separate from changes in speaker similarity, rank margin and
+phoneme distance. Reference pitch distance is available only when both
+scripts matched exactly. Missing references, unavailable scores and
+refusals keep their own counts.
 
 The report separates the two top language labels from the calibrated
 wrong-language detector. It also compares each full four-second window

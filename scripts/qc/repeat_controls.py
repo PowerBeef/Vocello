@@ -100,10 +100,10 @@ def _choose(draws: list[dict]) -> list[dict]:
     return picks
 
 
-def _stimuli(panel: dict, folder: Path, *, create: bool) -> list[dict]:
+def _stimuli(panel: dict, folder: Path, *, create: bool, selected: list[dict] | None = None) -> list[dict]:
     """Use a quiet offset between real, unedited synthetic passages. Do not reassign failed pairs."""
     rows = []
-    trials = _choose(panel["draws"])
+    trials = _choose(panel["draws"]) if selected is None else selected
     for n, cells in enumerate(trials):
         keys = [cells[tag]["id"] for tag in ("neutral", "instructed", "second")]
         for label, right in (("copy", 0), ("retake", 1), ("foil", 2)):

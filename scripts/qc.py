@@ -5,7 +5,7 @@
     python3 scripts/qc.py runtimes setup|verify
     python3 scripts/qc.py label sample|serve|export
     python3 scripts/qc.py run | gate | report | queue | listen | calibrate | fit | eval | norms
-    python3 scripts/qc.py controls build|report|fleurs|waves|instruments|speech|linguistics|hints|wording|speakers|voices|loops
+    python3 scripts/qc.py controls build|report|fleurs|waves|instruments|speech|linguistics|hints|wording|locations|sounds|speakers|voices|loops|doubles|rivals|regional|crossed
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
     python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|long-phones|korean-sections|korean-rejoin|korean-panel|speech-trace|text-influence|japanese-timing|japanese-pitch|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
@@ -18,7 +18,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import struct
+import subprocess
 import sys
+import wave
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -409,13 +412,16 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
     from qc import controls
 
     if args.action in ("fleurs", "waves", "instruments", "speech", "linguistics", "hints", "wording",
-                       "speakers", "voices", "loops"):
+                       "speakers", "voices", "loops", "locations", "sounds", "doubles", "rivals", "regional", "crossed"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
             if args.action == "voices":
                 from qc import voice_matrix
                 result = voice_matrix.analyze(layout, args.source, args.session, args.step, args.stage,
                                               short=args.short_references, pitch_panel=args.pitch_panel)
+            elif args.action == "crossed":
+                from qc import crossed_clone
+                result = crossed_clone.analyze(layout, args.source, args.session, args.short, args.step)
             elif args.action == "loops":
                 from qc import repeat_controls
                 result = repeat_controls.analyze(layout, args.source, args.session, args.fleurs, args.voices,
@@ -428,7 +434,25 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
             elif args.action == "speakers":
                 from qc import speaker_controls
                 result = speaker_controls.analyze(layout, args.run, args.session, create=args.record or args.fill_missing,
-                                                  fill=args.fill_missing)
+                                                  fill=args.fill_missing, gallery_from=args.gallery_from)
+            elif args.action == "regional":
+                from qc import regional_controls
+                result = regional_controls.analyze(layout, args.source, args.session, args.voices, args.step)
+            elif args.action == "rivals":
+                from qc import voice_rivals
+                result = voice_rivals.analyze(layout, args.source, args.session, args.voices, args.short,
+                                              create=args.record)
+            elif args.action == "doubles":
+                from qc import repeated_reading
+                result = repeated_reading.analyze(layout, args.source, args.session, args.fleurs, args.sounds, args.voices,
+                                                  args.pitch, fill=args.fill_missing)
+            elif args.action == "sounds":
+                from qc import sound_choices
+                result = sound_choices.analyze(layout, args.session, args.fleurs, create=args.record)
+            elif args.action == "locations":
+                from qc import word_locations
+                result = word_locations.analyze(layout, args.source, args.session, args.fleurs, args.wording,
+                                                args.voices, create=args.record)
             elif args.action == "wording":
                 from qc import wording_controls
                 result = wording_controls.analyze(layout, args.fleurs, args.session, fill=args.fill_missing)
@@ -457,7 +481,9 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 result = instruments.analyze(layout, args.session, fill=args.fill_missing, challenge=args.challenge)
             _print_json(result)
             return EXIT_OK
-        except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError, IndexError, OverflowError):
+        except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError, IndexError, OverflowError,
+                subprocess.SubprocessError, EOFError, wave.Error, struct.error):
+            # Subprocess errors may carry complete CLI arguments, including scripts and enrollment paths.
             print("qc controls: missing, invalid or changed private controls", file=sys.stderr)
             return EXIT_ERROR
 
@@ -898,6 +924,11 @@ def build_parser() -> argparse.ArgumentParser:
     panel = voices.add_mutually_exclusive_group()
     panel.add_argument("--short-references", action="store_true", help="separate short-reference study")
     panel.add_argument("--pitch-panel", action="store_true", help="separate low, neutral and high register study")
+    crossed = control_actions.add_parser("crossed", help="hold text and seed fixed across Clone sources and routes")
+    crossed.add_argument("--source", required=True, help="private synthetic study inputs")
+    crossed.add_argument("--short", required=True, help="completed short-reference study")
+    crossed.add_argument("--session", required=True)
+    crossed.add_argument("--step", choices=("plan", "collect", "score", "report"), required=True)
     loops = control_actions.add_parser("loops", help="test recurrence on copies, retakes and controls")
     loops.add_argument("--source", required=True, help="private synthetic study inputs")
     loops.add_argument("--voices", required=True, help="complete primary voice study session")
@@ -907,10 +938,42 @@ def build_parser() -> argparse.ArgumentParser:
     speakers = control_actions.add_parser("speakers", help="test speaker recognition with the target present and absent")
     speakers.add_argument("--session", required=True)
     speakers.add_argument("--run", required=True, help="completed controls run with speaker families")
-    speakers.add_argument("--changes-from", help="use the verified speaker session to probe temporary changes")
+    follow = speakers.add_mutually_exclusive_group()
+    follow.add_argument("--changes-from", help="use the verified speaker session to probe temporary changes")
+    follow.add_argument("--gallery-from", help="vary the rival count and reverse a verified speaker comparison")
     creation = speakers.add_mutually_exclusive_group()
     creation.add_argument("--record", action="store_true", help="record using only existing results")
     creation.add_argument("--fill-missing", action="store_true", help="record and evaluate missing speaker embeddings")
+    regional = control_actions.add_parser("regional", help="compare pronunciation paths with rate controls")
+    regional.add_argument("--source", required=True, help="private synthetic study inputs")
+    regional.add_argument("--voices", required=True, help="completed primary voice session")
+    regional.add_argument("--session", required=True)
+    regional.add_argument("--step", choices=("prepare", "score", "report"), required=True)
+    rivals = control_actions.add_parser("rivals", help="test specific reference choice and a larger voice gallery")
+    rivals.add_argument("--source", required=True, help="private synthetic study inputs")
+    rivals.add_argument("--voices", required=True, help="completed primary voice session")
+    rivals.add_argument("--short", required=True, help="completed short reference session")
+    rivals.add_argument("--session", required=True)
+    rivals.add_argument("--record", action="store_true", help="new private record, cached results only")
+    doubles = control_actions.add_parser("doubles", help="whole repeated passages on both phone tracks")
+    doubles.add_argument("--source", required=True, help="private synthetic study inputs")
+    doubles.add_argument("--voices", required=True, help="completed primary voice session")
+    doubles.add_argument("--pitch", required=True, help="completed pitch panel session")
+    doubles.add_argument("--fleurs", required=True, help="completed supplemental speech controls")
+    doubles.add_argument("--sounds", required=True, help="completed single-sound contrasts")
+    doubles.add_argument("--session", required=True)
+    doubles.add_argument("--fill-missing", action="store_true", help="new private session, phone models only")
+    sounds = control_actions.add_parser("sounds", help="single-sound contrasts on held-out speech")
+    sounds.add_argument("--fleurs", required=True, help="completed supplemental speech controls")
+    sounds.add_argument("--session", required=True)
+    sounds.add_argument("--record", action="store_true", help="new private record, cached results only")
+    places = control_actions.add_parser("locations", help="local word changes on saved readings and public controls")
+    places.add_argument("--source", required=True, help="private synthetic study inputs")
+    places.add_argument("--voices", required=True, help="completed primary voice session")
+    places.add_argument("--fleurs", required=True, help="completed supplemental speech controls")
+    places.add_argument("--wording", required=True, help="completed wording session")
+    places.add_argument("--session", required=True)
+    places.add_argument("--record", action="store_true", help="new private record from existing results")
     wording = control_actions.add_parser("wording", help="paired script changes against unchanged local controls")
     wording.add_argument("--session", required=True)
     wording.add_argument("--fleurs", required=True, help="completed controls fleurs session")

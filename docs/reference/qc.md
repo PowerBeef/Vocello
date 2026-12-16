@@ -26,6 +26,7 @@ sourceOfTruth:
   - scripts/qc/linguistics.py
   - scripts/qc/tone_boundaries.py
   - scripts/qc/speaker_controls.py
+  - scripts/qc/speaker_gallery.py
   - scripts/qc/speaker_changes.py
   - scripts/qc/acted_controls.py
   - scripts/qc/cue_controls.py
@@ -33,12 +34,19 @@ sourceOfTruth:
   - scripts/qc/voice_render.py
   - scripts/qc/voice_measure.py
   - scripts/qc/voice_pairs.py
+  - scripts/qc/voice_rivals.py
   - scripts/qc/register_panel.py
   - scripts/qc/voice_matrix.py
+  - scripts/qc/crossed_clone.py
   - scripts/qc/recurrence.py
   - scripts/qc/repeat_controls.py
+  - scripts/qc/repeated_reading.py
   - scripts/qc/hint_controls.py
   - scripts/qc/wording_controls.py
+  - scripts/qc/word_locations.py
+  - scripts/qc/sound_choices.py
+  - scripts/qc/regional_controls.py
+  - scripts/qc/regional_reference.py
   - scripts/qc/instruments.py
   - scripts/qc/review_panel.py
   - scripts/qc/listen.py
@@ -943,6 +951,55 @@ readings and the subset where both recognizers matched the original
 exactly. An alignment can locate a mismatch without an alarm. Neither
 a script edit nor a missed alarm proves a pronunciation error in audio.
 
+Check where those changes land in the script. This reads existing
+results, reproduces the wording study, then checks the primary voice
+panel. Omit `--record` for exact replay.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls locations --source PRIVATE --voices MAIN --fleurs DONE --wording WORDS --session NEW --record
+```
+
+The broad view marks a position neither recognizer can match on any
+optimal alignment. The stricter view requires the same single substitution
+or deletion across both recognizers and every best path. Both include
+an extra sequence only if every best path fixes its complete boundaries
+and both recognizers agree on its content. The phrase view requires
+adjacent edits or at least two inserted units together. The sound view
+also requires nonzero sound-level transcript errors from both families
+somewhere in the clip. This last condition does not locate the sounds.
+Count new signals on previously quiet controls, including whether each
+falls at the known change. The matched view instead keeps the same
+denominator across all five methods, including controls that were already
+flagged. It separates exact and inexact original readings and counts both
+directions of change. Korean uses the existing word-based alarm units
+here, unlike the character-level coverage check in the voice panel.
+Original readings may differ from the corpus
+text, and the recognizers may share mistakes. Treat these rates as a
+review workload estimate. No new alarm or automatic rejection applies.
+
+### Check one sound at a time
+
+Use the same held-out public readings and two existing phone tracks.
+No new transcription, voices or model inference.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls sounds --fleurs DONE --session NEW --record
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls sounds --fleurs DONE --session NEW
+```
+
+For each contrast and recording, choose at most one eligible position
+in each direction by digest before considering model outputs. Keep
+rhotic distinctions. Skip known optional positions. Compare the unit
+edit distances of the two candidate sequences to each phone track.
+Allow all positions to realign for the alternative. Report ties,
+opposition, partial agreement and missing evidence. For balanced
+fractions give equal weight to both directions within each language
+and contrast with ten or more opportunities in each direction. Keep
+abstentions in that denominator. Some contrasts are not meaningful in
+every language and a dictionary reading may not match the recording.
+These diagnostic preferences cannot establish an accent, label a real
+mispronunciation or qualify automatic rejection.
+
 ### Separate repeated words from repeated audio
 
 Use the complete primary voice matrix and the same human controls as the
@@ -964,6 +1021,25 @@ assemblies, require a patch on each side of the join. The wording check
 requires the same excess phrase from both recognizers. Compare scoring
 against the single and doubled text. Either witness can miss a real
 repetition or flag a legitimate one. Neither is a product gate.
+
+The whole-passage check uses two phone recognizers. Include the
+completed single-sound study and both voice panels. Omit
+`--fill-missing` to reconstruct the results with no model calls.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls doubles --source PRIVATE --fleurs DONE --sounds SOUNDS --voices MAIN --pitch PITCH --session NEW --fill-missing
+```
+
+For each decoded phone sequence compare one and two readings of the
+intended text. Consider all possible split points. Flag a track only
+when two copies save at least a quarter of the original phone count in
+unit edits, and both halves of every optimal split are at most half a
+script away. Keep both tracks separate. The control arms cover the
+earlier joins and two different voices per language on new text. Also
+compare against the full intended sequence of both passages. No join
+time enters the detector. Short, missing and oversized inputs abstain.
+This test targets a complete repeated reading. A partial repeat or
+unrelated extra speech can escape it. Neither threshold is calibrated.
 
 ### Check speaker identification and rejection
 
@@ -993,6 +1069,27 @@ Rivals recur across trials. The development target does not guarantee a
 population error rate. These speaker IDs, recordings and boundaries have
 no authority over product takes, cross-language similarity or perception.
 FLEURS lacks the speaker identities needed for this check.
+
+Test whether a high error count depends on the choice of recording or
+the number of alternatives. Use the same controls run and speaker
+session. This replays the complete original comparison. It uses no new
+models. Omit `--record` on replay.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls speakers --run RUN --gallery-from SPEAKERS --session NEW --record
+```
+
+For each query, take all available same-language rivals in its split.
+Compute the exact chance of a wrong acceptance for one, two, four or
+eight uniformly selected rivals without replacement. Average over
+queries. Repeat with the enrollment and query roles exchanged. Use
+the original calibration thresholds throughout. For the duration
+comparison keep only queries and enrollments with a complete four-second
+window and at least eight eligible alternatives. Compare full recordings
+on those queries before and after restricting the rivals. Compare the
+center windows using those same rivals. The results describe this
+sample. Duration, language, corpus and recording conditions can covary.
+Do not use these observations to fit another threshold.
 
 With a verified speaker session, test temporary speaker changes on
 anonymous controls. Use the same controls run. These private edits
@@ -1110,6 +1207,88 @@ on both files. Exclude phrases in the target. The minimum is six normalized
 characters in Chinese, Japanese and Korean, three words elsewhere.
 Shorter fragments, paraphrases and translation can escape this check.
 An overlap is a review lead, never proof that sound was copied.
+
+### Check sensitivity to different pronunciation conventions
+
+Use only the installed, locked eSpeak NG runtime with its
+[synchronous audio callback](https://github.com/espeak-ng/espeak-ng/blob/1.52.0/src/include/espeak-ng/speak_lib.h).
+No playback or product voices are created. Keep the artificial
+waveforms private and out of training. The first call makes controls,
+the second runs the two phone decoders and the third checks stored
+waveforms, results and calculations. A completed primary panel is required.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls regional --source PRIVATE --voices MAIN --session NEW --step prepare
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls regional --source PRIVATE --voices MAIN --session NEW --step score
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls regional --source PRIVATE --voices MAIN --session NEW --step report
+```
+
+The diagnostic contrasts US and British English, Latin American and
+European Spanish, and Brazilian and European Portuguese. For each
+language use the two accent passages from the primary panel and 18
+other calibration texts. Keep the same words at two rates for each
+configuration. Compare both phone sequences against both reading
+paths, preserving different R sounds. Identical paths abstain.
+
+For a passage to support the narrower comparison, both decoders must
+move toward the other path at both rates, by more than the largest
+shift caused by speed alone on that decoder. Check neutral against
+instructed Built-in speech and compare the two Design briefs. Separate
+agreement on the words from direction of movement. The dictionaries
+and artificial readings share a source and can embed the same errors.
+Regional models are broad proxies. They cannot establish an authentic
+accent or cover the other seven languages.
+
+### Compare Clone routes on fresh target passages
+
+This optional Mac follow-up tests a wording concern after the short-reference
+study. It uses only that study’s verified synthetic Korean and English voices.
+For each source, both profiles must already have a usable reference matching
+both recognizers. Reuse each identical recording with and without its text.
+Hold the target, seed and requested profile fixed when changing sources.
+The source language, source script and source recording change together.
+That comparison alone cannot isolate the effect of language.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls crossed --source PRIVATE --short SHORT --session NEW --step plan
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls crossed --source PRIVATE --short SHORT --session NEW --step collect
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls crossed --source PRIVATE --short SHORT --session NEW --step report
+```
+
+Use the same clean optimized CLI and host checks as the primary panel.
+Planning selects three other calibration passages in each of French,
+Italian, Korean and English. Exclude every script in the original panel,
+the short-reference panel and the pitch panel, plus reserved text.
+Collection generates and scores 96 requests. Use `--step score` only
+to recover a full verified render without completed scoring. Verify
+reference, transcript, seed, target, route and language on each delivery.
+Report missing pairs, both content directions and voice similarity changes
+together. A source-language label from one recognizer is a diagnostic
+lead. It cannot prove a switch, leak, accent or voice identity.
+
+### Check the specific reference and competing voices
+
+Compare the primary panel with the short-reference supplement. The
+first command records a new private analysis. Remove `--record` to
+verify every measurement without new generation or model execution.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls rivals --source PRIVATE --voices MAIN --short SHORT --session NEW --record
+```
+
+For each output, repeat the two-profile choice with all nine Built-in
+voices added as rivals in the reference language. Require the entire
+gallery. Compare the whole clip and four-second windows. Separately
+test whether other readings of the same brief group together across
+different scripts. A brief does not guarantee a distinct speaker.
+
+For requests shared by the two studies, keep the route, words, seed
+and target model fixed. Compare each output with both recordings from
+its Design profile. Compute the average of the two own-minus-alternate
+similarity margins. Report the assignment and whether each output
+individually favored its own recording. These comparisons share prompts
+and recordings. Do not infer a reference length effect, a listening
+preference or a real identity from the ranks.
 
 ## Choose the smallest audio check
 

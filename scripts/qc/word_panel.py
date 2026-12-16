@@ -158,7 +158,9 @@ def natural_check(lines: list, selected: list, detail: dict) -> dict:
 
 
 def analyze(layout: store.Layout, source: str, session: str, voices: str, base: str, prior: str, timing: str,
-            step: str, stage: str | None, *, text_session: str | None = None, recognize: bool = False) -> dict:
+            step: str, stage: str | None, *, text_session: str | None = None, recognize: bool = False,
+            compare_kana: bool = False) -> dict:
+    check(not compare_kana or (bool(text_session) and not recognize))
     check((text_session is None and not recognize) or (step == "report" and bool(text_session)
           and text_session not in (source, session, voices, base, prior, timing)))
     check(len({source, session, voices, base, prior, timing}) == 6 and
@@ -222,5 +224,7 @@ def analyze(layout: store.Layout, source: str, session: str, voices: str, base: 
             if text_session is not None:
                 from qc import word_panel_readings
                 return word_panel_readings.analyze_locked(layout, text_session, head, measurement, lines, files,
-                                                          tested, takes, measure=recognize)
+                                                          tested, takes, measure=recognize,
+                                                          kana_controls=clocks["measurements"]["scores"]
+                                                          if compare_kana else None)
         return summary

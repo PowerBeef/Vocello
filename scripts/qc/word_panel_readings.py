@@ -69,7 +69,8 @@ def _follow(cache: Cache, take: dict, raw: dict, samples: np.ndarray, rate: int,
             "repeat": recurrence.lexical(take, len(samples)/rate, raw)}
 
 
-def _reading(cache: Cache, draw: dict, take: dict, ids: dict, control: dict | None = None) -> dict:
+def _reading(cache: Cache, draw: dict, take: dict, ids: dict, control: dict | None = None,
+             kana: dict | None = None) -> dict:
     check(take["control"] is True and take["language"] == draw["language"]
           and store.audio_sha256(take["audio"]) == take["audioSHA256"])
     samples, rate = features.read_wav(take["audio"])
@@ -86,6 +87,11 @@ def _reading(cache: Cache, draw: dict, take: dict, ids: dict, control: dict | No
             "content": content, "signature": identity(pair) if valid else None,
             "units": len(target), "recognized": [len(s) for s in pair] if valid else None,
             "edits": [screen.edit_distance(target, s) for s in pair] if valid else None}
+    if kana is not None and language == "japanese":
+        from qc import word_panel_kana
+        key = (control if control is not None else draw)["name"]
+        check(key not in kana)
+        kana[key] = draw["text"], word_panel_kana.transcripts(output, body)
     if control is not None:
         return {**body, "cell": "natural", "speaker": control["speaker"],
                 "recordedLabel": control["label"]}
@@ -139,7 +145,8 @@ def summarize(natural: dict, generated: dict, tested: list) -> dict:
 
 
 def analyze_locked(layout: store.Layout, session: str, head: str, previous: dict, lines: list, files: list,
-                   tested: list, takes: dict, *, measure: bool) -> dict:
+                   tested: list, takes: dict, *, measure: bool, kana_controls: dict | None = None) -> dict:
+    check(not measure or kana_controls is None)
     dest = multimodal.session_dir(layout, session)
     path = dest / "readings.json"
     check(path.absolute() == path.resolve() and (not dest.exists() if measure else path.is_file()))
@@ -158,8 +165,10 @@ def analyze_locked(layout: store.Layout, session: str, head: str, previous: dict
     else:
         work = {}
     ids = detectors.load_config(layout)["models"]
-    natural = {k: _reading(cache, draw, t, ids, r) for k, (r, draw, t) in selected.items()}
-    generated = {d["name"]: _reading(cache, d, takes[d["name"]], ids) for d in tested if d["name"] in takes}
+    kana: dict | None = {} if kana_controls is not None else None
+    natural = {k: _reading(cache, draw, t, ids, r, kana) for k, (r, draw, t) in selected.items()}
+    generated = {d["name"]: _reading(cache, d, takes[d["name"]], ids, kana=kana)
+                 for d in tested if d["name"] in takes}
     delivered = {r["name"]: r["content"] for r in previous["items"] if r["outcome"] == "generated"}
     check(delivered == {k: v["content"] for k, v in generated.items()})
     summary = summarize(natural, generated, tested)
@@ -169,4 +178,7 @@ def analyze_locked(layout: store.Layout, session: str, head: str, previous: dict
         store.write_json_atomic(path, {"commit": head, "analysis": record, "work": work})
     else:
         check(identity(store.read_json(path)["analysis"]) == identity(record))
+        if kana is not None and kana_controls is not None:
+            from qc import word_panel_kana
+            return word_panel_kana.compare(layout, record, kana, kana_controls, previous["evidence"]["scores"])
     return summary

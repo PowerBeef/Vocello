@@ -1,10 +1,10 @@
 """A failed exact transcript is still visible when natural speech shows the same reading."""
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 
-from qc import word_panel as panel, word_panel_readings as reader
+from qc import word_panel as panel, word_panel_kana as kana, word_panel_readings as reader
 from qc.review_contract import MultimodalError
 
 
@@ -65,3 +65,52 @@ class NaturalReadingTests(TestCase):
             with self.assertRaises(MultimodalError):
                 panel.analyze(Mock(), "src", "panel", "voice", "pub", "prior", "clock", step, None,
                               text_session=dest, recognize=measure)
+
+
+class JapaneseReadingTests(TestCase):
+    def test_conversion_is_only_for_a_separate_verified_replay(self):
+        for step, dest, measure in (("plan", "x", False), ("report", None, False), ("report", "x", True)):
+            with self.assertRaises(MultimodalError):
+                panel.analyze(Mock(), "src", "panel", "voice", "pub", "prior", "clock", step, None,
+                              text_session=dest, recognize=measure, compare_kana=True)
+
+    def test_both_languages_must_support_a_reading(self):
+        one = {"language": "japanese", "text": "fixture"}
+        output: dict[str, dict] = {"asrA": one, "asrB": one.copy()}
+        self.assertEqual(kana.transcripts(output, record(1)), ["fixture", "fixture"])
+        output["asrB"]["languageWindows"] = [{"language": "english"}]
+        self.assertEqual(kana.transcripts(output, record(1)), [])
+        self.assertEqual(kana.transcripts({}, record(1, signature=None)), [])
+
+    @patch("qc.bridge_japanese._readings")
+    def test_kana_can_collapse_both_sentences_without_changing_script_or_accent_status(self, read):
+        data = {"natural": {"a": record(1, 1), "b": record(1, 2)},
+                "generated": {"c": {"language": "japanese", "label": 1, "pair": "one",
+                                    "content": "dualExact", "cell": "design"}}}
+        probes = {"a": ("first", ["x", "y"]), "b": ("second", ["y", "x"]), "c": ("first", [])}
+        predictions = {k: {"label": label, "estimated": {"eligible": 3, "predicted": label}}
+                       for k, label in (("a", 1), ("b", 2), ("c", 1))}
+        read.return_value = {"reader": kana.JAPANESE_READER, "rates": [{"kana": 0.}] * 5}
+        result = kana.compare(Mock(), data, probes, predictions, predictions)
+        self.assertNotIn("first", str(result))
+        self.assertEqual(result["sameKana"], 1)
+        self.assertEqual(result["natural"]["pairs"], {"complete": 1, "kana": 1, "kanaAndBothVotes": 1})
+        self.assertEqual(result["natural"]["severeWritten"], {"bothExact": 2})
+        self.assertEqual(result["generated"]["pairs"], {"unpaired": 1})
+        self.assertEqual(result["generated"]["kana"], {"unavailable": 1})
+        self.assertTrue(result["neverGates"])
+        self.assertEqual(result["pronunciation"], "NOT_ASSESSED")
+        self.assertEqual(data["natural"]["a"]["content"], "dualSevere")
+        for invalid in (float("nan"), True, -1.):
+            read.return_value["rates"][-1] = {"kana": invalid}
+            with self.assertRaises(MultimodalError):
+                kana.compare(Mock(), data, probes, predictions, predictions)
+
+    def test_pair_counts_never_link_different_speakers_or_routes(self):
+        rows: list[dict] = [dict(record(i, i), vote="expected", kana="bothExact") for i in (1, 2)]
+        self.assertEqual(kana._summary(rows)["pairs"], {"unpaired": 2})
+        rows[1].update(speaker=1, recordedLabel=1)
+        self.assertEqual(kana._summary(rows)["pairs"], {"changedLabel": 1})
+        for values, answer in (([0., None], "unavailable"), ([0., .4], "oneExact"),
+                               ([.1, .7], "bothEdited"), ([.5, 2.], "bothLarge")):
+            self.assertEqual(kana._score(values), answer)

@@ -533,7 +533,8 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 from qc import word_panel
                 result = word_panel.analyze(layout, args.source, args.session, args.voices, args.controls,
                                              args.abx, args.timing, args.step, args.stage,
-                                             text_session=args.text_session, recognize=args.recognize_controls)
+                                             text_session=args.text_session, recognize=args.recognize_controls,
+                                             compare_kana=args.compare_kana)
             elif args.action == "prosodic":
                 from qc import prosodic_controls
                 result = prosodic_controls.analyze(layout, args.source, args.session, args.step,
@@ -969,6 +970,7 @@ def build_parser() -> argparse.ArgumentParser:
     words.add_argument("--stage", choices=("voices", "reuse"), help="only for collection or interrupted scoring")
     words.add_argument("--text-session", help="check recognizer agreement on recorded readings of the same sentences")
     words.add_argument("--recognize-controls", action="store_true", help="score the selected public readings locally")
+    words.add_argument("--compare-kana", action="store_true", help="check Japanese spelling on a text replay")
     prosody = control_actions.add_parser("prosodic", help="verified Japanese and English lexical contrasts")
     prosody.add_argument("--source", required=True, help="approved private directory with the two pinned tables")
     prosody.add_argument("--session", required=True)

@@ -1514,6 +1514,21 @@ count. Report the original exactness and large discrepancies alongside
 this comparison. A recurring spelling can still be wrong. The study
 does not excuse discrepancies or change eligibility.
 
+On a completed text replay, check how often the Japanese dictionary
+maps the two written prompts to identical kana. Use the same reader
+on both recognizers' transcripts, with the [locked ONNX runtime](qc.md#sound-level-transcript-scoring).
+
+```sh
+vocello_marked_word_study --step report --text-session CHECK --compare-kana
+```
+
+The report separates exact script and dictionary matches. Both
+recognizers must supply usable Japanese output for a kana comparison.
+Keep large discrepancies visible even when spellings converge. Count
+pairs within the same speaker or generation path. Check the two
+acoustic preferences separately. Dictionary conversion cannot resolve
+pitch accent, prove that a word was spoken or validate a homophone.
+
 For each generated take, also report complete 20 ms frame levels
 at −60, −50 and −40 dBFS. Compare the longest quiet interval with
 the earlier [single addition](#locate-a-possible-addition),

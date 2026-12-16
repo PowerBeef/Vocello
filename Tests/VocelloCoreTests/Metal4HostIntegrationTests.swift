@@ -1868,7 +1868,9 @@ for index, row in enumerate(rows):
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         try encoder.encode(rows).write(to: root.appendingPathComponent("transitions.json"), options: .atomic)
-        try verifyMergeValidation(cache: cache)
+        try verifyTokenizerTables(
+            cache: cache, source: root.appendingPathComponent("models/Qwen3-TTS-12Hz-1.7B-CustomVoice-hybrid-attn")
+        )
     }
 
     private func splitLegacyMerge(_ line: String) -> Bool {
@@ -1891,8 +1893,20 @@ for index, row in enumerate(rows):
         XCTAssertFalse(Metal4TokenizerLoader.validLegacyMerge("a\u{a0}b"))
     }
 
-    /// Replay the exact installed table after measuring transitions.
-    private func verifyMergeValidation(cache: URL) throws {
+    /// Swift string equality alone would miss a change in Unicode normalization.
+    private func verifyVocabulary(_ model: [String: Any], source: Data) throws {
+        let original = try XCTUnwrap(try JSONSerialization.jsonObject(with: source) as? [String: Int])
+        let derived = try XCTUnwrap(model["vocab"] as? [String: Int])
+        XCTAssertEqual(derived.count, original.count)
+        XCTAssertTrue(original.allSatisfy { key, id in
+            guard let index = derived.index(forKey: key) else { return false }
+            let entry = derived[index]
+            return entry.value == id && entry.key.utf8.elementsEqual(key.utf8)
+        })
+    }
+
+    /// Replay both installed tables independently after measuring transitions.
+    private func verifyTokenizerTables(cache: URL, source: URL) throws {
         let folder = cache.appendingPathComponent("metal4_tokenizers", isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" }
@@ -1900,8 +1914,13 @@ for index, row in enumerate(rows):
         XCTAssertEqual(files.count, 1)
         let json = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
         let model = try XCTUnwrap((json as? [String: Any])?["model"] as? [String: Any])
+        try verifyVocabulary(model, source: Data(contentsOf: source.appendingPathComponent("vocab.json")))
+        let expected = try String(contentsOf: source.appendingPathComponent("merges.txt"), encoding: .utf8)
+            .components(separatedBy: .newlines)
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
         let lines = try XCTUnwrap(model["merges"] as? [String])
         XCTAssertGreaterThan(lines.count, 100_000)
+        XCTAssertTrue(lines.elementsEqual(expected) { $0.utf8.elementsEqual($1.utf8) })
         XCTAssertTrue(lines.allSatisfy { Metal4TokenizerLoader.validLegacyMerge($0) == splitLegacyMerge($0) })
     }
 
@@ -2060,9 +2079,10 @@ for index, row in enumerate(rows):
         try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let vocabJSON = """
-        {"h":0,"e":1,"l":2,"o":3,"he":4,"ll":5,"hel":6,"hell":7,"hello":8,"<|im_start|>":9}
-        """
+        let vocabJSON = #"""
+        {"h":0,"e":1,"l":2,"o":3,"he":4,"ll":5,"hel":6,"hell":7,"hello":8,"<|im_start|>":9,
+         "e\u0301":10,"\u754c":11,"\ud83d\ude03":12,"a\"b":13,"c\\d":14}
+        """#
         let mergesTxt = "#version: 0.2\nh e\nl l\nhe ll\nhell o\n"
         let configJSON = """
         {"tokenizer_class":"Qwen2Tokenizer","added_tokens_decoder":{"9":{"content":"<|im_start|>","special":true}}}
@@ -2103,7 +2123,7 @@ for index, row in enumerate(rows):
         var invalidObject = try XCTUnwrap(try JSONSerialization.jsonObject(with: original) as? [String: Any])
         var model = try XCTUnwrap(invalidObject["model"] as? [String: Any])
         XCTAssertEqual(model["merges"] as? [String], ["h e", "l l", "he ll", "hell o"])
-        XCTAssertEqual(model["vocab"] as? [String: Int], try JSONSerialization.jsonObject(with: Data(vocabJSON.utf8)) as? [String: Int])
+        try verifyVocabulary(model, source: Data(vocabJSON.utf8))
         XCTAssertTrue(model["unk_token"] is NSNull)
         XCTAssertTrue(invalidObject["normalizer"] is NSNull)
         let split = try XCTUnwrap(invalidObject["pre_tokenizer"] as? [String: Any])
@@ -2197,6 +2217,27 @@ for index, row in enumerate(rows):
 
         let encoded = tokenizer.encode(text: "hello")
         XCTAssertEqual(encoded, [8])
+    }
+
+    func testMetal4TokenizerRejectsInvalidVocabularyBeforeCachePublication() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        let cache = root.appendingPathComponent("cache", isDirectory: true)
+        try Data(#"{"tokenizer_class":"Qwen2Tokenizer"}"#.utf8)
+            .write(to: root.appendingPathComponent("tokenizer_config.json"))
+        try Data("a b\n".utf8).write(to: root.appendingPathComponent("merges.txt"))
+        for input in [#"{"a":"1"}"#, #"{"a":true}"#, #"{"a":0.5}"#, #"{"a":null}"#, "[]", "{"] {
+            try Data(input.utf8).write(to: root.appendingPathComponent("vocab.json"))
+            do {
+                _ = try await Metal4TokenizerLoader.load(fromModelDirectory: root, cacheDirectory: cache)
+                XCTFail("A malformed vocabulary must not be loaded")
+            } catch MLXTTSEngineError.modelUnavailable {
+                let folder = cache.appendingPathComponent("metal4_tokenizers")
+                XCTAssertTrue(try fm.contentsOfDirectory(atPath: folder.path).isEmpty)
+            }
+        }
     }
 
     func testMetal4TokenizerSnapshotSurvivesAConcurrentCacheReplacement() throws {

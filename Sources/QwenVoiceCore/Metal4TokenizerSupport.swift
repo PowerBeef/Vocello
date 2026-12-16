@@ -200,7 +200,9 @@ enum Metal4TokenizerLoader {
             return (cachedURL, true, Identity(source: stem, encoded: checksum))
         }
 
-        guard let vocabDict = try JSONSerialization.jsonObject(with: vocabData) as? [String: Int] else {
+        // On a miss, decode IDs directly. Bridging the entire Qwen vocabulary
+        // through NSDictionary and NSNumber adds work to the first request.
+        guard let vocabDict = try? JSONDecoder().decode([String: Int].self, from: vocabData) else {
             throw MLXTTSEngineError.modelUnavailable("Invalid vocab.json format in model directory.")
         }
         guard let mergesText = String(data: mergesData, encoding: .utf8) else {

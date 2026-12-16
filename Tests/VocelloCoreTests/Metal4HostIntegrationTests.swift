@@ -1311,6 +1311,7 @@ for index, row in enumerate(rows):
         XCTAssertEqual(prod.referenceTrailingSilenceSamples, 0)
         XCTAssertTrue(prod.primeCloneDecoder)
         XCTAssertTrue(prod.iclTargetSpaceOnlyBeforeSpacedScripts)
+        XCTAssertFalse(prod.deferCloneTarget)
 
         // Without QWENVOICE_DEBUG=1, all A/B knobs stay inert at production defaults.
         let unGated = Metal4GenerationBridge.ReferenceParityOptions.resolved(environment: [
@@ -1321,6 +1322,7 @@ for index, row in enumerate(rows):
             "QWENVOICE_REFERENCE_PADDING": "half-second",
             "QWENVOICE_CLONE_DECODER_HISTORY": "cold",
             "QWENVOICE_ICL_TARGET_SPACE": "every-target",
+            "QWENVOICE_ICL_LAYOUT": "deferred",
         ])
         XCTAssertEqual(unGated, .production)
 
@@ -1333,6 +1335,7 @@ for index, row in enumerate(rows):
             "QWENVOICE_REFERENCE_PADDING": "half-second",
             "QWENVOICE_CLONE_DECODER_HISTORY": "cold",
             "QWENVOICE_ICL_TARGET_SPACE": "every-target",
+            "QWENVOICE_ICL_LAYOUT": "deferred",
         ])
         XCTAssertEqual(ab.mimiDecoderSlidingWindow, 72)
         XCTAssertFalse(ab.mimiDecoderDerivedFP16Cache)
@@ -1341,6 +1344,10 @@ for index, row in enumerate(rows):
         XCTAssertEqual(ab.referenceTrailingSilenceSamples, 12_000)
         XCTAssertFalse(ab.primeCloneDecoder)
         XCTAssertFalse(ab.iclTargetSpaceOnlyBeforeSpacedScripts)
+        XCTAssertTrue(ab.deferCloneTarget)
+        XCTAssertEqual(Metal4GenerationBridge.ReferenceParityOptions.resolved(environment: [
+            "QWENVOICE_DEBUG": "1", "QWENVOICE_ICL_LAYOUT": "unknown",
+        ]), .production)
 
         // Unrecognized values for QWENVOICE_MIMI_DECODER_WEIGHTS stay at the adopted derived FP16 cache default.
         let bogusMimi = Metal4GenerationBridge.ReferenceParityOptions.resolved(environment: [

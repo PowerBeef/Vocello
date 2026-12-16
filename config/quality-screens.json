@@ -3,6 +3,15 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "french-deferred": {
+      "name": "french-deferred",
+      "version": 1,
+      "recorded": "2026-12-16",
+      "driver": "qc controls reading --deferred",
+      "question": "Can starting the target text at the final reference frame or later preserve the speaker while recovering French words?",
+      "controls": "Reuse the registered french-clone panel, self-test and independent noise floor. Reproduce all 64 controls first. Keep all 32 audio-only controls identical. For each transcript-backed request preserve the reference digest and frames, target token count, input, seed and finish. Require the deferred override digest, a changed prompt and ten more prefill rows than reference frames.",
+      "decision": "Apply the french-clone wording and identity criteria separately by source. Also require all 16 matched transcript-backed scores on each speaker model per language with median loss at most 0.02. Retain refusals. No production decision."
+    },
     "french-boundary": {
       "name": "french-boundary",
       "version": 1,

@@ -142,6 +142,8 @@ public final class Metal4Qwen3Synthesizer {
         public let laterChunkFrames: Int
         public let primeCloneDecoder: Bool
         public let iclTargetSpaceOnlyBeforeSpacedScripts: Bool
+        /// Independent of audio streaming and the Built-in and Design text modes.
+        public let deferCloneTarget: Bool
         public let applyWatermark: Bool
 
         public init(
@@ -160,6 +162,7 @@ public final class Metal4Qwen3Synthesizer {
             laterChunkFrames: Int = 8,
             primeCloneDecoder: Bool = true,
             iclTargetSpaceOnlyBeforeSpacedScripts: Bool = true,
+            deferCloneTarget: Bool = false,
             applyWatermark: Bool = false
         ) {
             self.text = text
@@ -177,6 +180,7 @@ public final class Metal4Qwen3Synthesizer {
             self.laterChunkFrames = laterChunkFrames
             self.primeCloneDecoder = primeCloneDecoder
             self.iclTargetSpaceOnlyBeforeSpacedScripts = iclTargetSpaceOnlyBeforeSpacedScripts
+            self.deferCloneTarget = deferCloneTarget
             self.applyWatermark = applyWatermark
         }
     }
@@ -1345,7 +1349,8 @@ public final class Metal4Qwen3Synthesizer {
                 text: request.text,
                 language: request.language,
                 prompt: prompt,
-                iclTargetSpaceOnlyBeforeSpacedScripts: request.iclTargetSpaceOnlyBeforeSpacedScripts
+                iclTargetSpaceOnlyBeforeSpacedScripts: request.iclTargetSpaceOnlyBeforeSpacedScripts,
+                deferCloneTarget: request.deferCloneTarget
             )
         }
     }

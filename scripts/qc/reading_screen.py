@@ -67,7 +67,8 @@ def _bindings(directory: Path, draws: list[dict], outcomes: dict, overrides: dic
 
 
 def _arm(layout: store.Layout, folder: Path, head: str, bundle: dict, originals: dict, name: str,
-         *, create: bool, replay: dict, control: dict | None = None, padding: bool = False) -> dict:
+         *, create: bool, replay: dict, control: dict | None = None, padding: bool = False,
+         deferred: bool = False) -> dict:
     plan, pins = bundle["plan"], bundle["pins"]
     directory = folder / (folder.name + "-" + name)
     target = directory / "analysis.json"
@@ -78,7 +79,7 @@ def _arm(layout: store.Layout, folder: Path, head: str, bundle: dict, originals:
     overrides = {}
     if name in ("candidate", "control"):
         # The original native layout probe is retired. Never regenerate it.
-        check(not create or padding)
+        check(not (padding and deferred) and (not create or padding or deferred))
         pins = _pins(layout, head, plan["rule"]) if create else store.read_json(target)["pins"]
         check(pins["machine"] == bundle["pins"]["machine"]
               and pins["build"]["shadersSHA256"] == bundle["pins"]["build"]["shadersSHA256"]
@@ -86,7 +87,8 @@ def _arm(layout: store.Layout, folder: Path, head: str, bundle: dict, originals:
         overrides = french_layout.TRACE
         if name == "candidate":
             check(control is not None and pins == control["pins"])
-            overrides = overrides | (french_layout.PADDING if padding else french_layout.ALTERNATE)
+            probe = french_layout.PADDING if padding else french_layout.ALTERNATE
+            overrides = overrides | (french_layout.DEFERRED if deferred else probe)
     if create:
         check(_pins(layout, head, plan["rule"]) == pins)
         directory.mkdir(mode=0o700, exist_ok=False)
@@ -140,17 +142,21 @@ def compare(rule: dict, arms: dict) -> dict:
 
 
 def analyze(layout: store.Layout, source: str, short: str, session: str, step: str, *,
-            verify: str | None = None, record: bool = False, padding: str | None = None) -> dict:
+            verify: str | None = None, record: bool = False, padding: str | None = None,
+            deferred: str | None = None) -> dict:
     folder = multimodal.session_dir(layout, session)
     path = folder / "plan.json"
-    check(step in ("plan", *ARMS, "report", "compare", "padding")
+    check(step in ("plan", *ARMS, "report", "compare", "padding", "deferred")
           and path.absolute() == path.resolve() and session != short)
     rule = store.read_json(layout.root / "config/quality-screens.json")["diagnostics"]["french-clone"]
     check(rule["recorded"] and rule["requiresSelfTest"] is True and rule["seedSet"] != rule["noiseSeedSet"])
     reading = step in ("report", "compare")
-    if padding is not None or step == "padding":
-        check(bool(padding) and padding not in (short, session, source, verify) and step in ("compare", "padding"))
-        check((step == "padding" and verify is None) or (step == "compare" and bool(verify)))
+    check(padding is None or deferred is None)
+    trial_name = padding if padding is not None else deferred
+    if trial_name is not None or step in ("padding", "deferred"):
+        collection = "padding" if padding is not None else "deferred"
+        check(bool(trial_name) and trial_name not in (short, session, source, verify))
+        check((step == collection and verify is None) or (step == "compare" and bool(verify)))
     check((verify is None and not record) or (bool(verify) and reading and verify not in (short, session)))
     with locked(layout, operation="cache-only" if reading and not record else "voice-matrix") as head:
         saved = store.read_json(path) if step != "plan" else None
@@ -171,25 +177,26 @@ def analyze(layout: store.Layout, source: str, short: str, session: str, step: s
             if name == step:
                 break
         result = compare(rule, arms)
-        if step in ("compare", "padding"):
+        if step in ("compare", "padding", "deferred"):
             check(result["floor"]["investigate"])
-            trial, create = folder, step == "padding"
-            if padding:
-                trial = multimodal.session_dir(layout, padding)
-                policy = store.read_json(screen.CONFIG)["diagnostics"]["french-boundary"]
+            trial, create = folder, step != "compare"
+            if trial_name:
+                trial = multimodal.session_dir(layout, trial_name)
+                key = "french-deferred" if deferred else "french-boundary"
+                policy = store.read_json(screen.CONFIG)["diagnostics"][key]
                 check(policy["recorded"] and trial.resolve() == trial.absolute())
                 saved = {**saved, "boundary": policy, "parent": session}
                 if create:
                     trial.mkdir(mode=0o700, exist_ok=False)
             control = _arm(layout, trial, head, saved, originals, "control", create=create, replay=replay,
-                           padding=bool(padding))
+                           padding=bool(padding), deferred=bool(deferred))
             check(french_layout.control_matches(arms["base"]["bindings"], control["bindings"]))
             arms["control"] = control
             arms["candidate"] = _arm(layout, trial, head, saved, originals, "candidate", create=create, replay=replay,
-                                     control=control, padding=bool(padding))
+                                     control=control, padding=bool(padding), deferred=bool(deferred))
             result = compare(rule, arms)
             result["layout"] = french_layout.evaluate(rule, plan["draws"], arms, result["floor"], padding=bool(padding))
-            if padding:
+            if trial_name:
                 result["layout"]["investigateFurther"] = False
                 result["requiresWitness"] = True
             replay.pop("noise")
@@ -197,8 +204,8 @@ def analyze(layout: store.Layout, source: str, short: str, session: str, step: s
             from qc import french_checks
             check(all(not run["errors"] and not run["runnerFailures"] for run in result["runs"].values()))
             result["witness"] = french_checks.analyze(layout, source, session, verify, replay, head,
-                                                      create=record, trial=padding)
-            if padding:
+                                                      create=record, trial=trial_name)
+            if trial_name:
                 result["layout"] = french_layout.include_witness(result["layout"], result["witness"], rule)
                 result["requiresWitness"] = False
         return result

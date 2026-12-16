@@ -1,4 +1,4 @@
-"""Verify the archived Mac layout and the distinct reference-padding probe."""
+"""Verify Mac Clone layouts and the separate reference-padding probe."""
 from __future__ import annotations
 
 import hashlib
@@ -9,6 +9,7 @@ from qc import voice_measure, voice_plan
 from qc.speech_cache import check
 
 ALTERNATE = {"QWENVOICE_ICL_LAYOUT": "interleaved"}
+DEFERRED = {"QWENVOICE_ICL_LAYOUT": "deferred"}
 PADDING = {"QWENVOICE_REFERENCE_PADDING": "half-second"}
 TRACE = {screen.parity.SWITCH: "1"}
 

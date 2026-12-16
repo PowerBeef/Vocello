@@ -80,6 +80,17 @@ class FrenchLayoutTests(unittest.TestCase):
             with self.assertRaises(MultimodalError):
                 reading_screen.analyze(store.Layout(), "s", "short", "control", step, padding=padding, verify=verify)
 
+    def test_deferred_sessions_cannot_relabel_another_trial_or_omit_the_witness(self):
+        for step, padding, deferred, verify in (
+            ("deferred", None, None, None), ("padding", None, "d", None),
+            ("deferred", "p", None, None), ("compare", "p", "d", "v"),
+            ("compare", None, "d", None), ("compare", None, "d", "d"),
+            ("report", None, "d", "v"), ("compare", None, "control", "v"),
+        ):
+            with self.assertRaises(MultimodalError):
+                reading_screen.analyze(store.Layout(), "s", "short", "control", step,
+                                       padding=padding, deferred=deferred, verify=verify)
+
     def test_archived_arms_cannot_generate(self):
         bundle = {"plan": {"draws": [], "picks": {}}, "pins": {}}
         with tempfile.TemporaryDirectory() as directory:

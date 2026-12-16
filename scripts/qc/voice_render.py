@@ -119,8 +119,9 @@ def render(layout: store.Layout, folder: Path, stage: str, draws: list[dict], he
         trace = {screen.parity.SWITCH: "1"}
         trailing = trace | {"QWENVOICE_FULL_TEXT_CONDITIONING": "off"}
         padding = trace | {"QWENVOICE_REFERENCE_PADDING": "half-second"}
-        check(diagnostics in ({}, trace, trailing, padding))
-        if diagnostics == padding:
+        deferred = trace | {"QWENVOICE_ICL_LAYOUT": "deferred"}
+        check(diagnostics in ({}, trace, trailing, padding, deferred))
+        if diagnostics in (padding, deferred):
             check(stage == "reuse" and len(picks) == 64 and len(references) == 4 and
                   all(r["mode"] == "clone" and r["language"] == "french" for r in draws if r["stage"] == stage))
         if diagnostics == trailing:

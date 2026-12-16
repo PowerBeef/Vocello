@@ -18,6 +18,9 @@ sourceOfTruth:
   - scripts/qc/review_coverage.py
   - scripts/qc/input_report.py
   - scripts/qc/long_phones.py
+  - scripts/qc/fleurs.py
+  - scripts/qc/delivery.py
+  - scripts/qc/instruments.py
   - scripts/qc/review_panel.py
   - scripts/qc/listen.py
   - scripts/qc/listener/index.html
@@ -705,6 +708,54 @@ Keep original errors and the whole-file gate. Overlap, whole controls and
 the joint transcript and terminal checks can locate problems. They cannot
 qualify pronunciation, a join or a delivered file. A zero command exit
 only means the diagnostic ran.
+
+### Check the pitch instruments
+
+After checking the host and workers, run the first command once. The
+second command only replays a completed local session.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls instruments --session NEW --fill-missing
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls instruments --session NEW
+```
+
+The 63 signals include five known pitch shapes, three development and
+three check registers, challenging spectra and negative controls. Count
+missed voicing, octave errors and abstentions separately. A pitch estimate
+supported by both models and waveform periodicity can still be wrong.
+The contour names describe movement inside a known interval. Lexical
+tone, perceived delivery and a regional accent require separate evidence.
+The local packing measure counts vowel-bearing events on a sliding time
+grid. A count depends on the recognizer and its phone inventory.
+
+### Characterize Japanese and Russian controls
+
+For an approved, local copy of [Google FLEURS](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd)
+([Conneau et al.](https://arxiv.org/abs/2205.12446), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)),
+retain the original train and test TSVs and audio archives under
+`build/private/qc/SOURCE/fleurs/data/{ja_jp,ru_ru}`. Keep the upstream
+subdirectory layout. These commands do not download anything.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls fleurs --source SOURCE --session NEW --step prepare
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls fleurs --source SOURCE --session NEW --step score
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls fleurs --source SOURCE --session NEW --step report
+```
+
+This is a separate one-time characterization. Keep it out of everyday
+checks and out of training. Preparation checks both file hashes per split
+and keeps 160 distinct sentences per language and split, excluding overlap
+with the prospective text frame. The local subset preserves original WAV
+bytes and text. The score step runs both ASRs, the reading converter,
+both phone models and both pitch models. The report separates fully
+measured rows from rows where only some features can contribute.
+
+The source documentation separates training speakers from test speakers.
+Sentence IDs cannot supply speaker counts. Treat metadata imbalance and
+repeated speakers as limitations. The exploratory reference uses only the
+training split. Test alerts on nominally clean speech do not establish
+error sensitivity or justify promotion. The dedicated lane cannot be
+fed to the regular speaker calibration. Keep thresholds and labels intact.
 
 ## Choose the smallest audio check
 

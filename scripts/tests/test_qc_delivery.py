@@ -1,0 +1,74 @@
+"""Distinguish local contrasts from aggregate, missing and unsupported measurements."""
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy as np
+
+from qc import delivery as d, instruments as i, pitch
+from qc.review_contract import MultimodalError
+
+
+class DeliveryTests(unittest.TestCase):
+    def test_every_declared_contour_has_the_intended_direction_and_finite_support(self):
+        t = np.arange(240) * d.STEP
+        for shape in i.SHAPES:
+            with self.subTest(shape=shape):
+                clean = i.truth(shape, 95, t)
+                self.assertEqual(d.contour(pitch.Track(.01, clean), .12, 2.28)["shape"], shape)
+                clean[84:156] = np.nan  # both endpoints voiced, center absent
+                self.assertEqual(d.contour(pitch.Track(.01, clean), .12, 2.28)["shape"], d.UNAVAILABLE)
+        self.assertEqual(d.contour(pitch.Track(.01, t), .01, 9.)["shape"], d.UNAVAILABLE)
+
+    def test_periodicity_must_corroborate_both_trackers(self):
+        samples = i._signal("level", 150, "development")
+        reported = {"pitchA": pitch_map(150), "pitchB": pitch_map(150)}
+        track, info = d.supported_pitch(samples, i.RATE, reported)
+        self.assertGreater(info["supported"], 200)
+        self.assertEqual(d.contour(track, .12, 2.28)["shape"], "level")
+        reported["pitchB"] = pitch_map(300)
+        _, disagreement = d.supported_pitch(samples, i.RATE, reported)
+        self.assertEqual(disagreement["pairOctaves"], 240)
+        self.assertEqual(disagreement["supported"], 0)
+        reported["pitchA"] = pitch_map(300)
+        _, witness = d.supported_pitch(samples, i.RATE, reported)
+        self.assertGreater(witness["witnessOctaves"], 200)
+        self.assertEqual(witness["supported"], 0)
+        with self.assertRaises(ValueError):
+            d.supported_pitch(samples[:-8000], i.RATE, reported)
+
+    def test_same_rate_different_local_packing_and_quiet_interval(self):
+        ordinary = d.local_density([(n + .5) / 5 for n in range(20)], 4.)
+        burst = d.local_density([(n + .5) / 10 for n in range(20)], 4.)
+        self.assertEqual(ordinary["elapsedRate"], burst["elapsedRate"])
+        self.assertEqual(burst["fastestRate"], 2 * ordinary["fastestRate"])
+        self.assertEqual(burst["slowestRate"], 0)
+        self.assertFalse(d.packing({}, 3.)["available"])
+        with self.assertRaises(ValueError):
+            d.local_density([0, .4, .4, 1.2], 2.)
+
+    def test_targets_keep_raw_marks_and_only_compare_representable_alternatives(self):
+        for left, right in (("i", "iː"), ("ɹ", "ʁ"), ("a1", "a2"), ("ˈai", "aˈi"), ("ɾ", "r")):
+            vocab = {left, right}
+            self.assertEqual(d.contrast([left], [[left]], [[right]], vocab), "target")
+            self.assertEqual(d.contrast([right], [[left]], [[right]], vocab), "alternative")
+            self.assertEqual(d.contrast([left], [[left]], [[right]], {left}), d.UNAVAILABLE)
+        self.assertEqual(d.contrast(["s"], [["θ"], ["s"]], [["ʃ"]], {"s", "θ", "ʃ"}), "target")
+        self.assertEqual(d.contrast(["i1"], [["i1"]], [["i2"]], {"a2", "i1"}), d.UNAVAILABLE)
+        self.assertEqual(d.contrast(["ã"], [["ã"]], [["a"]], {"a", "̃"}), "target")
+        with self.assertRaises(ValueError):
+            d.contrast(["a"], [["a"]], [["a"]], {"a"})
+
+    def test_probe_set_reopens_exact_audio_and_rejects_changes(self):
+        with tempfile.TemporaryDirectory() as root:
+            examples = i._examples(Path(root), create=True)
+            self.assertEqual(len(examples), 63)
+            self.assertEqual(examples, i._examples(Path(root), create=False))
+            changed = Path(examples[0]["audio"])
+            changed.write_bytes(Path(examples[-1]["audio"]).read_bytes())
+            with self.assertRaises(MultimodalError):
+                i._examples(Path(root), create=False)
+
+
+def pitch_map(hz):
+    return {"hopSeconds": .01, "f0Hz": [hz] * 240}

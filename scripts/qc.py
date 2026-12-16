@@ -5,7 +5,7 @@
     python3 scripts/qc.py runtimes setup|verify
     python3 scripts/qc.py label sample|serve|export
     python3 scripts/qc.py run | gate | report | queue | listen | calibrate | fit | eval | norms
-    python3 scripts/qc.py controls build|report
+    python3 scripts/qc.py controls build|report|fleurs|instruments
     python3 scripts/qc.py confirm next|record
     python3 scripts/qc.py language-bench takes|evidence
     python3 scripts/qc.py multimodal coverage|review-cost|reserve-text|ballots|panel|bridge|bridge-panel|render-bridge|score-bridge|phonemes|segments|korean-block|korean-content|long-phones|korean-sections|korean-rejoin|korean-panel|speech-trace|text-influence|japanese-timing|japanese-pitch|speech-dynamics|clone-contrasts|clone-isolation|clone-speaker|clone-identity|review-shortcut|plan|prepare|prepare-screen|prepare-q1|prepare-q2|workflow|aggregate|qualify|report
@@ -408,6 +408,17 @@ def cmd_norms(args: argparse.Namespace, layout: Layout) -> int:
 def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
     from qc import controls
 
+    if args.action in ("fleurs", "instruments"):
+        from qc import fleurs, instruments
+        try:
+            result = (fleurs.analyze(layout, args.source, args.session, args.step) if args.action == "fleurs"
+                      else instruments.analyze(layout, args.session, fill=args.fill_missing))
+            _print_json(result)
+            return EXIT_OK
+        except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError, IndexError, OverflowError):
+            print("qc controls: missing, invalid or changed private controls", file=sys.stderr)
+            return EXIT_ERROR
+
     try:
         if args.action == "build":
             manifest = controls.build_manifest(args.sources, per_language=args.per_language,
@@ -809,8 +820,15 @@ def build_parser() -> argparse.ArgumentParser:
     norms.add_argument("--dry-run", action="store_true", help="print the summary without writing config/qc/norms-v<N>.json")
     norms.set_defaults(handler=cmd_norms)
 
-    controls = commands.add_parser("controls", help="human-speech controls: every detector measured on people")
+    controls = commands.add_parser("controls", help="human speech and diagnostic signal controls")
     control_actions = controls.add_subparsers(dest="action", required=True)
+    fleur = control_actions.add_parser("fleurs", help="Japanese and Russian research controls, no live fit")
+    fleur.add_argument("--source", required=True, help="private directory containing pinned fleurs/data")
+    fleur.add_argument("--session", required=True)
+    fleur.add_argument("--step", required=True, choices=("prepare", "score", "report"))
+    instrument = control_actions.add_parser("instruments", help="characterize pitch trackers on known signals")
+    instrument.add_argument("--session", required=True)
+    instrument.add_argument("--fill-missing", action="store_true", help="new private measurement, no playback")
     build = control_actions.add_parser("build", help="a takes manifest of human read speech, marked control")
     build.add_argument("--sources", nargs="+", default=list(controls_lib.DEFAULT_SOURCES),
                        help="<corpus>:<language> pairs from config/audio-qc-corpora.json")

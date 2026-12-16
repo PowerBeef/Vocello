@@ -8,6 +8,7 @@ import numpy as np
 from qwen3_dense import CP, Weights, check
 from qwen3_packing import compact, encode, expand
 from qwen3_targets import IGNORE, RANK, Targets, adapters
+from qwen3_transfer import transport
 
 
 def _frozen(torch: Any, base: Weights) -> Any:
@@ -26,7 +27,9 @@ def _frozen(torch: Any, base: Weights) -> Any:
 
 
 class Teacher:
-    def __init__(self, torch: Any, parent: Weights):
+    def __init__(self, torch: Any, parent: Weights, *, alpha: int = RANK):
+        check(alpha in (RANK, 2 * RANK), "invalid synthetic adapter scale")
+        self.scale = alpha / RANK
         self.t = torch
         self.parent = parent
         self.frozen = _frozen(torch, parent)
@@ -51,10 +54,10 @@ class Teacher:
         else:
             b = self.parameters[name + ".B"]
             if self.mode == "adapter":
-                y = self.frozen(x, name) + (x @ a.T) @ b.T
+                y = self.frozen(x, name) + ((x @ a.T) @ b.T) * self.scale
             else:
                 check(self.mode in ("merged", "bf16", "hybrid") and not self.t.is_grad_enabled(), "invalid merge")
-                merged = self.t.from_numpy(self.parent.matrix(name)) + b @ a
+                merged = self.t.from_numpy(self.parent.matrix(name)) + (b @ a) * self.scale
                 if self.mode != "merged":
                     value = expand(compact(merged.numpy()))
                     if self.mode == "hybrid":
@@ -67,7 +70,7 @@ class Teacher:
         gain = self.t.from_numpy(self.parent.tensor(key + ".weight"))
         return (x / self.t.sqrt((x * x).mean(dim=-1, keepdim=True) + 1e-6)) * gain
 
-    def stack(self, inputs, *, predictor: bool = False):
+    def stack(self, inputs, *, predictor: bool = False, probes: dict | None = None):
         t = self.t
         batch, length, _ = inputs.shape
         x = inputs
@@ -85,6 +88,10 @@ class Teacher:
             layer = f"{root}layers.{i}."
             key = layer + "self_attn."
             normalized = self._norm(x, layer + "input_layernorm")
+            if probes is not None:
+                check(not predictor and not t.is_grad_enabled() and batch == 1 and self.mode == "base",
+                      "capture only fixed parent activations")
+                probes[key] = normalized[0].numpy().copy()
             q, k, v = (self.linear(normalized, key + p + "_proj").reshape(batch, length, -1, 128).transpose(1, 2)
                        for p in "qkv")
             q = rotate(self._norm(q, key + "q_norm"))
@@ -100,11 +107,11 @@ class Teacher:
         return self._norm(x, root + "norm")
 
 
-    def compression(self, installed: Weights, policy: str) -> dict:
+    def compression(self, installed: Weights, policy: str, probes: dict) -> dict:
         """Compare every adapted Q8 payload to its own zero-delta re-export before measuring F."""
         self.frozen = _frozen(self.t, installed)
         self.arithmetic = policy
-        summary = {"zeroMatches": 0, "matrices": 0, "changed": 0, "elements": 0}
+        summary: dict[str, Any] = {"zeroMatches": 0, "matrices": 0, "matrix": {}}
         for name in adapters(self.parent.header):
             x = self.parent.matrix(name)
             base = encode(x, 8, policy)
@@ -113,11 +120,13 @@ class Teacher:
                        compact(installed.tensor(name + ".biases"))], strict=True))
             summary["zeroMatches"] += int(exact)
             a, b = (self.parameters[name + suffix] for suffix in (".A", ".B"))
-            merged = expand(compact(x + (b @ a).detach().numpy()))
-            changed = encode(merged, 8, policy).decode(8) != base.decode(8)
+            merged = x + (b @ a).detach().numpy() * self.scale
+            probe = probes[name.rsplit(".", 1)[0] + "."]
+            summary["matrix"][name] = transport(base, x, merged, probe, policy)
             summary["matrices"] += 1
-            summary["changed"] += int(changed.sum())
-            summary["elements"] += int(changed.size)
+        for key in ("elements", "changed", "groups", "changedCodes", "changedScales", "changedOffsets",
+                    "changedDespiteNoRoundChange"):
+            summary[key] = sum(row[key] for row in summary["matrix"].values())
         return summary
 
     def outputs(self, inputs: np.ndarray, plan: Targets):

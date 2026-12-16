@@ -18,14 +18,16 @@ from qc.speech_cache import locked
 from qwen3_dense import CASES, Weights, check, prompt, softmax
 from qwen3_export import PARENTS, verify
 from qwen3_packing import ARITHMETIC
-from qwen3_precision import Parent, residual, states
+from qwen3_precision import Parent, history, residual, states
 from qwen3_reference import models
-from qwen3_targets import EOS, IGNORE, targets
+from qwen3_targets import EOS, IGNORE, RANK, targets
 from qwen3_teacher import Teacher
+from qwen3_transfer import compare, gradient_check
 
 STEPS = 25
 CASE = "custom-dialect"
 SEED = 122026
+RECIPES = {"exercise": (8, .0002), "small": (16, .00001), "slow": (8, .00001), "scaled": (16, .0002)}
 
 
 def _batch(w: Weights, cases: list[str], frames: list[np.ndarray]):
@@ -117,12 +119,12 @@ def _delta(left: tuple, right: tuple) -> dict:
     return {"primary": _movement(left[0], right[0]), "residual": _movement(left[1], right[1])}
 
 
-def _train(engine: Teacher, batch: tuple) -> dict:
+def _train(engine: Teacher, batch: tuple, lr: float) -> dict:
     """Bounded plumbing test with one replay after restoring a serialized optimizer and random state."""
     t = engine.t
     params = engine.parameters
-    optimizer = t.optim.AdamW(list(params.values()), lr=.0002, weight_decay=0., foreach=False)
-    schedule = t.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=STEPS, eta_min=.00002)
+    optimizer = t.optim.AdamW(list(params.values()), lr=lr, weight_decay=0., foreach=False)
+    schedule = t.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=STEPS, eta_min=lr / 10)
     rows = []
     phases = []
 
@@ -192,34 +194,60 @@ def _greedy(engine: Teacher, weights: Weights, fixture: np.ndarray) -> dict:
     return {"stopped": stop, "groups": i if stop else 4, "matchedCodes": matches}
 
 
-def _dry_run(t: Any, parent: Parent, installed: Weights, policy: str) -> dict:
+def _dry_run(t: Any, path: Path, installed: Weights, reconstructed: Weights, policy: str, recipe: str) -> dict:
+    parent = Parent(path)
     codes = _training_fixture(parent)
     batch = _batch(parent, [CASE], [codes])
-    engine = Teacher(t, parent)
+    alpha, lr = RECIPES[recipe]
+    engine = Teacher(t, parent, alpha=alpha)
     before, base = _inspect(engine, batch)
+    before["freeRun"] = _greedy(engine, parent, codes)
+    probes = {}
+    holdout = "custom-trailing"
+    x, _ = states(parent, holdout, history(holdout)[1][:6])
+    with t.no_grad():
+        engine.stack(t.from_numpy(x[None]), probes=probes)
+    check(len(probes) == 28, "incomplete activation capture")
     engine.initialize()
     _, zero = _inspect(engine, batch)
     check(all(np.array_equal(x, y) for x, y in zip(base, zero, strict=True)), "zero adapter changed logits")
-    result = _train(engine, batch)
+    derivative = gradient_check(engine, batch)
+    _, restored_base = _inspect(engine, batch)
+    check(all(np.array_equal(x, y) for x, y in zip(base, restored_base, strict=True)), "probe changed logits")
+    result = _train(engine, batch, lr)
     after, tuned = _inspect(engine, batch)
     after["freeRun"] = _greedy(engine, parent, codes)
     engine.mode = "merged"
     merged, dense = _inspect(engine, batch)
+    merged["freeRun"] = _greedy(engine, parent, codes)
     agreement = _delta(tuned, dense)
     check(max(x["maxTV"] for x in agreement.values()) < .001, "merge drift")
     engine.mode = "bf16"
     rounded, narrowed = _inspect(engine, batch)
+    rounded["freeRun"] = _greedy(engine, parent, codes)
     with t.no_grad():
-        factors = engine.compression(installed, policy)
+        factors = engine.compression(installed, policy, probes)
     check(factors["zeroMatches"] == 56, "unmodified adapter targets differ from installed weights")
     engine.mode = "base"
     packed_batch = _batch(installed, [CASE], [codes])
     packed, initial = _inspect(engine, packed_batch)
     packed["freeRun"] = _greedy(engine, installed, codes)
+    copy, restored = _control(t, reconstructed, codes)
+    check(copy == packed and all(np.array_equal(x, y) for x, y in zip(initial, restored, strict=True)),
+          "installed and reconstructed exercise disagree")
+    higher, q8 = _control(t, Parent(path, policy), codes)
     engine.mode = "hybrid"
     final, converted = _inspect(engine, packed_batch)
     final["freeRun"] = _greedy(engine, installed, codes)
+    conditions = {"A": "hybridParent", "B": "original", "C": "reconstructed", "D": "uniformQ8",
+                  "E": ["trained", "merged", "mergedBF16"], "F": "hybridUpdated"}
     return {**result, "original": before, "zeroAdapterEqual": True, "trained": after, "merged": merged,
+            "directionalChecks": derivative,
+            "recipe": {"name": recipe, "alpha": alpha, "rank": RANK, "startLR": lr, "updates": STEPS},
+            "conditions": conditions, "actualNativeBackend": False, "testOnly": True,
+            "reconstructed": copy, "reproduced": True, "uniformQ8": higher, "probeSource": holdout,
+            "parentEffect": compare(before, after), "deliveredEffect": compare(copy, final),
+            "q8Drift": _delta(base, q8), "initialDrift": _delta(base, initial),
             "mergedBF16": rounded, "hybridParent": packed, "hybridUpdated": final, "q8": factors,
             "mergeDrift": agreement, "bf16Drift": _delta(dense, narrowed),
             "hybridEffect": _delta(initial, converted),
@@ -227,7 +255,15 @@ def _dry_run(t: Any, parent: Parent, installed: Weights, policy: str) -> dict:
             "packedObjectiveFell": final["objective"] < packed["objective"]}
 
 
-def run(layout: store.Layout, source: str, session: str, transport: str | None) -> dict:
+def _control(t: Any, weights: Weights, codes: np.ndarray) -> tuple[dict, tuple]:
+    engine = Teacher(t, weights)
+    metrics, logits = _inspect(engine, _batch(weights, [CASE], [codes]))
+    metrics["freeRun"] = _greedy(engine, weights, codes)
+    return metrics, logits
+
+
+def run(layout: store.Layout, source: str, session: str, transport: str | None, recipe: str = "exercise") -> dict:
+    check(recipe in RECIPES and bool(transport or recipe == "exercise"), "invalid recipe")
     directory = layout.private / "supervision" / multimodal.validate_session_name(session)
     check(directory.resolve() == directory.absolute(), "unexpected supervision directory")
     with locked(layout, operation="qwen3-supervision") as head:
@@ -261,8 +297,9 @@ def run(layout: store.Layout, source: str, session: str, transport: str | None) 
                       == model["installed"] == store.sha256_file(installed[mid] / "model.safetensors"),
                       "different export baseline")
             result["transport"] = store.sha256_file(receipt)
-            result["synthetic"] = _dry_run(t, Parent(sources["pro_custom"] / "model.safetensors"),
-                                          Weights(installed["pro_custom"] / "model.safetensors"), data["policy"])
+            result["synthetic"] = _dry_run(t, sources["pro_custom"] / "model.safetensors",
+                                          Weights(installed["pro_custom"] / "model.safetensors"),
+                                          Weights(receipt.parent / "pro_custom.safetensors"), data["policy"], recipe)
         store.write_json_atomic(directory / "result.json", result)
     return result
 
@@ -272,6 +309,7 @@ def main() -> int:
     parser.add_argument("--source", required=True)
     parser.add_argument("--session", required=True)
     parser.add_argument("--transport", help="also check synthetic updates after a byte-identical export")
+    parser.add_argument("--recipe", choices=sorted(RECIPES), default="exercise")
     args = parser.parse_args()
     try:
         layout = store.Layout()
@@ -279,7 +317,7 @@ def main() -> int:
             python = runtime.runtime_python(layout, "torch")
             check(not runtime.verify_runtime(layout, "torch"), "install the approved torch runtime first")
             os.execv(str(python), [str(python), "-B", str(Path(__file__).resolve()), *sys.argv[1:]])
-        result = run(layout, args.source, args.session, args.transport)
+        result = run(layout, args.source, args.session, args.transport, args.recipe)
         print(json.dumps(result, allow_nan=False))
         if "synthetic" in result:
             trial = result["synthetic"]

@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-15
+reviewed: 2026-12-16
 summary: Qwen3-TTS 1.7B architecture, conditioning, numerical checks, timing, memory and engineering decisions for the Metal 4 engine. Includes historical 3.x research.
 sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Config.swift
@@ -31,8 +31,11 @@ sourceOfTruth:
   - scripts/qwen3_packing.py
   - scripts/qwen3_export.py
   - scripts/qwen3_precision.py
+  - scripts/qwen3_precision_native.py
+  - scripts/qwen3_sensitivity.py
   - scripts/qwen3_targets.py
   - scripts/qwen3_teacher.py
+  - scripts/qwen3_transfer.py
   - scripts/qwen3_supervision.py
   - scripts/qwen3_codec.py
   - scripts/qwen3_context.py
@@ -169,6 +172,7 @@ QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_export.py --source PRIVATE --session 
 QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_precision.py --source PRIVATE --transport PACK --session CHECK
 QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_supervision.py --source PRIVATE --session LABELS
 QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_supervision.py --source PRIVATE --session DRY --transport PACK
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_supervision.py --source PRIVATE --session SMALL --transport PACK --recipe small
 ```
 
 Probe a fixed sample under each arithmetic variant of the
@@ -205,6 +209,92 @@ replays a step after restoring the optimizer and compares merging, BF16
 rounding and repacking. The stop is deliberately artificial. The process
 discards every update. No speech corpus, trained model, quality conclusion
 or release authorization follows from this check.
+
+The CPU exercise keeps six conditions separate. A reads the installed hybrid,
+B the BF16 parent and C the unchanged reconstruction. Require exact A/C
+logits and greedy behavior. D emulates uniform Q8 on the same CPU. E
+records the adapter, FP32 merge and BF16 rounding. F uses the same hybrid
+recipe as C after rounding the changed matrices. These are arithmetic checks.
+A native D or F generation experiment requires its own approval and screen.
+
+Before the optimizer runs, check the gradients of the primary and residual
+losses separately. Each must reach all 56 initially zero B matrices. For
+each loss, compare a directional derivative with centered differences at
+two step sizes. Require both relative errors within 3% and unchanged
+logits after restoring B. This checks one direction per loss on CPU.
+
+All recipes use the same synthetic example. The original stress exercise
+starts at 0.0002 with alpha 8. The smaller step starts at 0.00001 with
+alpha 16. Use `--recipe slow` for the smaller step with alpha 8 or
+`--recipe scaled` for the larger step with alpha 16, with a new session
+per run. All use rank eight and scale the update by alpha divided by rank.
+Inspect code matches, stop decisions and greedy feedback even if both
+objectives fall. Exit 0 for a dry run means both losses fell and numerical
+checks passed. It says nothing about speech quality. Per matrix, compare
+the FP32 change against BF16 rounding and against the difference between
+dequantized exports. Track changed Q8 codes, scales, offsets and neighboring
+weights. Also apply the changes to the same normalized activations from
+the unused synthetic trailing-text case. Zero denominators stay undefined.
+
+### Locate precision effects on recorded code histories
+
+Start from the verified unchanged Built-in reconstruction and the
+[27 generated histories](testing-runbook.md#repeat-only-the-cpu-checks).
+Use a clean checkpoint, the project interpreter and the same worker
+and host checks. No new Metal build or generation is required.
+
+```sh
+PYTHON="$(python3 scripts/select_python.py)"
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_sensitivity.py --source PRIVATE --transport PACK \
+  --capture dec15-04 --trace trace-dec14-01 --trace endings-trace-dec14-01 --session NEW
+```
+
+The retained receipts, native results, exact tokenizer inputs and recorded
+codes must replay first. Compare the BF16 and installed Talker with all
+earlier codes held fixed. Keep sampling-policy differences separate from
+raw first choices. The extra native FP32 comparison checks the installed
+CPU control. A control draw discrepancy returns 1. An invalid input returns 2.
+
+For each history, use the first group, the groups one and two thirds of
+the way through and the last real group. Exclude the stop row. Compare
+all 15 residual distributions with the parent on the same earlier codes.
+Switch only the preceding Talker state or only the predictor to see how
+they contribute. With the deployed state fixed, then try Q8 for the input
+projection, output heads, attention, feed-forward layers, both layer sets
+and the entire predictor. Use the same rounding as the matched conversion.
+Use a temporary uniform Q8 reconstruction to compare higher Talker
+precision separately and in combination with predictor precision. Allow
+4 GiB of free space. Compare stop probabilities and terminal decisions
+at the recorded positions. This is a fixed-history check, so changes at
+later positions do not estimate how free-running speech would end.
+Bytes describe the extra weight payload for one model. Resident memory,
+latency and audio quality require their own tests. The decoder never runs
+in the comparison. All histories are Korean or Japanese Built-in cases.
+
+### Test higher precision on the same Mac backend
+
+After a byte-identical PACK export, use a separate optimized native
+control with **no traces** at the same clean commit. This research
+fixture needs several GiB of additional private space. Check host and
+worker ownership before the sequence. Run on a supported Mac only.
+
+```sh
+PYTHON="$(python3 scripts/select_python.py)"
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_reference.py --session native-control-01
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_precision_native.py --source PRIVATE --export PACK --baseline native-control-01 --session q8-01
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_precision_native.py --source PRIVATE --export PACK --baseline native-control-01 --session q8-01 --replay
+```
+
+Build an isolated Q8 fixture from the fixed BF16 sources with the same
+group size and rounding. Keep the non-linear tensors and tokenizer.
+The repository's Qwen reference test reads only symbolic inputs. Its
+ten comparisons use the same five conditioning cases and two KV
+precisions. Report the first two feedback groups separately from the
+fixed primary steps. A changed greedy code fails the corresponding CPU
+comparison even when the maximum logit difference is small. Replay
+rechecks the saved optimized test receipts and CPU calculations without
+Xcode. No speech, activation, sampler change or product qualification
+follows. Native latency, iPhone memory and quality remain separate.
 
 ### Training and what it predicts about failure
 

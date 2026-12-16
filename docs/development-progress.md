@@ -18,10 +18,23 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 15, 2026 · Item 1 in progress
+
+The [CI run](https://github.com/PowerBeef/Vocello/actions/runs/49671142583)
+on `8143e3b2` passed all required jobs. The website check was skipped.
+The 19 approved storage removals left the active environments, native
+builds and all five Qwen3 captures intact. Do not repeat the cleanup.
+
+The optional [reading diagnostic](reference/testing-runbook.md#compare-reading-progress-to-stopping-decisions)
+now has synthetic coverage. Check the original Japanese positions 5
+and 6, then all 27 on `dec15-02` with `trace-dec14-01` followed by
+`endings-trace-dec14-01`. Compare the saved CPU hashes, sentence visits,
+pitch and stop data before drawing conclusions. No changes to generation.
+
 ### December 15, 2026 · Ordered Qwen3 work for R400-09
 
 The maintainer authorized pushing the 16 commits through `d10b15f9`
-and this roadmap checkpoint. Monitor CI on the pushed revision.
+and this roadmap checkpoint. The CI result is recorded above.
 The next work stays on local `main`. Public 3.2.1 and internal build
 37 stay distinct. No release, TestFlight or tag. Keep device checks
 in a separate wireless window.

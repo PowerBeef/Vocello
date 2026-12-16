@@ -5,6 +5,7 @@ cache, kernels or model parser. Only for the installed quantized checkpoints.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -64,13 +65,21 @@ def softmax(scores: np.ndarray) -> np.ndarray:
     return e / e.sum(axis=-1, keepdims=True)
 
 
-def attention(q: np.ndarray, k: np.ndarray, v: np.ndarray) -> np.ndarray:
+Observer = Callable[[int, np.ndarray], None]
+
+
+def attention(q: np.ndarray, k: np.ndarray, v: np.ndarray, *,
+              layer: int = 0, observe: Observer | None = None) -> np.ndarray:
     """Causal GQA with two consecutive queries per KV head. No paged or incremental state."""
     k, v = (np.repeat(a, 2, axis=1).transpose(1, 0, 2) for a in (k, v))
     scores = q.transpose(1, 0, 2) @ k.transpose(0, 2, 1) / np.float32(q.shape[-1] ** .5)
     upper = np.triu_indices(len(q), 1)
     scores[:, upper[0], upper[1]] = -np.inf
-    out = softmax(scores) @ v
+    weights = softmax(scores)
+    out = weights @ v
+    if observe is not None:
+        weights.flags.writeable = False
+        observe(layer, weights)
     return out.transpose(1, 0, 2).reshape(len(q), -1)
 
 
@@ -118,7 +127,7 @@ class Weights:
     def frames(self, codes: np.ndarray) -> np.ndarray:
         return np.sum([self.codec(row.tolist(), i) for i, row in enumerate(codes.T)], axis=0)
 
-    def stack(self, x: np.ndarray, *, predictor: bool = False) -> np.ndarray:
+    def stack(self, x: np.ndarray, *, predictor: bool = False, observe: Observer | None = None) -> np.ndarray:
         root = (CP if predictor else "") + "model."
         for i in range(5 if predictor else 28):
             layer = f"{root}layers.{i}."
@@ -127,7 +136,7 @@ class Weights:
             q, k, v = (self.linear(n, att + a + "_proj").reshape(len(x), -1, 128) for a in "qkv")
             q = rotary(norm(q, self.tensor(att + "q_norm.weight")))
             k = rotary(norm(k, self.tensor(att + "k_norm.weight")))
-            x = x + self.linear(attention(q, k, v), att + "o_proj")
+            x = x + self.linear(attention(q, k, v, layer=i, observe=observe), att + "o_proj")
             n = norm(x, self.tensor(layer + "post_attention_layernorm.weight"))
             gate = silu(self.linear(n, layer + "mlp.gate_proj"))
             x = x + self.linear(gate * self.linear(n, layer + "mlp.up_proj"), layer + "mlp.down_proj")

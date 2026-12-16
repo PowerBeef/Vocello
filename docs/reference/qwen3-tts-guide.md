@@ -23,6 +23,7 @@ sourceOfTruth:
   - scripts/qwen3_context.py
   - scripts/qwen3_history.py
   - scripts/qwen3_full_history.py
+  - scripts/qwen3_reading.py
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - config/backend-risk-spine.json
   - Sources/Resources/qwenvoice_production_model_catalog.json
@@ -493,6 +494,10 @@ progress, reversal, a pause and missing data.
 | Slow draw at seed set 40 | 26.72 s | 6.48 s | 19.76 s | 6.96 s | 47% |
 | Slow draw at seed set 41 | 28.64 s | 8.00 s | 17.20 s | 11.44 s | 49% |
 | Eight more draws, range | 11.52–15.28 s | 4.40–7.20 s | 9.12–12.16 s | 1.92–3.84 s | 69–75% |
+
+Reproduce this analysis with [the reading option](testing-runbook.md#compare-reading-progress-to-stopping-decisions).
+Its optional stop comparison uses the recorded FP16-cache scores and
+the original request-local draws.
 
 The model spent longer both **getting to the last tenth** and **finishing
 afterwards**. The two slow draws occupied the second sentence's token

@@ -12,6 +12,7 @@ sourceOfTruth:
   - scripts/qwen3_context.py
   - scripts/qwen3_history.py
   - scripts/qwen3_full_history.py
+  - scripts/qwen3_reading.py
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - scripts/ios_device.sh
   - scripts/ui_test.sh
@@ -294,6 +295,35 @@ Do not use this as an application tokenizer.
   Neither precision comparison accepts or rejects a voice. The published
   checkpoints, shipped weights and current seed policy remain distinct
   questions. Keep this opt-in check out of routine build and release tests.
+
+### Compare reading progress to stopping decisions
+
+Add `--reading` to a [dense replay](#independent-qwen3-calculation)
+after the same lead-only checks. Start with the two positions above.
+For all 27, omit both index options. The calculation shares the dense
+pass and adds no native run, generation or scoring. Treat its output
+as private. Routine checks do not run this replay.
+
+For each selected `denseTalker.rows` entry, compare the hidden and logit
+hashes to a retained CPU calculation on the same host and software.
+`reading.heads.5` gives the [frozen attention readout](qwen3-tts-guide.md#where-the-model-attends-as-speech-progresses).
+Use 1 and 9 for sensitivity. Sentence widths must end on a byte merge
+boundary of the verified input. `first`, `endExclusive`, `half` and
+`late` use zero-based frame positions. Multiply by 0.08 for seconds of
+codec time. `missing` counts frames without majority support. Missing
+crossings are null. The final query predicts stop and produces no audio.
+
+`reading.stop` uses the **native FP16-cache history**. Its independent
+draws must reproduce every recorded first code and the terminal EOS.
+`prior` excludes the terminal draw. `fromLate` starts at the first
+sustained 90% crossing. `atLeastSecondEarlier` excludes the final 12
+pre-stop choices, which are at most 0.96 s before the end. Each slice
+counts opportunities with positive EOS mass after all filters.
+`minOddsFactor` is the smallest boundary across these fixed prefixes.
+Increasing only the filtered EOS odds past this factor would move that
+one draw to EOS. There is no re-ranking or rollout. The other draws
+and subsequent audio could change in a real generator. This check
+cannot qualify an intervention or prove whether a word was spoken.
 
 ## Agent QA shortcuts
 

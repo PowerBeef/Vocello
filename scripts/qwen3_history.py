@@ -73,9 +73,13 @@ def distribution(logits: np.ndarray, codes: np.ndarray) -> tuple[np.ndarray, np.
     return raw, softmax(values.astype(np.float64))
 
 
+def uniforms(seed: int, count: int) -> np.ndarray:
+    return np.array([(float(philox(seed, i) >> 9) + .5) / 8388608 for i in range(count)])
+
+
 def draw(probabilities: np.ndarray, seed: int) -> np.ndarray:
     """FP64 CDF as an independent check, not an emulation of SIMD reduction order."""
-    uniform = np.array([(float(philox(seed, i) >> 9) + .5) / 8388608 for i in range(len(probabilities))])
+    uniform = uniforms(seed, len(probabilities))
     cols = (np.cumsum(probabilities, axis=1) < uniform[:, None]).sum(axis=1)
     check(bool(np.all(cols < len(LEGAL))), "invalid cumulative probability")
     return LEGAL[cols]

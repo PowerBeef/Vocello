@@ -14,9 +14,10 @@ import unicodedata
 
 import numpy as np
 
-from qc import speech_trace, store
+from qc import speech_trace, store, text_influence
 from qwen3_dense import Weights, check
 from qwen3_history import compare, read_logits
+from qwen3_reading import Reading, sentence_widths
 
 
 def pieces(text: str) -> list[str]:
@@ -72,6 +73,13 @@ class TraceTokens:
         check(len(self.published) - len(self.current) == 96, "unexpected merge exclusions")
         self.letters = byte_characters()
 
+    def widths(self, text: str, language: str, ids: list[int]) -> list[int]:
+        # Each byte maps to exactly one code point in the BPE alphabet.
+        parts = text_influence._parts(unicodedata.normalize("NFC", text), language)
+        tokens = [part for word in pieces(text) for part in merge([self.letters[b] for b in word.encode()], self.current)]
+        check([self.vocab[t] for t in tokens] == ids[3:-5], "different reading token order")
+        return sentence_widths(parts, [len(t) for t in tokens])
+
     def chat(self, text: str, trace: dict) -> tuple[list[int], bool]:
         words = [[self.letters[b] for b in piece.encode()] for piece in pieces(text)]
 
@@ -112,7 +120,8 @@ def selection(count: int, indices: list[int]) -> list[int]:
     return indices or list(range(count))
 
 
-def analyze(folder: Path, model: Path, requests: list[dict], captured: list[dict], indices: list[int]) -> dict:
+def analyze(folder: Path, model: Path, requests: list[dict], captured: list[dict], indices: list[int],
+            *, reading: bool = False) -> dict:
     check(len(requests) == len(captured), "wrong history count")
     selected = selection(len(captured), indices)
     config = store.read_json(model / "config.json")["talker_config"]
@@ -134,12 +143,19 @@ def analyze(folder: Path, model: Path, requests: list[dict], captured: list[dict
         codes = np.asarray(trace["codes"], dtype=np.int32)
         x, first = inputs(w, ids, controls, codes, request["longForm"])
         check(first + 1 == trace["promptRows"] and len(codes) + 1 == native["steps"], "wrong prompt or feedback")
-        logits = w.linear(w.stack(x)[first:], "codec_head")
+        observer = (Reading(first, len(codes), vocab.widths(request["text"], language, ids), request["longForm"])
+                    if reading else None)
+        hidden = w.stack(x, observe=observer)[first:]
+        logits = w.linear(hidden, "codec_head")
         result = {}
         for kind in ("fp16", "fp32"):
             baseline, digest = read_logits(folder / "native", i, kind, len(codes))
             check(digest == native[kind], "changed history logits")
             result[kind] = compare(baseline, logits, codes[:, 0], request["seed"])
+            if kind == "fp16" and observer is not None:
+                result["reading"] = {**observer.report(baseline, codes[:, 0], request["seed"]),
+                                     "denseLogitsSHA256": hashlib.sha256(logits.tobytes()).hexdigest(),
+                                     "denseHiddenSHA256": hashlib.sha256(hidden.tobytes()).hexdigest()}
         rows.append({"index": i, "samePublishedIDs": same, "steps": len(logits), **result})
     return summary(rows)
 

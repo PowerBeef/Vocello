@@ -239,11 +239,12 @@ def run(layout: store.Layout, session: str, traces: list[str], *, talker_history
 
 
 def replay(layout: store.Layout, session: str, traces: list[str], *,
-           dense_indices: list[int] | None = None) -> dict:
+           dense_indices: list[int] | None = None, reading: bool = False) -> dict:
     """Rebuild the entire CPU result without invoking Xcode, changing a file or sampling speech."""
     check(os.environ.get("QVOICE_LEAD_ONLY") == "1", "confirm exclusive host ownership before running")
     check(bool(re.fullmatch("[a-z0-9][a-z0-9-]{0,63}", session)), "use a short lowercase run ID")
     folder = layout.private / "qwen3-reference" / session
+    check(not reading or dense_indices is not None, "reading requires a dense Talker replay")
     with locked(layout, operation="qwen3-reference-replay") as current:
         plan_file, output = folder / "plan.json", folder / "result.json"
         check(all(p.resolve() == p and p.is_file() for p in (plan_file, output)), "invalid retained files")
@@ -272,7 +273,7 @@ def replay(layout: store.Layout, session: str, traces: list[str], *,
                 predictor=plan.get("predictorHistory") is True, context=False)
             check(digest(verified) == digest(plan), "changed dense Talker inputs")
             dense = qwen3_full_history.analyze(
-                folder, folders["pro_custom"], requests, report["talkerHistory"], dense_indices)
+                folder, folders["pro_custom"], requests, report["talkerHistory"], dense_indices, reading=reading)
             extra = {"denseTalker": dense, "capturePassed": passed}
             passed = passed and dense["withinTolerance"]
         return {"replayed": True, "neverGates": True, "passed": passed, **extra,
@@ -301,16 +302,18 @@ def main() -> int:
                       help="on --trace inputs, compare decoder context choices with the same FP32 matrices")
     parser.add_argument("--dense-talker", action="store_true",
                         help="with --replay, also compute full CPU logits for the retained Talker histories")
+    parser.add_argument("--reading", action="store_true",
+                        help="on dense replay, trace target positions and recorded stop opportunities")
     parser.add_argument("--history-index", action="append", default=[], type=int,
                         help="limit --dense-talker to this zero-based history position, repeatable")
     args = parser.parse_args()
-    if (args.dense_talker and not args.replay) or (args.history_index and not args.dense_talker):
-        parser.error("use --replay --dense-talker for full CPU histories and --history-index")
+    if (args.dense_talker and not args.replay) or ((args.history_index or args.reading) and not args.dense_talker):
+        parser.error("use --replay --dense-talker with --history-index or --reading")
     os.umask(0o077)
     try:
         if args.replay:
             report = replay(store.Layout(), args.session, args.trace,
-                            dense_indices=args.history_index if args.dense_talker else None)
+                            dense_indices=args.history_index if args.dense_talker else None, reading=args.reading)
         else:
             report = run(store.Layout(), args.session, args.trace, talker_history=args.talker_history,
                          decoder_context=args.decoder_context, predictor_history=args.predictor_history)

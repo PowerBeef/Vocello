@@ -1,0 +1,159 @@
+"""Synthetic checks for the optional fixed-history reading diagnostic."""
+from __future__ import annotations
+
+from contextlib import redirect_stderr
+import io
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from qwen3_dense import attention  # noqa: E402
+from qwen3_history import EOS  # noqa: E402
+from qwen3_reading import HEADS, Reading, crossing, opportunities, sentence_widths, visits  # noqa: E402
+import qwen3_reference as reference  # noqa: E402
+
+
+def collect(observer: Reading, matrices: dict[int, np.ndarray]) -> None:
+    for layer in sorted({layer for layer, _ in HEADS}):
+        observer(layer, matrices[layer])
+
+
+def matrices_for(r: Reading) -> dict[int, np.ndarray]:
+    n = r.first + r.frames + 1
+    return {i: np.zeros((16, n, n), np.float32) for i, _ in HEADS}
+
+
+class ReadingTests(unittest.TestCase):
+    def test_full_utf8_boundaries_and_leading_space(self):
+        a, b = chr(0x3042), chr(0xd55c)
+        self.assertEqual(sentence_widths([a + ".", " " + b], [1, 2, 1, 2, 2]), [3, 2])
+        for sizes in ([3, 2, 3], [3], [4, 4, 1], [], [4, 0, 4], [True, 3, 4]):
+            with self.assertRaises(ValueError):
+                sentence_widths([a + ".", " " + b], sizes)
+
+    def test_returns_first_in_sustained_run_and_leaves_gaps(self):
+        pos = np.array([0, 2, 3, np.nan, 3, 3, 3, 1.5, np.nan])
+        self.assertEqual(crossing(pos, 2), 4)
+        self.assertIsNone(crossing(pos[:6], 2))
+        self.assertIsNone(crossing(pos, 3.1))
+        rows = visits(pos, [2, 2, 1])
+        self.assertEqual(rows[0], {"tokens": 2, "frames": 2, "longest": 1, "first": 0, "endExclusive": 8})
+        self.assertEqual(rows[1], {"tokens": 2, "frames": 5, "longest": 3, "first": 1, "endExclusive": 7})
+        self.assertEqual(rows[2], {"tokens": 1, "frames": 0, "longest": 0, "first": None, "endExclusive": None})
+        for x in ([-1], [float("inf")], [5]):
+            with self.assertRaises(ValueError):
+                visits(np.array(x), [2, 3])
+
+    def test_mask_discards_self_and_four_prior_keys_and_does_not_renormalize(self):
+        r = Reading(9, 9, [1, 2], True)
+        m = matrices_for(r)
+        for layer, head in HEADS:
+            m[layer][head, 9:, 9:12] = [.01, .2, .5]
+        collect(r, m)
+        np.testing.assert_allclose(r.mass[0], [0] * 5 + [.01, .21, .71, .71], atol=1e-7)
+        self.assertEqual(r.winner[0].tolist()[5:], [0, 1, 2, 2])
+        # Only the final two audio frames attend to the last token. The stop is excluded.
+        self.assertEqual(r.describe(5)["missing"], 5)
+        self.assertIsNone(r.describe(5)["late"])
+
+    def test_majority_median_and_sensitivity(self):
+        r = Reading(14, 6, [2, 2], False)
+        m = matrices_for(r)
+        for k, (layer, head) in enumerate(HEADS):
+            a = m[layer][head]
+            a[14, 9 + k % 4] = .5 if k < 4 else .001
+            a[15, 12] = .5 if k < 2 else .001
+            a[16:19, 12] = .3 if k < 3 else .001
+            a[19, 10] = .5
+        collect(r, m)
+        five = r.describe(5)
+        self.assertEqual((five["missing"], five["half"], five["late"]), (1, 2, 2))
+        self.assertEqual([v["frames"] for v in five["visits"]], [2, 3])
+        self.assertEqual(r.describe(1)["late"], 1)
+        self.assertIsNone(r.describe(9)["late"])
+        json.dumps(five, allow_nan=False)
+
+    def test_observation_cannot_modify_attention_product(self):
+        rng = np.random.default_rng(99)
+        q = rng.normal(size=(7, 16, 4)).astype(np.float32)
+        k, v = q[:, ::2], q[:, 1::2]
+        saved = attention(q, k, v)
+        observed = []
+
+        def see(index, probabilities):
+            self.assertFalse(probabilities.flags.writeable)
+            self.assertEqual(probabilities.shape, (16, 7, 7))
+            np.testing.assert_allclose(probabilities.sum(-1), 1, atol=2e-7)
+            self.assertFalse(np.triu(probabilities, k=1).any())
+            observed.append(index)
+
+        self.assertEqual(attention(q, k, v, layer=3, observe=see).tobytes(), saved.tobytes())
+        self.assertEqual(observed, [3])
+
+    def test_incomplete_duplicate_or_invalid_data_fail(self):
+        for args in [(14, 3, [2], False), (9, 2, [1, 2], True), (14, 4, [0, 4], False),
+                     (9, 4, [], True), (9, 4, [3], 1)]:
+            with self.assertRaises(ValueError):
+                Reading(*args)
+        r = Reading(12, 3, [2], False)
+        m = matrices_for(r)
+        with self.assertRaises(ValueError):
+            r.describe(5)
+        with self.assertRaises(ValueError):
+            r(3, m[3][:, 1:])
+        r(3, m[3])
+        with self.assertRaises(ValueError):
+            r(3, m[3])
+        m[1][5, 12, 9] = np.nan
+        with self.assertRaises(ValueError):
+            r(1, m[1])
+
+    def test_earlier_stop_requires_the_same_draw_and_correct_final_eos(self):
+        r = Reading(12, 14, [2], False)
+        m = matrices_for(r)
+        for layer, head in HEADS:
+            m[layer][head, 14:, 10] = .9
+        collect(r, m)
+        scores = np.full((15, 3072), -1000, dtype=np.float32)
+        scores[:, 7] = 0
+        scores[:2, EOS] = 1000
+        scores[2:, EOS] = -11
+        scores[-1, EOS] = 1000
+        codes = np.full(14, 7, dtype=np.int32)
+        row = r.report(scores, codes, 29)
+        self.assertEqual(row["stop"]["final"], 1)
+        self.assertEqual(row["stop"]["prior"]["supported"], 12)
+        self.assertEqual(row["stop"]["fromLate"]["frames"], 12)
+        self.assertEqual(row["stop"]["atLeastSecondEarlier"]["frames"], 2)
+        self.assertIsNone(row["stop"]["atLeastSecondEarlier"]["minAt"])
+        scores[-1, EOS] = -1000
+        with self.assertRaisesRegex(ValueError, "unreproduced stop"):
+            r.report(scores, codes, 29)
+        scores[8, EOS] = 1000
+        scores[-1, EOS] = 1000
+        with self.assertRaisesRegex(ValueError, "unreproduced stop"):
+            r.report(scores, codes, 29)
+
+    def test_odds_are_conditional_on_the_recorded_prefix(self):
+        # A 1/4 EOS probability needs 3x its odds to reach 1/2.
+        r = opportunities(np.array([0., .25, .125]), np.array([.99, .5, .8]), 27)
+        self.assertEqual((r["maxAt"], r["minAt"], r["supported"]), (28, 29, 2))
+        self.assertAlmostEqual(r["minOddsFactor"], 1.75)
+        p, u = np.array([.25]), np.array([.5])
+        self.assertEqual(opportunities(p, u, 0)["minOddsFactor"], 3.)
+        self.assertIsNone(opportunities(p * 0, u, 0)["minOddsFactor"])
+        for invalid in (p * 4, p * -1, p * 3, np.array([np.nan]), np.array([.1, .2])):
+            with self.assertRaises(ValueError):
+                opportunities(invalid, u, 0)
+
+    def test_reading_only_on_dense_replay(self):
+        for flags in [[], ["--dense-talker"], ["--replay"], ["--predictor-history"]]:
+            with patch.object(sys, "argv", ["test", "--session", "sample", "--reading", *flags]), \
+                    redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+                reference.main()
+            self.assertEqual(ctx.exception.code, 2)

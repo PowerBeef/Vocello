@@ -50,7 +50,8 @@ def _counts(rows: list[dict], cut: float | None) -> dict:
             "omitted": dict(Counter(r["excluded"] for r in rows if "excluded" in r))}
 
 
-def _controls(layout: store.Layout, cache: Cache, study: Path) -> tuple[dict, dict]:
+def public_rows(layout: store.Layout, cache: Cache, study: Path) -> tuple[dict, dict]:
+    """Bind the same approved public recordings and splits for all waveform tests."""
     baseline = fit.latest_thresholds(layout)
     if baseline is None:
         raise ValueError("missing thresholds")
@@ -69,10 +70,16 @@ def _controls(layout: store.Layout, cache: Cache, study: Path) -> tuple[dict, di
             check(row["control"] is True and row["mode"] == "human" and path.suffix == ".wav"
                   and path.resolve() == path.absolute() and path.resolve().is_relative_to(corpus)
                   and store.audio_sha256(path) == row["audioSHA256"])
-            pcm, rate = features.read_wav(path)
             half = "held" if row["token"] in selected else "development"
-            controls[half].append(_one(pcm, rate, row, cache))
-    check(len({t["audio"] for values in controls.values() for t in values}) == sum(map(len, controls.values())))
+            controls[half].append(row)
+    check(len({t["audioSHA256"] for values in controls.values() for t in values}) == sum(map(len, controls.values())))
+    return controls, pins
+
+
+def _controls(layout: store.Layout, cache: Cache, study: Path) -> tuple[dict, dict]:
+    rows, pins = public_rows(layout, cache, study)
+    controls = {half: [_one(*features.read_wav(take["audio"]), take, cache) for take in takes]
+                for half, takes in rows.items()}
     return controls, pins
 
 

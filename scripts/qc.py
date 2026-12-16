@@ -415,7 +415,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
             if args.action == "voices":
                 from qc import voice_matrix
                 result = voice_matrix.analyze(layout, args.source, args.session, args.step, args.stage,
-                                              short=args.short_references)
+                                              short=args.short_references, pitch_panel=args.pitch_panel)
             elif args.action == "loops":
                 from qc import repeat_controls
                 result = repeat_controls.analyze(layout, args.source, args.session, args.fleurs, args.voices,
@@ -444,6 +444,10 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 result = linguistics.analyze(layout, args.session, fill=args.fill_missing)
             elif args.action == "speech":
                 result = speech_controls.analyze(layout, args.runs, args.session, args.signals, fill=args.fill_missing)
+            elif args.action == "waves" and args.events_on:
+                from qc import waveform_events
+                result = waveform_events.analyze(layout, args.source, args.fleurs, args.events_on, args.session,
+                                                 create=args.record)
             elif args.action == "waves":
                 from qc import wave_controls
                 result = wave_controls.analyze(layout, args.source, args.fleurs, args.session, create=args.record)
@@ -870,6 +874,7 @@ def build_parser() -> argparse.ArgumentParser:
     waves.add_argument("--fleurs", required=True, help="completed controls fleurs session")
     waves.add_argument("--session", required=True)
     waves.add_argument("--record", action="store_true", help="record a fresh signal check, no playback")
+    waves.add_argument("--events-on", help="extend event localization to approved controls and a primary voice study")
     instrument = control_actions.add_parser("instruments", help="characterize pitch trackers on known signals")
     instrument.add_argument("--session", required=True)
     instrument.add_argument("--challenge", action="store_true", help="use the separate pitch and octave error set")
@@ -890,7 +895,9 @@ def build_parser() -> argparse.ArgumentParser:
     voices.add_argument("--source", required=True, help="private folder holding the pinned synthetic brief set")
     voices.add_argument("--step", required=True, choices=("plan", "collect", "score", "report"))
     voices.add_argument("--stage", choices=("references", "reuse", "voices"))
-    voices.add_argument("--short-references", action="store_true", help="separate short-reference study")
+    panel = voices.add_mutually_exclusive_group()
+    panel.add_argument("--short-references", action="store_true", help="separate short-reference study")
+    panel.add_argument("--pitch-panel", action="store_true", help="separate low, neutral and high register study")
     loops = control_actions.add_parser("loops", help="test recurrence on copies, retakes and controls")
     loops.add_argument("--source", required=True, help="private synthetic study inputs")
     loops.add_argument("--voices", required=True, help="complete primary voice study session")

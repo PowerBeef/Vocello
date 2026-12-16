@@ -21,6 +21,8 @@ sourceOfTruth:
   - scripts/qc/fleurs.py
   - scripts/qc/delivery.py
   - scripts/qc/speech_controls.py
+  - scripts/qc/wave_controls.py
+  - scripts/qc/waveform_events.py
   - scripts/qc/linguistics.py
   - scripts/qc/tone_boundaries.py
   - scripts/qc/speaker_controls.py
@@ -31,6 +33,7 @@ sourceOfTruth:
   - scripts/qc/voice_render.py
   - scripts/qc/voice_measure.py
   - scripts/qc/voice_pairs.py
+  - scripts/qc/register_panel.py
   - scripts/qc/voice_matrix.py
   - scripts/qc/recurrence.py
   - scripts/qc/repeat_controls.py
@@ -882,6 +885,19 @@ require the strongest click within 5 ms. Padding both ends must preserve
 the longest interior dropout. These are feature checks with known edits.
 The results cannot establish audibility or the final detector decision.
 
+For a separate diagnostic add `--events-on PRIMARY` to both commands
+and use a new session. PRIMARY is a verified, complete development
+voice matrix. Check the earlier FLEURS material separately from the
+other eight check sets and from generated speech. No altered audio
+is written. Keep every possible interruption with strong immediate
+edges and every isolated curvature spike. The time tolerance is the
+same, but any matching event now counts. Also try 30 ms fades around
+the gaps and a quieter impulse. A fade should reduce abrupt-cut
+responses even though a gap remains. Compare native peaks with
+16-bit linear gain and with hard clipping at 85%, 65% and 40% of
+peak, each returned to half scale. A response on original audio
+is a review candidate. Its true defect status is unknown.
+
 ### Compare narrow pronunciation and delivery cues
 
 ```sh
@@ -1059,6 +1075,31 @@ lost are separate from changes in speaker similarity, rank margin and
 phoneme distance. Reference pitch distance is available only when both
 scripts matched exactly. Missing references, unavailable scores and
 refusals keep their own counts.
+
+To follow up a one-sided pitch result, use `--pitch-panel` with the
+same private briefs and a new session. This costs 380 local requests.
+Use the optimized CLI at a clean checkpoint as above. Keep this separate
+from the short-reference session and routine tests.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --source PRIVATE --session NEW --pitch-panel --step plan
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --source PRIVATE --session NEW --pitch-panel --step collect --stage voices
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voices --source PRIVATE --session NEW --pitch-panel --step report --stage voices
+```
+
+For all ten languages, request low and high pitch for each of the nine
+Built-in voices and for Design. Keep the wording and seed identical
+within a pair. Add plain Built-in readings and separate enrollment text.
+Use two unused calibration scripts per language. Check executed target
+digests and instruction differences. The plain English path can still
+receive the engine's normal diction reinforcement.
+
+Compare high minus low, high minus plain and plain minus low. Count strict
+ordering only for complete triples. Report all supported estimates,
+then results with dual exact words, then the subset that also outranks
+the eight speaker rivals. Show changes smaller than one semitone
+separately. A semitone here is a descriptive scale, not an acceptance
+threshold. One seed and passage cannot certify style, quality or accent.
 
 The report separates the two top language labels from the calibrated
 wrong-language detector. It also compares each full four-second window

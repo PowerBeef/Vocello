@@ -135,7 +135,36 @@ def _short(draws: list[dict], pool: list[dict]) -> list[dict]:
     return out
 
 
-def plan(layout: store.Layout, source: str, *, short: bool = False) -> dict:
+def _pitch_panel(draws: list[dict], bank: list[dict], book: dict, speakers: list[str]) -> list[dict]:
+    """Fresh same-seed contrasts with the existing instruction wording. Keep neutral and enrollment distinct."""
+    used = {v for r in draws for v in r["script"]}
+    out = []
+    for lang in LANGUAGES:
+        rows = sorted([r for r in bank if r["language"] == lang and r["split"] == "calibration"],
+                      key=lambda r: (-r["length"], r["id"]))
+        check(len(rows) == 60 and len(set(speakers)) == len(speakers) == 9)
+        check(all(rows[n]["id"] not in used and n not in SHORT_ROWS for n in (22, 47)))
+        for speaker in [*speakers, None]:
+            mode = "custom" if speaker else "design"
+            group = lang + "-pitch-" + (speaker or "design")
+            seed = screen.take_seed(VERSION, 1, group)
+            cells = ("plain", "low", "high", "second") if speaker else ("low", "high")
+            for cell in cells:
+                request: dict[str, Any] = _script([rows[22 if cell == "second" else 47]])
+                if speaker:
+                    request["speaker"] = speaker
+                if cell in ("low", "high"):
+                    side = int(cell == "high")
+                    phrase = book["frames"][mode].format(book["traits"]["pitch"][side])
+                    request["delivery" if speaker else "brief"] = phrase
+                out.append({"stage": "voices", "id": group + "-" + cell, "pair": group, "cell": cell,
+                            "mode": mode, "seed": seed, "hint": lang, "trait": "pitch", **request})
+    check(len(out) == len({r["id"] for r in out}) == 380 and len({r["seed"] for r in out}) == 100)
+    return out
+
+
+def plan(layout: store.Layout, source: str, *, short: bool = False, pitch_panel: bool = False) -> dict:
+    check(not (short and pitch_panel))
     pool = layout.root / "config/audio-qc-script-pool.json"
     briefs = layout.private / multimodal.validate_session_name(source) / "briefs.json"
     contract = layout.root / "Sources/Resources/qwenvoice_contract.json"
@@ -149,6 +178,8 @@ def plan(layout: store.Layout, source: str, *, short: bool = False) -> dict:
     _validate(draws)
     if short:
         draws = _short(draws, bank)
+    elif pitch_panel:
+        draws = _pitch_panel(draws, bank, book, speakers)
     return {"schema": "vocello.qc.voice-matrix/1", "briefs": BRIEFS, "pool": POOL,
             "contract": store.sha256_file(contract), "version": VERSION, "draws": draws,
             "evaluationOnly": True, "neverGates": True}

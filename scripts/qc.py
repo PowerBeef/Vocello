@@ -415,7 +415,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
     if args.action in ("fleurs", "waves", "instruments", "speech", "linguistics", "hints", "wording", "nuclei", "prominence",
                        "speakers", "voices", "voice-compare", "loops", "locations", "sounds", "doubles",
                        "rivals", "regional", "crossed", "verifier", "passages", "prosodic", "word-panel", "reading",
-                       "ja-reading"):
+                       "ja-reading", "ko-projects"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
             if args.action == "voices":
@@ -455,6 +455,17 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                         raise ValueError("use --record for the original Japanese check")
                     result = japanese_nuclei.analyze(layout, args.source, args.session, args.fleurs, args.voices,
                                                      create=args.record)
+            elif args.action == "ko-projects":
+                from qc import korean_projects, korean_recurrence
+                if args.step in ("locate", "compare"):
+                    if not args.phone_reference:
+                        raise ValueError("a verified phone comparison is required")
+                    result = korean_recurrence.analyze(layout, args.session, args.phone_reference,
+                                                       record=args.step == "locate")
+                else:
+                    if args.phone_reference:
+                        raise ValueError("the phone comparison applies to completed projects")
+                    result = korean_projects.analyze(layout, args.session, args.step)
             elif args.action == "ja-reading":
                 from qc import japanese_reading
                 result = japanese_reading.analyze(layout, args.source, args.short, args.controls, args.marked,
@@ -1032,6 +1043,10 @@ def build_parser() -> argparse.ArgumentParser:
     changes.add_argument("--short", help="with --pitch, compare a rotation to the three original studies")
     changes.add_argument("--pitch", help="with --short, supply the original pitch study")
     changes.add_argument("--record", action="store_true", help="create the comparison without new scoring")
+    ko_projects = control_actions.add_parser("ko-projects", help="check Korean sentence coverage across fresh projects")
+    ko_projects.add_argument("--session", required=True, help="new collection name or completed project session")
+    ko_projects.add_argument("--step", choices=("plan", "render", "bind", "score", "report", "locate", "compare"), required=True)
+    ko_projects.add_argument("--phone-reference", help="completed FLEURS comparison for locate or compare")
     ja_reading = control_actions.add_parser("ja-reading", help="check Japanese timing and wording on matched fresh scripts")
     ja_reading.add_argument("--source", required=True, help="local evaluation material")
     ja_reading.add_argument("--short", required=True, help="completed short synthetic references")

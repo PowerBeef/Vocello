@@ -204,6 +204,18 @@ def _observe(cache: Cache, entry: dict, targets: list[list[str]], rivals: list[l
     return observations
 
 
+def _scripts(layout: store.Layout, grouped: list, ids: dict) -> tuple[dict, dict, dict]:
+    scripts, hashes = {}, {}
+    for text in sorted({t for items in grouped for t in items}):
+        record = features.g2p_cached(text, "korean", layout, ids)
+        check(bool(record and record.get("phones")))
+        hashes[text] = identity(record)
+        scripts[text] = phones.normalize((record or {})["phones"], language="korean")
+        check(bool(scripts[text]))
+    rivals = _choose(scripts, grouped)
+    return scripts, hashes, rivals
+
+
 def analyze_locked(layout: store.Layout, folder: Path, plans: list[dict], source: dict, head: str,
                    session: str, run: str, *, fill: bool, subset_session: str | None = None,
                    record_subsets: bool = False, placement_session: str | None = None,
@@ -231,14 +243,7 @@ def analyze_locked(layout: store.Layout, folder: Path, plans: list[dict], source
         check({v["model"] for v in pins} == {ids[k] for k in lp.ROLES} and all(v["status"] == "ok" for v in pins))
         work["phones"] = korean_content._evaluate(layout, cache, lp.ROLES, [s["isolated"][1] for s in sections])
     grouped = [[t for s in sections if s["project"] == j for t in s["parts"]] for j in range(len(plans))]
-    scripts, hashes = {}, {}
-    for text in sorted({t for items in grouped for t in items}):
-        record = features.g2p_cached(text, "korean", layout, ids)
-        check(bool(record and record.get("phones")))
-        hashes[text] = identity(record)
-        scripts[text] = phones.normalize((record or {})["phones"], language="korean")
-        check(bool(scripts[text]))
-    rivals = _choose(scripts, grouped)
+    scripts, hashes, rivals = _scripts(layout, grouped, ids)
     rows = []
     sequences = [] if subset_session is not None else None
     for section in sections:

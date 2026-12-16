@@ -1,0 +1,208 @@
+"""Synthetic Korean long-project evidence and negative controls. No runtimes, speech or device."""
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import quality_screen as screen
+from qc import korean_challenge as challenge, korean_projects as projects, korean_recurrence as recurrence
+from qc import korean_subsets, long_phones, passage_placement, store
+from qc.review_contract import MultimodalError
+
+
+def protocol():
+    return store.read_json(screen.CONFIG)["diagnostics"]["korean-passages"]
+
+
+def material():
+    def entry(i):
+        text = chr(0xAC00+i)*(20 if i < 40 else 28) + "."
+        return {"text": text, "language": "korean", "textSHA256": store.sha256_text(text)}
+    return {"rows": [entry(i) for i in range(80)]}
+
+
+def population():
+    plan = projects.build(protocol(), material())
+    result = []
+    for spec in plan["takes"][:2]:
+        result.append({**spec, "family": spec["scriptID"]})
+    return plan, result
+
+
+def placement(negative):
+    return {"absent": [0] if negative else [], "found": list(range(int(negative), 10)), "mixed": []}
+
+
+def sections(n):
+    windows, both, fixed, references, votes = [], [], [], [], []
+    for project in range(n):
+        for part in (0, 1):
+            flagged = part == 1
+            sha = str((project, part))
+            words = [{"units": 20, "unmatchedBoth": 10 if flagged and j == 0 else 0} for j in range(10)]
+            windows.append({"ordinal": project, "segment": part, "sha256": sha, "joined": words, "isolated": words})
+            fixed.append(placement(flagged))
+            references.append(placement(flagged and project == 0))
+            for i in range(10):
+                alert = flagged and i == 0
+                item = {"project": project+1, "section": part+1, "sentence": i+1, "alert": alert}
+                both.append({**item, "ending": i == 9, "wav": sha, "both": alert})
+                votes.append({**item, "votes": {name: ["keep"]*len(korean_subsets.PRICES)
+                                                for name in ("target", "rival")}})
+    return {"windows": {"rows": windows}, "omissions": {"rows": both}, "subsets": {"rows": votes},
+            "fixed": {"examples": fixed}, "relative": {"examples": references}}
+
+
+class KoreanProjectTests(unittest.TestCase):
+    def test_project_order_seed_independence_and_original_cli(self):
+        plan = projects.build(protocol(), material())
+        self.assertEqual(plan, projects.build(protocol(), material()))
+        attempts = plan["takes"]
+        self.assertEqual(len({t["seed"] for t in attempts}), 8)
+        self.assertEqual(len({t["scriptID"] for t in attempts}), 4)
+        for x, y in zip(attempts[::2], attempts[1::2], strict=True):
+            self.assertEqual(x["text"], y["text"])
+            self.assertEqual([len(w)-1 for w in x["text"].split()], [20, 28]*10)
+            cmd = screen.long_form_command(Path("vocello"), plan, y, Path("test.wav"), [])
+            for key, expected in (("--language", "korean"), ("--speaker", "sohee"), ("--long-form", "always"),
+                                  ("--mode", "custom"), ("--variation", "expressive"), ("--variant", "speed"),
+                                  ("--seed", str(y["seed"]))):
+                self.assertEqual(cmd[cmd.index(key)+1], expected)
+
+    def test_mismatched_text_or_bin_is_not_new_evidence(self):
+        for change in ("length", "duplicate", "language", "digest", "repeat"):
+            rule, data = protocol(), material()
+            rows = data["rows"]
+            if change == "length":
+                rows[0], rows[40] = rows[40], rows[0]
+            elif change == "duplicate":
+                rows[0] = rows[1]
+            elif change == "language":
+                rows[0]["language"] = "japanese"
+            elif change == "digest":
+                rows[0]["text"] += "."
+            else:
+                rule["seedSets"] = [1, 1]
+            with self.subTest(change=change), self.assertRaises(MultimodalError):
+                projects.build(rule, data)
+
+    def test_refused_takes_stay_in_attempts_and_forged_receipts_stop(self):
+        plan, _ = population()
+        pins = {"build": {"commit": "c", "executableSHA256": "e", "shadersSHA256": "s", "dirtyPaths": 0}}
+        rows = [{"takeID": t["takeID"], "seed": t["seed"], "outcome": "refused", "exit": 1,
+                 "reason": "quality", "evidence": {"reason": "quality", "stopIndex": 0}} for t in plan["takes"]]
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(projects.project_evidence, "verify"),
+              patch.object(projects.project_evidence, "read_saved")):
+            folder = Path(tmp).resolve()
+            (folder / "wav").mkdir()
+            index = folder / "takes.json"
+            store.write_json_atomic(index, {"schemaVersion": screen.SCHEMA_VERSION, "arm": "baseline", "takes": rows})
+            receipt = {**pins["build"], "schemaVersion": screen.SCHEMA_VERSION, "arm": "baseline",
+                       "complete": True, "planSHA256": plan["planSHA256"], "projectEvidenceSHA256": store.sha256_file(index),
+                       "outcomes": {"refused": 8, "generated": 0, "failed": 0},
+                       "activeOverrideKeys": [], "environment": {}, "overridesNotRead": []}
+            args = (folder, {"plan": plan, "pins": pins})
+            store.write_json_atomic(folder / "arm.json", receipt)
+            verified, _ = projects._verified_files(*args)
+            self.assertEqual(len(verified), 8)
+            for field, wrong in (("executableSHA256", "x"), ("complete", False), ("activeOverrideKeys", ["trial"]),
+                                 ("projectEvidenceSHA256", "x"), ("planSHA256", "x")):
+                store.write_json_atomic(folder / "arm.json", {**receipt, field: wrong})
+                with self.subTest(field=field), self.assertRaises(MultimodalError):
+                    projects._verified_files(*args)
+            store.write_json_atomic(folder / "arm.json", receipt)
+            index.write_text(index.read_text() + "\n")
+            with self.assertRaises(MultimodalError):
+                projects._verified_files(*args)
+
+    def test_score_replay_rejects_document_change_before_any_new_evaluation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(projects, "Cache"), \
+                patch.object(projects.lanes, "run") as score, patch.object(projects.long_phones, "_sources") as read, \
+                patch.object(store, "load_takes", return_value={"takes": []}):
+            folder = Path(tmp).resolve()
+            store.write_json_atomic(folder / "score.json", {"inputs": projects.identity({}), "run": "test",
+                                                           "documents": {"flags.json": "before"}})
+            read.return_value = [], {"flags.json": "after"}
+            with self.assertRaises(MultimodalError):
+                projects._score(store.Layout(), folder, {"takes": []}, {}, create=False)
+            score.assert_not_called()
+
+    def test_one_alert_twice_is_one_paired_position(self):
+        plan, takes = population()
+        rows = recurrence.link(plan, takes, sections(2))
+        metrics = recurrence.summarize(rows, 80)
+        self.assertEqual(metrics["delivered"]["sentences"], 40)
+        self.assertEqual(metrics["alerts"]["bothContexts"], 2)
+        self.assertEqual(metrics["repeatAlert"], {"both": 1, "one": 0, "neither": 19, "unpairedOrUnavailable": 60})
+        self.assertEqual(metrics["repeatJoint"]["one"], 1)
+        self.assertEqual(metrics["alerts"]["relative"], {"absent": 1, "found": 1})
+        self.assertEqual(metrics["endingAlerts"], 0)
+        self.assertTrue(metrics["neverGates"])
+        self.assertEqual(metrics["omissionTruth"], "NOT_ASSESSED")
+        with self.assertRaises(MultimodalError):
+            recurrence.summarize([*rows, rows[0]], 80)
+
+    def test_unpaired_and_missing_phone_tracks_do_not_clear_an_alert(self):
+        plan, takes = population()
+        rows = recurrence.link(plan, takes[1:], sections(1))
+        self.assertTrue(all(r["seedSet"] == 2 for r in rows))
+        self.assertEqual(recurrence.summarize(rows, 80)["repeatAlert"]["unpairedOrUnavailable"], 80)
+        parents = sections(2)
+        parents["relative"]["examples"][1] = None
+        result = recurrence.summarize(recurrence.link(plan, takes, parents), 80)
+        self.assertEqual(result["repeatAlert"]["both"], 1)
+        # The missing track affects the whole ten-sentence section, including unflagged positions.
+        self.assertEqual(result["repeatAbsence"]["unpairedOrUnavailable"], 70)
+        self.assertEqual(result["repeatJoint"]["neither"], 10)
+
+    def test_alignment_and_evidence_cannot_be_reassigned(self):
+        plan, takes = population()
+        for mismatched in (takes[::-1], [*takes[:1]]*2, [dict(takes[0], seed=1), takes[1]],
+                           [dict(takes[0], text=""), takes[1]]):
+            with self.assertRaises(MultimodalError):
+                recurrence.link(plan, mismatched, sections(2))
+        for group, field, value in (("windows", "segment", 1), ("subsets", "alert", True),
+                                    ("omissions", "sentence", 2), ("omissions", "wav", "x")):
+            data = sections(2)
+            data[group]["rows"][0][field] = value
+            with self.subTest(group=group, field=field), self.assertRaises(MultimodalError):
+                recurrence.link(plan, takes, data)
+
+
+class KoreanChallengeTests(unittest.TestCase):
+    def test_inserting_known_text_in_either_context_preserves_original(self):
+        base, extra = list("abcd"), list("12345678")
+        original = copy.deepcopy([base, extra])
+        for i in (0, 2, 4):
+            expected = base[:i] + extra + base[i:]
+            absent, paths = challenge.compare(base, i, extra, [base, base])
+            self.assertEqual(absent, "review")
+            retained, matching = challenge.compare(base, i, extra, [expected, base])
+            self.assertEqual(retained, "noTrigger")
+            self.assertEqual(long_phones._intersect(paths + matching, len(extra))["unmatchedAll"], 0)
+            self.assertEqual(long_phones._intersect(paths * 2, len(extra))["unmatchedAll"], len(extra))
+        self.assertEqual([base, extra], original)
+
+    def test_all_optimal_paths_and_minimum_mismatch(self):
+        for n, lost, verdict in ((7, 7, "noTrigger"), (8, 8, "review"), (16, 8, "review"), (17, 8, "noTrigger")):
+            extra = list("abcdefghijklmnopq")[:n]
+            heard = extra[lost:] + ["z"]
+            self.assertEqual(challenge.compare(["z"], 0, extra, [heard]*2)[0], verdict)
+        repeated = list("abcdeabcde")
+        self.assertEqual(challenge.compare(repeated, 0, repeated, [repeated]*2)[0], "noTrigger")
+        for observed in ([], [[], repeated], [repeated], [repeated]*3):
+            with self.assertRaises(MultimodalError):
+                challenge.compare(repeated, 0, repeated, observed)
+
+    def test_track_agreement_includes_disagreement_and_absence(self):
+        tracks: list[dict | None] = [placement(True) for _ in range(4)]
+        self.assertEqual(recurrence.placement(passage_placement.agree(tracks), 0), "absent")
+        tracks[-1] = placement(False)
+        self.assertEqual(recurrence.placement(passage_placement.agree(tracks), 0), "mixed")
+        tracks[-1] = None
+        self.assertEqual(recurrence.placement(passage_placement.agree(tracks), 0), "unavailable")
+        with self.assertRaises(MultimodalError):
+            recurrence.placement({"absent": [0], "found": [0], "mixed": []}, 0)

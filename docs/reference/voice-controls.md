@@ -22,6 +22,9 @@ sourceOfTruth:
   - scripts/qc/clone_positions.py
   - scripts/qc/extra_intervals.py
   - scripts/qc/korean_omissions.py
+  - scripts/qc/korean_projects.py
+  - scripts/qc/korean_recurrence.py
+  - scripts/qc/korean_challenge.py
   - scripts/qc/korean_subsets.py
   - scripts/qc/omission_controls.py
   - scripts/qc/passage_loss.py
@@ -268,6 +271,56 @@ the other sentences and any individual omission signals in affected
 sections. Zero units missed by both word recognizers does not guarantee
 that either got every word right. These controls cannot qualify a
 project, change an alert or authorize trimming the recording.
+
+#### Check new Korean projects across seeds
+
+Use `diagnostics.korean-passages` for a separate Mac study. Check
+the host and the workers first. Use the optimized CLI built on the
+same clean commit for `plan` and `render`. The local CC0 sentence
+cache, the installed language models and a completed FLEURS phone
+comparison are required. Choose a fresh short session name so that
+the derived names fit. Each command runs in the foreground.
+
+```sh
+vocello_korean_projects() {
+  QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls ko-projects --session NEW "$@"
+}
+vocello_korean_projects --step plan
+vocello_korean_projects --step render
+vocello_korean_projects --step score
+vocello_korean_projects --step report
+vocello_korean_projects --step locate --phone-reference FLEURS
+vocello_korean_projects --step compare --phone-reference FLEURS
+```
+
+Use only `report` for the original requests and scoring receipts.
+Use `compare` for a full replay after `locate`. A completed render
+includes a binding check. If interrupted between the completed arm
+and that check, `--step bind` verifies every rendered file, segment
+and terminal record before saving a missing binding. It cannot
+repair an incomplete arm, replace an existing binding or generate audio.
+Preserve refusals and any missing terminal evidence.
+
+The plan alternates 40 shorter and 40 longer fresh sentences across
+four projects of 20. The same scripts use two fixed seeds each. A
+project refusal leaves 20 positions unpaired. Check every delivered
+file with `qc report` and `qc gate` on the returned `korean-projects`
+run. A missing whole-file phoneme result stays missing. Use the
+existing Korean window, isolated section, omission, subset and placement
+checks for localization. Compare the half-length and language-specific
+phone limits separately. The four tracks share two phone models and
+two views of each section.
+
+Follow each sentence by its original position in the project. Count
+word alerts on either view and on both, paired alerts across seeds
+and agreement with the phone tracks. To check sensitivity, insert an
+outside sentence into the expected text at the start, middle and end
+of each section with two or more sentences. Use only the two ends
+for a single sentence. Choose the comparison by the same dictionary
+length rule as the omission test. The added text is absent from the
+request. Leave the audio and all recognizer outputs unchanged. These
+controls share material and cannot estimate the real omission rate
+or certify speech quality.
 
 ### Check the pitch instruments
 

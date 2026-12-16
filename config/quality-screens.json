@@ -3,6 +3,42 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "korean-passages": {
+      "name": "korean-passages",
+      "version": 1,
+      "recorded": "2026-12-16",
+      "driver": "qc controls ko-projects",
+      "question": "Do passage alerts recur on independent Korean Built-in projects, in the same section heard in isolation and after assembly? Do they recur on the same text with another seed?",
+      "language": "korean",
+      "mode": "custom",
+      "speaker": "sohee",
+      "variant": "speed",
+      "variation": "expressive",
+      "longForm": "always",
+      "quotas": [
+        [
+          20,
+          24,
+          40
+        ],
+        [
+          27,
+          32,
+          40
+        ]
+      ],
+      "projectCount": 4,
+      "sentencesPerProject": 20,
+      "seedSets": [
+        1,
+        2
+      ],
+      "source": "Use the same language, voice, mode and project size as the established Korean long-form panel. Alternate length bins, using each of 80 new nonoverlapping texts in one project. Keep the production planner, sampling and limits. No inference override or candidate.",
+      "audit": "Retain each request, refusal, terminal receipt and assembly. Assess only delivered files. Report strict QC separately even when a complete phone track is unavailable. Use the existing joined and isolated two-recognizer sentence check and four phone tracks. Report both the half-length and development-only language-specific placement rules.",
+      "replication": "Count each source sentence once when comparing seed sets. Align by verified original sentence position, never by the recognizer output. Report repeat alerts and unanimous absence separately. Count gaps for refused, truncated or unavailable evidence. Report section endings and nearby signals without redefining the alert.",
+      "decision": "Exploratory only. Preserve every Fast QC and whole-file decision. A warning is a candidate for review. It cannot certify a missing word, a join, a project or the quality of any voice.",
+      "challenge": "Use the existing deterministic length rule on delivered projects to choose outside-project foils independently of recognition outcomes. Add one to the expected text only at the start, middle and end of each delivered section. Measure the same alert in joined and isolated recognitions and search all four phone tracks using the separate Korean reference limits. The foil was absent from the original request. Speech, transcripts, gates and labels stay unchanged."
+    },
     "japanese-reading": {
       "name": "japanese-reading",
       "version": 1,

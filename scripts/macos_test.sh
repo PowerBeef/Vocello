@@ -1126,6 +1126,7 @@ cmd_core_test() {
     local fixture_test="GenerationTerminalDiagnosticEvidenceTests/testBenchFailureReceiptsWithLocalModelFixture"
     if [[ "$test_filter" == "LongFormRejoinTests/testPairedSectionsWithLocalFixture" ||
           "$test_filter" == "Metal4HostIntegrationTests/testMetal4TokenizerModelTransitionsWithLocalFixture" ||
+          "$test_filter" == "Metal4HostIntegrationTests/testMetal4CloneMarkerLifetimeWithLocalFixture" ||
           "$test_filter" == "Metal4HostIntegrationTests/testMetal4SpeechTraceWithLocalFixture" ||
           "$test_filter" == "Metal4HostIntegrationTests/testMetal4Qwen3ReferenceWithLocalFixture" ||
           "$test_filter" == "Metal4HostIntegrationTests/testMetal4TextInfluenceWithLocalFixture" ||

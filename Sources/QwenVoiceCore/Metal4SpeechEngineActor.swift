@@ -22,15 +22,11 @@ actor Metal4SpeechEngineActor {
         let splitHalfRotary: Bool
         let mimiDecoderWeightPrecision: Metal4MimiDecoder.WeightPrecision
 
-        /// Hibernation makes scratch purgeable but keeps the packed weights.
-        /// Avoid overlapping them with the next Mac Clone synthesis workspace.
+        #if os(macOS)
         func shouldReleaseIdleMarker(drained: Bool) -> Bool {
-            #if os(macOS)
             loadsCloneEncoders && drained
-            #else
-            false
-            #endif
         }
+        #endif
     }
 
     static func defaultDerivedWeightsCacheDirectory() -> URL {
@@ -372,6 +368,25 @@ actor Metal4SpeechEngineActor {
         loadedKey != nil && clonePromptCache.contains(identity, epoch: lifecycleEpoch)
     }
 
+    /// Keep the hibernated marker for consecutive publications in a batch.
+    /// Its packed weights can go before the next Clone workspace is needed,
+    /// including when the last mark belonged to a different model.
+    private func activeSynthesizer() throws -> Metal4Qwen3Synthesizer {
+        guard let synth = synthesizer else {
+            throw MLXTTSEngineError.notInitialized
+        }
+        #if os(macOS)
+        if standaloneAudioSeal?.generator.isHibernated == true,
+           loadedKey?.shouldReleaseIdleMarker(drained: !synth.runtime.hasInFlightSubmissions) == true {
+            standaloneAudioSeal = nil
+        }
+        #endif
+        if synth.isHibernated {
+            synth.wake()
+        }
+        return synth
+    }
+
     func extractClonePrompt(
         referenceAudio24kHz: [Float],
         refText: String?,
@@ -387,12 +402,7 @@ actor Metal4SpeechEngineActor {
         try Task.checkCancellation()
         try admission?.check()
         if let cached = cachedClonePrompt(for: conditioningDigest) { return cached }
-        guard let synth = synthesizer else {
-            throw MLXTTSEngineError.notInitialized
-        }
-        if synth.isHibernated {
-            synth.wake()
-        }
+        let synth = try activeSynthesizer()
         try Task.checkCancellation()
         try admission?.check()
         defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
@@ -433,12 +443,7 @@ actor Metal4SpeechEngineActor {
         if isCancelled() || Task.isCancelled {
             throw CancellationError()
         }
-        guard let synth = synthesizer else {
-            throw MLXTTSEngineError.notInitialized
-        }
-        if synth.isHibernated {
-            synth.wake()
-        }
+        let synth = try activeSynthesizer()
         defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
         let cache: Metal4Qwen3Synthesizer.CloneCacheContext?
         if case .voiceClone = request.mode {
@@ -476,12 +481,7 @@ actor Metal4SpeechEngineActor {
         if isCancelled() || Task.isCancelled {
             throw CancellationError()
         }
-        guard let synth = synthesizer else {
-            throw MLXTTSEngineError.notInitialized
-        }
-        if synth.isHibernated {
-            synth.wake()
-        }
+        let synth = try activeSynthesizer()
         defer { drainAndTearDownIfPoisoned(timeoutMS: 100) }
         return try synth.runtime.observingBuffers(bufferObserver) {
             try synth.synthesizeBatch(
@@ -531,12 +531,10 @@ actor Metal4SpeechEngineActor {
             generator = created
         }
         defer {
-            let drained = rt.drainAllInFlightSubmissions(timeoutMS: 100)
+            _ = rt.drainAllInFlightSubmissions(timeoutMS: 100)
             generator.hibernate()
             if rt.isPoisoned {
                 retireRuntime(rt, timeoutMS: 0)
-            } else if loadedKey?.shouldReleaseIdleMarker(drained: drained) == true {
-                standaloneAudioSeal = nil
             }
         }
         try Task.checkCancellation()

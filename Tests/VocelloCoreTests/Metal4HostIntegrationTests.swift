@@ -1776,6 +1776,84 @@ for index, row in enumerate(rows):
         XCTAssertFalse(key(clone: true).shouldReleaseIdleMarker(drained: false))
         XCTAssertTrue(key(clone: true).shouldReleaseIdleMarker(drained: true))
     }
+
+    /// Exercise the actor's real cache without exposing Metal ownership in the product.
+    func testMetal4CloneMarkerLifetimeWithLocalFixture() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["VOCELLO_TEST_BENCH_FIXTURE"] else {
+            throw XCTSkip("Requires a fresh, lead-only local model fixture")
+        }
+        guard environment["QVOICE_LEAD_ONLY"] == "1", RuntimeDebugGate.isEnabled() else {
+            return XCTFail("Use the isolated fixture lane")
+        }
+
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        let cache = root.appendingPathComponent("marker-cache", isDirectory: true)
+        let files = FileManager.default
+        try files.createDirectory(at: cache, withIntermediateDirectories: false)
+        let engine = Metal4SpeechEngineActor()
+        func model(_ name: String) -> URL {
+            root.appendingPathComponent("models/Qwen3-TTS-12Hz-1.7B-\(name)-hybrid-attn")
+        }
+        func load(clone: Bool, cold: Bool) async throws {
+            let name = clone ? "Base" : "CustomVoice"
+            let opened = try await engine.ensureLoaded(
+                modelID: name, modelDirectory: model(name), loadsCloneEncoders: clone,
+                hubCacheDirectory: cache, slidingWindow: nil, splitHalfRotary: false,
+                mimiDecoderWeightPrecision: .derivedFP16Cache(directoryURL: cache.appendingPathComponent("mimi"))
+            )
+            XCTAssertEqual(opened, cold)
+        }
+
+        // Use one URL and fixed-length synthetic PCM throughout. Changing
+        // either could require new buffers even with the same cached marker.
+        let weights = model("Base").appendingPathComponent("marking/audioseal_wm16_generator_fp16.safetensors")
+        let signal = (0..<24_000).map { 0.1 * sin(Float($0) * 0.05) }
+        var reference: [UInt32]?
+        func mark(expectingAllocation: Bool) async throws {
+            let created = Mutex(false)
+            let out = try await engine.markPCM(signal, weightsURL: weights) { event, _ in
+                if case .created = event { created.withLock { $0 = true } }
+            }
+            XCTAssertEqual(created.withLock { $0 }, expectingAllocation)
+            XCTAssertEqual(out.count, signal.count)
+            XCTAssertTrue(out != signal && out.allSatisfy(\.isFinite))
+            if let reference {
+                XCTAssertTrue(reference == out.map(\.bitPattern))
+            } else {
+                reference = out.map(\.bitPattern)
+            }
+        }
+
+        try await load(clone: false, cold: true)
+        try await mark(expectingAllocation: true)
+        _ = try await engine.synthesizeSingle(.init(
+            text: "One two three.", language: "english", mode: .customVoice(speaker: "ryan"),
+            maxNewTokens: 4, minimumFramesBeforeEOS: 4
+        ), isCancelled: { false })
+        try await mark(expectingAllocation: false)
+
+        try await load(clone: true, cold: true)
+        try await mark(expectingAllocation: false)
+        let entry = try await engine.extractClonePrompt(
+            referenceAudio24kHz: signal, refText: nil, iclMode: false, conditioningDigest: "synthetic",
+            trimAndFadeEdges: false, trailingSilenceSamples: 0
+        )
+        try await mark(expectingAllocation: true)
+        try await load(clone: true, cold: false)
+        try await mark(expectingAllocation: false)
+        let request = Metal4Qwen3Synthesizer.SynthesisRequest(
+            text: "One two three.", language: "english", mode: .voiceClone(entry.prompt),
+            maxNewTokens: 4, minimumFramesBeforeEOS: 4
+        )
+        _ = try await engine.synthesizeSingle(request, isCancelled: { false })
+        try await mark(expectingAllocation: true)
+        let batch = try await engine.synthesizeBatch([request, request], batchSize: 2, isCancelled: { false })
+        XCTAssertEqual(batch.count, 2)
+        try await mark(expectingAllocation: true)
+        try await mark(expectingAllocation: false)
+        await engine.unload()
+    }
     #endif
 
     /// The ordinary CLI cold cell deliberately unloads first. Keep a separate

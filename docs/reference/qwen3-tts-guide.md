@@ -14,6 +14,8 @@ sourceOfTruth:
   - Sources/QwenVoiceCore/Metal4TokenizerSupport.swift
   - Tests/VocelloCoreTests/Metal4HostIntegrationTests.swift
   - Sources/QwenVoiceCore/NativeInferenceBackend.swift
+  - Sources/QwenVoiceCore/LongFormPlanning.swift
+  - config/quality-screens.json
   - Packages/VocelloQwen3Core/Sources/VocelloQwen3Core/Contracts.swift
   - Sources/QwenVoiceBackendCore/QwenVoiceBackendCore.swift
   - Sources/QwenVoiceCore/UnsafeSpeechGenerationModel.swift
@@ -806,6 +808,52 @@ when the model visits the corresponding positions. Use both checks
 alongside speech and phoneme evidence. These observations are from known
 development cases. They cannot qualify an acceptance gate, retry, new
 attention mask, seed change or sentence split.
+
+### What shorter Korean sections changed
+
+The [matched Korean comparison](../development-progress.md#resume-now)
+used Built-in Voice, Sohee, explicit Korean, Expressive and fixed
+project seeds. It used the existing Mac diagnostic in
+`LongFormPlanningConfiguration`. Keep the product limit at 300
+until a complete paired screen supports a change. The 100-unit
+trial uses the same trailing text policy. Shorter inputs change both
+the model context and the derived segment seeds. They also increase
+the number of joins and change the batch schedule.
+
+[Qwen's CustomVoice wrapper](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/inference/qwen3_tts_model.py#L669-L675)
+defaults to full text. Its [model code](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L2030-L2061)
+also supports trailing text. Vocello already uses the former
+for single Built-in and Design takes and the latter for long-form
+projects. Text arrival and audio streaming are separate decisions.
+
+At `ccec55b9`, the independent CPU calculation used the verified
+`pro_custom` BF16 parent and the installed hybrid, both in FP32
+arithmetic. It held the four [recorded histories](voice-controls.md#trace-the-repeated-korean-section-ending)
+fixed. Both calculations used the same token IDs, speaker and language
+IDs, all 16 code groups, positions and five heads. All four
+tokenizations matched the published merges.
+
+| Delivery | Frames on sentences 8–11, hybrid | Frames, parent | Final filtered stop probability, hybrid | Final probability, parent |
+| --- | ---: | ---: | ---: | ---: |
+| 3 | 354 | 353 | 1.63% | 3.96% |
+| 5 | 450 | 448 | nearly 100% | nearly 100% |
+| 6 | 0 | 0 | 0.48% | 0.20% |
+| 7 | 2 | 0 | 93.70% | 88.12% |
+
+The hybrid stop probabilities use the actual recorded Metal logits.
+The parent gives a different last draw on delivery 6 using the same
+uniform sample. Quantization can affect a stopping decision.
+Restoring parent weights on these prefixes did not restore late
+attention. A separately generated BF16 history could diverge early.
+This calculation cannot establish how the upstream runtime would sound.
+
+To reproduce the comparison, verify the retained `dec16-ends-01`
+capture against `dec16-first-01` first. Use the input reconstruction
+from `qwen3_full_history.analyze` with `qwen3_precision.Parent` in
+place of the installed `Weights` and the hashes from
+`qwen3_export.verify`. Use `Reading.describe` on the parent and
+`qwen3_history.distribution` at the recorded stop. Only the original
+logits are required to reproduce the original sampled history.
 
 ### Compare the sentence visited to the sentence influencing the next code
 

@@ -18,6 +18,53 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 16, 2026 · Shorter Korean sections helped two endings but failed the wider test
+
+**Keep the 300-unit default.** The Mac trial at `ccec55b9` used the
+[registered Korean comparison](../config/quality-screens.json) on the
+eight requests from `dec16-ko-fresh-01`. The 100-unit setting split
+20 sentences into seven sections instead of two. Project seeds stayed
+fixed. New boundaries changed segment seeds, joins and batch grouping.
+Both settings reproduced their own target audio byte for byte on repeat.
+
+| Paired deliveries | Sentence alerts | Recognizer A error | Recognizer B error |
+| --- | ---: | ---: | ---: |
+| Target 6 and 7, default → short | 10 → 0 of 40 | 28.74% → 5.46% | 28.54% → 4.79% |
+| All five pairs, including the target | 12 → 0 of 100 | 15.91% → 5.82% | 15.41% → 4.89% |
+
+Rates pool edits over 1,044 and 2,596 normalized text units respectively.
+The target gains exceeded the default differences between seeds. The
+two versions each delivered six of seven attempted requests. Short
+sections recovered refusal 0 but lost delivery 2 to a 2.209 s interior
+silence in its fourth section. The stop rule left request 4 untried at
+100. On delivery 1 both recognizers got worse despite zero alerts.
+Never discard a refusal or count it as a text match.
+
+**Check the tradeoff.** Target durations rose from 106 and 117 seconds
+to 128 and 144. Interior pauses increased from 42 to 77 in total. On
+delivery 7 the fifth percentile of four-second speaker similarity to
+its own whole recording fell from 0.754 to 0.615. Assembly checks passed.
+The three focused gates returned 2 for incomplete scoring. Both target
+files exceeded the second phone recognizer's 120 s limit. Keep the
+`dec16-compact-01` whole-file error (exit 2). The separate
+`dec16-compact-01-bounds` check covered all 12 joins with both phone
+recognizers. Its result is diagnostic only. Naturalness, speaker
+continuity and pronunciation remain unqualified.
+
+**Cause.** On the same two requests the verified 3.2.1 MLX CLI refused
+one and flagged sentences 9–11 on the other. Sampling differs between
+engines. [Replaying the BF16 parent](reference/qwen3-tts-guide.md#what-shorter-korean-sections-changed)
+on fixed Metal histories did not recover late attention. Neither test
+establishes engine parity or a need for training.
+
+**Next on the Mac.** Freeze changes to the scoring tools. Before any
+further generation, register a separate comparison that keeps the
+original and tests an alternate only for a passage with evidence of
+missing speech. Include clean controls and preserve all refusals.
+Check the join, pace, speaker and wording before considering a change.
+No automatic retry, training, broader generation or iPhone run yet.
+Public 3.2.1 and unpublished 4.0.0 build 37 are unchanged.
+
 ### December 16, 2026 · Korean reading progress, Japanese Design and French Clone
 
 The eight pending commits were pushed through `77043be5`.
@@ -102,12 +149,7 @@ and zero runner errors. The Korean whole-file gate remains an error.
 No listener verdict, MLX parity, training approval or release
 qualification follows from these studies.
 
-**Next on the Mac.** Start from the saved Korean sections. Compare
-sections with similar script length and duration but different sentence
-alerts before testing a smaller section size. Any sample change needs
-a registered comparison with a same-build repeat and seed controls.
-Check the joined audio, boundaries, pace and speaker continuity in
-addition to the section text. For Japanese, isolate the first
+**Other open comparisons.** For Japanese, isolate the first
 recurring Design miss against the two public controls and check the
 second for alternate written forms. For French, inspect how the
 model attends to reference and target text in the original prompt

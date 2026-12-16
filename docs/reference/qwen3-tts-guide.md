@@ -28,6 +28,12 @@ sourceOfTruth:
   - scripts/qc/speech_dynamics.py
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift
   - scripts/qwen3_dense.py
+  - scripts/qwen3_packing.py
+  - scripts/qwen3_export.py
+  - scripts/qwen3_precision.py
+  - scripts/qwen3_targets.py
+  - scripts/qwen3_teacher.py
+  - scripts/qwen3_supervision.py
   - scripts/qwen3_codec.py
   - scripts/qwen3_context.py
   - scripts/qwen3_history.py
@@ -145,6 +151,60 @@ from the three top-level model configs. It also checks the unchanged codec and
 The fields agree for all three hybrids. This establishes configuration identity.
 The production catalog separately covers the converted weights. Comparing the
 hybrids with one another does not test fidelity to unconverted BF16 weights.
+
+### Reconstruct the unchanged parent before testing any update
+
+These optional research commands use the three official revisions above
+in `build/private/qc/PRIVATE/parents/{pro_custom,pro_design,pro_clone}`.
+They never fetch files, install models or alter the production catalog. Get
+approval for any new download. Use a clean Mac checkpoint, check worker and
+host ownership and run one command at a time. Allow room for three new local
+safetensors files in the ignored research area.
+
+```sh
+PYTHON="$(python3 scripts/select_python.py)"
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_export.py --source PRIVATE --session PROBE probe
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_export.py --source PRIVATE --session PACK --arithmetic METHOD export
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_export.py --source PRIVATE --session PACK --arithmetic METHOD replay
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_precision.py --source PRIVATE --transport PACK --session CHECK
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_supervision.py --source PRIVATE --session LABELS
+QVOICE_LEAD_ONLY=1 "$PYTHON" scripts/qwen3_supervision.py --source PRIVATE --session DRY --transport PACK
+```
+
+Probe a fixed sample under each arithmetic variant of the
+[MLX affine conversion](https://github.com/ml-explore/mlx/blob/main/mlx/ops.cpp).
+Use one documented method for the entire export. Recreate each mixed layout,
+transpose the 38 Base speaker convolutions, and verify tensor contents,
+reconstructed file hashes, tokenizer files and generation settings. The
+export and replay commands return 1 for any differing weight file and 2
+for a failed check. A mismatch remains a different conversion baseline.
+Never silently substitute deployed bytes. The files exclude the rest of
+the app package and cannot be activated by the study.
+
+The precision study uses one CPU FP32 implementation. It compares the
+BF16 source, installed mixture and emulated uniform Q8 on all five
+conditioning paths. Compare the reconstruction against the installed
+weights separately. Fixed histories exercise both the leading distribution
+and all 15 residual distributions with identical earlier codes. Track
+probability differences and changes in first choice. This cannot measure
+speech preference, memory on an iPhone or the quality of free generation.
+
+The supervision check uses the verified local PyTorch interpreter, with
+no new runtime requirement for Vocello. Run without `--transport` for a
+label and forward-pass audit. The [upstream training example](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/finetuning/sft_12hz.py)
+and [causal loss](https://github.com/huggingface/transformers/blob/v4.57.3/src/transformers/loss/loss_utils.py)
+make it important to audit shifts explicitly. Mask prompts, reference frames
+and right padding. The final prefix state predicts the first new primary code.
+The last generated group predicts one EOS. Each residual head sees only
+earlier codes from the group, together with its preceding Talker state.
+
+Only a byte-identical transport enables the synthetic optimizer check. It
+uses one artificial two-group example and 25 steps on the Built-in parent,
+updates only rank-eight query and value adapters in the 28 Talker layers,
+replays a step after restoring the optimizer and compares merging, BF16
+rounding and repacking. The stop is deliberately artificial. The process
+discards every update. No speech corpus, trained model, quality conclusion
+or release authorization follows from this check.
 
 ### Training and what it predicts about failure
 

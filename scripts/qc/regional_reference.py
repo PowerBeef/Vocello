@@ -11,11 +11,12 @@ import json
 import sys
 from typing import Any
 
-# Explicit identifiers prevent an absent regional voice silently selecting the default.
+# Select by the actual dictionary basename. In this pinned library "en-gb" and
+# "pt-pt" fail and leave the previous voice selected. Check the full identifier too.
 VOICES = {
-    "english": (("en-us", "gmw/en-US"), ("en-gb", "gmw/en")),
+    "english": (("en-us", "gmw/en-US"), ("en", "gmw/en")),
     "spanish": (("es-419", "roa/es-419"), ("es", "roa/es")),
-    "portuguese": (("pt-br", "roa/pt-BR"), ("pt-pt", "roa/pt")),
+    "portuguese": (("pt-br", "roa/pt-BR"), ("pt", "roa/pt")),
 }
 RATES = (175, 215)
 SYNCHRONOUS_RETRIEVAL = 2

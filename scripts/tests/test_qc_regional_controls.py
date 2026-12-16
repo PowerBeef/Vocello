@@ -18,6 +18,22 @@ def votes(a, b):
 
 
 class RegionalMeasurementsTests(unittest.TestCase):
+    def test_pinned_dictionary_names_and_stale_voice_rejection(self):
+        ref = evidence.ref
+        for pair in ref.VOICES.values():
+            self.assertEqual(len({identifier for _, identifier in pair}), 2)
+            for label, identifier in pair:
+                self.assertEqual(label, identifier.rsplit("/", 1)[1].lower())
+        reader = object.__new__(ref.SyntheticReadings)
+        library = mock.Mock()
+        reader.lib = library
+        library.espeak_SetVoiceByName.return_value = 0
+        library.espeak_GetCurrentVoice.return_value.contents.identifier = b"gmw/en-US"
+        with self.assertRaises(ValueError):
+            reader.read("english", "input", 1)
+        library.espeak_SetVoiceByName.assert_called_once_with(b"en")
+        library.espeak_Synth.assert_not_called()
+
     def test_failure_keeps_command_arguments_and_diagnostics_out_of_the_console(self):
         spec = importlib.util.spec_from_file_location("qc_cli", Path(__file__).parents[1] / "qc.py")
         assert spec and spec.loader

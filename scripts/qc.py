@@ -458,7 +458,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
             elif args.action == "ja-reading":
                 from qc import japanese_reading
                 result = japanese_reading.analyze(layout, args.source, args.short, args.controls, args.marked,
-                                                 args.session, args.step)
+                                                 args.session, args.step, relative_time=args.relative_time)
             elif args.action == "reading":
                 from qc import reading_screen
                 result = reading_screen.analyze(layout, args.source, args.short, args.session, args.step,
@@ -1039,6 +1039,8 @@ def build_parser() -> argparse.ArgumentParser:
     ja_reading.add_argument("--marked", required=True, help="earlier word panel")
     ja_reading.add_argument("--session", required=True)
     ja_reading.add_argument("--step", choices=("plan", "collect", "report", "trial", "compare"), required=True)
+    ja_reading.add_argument("--relative-time", action="store_true",
+                            help="replay only, compare levels and inspect long Built-in takes")
     reading = control_actions.add_parser("reading", help="test French wording across matched Clone sources and routes")
     reading.add_argument("--source", required=True, help="private synthetic study inputs")
     reading.add_argument("--short", required=True, help="completed short-reference study")

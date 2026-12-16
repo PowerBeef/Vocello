@@ -43,6 +43,7 @@ sourceOfTruth:
   - scripts/qc/japanese_comparison.py
   - scripts/qc/japanese_observations.py
   - scripts/qc/japanese_reading.py
+  - scripts/qc/japanese_tempo.py
   - scripts/qc/bridge_japanese.py
   - scripts/check_delivery_instructions.py
   - Sources/QwenVoiceCore/SpokenTextPlanning.swift
@@ -1034,6 +1035,19 @@ vocello_japanese_reading --step compare
 Replay only `report` or, after the trial, `compare` with the original
 session names. Check each recorded run separately with `qc report`
 and `qc gate`. Neither route can approve a production change.
+
+Add `--relative-time` to `report` or `compare` to check the effect
+of recording level using saved audio and two phone tracks. This
+optional replay compares each fresh take to the mean of its two
+recordings for elapsed time, the span between the earliest and
+latest phone boundaries, and activity within 25 dB of that file’s
+median level in phone-supported frames. A missing track excludes the
+whole comparison for that script and route. For each long Built-in
+take, examine the original Fast QC and written-file decisions, the
+time spent above each level with zero, one or two supporting tracks,
+and evidence of repetition or an unexplained interval. An interval
+that lowers phone edit distance need not contain spoken words. None
+of these exploratory measurements can authorize trimming the file.
 
 ### Look for pitch falls inside Japanese words
 

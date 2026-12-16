@@ -108,7 +108,8 @@ def _collect(layout: store.Layout, folder: Path, head: str, bundle: dict, arm: s
 
 
 def analyze(layout: store.Layout, source: str, short: str, controls: str, original: str,
-            session: str, step: str) -> dict:
+            session: str, step: str, *, relative_time: bool = False) -> dict:
+    check(not relative_time or step in ("report", "compare"))
     folder = multimodal.session_dir(layout, session)
     path = folder / "plan.json"
     check(len({session, source, short, controls, original}) == 5 and path.resolve() == path.absolute()
@@ -147,6 +148,9 @@ def analyze(layout: store.Layout, source: str, short: str, controls: str, origin
             trial = _collect(layout, folder, head, saved, "trial", originals, natural, create=step == "trial")
             result["trial"] = comparison.compare(arms["base"], trial, floor)
             arms["trial"] = trial
+        if relative_time:
+            from qc import japanese_tempo
+            result["timing"] = japanese_tempo.inspect(layout, folder, plan, natural, arms)
         result["arms"] = {k: {"runs": [v["run"] for v in a["runs"].values()], "summary": a["summary"],
                               "refused": sum("refused" in v for v in a["bindings"].values())} for k, a in arms.items()}
         return result

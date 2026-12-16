@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
+import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 import quality_screen as screen
 from qc import japanese_comparison as comparison, japanese_observations as observed
-from qc import japanese_panel as panel, japanese_reading, store, word_panel_readings
+from qc import japanese_panel as panel, japanese_reading, japanese_tempo, store, word_panel_readings
 from qc.review_contract import MultimodalError
 from qc.speech_cache import identity
 
@@ -55,6 +57,74 @@ def experiment():
 def groups(arm):
     a, b, c = arm["rows"].values()
     return {"custom": observed.summary([a], 1), "marked": observed.summary([b, c], 2)}
+
+
+class JapaneseTempoTests(unittest.TestCase):
+    def test_relative_level_and_duration_survive_gain_and_rate_changes(self):
+        track = {"frames": 5, "frameSeconds": .02, "phones": [{"phone": "a", "start": .02, "end": .08}]}
+        tracks = {k: track for k in japanese_tempo.TRACKS}
+        for rate, gain in ((16000, .01), (24000, .8)):
+            sample = np.repeat(np.array([0., 1., .001, 1., 0.]) * gain, rate // 50)
+            value = japanese_tempo.signal(sample, rate, tracks)
+            if value is None:
+                self.fail("missing valid timing observation")
+            self.assertEqual(value["relativeActive"], .04)
+            self.assertAlmostEqual(value["span"], .06)
+            self.assertAlmostEqual(value["outside"], .04)
+            for missing in ({}, {"phones": track}, dict(tracks, phonesB=dict(track, truncated=True))):
+                self.assertIsNone(japanese_tempo.signal(sample, rate, missing))
+            self.assertIsNone(japanese_tempo.signal(sample * 0., rate, tracks))
+
+    def test_pairs_require_both_recordings_and_consistent_denominators(self):
+        def timing(n):
+            return {"seconds": n, "span": n, "relativeActive": n, "outside": 0., "supportDB": -31}
+        bank = {"a": [timing(1), timing(3)], "b": [timing(1), None], "c": [timing(3), timing(2)]}
+        items = [("a", timing(1)), ("b", timing(20)), ("c", None)]
+        result = japanese_tempo.paired(items, bank)
+        self.assertEqual((result["delivered"], result["compared"]), (3, 1))
+        for k in ("seconds", "span", "relativeActive"):
+            self.assertEqual(result[k]["medianRatio"], .5)
+            self.assertEqual(result[k]["shorterThanBoth"], 0)
+        with self.assertRaises(MultimodalError):
+            japanese_tempo.paired(items*2, bank)
+        with self.assertRaises(MultimodalError):
+            japanese_tempo.paired(items, dict(bank, b=[timing(1)]))
+
+    def test_temporal_support_requires_both_tracks_and_original_fast_qc(self):
+        clip = np.repeat(np.array([0., .4, .02, .3, 0.]), 480)
+        track = {"frames": 5, "frameSeconds": .02, "phones": [{"phone": "a", "start": .02, "end": .08}]}
+        take = {"takeID": "test", "audioSHA256": "a", "finishReason": "eos", "mode": "custom"}
+        qc = {"verdict": "warn", "writtenOutputVerdict": "pass"}
+        record = {"evidence": {"finalSHA256": "a"}, "result": {"finishReason": "eos", "audioQC": qc}}
+        follow = {"levels": {}, "twoCopies": {"result": "one"}, "repeat": None,
+                  "interval": {"score": 1., "active": .04}}
+        row = {"seconds": .1, "levels": {}}
+        cache = Mock()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(word_panel_readings, "_follow", return_value=follow):
+            folder = Path(tmp).resolve()
+            path = folder / "voices/test.json"
+            store.write_json_atomic(path, record)
+            store.write_json_atomic(path.parent / "render.json", {"records": {"test": store.sha256_file(path)}})
+            args = (cache, take, folder, clip, 24000, row, {})
+            cache.read.return_value = {k: track for k in japanese_tempo.TRACKS}
+            result = japanese_tempo.overrun(*args)
+            self.assertEqual(result["qc"], qc)
+            self.assertEqual(result["levels"]["-50"]["activeBoth"], .06)
+            self.assertEqual(result["copies"], "one")
+            cache.read.return_value = {"phones": track}
+            partial = japanese_tempo.overrun(*args)
+            self.assertIsNone(partial["levels"])
+            self.assertIsNone(partial["interval"])
+            self.assertEqual(partial["copies"], "unavailable")
+            qc["verdict"] = "pass"
+            store.write_json_atomic(path, record)
+            with self.assertRaises(MultimodalError):
+                japanese_tempo.overrun(*args)
+
+    def test_no_timing_side_effect_on_collection(self):
+        for step in ("plan", "collect", "trial"):
+            with self.assertRaises(MultimodalError):
+                japanese_reading.analyze(store.Layout(), "a", "b", "c", "d", "e", step, relative_time=True)
 
 
 class JapanesePanelTests(unittest.TestCase):

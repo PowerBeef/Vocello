@@ -41,7 +41,7 @@ def select(lines: list, files: list, tested: list) -> dict:
     return reads
 
 
-def level(samples: np.ndarray, rate: int, db: int) -> dict:
+def level(samples: np.ndarray, rate: int, db: float) -> dict:
     """Complete 20 ms bins. Level and silence are not speech or phoneme labels."""
     check(rate in (16_000, 24_000) and samples.ndim == 1 and len(samples) >= rate//50 and bool(np.isfinite(samples).all()))
     width = rate // 50

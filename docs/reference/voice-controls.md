@@ -39,6 +39,10 @@ sourceOfTruth:
   - scripts/qc/word_panel.py
   - scripts/qc/word_panel_readings.py
   - scripts/qc/word_panel_kana.py
+  - scripts/qc/japanese_panel.py
+  - scripts/qc/japanese_comparison.py
+  - scripts/qc/japanese_observations.py
+  - scripts/qc/japanese_reading.py
   - scripts/qc/bridge_japanese.py
   - scripts/check_delivery_instructions.py
   - Sources/QwenVoiceCore/SpokenTextPlanning.swift
@@ -976,6 +980,60 @@ the earlier [single addition](#locate-a-possible-addition),
 [repeated script and repeated text](#separate-repeated-words-from-repeated-audio)
 checks. Activity is not a speech label. These checks cannot justify
 cutting audio or overriding Fast QC.
+
+#### Check Japanese reading length on other sentences
+
+For a completed short-reference panel and marked word panel, run
+the separate `diagnostics.japanese-reading` study on the Mac. It
+requires the verified local controls, both recognition environments,
+the Japanese reader, and a clean optimized CLI for collection. Use
+the recording source and license from [the FLEURS comparison](#characterize-japanese-and-russian-controls).
+Only the text goes into generation. The public audio stays in the
+recorded comparison. Both Clone paths use verified synthetic voices.
+
+```sh
+vocello_japanese_reading() {
+  QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls ja-reading \
+    --source PRIVATE --short SHORT --controls PROSODIC \
+    --marked MARKED --session NEW "$@"
+}
+vocello_japanese_reading --step plan
+vocello_japanese_reading --step collect
+vocello_japanese_reading --step report
+```
+
+Choose 12 fresh sentences, four with 11–19 normalized characters
+and eight with 20–28. The order comes from hashes of the group and
+recording IDs. Exclude earlier groups, the script pool, reserved text
+and previous manifests. The two recordings per script have distinct
+files. The source does not identify speakers. Compare written agreement
+with kana after dictionary conversion on Japanese transcripts. Track
+missing or mixed readings. Every script has one Built-in, one Design
+and two Clone requests with the same seed. Count the script once in
+the cross-route summary.
+
+A reading must exceed the longer of its two controls by **both** one
+second and 50% to trigger the elapsed-time comparison. Check active
+time independently at −50 dBFS and at −60 and −40 for sensitivity.
+These measures count complete 20 ms bins. Activity includes sustained
+noise, so high activity alone cannot establish that words were repeated.
+
+Keep the 16 earlier Built-in word probes separate, with their original
+six-second limit. Repeat the original requests and compare waveforms.
+Then repeat all 28 Built-in cases identically and measure independent seed variation
+before the optional diagnostic. If the report permits it, test the
+registered trailing-text switch once on all 28 requests. The trace
+must account for every row removed from the initial prompt. The
+production model and its defaults remain unchanged.
+
+```sh
+vocello_japanese_reading --step trial
+vocello_japanese_reading --step compare
+```
+
+Replay only `report` or, after the trial, `compare` with the original
+session names. Check each recorded run separately with `qc report`
+and `qc gate`. Neither route can approve a production change.
 
 ### Look for pitch falls inside Japanese words
 

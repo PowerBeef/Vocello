@@ -414,7 +414,8 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
 
     if args.action in ("fleurs", "waves", "instruments", "speech", "linguistics", "hints", "wording", "nuclei", "prominence",
                        "speakers", "voices", "voice-compare", "loops", "locations", "sounds", "doubles",
-                       "rivals", "regional", "crossed", "verifier", "passages", "prosodic", "word-panel", "reading"):
+                       "rivals", "regional", "crossed", "verifier", "passages", "prosodic", "word-panel", "reading",
+                       "ja-reading"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
             if args.action == "voices":
@@ -454,6 +455,10 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                         raise ValueError("use --record for the original Japanese check")
                     result = japanese_nuclei.analyze(layout, args.source, args.session, args.fleurs, args.voices,
                                                      create=args.record)
+            elif args.action == "ja-reading":
+                from qc import japanese_reading
+                result = japanese_reading.analyze(layout, args.source, args.short, args.controls, args.marked,
+                                                 args.session, args.step)
             elif args.action == "reading":
                 from qc import reading_screen
                 result = reading_screen.analyze(layout, args.source, args.short, args.session, args.step,
@@ -1027,6 +1032,13 @@ def build_parser() -> argparse.ArgumentParser:
     changes.add_argument("--short", help="with --pitch, compare a rotation to the three original studies")
     changes.add_argument("--pitch", help="with --short, supply the original pitch study")
     changes.add_argument("--record", action="store_true", help="create the comparison without new scoring")
+    ja_reading = control_actions.add_parser("ja-reading", help="check Japanese timing and wording on matched fresh scripts")
+    ja_reading.add_argument("--source", required=True, help="local evaluation material")
+    ja_reading.add_argument("--short", required=True, help="completed short synthetic references")
+    ja_reading.add_argument("--controls", required=True, help="completed word controls")
+    ja_reading.add_argument("--marked", required=True, help="earlier word panel")
+    ja_reading.add_argument("--session", required=True)
+    ja_reading.add_argument("--step", choices=("plan", "collect", "report", "trial", "compare"), required=True)
     reading = control_actions.add_parser("reading", help="test French wording across matched Clone sources and routes")
     reading.add_argument("--source", required=True, help="private synthetic study inputs")
     reading.add_argument("--short", required=True, help="completed short-reference study")

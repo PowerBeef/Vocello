@@ -3,6 +3,38 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "japanese-reading": {
+      "name": "japanese-reading",
+      "version": 1,
+      "recorded": "2026-12-16",
+      "driver": "qc controls ja-reading",
+      "question": "How often do the two recognizers disagree with new Japanese scripts on matched recorded and generated speech, and do excess durations persist outside the prior word contrasts?",
+      "language": "japanese",
+      "quotas": [
+        [
+          11,
+          19,
+          4
+        ],
+        [
+          20,
+          28,
+          8
+        ]
+      ],
+      "recordings": 2,
+      "seedSet": 1,
+      "noiseSeedSet": 2,
+      "requiresSelfTest": true,
+      "controls": "Select groups by a fixed hash on the pinned public Japanese training split for evaluation only. Exclude the complete reserve, pool, prior manifests, prior Japanese controls and overlaps. Use the first two distinct recordings by hash. Keep all 16 earlier marked Built-in attempts separate as known cases. No human voice enrollment.",
+      "paths": "One fixed-seed attempt per new sentence with Built-in, Design and both same-language synthetic Clone paths. Alternate two verified profiles. Replay all Built-in requests identically, then change only their seeds. Verify the old marked PCM before interpreting the separate length contrast.",
+      "lengthRatio": 1.5,
+      "lengthExtra": 1,
+      "markedSeconds": 6,
+      "timing": "Flag a new delivery only if longer than both recorded examples by more than 50 percent and one second. Apply the same limits separately to active time in complete 20 ms bins at -50 dBFS. Show sensitivity at -60 and -40. For known marked cases retain the six second threshold.",
+      "investigation": "After exact reproduction, complete scores and a seed control, if at least two Built-in base readings are long or dual severe, test the existing trailing-text switch on every Built-in base input. Require fewer long readings beyond absolute seed drift, no newly long, severe or refused attempts, no exact or kana losses, and no worse mean bounded edit rate for either recognizer in either stratum.",
+      "decision": "Diagnostic only. Never infer accent, speed preference, sound quality or a production change. Retain missing and non-Japanese evidence. Keep recorded and generated counts separate by script and path."
+    },
     "french-clone": {
       "name": "french-clone",
       "version": 1,

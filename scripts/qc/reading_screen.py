@@ -59,7 +59,8 @@ def _bindings(directory: Path, draws: list[dict], outcomes: dict, overrides: dic
         bindings[key] = {"input": screen.parity.request_key(row), "pcm": item["pcm"],
                          "finish": result["finishReason"]}
         if overrides:
-            bindings[key]["trace"] = french_layout.trace(row["notes"], provenance["activeOverrideDigest"], overrides)
+            bindings[key]["trace"] = french_layout.trace(row["notes"], provenance["activeOverrideDigest"], overrides,
+                                                        clone=draw["mode"] == "clone")
     check(not any((r.get("outputMetrics") or {}).get("atomicallyPublished") for r in records.values()))
     check(bool(bindings) and set(bindings) == set(outcomes))
     return bindings

@@ -12,12 +12,16 @@ ALTERNATE = {"QWENVOICE_ICL_LAYOUT": "interleaved"}
 TRACE = {screen.parity.SWITCH: "1"}
 
 
-def trace(notes: dict, digest: str, switches: dict) -> dict:
+def trace(notes: dict, digest: str, switches: dict, *, clone: bool = True) -> dict:
     """Bind both values and the structural consequence of selecting the alternate prompt."""
     data = b"".join(str(len(s.encode())).encode() + b":" + s.encode()
                     for k in sorted(switches) for s in (k, switches[k]))
     check(hashlib.sha256(data).hexdigest() == digest and notes["metal4Parity"] == "v1")
-    result = {name: notes["metal4" + name + "SHA256"] for name in ("Reference", "Prompt", "Codes", "Decoder")}
+    result = {name: notes["metal4" + name + "SHA256"] for name in ("Prompt", "Codes", "Decoder")}
+    if clone:
+        result["Reference"] = notes["metal4ReferenceSHA256"]
+    else:
+        check("metal4ReferenceSHA256" not in notes and notes["metal4ReferenceFrames"] == "0")
     check(all(screen.parity.sha(v) for v in result.values()))
     return {**result, **{k: int(notes["metal4" + k]) for k in ("PrefillRows", "ReferenceFrames", "TargetTokens")}}
 

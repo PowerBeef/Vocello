@@ -771,6 +771,33 @@ QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal long-phones --run RUN --session 
 QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal long-phones --run RUN --session DONE --sentences report
 ```
 
+#### Compare each Korean sentence on the phone tracks
+
+Use the completed section report above. The first command fills local
+pronunciation and phone entries for the isolated sections. Keep this
+new ID separate. Omit `--score-omissions` to replay without model calls.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc multimodal long-phones --run RUN --session DONE --sentences report --omission-session NEW --score-omissions
+```
+
+Start with one dictionary reading per sentence. Check whether joining
+them preserves the original whole-project reading. On both phone tracks,
+realign each complete section with and without the sentence. Repeat
+with a sentence from another project as a replacement and then an
+insertion before the target. Exclude readings in the current project.
+Choose the closest phone count, breaking ties by stable hash. No word
+recognizer decision enters the distance calculation.
+
+Compare the contextual window with the exact isolated section. Report
+how often both models in both contexts prefer the omission, including
+the subset saving at least one edit per ten intended phones. Group the
+answers by the earlier sentence alerts only after scoring. Where the
+same passage has a different unflagged recording, compare the change
+in distance for that position across recordings. These comparisons share
+scripts, audio and two recognizers. A lower edit distance alone cannot
+prove a sentence was absent. Keep the original whole-file errors.
+
 ### Check the pitch instruments
 
 After checking the host and workers, run the first command once. The
@@ -1138,6 +1165,34 @@ outside this set can change the result. Unsupported paths abstain.
 Only both models preferring the same complete sequence yields a joint
 choice. There is no validated loop or leakage threshold.
 
+#### Locate a possible addition
+
+Start from the same completed `doubles` study. The two optional extensions
+use their own IDs. Keep the earlier study and recordings unchanged.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls doubles --source PRIVATE --fleurs DONE --sounds SOUNDS --voices MAIN --pitch PITCH --session DOUBLES --interval-session NEW --fill-missing
+```
+
+This scores only new synthetic assemblies with the two offline phone
+models. Repeat without `--fill-missing` for a cache-only reconstruction.
+For each track, compute the best phone edit distance if a single
+contiguous stretch of heard phones can be ignored. The signal is the
+smaller improvement across both models divided by target length.
+Count values strictly above the top 1% boundary on eligible development
+readings. Check the same boundary on separate public recordings.
+
+Use every optimal start and end on both tracks. Only their common
+interior can produce a time range. Report level above −50 dBFS in
+complete 20 ms bins there. Check timing against a different appended
+passage and the middle half of a fresh reading inserted at mid-file,
+using both the original and a different script for the inserted speech.
+A localization hit requires at least half overlap by intersection over
+union. A complete repeated passage may have no unique side to flag.
+Compare the same assemblies against the full two-part script.
+An improvement can reflect transcription or dictionary errors. Keep
+the source audio intact. There is no new gate or automatic edit.
+
 ### Check prominence inside words
 
 Use the first command once per new study. It completes only missing
@@ -1437,6 +1492,38 @@ Clone and instruction tables separately. Direction alone cannot prove
 quality. The short selection omits full speaker galleries, most scripts
 and all long projects. [Replay Korean sentences](#locate-a-missing-sentence)
 separately. Never infer population rates from this selection.
+
+#### Compare two completed Mac voice studies
+
+Use the same study and rotation number on two separate draws. For the
+first comparison of a rotation, supply the three original studies.
+Omit `--record` to verify a saved comparison. Both forms replay the
+plan, recordings and cached results without running the models.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voice-compare --source PRIVATE --baseline EARLIER --candidate LATER --session NEW --record
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls voice-compare --source PRIVATE --baseline MAIN --short SHORT --pitch PITCH --candidate ROTATION --session OTHER --record
+```
+
+The second form assigns Korean reference draws and their Clone requests
+to the short study, the fixed pitch pairs to the pitch study and the
+rest to the main study before reading outcomes. These assignments
+prevent choosing a favorable result when two studies share a request.
+
+Inspect the 30 cells and both Clone routes. Zero attempts means no
+coverage. Count both outcomes even if a file is missing. Compare audio
+only on matching requests with the same effective conditioning, including
+the selected reference, reference PCM and transcript. A regenerated WAV
+can carry different file metadata. Report those differences separately.
+Keep model changes and end conditions visible. Reusing a generation ID
+invalidates a comparison.
+
+Exact wording, large discrepancies and language agreement have separate
+transition counts. Missing observations cannot count as improvements.
+Positive differences mean a higher value on the later draw. They are
+descriptive for duration, register and range in semitones, speaker
+similarity, phone error and each track's peak vowel event rate.
+No outcome here licenses a product change or replaces a paired screen.
 
 ### Test pitch and speed in the same Design brief
 

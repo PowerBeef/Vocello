@@ -379,11 +379,15 @@ def _sentences(layout: store.Layout, folder: Path, head: str, step: str,
                       "fourReadings": detail}
 
 
-def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False, sentences: str | None = None) -> dict:
+def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False, sentences: str | None = None,
+            omission_session: str | None = None, score_omissions: bool = False) -> dict:
+    check((omission_session is None and not score_omissions) or
+          (bool(omission_session) and omission_session != session and sentences == "report"))
     folder = multimodal.session_dir(layout, session)
     target = folder / "long-phones.json"
     check(sentences is None or not fill and sentences in ("scan", "score", "report"))
-    with locked(layout, operation="long-phones" if fill or sentences == "score" else "cache-only") as head:
+    scoring = fill or sentences == "score" or score_omissions
+    with locked(layout, operation="long-phones" if scoring else "cache-only") as head:
         check(folder.resolve() == folder.absolute() and not target.is_symlink())
         cache = Cache(layout, roles=ASR + ROLES)
         rows, docs = _sources(layout, run, cache)
@@ -412,5 +416,10 @@ def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False,
         else:
             check(identity(store.read_json(target)["analysis"]) == identity(result))
         if sentences:
-            return _sentences(layout, folder, head, sentences, plans, result)
+            report = _sentences(layout, folder, head, sentences, plans, result)
+            if omission_session is not None:
+                from qc import korean_omissions
+                return korean_omissions.analyze_locked(layout, folder, plans, result, head, omission_session, run,
+                                                       fill=score_omissions)
+            return report
     return result["summary"] | {"runnerCounts": counts, "terminalContent": _terminal(records)}

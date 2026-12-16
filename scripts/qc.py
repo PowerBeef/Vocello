@@ -412,7 +412,8 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
     from qc import controls
 
     if args.action in ("fleurs", "waves", "instruments", "speech", "linguistics", "hints", "wording", "nuclei", "prominence",
-                       "speakers", "voices", "loops", "locations", "sounds", "doubles", "rivals", "regional", "crossed"):
+                       "speakers", "voices", "voice-compare", "loops", "locations", "sounds", "doubles",
+                       "rivals", "regional", "crossed"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
             if args.action == "voices":
@@ -420,6 +421,10 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 result = voice_matrix.analyze(layout, args.source, args.session, args.step, args.stage,
                                               short=args.short_references, pitch_panel=args.pitch_panel,
                                               combined_design=args.combined_design, rotation=args.rotation)
+            elif args.action == "voice-compare":
+                from qc import voice_compare
+                result = voice_compare.compare(layout, args.source, args.session, args.baseline, args.candidate,
+                                               args.short, args.pitch, create=args.record)
             elif args.action == "prominence":
                 from qc import word_prominence
                 result = word_prominence.analyze(layout, args.source, args.session, args.fleurs, args.voices,
@@ -470,7 +475,9 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
             elif args.action == "doubles":
                 from qc import repeated_reading
                 result = repeated_reading.analyze(layout, args.source, args.session, args.fleurs, args.sounds, args.voices,
-                                                  args.pitch, fill=args.fill_missing,
+                                                  args.pitch, fill=args.fill_missing and not args.interval_session,
+                                                  interval_session=args.interval_session,
+                                                  fill_intervals=args.fill_missing and args.interval_session is not None,
                                                   posterior_session=args.posterior_session, record_paths=args.record)
             elif args.action == "sounds":
                 from qc import sound_choices
@@ -585,7 +592,8 @@ def cmd_multimodal(args: argparse.Namespace, layout: Layout) -> int:
         if args.action == "long-phones":
             from qc import long_phones
             _print_json(long_phones.analyze(layout, args.run, args.session, fill=args.fill_missing,
-                                            sentences=args.sentences))
+                                            sentences=args.sentences, omission_session=args.omission_session,
+                                            score_omissions=args.score_omissions))
             return EXIT_OK
         if args.action == "korean-content":
             from qc import korean_content
@@ -955,6 +963,14 @@ def build_parser() -> argparse.ArgumentParser:
     panel.add_argument("--combined-design", action="store_true", help="test pitch and speed together in Voice Design")
     panel.add_argument("--rotation", type=int, choices=range(1, 10),
                        help="short development check with fixed problems plus rotating voices and directions")
+    changes = control_actions.add_parser("voice-compare", help="compare exact requests on two complete voice studies")
+    changes.add_argument("--source", required=True, help="same pinned brief inputs")
+    changes.add_argument("--baseline", required=True, help="earlier matching study or original main panel")
+    changes.add_argument("--candidate", required=True, help="later complete study")
+    changes.add_argument("--session", required=True, help="separate comparison ID")
+    changes.add_argument("--short", help="with --pitch, compare a rotation to the three original studies")
+    changes.add_argument("--pitch", help="with --short, supply the original pitch study")
+    changes.add_argument("--record", action="store_true", help="create the comparison without new scoring")
     crossed = control_actions.add_parser("crossed", help="hold text and seed fixed across Clone sources and routes")
     crossed.add_argument("--source", required=True, help="private synthetic study inputs")
     crossed.add_argument("--short", required=True, help="completed short-reference study")
@@ -1002,7 +1018,9 @@ def build_parser() -> argparse.ArgumentParser:
     doubles.add_argument("--sounds", required=True, help="completed single-sound contrasts")
     doubles.add_argument("--session", required=True)
     doubles.add_argument("--fill-missing", action="store_true", help="new private session, phone models only")
-    doubles.add_argument("--posterior-session", help="compare passage orders on both saved CTC matrices")
+    extras = doubles.add_mutually_exclusive_group()
+    extras.add_argument("--posterior-session", help="compare passage orders on both saved CTC matrices")
+    extras.add_argument("--interval-session", help="localize additions, with --fill-missing for new controls")
     doubles.add_argument("--record", action="store_true", help="record a new comparison of the saved probabilities")
     sounds = control_actions.add_parser("sounds", help="single-sound contrasts on held-out speech")
     sounds.add_argument("--fleurs", required=True, help="completed supplemental speech controls")
@@ -1090,6 +1108,8 @@ def build_parser() -> argparse.ArgumentParser:
     long_mode.add_argument("--fill-missing", action="store_true", help="new private session with both recognizers")
     long_mode.add_argument("--sentences", choices=("scan", "score", "report"),
                            help="scan all sentences or compare to isolated section transcriptions")
+    long_phones.add_argument("--omission-session", help="on sentence report, contrast whole sentences on phone tracks")
+    long_phones.add_argument("--score-omissions", action="store_true", help="complete isolated phone and reading inputs")
     content = mm_actions.add_parser("korean-content", help="check joined content within the phone models' limits")
     content.add_argument("--control", required=True, help="same verified source as korean-block")
     content.add_argument("--session", required=True)

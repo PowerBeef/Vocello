@@ -127,14 +127,18 @@ def _matrix(layout: store.Layout, ids: dict, cache: Cache, archive: dict) -> lis
 
 
 def analyze(layout: store.Layout, source: str, session: str, signals: str, sounds_from: str, voices: str, pitch: str,
-            *, fill: bool, posterior_session: str | None = None, record_paths: bool = False) -> dict:
+            *, fill: bool, posterior_session: str | None = None, record_paths: bool = False,
+            interval_session: str | None = None, fill_intervals: bool = False) -> dict:
+    check((interval_session is None and not fill_intervals) or
+          (bool(interval_session) and not fill and not record_paths and posterior_session is None and
+           interval_session not in (session, signals, sounds_from, voices, pitch)))
     check((posterior_session is None and not record_paths) or
           (bool(posterior_session) and not fill and posterior_session not in
            (session, signals, sounds_from, voices, pitch)))
     folder = multimodal.session_dir(layout, session)
     path = folder / "doubles.json"
     check(path.absolute() == path.resolve() and (not fill or not folder.exists()))
-    with locked(layout, operation="repeat-phones" if fill else "cache-only") as head:
+    with locked(layout, operation="repeat-phones" if fill or fill_intervals else "cache-only") as head:
         first, second = {}, {}
         a = voice_matrix._run_locked(layout, source, voices, "report", "voices", head, False, first)
         b = voice_matrix._run_locked(layout, source, pitch, "report", "voices", head, False, second, pitch_panel=True)
@@ -179,6 +183,10 @@ def analyze(layout: store.Layout, source: str, session: str, signals: str, sound
             store.write_json_atomic(path, {"analysis": record, "commit": head, "work": [counts, fresh]})
         else:
             check(identity(record) == identity(store.read_json(path)["analysis"]))
+        if interval_session is not None:
+            from qc import extra_intervals
+            return extra_intervals.analyze_locked(cache, ids, record, folder, groups, first, second, original,
+                                                  new, interval_session, head, fill=fill_intervals)
         if posterior_session is not None:
             from qc import reading_paths
             return reading_paths.analyze_locked(cache, ids, record, folder, groups["held"], comparisons,

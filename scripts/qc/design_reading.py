@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from statistics import median
+from statistics import fmean, median
 
 import quality_screen as screen
-from qc import fidelity, japanese_reading as reading, multimodal, reading_screen, store, voice_render, wespeaker_cache
+from qc import fidelity, japanese_reading as reading, multimodal, reading_screen, store, voice_measure, voice_render, wespeaker_cache
 from qc.speech_cache import Cache, check, identity, locked
 
 ARMS = ("original", "repeat", "alternate", "label", "label-alternate")
@@ -35,6 +35,40 @@ def comparison(a: dict, b: dict) -> dict:
     results["newSevere"] = sum(a[k]["words"] != "dualSevere" == b[k]["words"] for k in a)
     results["newLong"] = sum(not a[k]["long"] and b[k]["long"] for k in a)
     return results
+
+
+def paired_readings(plan: dict, arms: dict) -> dict:
+    """Describe shared deliveries after verifying the study. Do not change its decision."""
+    rows = {name: arms[name]["rows"] for name in ARMS if name != "repeat"}
+    draws = requests(plan, "original")
+    usable = {}
+    for name, items in rows.items():
+        check(items.keys() <= {d["id"] for d in draws})
+        for d in draws:
+            if d["id"] in items:
+                check(items[d["id"]]["script"] == store.sha256_text(d["text"]))
+        usable[name] = {k for k, v in items.items() if set(v["errors"]) == set(voice_measure.ASR)}
+
+    comparisons = {}
+    for left, right in (("original", "label"), ("alternate", "label-alternate")):
+        ids = sorted(usable[left] & usable[right])
+        comparisons[right] = {"matched": len(ids), "means": {
+            name: {role: fmean(rows[name][k]["errors"][role] for k in ids) for role in voice_measure.ASR}
+            for name in (left, right) if ids}}
+
+    common = set.intersection(*usable.values())
+    repeated = []
+    for position, draw in enumerate(draws, 1):
+        key = draw["id"]
+        if key not in common or any(v[key]["words"] == "dualExact" for v in rows.values()):
+            continue
+        first = rows["original"][key]
+        readings = [v[key]["kana"] for v in rows.values()]
+        repeated.append({"position": position, "profile": draw["profile"],
+                         "recordedExact": first["controlsExact"], "recordedKana": first["controlsKana"],
+                         "designKana": readings.count("bothExact"), "unavailableKana": readings.count("unavailable")})
+    return {"neverGates": True, "pronunciation": "NOT_ASSESSED", "edits": comparisons,
+            "measuredAllFour": len(common), "neverExact": repeated}
 
 
 def drift(bank: dict, hashes: dict) -> dict:
@@ -151,4 +185,4 @@ def analyze(layout: store.Layout, source: str, parent: str, session: str, *, cre
         distances, proof = speakers(layout, source, folder, plan, arms, pins, create=create)
         report = assess(arms, distances, rule["maxAdditionalDistance"])
         reading._seal(folder / "results.json", {"arms": identity(arms), "speaker": proof, "report": report}, create=create)
-        return report
+        return {**report, "pairedReadings": paired_readings(plan, arms)}

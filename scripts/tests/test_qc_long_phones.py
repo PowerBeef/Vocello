@@ -196,6 +196,26 @@ class LongPhonesTests(unittest.TestCase):
                 with self.assertRaises(FileExistsError):
                     lp.analyze(layout, "run", session, fill=True)
 
+    def test_review_order_sees_only_expected_length_and_assembled_duration(self):
+        def row(project, seconds, counts):
+            return {"ordinal": project - 1, "segment": 0, "start": 20, "end": 20 + int(lp.RATE * seconds),
+                    "joined": [{"units": n} for n in counts]}
+        rows = [row(3, 2, [6, 2]), row(1, 1, [4]), row(2, 1.5, [5, 6]), row(4, 5, [3])]
+        alerts = [{"project": 4, "section": 1}, {"project": 4, "section": 1}]
+        for warnings in (alerts, []):
+            result = lp.review_order(rows, warnings)
+            self.assertTrue(result["neverGates"])
+            items = result["sections"]
+            self.assertEqual([i["project"] for i in items], [2, 1, 3, 4])
+            self.assertEqual(items[-1]["cumulativeSeconds"], 9.5)
+            self.assertEqual(items[2]["cumulativeAlerts"], 0)
+            self.assertEqual(items[-1]["cumulativeAlerts"], len(warnings))
+        for invalid in ([*rows, rows[0]], [row(1, 0, [1])], [row(1, 1, [])]):
+            with self.assertRaises(MultimodalError):
+                lp.review_order(invalid, [])
+        with self.assertRaises(MultimodalError):
+            lp.review_order(rows[:2], alerts)
+
     def test_four_way_intersection_respects_tied_alignments_and_section_offsets(self):
         def path(a, b, start):
             return lp.text_coverage.Alignment(list(a), list(b)), start

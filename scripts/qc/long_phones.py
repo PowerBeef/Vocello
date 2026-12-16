@@ -361,6 +361,33 @@ def _concordance(cache: Cache, plans: list[dict], rows: list[dict], takes: list[
                        ("units", "unmatchedAll", "forcedDeletionAll", "forcedSubstitutionAll")}}
 
 
+def review_order(rows: list[dict], alerts: list[dict]) -> dict:
+    """Rank by requested characters per second of assembled PCM, then show existing alerts.
+
+    Counts describe the requested script. Preserve every section,
+    including slow ones. No recognizer result contributes to the ordering.
+    """
+    sections = {}
+    for row in rows:
+        key = (row["ordinal"] + 1, row["segment"] + 1)
+        samples = row["end"] - row["start"]
+        units = sum(r["units"] for r in row["joined"])
+        check(key not in sections and samples > 0 and units > 0)
+        sections[key] = (units, samples)
+    order = sorted(sections, key=lambda key: (-sections[key][0] / sections[key][1], key))
+    counts = Counter((a["project"], a["section"]) for a in alerts)
+    check(bool(order) and counts.keys() <= sections.keys())
+    items, elapsed, found = [], 0, 0
+    for key in order:
+        units, samples = sections[key]
+        elapsed += samples
+        found += counts[key]
+        items.append({"project": key[0], "section": key[1], "expectedCharacters": units,
+                      "seconds": samples / RATE, "expectedPerSecond": units * RATE / samples,
+                      "alerts": counts[key], "cumulativeSeconds": elapsed / RATE, "cumulativeAlerts": found})
+    return {"neverGates": True, "omissionTruth": "NOT_ASSESSED", "sections": items}
+
+
 def _sentences(layout: store.Layout, folder: Path, head: str, step: str,
                plans: list[dict], source: dict) -> dict:
     """Bind both ASRs to every delivered section, including those without an alert."""
@@ -419,7 +446,7 @@ def _sentences(layout: store.Layout, folder: Path, head: str, step: str,
     elif step == "report":
         check(identity(store.read_json(target)["analysis"]) == identity(analysis))
     return summary | {"runnerCounts": counts, "terminalContent": _terminal(source["records"]),
-                      "fourReadings": detail}
+                      "fourReadings": detail, "reviewOrder": review_order(rows, summary["alerts"])}
 
 
 def analyze(layout: store.Layout, run: str, session: str, *, fill: bool = False, sentences: str | None = None,

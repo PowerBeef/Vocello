@@ -5,7 +5,7 @@ import copy
 import unittest
 
 import quality_screen as screen
-from qc import design_reading as study
+from qc import design_reading as study, store
 from qc.review_contract import MultimodalError
 
 
@@ -69,6 +69,42 @@ class DesignStudyTests(unittest.TestCase):
         self.assertEqual(comparison["stop"], ["incomplete"])
         self.assertEqual(comparison["paired"]["label-alternate"]["matched"], 11)
         self.assertEqual(comparison["paired"]["label-alternate"]["additionalDeliveries"], 1)
+
+    def test_reading_comparison_excludes_refusals_and_unassessed_texts_from_both_means(self):
+        plan = fixture()
+        arms = results()
+        for d in plan["draws"]:
+            d["profile"] = int(d["id"]) % 2
+        for name in study.ARMS:
+            if name == "repeat":
+                continue
+            rows = arms[name]["rows"]
+            for i, row in rows.items():
+                row.update(script=store.sha256_text(str(i)), errors={"asrA": 0., "asrB": 0.},
+                           controlsExact=0, controlsKana=2)
+            arms[name]["rows"] = {str(k): v for k, v in rows.items()}
+        del arms["alternate"]["rows"]["9"]
+        arms["alternate"]["rows"]["10"]["errors"] = {}
+        arms["label-alternate"]["rows"]["9"]["errors"]["asrA"] = 1.
+        arms["label-alternate"]["rows"]["10"]["errors"]["asrA"] = 1.
+        arms["label-alternate"]["rows"]["11"].update(errors={"asrA": .5, "asrB": 0.}, kana="unavailable")
+        before = copy.deepcopy(arms)
+        detail = study.paired_readings(plan, arms)
+        self.assertEqual(arms, before)
+        self.assertEqual(detail["measuredAllFour"], 10)
+        self.assertEqual(detail["edits"]["label"]["matched"], 12)
+        change = detail["edits"]["label-alternate"]
+        self.assertEqual(change["matched"], 10)
+        self.assertEqual(change["means"]["label-alternate"]["asrA"], .05)
+        self.assertEqual(detail["neverExact"], [{"position": 12, "profile": 1, "recordedExact": 0,
+                                                "recordedKana": 2, "designKana": 0, "unavailableKana": 1}])
+        arms["alternate"]["rows"] = {}
+        empty = study.paired_readings(plan, arms)
+        self.assertEqual(empty["edits"]["label-alternate"], {"matched": 0, "means": {}})
+        self.assertEqual(empty["neverExact"], [])
+        arms["original"]["rows"]["0"]["script"] = "different"
+        with self.assertRaises(MultimodalError):
+            study.paired_readings(plan, arms)
 
     def test_distances_compare_the_same_texts_across_all_four_sets(self):
         hashes = {k: {"a": "x", "b": "x"} for k in study.ARMS if k != "repeat"}

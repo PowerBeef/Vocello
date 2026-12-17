@@ -18,6 +18,15 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+**December 16, 2026 · Main checkpoint.** Pushed the 12 commits from
+`77043be5` through `fcc531e9`.
+[CI required passed](https://github.com/PowerBeef/Vocello/actions/runs/49949957018)
+on `fcc531e9`. Repository contracts and Linux product and tooling tests
+passed. Routing skipped the separate research step and the Mac, iOS and
+website jobs. The push included no net change to the production engine.
+GitHub also reported a dependency alert, tracked separately in `BKL-104`.
+Keep `R400-09` in qualification. Start with the saved Mac audio below.
+
 ### December 16, 2026 · Selective Korean repair on the Mac
 
 **Keep the original recordings and the 300-unit default.** The

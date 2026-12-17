@@ -29,7 +29,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 | `ios-generation-startup-reliability-2026-08` | parked | backend-and-platform | 4/6 (67%) |
 | `ios-settings-2026-08` | parked | ios | 3/5 (60%) |
 | `macos-ui-fidelity-2026-09` | parked | backend-and-platform | 7/8 (88%) |
-| `post-3-0-backlog-2026-10` | parked | release-qa | 72/104 (69%) |
+| `post-3-0-backlog-2026-10` | parked | release-qa | 72/105 (69%) |
 | `project-audit-2026-09` | parked | backend-and-platform | 26/32 (81%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
@@ -40,7 +40,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
 
-### Mac, remotely (72)
+### Mac, remotely (73)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
@@ -71,6 +71,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `BKL-99` (parked) Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad (also: iPhone)
 - `BKL-100` (parked) Show the complete iPhone pacing advisory beside Generate again (also: iPhone)
 - `BKL-101` (parked) Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation
+- `BKL-104` (parked) Record the disposition of GitHub dependency alert 12
 - `BT-01` (parked) Trustworthy memory evidence
 - `BT-03` (parked) UI benchmark and ui-perf lanes ready for the M6
 - `BT-04` (parked) Lineage identity, history and CI evidence tests
@@ -111,7 +112,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `QC-04` (parked) Lanes on QC v2
 - `QC-06` (parked) Product follow-ups surfaced by QC
 - `QC-08` (parked) In-app Fast QC v9: relative silence, ending fade and loudness
-- `R400-09` (in-flight) Verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone (also: At the keyboard, iPhone)
+- `R400-09` (in-flight) Check Korean clicks and pauses, verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone (also: At the keyboard, iPhone)
 - `RF-06` (parked) characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)
 - `RF-30` (parked) Cross-process History for the app and the CLI
 - `RF-31` (parked) CLI parity record, documentation and qualification
@@ -128,7 +129,7 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: Mac, remotely)
 - `ER-07` (parked) iPhone memory budget from measured limits
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: Mac, remotely)
-- `R400-09` (in-flight) Verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone (also: Mac, remotely, iPhone)
+- `R400-09` (in-flight) Check Korean clicks and pauses, verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone (also: Mac, remotely, iPhone)
 - `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
 
 ### iPhone (35)
@@ -168,7 +169,7 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `ISU-5` (parked) AX-XXXL reachability: cap the tab dock's Dynamic Type growth, restore the switch role and adapt the App Language rows
 - `PA-20` (parked) Accessibility and localization reach every surface (also: Mac, remotely)
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: Mac, remotely)
-- `R400-09` (in-flight) Verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone (also: Mac, remotely, At the keyboard)
+- `R400-09` (in-flight) Check Korean clicks and pauses, verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone (also: Mac, remotely, At the keyboard)
 - `VLR-07` (parked) Complete physical-device closure and publish the privacy-safe report
 
 ## Vocello 4.0: native Metal 4 engine (VocelloMetal4Core) with zero-copy mmap and Mac batching
@@ -181,11 +182,11 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
-| `R400-09` | in-flight | Verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone | `R400-08` |
+| `R400-09` | in-flight | Check Korean clicks and pauses, verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone | `R400-08` |
 
 ### Open items in detail
 
-- **`R400-09`** (in-flight) — Verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone.
+- **`R400-09`** (in-flight) — Check Korean clicks and pauses, verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone.
   gate: Confirm removal of the temporary v4.0 branch exception from commit lint, 4.0.0 build 37 in project.yml, release notes in docs/releases/v4.0.0.md and the matching candidateRelease version in the public product facts. Review the [Metal 4 checkpoint](development-progress.md#resume-now). Complete deterministic and source-bound checks on Mac and physical iPhone. Require an authorized main push, green CI on the candidate and explicit approval before tagging. Validate promotion evidence for each exact tag before public Mac distribution or iOS App Review.
 
 ## Specialist-audit remediation
@@ -592,6 +593,7 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-99` | parked | Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad | — |
 | `BKL-100` | parked | Show the complete iPhone pacing advisory beside Generate again | — |
 | `BKL-101` | parked | Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation | — |
+| `BKL-104` | parked | Record the disposition of GitHub dependency alert 12 | — |
 | `RF-06` | parked | characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred) | `RF-05` |
 
 ### Open items in detail
@@ -719,6 +721,10 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 - **`BKL-101`** (parked) — Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation.
   gate: Retain the original outcomes, scripts and seeds. Any sample-changing remedy needs independent RF-57 controls and a separate decision.
   unparkWhen: During authorized work on underlying speech accuracy.
+
+- **`BKL-104`** (parked) — Record the disposition of GitHub dependency alert 12.
+  gate: Record the resolution or accepted disposition of the Dependabot notice reported on the push through fcc531e9. Keep dependency changes subject to the existing approval rules.
+  unparkWhen: The maintainer schedules dependency maintenance.
 
 - **`RF-06`** (parked) — characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred).
   gate: Per the September 7 scheduling amendment in docs/reference/release-first-execution-2026-09.md: keep the English long-form generated-code failure as an open known limitation with its original code/audio/seed/receipt evidence and uncertainty preserved; verify explicit rejection, recovery and accepted-output preservation on current source; measure incidence and workflow impact through RF-11's frozen 201-take campaign rather than a new research matrix. The separate French interior-gap and Chinese trailing-silence/cadence findings stay open under VLR-07/ICA-15. QC, seeds, prompts, token caps and model pins stay unchanged absent causal proof; no sampled-output pathology becomes harness PASS, and shipping with an unresolved required failure needs a separately recorded risk decision.

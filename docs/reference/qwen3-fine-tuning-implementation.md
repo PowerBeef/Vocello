@@ -44,6 +44,10 @@ positive result here is a recommendation for wider validation.
 
 ## Continue in this conversation
 
+**Closed at the source check on December 17.** See the
+[decision](qwen3-fine-tuning-decision.md). The following steps apply if
+new evidence meets the reopening condition.
+
 Read the [current checkpoint](../development-progress.md#resume-now).
 Use the most recent verified step and its next action. Changing reasoning
 effort does not invalidate evidence. Read the current numbered step and

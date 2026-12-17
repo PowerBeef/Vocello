@@ -355,8 +355,8 @@ follows. Native latency, iPhone memory and quality remain separate.
 
 Use the [fine-tuning decision roadmap](qwen3-fine-tuning-decision.md)
 for the order of work, cost limits, comparison arms and stopping rules.
-Start with the availability of identity-matched training speech. If that
-review fails, keep the existing weights and close the proposal.
+The December 17 source review closed this supervised proposal.
+Keep the existing weights unless a new source qualifies for a trial.
 
 The synthetic optimizer check verifies numerical plumbing. It supplies
 no training speech. Keep the three parents separate. The proposed first

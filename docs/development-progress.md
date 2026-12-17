@@ -20,31 +20,21 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 17, 2026 · Decide whether to fine-tune Qwen3
 
-**Continue at [implementation step 1](reference/qwen3-fine-tuning-implementation.md#1-decide-whether-the-training-data-exists).**
-The [decision roadmap](reference/qwen3-fine-tuning-decision.md) is ready.
-Implementation has not started. Keep the deployed weights. The next
-action is a source decision under `R400-09`, with a one-hour maximum.
-Use the inventory already checked in this conversation. Only look for
-additional documented sources of permitted speech matching the nine
-Built-in identities in ten languages. If none qualifies, go directly to
-[step 12](reference/qwen3-fine-tuning-implementation.md#12-record-the-decision-and-stop).
-Do not build a trainer, repeat the synthetic exercises or regenerate
-speech to resolve a missing source.
+**Closed with current data. Keep the deployed weights.** The
+[source review](reference/qwen3-fine-tuning-decision.md#obstacles-to-resolve-in-order)
+at `929dcfb3` verified eligible training supply for **0 of 90** Built-in
+voice and language combinations. The private inventory and decision
+`dec17-supply-01` distinguish unknown availability from verified counts.
+The [implementation procedure](reference/qwen3-fine-tuning-implementation.md#12-record-the-decision-and-stop)
+ended at step 1 and recorded the decision in step 12. Steps 2–11
+did not run. No training, draws, spending or model comparisons occurred.
+The effect on quality remains unknown.
 
-If supply qualifies, clear the separate evaluation gap first. At
-`8d42be49` the existing draw had no remaining Chinese candidates
-after exclusions. Use new independent text and protect all 144 reserved
-texts. The [input procedure](reference/qwen3-fine-tuning-implementation.md#2-qualify-independent-evaluation-inputs)
-also checks the 90 retained enrollment recordings.
-
-The proposed first question is whether Built-in follows high and low
-pitch requests more reliably on new text while preserving the words and
-the speaker. Only 53 of the original 90 pairs supported pitch and exact
-wording on both sides. The Spanish script contributed none. Test a
-single instruction rewrite before learning. Require a registered
-comparison, statistical feasibility and separate training approval.
-Only a packed candidate that beats the unchanged alternatives on the
-Mac earns a recommendation for broader validation.
+Reopen only with documented identity matching and permission for the
+training and derivative use across all nine voices and ten languages.
+Verify the inventory again before step 2. The Chinese evaluation pool
+still needs 11 independent scripts. Preserve all 144 reserved texts.
+Keep Voice Design and Clone decisions separate.
 
 The [fresh Korean selection check](reference/voice-controls.md#check-new-korean-projects-across-seeds)
 remains independent. No training, spend, iPhone use or release follows

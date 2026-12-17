@@ -25,11 +25,12 @@ direction and the words are both correct on unseen scripts, preserve
 the intended speaker and delivery, and beat a cheaper prompt change
 after conversion to Vocello's actual Metal 4 format.
 
-**Current recommendation — keep the existing weights.** As of December
-17 there is no verified training set for the nine Built-in identities.
-Start at [step 1 of the implementation guide](qwen3-fine-tuning-implementation.md#1-decide-whether-the-training-data-exists).
-If no suitable source exists within budget, close this supervised trial.
-That says nothing about what a different parent could learn from other data.
+**Decision on December 17 — keep the existing weights.** The source
+review closed this supervised trial with zero verified cells out of 90.
+See [the decision record](../development-progress.md#resume-now).
+Reopen at [step 1](qwen3-fine-tuning-implementation.md#1-decide-whether-the-training-data-exists)
+only if documented, permitted speech for the nine identities becomes
+available. No training hypothesis was tested.
 
 This is the research procedure for [R400-09](../development-progress.md#resume-now).
 It adds no release requirement. The budgets and decision thresholds below
@@ -75,7 +76,12 @@ the decisions they support. Record any early stop in step 12.
    contains 13 files including its tokenizer. It supplies no training
    corpus. The [official example](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/finetuning/README.md)
    adapts Base to one speaker. It cannot be used unchanged to preserve
-   the nine existing identities.
+   the nine existing identities. The [preset collection](https://huggingface.co/datasets/malaiwah/qwen3-tts-preset-voices)
+   supplies embedding rows. The [voice catalog](https://huggingface.co/datasets/sdialog/voices-qwen3-tts/tree/main)
+   lists metadata. Even the original arm in the [comparison clips](https://huggingface.co/datasets/malaiwah/qwen3-tts-customvoice-ab-clips)
+   uses generated speech. Neither the reviewed sources nor the local
+   research records established a permitted corpus of matched performances.
+   Acquisition cost and actual availability remain unknown.
 2. **Evaluation text.** At `8d42be49`, the local inventory contained
    268 exposure records. After the original pool and the protected
    prefix, the current procedure returned zero Chinese candidates

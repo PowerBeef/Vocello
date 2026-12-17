@@ -1,6 +1,7 @@
 """Run the optimized CLI on a fixed synthetic-only voice study, without preview or publication."""
 from __future__ import annotations
 
+from collections.abc import Callable
 import os
 from pathlib import Path
 import shutil
@@ -103,7 +104,8 @@ def _copy_assets(layout: store.Layout, source: Path, data: Path) -> Path:
 
 
 def render(layout: store.Layout, folder: Path, stage: str, draws: list[dict], head: str, pins: dict,
-           picks: dict, references: dict, *, diagnostics: dict | None = None) -> None:
+           picks: dict, references: dict, *, diagnostics: dict | None = None,
+           progress: Callable[[], None] | None = None) -> None:
     binary, receipt = build(layout, head)
     check(receipt == pins)
     models = bridge_render.check_models(layout)
@@ -132,6 +134,8 @@ def render(layout: store.Layout, folder: Path, stage: str, draws: list[dict], he
     population = [r for r in draws if r["stage"] == stage]
     records = {}
     for index, row in enumerate(population, 1):
+        if progress is not None:
+            progress()
         if diagnostics is not None:
             screen.parity.preserve_records(directory, index)
         key = row["id"]

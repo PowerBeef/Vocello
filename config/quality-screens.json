@@ -3,6 +3,19 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "preference-opportunity": {
+      "name": "preference-opportunity",
+      "version": 1,
+      "recorded": "2026-12-17",
+      "driver": "scripts/preference_pilot.py",
+      "question": "Can a unique ASR A exact match beat the fixed first take on held-out ASR B?",
+      "chineseSHA256": "b9d90fd83c45fc980b307d8d816c70574206de4f1fb5397bed64a52fadfc1c26",
+      "challengeSHA256": "5f21f4b2ad12c15a0ec1ad3dcba76e0042d8702edb826d67e1603dd3f8635497",
+      "seconds": 5400,
+      "population": "60 families, 120 groups, seeds 1 and 2, 30 repeats and 40 sources. Require 30 generated PCM repeats, all source pairs, positive wording controls in each language and time for seeds 3 and 4.",
+      "rule": "Record audit wins, losses and missing outcomes including abstentions. Require EOS, Fast QC pass, unique dual match against dual misses, distinct PCM, duration ratio at most 1.25, supported measurements and no speaker or overlap veto. No preference where controls lack positives.",
+      "limits": "Diagnostic only. No training, promotion, perceived quality or naturalness judgment."
+    },
     "korean-selective": {
       "name": "korean-selective",
       "version": 1,

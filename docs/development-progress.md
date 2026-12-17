@@ -18,6 +18,22 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 17, 2026 · Preference optimization and synthetic teachers
+
+**Keep current weights.** The [research report](reference/qwen3-preference-research.md)
+assesses all 30 mode and language combinations. At `9d5ec762`,
+`preference-dec17-01` found two groups with different seeds for the
+same request within seven retained studies covering 1,643 attempts.
+Both were Korean Design references. The 620-request study had none.
+The three original stage gates remain unassessed. No evaluation data
+may enter training.
+
+If pursuing this separate hypothesis, first check whether a preference
+rule can reject known errors on independent controls. The proposed Mac
+pilot has a 90-minute measured limit. No collection, new teacher,
+training, iPhone work or release was initiated. The supervised source
+decision and independent Korean selection check below stand.
+
 ### December 17, 2026 · Decide whether to fine-tune Qwen3
 
 **Closed with current data. Keep the deployed weights.** The

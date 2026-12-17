@@ -358,6 +358,11 @@ for the order of work, cost limits, comparison arms and stopping rules.
 The December 17 source review closed this supervised proposal.
 Keep the existing weights unless a new source qualifies for a trial.
 
+The [preference and synthetic teacher investigation](qwen3-preference-research.md)
+considers a separate way to compare newly generated performances across
+all three parents. It recommends measuring whether a better take can be
+identified independently before any training.
+
 The synthetic optimizer check verifies numerical plumbing. It supplies
 no training speech. Keep the three parents separate. The proposed first
 trial uses CustomVoice only if each training example matches its intended

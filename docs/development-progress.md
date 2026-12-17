@@ -18,6 +18,64 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 16, 2026 · Selective Korean repair on the Mac
+
+**Keep the original recordings and the 300-unit default.** The
+[selective trial](reference/voice-controls.md#check-selective-korean-replacement)
+at `5e15e17b` tested only first sections that had consecutive alerts
+in both recognition contexts. Both target seeds met the registered
+wording rule before the follow-ups. All four original and replacement
+readings repeated with identical PCM within each condition. An initial
+driver error sent the full text for request 6. The input digest check
+rejected it. Retain that attempt separately from the corrected trial.
+
+| Requests | Joined alerts, original → alternate | Recognizer A error | Recognizer B error |
+| --- | ---: | ---: | ---: |
+| 6 and 7, same script | 10 → 0 | 28.74% → 4.60% | 28.54% → 5.08% |
+| 2 and 4, two more scripts | 5 → 0 | 17.66% → 4.83% | 16.80% → 4.25% |
+| All four, 80 sentences | 15 → 0 | 23.22% → 4.71% | 22.69% → 4.66% |
+
+Errors pool substitutions, deletions and insertions over 2,080
+normalized units. The 15 alerts also cleared on isolated first
+sections. These are known development cases. Refusal 0 stands. Leave
+1, 3 and 5 unchanged, including two second-section alerts on 5.
+The rule selected first sections covering only 9 of 17 joined alerts
+on a separate 21-recording replay. Those counts measure selection
+coverage against the existing recognizers.
+
+**What changed.** Each replacement read 11 sentences in four parts.
+Both optimized Mac rejoin tests passed. All four original joins
+reproduced. Each alternate retained the original second section's
+samples after the leading trim and fade. Trim moved by up to 201 frames
+(8.4 ms). Isolated suffix edit counts changed by up to two despite
+identical interior speech. Native Fast QC returned three warnings
+and one pass in both conditions. The isolated replacement for 6 had
+a new 0.93 s near-silence warning inside the first part. The longer
+1.42 s gap in the unchanged ending dominated the whole-file check.
+
+**Voice and pacing.** Speaker distance across the join fell on 6, 7
+and 2. On 4 it rose from 0.330 to 0.338. The fifth percentile of
+four-second similarity to the whole take fell on 7 and 4. Median
+pitch on supported frames of the first section shifted by up to
+1.7 semitones on 2. Because the readings cover different amounts
+of speech, neither timing nor pitch differences prove degradation.
+Fast QC also flagged clicks in the second short part on 2. Both
+repeats had ten events, none low energy. The offline spike detector
+found zero clusters on the same PCM. Leave audibility unresolved.
+
+**Evidence.** Retain `dec16-repair-target-01` and
+`dec16-repair-follow-01`. Both project gates returned 2. All four
+alternate files exceeded the second phone recognizer's 120 s cap.
+Both section gates returned 4 with warnings. No human listening,
+engine parity, cross-language gain or release qualification follows.
+
+**Next on the Mac.** Keep scoring and shipping behavior unchanged.
+Check the click disagreement on 2 and the pause on 6 using saved
+waveforms before testing another generation policy. Assess the
+selection rule on unseen development texts before any rollout.
+No automatic retry, training or device run.
+Public 3.2.1 and unpublished 4.0.0 build 37 are unchanged.
+
 ### December 16, 2026 · Shorter Korean sections helped two endings but failed the wider test
 
 **Keep the 300-unit default.** The Mac trial at `ccec55b9` used the
@@ -57,13 +115,8 @@ engines. [Replaying the BF16 parent](reference/qwen3-tts-guide.md#what-shorter-k
 on fixed Metal histories did not recover late attention. Neither test
 establishes engine parity or a need for training.
 
-**Next on the Mac.** Freeze changes to the scoring tools. Before any
-further generation, register a separate comparison that keeps the
-original and tests an alternate only for a passage with evidence of
-missing speech. Include clean controls and preserve all refusals.
-Check the join, pace, speaker and wording before considering a change.
-No automatic retry, training, broader generation or iPhone run yet.
-Public 3.2.1 and unpublished 4.0.0 build 37 are unchanged.
+This result led to the selective trial above. The full-project
+100-unit experiment remains closed.
 
 ### December 16, 2026 · Korean reading progress, Japanese Design and French Clone
 

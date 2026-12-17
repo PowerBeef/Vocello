@@ -5,6 +5,12 @@ reviewed: 2026-12-16
 summary: Optional local voice and speech experiments for the Mac, with known changes, synthetic generation and cache replay.
 sourceOfTruth:
   - config/quality-screens.json
+  - Tests/VocelloCoreTests/LongFormRejoinTests.swift
+  - scripts/quality_screen.py
+  - scripts/qc/korean_content.py
+  - scripts/qc/korean_rejoin.py
+  - scripts/qc/korean_voice.py
+  - scripts/qc/long_form_spans.py
   - scripts/qc.py
   - scripts/qc/speech_cache.py
   - scripts/qc/review_reserve.py
@@ -419,6 +425,47 @@ was chosen after examining the data. It also leaves seven older
 alerts outside the first four. Keep every section for complete checks.
 This report orders existing evidence only. It does not skip any QC
 work, measure actual omissions or establish a new rejection threshold.
+
+### Check selective Korean replacement
+
+The [registered comparison](../../config/quality-screens.json) named
+`korean-selective` tests a single alternate reading on Mac. It uses the
+first sentence report above and zero-based **request** indices in
+`dec16-ko-fresh-01`. Refusal 0 has no recording. Map each delivered row
+through its take ID before using a section or a score.
+
+1. Intersect the joined and isolated sentence alerts from
+   `korean_content.sentence_review`. Require two consecutive matches
+   in the first section and no alerts in either reading of the second.
+   Preserve the originals and leave 1, 3 and 5 alone. This selection
+   was developed on known misses. It cannot verify missing words.
+2. Repeat the full 300-unit controls on a clean optimized build.
+   Check the PCM against each other and the saved baseline. Bind
+   the source with `long_form_spans.bind`. Pass only the resulting
+   first span to `quality_screen.run_long_form_arm` at 100 units.
+   Keep the same voice, language, variation and project seed. Verify the
+   input digest before accepting a take. The four new segments derive
+   new seeds. Check the alternate repeat, EOS, segment QC and assembly.
+   Never substitute a fragment of a refused project.
+3. Use the existing [Mac rejoin test](qc.md#does-a-missing-sentence-follow-the-recording)
+   on local marked copies. Each fixture pair holds the original two
+   sources on side 0. Side 1 contains the alternate assembled first span
+   and the other seed's original second source for the same script.
+   Compare only 0/0 with 1/0. The other two combinations check context.
+   Keep source and native join receipts separately. A diagnostic join
+   has no new Studio project manifest.
+4. Require identical baseline PCM and check every output frame,
+   gain, silence, fade and 320-frame marking alignment with
+   `long_form_spans.verify_join` and `shipping_grid=True`. Match the
+   suffix from the later of the two leading fade ends to the common
+   end with `korean_rejoin._common_audio`. The leading trim can differ.
+5. Use the full `korean-projects` and `korean-sections` roles with the
+   native join and exact content intervals between its inserted pauses.
+   Keep both gates. Compare each recognizer's edits and the intersection
+   of unmatched units using the original two spans. Check the full
+   recording's four-second speaker windows and compare speech-supported
+   windows on each side of the join. See the [results and stop
+   conditions](../development-progress.md#resume-now).
 
 ### Check the pitch instruments
 

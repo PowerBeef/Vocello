@@ -11,31 +11,42 @@ sourceOfTruth:
   - scripts/qc/voice_plan.py
   - scripts/qc/register_panel.py
   - scripts/qc/voice_measure.py
+  - scripts/qc/fresh_text.py
+  - scripts/qc/review_reserve.py
   - scripts/qwen3_export.py
   - scripts/qwen3_targets.py
   - scripts/qwen3_supervision.py
 ---
 # Should Vocello fine-tune Qwen3-TTS?
 
-**Keep the existing weights.** As of December 17, no training set has
-been verified against the nine Built-in identities. The next decision
-is whether we can obtain the right examples within budget. If we cannot,
-close the supervised Built-in proposal and continue improving generation
-with the current weights. That outcome says nothing about what another
-parent could learn from different data.
+**Goal.** Decide whether one small update to Qwen3-TTS 1.7B CustomVoice
+earns a wider investment. It must improve how often the requested pitch
+direction and the words are both correct on unseen scripts, preserve
+the intended speaker and delivery, and beat a cheaper prompt change
+after conversion to Vocello's actual Metal 4 format.
+
+**Current recommendation — keep the existing weights.** As of December
+17 there is no verified training set for the nine Built-in identities.
+Start at [step 1 of the implementation guide](qwen3-fine-tuning-implementation.md#1-decide-whether-the-training-data-exists).
+If no suitable source exists within budget, close this supervised trial.
+That says nothing about what a different parent could learn from other data.
 
 This is the research procedure for [R400-09](../development-progress.md#resume-now).
 It adds no release requirement. The budgets and decision thresholds below
 are proposals to freeze before collection. No training, downloads, external
 processing, spending or change to a shipping model is authorized here.
 
-| Decision | Evidence needed to proceed | Where to stop |
-| --- | --- | --- |
-| [1. Can we get the data?](#1-establish-data-eligibility-before-building-a-trainer) | A documented source, a balanced inventory and a clean split | No eligible source within one review |
-| [2. Is learning necessary?](#2-test-the-cheapest-explanation-on-the-mac) | A measurable, reproducible error that survives a simpler fix | The rewrite works or the effect is too uncertain |
-| [3. Can we train and export?](#3-run-one-reversible-trial-only-after-approval) | One reproducible adapter at an acceptable cost | Unstable training, excess cost or a lost update |
-| [4. Should we invest further?](#4-decide-on-the-model-users-would-actually-run) | The packed candidate wins on unseen Mac speech with all safeguards intact | Harm, negligible gain or inconclusive evidence at the cap |
-| [5. How far does it extend?](#5-require-each-mode-to-earn-its-own-decision) | Independent evidence for each parent, language and use | Limit conclusions to the tests that succeeded |
+Use the [12 implementation steps](qwen3-fine-tuning-implementation.md#continue-in-this-conversation)
+for execution and progress reports. The five questions below explain
+the decisions they support. Record any early stop in step 12.
+
+| Decision | Steps | Evidence needed to proceed | Where to stop |
+| --- | --- | --- | --- |
+| [Can we get the data?](#1-establish-data-eligibility-before-building-a-trainer) | 1–3 | A documented source, a balanced inventory and a clean split | No eligible source within one review |
+| [Is learning necessary?](#2-test-the-cheapest-explanation-on-the-mac) | 4–6 | A measurable, reproducible error that survives a simpler fix | The rewrite works or the effect is too uncertain |
+| [Can we train and export?](#3-run-one-reversible-trial-only-after-approval) | 7–10 | One reproducible adapter at an acceptable cost | Unstable training, excess cost or a lost update |
+| [Should we invest further?](#4-decide-on-the-model-users-would-actually-run) | 11–12 | The packed candidate wins on unseen Mac speech with all safeguards intact | Harm, negligible gain or inconclusive evidence at the cap |
+| [How far does it extend?](#5-require-each-mode-to-earn-its-own-decision) | Further study | Independent evidence for each parent, language and use | Limit conclusions to the tests that succeeded |
 
 ## What the existing evidence supports
 
@@ -57,6 +68,27 @@ processing, spending or change to a shipping model is authorized here.
   pitch study (`89ad`) and the main voice stage (`a051`) returned
   `NOT_ASSESSED` (strict gate exit 4) despite zero runner failures.
   Neither is an acceptance baseline for a new model.
+
+### Obstacles to resolve in order
+
+1. **Training speech.** The [pinned CustomVoice repository](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/tree/0c0e3051f131929182e2c023b9537f8b1c68adfe)
+   contains 13 files including its tokenizer. It supplies no training
+   corpus. The [official example](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/finetuning/README.md)
+   adapts Base to one speaker. It cannot be used unchanged to preserve
+   the nine existing identities.
+2. **Evaluation text.** At `8d42be49`, the local inventory contained
+   268 exposure records. After the original pool and the protected
+   prefix, the current procedure returned zero Chinese candidates
+   before additional exclusions. Each other language had at least 20
+   candidates in the shorter half of its configured length window
+   after language-local filtering. No evaluation draw was saved.
+   [Step 2](qwen3-fine-tuning-implementation.md#2-qualify-independent-evaluation-inputs)
+   covers the separate Chinese source and cross-language checks.
+3. **Speaker controls.** All 90 Built-in enrollment takes in
+   `dec16-register-01` completed with distinct PCM. Only 56 had dual
+   exact transcripts. They are synthetic comparison material. Eligibility
+   for speaker matching and eligibility for wording checks differ.
+   None is a training example.
 
 ## 1. Establish data eligibility before building a trainer
 
@@ -97,10 +129,12 @@ to raise the speaking register sometimes lowers it. A useful update
 must improve the direction while preserving the words and voice.
 
 1. Verify resolved language, token IDs, effective instruction digests,
-   sampling, stop reasons and normal host processing. Check supported
-   fundamental frequency (F0) against independent waveform periodicity.
+   sampling, stop reasons and normal host processing. Compare the two
+   fundamental frequency (F0) trackers with waveform periodicity before
+   applying the existing support filter, which already uses that witness.
    Use known shifts, gain-only controls, octave errors and unvoiced
-   intervals to set a measurement tolerance on development material.
+   intervals to set measurement tolerances on independent controls
+   before the first development draw.
    Inspect paired words and phonemes so a missing phrase cannot impersonate
    a pitch change. Rule out a prompt assembly or decoding defect first.
 2. Before changing samples, implement and register the trial under
@@ -108,8 +142,9 @@ must improve the direction while preserving the words and voice.
    The [existing pitch panel](voice-controls.md#compare-the-three-shipping-voice-paths-in-development)
    is diagnostic and uses exposed scripts. A fresh paired rule, private
    model manifests and a speech trainer still need implementation.
-   Commit the plan, populations, eligibility, measurements, limits and
-   stop rules before their corresponding draws. Bind the optimized build,
+   Commit the protocol, population definitions, eligibility, measurements,
+   limits and stop rules before their corresponding draws. Freeze the
+   private inputs separately. Bind the optimized build,
    model hashes, evaluators and settings. Require exact baseline repeats
    by PCM or refusal and a distinct seed set for natural variation.
    Stop if repeats disagree or seed variation obscures the intended gain.
@@ -118,15 +153,16 @@ must improve the direction while preserving the words and voice.
    preselected instruction rewrite with the original. Keep the customer's
    intent fixed. Log every attempt and the actual conditioning. Confirm
    the problem on multiple unrelated scripts and more than one voice,
-   using both pitch checks. Stop if the problem does not recur. If the
-   rewrite resolves it without other losses, qualify it separately.
+   using the frozen pitch checks. Stop if the problem does not recur.
+   If the rewrite resolves it without other losses, qualify it separately.
 
 ### Freeze the investment test before fitting
 
 Use the fraction of **all planned high/low pairs** where both takes
 finish correctly, both recognizers match the intended normalized words
-on both takes, and the two pitch checks support an increase beyond the
-frozen tolerance. Show high versus plain and plain versus low separately.
+on both takes, and the [pitch measurements](qwen3-fine-tuning-implementation.md#4-build-the-measurements-before-the-generator)
+support an increase beyond the frozen tolerances. Show high versus
+plain and plain versus low separately.
 Also report direction on pairs with matched words in both arms. A gain
 from transcription alone cannot establish better pitch control.
 
@@ -142,7 +178,8 @@ percentage points** (nine additional successes per 90 pairs) over each
 comparator. This targets a large enough effect to justify a wider study.
 Require the gain to beat seed variation, a one-sided 95% lower confidence
 bound above zero and improvement on matched wording. Freeze the noise
-limit, paired test and adjustment for multiple comparisons before fitting.
+limit and [joint decision rule](qwen3-fine-tuning-implementation.md#7-freeze-the-decision-before-fitting)
+before fitting.
 
 **Check whether 90 pairs can decide.** Nine wins and zero losses would
 give a one-sided exact sign-test probability of 0.002. Nineteen wins and
@@ -179,8 +216,8 @@ judge or larger teacher is needed for the first test.
   updates**, whichever comes first (226 here). For example, with 20
   minutes reserved for setup, validation and export, the two-hour cap
   allows about 26.5 seconds per accumulated update. No parameter sweep.
-- Keep one finalist chosen on development data only. Preserve the parent,
-  adapter, optimizer state, split digests and export recipe privately.
+- Freeze the final scheduled checkpoint as the only candidate. Preserve
+  the parent, adapter, optimizer state, split digests and export recipe privately.
   Test the merge and deployment format before spending on confirmation.
 
 ## 4. Decide on the model users would actually run
@@ -209,7 +246,7 @@ as a comparator if feasible. The counts below assume no D run.
 | --- | --- |
 | Development | 20 scripts × 3 readings × 5 arms = 300 attempts for A, repeat, alternate seed, C and the instruction rewrite |
 | Training | One run, review at update 25, projected maximum two hours including evaluation and export |
-| Confirmation | 90 new scripts × 3 readings × 4 arms = 1,080 attempts for A, repeat, alternate seed and F. Add up to 270 for the competing rewrite if distinct. |
+| Confirmation | 90 new scripts × 3 readings × 4 arms = 1,080 attempts for A, repeat, alternate seed and F. Add 270 if the rewrite remains eligible after development. |
 | Mac speech work | Four hours total across development and confirmation. Include scoring, startup and any extra control work in the estimate. Stop on overrun. |
 
 For scale, [one short rotation](voice-controls.md#run-a-short-rotation)

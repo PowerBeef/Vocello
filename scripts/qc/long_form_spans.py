@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import hashlib
 import math
 from pathlib import Path
+import wave
 
 import numpy as np
 
@@ -94,11 +95,24 @@ def verify_assembly(saved: project_evidence.Saved, wav: Path) -> tuple[tuple[int
     return verify_join(saved.paths, saved.document["plan"]["segments"], saved.document["assembly"], wav)
 
 
+def _verify_continuity(samples: np.ndarray, pauses: list[tuple[int, int]], assembly: dict) -> None:
+    """Recompute the v4 advisory on the actual PCM16 on both sides of each inserted pause."""
+    _check(pauses[-1][0] == pauses[-1][1])
+    # For a direct join both positions denote the same adjacent pair.
+    largest = max((abs(float(samples[k] - samples[k - 1])) * 32768
+                   for bounds in pauses[:-1] for k in bounds), default=0)
+    recorded = assembly.get("maximumSegmentBoundaryJump")
+    _check(type(recorded) is int and recorded == largest)
+    expected = [f"boundary_jump:{recorded}"] if largest > 4096 else None
+    _check(assembly.get("advisoryWarnings") == expected)
+
+
 def verify_join(paths: dict[int, Path], planned: list[dict], assembly: dict, wav: Path, *,
                 shipping_grid: bool = False) -> tuple[tuple[int, int], ...]:
     """Verify the audio itself without inventing a project manifest for a diagnostic join."""
     samples, rate = read_wav_mono_float(wav)
-    _check(assembly["schemaVersion"] == 1 and assembly["algorithmVersion"] == 3
+    version = assembly["algorithmVersion"]
+    _check(assembly["schemaVersion"] == 1 and type(version) is int and version in (3, 4)
            and len(paths) == len(planned) == len(assembly["segments"]) > 0
            and rate == assembly["sampleRate"] == 24000 and assembly["outputReadable"] is True
            and len(samples) == assembly["outputFrameCount"])
@@ -144,4 +158,8 @@ def verify_join(paths: dict[int, Path], planned: list[dict], assembly: dict, wav
         pauses.append((left, right))
         cursor = right
     _check(cursor == len(samples))
+    if version == 4:
+        with wave.open(str(wav), "rb") as output:
+            _check(output.getnchannels() == 1 and output.getsampwidth() == 2)
+        _verify_continuity(samples, pauses, assembly)
     return tuple(pauses)

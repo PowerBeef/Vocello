@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-15
+reviewed: 2026-12-17
 summary: System architecture — pure Swift 6 + Metal 4 engine core, the in-process request lifecycle on macOS and iOS, model management, telemetry layers, and the engine invariants each surface must preserve.
 sourceOfTruth:
   - project.yml
@@ -9,6 +9,7 @@ sourceOfTruth:
   - Sources/Resources/qwenvoice_contract.json
   - Packages/VocelloMetal4Core/Package.swift
   - Sources/QwenVoiceCore/Metal4SpeechEngineActor.swift
+  - Sources/QwenVoiceCore/LongFormAssembly.swift
   - Sources/QwenVoiceCore/Metal4TokenizerSupport.swift
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
   - Sources/QwenVoiceCore/AudioPublicationMarking.swift
@@ -464,8 +465,9 @@ resampling, on a 320-sample frame counted from the take's first sample
 frame grid: a file cropped at its start by a count that is not a multiple of 320 reads weaker, at
 some offsets below the detector's 0.5 threshold, and with a wrong payload, until it is realigned
 (a verifier tries the 320 offsets). Published files stay on the grid: a take is marked from its
-first sample, and long-form assembly v3 places every segment a whole number of frames from where
-it was marked.
+first sample. Since v3, long-form assembly places every segment a whole number of frames from
+where it was marked. Assembly v4 keeps that placement and measures adjacent PCM16 steps on both
+sides of inserted silence for the [continuity advisory](reference/long-form-generation.md#planning-and-execution-on-main).
 
 **Sampling and validation.** The bridge translates the resolved Qwen sampling configuration
 to separate Talker and Code Predictor parameters, with a request-local effective seed and a

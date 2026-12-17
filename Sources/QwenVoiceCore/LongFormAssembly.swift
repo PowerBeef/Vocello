@@ -32,7 +32,9 @@ public struct LongFormAssemblyConfiguration: Codable, Equatable, Sendable {
     // by an arbitrary count read 0.67 to 0.93 with a wrong payload. A segment
     // now keeps up to one frame more of its own leading non-speech, so its
     // samples sit a whole number of frames from where they were marked.
-    public static let currentAlgorithmVersion = 3
+    // v4 includes the step into inserted silence in the continuity advisory.
+    // Output samples, frame alignment and the warning threshold are unchanged.
+    public static let currentAlgorithmVersion = 4
 
     public let algorithmVersion: Int
     public let sampleRate: Int
@@ -155,10 +157,8 @@ public struct LongFormAssemblyEvidence: Codable, Equatable, Sendable {
 
     /// Advisory ceiling for `maximumSegmentBoundaryJump`, in PCM16 amplitude
     /// units (~12.5% of full scale). Edge-trimmed, fade-managed joins should
-    /// stay well below it; a larger adjacent-sample step at a boundary is an
-    /// audible click. Warn-first: a breach records `advisoryWarnings` in the
-    /// manifest and never fails a run, until a measured distribution across
-    /// real projects justifies a hard threshold.
+    /// stay well below it. A larger step can indicate a click. A breach
+    /// records `advisoryWarnings` in the manifest. It never fails a run.
     public static let advisoryMaximumSegmentBoundaryJump = 4_096
 
     public let schemaVersion: Int
@@ -173,6 +173,8 @@ public struct LongFormAssemblyEvidence: Codable, Equatable, Sendable {
     public let workingSetFrameUpperBound: Int
     public let outputDigest: String
     public let outputReadable: Bool
+    /// Largest adjacent PCM16 step at a join. Since v4, a pause contributes
+    /// both the step into silence and the step back into the next segment.
     public let maximumSegmentBoundaryJump: Int
     /// Warn-first advisory verdicts recorded by the assembler (absent in
     /// pre-advisory manifests and for clean joins). Currently the only token
@@ -315,7 +317,12 @@ public enum BoundedLongFormAssembler {
                     writer: writer
                 )
                 outputFramePosition += Int64(pauseFrames)
-                if pauseFrames > 0 { previousLastFrame = 0 }
+                if pauseFrames > 0, let last = previousLastFrame {
+                    // The next write measures the step out of silence. Include
+                    // the last written sample's step to zero before resetting.
+                    maximumSegmentBoundaryJump = max(maximumSegmentBoundaryJump, abs(Int(last)))
+                    previousLastFrame = 0
+                }
 
                 maps.append(
                     LongFormSegmentOutputFrameMap(

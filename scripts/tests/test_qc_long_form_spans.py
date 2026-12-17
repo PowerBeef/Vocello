@@ -105,6 +105,36 @@ class BindingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 spans.verify_assembly(saved, self.wav)
 
+    def test_v4_continuity_checks_both_pause_edges_and_direct_joins_on_written_samples(self):
+        paths = {i: self.root / f"part-{i}.wav" for i in range(2)}
+
+        def step(start, end, pause_end):
+            return dict(trimmedLeadingFrames=0, trimmedTrailingFrames=0, verifiedNonSpeechFadeInFrames=0,
+                        verifiedNonSpeechFadeOutFrames=0, appliedGain=1,
+                        contentOutputRange={"lowerBound": start, "upperBound": end},
+                        insertedPauseOutputRange={"lowerBound": end, "upperBound": pause_end})
+
+        for entry, leave, pause, expected in ((-15000, 1250, 1, 15000), (-1250, 15000, 1, 15000),
+                                              (-4096, 1000, 1, 4096), (-4096, 1000, 0, 5096)):
+            with self.subTest(entry=entry, leave=leave, pause=pause):
+                write(paths[0], [20000, entry])
+                write(paths[1], [leave, -20000])
+                start = 2 + pause * 24
+                write(self.wav, [20000, entry] + [0] * (start - 2) + [leave, -20000])
+                plan = [{"intendedPauseMilliseconds": ms} for ms in (pause, 0)]
+                evidence: dict = dict(schemaVersion=1, algorithmVersion=4, sampleRate=24000, outputReadable=True,
+                                      outputFrameCount=start + 2, maximumSegmentBoundaryJump=expected,
+                                      segments=[step(0, 2, start), step(start, start + 2, start + 2)])
+                if expected > 4096:
+                    evidence["advisoryWarnings"] = [f"boundary_jump:{expected}"]
+                self.assertEqual(spans.verify_join(paths, plan, evidence, self.wav),
+                                 ((2, start), (start + 2, start + 2)))
+                for change in ({"maximumSegmentBoundaryJump": 0}, {"maximumSegmentBoundaryJump": float(expected)},
+                               {"advisoryWarnings": None if expected > 4096 else ["boundary_jump:4096"]},
+                               {"algorithmVersion": 5}):
+                    with self.assertRaises(ValueError):
+                        spans.verify_join(paths, plan, {**evidence, **change}, self.wav)
+
     def test_cache_does_not_borrow_stale_or_different_duration_outputs(self):
         layout = store.Layout(self.root)
         cache = object.__new__(speech_cache.Cache)

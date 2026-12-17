@@ -21,6 +21,7 @@ final class LongFormAssemblyTests: XCTestCase {
         XCTAssertEqual(evidence.segments[0].trimmedTrailingFrames, 200)
         XCTAssertEqual(evidence.segments[0].contentOutputRange.count, 800)
         XCTAssertEqual(evidence.segments[0].insertedPauseOutputRange.count, 0)
+        XCTAssertEqual(evidence.maximumSegmentBoundaryJump, 0)
         XCTAssertEqual(evidence.outputFrameCount, 800)
         XCTAssertEqual(try AVAudioFile(forReading: output).length, 800)
         XCTAssertEqual(evidence.outputDigest.count, 64)
@@ -109,6 +110,45 @@ final class LongFormAssemblyTests: XCTestCase {
         )
     }
 
+    @concurrent func testPauseMeasuresBothEdgesIncludingWatermarkPadding() async throws {
+        // A 512-frame segment needs 128 frames of padding on the 320-frame
+        // grid when the next segment has no leading silence to retain.
+        for (grid, requestedMS, frames) in [(1, 20, 480), (320, 0, 128)] {
+            let fixture = try Fixture(markFrameSamples: grid)
+            defer { fixture.cleanup() }
+            let loud = try fixture.makeSegment(
+                index: 1, audibleFrames: 512, edgeSilence: 0, amplitude: 20_000,
+                intendedPauseMilliseconds: requestedMS
+            )
+            let quiet = try fixture.makeSegment(
+                index: 2, audibleFrames: 512, edgeSilence: 0, amplitude: 1_000,
+                intendedPauseMilliseconds: requestedMS
+            )
+            for (order, sources) in [[loud, quiet], [quiet, loud]].enumerated() {
+                let output = fixture.directory.appendingPathComponent("join-\(order).wav")
+                let evidence = try await BoundedLongFormAssembler.assemble(
+                    segments: sources, outputURL: output, configuration: fixture.configuration
+                )
+                let samples = try fixture.samples(of: output)
+                let pause = evidence.segments[0].insertedPauseOutputRange
+                XCTAssertEqual(pause.lowerBound, 512)
+                XCTAssertEqual(pause.count, Int64(frames))
+                guard samples.count == 1_024 + frames else {
+                    return XCTFail("Unexpected length for a \(frames)-frame pause")
+                }
+                XCTAssertTrue(samples[512..<(512 + frames)].allSatisfy { $0 == 0 })
+                let entry = abs(Int(samples[511]))
+                let exit = abs(Int(samples[512 + frames]))
+                XCTAssertEqual(entry > exit, order == 0)
+                XCTAssertLessThan(min(entry, exit), LongFormAssemblyEvidence.advisoryMaximumSegmentBoundaryJump)
+                XCTAssertGreaterThan(max(entry, exit), LongFormAssemblyEvidence.advisoryMaximumSegmentBoundaryJump)
+                XCTAssertEqual(evidence.maximumSegmentBoundaryJump, max(entry, exit))
+                XCTAssertEqual(evidence.advisoryWarnings, ["boundary_jump:\(max(entry, exit))"])
+                XCTAssertEqual(evidence.longFormContinuityGateResult().outcome, .warning)
+            }
+        }
+    }
+
     /// CORE-12: a quiet segment with a near-ceiling peak is boosted only up to
     /// the limiter's ceiling, never clipped at full scale; a quiet segment
     /// without such a peak still gets the full loudness gain.
@@ -192,11 +232,13 @@ final class LongFormAssemblyTests: XCTestCase {
             try JSONSerialization.jsonObject(with: JSONEncoder().encode(evidence)) as? [String: Any]
         )
         payload.removeValue(forKey: "advisoryWarnings")
+        payload["algorithmVersion"] = 3
         let decoded = try JSONDecoder().decode(
             LongFormAssemblyEvidence.self,
             from: JSONSerialization.data(withJSONObject: payload)
         )
         XCTAssertNil(decoded.advisoryWarnings)
+        XCTAssertEqual(decoded.longFormContinuityGateResult().algorithmVersion, 3)
         XCTAssertEqual(decoded.maximumSegmentBoundaryJump, evidence.maximumSegmentBoundaryJump)
     }
 
@@ -347,7 +389,7 @@ final class LongFormAssemblyTests: XCTestCase {
 
     func testTheShippingConfigurationKeepsSegmentsOnTheMarkFrame() {
         XCTAssertEqual(LongFormAssemblyConfiguration().markFrameSamples, 320)
-        XCTAssertEqual(LongFormAssemblyConfiguration.currentAlgorithmVersion, 3)
+        XCTAssertEqual(LongFormAssemblyConfiguration.currentAlgorithmVersion, 4)
     }
 
     func testAlignedStartTrimsLessByUnderOneFrameAndPadsOnlyWhenItMust() {
@@ -401,7 +443,7 @@ final class LongFormAssemblyTests: XCTestCase {
             configuration: fixture.configuration
         )
 
-        XCTAssertEqual(evidence.algorithmVersion, 3)
+        XCTAssertEqual(evidence.algorithmVersion, 4)
         for (index, map) in evidence.segments.enumerated() {
             // A sample marked at source frame f sits at output frame f + shift.
             let shift = map.contentOutputRange.lowerBound - map.trimmedLeadingFrames

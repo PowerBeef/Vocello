@@ -8368,6 +8368,24 @@
         "file:scripts/tests/test_development_workflow.py",
         "file:scripts/tests/test_lint_baseline.py"
       ]
+    },
+    {
+      "id": "BKL-105",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Count the step into inserted silence in the long-form continuity advisory",
+      "status": "done",
+      "blockedBy": [],
+      "gate": "Measure both edges of declared and grid-only pauses on published PCM16, preserve direct joins and v3 evidence, and verify v4 measurements on readback.",
+      "sourceOfTruth": [
+        "Sources/QwenVoiceCore/LongFormAssembly.swift",
+        "scripts/qc/long_form_spans.py"
+      ],
+      "updated": "2026-12-17",
+      "notes": "The v3 test read 1,250 at the exit and missed a 15,000-unit entry into both declared silence and watermark padding. The v4 advisory reports the larger step without altering samples or the warning threshold. The original test failed and the corrected Mac and Python checks passed.",
+      "evidence": [
+        "file:Tests/VocelloCoreTests/LongFormAssemblyTests.swift",
+        "file:scripts/tests/test_qc_long_form_spans.py"
+      ]
     }
   ]
 }

@@ -1,12 +1,14 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-15
+reviewed: 2026-12-17
 summary: Long-form v4 planning, sequential and batched Metal 4 execution, per-segment QC, assembly, History acceptance, resume and replacement.
 sourceOfTruth:
   - scripts/lib/ui_lane_data.py
   - Tests/VocelloMacUITests/VocelloMacSmokeUITests.swift
   - Sources/QwenVoiceCore/LongFormPlanning.swift
+  - Sources/QwenVoiceCore/LongFormAssembly.swift
+  - scripts/qc/long_form_spans.py
   - Sources/iOS/Studio/IOSLongFormProject.swift
   - Sources/Views/Studio/MacBatchGenerationSheet.swift
   - Sources/Services/MacLineBatchRunner.swift
@@ -72,6 +74,15 @@ check and `vocello generate` use the same predicate:
    file at 0.67 to 0.93 with a wrong payload; after it, at 0.99 with the payload exact. A segment
    with less leading non-speech than that keeps its trim and the pause in front of it grows by
    under one frame of silence. Pauses are otherwise unchanged.
+
+   **Continuity advisory.** Assembly algorithm v4 measures the largest adjacent PCM16
+   step across each direct join and both edges of inserted silence, including grid padding.
+   It uses the samples after gain and fades. A step above 4,096 units records a warning.
+   A single segment has no join. The warning does not block publication or establish
+   audibility. The audio, frame map and manifest schema are unchanged. Assembly v3
+   measured only the exit from silence. Keep that version on old evidence.
+   `long_form_spans.verify_join` accepts v3 and v4 and recomputes the v4 maximum and
+   advisory from the joined WAV.
 4. **Manifest v4.** `LongFormManifestV4` records plan + execution + assembly + replacement
    evidence and validates fail-closed. Schema-v3 documents remain readable only as a limited
    legacy summary; missing plan identity is never fabricated.

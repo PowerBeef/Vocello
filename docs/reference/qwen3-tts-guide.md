@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-16
+reviewed: 2026-12-17
 summary: Qwen3-TTS 1.7B architecture, conditioning, numerical checks, timing, memory and engineering decisions for the Metal 4 engine. Includes historical 3.x research.
 sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Config.swift
@@ -352,6 +352,11 @@ Xcode. No speech, activation, sampler change or product qualification
 follows. Native latency, iPhone memory and quality remain separate.
 
 ### When a training trial is worth running
+
+Use the [fine-tuning decision roadmap](qwen3-fine-tuning-decision.md)
+for the order of work, cost limits, comparison arms and stopping rules.
+Start with the availability of identity-matched training speech. If that
+review fails, keep the existing weights and close the proposal.
 
 The synthetic optimizer check verifies numerical plumbing. It supplies
 no training speech. Keep the three parents separate. The proposed first

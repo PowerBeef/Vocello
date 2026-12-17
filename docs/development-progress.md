@@ -18,6 +18,26 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 17, 2026 · Decide whether to fine-tune Qwen3
+
+**Keep the deployed weights.** Follow the [fine-tuning decision roadmap](reference/qwen3-fine-tuning-decision.md)
+under `R400-09`. No eligible training set has been identified. Limit the
+first review to one hour to establish whether documented, permitted
+examples exist for all nine Built-in identities across ten languages.
+If that fails, close the proposal until a qualified source appears.
+
+The proposed first question is whether Built-in follows high and low
+pitch requests more reliably on new text while preserving the words and
+the speaker. Only 53 of the original 90 pairs supported pitch and exact
+wording on both sides. The Spanish script contributed none. First test
+one instruction rewrite if the data review succeeds. A training trial
+would need separate approval, a registered comparison and one export
+that beats the unchanged options on the Mac.
+
+The [fresh Korean selection check](reference/voice-controls.md#check-new-korean-projects-across-seeds)
+remains independent. No training, spend, iPhone use or release follows
+from the roadmap. Keep 4.0.0 build 37 unpublished.
+
 ### December 17, 2026 · Korean clicks, pauses and the long-form advisory
 
 **Keep the original takes, FP16 decoder cache and 300-unit default.**

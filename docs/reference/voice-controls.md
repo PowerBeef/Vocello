@@ -1,11 +1,16 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-16
+reviewed: 2026-12-17
 summary: Optional local voice and speech experiments for the Mac, with known changes, synthetic generation and cache replay.
 sourceOfTruth:
   - config/quality-screens.json
   - Tests/VocelloCoreTests/LongFormRejoinTests.swift
+  - Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift
+  - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
+  - Sources/QwenVoiceCore/GenerationOutputAdapter.swift
+  - scripts/lib/audio_qc.py
+  - scripts/qc/features.py
   - scripts/quality_screen.py
   - scripts/qc/korean_content.py
   - scripts/qc/korean_rejoin.py
@@ -466,6 +471,48 @@ through its take ID before using a section or a score.
    recording's four-second speaker windows and compare speech-supported
    windows on each side of the join. See the [results and stop
    conditions](../development-progress.md#resume-now).
+
+### Resolve conflicting click and pause reports
+
+Use the [selective comparison](#check-selective-korean-replacement) or
+other verified synthetic material. Start with the exact segment and
+the marked WAV. Preserve both the native Fast QC outcomes and the
+offline gate. The [December replay](../development-progress.md#resume-now)
+shows why these measurements can disagree.
+
+1. **Locate the step.** Fast QC v10 counts each sample constrained by
+   the slew limiter in `clickEvents`. The warning uses that fraction
+   of the segment. `clickEventCount` groups constrained samples up to
+   240 samples apart at 24 kHz. `lowEnergyClickEventCount` counts
+   groups starting with a quiet input envelope. None is a listening
+   verdict. For a verified decoder replay, use the raw floats and
+   `lib.audio_qc.fast_qc(..., slew_positions=True)`. Check counts against
+   the native report and limited PCM against the saved pre-mark stage.
+   The marked WAV alone cannot recover the input steps.
+2. **Test sensitivity where it matters.** Compare the event locations
+   with decoder boundaries, verified join ranges and the offline
+   loud unvoiced mask. `signal.clicks` uses local curvature, skips loud
+   unvoiced frames and groups spikes 5 ms apart. Test the existing
+   [in-memory interventions](#distinguish-signal-warnings-from-known-waveform-changes)
+   at those locations as well as voiced and quiet controls. Check the
+   gain-only control first. A miss on a known spike limits what a zero
+   count can establish.
+3. **Time the same break.** Use an unambiguous script alignment,
+   overlapping timed recognition and both phone tracks. Account for
+   trims and inserted silence. Compare the longest continuous run below
+   the sample floor with the acoustic pause at that location. Fast QC
+   reads pre-mark PCM at 0.001. Offline `signal.dropout_seconds` uses
+   0.0005 on the supplied audio. Marking and gain can split a quiet run.
+   `pause.longest_gap_seconds` measures quiet frames relative to speech.
+   A different break can win either whole-file maximum.
+4. **Inspect joins separately.** Check both edges against the actual
+   inserted pause range. A waveform event overlapping planned silence
+   calls for inspection before inferring a cut. Use the
+   [assembly advisory](long-form-generation.md#planning-and-execution-on-main)
+   and keep any uncertainty about voice continuity or missing speech.
+
+For a quick model-free regression check use
+`scripts/dev.sh py scripts/tests/test_qc_wave_controls.py scripts/tests/test_qc_long_form_spans.py`.
 
 ### Check the pitch instruments
 

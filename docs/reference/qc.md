@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-16
+reviewed: 2026-12-17
 summary: Offline QC v2 coverage and calibration, RF-57 paired and exact Metal 4 screens, and separate RF-72 advisory evidence.
 sourceOfTruth:
   - scripts/qc.py
@@ -713,6 +713,7 @@ on a clean checkout. No model download, generation or listening is needed.
 | --- | --- | --- |
 | Mac voice checks | [Replay a rotation or larger comparison](voice-controls.md#compare-the-three-shipping-voice-paths-in-development) with the original flags | Separate missing or refused takes, word matches, voice scores and effect directions. Check the [saved Design workflow](macos-testing.md) separately. |
 | Korean long take | [Scan every sentence](#locate-a-missing-sentence) | [Compare phoneme warnings with the scan](#recover-missing-section-inputs-for-offline-qc) using `--step triage`. Check the [voice across a replacement](#check-the-voice-across-a-replacement) separately. |
+| Click or pause reports disagree | [Locate the same event](voice-controls.md#resolve-conflicting-click-and-pause-reports) on the segment, then on the join. | Check the limiter, quiet frames and both edges of planned silence. Keep all gate outcomes. |
 | Korean or Japanese decoder history | [Recheck sensitivity to the input text](#measure-sensitivity-to-a-sentence-using-fixed-audio-codes) with `--step report --peaks` | Save the optimized native fixture for new probes. |
 | Slow Japanese reading | [Separate quiet and recognized intervals](#account-for-elapsed-time-in-japanese-readings) | [Inspect the extra sound](#check-unassigned-japanese-audio-for-voicing) on the saved pitch run. |
 | Same-speaker Clone alternatives | [Recheck reference choices](#same-speaker-reference-comparison) with `--choices` | Compare recognition errors, refusals and speaker similarity on the same requests. |

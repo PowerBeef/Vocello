@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-16
+reviewed: 2026-12-17
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -18,14 +18,99 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-**December 16, 2026 · Main checkpoint.** Pushed the 12 commits from
+### December 17, 2026 · Korean clicks, pauses and the long-form advisory
+
+**Keep the original takes, FP16 decoder cache and 300-unit default.**
+The [warning analysis](reference/voice-controls.md#resolve-conflicting-click-and-pause-reports)
+found a measurement bug at joins and a separate limitation in detecting
+spikes during loud consonants. Audibility remains unassessed. No synthesis
+policy, scoring threshold, watermark, device eligibility or release changed.
+
+**Join fix.** A separate waveform check marked two of the 12 new
+internal pauses on the alternates. Both coincided with planned 300 ms
+silence. No abrupt cut was flagged in any of the 16 source parts.
+Checking the boundaries revealed that the advisory missed the step
+into silence. In a controlled test it reported 1,250 PCM16
+units and missed a 15,000-unit step into silence. The same failure occurred
+with alignment padding alone. At `be718fab` (`BKL-105`), assembly algorithm
+v4 checks both edges and preserves the 4,096-unit advisory threshold.
+The independent WAV check covers both directions and direct joins.
+At the same commit, `dec17-join-both-01` rebuilt all 16 original and
+crossed combinations of four pairs. Every one of the 47,415,388 PCM
+samples matched. Only the WAV creation times differed. Frame maps,
+gains, fades and Fast QC outcomes matched (14 warnings, two passes).
+The maximum rose on 15 joins. The largest was 412, so no continuity
+advisory changed. The combinations share recordings.
+
+**Request 2, second short part.** Fast QC constrained 177 of 351,360
+samples (0.0504%, just over the 0.05% warning). All ten clusters were
+in loud unvoiced frames. None began at low energy. The nearest limited
+sample was 42 ms from a decoder boundary and over 370 ms from a join.
+At all ten centers, over 97% of the power in a 20 ms window on the
+marked part was above 4 kHz. Both phone recognizers placed a sibilant
+within 40 ms of nine centers. Shifting all centers together around
+the clip in 20 ms steps matched that count or better on one of 731
+nonzero shifts. This exploratory check supports a speech-related cause.
+The limiter changed individual samples by up to 0.27 of full scale.
+
+Each intervention replaced one sample on a separate copy normalized
+to a peak of 0.5. Hits had to fall within 5 ms of the opposite-sign
+spike. Neither check fired on the gain-only controls. The trials
+share clips and measure sensitivity at the selected locations.
+Zero detected spikes cannot clear the original click warning.
+
+| Location, 10 trials each | Offline clicks at 0.95 / 0.25 | Impulses at 0.95 / 0.25 |
+| --- | ---: | ---: |
+| Cluster centers on 2 | 0 / 0 | 2 / 0 |
+| Voiced frames on 2 | 5 / 8 | 10 / 10 |
+| Quiet interval on 6 | 10 / 10 | 10 / 10 |
+
+**Requests 6 and 7, first short part.** Both alternates have a long
+quiet interval after sentence two, inside the generated part. Both
+recognizers matched the two normalized units on each side. Neither
+phone track placed a phone in the interior after excluding 100 ms
+at both edges. These observations cannot verify pronunciation.
+
+| Reading | Fast QC longest run before marking | Acoustic break in rejoined section | Longest run below 0.0005 within that break |
+| --- | ---: | ---: | ---: |
+| 6 | 1.847 s | 1.915 s | 0.933 s |
+| 7 | 0.845 s | 3.145 s | 0.040 s |
+
+Fast QC uses 0.001. On 6 the offline maximum went from 1.660 s
+before marking to 1.574 s after marking, 1.118 s after 1.25× gain
+and 0.933 s after a further 1.143× gain. The acoustic break changed
+by only 10 ms. On 7, low-level energy repeatedly crossed the offline
+floor. Its section maximum of 0.321 s occurred elsewhere. The original
+readings give weaker timing anchors, with little overlap on 6 and
+wording differences near the cut on 7. Keep the pacing concern open.
+
+**Reproduction.** At `cf543c2e`, the four native traces in
+`dec16-edges-01` matched the original marked PCM exactly. Replaying the
+same codes with alternate chunking gave identical decoder floats.
+`dec17-ko-warn-01` reproduced the limited PCM. With FP32 decoder weights
+the mirror reported 178 limited samples on 2, the same ten clusters and
+the same flag families on all four. Reapplying both gains reproduced
+all 1,691,208 compared interior samples. The local replay instructions
+are in `build/private/qc/ko-warning-dec16-01/RESUME.md`. Keep both
+project gate errors and both unassessed section gates below.
+
+**Next on the Mac.** Test the existing selection rule on fresh,
+unreserved Korean development texts at 300 units. Freeze the draw
+and seeds before scoring. Count missed and selected sections, including
+second-section alerts, and preserve every refusal. Check pause placement
+and voice on matched wording before trying another generation policy.
+No automatic replacement, training, iPhone run or release.
+
+### December 16, 2026 · Last push to main
+
+Pushed the 12 commits from
 `77043be5` through `fcc531e9`.
 [CI required passed](https://github.com/PowerBeef/Vocello/actions/runs/49949957018)
 on `fcc531e9`. Repository contracts and Linux product and tooling tests
 passed. Routing skipped the separate research step and the Mac, iOS and
 website jobs. The push included no net change to the production engine.
 GitHub also reported a dependency alert, tracked separately in `BKL-104`.
-Keep `R400-09` in qualification. Start with the saved Mac audio below.
+Keep `R400-09` in qualification.
 
 ### December 16, 2026 · Selective Korean repair on the Mac
 
@@ -78,11 +163,7 @@ alternate files exceeded the second phone recognizer's 120 s cap.
 Both section gates returned 4 with warnings. No human listening,
 engine parity, cross-language gain or release qualification follows.
 
-**Next on the Mac.** Keep scoring and shipping behavior unchanged.
-Check the click disagreement on 2 and the pause on 6 using saved
-waveforms before testing another generation policy. Assess the
-selection rule on unseen development texts before any rollout.
-No automatic retry, training or device run.
+The December 17 replay above follows up on these warnings.
 Public 3.2.1 and unpublished 4.0.0 build 37 are unchanged.
 
 ### December 16, 2026 · Shorter Korean sections helped two endings but failed the wider test

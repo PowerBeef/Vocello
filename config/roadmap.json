@@ -180,7 +180,7 @@
     {
       "id": "R400-09",
       "plan": "release-4-0-2026-12",
-      "title": "Check Korean clicks and pauses, verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone",
+      "title": "Test Korean section selection on fresh texts, verify Qwen3 speech quality and Metal 4 performance, then qualify Vocello 4.0.0 build 37 on Mac and physical iPhone",
       "status": "in-flight",
       "blockedBy": [
         "R400-08"
@@ -197,8 +197,8 @@
         "keyboard",
         "iphone"
       ],
-      "updated": "2026-12-16",
-      "notes": "4.0.0 build 37 unpublished. Stable 3.2.1. No release or tag. CI required passed on fcc531e9. Require RF-57 and a self-test before sample changes. Preserve refusals, nine blank ballots, 144 reserved texts, QC, marking, voices and device floor. MLX to Metal zero-error 17 to 16 of 22. No parity claim. Keep FP16 KV and full history. Mac Clone peak 364 to 320 MiB, warm take +17 ms. 55 matched across three distinct outputs. All three hybrid files reproduced. No training corpus qualified. Retained 30 language and mode combinations. Keep Korean budget 300. Selective repair cleared 15 alerts in 4 pairs. Selection covered 9/17 older alerts. Voice mixed. Keep whole-file errors. Reject Japanese trailing text, hold the Design label on voice drift and incomplete evidence. Reject French overlay on identity, padding on wording and delayed text on 29/32 refusals. Check Korean clicks and pauses before new Mac trials. Require a Mac candidate before broad regeneration and wireless tests. Exact-source checks, physical 15 Pro and A16, pressure recovery, sustained energy, independent QC, purchase and restore after StoreKitTest cleanup and authorized delivery checks remain."
+      "updated": "2026-12-17",
+      "notes": "4.0.0 build 37 unpublished. Stable 3.2.1. No release or tag. CI required passed on fcc531e9. Require RF-57 and a self-test before sample changes. Preserve refusals, nine blank ballots, 144 reserved texts, QC, marking, voices and device floor. MLX to Metal zero-error 17 to 16 of 22. No parity claim. Keep FP16 KV and full history. Mac Clone peak 364 to 320 MiB, warm take +17 ms. 55 matched across three distinct outputs. All three hybrid files reproduced. No training corpus qualified. Retained 30 language and mode combinations. Keep Korean budget 300. Selective repair cleared 15 alerts in four pairs. Voice and pauses vary. Coverage 9/17 older alerts. Whole-file errors stand. Reject Japanese trailing text, hold the Design label on voice drift and incomplete evidence. Reject French overlay on identity, padding on wording and delayed text on 29/32 refusals. BKL-105 counts both pause edges. Test selection on fresh Korean texts. Require a Mac candidate before broad regeneration and wireless tests. Exact-source checks, physical 15 Pro and A16, pressure recovery, sustained energy, independent QC, purchase and restore after StoreKitTest cleanup and authorized delivery checks remain."
     },
     {
       "id": "RF-06",

@@ -76,6 +76,8 @@ sourceOfTruth:
   - scripts/qc/impulse_challenge.py
   - scripts/qc/brief_defects.py
   - scripts/qc/brief_controls.py
+  - scripts/qc/pulse_review.py
+  - scripts/qc/pulse_controls.py
   - scripts/qc/linguistics.py
   - scripts/qc/tone_boundaries.py
   - scripts/qc/speaker_controls.py
@@ -760,6 +762,38 @@ unedited speech visible. A missing site is the difference between
 only phone sites. Do not count nearby edge clicks as accurate gap
 localization or interpret background alerts as confirmed defects.
 The checks are diagnostic and never change synthesis or admission.
+
+### Check pulse priorities and quiet closures
+
+With a clean checkpoint and exclusive host ownership, replay the private
+[comparison](../../scripts/qc/pulse_controls.py) from its retained inputs.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls pulse-closures --session dec18-pulses-01
+```
+
+The [review helpers](../../scripts/qc/pulse_review.py) keep every burst
+interval. A pulse is recurrent only if both its waveform and first
+differences resemble the signal one common period before and after it
+at comparable levels. Of the rest, broadband priority requires spectral
+flatness of at least 0.15 and at least 2% of energy at or above 9 kHz.
+Limited spectral evidence can occur on real injected bursts shorter than
+1 ms. Inspect those intervals too. Recurrence alone cannot prove a natural
+origin. Exact digital gaps need at least ten zero samples. Quiet runs
+with residual sound need 18 samples and greater local contrast. Both
+require evidence on each side and stop at 144 samples at 24 kHz.
+
+The frozen comparison uses 40 distinct retained Built-in and Voice Design
+texts across ten languages. Require both cached tracks for consonants.
+Use the quietest shared 5 ms stop window and strongest shared sibilant step,
+plus separate voiced and loud unvoiced controls where available. Each
+location gets six burst and five gap edits in memory. Exclude unchanged
+edits and alerts within 5 ms on either original same-family check.
+Require at least 50% interval intersection over union. For bursts,
+`revised` counts only high priority localizations. For gaps it counts
+the revised check alone. Read `lost` alongside `gained`. Sites repeat
+across edits. Untouched recordings have no natural defect labels.
+This study never changes scoring, promotion or generated samples.
 
 ### Check the pitch instruments
 

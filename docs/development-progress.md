@@ -18,14 +18,49 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Keep all burst alerts and add quiet-gap evidence offline
+
+**Keep the original checks.** At `24f9fd7e` the [pulse and closure comparison](reference/voice-controls.md#check-pulse-priorities-and-quiet-closures)
+ran in about four seconds and replayed exactly. The 40 separate retained
+texts cover two Built-in and two Voice Design takes per language. Both phone
+tracks supported 14 sibilant or affricate sites and 20 quiet stop sites.
+Leave the other 46 consonant sites missing. With 40 voiced and 40 loud
+unvoiced sites, 1,254 paired edits reuse 114 locations. None overlapped an
+existing same-family alert or left the samples unchanged.
+
+| Injected event | Earlier localization | Broadband priority or revised gap localization |
+| --- | ---: | ---: |
+| Noise, Built-in | 294/354 | 288/354 |
+| Noise, Voice Design | 273/330 | 271/330 |
+| Dropout, Built-in | 224/295 | 261/295 |
+| Dropout, Voice Design | 216/275 | 257/275 |
+
+On unedited speech, 11 of 154 burst alerts remained high priority across
+six of 40 recordings. Of the other alerts, 60 recurred at a common period
+and 83 had limited spectral evidence. Of 122 in voiced frames, eight
+remained high priority. These counts do not establish natural defect rates.
+All eight demoted injected bursts had limited spectral evidence. Five
+lasted 0.5 ms and three lasted 0.75 ms. Five occurred at sibilants.
+**Never discard lower priority events.**
+
+The revised gap check localized 518/570 against 440/570 with no losses.
+Both checks were quiet on all 40 unedited recordings. Quiet stops improved
+from 36/100 to 49/100. In a follow-up, 40 of the 51 remaining stop misses
+had a flank below 0.0012 RMS at the edit boundary. Keep weak evidence
+inconclusive. Next compare short bursts against matched sharp consonants
+and quiet gaps against intact closures at the same level. Require separate
+controls for any revision. Avoid lowering the floor on this set.
+
+All three source reports and gate outputs matched byte for byte. The gates
+remain `NOT_ASSESSED`. No Clone, natural defect labels, listening or new
+generation in this comparison. Preserve the Chinese warnings and filter
+hold, Korean 300-unit setting and existing release constraints.
+
 ### December 18, 2026 · Burst and dropout checks remain diagnostic
 
 **Keep automatic decisions unchanged.** The [combined offline check](reference/voice-controls.md#check-brief-noise-bursts-and-micro-dropouts)
 finds more injected defects. It also flags too much unedited speech for
-automatic use. Next test vocal pulses against short broadband noise and
-quiet stop closures against actual dropouts. Freeze any changes before
-using fresh controls. Preserve the Chinese warnings and filter hold,
-Korean 300-unit setting and existing release constraints.
+automatic use. The follow-up above tests vocal pulses and quiet closures.
 
 At `ee934857`, private session `dec18-brief-01` took 31 seconds and
 replayed exactly. Its independent set used 20 Built-in and 10 Voice Design

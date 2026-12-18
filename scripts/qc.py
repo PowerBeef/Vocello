@@ -458,7 +458,12 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                                                      create=args.record)
             elif args.action == "ko-projects":
                 from qc import korean_projects, korean_recurrence
-                if args.step in ("locate", "compare"):
+                if args.step == "endings":
+                    from qc import korean_endings
+                    if args.phone_reference:
+                        raise ValueError("endings uses only the two cached word recognizers")
+                    result = korean_endings.analyze(layout, args.session)
+                elif args.step in ("locate", "compare"):
                     if not args.phone_reference:
                         raise ValueError("a verified phone comparison is required")
                     result = korean_recurrence.analyze(layout, args.session, args.phone_reference,
@@ -1091,7 +1096,8 @@ def build_parser() -> argparse.ArgumentParser:
     changes.add_argument("--record", action="store_true", help="create the comparison without new scoring")
     ko_projects = control_actions.add_parser("ko-projects", help="check Korean sentence coverage across fresh projects")
     ko_projects.add_argument("--session", required=True, help="new collection name or completed project session")
-    ko_projects.add_argument("--step", choices=("plan", "render", "bind", "score", "report", "locate", "compare"), required=True)
+    ko_projects.add_argument("--step", choices=("plan", "render", "bind", "score", "report", "locate", "compare", "endings"),
+                             required=True)
     ko_projects.add_argument("--phone-reference", help="completed FLEURS comparison for locate or compare")
     design = control_actions.add_parser("ja-design", help="check a language cue on the matched Japanese Design panel")
     design.add_argument("--source", required=True, help="local evaluation material")

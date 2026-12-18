@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-17
+reviewed: 2026-12-18
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -18,6 +18,86 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Korean long-form selection across seeds
+
+**Keep 300 units and leave automatic replacement off.** The
+[selection rule](reference/voice-controls.md#check-new-korean-projects-across-seeds)
+covered seven of ten sentence alerts but only one of three affected
+sections. It missed both second-section endings. The fresh draws tested
+selection only. No model, generation setting or Fast QC threshold changed.
+
+**Next on Mac**, investigate the short first section in the only complete pair
+below and the separate silence refusals. Check both sections, including
+the last sentence, before considering a repair. Keep voice and pause
+comparisons on matched wording. Choose a Mac candidate before expanding
+to wireless checks. Nine of ten milestones are complete. `R400-09`
+remains in flight. Keep 3.2.1 public and 4.0.0 build 37 unpublished.
+
+**What ran.** Two draws each used 80 new Korean sentences in four
+Built-in Sohee projects with two fixed seeds per script. The first draw
+had no complete pair, so the second used new text and the same seed
+schedule. At `6ed868c8` new draws also exclude prior planned sentences
+when both recordings were refused. The optimized CLI digest matched
+across draws. No refusals were retried. This Mac ran Xcode 27.3.
+CI pins 27.2.
+
+| Session and render commit | Delivered | Whole files over 120 s | Selected first sections | Joined alerts covered |
+| --- | ---: | ---: | ---: | ---: |
+| `dec18-ko-validate-01` · `8dcafb56` | 3/8 | 3 | 0 | 0/1 |
+| `dec18-ko-validate-02` · `6ed868c8` | 4/8 | 2 | 1 | 7/9 |
+
+**Refusals.** Nine of 16 requests failed Fast QC. Of 32 recorded
+section outcomes, 11 failed with internal silence of 2.102–2.795 s,
+17 warned and four passed. Two scripts had no deliveries and five had
+one. No plan template was available to bind the four requests for the
+two fully refused scripts. Only 20 of 160 source sentences could be
+compared across seeds. Keep the 140 unpaired positions out of the
+repeatability counts.
+
+**The complete pair.** In draw 2, requests 2 and 3 (zero-based) had
+the same section boundaries and a 300 ms planned pause. Both reached
+end of sequence. The shorter first section passed written Fast QC.
+On that seed both recognizers flagged sentences 5–11 in the full
+recording and in the isolated section. No sentence alerted on the
+other seed. The table uses the assembled section ranges without the
+planned pause and counts normalized text units missed by both recognizers
+in isolation.
+
+| Request | First section | Unmatched in first | Second section | Unmatched in second |
+| --- | ---: | ---: | ---: | ---: |
+| 2 | 72.81 s | 10/274 | 57.03 s | 3/236 |
+| 3 | 25.60 s | 172/274 | 58.58 s | 2/236 |
+
+The full-file word detector warned on request 3. The lower of the
+two recognizers' insertion and deletion rates was 39.9% there and
+5.1% on request 2. The detector passed the two
+recordings with second-section alerts, draw 1 request 5 (sentence 20)
+and draw 2 request 4 (sentences 19–20). The cutoff detector warned on
+both. The nearest speech-supported speaker windows were 0.10–0.89 s
+from the pause across the pair. Word coverage differed substantially,
+so voice continuity and perceived pacing remain unresolved.
+
+**Evidence limits.** All ten alerts had agreement in both word views,
+both phone placement checks and the 50% subset comparison. Across
+the ten sentences, 243/258 units were unmatched across all four word
+alignments. These views share recognizers. In 42 controls with absent
+text added only to the expected script, both word views flagged all
+42 and the phone comparison supported 40. This tests sensitivity only.
+The [review order](reference/voice-controls.md#prioritize-korean-sections-for-inspection)
+put the three affected sections first among 14 by requested units per
+second. Keep this as a review aid. Neither omission truth nor human
+acceptability was assessed.
+
+**Replay.** Both `locate` results matched `compare` at `6ed868c8` using
+`dec16-fleurs-01`. The original `dec16-ko-fresh-01` replay selected
+requests 2, 4, 6 and 7 and preserved refusal 0. For
+`korean-projects-20261218-080740-ccc4` and
+`korean-projects-20261218-082658-b58c`, the scoring identities were
+current. Both whole-file gates returned 2 with incomplete coverage.
+Only the second phone recognizer failed, on the five files above 120 s.
+Keep the uncalibrated pause decisions and all warnings. The private
+replay notes are in `build/private/qc/ko-checkpoint-dec18-01/RESUME.md`.
+
 ### December 17, 2026 · Implementation checkpoint through `84775be3`
 
 **Nine of ten milestones are complete.** [R400-09](ROADMAP.md#open-items-in-detail)
@@ -26,9 +106,7 @@ edges of a pause. The supervised and preference studies ended with
 unchanged weights. The 30 diagnostic reference pairs span all ten
 languages. They do not qualify Clone fidelity or establish MLX parity.
 
-**Next on Mac**, [test Korean long-form section selection on fresh texts](reference/voice-controls.md#check-new-korean-projects-across-seeds).
-Keep the 300-unit default and preserve whole-file errors and refusals.
-Choose a Mac finalist before broader comparisons and wireless tests.
+The December 18 study above followed up on Korean long-form selection.
 Physical device, memory pressure, sustained energy, independent audio QC,
 purchase and restore checks remain open. Keep 3.2.1 public and 4.0.0
 build 37 unpublished.
@@ -47,8 +125,7 @@ rival in 5/36 target-absent trials. No Clone quality claim follows.
 `dec17-ja-fresh-01` replayed exactly. Six repeats matched PCM.
 Both gates returned 4. The post hoc audit at `949d3461` found one
 second-take wording gain in 16 pairs. No larger draw, training,
-product change or release is justified. Resume the separate fresh
-Korean selection check before broader or wireless testing.
+product change or release is justified.
 
 ### December 17, 2026 · Japanese enrollment diagnosis
 
@@ -78,7 +155,6 @@ pairs across nine languages after two more texts per identity.
 The Japanese second script was checked above. The private candidate
 list is for diagnostics only.
 It does not prove Clone quality. No new draws, device work or release.
-The separate Korean selection check remains open.
 
 ### December 17, 2026 · Two-seed preference pilot
 
@@ -203,12 +279,8 @@ all 1,691,208 compared interior samples. The local replay instructions
 are in `build/private/qc/ko-warning-dec16-01/RESUME.md`. Keep both
 project gate errors and both unassessed section gates below.
 
-**Next on the Mac.** Test the existing selection rule on fresh,
-unreserved Korean development texts at 300 units. Freeze the draw
-and seeds before scoring. Count missed and selected sections, including
-second-section alerts, and preserve every refusal. Check pause placement
-and voice on matched wording before trying another generation policy.
-No automatic replacement, training, iPhone run or release.
+The December 18 study above tested selection on fresh texts at
+300 units and retained all refusals and second-section alerts.
 
 ### December 16, 2026 · Last push to main
 

@@ -180,12 +180,12 @@
     {
       "id": "R400-09",
       "plan": "release-4-0-2026-12",
-      "title": "Validate Korean long-form section selection on fresh texts, then qualify Metal 4 quality and performance for Vocello 4.0.0 build 37 on Mac and physical iPhone",
+      "title": "Investigate short Korean readings and silence refusals, then qualify Metal 4 quality and performance for Vocello 4.0.0 build 37 on Mac and physical iPhone",
       "status": "in-flight",
       "blockedBy": [
         "R400-08"
       ],
-      "gate": "Confirm removal of the temporary v4.0 branch exception from commit lint, 4.0.0 build 37 in project.yml, release notes in docs/releases/v4.0.0.md and the matching candidateRelease version in the public product facts. Review the [Metal 4 checkpoint](development-progress.md#resume-now). The [preference experiment](reference/qwen3-japanese-follow-up.md) closed with unchanged weights. Next, [test Korean section selection across seeds](reference/voice-controls.md#check-new-korean-projects-across-seeds) on Mac before expanding device checks. Complete deterministic and source-bound checks on Mac and physical iPhone. Require an authorized main push, green CI on the candidate and explicit approval before tagging. Validate promotion evidence for each exact tag before public Mac distribution or iOS App Review.",
+      "gate": "Confirm removal of the temporary v4.0 branch exception from commit lint, 4.0.0 build 37 in project.yml, release notes in docs/releases/v4.0.0.md and the matching candidateRelease version in the public product facts. Review the [Metal 4 checkpoint](development-progress.md#resume-now). The [preference experiment](reference/qwen3-japanese-follow-up.md) closed with unchanged weights. The [Korean selection study](reference/voice-controls.md#check-new-korean-projects-across-seeds) missed both affected second sections. Keep 300 units. Investigate the short reading and silence refusals on Mac before expanding device checks. Complete deterministic and source-bound checks on Mac and physical iPhone. Require an authorized main push, green CI on the candidate and explicit approval before tagging. Validate promotion evidence for each exact tag before public Mac distribution or iOS App Review.",
       "sourceOfTruth": [
         "project.yml",
         "config/public-product-facts.json",
@@ -197,8 +197,8 @@
         "keyboard",
         "iphone"
       ],
-      "updated": "2026-12-17",
-      "notes": "4.0.0 build 37 unpublished. Stable 3.2.1. No release or tag. CI tracked per SHA. Require RF-57 and a self-test before sample changes. Preserve refusals, nine blank ballots, 144 reserved texts, QC, marking, voices and device floor. MLX to Metal zero-error 17 to 16 of 22. No parity claim. Keep FP16 KV and full history. Mac Clone peak 364 to 320 MiB, warm take +17 ms. 55 matched across three distinct outputs. Three exports matched. No training data verified (0/90). Chinese text gap. 30/90 diagnostic pairs. Preference trial closed, 1/16 wording gain. Korean budget 300. Selective repair cleared 15 alerts in four pairs. Voice and pauses vary. Coverage 9/17 older alerts. Whole-file errors stand. Reject Japanese trailing text, hold the Design label on voice drift and incomplete evidence. Reject French overlay on identity, padding on wording and delayed text on 29/32 refusals. BKL-105 counts both pause edges. Test selection on fresh Korean texts. Mac finalist before broad and wireless tests. Exact-source checks, physical 15 Pro and A16, pressure recovery, sustained energy, independent QC, purchase and restore after StoreKitTest cleanup and authorized delivery checks remain."
+      "updated": "2026-12-18",
+      "notes": "4.0.0 build 37 unpublished. Stable 3.2.1. No release or tag. CI per SHA. RF-57 and self-test before sample changes. Preserve refusals, nine blank ballots, 144 reserved texts, QC, marking, voices and device floor. MLX to Metal zero-error 17 to 16 of 22. No parity claim. Keep FP16 KV and full history. Mac Clone peak 364 to 320 MiB, warm take +17 ms. 55 matched across three distinct outputs. Three exports matched. No training data verified (0/90). Chinese text gap. 30/90 diagnostic pairs. Preference trial closed, 1/16 wording gain. Korean budget 300. Repair cleared 15 known alerts. Voice and pauses vary. Older coverage 9/17. Whole-file errors stand. Reject Japanese trailing text, hold the Design label on voice drift and incomplete evidence. Reject French overlay on identity, padding on wording and delayed text on 29/32 refusals. BKL-105 counts both pause edges. Fresh Korean 7/16 delivered, 1 pair. Rule caught 7/10 alerts in 1/3 affected sections. Mac finalist before broad and wireless tests. Exact-source checks, physical 15 Pro and A16, pressure recovery, sustained energy, independent QC, purchase and restore after StoreKitTest cleanup and authorized delivery checks remain."
     },
     {
       "id": "RF-06",

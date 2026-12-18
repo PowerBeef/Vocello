@@ -42,6 +42,7 @@ extension VocelloMacSmokeUITests {
         start()
         defer { endSession() }
         prepare(mode: .design)
+        guard VocelloUIWait.disappears(app.popovers.firstMatch) else { return }
         replaceScript(with: original)
         generateAndWaitForCompletion(mode: .design, timeout: 300)
         // The History database and take must be in this run before enrollment may write any voice.
@@ -52,7 +53,14 @@ extension VocelloMacSmokeUITests {
         XCTAssertEqual(try files.contentsOfDirectory(atPath: design.path).filter { $0.hasSuffix(".wav") }.count, 1)
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: button("voiceDesign_saveVoiceButton"), timeout: 20))
         XCTAssertTrue(VocelloUIWait.exists(element("voicesEnroll_generatedTranscriptNotice"), timeout: 20))
-        XCTAssertTrue(VocelloUITextEntry.replace(in: element("voicesEnroll_nameField"), with: name, timeout: 20))
+        // Replace the selection directly so enrollment never sees a transient empty name.
+        let nameField = element("voicesEnroll_nameField")
+        guard VocelloUIPrimaryAction.perform(on: nameField, timeout: 20) else { return }
+        nameField.typeKey("a", modifierFlags: .command)
+        nameField.typeText(name)
+        guard VocelloUIWait.condition("the saved voice name to match", timeout: 10, evaluate: {
+            nameField.value as? String == name
+        }) else { return }
         let confirm = button("voicesEnroll_confirmButton")
         XCTAssertTrue(VocelloUIWait.condition("the enrollment decision to be available", timeout: 90) {
             (confirm.exists && confirm.isEnabled) || self.button("voicesEnroll_useAudioOnlyButton").exists

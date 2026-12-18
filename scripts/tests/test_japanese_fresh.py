@@ -17,6 +17,13 @@ def rows(phase):
 
 
 class JapaneseTests(unittest.TestCase):
+    def test_local_alignment_never_clears_an_ambiguous_boundary(self):
+        self.assertTrue(study.intact(list("abcde"), list("abde"), list("xbcde")))
+        self.assertFalse(study.intact(list("abcde"), list("abde"), list("abde")))
+        self.assertIsNone(study.intact(list("abbc"), list("abc"), list("abc")))
+        self.assertIsNone(study.intact(list("abc"), list("abc"), list("abc")))
+        self.assertIsNone(study.intact(list("abc"), list("ac"), []))
+
     def test_fixed_panel_separates_rivals_repeats_and_probes(self):
         first, second = rows("challenge"), rows("gallery")
         self.assertEqual((len(first), len(second)), (36, 38))

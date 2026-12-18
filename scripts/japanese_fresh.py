@@ -49,7 +49,8 @@ def read_inputs(layout, rule: dict) -> dict:
     return data
 
 
-def evaluate(layout, session: str, create: bool, head: str, start: float) -> dict:
+def evaluate(layout, session: str, create: bool, head: str, start: float, *, audit: bool = False) -> dict:
+    check(not (create and audit))
     rule = store.read_json(layout.root/"config/quality-screens.json")["diagnostics"][NAME]
     check(rule["name"] == NAME and rule["version"] == 1 and rule["seconds"] == LIMIT)
     data = read_inputs(layout, rule)
@@ -66,7 +67,7 @@ def evaluate(layout, session: str, create: bool, head: str, start: float) -> dic
                         source=source, rule=rule, phase=name)
             folder.mkdir(mode=0o700, exist_ok=False)
             store.write_json_atomic(folder/"plan.json", dict(plan=plan, pins=pins))
-    results, count = {}, 0
+    results, panels, count = {}, {}, 0
 
     def progress():
         nonlocal count
@@ -92,6 +93,8 @@ def evaluate(layout, session: str, create: bool, head: str, start: float) -> dic
         item = dict(build=saved["pins"], plan=identity(saved), run=analysis["run"], analysis=identity(analysis),
                     repeats=repeated, outcomes=dict(Counter(r["outcome"] for r in records.values())))
         scores = analysis["measurements"]
+        if audit:
+            panels[name] = draws, takes, scores, records
         if name == "challenge":
             observations = study.challenge(cache, data, draws, takes, scores, records)
             item.update(rows=observations, summary=dict(Counter(r["outcome"] for r in observations.values())))
@@ -111,12 +114,14 @@ def evaluate(layout, session: str, create: bool, head: str, start: float) -> dic
         store.write_json_atomic(frozen, dict(seconds=round(time.monotonic()-start, 2), record=record))
     else:
         check(identity(record) == identity(store.read_json(frozen)["record"]))
+    if audit:
+        return study.audit(Cache(layout, voice_measure.EVALUATORS), data, panels)
     return {k: dict(run=v["run"], repeats=v["repeats"], summary=v["summary"]) for k, v in results.items()}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("collect", "replay"))
+    parser.add_argument("action", choices=("collect", "replay", "audit"))
     parser.add_argument("--session", required=True)
     args = parser.parse_args()
     layout = store.Layout()
@@ -131,7 +136,8 @@ def main():
             signal.signal(signal.SIGALRM, expire)
             signal.alarm(LIMIT)
         try:
-            print(json.dumps(evaluate(layout, args.session, create, head, start), sort_keys=True))
+            report = evaluate(layout, args.session, create, head, start, audit=args.action == "audit")
+            print(json.dumps(report, sort_keys=True))
         finally:
             signal.alarm(0)
 

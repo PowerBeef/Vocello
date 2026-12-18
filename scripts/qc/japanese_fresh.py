@@ -1,10 +1,10 @@
 """Fixed Japanese contrasts and independent speaker checks, never used for scoring or training."""
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 
 import quality_screen as screen
-from qc import bridge_japanese, detectors, preference_enrollment as enrollment, preference_evidence as evidence
+from qc import bridge_japanese, detectors, preference, preference_enrollment as enrollment, preference_evidence as evidence
 from qc import preference_japanese as ja, preference_plan, pronunciation, store, text_coverage, voice_measure
 from qc.runners.espeak_g2p import JAPANESE_READER
 from qc.speech_cache import Cache, check
@@ -145,3 +145,51 @@ def gallery(cache: Cache, vectors: dict, draws: list, takes: dict, scores: dict,
         result[speaker] = dict(trials=trials, stable=stable, clean=ok,
                                eligible=stable and all(ok[:2]), strict=stable and all(ok))
     return result
+
+
+def intact(expected: list, rival: list, heard: list) -> bool | None:
+    """Post hoc only. Every optimal alignment must preserve the complete changed span."""
+    region = ja.span(expected, rival)
+    if not region or region["start"] == region["stop"] or not heard:
+        return None
+    lo, hi = text_coverage.Alignment(expected, heard).bounds(region["start"], region["stop"])["edits"]
+    return None if lo == 0 < hi else hi == 0
+
+
+def audit(cache: Cache, inputs: dict, panels: dict) -> dict:
+    """Apply the earlier selector and localize disagreements only after the registered replay."""
+    draws, takes, scores, outcomes = panels["challenge"]
+    enroll, recordings, _, _ = panels["gallery"]
+    bank = {r["speaker"]: evidence.vector(cache, recordings[r["id"]]) for r in enroll
+            if r["cell"] == "second" and "repeatOf" not in r and r["id"] in recordings}
+    counts: dict[str, Counter] = defaultdict(Counter)
+    groups: dict[str, list] = defaultdict(list)
+    ids = detectors.load_config(cache.layout)["models"]
+    for row in draws:
+        if "repeatOf" in row:
+            continue
+        key = row["id"]
+        group = f"{row['index']}-{row['speaker']}"
+        rank = (voice_measure._rank(evidence.vector(cache, takes[key]), row["speaker"], bank, 9)
+                if key in takes else None)
+        groups[group].append(evidence.sample(dict(row, group=group), outcomes[key], scores[key], rank))
+        tally = counts[row["cell"]]
+        if key not in takes or scores[key]["coverage"]["joint"] is None:
+            tally["missing"] += 1
+            continue
+        if scores[key]["content"] == "dualExact":
+            tally["exact"] += 1
+            continue
+        main, rival = inputs["readings"][row["index"]:row["index"]+2]
+        out = cache.read(takes[key], scores[key]["seconds"], roles=voice_measure.ASR)
+        local = []
+        for role in voice_measure.ASR:
+            text = out[role]["text"]
+            local.append(intact(ja.units(main["text"]), ja.units(rival["text"]), ja.units(text)))
+            local.append(intact(main["phones"], rival["phones"], ja.reading(cache.layout, ids, text)))
+        tally["outside" if all(local) else "targetOrAmbiguous"] += 1
+    check(len(groups) == 16 and all(len(v) == 2 for v in groups.values()))
+    report = preference.summarize(groups)
+    selected = [v for v in report["groups"].values() if v["outcome"] == "prefer"]
+    return dict(local=dict(counts), selector=report["total"], switches=sum(v["candidate"] == 2 for v in selected),
+                comparable=sum(v["valid"] == 2 for v in report["groups"].values()), postHoc=True)

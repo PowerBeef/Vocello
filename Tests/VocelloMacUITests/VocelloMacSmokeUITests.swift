@@ -271,12 +271,12 @@ final class VocelloMacSmokeUITests: VocelloMacUITestCase {
         XCTAssertTrue(button("voiceCloning_recordReferenceButton").exists)
         VocelloUIScreenshot.attach(app.windows.firstMatch, named: "mac-studio-clone-reference")
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: button("cloneReference_confirm"), timeout: 20))
-        // A click through the closing popover trips the interruption sentinel.
-        guard VocelloUIWait.disappears(app.popovers.firstMatch) else { return }
+        // AppKit can still intercept clicks after the popover leaves the app query.
+        assertStaysAbsent(button("cloneReference_confirm"), "Close the reference before reopening it")
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: button("studioChip_reference"), timeout: 20))
         XCTAssertTrue(VocelloUIWait.value(transcript, contains: originalTranscript, timeout: 10))
         XCTAssertTrue(VocelloUIPrimaryAction.perform(on: button("cloneReference_confirm"), timeout: 20))
-        guard VocelloUIWait.disappears(app.popovers.firstMatch) else { return }
+        assertStaysAbsent(button("cloneReference_confirm"), "Close the reference before generating")
 
         generateAndWaitForCompletion(mode: .clone, timeout: 300)
         assertStaysAbsent(element("sidebarPlayer_bar"), "Studio owns playback of its own completed take")

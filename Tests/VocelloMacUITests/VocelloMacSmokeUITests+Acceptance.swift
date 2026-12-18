@@ -42,7 +42,7 @@ extension VocelloMacSmokeUITests {
         start()
         defer { endSession() }
         prepare(mode: .design)
-        guard VocelloUIWait.disappears(app.popovers.firstMatch) else { return }
+        assertStaysAbsent(button("voiceBrief_confirm"), "Close the voice brief before editing the script")
         replaceScript(with: original)
         generateAndWaitForCompletion(mode: .design, timeout: 300)
         // The History database and take must be in this run before enrollment may write any voice.

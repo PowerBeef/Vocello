@@ -78,6 +78,8 @@ sourceOfTruth:
   - scripts/qc/brief_controls.py
   - scripts/qc/pulse_review.py
   - scripts/qc/pulse_controls.py
+  - scripts/qc/matched_defects.py
+  - scripts/qc/matched_controls.py
   - scripts/qc/linguistics.py
   - scripts/qc/tone_boundaries.py
   - scripts/qc/speaker_controls.py
@@ -794,6 +796,40 @@ Require at least 50% interval intersection over union. For bursts,
 the revised check alone. Read `lost` alongside `gained`. Sites repeat
 across edits. Untouched recordings have no natural defect labels.
 This study never changes scoring, promotion or generated samples.
+
+### Match short defects to intact consonants
+
+With a clean checkpoint and exclusive host ownership, replay the private
+[matched comparison](../../scripts/qc/matched_controls.py).
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls matched-brief --session dec18-matched-01
+```
+
+The [supplementary checks](../../scripts/qc/matched_defects.py) run only
+on normalized native 24 kHz mono. For short noise, compare prediction error
+with the louder of two 3 ms flanks. Check whether the error extends beyond a
+single click and whether the pulse repeats. For quiet gaps, look for an
+exact digital core or a longer low-level interval with noise-like changes
+and sufficient contrast on both sides. Keep both earlier checks available.
+
+Use both cached phone tracks to locate the strongest shared sibilant step
+and the quietest shared 5 ms stop window. Never substitute another site.
+Each position gets five Gaussian noise bursts lasting 0.375 to 0.875 ms
+and seven gap edits lasting 1 to 5 ms. Edits are quantized to PCM16 in
+memory. Compare each with the identical position on intact audio. Keep
+unchanged edits, gaps without reduced energy and original alerts within
+5 ms out of the paired denominator. A hit requires at least 50% interval
+intersection over union with the actual changed span.
+
+Read `previous` as the union of the two earlier checks. `combined` adds
+the supplement and counts any localized edit only once. `promoted` counts
+original localizations outside the earlier priority list also found by the
+supplement. `quietPairs` requires at least one adjacent 2 ms window below
+0.0012 RMS. Background counts cover entire unedited files, including files
+without an agreed consonant. Report them separately from injected defects.
+Keep these checks offline. Neither the origin nor the audibility of an
+alert on unedited speech is established by this test.
 
 ### Check the pitch instruments
 

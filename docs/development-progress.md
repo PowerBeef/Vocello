@@ -18,6 +18,49 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Matched consonant validation complete
+
+**Keep the new checks alongside both earlier checks, offline only.**
+At `7abd244a` the [matched comparison](reference/voice-controls.md#match-short-defects-to-intact-consonants)
+and exact replay each took about five seconds. The retained 42 recordings
+cover 242.4 seconds of speech on texts separate from earlier waveform
+studies. Voice Design supplied 30 recordings across ten languages.
+Built-in supplied 12 across English, Portuguese and Spanish.
+
+Both phone tracks agreed on 20 sibilant or affricate sites and 17 quiet
+stop sites on 27 recordings across all ten languages. Of 84 planned
+consonant sites, 47 were unavailable. All 42 recordings contributed to
+the intact comparison. Four gap edits failed to lower energy. The other
+440 edits reuse 37 sites, including just five Built-in sites. No edits
+were unchanged or excluded for nearby alerts.
+
+| Localized with at least 50% intersection over union | Earlier checks | With supplement |
+| --- | ---: | ---: |
+| Submillisecond bursts, Built-in | 22/25 | 23/25 |
+| Submillisecond bursts, Voice Design | 90/160 | 135/160 |
+| Dropouts, Built-in | 20/33 | 30/33 |
+| Dropouts, Voice Design | 177/222 | 207/222 |
+
+The combined checks localized 158/185 bursts and 237/255 dropouts.
+Sibilants accounted for 44 of 46 additional burst localizations.
+All 40 additional gap localizations were at stops. For the subset with
+a very quiet flank, detections rose from 0/39 to 27/39 across seven sites.
+Exact zeros accounted for 18/19 and residual sound for 9/20. Count repeated
+edits at a site as dependent measurements.
+
+On intact speech the supplement raised one burst alert, overlapping an
+existing high-priority alert, and no gap alerts. Neither check added an
+alert near an intact test site. The supplement alone would lose 21 earlier
+burst and two earlier gap localizations. Keep all earlier intervals.
+All seven saved QC summaries and gate outputs matched byte for byte.
+The gates remain `NOT_ASSESSED`. No new synthesis, Clone evaluation,
+listening or linguistic accuracy assessment took place.
+
+Next compare the retained Chinese warning locations with nearby intact
+consonants using all checks. Keep the original warnings, filter hold,
+Korean 300-unit setting and promotion requirements unchanged. An alert
+on original audio cannot establish audibility or a natural defect.
+
 ### December 18, 2026 · Keep all burst alerts and add quiet-gap evidence offline
 
 **Keep the original checks.** At `24f9fd7e` the [pulse and closure comparison](reference/voice-controls.md#check-pulse-priorities-and-quiet-closures)
@@ -47,9 +90,8 @@ The revised gap check localized 518/570 against 440/570 with no losses.
 Both checks were quiet on all 40 unedited recordings. Quiet stops improved
 from 36/100 to 49/100. In a follow-up, 40 of the 51 remaining stop misses
 had a flank below 0.0012 RMS at the edit boundary. Keep weak evidence
-inconclusive. Next compare short bursts against matched sharp consonants
-and quiet gaps against intact closures at the same level. Require separate
-controls for any revision. Avoid lowering the floor on this set.
+inconclusive. The matched study above uses separate controls for the
+additional checks. Avoid lowering the floor on this set.
 
 All three source reports and gate outputs matched byte for byte. The gates
 remain `NOT_ASSESSED`. No Clone, natural defect labels, listening or new

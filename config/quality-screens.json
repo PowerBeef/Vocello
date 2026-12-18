@@ -3,6 +3,22 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "chinese-sibilance-panel": {
+      "name": "chinese-sibilance-panel",
+      "version": 1,
+      "recorded": "2026-12-18",
+      "parent": "chinese-sibilance",
+      "requiresSelfTest": true,
+      "driver": "Metal4HostIntegrationTests/testMetal4SpeechTraceWithLocalFixture",
+      "passagesSHA256": "73626823899556d251041886fdd06c60db90b586ae261948a4056f7ecbb9c0d0",
+      "passages": ["alveolar", "retroflex", "palatal"],
+      "voices": [["vivian", "serena"], ["serena", "uncle_fu"], ["uncle_fu", "vivian"]],
+      "seeds": [19790616, 19790617],
+      "population": "Three new Mandarin passages outside the pilot, QC archive and reserve frame. Cross each with the two listed Built-in voices, both seeds and one exact repeat. Use streaming, Expressive variation, Chinese hint, stock FP16 and the original filter. Each complete input supplies both arms. Hold the trial outputs aside through control repeat and independent seed checks. No substitutions, retries or score reuse across different PCM.",
+      "checks": "Require identical repeated codes, float inputs, pre-mark and marked PCM and QC per arm. Compare the six control seed pairs. For each of the twelve within-seed pairs apply the parent protections, count every native failure, and preserve separate gate results. Compare both ASR edits and both broad phone rates, including errors on sibilants and affricates, joint pitch tracks, loudness, speaker distance, signal events and native QC. Report ties and unchanged PCM separately. A warning persisting on new material is a failure to generalize.",
+      "spikes": "At the largest original slew correction per affected recording, or the largest adjacent step if none, compare isolated spikes at both parent heights with voiced and silence controls. Check individual detection losses. Also inject before filtering and compare against the original limiter. Confirm the independent filter replay against native PCM16. Preserve clean outcomes.",
+      "decision": "Stop expansion after this bounded panel. Reject on any parent regression or new consonant errors. Hold if coverage is missing, a target warning persists or no new warning is observed to test recovery. Never infer perceptual or lexical tone equivalence and never change production from this panel."
+    },
     "chinese-sibilance": {
       "name": "chinese-sibilance",
       "version": 1,

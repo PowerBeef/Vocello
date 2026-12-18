@@ -3,6 +3,19 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "independent-transients": {
+      "name": "independent-transients",
+      "version": 1,
+      "recorded": "2026-12-18",
+      "parent": "chinese-impulses",
+      "detectorSHA256": "a9a5b69e3f43c36e2ff275809dfa4b3cad79b2def473ada904e28b6f8b245959",
+      "sourcesSHA256": "f6904c7dc01c34c97840c6229aec890966f5241f84844c764e951ac6d68c066d",
+      "audioSHA256": "5320c7d6344d6075569cd4bba9831a8a6c2308a993026d7a35b3254f81c50d4f",
+      "phonesSHA256": "9974e22bfb1e60771944339b795efde1b162a3f831a5b97d4e4c487872dabc5a",
+      "population": "Two different delivered Built-in texts per language from dec16-voices-02, four distinct Japanese/Korean FP16 decoder histories from dec15-01, then the other 16 Mandarin deliveries on the first two texts. Never pool repeat voices with independent texts. No new speech, personal data or tuning.",
+      "checks": "On each untouched waveform count background alerts. Within overlapping cached phone intervals, take the largest step per sibilant/affricate and oral stop class. No fallback on missing agreement. Test opposite spikes at 0.95 and 0.25, a bipolar pair at 0.25, fixed noise bursts at 0.25 for 12, 48 and 120 samples, plus 48 and 120 sample gaps. Credit localization within 5 ms of the changed interval only on changed signals without prior local alerts. Compare both legacy checks and the frozen predictor, preserving all losses and gaps.",
+      "decision": "Diagnostic only. No replacement or promotion. Report results by input stage, class and defect. No wider recommendation on misses, added background alerts or incomplete coverage. No natural defect, perceptual quality or pronunciation labels."
+    },
     "chinese-impulses": {
       "name": "chinese-impulses",
       "version": 1,

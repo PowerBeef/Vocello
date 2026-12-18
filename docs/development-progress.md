@@ -18,6 +18,21 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 17, 2026 · Implementation checkpoint through `84775be3`
+
+**Nine of ten milestones are complete.** [R400-09](ROADMAP.md#open-items-in-detail)
+remains in flight. The long-form continuity advisory now checks both
+edges of a pause. The supervised and preference studies ended with
+unchanged weights. The 30 diagnostic reference pairs span all ten
+languages. They do not qualify Clone fidelity or establish MLX parity.
+
+**Next on Mac**, [test Korean long-form section selection on fresh texts](reference/voice-controls.md#check-new-korean-projects-across-seeds).
+Keep the 300-unit default and preserve whole-file errors and refusals.
+Choose a Mac finalist before broader comparisons and wireless tests.
+Physical device, memory pressure, sustained energy, independent audio QC,
+purchase and restore checks remain open. Keep 3.2.1 public and 4.0.0
+build 37 unpublished.
+
 ### December 17, 2026 · Fresh Japanese results and preference decision
 
 **Stop the current preference experiment. Keep all three deployed

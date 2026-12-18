@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-17
+reviewed: 2026-12-18
 summary: Optional local voice and speech experiments for the Mac, with known changes, synthetic generation and cache replay.
 sourceOfTruth:
   - config/quality-screens.json
@@ -317,8 +317,12 @@ repair an incomplete arm, replace an existing binding or generate audio.
 Preserve refusals and any missing terminal evidence.
 
 The plan alternates 40 shorter and 40 longer fresh sentences across
-four projects of 20. The same scripts use two fixed seeds each. A
-project refusal leaves 20 positions unpaired. Check every delivered
+four projects of 20. The same scripts use two fixed seeds each.
+New draws also exclude the sentences in earlier Korean project plans,
+including projects refused on both seeds. Keep those local plans for
+replay. The new plan pins their names and digests. Earlier receipts
+reconstruct their original exclusions. A refusal leaves the project's
+20 positions unpaired even when the other seed succeeds. Check every delivered
 file with `qc report` and `qc gate` on the returned `korean-projects`
 run. A missing whole-file phoneme result stays missing. If the only
 runner failure is the second phone recognizer rejecting files above
@@ -350,6 +354,17 @@ at the existing 50% subset cost. Report repeated overlap only for
 sections with the same script and boundaries on both seeds. Delivery
 and sentence numbers start at one. This summary was added after the
 first study. It identifies cases to investigate and carries no gate.
+
+Read `exploratoryLocations.selection` for the [selective replacement
+rule](#check-selective-korean-replacement) on new text. Request indices
+start at zero and include refusals. Only a two-section delivery can
+qualify. Count every sentence in a selected first section as covered
+and all remaining delivered sentences as missed for coverage accounting.
+Compare `joined` and `overlap` separately in each group. The
+`alertedSections` count includes alerts in either view. Compare selection
+across seeds only for matching script and section boundaries. Unpaired
+deliveries and refusals cannot establish repeatability. This report
+neither regenerates sections nor verifies omissions.
 
 ### Trace the repeated Korean section ending
 

@@ -57,6 +57,29 @@ def sections(n):
 
 
 class KoreanProjectTests(unittest.TestCase):
+    def test_prior_plans_exclude_even_undelivered_pairs_and_freeze_on_replay(self):
+        rule = protocol()
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = store.Layout(Path(tmp).resolve())
+            root = projects.multimodal.multimodal_root(layout)
+            path = root / "first" / "plan.json"
+            path.parent.mkdir(parents=True)
+            data = material()
+            plan = projects.build(rule, data)
+            store.write_json_atomic(path, {"plan": plan})
+            pins, blocked = projects._prior_projects(layout, rule, None)
+            self.assertEqual(pins, {"first": plan["planSHA256"]})
+            self.assertEqual(len(blocked), 80)
+            other = root / "later" / "plan.json"
+            other.parent.mkdir()
+            store.write_json_atomic(other, {"plan": plan})
+            self.assertEqual(projects._prior_projects(layout, rule, pins), (pins, blocked))
+            self.assertEqual(projects._prior_projects(layout, rule, {}), ({}, set()))
+            data["rows"][:2] = reversed(data["rows"][:2])
+            store.write_json_atomic(path, {"plan": projects.build(rule, data)})
+            with self.assertRaises(MultimodalError):
+                projects._prior_projects(layout, rule, pins)
+
     def test_project_order_seed_independence_and_original_cli(self):
         plan = projects.build(protocol(), material())
         self.assertEqual(plan, projects.build(protocol(), material()))
@@ -176,7 +199,7 @@ class KoreanLocationTests(unittest.TestCase):
     def setUp(self):
         plan, takes = population()
         self.rows = recurrence.link(plan, takes, sections(2))
-        self.facts = [{"outcome": "refused"}] + [
+        self.facts: list[dict] = [{"outcome": "refused"}] + [
             {"script": t["scriptID"], "replicate": t["replicate"], "outcome": "generated",
              "segments": [{"index": 0, "writtenQC": "pass"}, {"index": 1, "writtenQC": "warn"}]} for t in takes]
         self.takes = [dict(t, token=str(i)) for i, t in enumerate(takes)]
@@ -210,6 +233,41 @@ class KoreanLocationTests(unittest.TestCase):
         paired = self.inspect()["paired"]
         self.assertEqual(paired["pairedPositions"], 0)
         self.assertEqual(paired["repeatedOverlap"], [])
+
+    def test_selection_maps_requests_and_counts_uncovered_suffix_alerts(self):
+        self.rows[10].update(alert=False, joined=False, isolated=False)
+        self.rows[30].update(joined=False)  # An isolated suffix alert alone blocks selection.
+        selection = self.inspect()["selection"]
+        self.assertEqual(selection["refusedRequests"], [0])
+        self.assertEqual(selection["selectedRequests"], [1])
+        self.assertEqual(selection["oneSeed"], 1)
+        self.assertEqual(selection["covered"]["joined"], 2)
+        self.assertEqual(selection["covered"]["overlap"], 2)
+        self.assertEqual(selection["missed"]["alertedSections"], 2)
+        self.assertEqual(selection["missed"]["joinedAfterFirst"], 0)
+        self.rows[30].update(joined=True, isolated=False)
+        selection = self.inspect()["selection"]
+        self.assertEqual(selection["selectedRequests"], [1])
+        self.assertEqual(selection["missed"]["joinedAfterFirst"], 1)
+
+    def test_selection_requires_adjacent_agreement_and_matching_boundaries_to_repeat(self):
+        for index in (10, 30):
+            self.rows[index].update(alert=False, joined=False, isolated=False)
+        self.assertEqual(self.inspect()["selection"]["bothSeeds"], 1)
+        self.rows[8].update(isolated=False)
+        self.rows[6].update(alert=True, joined=True, isolated=True)
+        self.assertEqual(self.inspect()["selection"]["selectedRequests"], [2])
+        self.rows[29].update(last=False)
+        self.rows[30].update(last=True, segment=0)
+        selection = self.inspect()["selection"]
+        self.assertEqual(selection["unpairedDeliveries"], 2)
+        self.assertEqual(selection["oneSeed"], 0)
+        self.facts[2]["segments"].append({"index": 2, "writtenQC": "pass"})
+        self.rows[38].update(last=True)
+        self.rows[39].update(segment=2)
+        selection = self.inspect()["selection"]
+        self.assertEqual(selection["unsupportedRequests"], [2])
+        self.assertEqual(selection["selectedRequests"], [])
 
     def test_mixed_receipts_and_position_gaps_stop_the_report(self):
         for record, change in ((self.scores[0], {"token": "1"}), (self.rows[3], {"position": 4}),

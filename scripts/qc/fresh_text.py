@@ -34,7 +34,8 @@ def select(rows: list[dict], blocked: set[str], quotas: list[list[int]]) -> list
     return result
 
 
-def draw(layout: store.Layout, language: str, quotas: list[list[int]], manifests: list[str] | None = None) -> dict:
+def draw(layout: store.Layout, language: str, quotas: list[list[int]], manifests: list[str] | None = None,
+         *, planned: set[str] | None = None) -> dict:
     spec = reserve.contract(layout)
     # Reproduce the pinned pool and reserve from the same licensed input, then continue the ordering.
     skip = spec["framePerLanguage"]
@@ -49,6 +50,6 @@ def draw(layout: store.Layout, language: str, quotas: list[list[int]], manifests
         elif lang == language:
             candidates.append(row)
     files, earlier, _ = reserve._archive(layout, manifests)
-    blocked = original | protected | earlier
+    blocked = original | protected | earlier | (planned or set())
     return {"contract": identity(spec), "manifests": files, "excluded": identity(sorted(blocked)),
             "rows": select(candidates, blocked, quotas)}

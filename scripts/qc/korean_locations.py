@@ -57,6 +57,49 @@ def _paired(sections: list[tuple]) -> dict:
             "pairedPositions": positions, "repeatedOverlap": repeated}
 
 
+def _selection(rows: list, facts: list) -> dict:
+    """Apply the two-section Korean rule after inspect binds deliveries to the original requests."""
+    requests = [i for i, fact in enumerate(facts) if fact["outcome"] == "generated"]
+    refused = [i for i, fact in enumerate(facts) if fact["outcome"] == "refused"]
+    check(len(requests) + len(refused) == len(facts))
+    selected, unsupported = [], []
+    pairs = defaultdict(dict)
+    covered, missed = [], []
+    for project, request in enumerate(requests):
+        parts = facts[request]["segments"]
+        block = [r for r in rows if r["project"] == project]
+        first = [r for r in block if r["segment"] == 0]
+        suffix = block[len(first):]
+        common = {r["position"] for r in first if r["joined"] and r["isolated"]}
+        choose = (len(parts) == 2 and any(i+1 in common for i in common)
+                  and not any(r["alert"] for r in suffix))
+        if len(parts) != 2:
+            unsupported.append(request)
+        else:
+            key = first[0]["script"], len(first), len(suffix)
+            seed = first[0]["seedSet"]
+            check(seed in (1, 2) and seed not in pairs[key])
+            pairs[key][seed] = choose
+        if choose:
+            selected.append(request)
+            covered.extend(first)
+            missed.extend(suffix)
+        else:
+            missed.extend(block)
+
+    def coverage(group):
+        return {"sentences": len(group), "joined": sum(r["joined"] for r in group),
+                "isolated": sum(r["isolated"] for r in group), "overlap": sum(_overlap(r) for r in group),
+                "alertedSections": len({(r["project"], r["segment"]) for r in group if r["alert"]}),
+                "joinedAfterFirst": sum(r["joined"] and r["segment"] > 0 for r in group)}
+
+    paired = [sum(item.values()) for item in pairs.values() if len(item) == 2]
+    return {"selectedRequests": selected, "refusedRequests": refused, "unsupportedRequests": unsupported,
+            "covered": coverage(covered), "missed": coverage(missed),
+            "bothSeeds": paired.count(2), "oneSeed": paired.count(1), "neitherSeed": paired.count(0),
+            "unpairedDeliveries": len(pairs) - len(paired)}
+
+
 def inspect(rows: list, facts: list, takes: list, scores: list) -> dict:
     """Bind every row to its delivered section, original Fast QC and whole-file warning state."""
     delivered = [f for f in facts if f["outcome"] == "generated"]
@@ -91,5 +134,6 @@ def inspect(rows: list, facts: list, takes: list, scores: list) -> dict:
                 key: _sections([(k, s) for k, s in sections if k == key]) for key in ("pass", "warn")},
             "bySection": {str(i+1): _sections([(k, s) for k, s in sections if s[0]["segment"] == i])
                           for i in sorted({r["segment"] for r in rows})},
-            "whole": whole, "paired": _paired(sections), "source": identity([rows, facts, scores]),
+            "whole": whole, "paired": _paired(sections), "selection": _selection(rows, facts),
+            "source": identity([rows, facts, scores]),
             "neverGates": True, "omissionTruth": "NOT_ASSESSED"}

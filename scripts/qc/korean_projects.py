@@ -12,6 +12,7 @@ from pathlib import Path
 import quality_screen as screen
 from qc import bridge_render, detectors, fresh_text, korean_block, korean_omissions, lanes, long_form_spans
 from qc import long_phones, models, multimodal, project_evidence, reading_screen, store, voice_render
+from qc import review_reserve as reserve
 from qc.speech_cache import Cache, check, identity, locked
 
 LANE = "korean-projects"
@@ -44,6 +45,25 @@ def build(rule: dict, material: dict) -> dict:
     plan = {"screen": rule["name"], "kind": "long-form", "variant": rule["variant"], "voices": [], "takes": takes,
             "longForm": rule["longForm"], "material": material, "rule": rule}
     return dict(plan, planSHA256=identity(plan))
+
+
+def _prior_projects(layout: store.Layout, rule: dict, frozen: dict | None) -> tuple[dict, set[str]]:
+    """Include planned text even when neither seed delivered a recording."""
+    root = multimodal.multimodal_root(layout)
+    paths = (sorted(root.glob("*/plan.json")) if frozen is None else
+             [multimodal.session_dir(layout, name) / "plan.json" for name in sorted(frozen)])
+    plans, blocked = {}, set()
+    for path in paths:
+        check(path.resolve() == path.absolute() and path.is_file())
+        bundle = store.read_json(path)
+        prior = bundle.get("plan") if isinstance(bundle, dict) else None
+        if not isinstance(prior, dict) or prior.get("screen") != rule["name"]:
+            continue
+        check(build(rule, prior["material"]) == prior)
+        plans[path.parent.name] = prior["planSHA256"]
+        blocked.update(reserve._compact(r["text"], "korean") for r in prior["material"]["rows"])
+    check(frozen is None or frozen == plans)
+    return plans, blocked
 
 
 def _render(layout: store.Layout, folder: Path, bundle: dict, head: str) -> None:
@@ -196,8 +216,14 @@ def analyze(layout: store.Layout, session: str, step: str) -> dict:
         rule = store.read_json(screen.CONFIG)["diagnostics"]["korean-passages"]
         check(rule["recorded"] and rule["longForm"] == "always" and rule["mode"] == "custom")
         bundle = store.read_json(file) if step != "plan" else None
-        frozen = bundle["plan"]["material"]["manifests"] if bundle else None
-        plan = build(rule, fresh_text.draw(layout, rule["language"], rule["quotas"], frozen))
+        saved = bundle["plan"]["material"] if bundle is not None else None
+        # Older draws only excluded scored manifests. Keep those plans byte-for-byte replayable.
+        prior, blocked = _prior_projects(layout, rule, saved.get("priorProjects", {}) if saved is not None else None)
+        material = fresh_text.draw(layout, rule["language"], rule["quotas"],
+                                   saved["manifests"] if saved is not None else None, planned=blocked)
+        if saved is None or "priorProjects" in saved:
+            material["priorProjects"] = prior
+        plan = build(rule, material)
         if bundle is None:
             pins = reading_screen._pins(layout, head, rule)
             folder.mkdir(parents=True, mode=0o700, exist_ok=False)

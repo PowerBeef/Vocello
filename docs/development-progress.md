@@ -18,6 +18,68 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Mac and CLI first, iOS deferred
+
+**Hold publication.** Qualify the Mac app and CLI together. Revisit iOS
+next week at the maintainer's request. Keep 3.2.1 public until each
+platform ships. No tag, push, signing or upload authorized here.
+
+**Desktop blockers in order.**
+
+1. Resolve the Mandarin `clicks` and `instability-warn` on the fixed
+   language workload. Neither can be accepted. Preserve the seed, raw
+   warnings and limiter. Use the four peaks below before any RF-57 trial.
+2. Investigate the largest cross-language Clone identity drop against
+   both references and check the Japanese outliers. Keep same-language
+   controls, both recognizers and refusals. No perceptual parity claim.
+3. Repeat full smoke on the final candidate in an unobstructed window.
+   Verify the Mac toolchain against CI before collecting the
+   [seven Mac records](reference/quality-promotion.md#capture-after-the-candidate-is-frozen).
+   The managed lifecycle download needs approval. Require an authorized
+   push and green CI for that source before requesting the desktop tag.
+   Verify draft artifacts, signed CLI generation and exact-tag promotion
+   evidence before any public release. Keep iPhone work separate.
+
+**At `c6e4b060`** Xcode 27.3 and Swift 6.4.4 differ from CI's 27.2
+and 6.4.2. No exception granted. Build number, curated notes, release
+tools and promotion contract passed. `release-readiness-20261218-180510`
+passed with 4,064 Python tests (one skip), 2,099 core tests (eight
+skips), 32 runtime tests and a clean crash check. The optimized
+development CLI passed package staging, manifest and relocation smoke.
+No signed 4.0 draft, tag, source authority or promotion manifest exists.
+
+**Direct comparison.** Private study `desktop-dec18-01` regenerated all
+16 first draws from `mac-bridge-dec14-01` on the optimized CLI and
+verified the retained 3.2.1 controls. The same Korean request was
+refused on both. The other 15 matched the earlier Metal PCM exactly.
+The file hashes changed, so both recognizers and the speaker model
+scored all 15 anew. The [challenge results](reference/qc.md#december-14-mac-comparison)
+repeated. Across eight French Clone pairs, mean reference cosine
+similarity changed by +0.0016 and worst-window similarity by −0.0057.
+The largest individual whole-take loss was 0.146 on a cross-language
+case. Both versions had 3/4 severe cross-language and 0/4 severe
+same-language readings. No paired late-window evidence. The two original
+Japanese draws were severe only on Metal. These selected cases cannot
+estimate incidence. Keep the wider replication separate.
+
+**SwiftUI.** All runs below used the Mac. IDs are the suffix of
+`macos-xcui-<lane>-20261218-`. At `c6e4b060`, benchmark
+`230825-c33c2cbf` passed two short Clone takes, one playback capture,
+zero warnings and a maximum 193 ms delayed heartbeat. Perf
+`231208-2e141e06` passed 12/12. Sidebar navigation reached a 108 ms
+frame gap. Paged History filtering measured 84.9 ms/s of hitches
+under automation, an exploratory result. Neither run published history.
+Smoke `232359-a4b42f7c` passed 15/17. Both long-form joins verified,
+with 152.2 s of audio in 19.3 s to the first join. The interruption
+monitor blocked captures in Clone and Design. At `1af203ab`, Clone
+`234125-7a8c1c12` still failed and Design `234214-db250d84` passed.
+At `f0cb0392` both focused checks passed, Clone `234359-a35b2379` and
+Design reuse `234444-f17542b7`. Only test synchronization and text
+entry changed. Keep the failed suite. Visual review is incomplete.
+Benchmark frames 1–2 and smoke thumbnails 1–28 were inspected. Treat
+8–11 as obscured and the remaining 82 plus focused captures as
+unverified. Do not share the originals.
+
 ### December 18, 2026 · Late Korean text sensitivity and Mandarin peak levels
 
 **Mac only.** [CI passed on `b4f2763e`](https://github.com/PowerBeef/Vocello/actions/runs/50393688939)

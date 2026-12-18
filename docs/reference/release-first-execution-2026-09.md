@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-12
+reviewed: 2026-12-18
 summary: Active 4.0 focus lock and release constraints, followed by the historical 3.x program, decisions and submission sequence.
 sourceOfTruth:
   - config/roadmap.json
@@ -27,7 +27,9 @@ Every later commit names an `R400-*` item in its subject. `R400-09` remains in q
 The 4.0 candidate uses the native Metal 4 engine with the existing hybrid model downloads.
 The [release notes](../releases/v4.0.0.md) describe the candidate. Keep links and store
 claims on the stable release as directed by [public product facts](../../config/public-product-facts.json).
-Run deterministic checks and preserve source-bound Mac and physical-iPhone qualification.
+Qualify the Mac app and CLI together first. The public Mac tag also compiles iOS
+for a generic device. It does not authorize an iOS archive or upload. Keep iOS store
+facts independent and retain the physical-iPhone checks for its own candidate.
 Prior local runs apply only to the recorded source. Follow the [promotion contract](quality-promotion.md)
 for final exact-tag evidence. No further TestFlight beta builds are planned or authorized.
 

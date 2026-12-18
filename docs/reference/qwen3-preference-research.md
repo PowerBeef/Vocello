@@ -18,7 +18,12 @@ sourceOfTruth:
 ---
 # Can Vocello learn from better takes of the same request?
 
-**Recommendation on December 17, 2026.** Investigate selection among
+**Update after phases 1 and 2.** The [two-seed Mac pilot](qwen3-preference-pilot.md)
+found three second-take wording gains in 65 comparable groups and
+no Clone preferences. Control and synthetic reference coverage
+prevented expansion. Keep training on hold.
+
+**Original recommendation on December 17, 2026.** Investigate selection among
 fresh Qwen takes first. Keep all three deployed models unchanged.
 A preference experiment can use two different performances from the
 same model with the same conditioning. This removes the need to obtain
@@ -26,13 +31,13 @@ the original Built-in performances for that experiment. It introduces
 a different problem. Can we identify the better take without rewarding
 a change of speaker, a lost word or an exaggerated delivery?
 
-**The answer today is unknown.** There is a plausible path to specific
+**The broader question remains open.** There is a plausible path to specific
 measurable gains. Evidence for simultaneous gains in accuracy, delivery
 and perceived quality across all 30 combinations is insufficient. The
 [supervised source decision](qwen3-fine-tuning-decision.md) stands.
-This investigation used publications, model cards and local aggregate
-analysis. No new synthesis, listening study, model installation, paid
-service, upload or learning occurred. The pilot below is a proposal.
+The original investigation used publications, model cards and local
+aggregate analysis. The proposal below predates the pilot. See its
+linked results above for the actual synthesis and scoring coverage.
 
 ## What the strongest evidence says
 

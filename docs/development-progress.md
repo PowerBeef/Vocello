@@ -18,6 +18,24 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 17, 2026 · Two-seed preference pilot
+
+**Hold training and keep all three weights unchanged.** The
+[phase 1 and 2 results](reference/qwen3-preference-pilot.md) cover
+the controls at `62d896c7` and the Mac pilot at `1480cfbb`.
+`dec17-pref-controls-01` found zero reversals but no positive Italian
+control and just one in Portuguese. In `dec17-pref-01`, 65/120 groups
+had two usable takes. A second recognizer supported three wording
+recoveries. One had worse phonetic error. Only 7/20 synthetic reference
+pairs qualified. All 23 available repeats matched. Both replays matched.
+The four-seed expansion stopped and release gates remain unassessed.
+
+Before considering more draws, improve Italian and Portuguese controls,
+check the four wording preferences at the phoneme level, separate
+requested slow delivery from defects and verify a stable synthetic
+Clone identity. Keep this panel evaluation-only. The separate fresh
+Korean selection check below remains open. No iPhone work is due here.
+
 ### December 17, 2026 · Preference optimization and synthetic teachers
 
 **Keep current weights.** The [research report](reference/qwen3-preference-research.md)
@@ -27,12 +45,6 @@ same request within seven retained studies covering 1,643 attempts.
 Both were Korean Design references. The 620-request study had none.
 The three original stage gates remain unassessed. No evaluation data
 may enter training.
-
-If pursuing this separate hypothesis, first check whether a preference
-rule can reject known errors on independent controls. The proposed Mac
-pilot has a 90-minute measured limit. No collection, new teacher,
-training, iPhone work or release was initiated. The supervised source
-decision and independent Korean selection check below stand.
 
 ### December 17, 2026 · Decide whether to fine-tune Qwen3
 

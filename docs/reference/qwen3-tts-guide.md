@@ -360,8 +360,10 @@ Keep the existing weights unless a new source qualifies for a trial.
 
 The [preference and synthetic teacher investigation](qwen3-preference-research.md)
 considers a separate way to compare newly generated performances across
-all three parents. It recommends measuring whether a better take can be
-identified independently before any training.
+all three parents. The [two-seed pilot](qwen3-preference-pilot.md)
+found limited wording gains. It did not establish improvements in
+pronunciation, identity or delivery. Resolve control coverage and
+synthetic reference reliability before expanding the study.
 
 The synthetic optimizer check verifies numerical plumbing. It supplies
 no training speech. Keep the three parents separate. The proposed first

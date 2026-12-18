@@ -565,6 +565,56 @@ shows why these measurements can disagree.
 For a quick model-free regression check use
 `scripts/dev.sh py scripts/tests/test_qc_wave_controls.py scripts/tests/test_qc_long_form_spans.py`.
 
+### Check a Chinese sibilance warning
+
+The [Chinese diagnostics](../../config/quality-screens.json) are private
+Mac experiments. The production limiter, AudioSeal, Fast QC and promotion
+policy still apply. For the December 18 case, replay the saved receipts
+first using `build/private/qc/zh-slew-dec18-01/RESUME.md`. Keep the
+original CLI outcome even if a test-only waveform passes.
+
+1. For `chinese-slew`, bind the pinned Built-in cell to the full
+   language plan and its marked CLI receipt. Check the model digest,
+   speaker, text digest, language, seed, Expressive variation and streaming.
+   Repeat the default controls and measure the independent seed spread
+   before comparing precision. Retain the active override keys. Do not
+   retry a refusal or tune on reserved scripts.
+2. The [native trace test](../../Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift)
+   accepts Chinese single takes. Use a fresh private fixture, the installed
+   model link and a schema 1 `speech-plan.json` under
+   `build/private/qc/multimodal/SESSION`. Each take supplies `text`,
+   `speaker`, `language` (`chinese`), unsigned `seed`, `streaming` and
+   `longForm` (false). Use the isolated optimized
+   [speech trace command](qc.md#korean-listening-packet-and-decoder-traces).
+   The Korean and Japanese preparation and indexing commands own other
+   populations. Do not pass a Chinese fixture through them.
+3. Require identical control codes and marked PCM on repeats and exact
+   agreement with the corresponding CLI recordings. Check the raw floats
+   with the fixed-code reference test in decoder-only mode. Verify the
+   resulting limited samples against the native PCM16 before locating
+   events. Compare with chunk boundaries, both phone timelines and the
+   offline loud unvoiced mask. Test known spikes at these same positions,
+   on voiced speech and in silence. A masked zero cannot clear a warning.
+4. For `chinese-sibilance`, set the optional top-level `sibilanceTrial`
+   to true in a **new** four-take plan with the same two seeds, then the
+   same two in order. Omission leaves the trace unchanged. The trial
+   uses the bit-verified original decoder floats, processes the full
+   buffer and runs the normal limiter and marker. Keep `decoder-N.wav`
+   and `marked-N.wav` as controls. Check `soft-N.wav`,
+   `soft-marked-N.wav` and `soft-qc-N.json` separately. Require identical
+   candidate repeats, including PCM and the QC report. Compare the
+   entire marked recordings under both ASRs, both acoustic phone
+   recognizers, G2P, both pitch trackers and speaker verification.
+   Preserve strict gate exits and warning evidence for each arm.
+
+The three-tap filter uses neighboring samples and overlapping 10 ms
+windows. It has no production streaming implementation. The fixture
+cannot establish buffering cost, audible benefit or lexical tone
+accuracy. The broad phone inventory omits tones. Before any product
+change require independent material, spike controls, agreement between
+streaming and complete files, preserved marking and a registered
+sample-changing screen for the affected scope.
+
 ### Check the pitch instruments
 
 After checking the host and workers, run the first command once. The

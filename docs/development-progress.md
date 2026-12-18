@@ -18,10 +18,84 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Chinese click warning reproduced and a private remedy tested
+
+**Hold the product change.** A mild reduction of high frequencies in
+loud consonants passed the two-seed diagnostic. Keep the default FP16
+cache, output, limiter, QC and promotion rules unchanged. The original
+Chinese warning still blocks acceptance of that language record.
+Next, test the [same filter](reference/voice-controls.md#check-a-chinese-sibilance-warning)
+on independent Chinese material and synthetic spikes before considering
+a streaming implementation. Preserve the unchanged control, the 300-unit
+Korean setting and the separate long-form risks. No phone or release work.
+
+**Reproduction.** At `d1308756` the optimized Mac CLI reproduced
+`custom-zh-pinned` from `39719393`. Both controls and both FP32 candidates
+repeated exactly within their own arms. The native trace
+(`mac-core-20261218-050436-fRyKTQnp`) matched all four marked control
+recordings. Fixed-code replay (`mac-core-20261218-050658-5y3eo95l`)
+reproduced the decoder floats within each precision across repeats.
+The default decoder also reproduced the pre-mark PCM16 exactly.
+Changing chunk schedules preserved the default floats. Full precision
+left all limited-sample counts unchanged. Reject it as a remedy.
+
+**Attribution.** On the warning seed the nearest of 127 constrained
+samples was 17.04 ms from a decoder boundary. All were in loud unvoiced
+frames excluded by the offline click detector. None of 15 clusters
+started at low energy. In 20 ms windows around their centers, median
+power above 4 kHz was 90.8% of total power. Both acoustic recognizers
+placed a sibilant within 40 ms of ten centers. None of 455 nonzero
+joint time shifts matched that count. This supports a speech-related
+source. It cannot establish that the limiter is inaudible.
+
+**Intervention.** At `9f8fc01a`, `mac-core-20261218-051420-xcQRfexs`
+applied a test-only upper-band reduction of at most 1 dB to the same
+verified decoder samples. Both marked candidates repeated exactly.
+An independent implementation matched all 372,480 pre-mark samples
+across both distinct outputs. Native Fast QC passed both candidates.
+
+| Measurement | Original seed | Independent seed |
+| --- | ---: | ---: |
+| Duration, unchanged | 9.12 s | 6.40 s |
+| Limited samples, default → trial | 127 → 108 | 6 → 3 |
+| Clusters, unchanged | 15 | 1 |
+| Loudness change | −0.0095 LU | −0.0045 LU |
+| Largest loss above 4 kHz at a cluster | 0.802 dB | 0.678 dB |
+| Speaker cosine distance to own control | 0.000020 | 0.000011 |
+| Shared pitch frames | 328 | 309 |
+| Largest pitch difference on those frames | 1.53 cents or less | 1.25 cents or less |
+
+On the first seed 110 limited samples would warn. All 15 clusters
+remained. The peak limiter correction fell from 0.381 to 0.347 of full
+scale. Total RMS difference from the unfiltered decoder increased
+slightly on both seeds, from −52.69 to −52.50 dBFS and −67.59 to
+−66.39 dBFS. The filter changes consonants and has no proven audible
+benefit. In the marked warning take, the offline click detector missed
+all 15 strong injected spikes at the cluster centers. The separate
+impulse check caught 12. Both missed all 15 weaker injections there.
+The trial preserved detection on the same controls. This is a blind
+spot even with the original audio.
+
+**Accuracy and limits.** Both ASRs had zero edits over 27 normalized
+units per take for all three arms. The two broad phone error rates
+were unchanged within each seed (27.08% and 36.46%, then 26.04% and
+33.33%). Median pitch was unchanged by the filter. One script, two
+seeds and broad phone matching cannot establish pronunciation, tone,
+naturalness, generalization or MLX parity.
+
+All eight local evaluators completed for `quality-screen-20261218-100753-d54c`
+(control), `quality-screen-20261218-100859-ec61` (FP32) and
+`quality-screen-20261218-101604-22b9` (filtered). Each strict gate
+returned 4 with eight of 14 decisions lacking qualified boundaries.
+Signal and phone checks passed. Both recognizers identified Chinese
+and script mismatch was zero. Keep the language warnings on all six
+outputs. The minimum mismatch feature exceeded the Chinese reference
+maximum of 0.000004 in each case. Local receipts, limitations and
+replay are under `build/private/qc/zh-slew-dec18-01/RESUME.md`.
+
 ### December 18, 2026 · Mac qualification and a Chinese warning
 
-**Next, locate the Chinese Built-in warning before scheduling a broader
-run.** Keep the original seed, model and Fast QC limits. Use the
+**The investigation above used the original seed, model and Fast QC limits.** Use the
 [click investigation](reference/voice-controls.md#resolve-conflicting-click-and-pause-reports)
 to check whether an exact decoder replay matches the delivered recording,
 then locate the limited samples against speech and decoder boundaries.

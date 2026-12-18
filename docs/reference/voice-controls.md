@@ -82,6 +82,7 @@ sourceOfTruth:
   - scripts/qc/matched_defects.py
   - scripts/qc/matched_controls.py
   - scripts/qc/mandarin_controls.py
+  - scripts/qc/mandarin_phase.py
   - scripts/qc/linguistics.py
   - scripts/qc/tone_boundaries.py
   - scripts/qc/speaker_controls.py
@@ -429,6 +430,24 @@ On the December 18 draws, the second-section alerts are at request
 matched alternates (4 and 5 respectively) were refused. Preserve both
 outcomes. The first-section probe below cannot trace these endings.
 
+Use `speech-trace --step prepare` with `--control dec18-ko-validate-01`
+and `--second-draw dec18-ko-validate-02` for the four delivered second
+sections. Indices 0 and 1 are the two alerted endings. Indices 2 and 3
+are requests 2 and 3 of the second draw, a separate text with both
+seeds delivered. They give context only. Require exact marked PCM
+for all four before [reading replay](testing-runbook.md#compare-reading-progress-to-stopping-decisions).
+
+For the retained December 18 study, the full stop replay failed at
+index 0. Preserve that failure. After the clean host and ownership
+checks, use the scoped replay for the other three. The top-level
+mismatch count covers all four traces.
+
+```sh
+QVOICE_LEAD_ONLY=1 "$(python3 scripts/select_python.py)" scripts/qwen3_reference.py \
+  --session dec18-last-ref-01 --trace dec18-last-01 --replay --dense-talker --reading \
+  --history-index 1 --history-index 2 --history-index 3
+```
+
 ### Trace the repeated Korean section ending
 
 The four-section probe accepts two verified plans. For the December 18
@@ -694,6 +713,15 @@ a separate rounding-only comparison, the actual limited audio and the
 marked file at original gain. Count each cluster once per stage if an
 alert falls within 5 ms of **any** constrained sample. The same alert
 can occur in multiple stages and detectors.
+
+The optional [phase experiment](../../scripts/qc/mandarin_phase.py)
+uses the same sources. Add `--phase` and a fresh session name with
+`--record` for a first calculation. Omit `--record` to verify it.
+It tests a fixed causal all-pass filter on unmarked decoder floats
+in memory. A flat frequency response does not guarantee that a short
+consonant keeps its local spectrum after limiting. Check the 20 ms
+windows, new alerts and individual impulse losses. No waveform is
+exported. This comparison can reject the proposal only.
 
 For each warning midpoint, look for a separate loud unvoiced window on
 the same take within one second. Require a 20 ms control window clear

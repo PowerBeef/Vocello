@@ -3,6 +3,18 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "mandarin-phase": {
+      "name": "mandarin-phase",
+      "version": 1,
+      "recorded": "2026-12-18",
+      "parent": "mandarin-warnings",
+      "pilotFloorSHA256": "efc11abb9744de40a319f37cdf72780c50be1542cbb45a64421942dbd70f2574",
+      "panelFloorSHA256": "2a20f7530f2483a49935456f0603ba31d329998d5224e816ccbb9f82f88cea6d",
+      "population": "Use only the parent's 14 verified decoder recordings and retained self-test and independent seed spread. This is a mathematical exclusion screen. Do not output candidate audio, waive warnings or score it as fresh generation.",
+      "candidate": "One fixed causal first-order all-pass filter with coefficient 0.5, 64 impulse terms, zero initial state, original length and gain. Repeat exactly. Use the original limiter on both arms. No coefficient search.",
+      "checks": "Compare original and dispersed limited PCM16 for integrated loudness and energy above 4 kHz in 20 ms Hann windows at original cluster centers and matched neighbors. At warning centers and matched controls inject the same opposite-polarity 0.95 impulse before processing. Count any parent impulse detector within its tolerance. Separate overlap, unchanged and over-ceiling probes.",
+      "decision": "Reject on a new limited waveform alert of the same detector without a one-to-one match within 5 ms, a persistent or new click flag, more limited samples or low-energy clusters, reaching the ceiling, absolute band drift over 1 dB, loudness drift at least 0.2 LU, lost impulse detection or incomplete evidence. Surviving this screen would still require a separate registered native study with fresh marked outputs and independent wording, pronunciation, tone and voice checks."
+    },
     "mandarin-warnings": {
       "name": "mandarin-warnings",
       "version": 1,

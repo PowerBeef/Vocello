@@ -3,6 +3,17 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "japanese-fresh": {
+      "name": "japanese-fresh",
+      "version": 1,
+      "recorded": "2026-12-17",
+      "driver": "scripts/japanese_fresh.py",
+      "inputsSHA256": "9bc2fc4487295099381f6241214a8279235bed3fa24405b5811e50fdbb56934c",
+      "seconds": 720,
+      "population": "Two Japanese contrasts in two new sentences each, two implicated and two spelling-control voices, two fixed seeds, four repeats. Then four independent texts per Built-in identity with two repeats.",
+      "rule": "Require both ASRs to match the frozen rival reading and both weighted costs and complete CTC scores on both phone models to favor it. Report all splits and refusals. Compare first and second enrollment both ways, then both probes against the second. Nine rivals including target, frozen separate cuts, no agreed false accept with target removed. Require two clean exact enrollment texts. Report four clean texts separately.",
+      "limits": "Stop on changed repeats or missing comparison bank. Diagnostic only. Never train or change production thresholds. No recovery by changing a seed, source or text."
+    },
     "preference-opportunity": {
       "name": "preference-opportunity",
       "version": 1,

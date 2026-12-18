@@ -606,6 +606,23 @@ original CLI outcome even if a test-only waveform passes.
    entire marked recordings under both ASRs, both acoustic phone
    recognizers, G2P, both pitch trackers and speaker verification.
    Preserve strict gate exits and warning evidence for each arm.
+5. For `chinese-sibilance-panel`, replay
+   `build/private/qc/zh-panel-dec18-01/RESUME.md` first. The independent
+   panel is complete. The trial left a click warning on new speech.
+   Keep it out of production. The private plan uses the same trial flag
+   and orders each passage by the registered voices, then seeds, before
+   repeating the entire block of 12. From `d0018c06` the trial also saves
+   `original-N.f32` (little-endian decoder floats) and
+   `control-qc-N.json`. Require exact repeat agreement on each side and
+   reproduce the limited PCM16 from those floats. Record the untreated
+   seed spread before comparing the matched arms. Separate unchanged
+   speech from filtered speech for each voice and consonant group.
+   Keep both sample counts and clusters. Removing some limited positions
+   can split a cluster. Check each recognizer and each recording for
+   changed text and phone alignments, including the stop in an affricate.
+   Test injected spikes before processing and on the marked files.
+   Check that each intervention reached the waveform and record absolute
+   misses even when detection rates are equal.
 
 The three-tap filter uses neighboring samples and overlapping 10 ms
 windows. It has no production streaming implementation. The fixture

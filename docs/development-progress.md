@@ -18,16 +18,82 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Chinese filter failed to clear an independent warning
+
+**Stop the [registered panel](reference/voice-controls.md#check-a-chinese-sibilance-warning)
+and hold the filter.** Keep the production audio path, FP16 decoder, marking,
+Fast QC and promotion thresholds unchanged. The original Chinese warning
+still blocks acceptance. Before another sample change, check whether a
+detector can separate known impulses from loud consonants on the retained
+controls. Keep the Korean 300-unit setting and both long-form issues open.
+No iPhone or release work.
+
+At `d0018c06`, optimized Mac run `mac-core-20261218-052339-s5U8deHo`
+captured three new Mandarin passages, each with two Built-in voices and
+seeds 19790616 and 19790617. The 12 performances (81.36 s) each supplied
+both arms. Every exact repeat matched on codes, decoder floats, pre-mark
+and marked PCM and native QC. Independent replay matched all 1,952,640
+pre-mark samples per arm. The six untreated seed pairs established the
+comparison range before filtered scoring.
+
+| Passage focus | Voices | Changed recordings | Limited samples | Clusters |
+| --- | --- | ---: | ---: | ---: |
+| Alveolar | Vivian, Serena | 3/4 | 356 → 258 | 29 → 24 |
+| Retroflex | Serena, Uncle Fu | 0/4 | 2 → 2 | 2 → 2 |
+| Palatal | Uncle Fu, Vivian | 2/4 | 57 → 33 | 13 → 14 |
+| All | Three voices | 5/12 | 415 → 293 | 44 → 40 |
+
+**The warning survived.** Both arms had ten native passes, the same click
+warning and a separate cadence warning. On the affected 7.04 s Vivian
+recording, 348 → 251 samples hit the limiter (21 → 17 clusters). Just
+85 samples would warn. On a palatal take two clusters split, raising
+the count from 12 to 14 with no new limited positions. On all five
+changed takes the total squared difference from the original decoder
+floats increased, including one take that needed no limiting.
+
+**No extra recognition errors observed.** The two ASRs returned identical
+normalized text across arms for every pair, retaining 2 and 11 edits
+respectively over 288 reference units. Both broad phone sequences were
+unchanged, including the alignments at 308 expected sibilant and
+affricate component positions per recognizer. Only 123 of these positions
+were in changed recordings. The retroflex passage retained all three
+offline phone warnings. Neither that passage nor Uncle Fu exercised
+the filter. The broad reference does not reliably distinguish retroflex
+from alveolar sibilants. These comparisons cannot establish correct
+pronunciation, lexical tone, naturalness or audible improvement.
+
+Median pitch shifted by at most 0.136 Hz. Across 3,692 shared pitch
+frames the largest difference was 10.48 cents. Loudness changed by
+less than 0.072 LU and speaker cosine distance stayed below 0.000206.
+The largest loss above 4 kHz at an original cluster was 0.941 dB.
+Seven marked recordings were bit-identical across arms.
+
+**Detector limits.** All 415 original interventions were in the offline
+loud unvoiced mask. At the largest correction or step per recording,
+neither detector located any of the 24 spikes inserted before processing
+in either arm, even though all survived limiting. On the normalized
+marked files the impulse check caught 7/12 strong spikes and no weaker
+ones at these sites. The click detector caught none. Both caught all
+silence controls. No paired detection was lost across the 144 challenges
+including voiced and silence controls. A clean offline signal report
+cannot clear these warnings.
+
+All eight evaluators completed in `quality-screen-20261218-102749-a90a`
+and `quality-screen-20261218-102842-0949`. Both gates returned 4
+(`NOT_ASSESSED`). Of 84 decisions per arm, 48 lacked qualified boundaries.
+Two pause excerpts fell below the minimum length. Both recognizers labeled
+all recordings Chinese. One language confidence warning cleared on the
+filtered arm. See `build/private/qc/zh-panel-dec18-01/RESUME.md` for
+private replay and receipts.
+
 ### December 18, 2026 · Chinese click warning reproduced and a private remedy tested
 
 **Hold the product change.** A mild reduction of high frequencies in
 loud consonants passed the two-seed diagnostic. Keep the default FP16
 cache, output, limiter, QC and promotion rules unchanged. The original
 Chinese warning still blocks acceptance of that language record.
-Next, test the [same filter](reference/voice-controls.md#check-a-chinese-sibilance-warning)
-on independent Chinese material and synthetic spikes before considering
-a streaming implementation. Preserve the unchanged control, the 300-unit
-Korean setting and the separate long-form risks. No phone or release work.
+The independent panel above supersedes this two-seed pilot for the
+decision on streaming work.
 
 **Reproduction.** At `d1308756` the optimized Mac CLI reproduced
 `custom-zh-pinned` from `39719393`. Both controls and both FP32 candidates

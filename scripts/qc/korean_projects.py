@@ -206,6 +206,16 @@ def _score(layout: store.Layout, folder: Path, manifest: dict, evidence: dict, *
             "durationRejections": flags["models"]["phonesB"]["failed"] if assessment["runnerFailures"] else 0}
 
 
+def draw_plan(layout: store.Layout, rule: dict, saved: dict | None) -> dict:
+    # Older draws only excluded scored manifests. Keep those plans byte-for-byte replayable.
+    prior, blocked = _prior_projects(layout, rule, saved.get("priorProjects", {}) if saved is not None else None)
+    material = fresh_text.draw(layout, rule["language"], rule["quotas"],
+                               saved["manifests"] if saved is not None else None, planned=blocked)
+    if saved is None or "priorProjects" in saved:
+        material["priorProjects"] = prior
+    return build(rule, material)
+
+
 def analyze(layout: store.Layout, session: str, step: str) -> dict:
     folder = multimodal.session_dir(layout, session)
     file = folder / "plan.json"
@@ -216,14 +226,7 @@ def analyze(layout: store.Layout, session: str, step: str) -> dict:
         rule = store.read_json(screen.CONFIG)["diagnostics"]["korean-passages"]
         check(rule["recorded"] and rule["longForm"] == "always" and rule["mode"] == "custom")
         bundle = store.read_json(file) if step != "plan" else None
-        saved = bundle["plan"]["material"] if bundle is not None else None
-        # Older draws only excluded scored manifests. Keep those plans byte-for-byte replayable.
-        prior, blocked = _prior_projects(layout, rule, saved.get("priorProjects", {}) if saved is not None else None)
-        material = fresh_text.draw(layout, rule["language"], rule["quotas"],
-                                   saved["manifests"] if saved is not None else None, planned=blocked)
-        if saved is None or "priorProjects" in saved:
-            material["priorProjects"] = prior
-        plan = build(rule, material)
+        plan = draw_plan(layout, rule, bundle["plan"]["material"] if bundle is not None else None)
         if bundle is None:
             pins = reading_screen._pins(layout, head, rule)
             folder.mkdir(parents=True, mode=0o700, exist_ok=False)

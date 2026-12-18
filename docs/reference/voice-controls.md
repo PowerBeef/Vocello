@@ -368,7 +368,14 @@ neither regenerates sections nor verifies omissions.
 
 ### Trace the repeated Korean section ending
 
-The four-section probe is specific to the verified December 16 draw.
+The four-section probe accepts two verified plans. For the December 18
+draw use `--control dec18-ko-validate-02`. Trace zero-based requests
+4 and 7 as comparisons, then 2 and 3 as the only complete seed pair.
+Check all four marked waveforms against the retained sources. Compare
+the two seeds on visits to sentences 5–11, text padding and stop
+opportunities. Keep all four refusals outside the trace.
+
+For the December 16 draw, use `--control dec16-ko-fresh-01`.
 Use the first sections of deliveries 3 and 5 as controls and
 6 and 7 as the alert pair. All have 11 sentences.
 The refused first request remains in the evidence. The two controls

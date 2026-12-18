@@ -36,6 +36,19 @@ def wav(path: Path, value=0):
 
 
 class SpeechTraceTests(unittest.TestCase):
+    def test_first_section_pair_never_shifts_after_refusals(self):
+        december16 = "038bef9e7d69f6fea4000bf18aa832c989363dd5b5d7092f8e3979357f350c35"
+        december18 = "e1b1c8bac4e4abf64c9c53604823ecb221f01ce6b7e3c874c659fc88f8233dcb"
+        facts = [{"outcome": "refused" if i in (0, 1, 5, 6) else "generated"} for i in range(8)]
+        self.assertEqual(trace._first_requests(december18, facts), (4, 7, 2, 3))
+        for digest in ("unknown", december16):
+            with self.assertRaises(multimodal.MultimodalError):
+                trace._first_requests(digest, facts)
+        original = facts[:1] + [{"outcome": "generated"}] * 7
+        self.assertEqual(trace._first_requests(december16, original), (3, 5, 6, 7))
+        with self.assertRaises(multimodal.MultimodalError):
+            trace._first_requests(december18, original)
+
     def test_first_sections_cannot_mix_with_previous_trace_sources(self):
         layout = store.Layout()
         with patch.object(trace, "_first_sections", return_value={}) as first:

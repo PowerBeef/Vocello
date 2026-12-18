@@ -106,25 +106,31 @@ def _secondary(layout: store.Layout, control: str, run: str) -> dict:
     return {"schemaVersion": 1, "korean": identity([receipt, bindings]), "takes": takes}
 
 
+def _first_requests(digest: str, facts: list[dict]) -> tuple[int, ...]:
+    """Two comparison sections followed by the same script on two seeds. Use original request indices."""
+    if digest == "038bef9e7d69f6fea4000bf18aa832c989363dd5b5d7092f8e3979357f350c35":
+        refused, order = {0}, (3, 5, 6, 7)
+    elif digest == "e1b1c8bac4e4abf64c9c53604823ecb221f01ce6b7e3c874c659fc88f8233dcb":
+        refused, order = {0, 1, 5, 6}, (4, 7, 2, 3)
+    else:
+        raise multimodal.MultimodalError("unregistered Korean first-section draw")
+    check([f["outcome"] for f in facts] == ["refused" if i in refused else "generated" for i in range(8)])
+    return order
+
+
 def _first_sections(layout: store.Layout, control: str) -> dict:
-    """Compare two same-size first sections to the recurring four-sentence alert on both seeds."""
-    from qc import fresh_text, korean_omissions, korean_projects
+    from qc import korean_omissions, korean_projects
 
     folder = multimodal.session_dir(layout, control)
     bundle = store.read_json(_file(folder, "plan.json"))
     rule = store.read_json(screen.CONFIG)["diagnostics"]["korean-passages"]
-    material = fresh_text.draw(layout, "korean", rule["quotas"], bundle["plan"]["material"]["manifests"])
-    plan = korean_projects.build(rule, material)
-    # The ordinal selection is specific to this draw. Rebuild it from public material first.
-    check(plan == bundle["plan"] and plan["planSHA256"] ==
-          "038bef9e7d69f6fea4000bf18aa832c989363dd5b5d7092f8e3979357f350c35")
+    plan = korean_projects.draw_plan(layout, rule, bundle["plan"]["material"])
+    check(plan == bundle["plan"])
     root = folder / korean_projects.ARM
     evidence, _ = korean_projects._evidence(root, bundle)
-    check(store.read_json(_file(folder, "bindings.json")) == evidence and
-          [f["outcome"] for f in evidence["facts"]] == ["refused"] + ["generated"] * 7)
+    check(store.read_json(_file(folder, "bindings.json")) == evidence)
     takes = []
-    # The refused request stays in slot zero. Delivery numbers below are one-based.
-    for number in (3, 5, 6, 7):
+    for number in _first_requests(plan["planSHA256"], evidence["facts"]):
         request = plan["takes"][number]
         project = project_evidence.read_saved(root / "wav" / (request["takeID"] + ".wav"))
         spans = long_form_spans.bind(project.document["plan"], request["text"], "korean", request["seed"], project)

@@ -402,7 +402,9 @@ with `--phone-reference dec16-fleurs-01` to replay the saved checks.
 
 On a clean commit with exclusive host ownership, replay a completed
 project study with both whole-file and isolated recognition caches.
-Use the three session names above. This step needs no phone reference.
+Use the three session names above. Omit `--phone-reference` for
+`endings`. The separate `compare` step uses that option for a saved
+phoneme study. Neither step needs an iPhone.
 
 ```sh
 QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls ko-projects --session dec18-ko-validate-02 --step endings
@@ -430,12 +432,14 @@ On the December 18 draws, the second-section alerts are at request
 matched alternates (4 and 5 respectively) were refused. Preserve both
 outcomes. The first-section probe below cannot trace these endings.
 
-Use `speech-trace --step prepare` with `--control dec18-ko-validate-01`
-and `--second-draw dec18-ko-validate-02` for the four delivered second
-sections. Indices 0 and 1 are the two alerted endings. Indices 2 and 3
-are requests 2 and 3 of the second draw, a separate text with both
-seeds delivered. They give context only. Require exact marked PCM
-for all four before [reading replay](testing-runbook.md#compare-reading-progress-to-stopping-decisions).
+The retained trace `dec18-last-01` has its own zero-based indices.
+Keep those distinct from the original request indices.
+
+| Trace index | Draw | Request | What it covers |
+| ---: | --- | ---: | --- |
+| 0 | `dec18-ko-validate-01` | 5 | One flagged final sentence |
+| 1 | `dec18-ko-validate-02` | 4 | Two flagged final sentences |
+| 2 and 3 | `dec18-ko-validate-02` | 2 and 3 | Both seeds of a separate script, for context only |
 
 For the retained December 18 study, the full stop replay failed at
 index 0. Preserve that failure. After the clean host and ownership
@@ -447,6 +451,11 @@ QVOICE_LEAD_ONLY=1 "$(python3 scripts/select_python.py)" scripts/qwen3_reference
   --session dec18-last-ref-01 --trace dec18-last-01 --replay --dense-talker --reading \
   --history-index 1 --history-index 2 --history-index 3
 ```
+
+Only for a new [native capture](qc.md#korean-listening-packet-and-decoder-traces),
+use a fresh trace name and replace the two bridge arguments at preparation
+with `--second-draw dec18-ko-validate-02`. Set `--control dec18-ko-validate-01`.
+Require exact marked PCM for all four before [reading replay](testing-runbook.md#compare-reading-progress-to-stopping-decisions).
 
 ### Trace the repeated Korean section ending
 
@@ -714,15 +723,6 @@ marked file at original gain. Count each cluster once per stage if an
 alert falls within 5 ms of **any** constrained sample. The same alert
 can occur in multiple stages and detectors.
 
-The optional [phase experiment](../../scripts/qc/mandarin_phase.py)
-uses the same sources. Add `--phase` and a fresh session name with
-`--record` for a first calculation. Omit `--record` to verify it.
-It tests a fixed causal all-pass filter on unmarked decoder floats
-in memory. A flat frequency response does not guarantee that a short
-consonant keeps its local spectrum after limiting. Check the 20 ms
-windows, new alerts and individual impulse losses. No waveform is
-exported. This comparison can reject the proposal only.
-
 For each warning midpoint, look for a separate loud unvoiced window on
 the same take within one second. Require a 20 ms control window clear
 of corrections by 5 ms. Match decoder level within 3 dB and the fraction
@@ -739,6 +739,25 @@ union of at least 50% with the changed span for bursts and gaps.
 Separate unchanged inputs and preexisting alerts from misses. No edited
 audio is saved, marked or sent through speech recognition. These tests
 cannot establish audibility, pronunciation or release eligibility.
+
+### Replay the Mandarin phase experiment
+
+After the same host and checkout checks, verify the existing
+[phase experiment](../../scripts/qc/mandarin_phase.py) without
+generating audio or rerunning speech recognition.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls mandarin-warnings --session dec18-zh-phase-01 --phase
+```
+
+The comparison applies one fixed all-pass filter to the same 14
+decoder recordings in memory. It checks the original limiter, 20 ms
+consonant windows, loudness, new alerts and individual impulse responses.
+Count a probe that overlaps a new background alert as unassessed.
+The command can succeed while the experiment rejects the filter.
+Read `rejected` separately from the exit status. Both original
+warnings remain in force. Use `--record` only with a fresh session
+and a reason for a new measurement.
 
 ### Check impulse detection on sharp consonants
 

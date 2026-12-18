@@ -5,6 +5,10 @@ reviewed: 2026-12-18
 summary: iOS physical-device testing — deterministic compile lanes, device preparation, explicit XCUITest lanes (smoke, candidate rows, purchase, control audit, perf), pause and resume, headless diagnostics and retained evidence.
 sourceOfTruth:
   - Tests/VocelloiOSUITests/VocelloiOSSmokeUITests.swift
+  - Tests/VocelloiOSUITests/VocelloiOSPurchaseUITests.swift
+  - scripts/development_workflow.py
+  - scripts/build_ui_test_bundles.sh
+  - scripts/workflow_diagnostics.py
   - scripts/ios_device.sh
   - scripts/ios_device_eligibility.py
   - scripts/ios_endurance_report.py
@@ -31,19 +35,24 @@ the maintainer's, by hand ([below](#checks-xcuitest-does-not-cover)).
 
 ## Ordinary development
 
-```sh
-scripts/dev.sh check                # advisory local loop; the commit lint is the only local block
-scripts/dev.sh ios [--fast] [--ui]  # phone-free generic device-SDK compile (--fast owned -Onone, --ui XCUITest bundles)
-scripts/dev.sh test --ios           # run all VocelloiOSLogicTests classes on the macOS host
-./scripts/check_project_inputs.sh   # the deterministic contract gate on its own
-```
+When the iPhone is unavailable, leave device discovery and runtime checks for
+the next [wireless window](#wireless-testing-and-benchmarking). Run
+`scripts/dev.sh check` for the change and choose any additional check
+by the question it answers. Each `ios` command below is a separate mode.
 
-The ordinary macOS deterministic lane executes the Foundation-level iOS policy assertions in
-`VocelloCoreTests`. The generic physical-device SDK compile then builds both the app and a duplicate,
-standalone `VocelloiOSLogicTests` policy bundle without executing that iOS bundle. Neither route
-requires a connected phone, and together they are what routine commits, pushes and push CI rely on
-(push CI's `ios-compile` lane runs the same incremental compile). Missing models, a phone, or UI
-results must not block preserving and sharing development work.
+| What to verify on the Mac | Command | Evidence |
+| --- | --- | --- |
+| iOS logic, including export and purchase policies | `scripts/dev.sh test --ios` | Executes the iOS logic classes in the Mac test host |
+| App and policy bundle | `scripts/dev.sh ios` | Incremental unsigned build against the generic iOS device SDK |
+| Quick compile during editing | `scripts/dev.sh ios --fast` | Uses `-Onone` for owned Swift code |
+| UI test sources | `scripts/dev.sh ios --ui` | Compiles the app UI, purchase and candidate test bundles without installing or running them |
+| Internal diagnostics | `scripts/dev.sh ios --diagnostics` | Unsigned compile of the diagnostics runner and device probe |
+
+The Mac host runs the shared policy assertions in `VocelloCoreTests`.
+The generic device build also compiles a standalone `VocelloiOSLogicTests`
+bundle. Report the host test result and SDK compile separately. Neither
+establishes physical runtime, transaction or UI behavior. Missing models,
+a phone or UI results need not block a scoped commit or authorized push.
 
 These shared sources and assertions cover catalog and delivery-ledger validation, memory policy,
 cancellation semantics, app-support path gating, and privacy-safe diagnostics. Xcode
@@ -70,6 +79,13 @@ This command cannot install or launch anything. Keep `scripts/dev.sh ios` as
 the ordinary app and logic compile with the release exclusion scan.
 
 ### Host toolchain prerequisite
+
+Use `scripts/dev.sh doctor --json` for the read-only Mac inventory.
+It reports `ios.platformSupport.available` and `ios.signing.ready`
+separately. A restricted shell may hide the runtime registry or signing
+identities. If the inventory is inconclusive, repeat it with authorized
+host access before diagnosing a missing component or certificate.
+This command does not contact the phone.
 
 The generic device destination uses the iOS SDK without launching a Simulator. The selected
 Xcode must expose both iOS Platform Support and a compatible runtime component. Finding
@@ -672,6 +688,11 @@ missing words/punctuation. On mismatch, the shared verifier retains the actual v
 keep the original failure and compare it with planner behavior before regenerating any output.
 
 ### Local StoreKit purchase lane
+
+If a prior run stopped on `preexistingLocalTransactions`, keep that
+failure and leave the existing transactions intact. The maintainer
+decides whether to clear the local test state. Once clean, start a
+fresh run with a new ID. Other wireless checks can proceed independently.
 
 ```sh
 scripts/ui_test.sh ios purchase --retain-result

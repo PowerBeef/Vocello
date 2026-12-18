@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-15
+reviewed: 2026-12-18
 summary: Choose local, CI and release checks, read retained results in Codex and distinguish synthetic kernel tests, evaluator verification and product evidence.
 sourceOfTruth:
   - scripts/check_project_inputs.sh
@@ -36,7 +36,7 @@ weaknesses within their existing owner, then retire the obsolete execution path.
 | --- | --- | --- |
 | Routine edit | [Development workflow](development-workflow.md) | `scripts/dev.sh check`, scoped commit on `main`; push on explicit request; targeted acceptance at checkpoints |
 | macOS UI acceptance | [macOS testing](macos-testing.md) | Existing `scripts/ui_test.sh macos` lanes at coherent checkpoints |
-| Generic iOS SDK compile | [Host prerequisite](ios-device-testing.md#host-toolchain-prerequisite) | No phone or Simulator; matching Xcode components required |
+| iOS work without a phone | [Choose a Mac check](ios-device-testing.md#ordinary-development) | Run shared logic on the Mac or compile the app, UI bundles or diagnostics with the [matching SDK](ios-device-testing.md#host-toolchain-prerequisite). Record physical checks as pending. |
 | iPhone control / generation / candidate checks | [iOS testing](ios-device-testing.md) | Physical-device XCUITest; candidate proof remains distinct from diagnostics |
 | Restore Auto-Lock on explicit request | [Screen protection](ios-device-testing.md#explicit-screen-protection-after-device-work) | Inspect before unattended testing. After collection, restore the three-minute timer and verify the phone locks. |
 | Checks XCUITest cannot cover (other system settings, permission prompts, installs, audio routing) | [Checks XCUITest does not cover](ios-device-testing.md#checks-xcuitest-does-not-cover) | Add XCUITest scenarios for missing app checks. The maintainer handles other manual steps. |
@@ -298,9 +298,10 @@ Do not use this as an application tokenizer.
 
 ### Compare reading progress to stopping decisions
 
-Add `--reading` to a [dense replay](#independent-qwen3-calculation)
-after the same lead-only checks. Start with the two positions above.
-For all 27, omit both index options. The calculation shares the dense
+Add `--reading` to a [dense replay](#recompute-the-entire-talker-on-selected-histories)
+after the same lead-only checks. The example above selects two Japanese
+histories. Omit the index options to select every history in the
+specified sessions. The calculation shares the dense
 pass and adds no native run, generation or scoring. Treat its output
 as private. Routine checks do not run this replay.
 
@@ -324,6 +325,20 @@ Increasing only the filtered EOS odds past this factor would move that
 one draw to EOS. There is no re-ranking or rollout. The other draws
 and subsequent audio could change in a real generator. This check
 cannot qualify an intervention or prove whether a word was spoken.
+
+If the replay reports `unreproduced stop history`, keep the failure.
+The check covers **every** speech choice as well as the stop.
+Inspect `talkerHistory[i].paths[0]` in the retained result for
+`offRecordedDraw`, `outsideSupport` and `finalDrawEOS`. A speech
+token mismatch can invalidate the replay even when the stop matches.
+Do not change the seed, replace the token or report stop statistics
+for that recording.
+
+To inspect unaffected histories, repeat `--history-index` for each
+verified zero-based index and identify the excluded recordings.
+`denseTalker.rows` covers only the selection. The top-level
+`controlDrawMismatches` counts the whole capture. Keep both counts
+with the original failure, as in the [Korean ending comparison](voice-controls.md#compare-korean-section-endings).
 
 Optionally add `--influence ja-influence-dec15-01 --influence ko-influence-dec15-01`
 to the full reading replay. For a subset include only the sessions

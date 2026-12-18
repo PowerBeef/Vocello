@@ -20,18 +20,26 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ### December 18, 2026 · Korean progress before stopping and a rejected phase filter
 
-**Next device window.** The [push of 22 commits](https://github.com/PowerBeef/Vocello/actions/runs/50384787755)
-passed `CI required` on `47041ccc`, including Linux tests, Mac
-deterministic tests, synthetic Metal 4 and ThreadSanitizer. Website and
-iOS compile jobs were skipped. Subsequent work is local. No release,
-product, weights, sampling or Fast QC changes.
+**Continue on the Mac.** Keep 4.0.0 build 37 unpublished. The iPhone
+is unavailable. Leave device probes for the next agreed window.
+Start with the [saved Korean histories](reference/voice-controls.md#compare-korean-section-endings)
+and check how the model uses earlier text as decoding continues.
+Preserve the failed replay and both Mandarin warnings. The diagnostic
+work changed no product code, weights, sampling or Fast QC thresholds.
 
+**Integration.** [CI passed on `e9aaea05`](https://github.com/PowerBeef/Vocello/actions/runs/50392488135)
+for the three follow-up commits. GitHub ran repository checks and Linux
+tests. Both Mac jobs, iOS compilation and website checks were skipped.
+The [previous push of 22 commits](https://github.com/PowerBeef/Vocello/actions/runs/50384787755)
+passed `CI required` on `47041ccc`, including Mac deterministic tests,
+synthetic Metal 4 and ThreadSanitizer. Those results cover that commit.
+
+**Next device window.**
 At `dca8e7e2` the Mac verified the device SDK and signing prerequisites,
 compiled all three iOS UI test bundles and passed 267 host-side logic
 tests. Both CoreDevice checks found the paired iPhone unavailable
-(exit 14). Check
-[wireless connectivity](reference/ios-device-testing.md#wireless-testing-and-benchmarking)
-when it is available, then use the one-take private engine check.
+(exit 14). When available, verify [Wi-Fi and unlock status](reference/ios-device-testing.md#wireless-testing-and-benchmarking)
+before the one-take private engine check.
 The [local purchase fixture](reference/ios-device-testing.md#local-storekit-purchase-lane)
 still needs maintainer confirmation of a clean test state after the
 previous transaction failure. No phone install, purchase or restore.

@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-17
+reviewed: 2026-12-18
 summary: Offline QC v2 coverage and calibration, RF-57 paired and exact Metal 4 screens, and separate RF-72 advisory evidence.
 sourceOfTruth:
   - scripts/qc.py
@@ -37,6 +37,9 @@ sourceOfTruth:
   - Tests/VocelloCoreTests/LongFormRejoinTests.swift
   - scripts/qc/korean_panel.py
   - scripts/qc/speech_trace.py
+  - scripts/qc/korean_endings.py
+  - scripts/qc/mandarin_controls.py
+  - scripts/qc/mandarin_phase.py
   - scripts/qc/speech_dynamics.py
   - scripts/qc/text_influence.py
   - scripts/qc/japanese_timing.py
@@ -713,6 +716,8 @@ on a clean checkout. No model download, generation or listening is needed.
 | --- | --- | --- |
 | Mac voice checks | [Replay a rotation or larger comparison](voice-controls.md#compare-the-three-shipping-voice-paths-in-development) with the original flags | Separate missing or refused takes, word matches, voice scores and effect directions. Check the [saved Design workflow](macos-testing.md) separately. |
 | Korean long take | [Scan every sentence](#locate-a-missing-sentence) | [Compare phoneme warnings with the scan](#recover-missing-section-inputs-for-offline-qc) using `--step triage`. Check the [voice across a replacement](#check-the-voice-across-a-replacement) separately. |
+| Suspected missing Korean ending | [Compare the recorded section and complete take](voice-controls.md#compare-korean-section-endings) with `--step endings` | Inspect refusals and internal gaps separately. Use [reading progress](testing-runbook.md#compare-reading-progress-to-stopping-decisions) only with verified traces. |
+| Mandarin click warning | [Replay the limiter and intact controls](voice-controls.md#revisit-the-retained-mandarin-warnings) | The [phase experiment](voice-controls.md#replay-the-mandarin-phase-experiment) can rule out a filter. It cannot clear a warning. |
 | Click or pause reports disagree | [Locate the same event](voice-controls.md#resolve-conflicting-click-and-pause-reports) on the segment, then on the join. | Check the limiter, quiet frames and both edges of planned silence. Keep all gate outcomes. |
 | Korean or Japanese decoder history | [Recheck sensitivity to the input text](#measure-sensitivity-to-a-sentence-using-fixed-audio-codes) with `--step report --peaks` | Save the optimized native fixture for new probes. |
 | Slow Japanese reading | [Separate quiet and recognized intervals](#account-for-elapsed-time-in-japanese-readings) | [Inspect the extra sound](#check-unassigned-japanese-audio-for-voicing) on the saved pitch run. |
@@ -1823,6 +1828,13 @@ and recorded durations. One came from a refused project. The parent
 remains refused even if that section matches. Reuse the original
 `korean-secondary` scores for the saved recordings. Only run fresh
 `speech-trace` scoring if the intermediate waveforms need assessment.
+
+For the later Korean project draws, use the [second-section procedure](voice-controls.md#compare-korean-section-endings)
+instead of `--secondary`. It selects only delivered recordings and
+keeps the original request indices, including gaps from refusals.
+Use `--first-sections` only for the [first-section study](voice-controls.md#trace-the-repeated-korean-section-ending).
+Each procedure has its own source plan. Start with the retained CPU
+replay when the plan and indexed capture already exist.
 
 Require exact float replay with the observed decoder boundaries, then
 compare the same codes using the other chunk schedule. Check marked PCM

@@ -79,9 +79,12 @@ docs/                    architecture, references, audits, release notes, README
 ## Platform and UI rules
 
 - macOS and iOS application UI acceptance uses XCUITest only.
-- Run `scripts/dev.sh ios` for an unsigned iOS compile without a phone. Runtime and UI
-  checks require a paired physical iPhone. Use [Wi-Fi](docs/reference/ios-device-testing.md#wireless-testing-and-benchmarking)
-  by default and confirm the unlocked connection with `scripts/ios_device.sh connection`.
+- Without a phone, [choose the Mac check](docs/reference/ios-device-testing.md#ordinary-development)
+  for the change. Use `scripts/dev.sh test --ios` for logic tests, `scripts/dev.sh ios` for the
+  device SDK build or `scripts/dev.sh ios --ui` to compile the UI test bundles.
+  Runtime and UI acceptance require a paired physical iPhone. When it is available, confirm
+  [Wi-Fi and unlock status](docs/reference/ios-device-testing.md#wireless-testing-and-benchmarking)
+  with `scripts/ios_device.sh connection`.
   Keep Auto-Lock enabled. Simulator and iPhone Mirroring are unsupported.
 - UI suites run only when frontend acceptance is explicitly needed:
 

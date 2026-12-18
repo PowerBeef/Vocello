@@ -180,7 +180,7 @@
     {
       "id": "R400-09",
       "plan": "release-4-0-2026-12",
-      "title": "Check wireless iPhone readiness and resolve Korean reading and Mandarin audio risks for 4.0.0 build 37",
+      "title": "Investigate Korean reading progress and Mandarin warnings on Mac, then resume iPhone checks for 4.0.0 build 37 when available",
       "status": "in-flight",
       "blockedBy": [
         "R400-08"
@@ -198,7 +198,7 @@
         "iphone"
       ],
       "updated": "2026-12-18",
-      "notes": "4.0.0 build 37 unpublished. Stable 3.2.1. No release or tag. CI passed 47041ccc. RF-57 and self-test before sample changes. Preserve refusals, nine blank ballots, 144 reserved texts, QC, marking, voices and device floor. MLX to Metal zero-error 17 to 16 of 22. No parity claim. Keep FP16 KV and full history. Mac Clone peak 364 to 320 MiB, warm take +17 ms. 55 matched across three distinct outputs. Three exports matched. No training data verified (0/90). Chinese text gap. 30/90 diagnostic pairs. Preference trial closed, 1/16 wording gain. Keep Korean 300. Reject 150 on lost delivery and edits. Whole-file errors stand. Reject Japanese trailing text, hold the Design label on voice drift and incomplete evidence. Reject French overlay, padding and delayed text. BKL-105 fixed. Korean 7/16 delivered. 11 silence failures. 7/28 endings flagged. One CPU draw mismatch. Mac and iOS builds passed. FP32 ineffective. Hold Chinese filters. Wireless unavailable. No exact-tag evidence. Exact-source checks, physical 15 Pro and A16, pressure recovery, sustained energy, independent QC, purchase and restore after StoreKitTest cleanup and authorized delivery checks remain."
+      "notes": "4.0.0 build 37 unpublished. Stable 3.2.1. No release or tag. CI passed e9aaea05 (Linux). RF-57 and self-test before sample changes. Preserve refusals, nine blank ballots, 144 reserved texts, QC, marking, voices and device floor. MLX to Metal zero-error 17 to 16 of 22. No parity claim. Keep FP16 KV and full history. Mac Clone peak 364 to 320 MiB, warm take +17 ms. 55 matched across three distinct outputs. Three exports matched. No training data verified (0/90). Chinese text gap. 30/90 diagnostic pairs. Preference trial closed, 1/16 wording gain. Keep Korean 300. Reject 150 on lost delivery and edits. Whole-file errors stand. Reject Japanese trailing text, hold the Design label on voice drift and incomplete evidence. Reject French overlay, padding and delayed text. BKL-105 fixed. Korean 7/16 delivered. 11 silence failures. 7/28 endings flagged. One CPU draw mismatch. Mac and iOS builds passed. FP32 ineffective. Hold Chinese filters. iPhone deferred. No exact-tag evidence. Exact-source checks, physical 15 Pro and A16, pressure recovery, sustained energy, independent QC, purchase and restore after StoreKitTest cleanup and authorized delivery checks remain."
     },
     {
       "id": "RF-06",

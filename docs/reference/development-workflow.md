@@ -253,7 +253,8 @@ scripts/dev.sh build                 # warm incremental build, use scripts/dev.s
 ./scripts/build.sh cli && build/vocello models list  # the development CLI
 npm --prefix website run check       # the website's lint, tests, build and browser tests
 scripts/hooks/commit_lint.sh --staged  # the commit safeguard, callable directly
-scripts/dev.sh ios                   # generic device SDK, optional --fast or --ui
+scripts/dev.sh ios                   # generic device SDK, optional --fast for a quick compile
+scripts/dev.sh ios --ui              # compile the three iOS UI test bundles without execution
 scripts/dev.sh ios --diagnostics     # separate unsigned check of the device runner and internal probe
 scripts/dev.sh regen                 # regenerate roadmap render, docs index, catalog, inventories, charts, attributions
 scripts/dev.sh ci                    # serial replay of the local equivalents of push checks
@@ -268,6 +269,17 @@ After an authorized fast-forward push, match the `push` run on `main` to the ful
 Watch that run with `gh run watch RUN_ID --exit-status` in the background and verify the
 `CI required` job. Report skipped jobs separately. A previous green run, even on the same
 build number, only covers its own commit. Reruns and manual dispatch require explicit approval.
+
+To find the run, use the SHA you pushed even if local work has advanced.
+If GitHub has not listed the run yet, repeat the lookup. A second push to
+`main` cancels an unfinished push run, so wait for the verdict when
+both commits need CI evidence.
+
+```sh
+gh run list --workflow ci.yml --event push --branch main --commit FULL_SHA --json databaseId,headSha,status,conclusion
+gh run watch RUN_ID --exit-status
+gh run view RUN_ID --json headSha,jobs --jq '{sha: .headSha, jobs: [.jobs[] | {name, conclusion}]}'
+```
 
 `scripts/ci/classify_changes.py` supplies shared routing. The local router adds a synthetic
 `metal-test` for changes to `.swift`, `.metal` or `.h` under `Packages/VocelloMetal4Core/`.
@@ -654,9 +666,11 @@ are in [`tooling-and-evidence.md`](tooling-and-evidence.md), Host preflight.
 Codex reads [project instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
 from the repository root through the session's starting directory. From the root, open
 [website/AGENTS.md](../../website/AGENTS.md) explicitly for site work. When starting inside
-`website/`, both instruction files share the default 32 KiB limit. The `RuleTests` in
-`scripts/tests/test_agent_hooks.py` check their combined byte count. Keep detailed references
-in the domain guides. Start a fresh session after changing instructions.
+`website/`, both instruction files share the default 32 KiB limit. The repository also
+keeps each file below 24,000 bytes. Put detailed procedures in the domain guides.
+After editing either file, check both budgets with
+`scripts/dev.sh py scripts/tests/test_agent_hooks.py::RuleTests`. Start a fresh
+session to pick up the changed instructions.
 
 Read the native rule for packages, Swift, Metal or project settings, and the tooling rule for
 harnesses, contracts and evidence.

@@ -12,8 +12,8 @@ Preserve unrelated edits and prior commits. Stage explicit paths. Never stash or
    `git rev-parse HEAD`, `git worktree list`, `scripts/dev.sh status` and
    `python3 scripts/roadmap.py status`. Check `scripts/dev.sh doctor --json` for prerequisites.
    Verify hook trust and live connectors separately.
-2. In Codex open the applicable rules explicitly. Antigravity applies the glob rules under
-   `.agents/plugins/vocello/rules/`. Read [native engineering](docs/reference/native-engineering.md)
+2. In Codex open the applicable rules explicitly. Antigravity uses `.agents/plugins/vocello/rules/`.
+   Read [native engineering](docs/reference/native-engineering.md)
    for Swift, Metal, Xcode and runtime changes, [tooling and evidence](docs/reference/tooling-and-evidence.md)
    for contracts, scripts, CI, agents and measurements, and [website/AGENTS.md](website/AGENTS.md)
    for the site. See the [documentation index](docs/INDEX.md).
@@ -21,7 +21,7 @@ Preserve unrelated edits and prior commits. Stage explicit paths. Never stash or
    [Qwen3 1.7B](docs/reference/qwen3-tts-guide.md) and [performance](docs/reference/performance-guide.md).
    Use relevant Axiom or Metal skills. `docs/reference/mlx-guide.md` and `swift-mlx*` cover 3.x only.
    Offline Python QC has its own dependencies.
-4. Implement on local `main`, verify, review the diff and run `scripts/hooks/commit_lint.sh --staged`
+4. Verify, review the diff and run `scripts/hooks/commit_lint.sh --staged`
    before committing. Substantive Swift requires a read-only `vocello-swift-review` and
    `--trailer 'Reviewed-by: vocello-swift-review'` after the review. Give hooks, security,
    persistence and release edits focused review.
@@ -30,16 +30,15 @@ Preserve unrelated edits and prior commits. Stage explicit paths. Never stash or
 
 ## Codex in this checkout
 
-- `.codex/config.toml` caps additional threads at three. The lead edits serially. Reviewers
-  sharing the checkout are read-only. The two profiles in `.codex/agents/` cover Swift review
-  and retained XCTest evidence. Follow the session's delegation rules.
+- Follow session delegation rules. The lead edits serially. Shared reviewers stay read-only.
+  `.codex/config.toml` allows three additional threads. The profiles in `.codex/agents/`
+  cover Swift review and retained XCTest evidence.
 - `.codex/hooks.json` routes lifecycle and tool events through `scripts/hooks/codex_hook.py`.
   The hook can deny forbidden actions. An approval notice does **not** pause the tool.
   Check authorization first. All boundaries below apply even without hooks.
-- `.agents/skills/` exposes seven shared `vocello-*` procedures plus
-  [`vocello-workflows`](.agents/skills/vocello-workflows/SKILL.md) for Swift review, XCUITest
-  visual QA, scoped debt burndown and QC synthesis. If discovery fails, read the relevant
-  `SKILL.md`. The Python files under `.agents/workflows/` require Antigravity.
+- `.agents/skills/` exposes seven shared skills plus
+  [`vocello-workflows`](.agents/skills/vocello-workflows/SKILL.md). If discovery fails,
+  open the relevant `SKILL.md`. Python workflows in `.agents/workflows/` require Antigravity.
 - Before a measured, model or device lane, check the live agent list and
   `python3 scripts/active_workers.py status`. Join all workers and confirm no other host session
   is active. Resolve unknown ownership before declaring `QVOICE_LEAD_ONLY=1`. A restricted
@@ -112,8 +111,9 @@ version. `config/roadmap.json` and `config/roadmap-archive.json` own work (`road
   RF-72 v1 Gemini receipts are historical. Keep advisory v2 outside Fast QC and `SCORING_SOURCES`.
   [Replay saved evidence first](docs/reference/qc.md#choose-the-smallest-audio-check).
   Inspect gaps with `scripts/dev.sh qc report --run RUN --inputs`.
-  [Voice controls](docs/reference/voice-controls.md), [conversion checks](docs/reference/qwen3-tts-guide.md)
-  and [CPU replay](docs/reference/testing-runbook.md#repeat-only-the-cpu-checks) are optional.
+  [Voice controls](docs/reference/voice-controls.md) and [CPU replay](docs/reference/testing-runbook.md#repeat-only-the-cpu-checks)
+  are diagnostic. Preserve a failed replay even when a subset passes. Detector alerts alone
+  cannot confirm an audible defect or clear a warning.
   Block personal audio. Keep confirmation recordings and [reserved texts](docs/reference/qc.md#reserve-new-text-before-scoring)
   out of development draws. Never train on evaluation material.
   Codex judgments cannot replace [receipts](docs/reference/tooling-and-evidence.md).
@@ -148,6 +148,7 @@ scripts/dev.sh test --metal              # synthetic Metal 4 package tests
 scripts/dev.sh build                     # warm incremental macOS build
 scripts/dev.sh run                       # build and launch
 scripts/dev.sh ios                       # generic device SDK, no phone
+scripts/dev.sh ios --ui                  # compile all three iOS UI test bundles, no execution
 scripts/dev.sh ios --diagnostics         # separate unsigned diagnostic runner and phone probe compile
 scripts/dev.sh regen                     # refresh generated files when inputs change
 ```
@@ -179,8 +180,9 @@ See the [daily loop](docs/reference/development-workflow.md#daily-loop) for flag
 Run targeted tests while editing, `check` before committing, and the smallest relevant
 model/UI/device/perf lane at checkpoints. Adding/moving/deleting Swift files requires
 `./scripts/regenerate_project.sh --fast` in the same commit. Check `config/toolchain.json` for drift.
-After an authorized push, watch the pushed SHA's run with `gh run watch ID --exit-status`
-in the background. Verify `CI required`. Reruns need explicit approval.
+After an authorized push, match the full SHA to the `main` push run. Watch with
+`gh run watch ID --exit-status` in the background. Verify `CI required` and report skips.
+A newer push cancels a running push check. Reruns need explicit approval.
 Measured lanes need `QVOICE_LEAD_ONLY=1` or `--lead-only` (before the subcommand on
 `scripts/macos_test.sh`) after confirming zero active workers.
 
@@ -199,18 +201,19 @@ Lane notes:
   `doctor` first. Browser downloads need approval. Follow the [project-local setup](website/README.md#commands).
   `npm ci` replaces `website/node_modules` and removes local browsers. Keep the acceptance suite
   even when using supplementary visual inspection.
-- **Wireless iPhone first.** Use `scripts/ios_device.sh connection` to confirm the paired iPhone
-  answers over the local network. Leave USB unplugged for normal builds, XCUITest, engine,
-  language, memory and UI benchmarks. Keep the phone unlocked. Do not use iPhone Mirroring.
+- **Wireless iPhone first.** When the phone is unavailable, defer device probes and use the
+  [Mac checks](docs/reference/ios-device-testing.md#ordinary-development). During a device
+  window confirm Wi-Fi and unlocked status with `scripts/ios_device.sh connection`.
+  Leave USB unplugged. Do not use iPhone Mirroring.
   Use `scripts/ios_device.sh --lead-only bench --no-publish` for a local one-take check.
   Reserve a separate unlocked window for the optional [41-take endurance run](docs/reference/ios-device-testing.md#local-endurance-measurements).
   Leave Auto-Lock enabled. The app holds a foreground activity during the sequence.
+  [StoreKit tests](docs/reference/ios-device-testing.md#local-storekit-purchase-lane) stop on
+  existing transactions. Leave cleanup decisions to the maintainer.
   Follow [hardware eligibility](docs/reference/ios-device-testing.md#hardware-eligibility-for-the-lower-floor-experiment)
   for designated physical comparisons. An internal iPhone 15 build cannot change public eligibility.
-- **Private measurements.** Use `--no-publish` on the Mac and iPhone `memory` and `profile`
-  commands to retain a validated local record and any trace. History repair rejects these
-  records. For example, `scripts/macos_test.sh --lead-only profile --no-publish --kind witness`
-  captures local signpost timing without changing benchmark history.
+- **Private measurements.** On Mac and iPhone use `memory` or `profile` with `--no-publish`
+  to retain local evidence outside benchmark history. History repair rejects these records.
 - **Only iPhone Instruments (`xctrace`) needs wired USB after pairing** (`scripts/ios_device.sh profile --kind
   cpu|memory|metal|witness`; Wi-Fi drops Instruments). For local UI benchmark and perf probes use
   `--no-publish`. Multi-run probes also need

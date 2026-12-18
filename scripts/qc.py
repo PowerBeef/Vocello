@@ -415,7 +415,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
     if args.action in ("fleurs", "waves", "instruments", "speech", "linguistics", "hints", "wording", "nuclei", "prominence",
                        "speakers", "voices", "voice-compare", "loops", "locations", "sounds", "doubles",
                        "rivals", "regional", "crossed", "verifier", "passages", "prosodic", "word-panel", "reading",
-                       "ja-reading", "ja-design", "ko-projects", "impulses", "transients"):
+                       "ja-reading", "ja-design", "ko-projects", "impulses", "transients", "brief-defects"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
             if args.action == "voices":
@@ -547,6 +547,9 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 result = linguistics.analyze(layout, args.session, fill=args.fill_missing)
             elif args.action == "speech":
                 result = speech_controls.analyze(layout, args.runs, args.session, args.signals, fill=args.fill_missing)
+            elif args.action == "brief-defects":
+                from qc import brief_controls
+                result = brief_controls.analyze(layout, args.session, create=args.record)
             elif args.action == "transients":
                 from qc import impulse_challenge
                 result = impulse_challenge.analyze(layout, args.session, create=args.record)
@@ -1030,6 +1033,9 @@ def build_parser() -> argparse.ArgumentParser:
     transients = control_actions.add_parser("transients", help="check the frozen predictor on independent speech")
     transients.add_argument("--session", required=True)
     transients.add_argument("--record", action="store_true", help="save a new private diagnostic without audio")
+    brief = control_actions.add_parser("brief-defects", help="compare burst, dropout and impulse checks offline")
+    brief.add_argument("--session", required=True)
+    brief.add_argument("--record", action="store_true", help="record private measurements without audio")
     instrument = control_actions.add_parser("instruments", help="characterize pitch trackers on known signals")
     instrument.add_argument("--session", required=True)
     instrument.add_argument("--challenge", action="store_true", help="use the separate pitch and octave error set")

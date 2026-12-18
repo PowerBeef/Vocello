@@ -3,6 +3,18 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "brief-defects": {
+      "name": "brief-defects",
+      "version": 1,
+      "recorded": "2026-12-18",
+      "parent": "independent-transients",
+      "detectorSHA256": "68fe5968af9858a1c7babf552aae412d2b9237c4427bcc1430b7fd13d63670f6",
+      "priorSHA256": "e5abac6d75ad388c025bc6024ca13e21d6459360ca0c5b918f4728b14095449d",
+      "audioSHA256": "fbdbea02f78630e4ef81df9bb7480db1150ec0eefd54ef849007c7444defd6ad",
+      "population": "Replay the earlier 304 edits separately. Hold out 30 further scripts across ten languages from dec16-register-01 Built-in plain and second takes and dec16-voices-02 Design. Select before inspecting detections and reject overlapping texts and audio.",
+      "checks": "Freeze on synthetic controls. Preserve prior impulse checks. Count all untouched alerts. Test shared sibilants and stops plus separate voiced and loud unvoiced locations. Include the original eight edits, deterministic Gaussian noise at RMS 0.10 for 18, 60 and 96 samples, and gaps at 24 samples or with residual noise at 36 and 96 samples. Count only new localizations within 5 ms on changed audio without nearby prior alerts. Also report same-class interval overlap at IoU >= 0.5. Separate missing sites, behaviors, stages and repeat voices.",
+      "decision": "Offline evidence only. No changes to generation, scoring or warning policy. Keep all legacy detections and abstain from promotion on any missing coverage, untreated alert or missed edit. An untouched alert does not establish an audible defect."
+    },
     "independent-transients": {
       "name": "independent-transients",
       "version": 1,

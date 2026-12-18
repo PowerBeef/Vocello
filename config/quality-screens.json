@@ -3,6 +3,23 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "korean-paced": {
+      "name": "korean-paced",
+      "version": 1,
+      "recorded": "2026-12-18",
+      "driver": "quality_screen.run_long_form_arm",
+      "parent": "e1b1c8bac4e4abf64c9c53604823ecb221f01ce6b7e3c874c659fc88f8233dcb",
+      "target": [2, 3],
+      "requiresSelfTest": true,
+      "candidateEnvironment": {"QWENVOICE_LONG_FORM_DELIVERY_BUDGET": "150"},
+      "question": "Does a 150-unit planning limit restore sentences 5–11 on the short seed, preserve the complete seed and reduce excessive pauses without speaker drift?",
+      "controls": "Use the complete 20-sentence Built-in Sohee projects on Mac. Match source text, voice, project seeds, variation and build. Verify both default 300-unit PCM digests twice against the retained pair. Record absolute between-seed differences in alerts, each recognizer's edit rate, speaker similarity, pitch and pauses before the intervention. Changed boundaries change segment seeds and batching.",
+      "repeat": "Run each candidate once and repeat delivered candidates once. No retries on refusals. Require exact repeated PCM, verified override, complete segment receipts, EOS and sample-verified assembly. Stop on changed controls or operational errors. Any lost delivery rejects the policy. Keep both seed outcomes.",
+      "wording": "Require zero joined sentence alerts on each and no increase in each recognizer's normalized edit count on either seed. The short seed must recover to at most the longer control's edits on each recognizer. Above-drift improvement requires a larger reduction than the absolute baseline seed difference. Never count a refusal as zero errors.",
+      "pacing": "Measure both complete files including joins at -50 dBFS in 20 ms bins. Require a shorter longest interior quiet interval on each seed and no increase in the fraction of time in interior intervals at least 1.5 s. Count Fast QC failures and retain all warnings separately.",
+      "voice": "Require each candidate's four-second speaker similarity fifth percentile to its own whole take at least the same seed's baseline, whole-take cosine distance to the longer control no larger than the two-control distance, and median pitch from agreeing trackers within the two controls' range. Report the comparison with missing wording as confounded.",
+      "decision": "Reject any observed regression. Otherwise hold on missing evidence, failure to improve pacing or gains within drift. Only a passing pair merits a separate broader test with isolated sections, phone checks, joins and independent voice assessment. No threshold changes, automatic repairs, training or release."
+    },
     "japanese-fresh": {
       "name": "japanese-fresh",
       "version": 1,

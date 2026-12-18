@@ -416,7 +416,7 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                        "speakers", "voices", "voice-compare", "loops", "locations", "sounds", "doubles",
                        "rivals", "regional", "crossed", "verifier", "passages", "prosodic", "word-panel", "reading",
                        "ja-reading", "ja-design", "ko-projects", "impulses", "transients", "brief-defects",
-                       "pulse-closures", "matched-brief"):
+                       "pulse-closures", "matched-brief", "mandarin-warnings"):
         from qc import fleurs, hint_controls, instruments, linguistics, speech_controls
         try:
             if args.action == "voices":
@@ -557,6 +557,9 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
             elif args.action == "matched-brief":
                 from qc import matched_controls
                 result = matched_controls.analyze(layout, args.session, create=args.record)
+            elif args.action == "mandarin-warnings":
+                from qc import mandarin_controls
+                result = mandarin_controls.analyze(layout, args.session, create=args.record)
             elif args.action == "transients":
                 from qc import impulse_challenge
                 result = impulse_challenge.analyze(layout, args.session, create=args.record)
@@ -1049,6 +1052,9 @@ def build_parser() -> argparse.ArgumentParser:
     matched = control_actions.add_parser("matched-brief", help="pair brief defects with intact consonants offline")
     matched.add_argument("--session", required=True)
     matched.add_argument("--record", action="store_true", help="record private measurements without audio")
+    mandarin = control_actions.add_parser("mandarin-warnings", help="compare Mandarin limiter clusters and intact controls")
+    mandarin.add_argument("--session", required=True)
+    mandarin.add_argument("--record", action="store_true", help="record private measurements without audio")
     instrument = control_actions.add_parser("instruments", help="characterize pitch trackers on known signals")
     instrument.add_argument("--session", required=True)
     instrument.add_argument("--challenge", action="store_true", help="use the separate pitch and octave error set")

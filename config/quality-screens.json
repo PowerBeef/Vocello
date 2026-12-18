@@ -3,6 +3,20 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "mandarin-warnings": {
+      "name": "mandarin-warnings",
+      "version": 1,
+      "recorded": "2026-12-18",
+      "detectorsSHA256": "250e7bb47593b4d41a04606e18bf3f29091b2219a6619e412ba143f6d737eb04",
+      "filesSHA256": "e840f071b2e1dd49d0b334f4f0c83ec17428529c07003a50de1c8db375e7a16e",
+      "phonesSHA256": "80a51bcd2f16366acb328baaaf434146f0fe2c31d98921b115bbe753ba00aa92",
+      "slewSHA256": "4ea41349d16888be68dc79b9600286632b87ac2d3675d3f20d8791237392f526",
+      "panelSHA256": "920fdd481e21bb9e8daddbfd4775ed1f11be4baf47d7f6a25885cca5bd2269b2",
+      "population": "Unfiltered retained pilot and panel only. Verify original CLI PCM and Fast QC, both pilot controls, all twelve panel controls, exact limiter replay and both cached phone tracks. Separate the two click warnings from all other outcomes.",
+      "matching": "At each warning cluster midpoint match a nonoverlapping loud unvoiced 20 ms window on a 1 ms grid within one second on the same recording, clear of corrections by 5 ms. Match decoder level within 3 dB, energy share above 4 kHz within 10 percentage points and joint sibilant proximity within 40 ms as a binary stratum. Greedy by fewest options, then minimum sum of normalized distances. Report unmatched sites.",
+      "checks": "Scan decoder, round-only, limited and marked signals at original gain. Count any same-stage alert within 5 ms of any intervention and separately at each center and control. Inject one opposite-polarity sample at 0.95, a paired 15-sample Gaussian burst and a 48-sample gap individually on decoder copies. Test before and after limiting using the changed span and half intersection over union for intervals. Keep overlaps and unchanged trials separate. Seeds start at 3000 plus 100 per take and one per cluster.",
+      "decision": "Retain all warnings and prior checks regardless of detector results. No automatic clearance, natural defect labels, perceptual claims, filter or scoring changes."
+    },
     "matched-brief": {
       "name": "matched-brief",
       "version": 1,

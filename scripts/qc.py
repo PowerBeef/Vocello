@@ -549,7 +549,8 @@ def cmd_controls(args: argparse.Namespace, layout: Layout) -> int:
                 result = speech_controls.analyze(layout, args.runs, args.session, args.signals, fill=args.fill_missing)
             elif args.action == "impulses":
                 from qc import impulse_controls
-                result = impulse_controls.analyze(layout, args.trace, args.session, create=args.record)
+                result = impulse_controls.analyze(layout, args.trace, args.session, create=args.record,
+                                                  attribute=args.attribute)
             elif args.action == "waves" and args.events_on:
                 from qc import waveform_events
                 result = waveform_events.analyze(layout, args.source, args.fleurs, args.events_on, args.session,
@@ -1020,7 +1021,9 @@ def build_parser() -> argparse.ArgumentParser:
     impulses = control_actions.add_parser("impulses", help="compare impulse localization on retained Chinese speech")
     impulses.add_argument("--trace", required=True, help="registered private Chinese panel trace")
     impulses.add_argument("--session", required=True, help="separate diagnostic session")
-    impulses.add_argument("--record", action="store_true", help="save private measurements without saving audio")
+    mode = impulses.add_mutually_exclusive_group()
+    mode.add_argument("--record", action="store_true", help="save private measurements without saving audio")
+    mode.add_argument("--attribute", action="store_true", help="replay and isolate limiter contributions to alerts")
     instrument = control_actions.add_parser("instruments", help="characterize pitch trackers on known signals")
     instrument.add_argument("--session", required=True)
     instrument.add_argument("--challenge", action="store_true", help="use the separate pitch and octave error set")

@@ -71,6 +71,8 @@ sourceOfTruth:
   - scripts/qc/speech_controls.py
   - scripts/qc/wave_controls.py
   - scripts/qc/waveform_events.py
+  - scripts/qc/impulses.py
+  - scripts/qc/impulse_controls.py
   - scripts/qc/linguistics.py
   - scripts/qc/tone_boundaries.py
   - scripts/qc/speaker_controls.py
@@ -631,6 +633,51 @@ accuracy. The broad phone inventory omits tones. Before any product
 change require independent material, spike controls, agreement between
 streaming and complete files, preserved marking and a registered
 sample-changing screen for the affected scope.
+
+### Check impulse detection on sharp consonants
+
+Use the [registered diagnostic](../../config/quality-screens.json)
+on the verified Chinese panel. After checking host and worker ownership,
+replay the existing private receipt from a clean checkout.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls impulses --trace dec18-zh-panel-01 --session dec18-impulses-01 --attribute
+```
+
+Omit `--attribute` for just the original comparison. Only use `--record`
+with a fresh session and a reason for a new measurement. This command
+verifies the optimized capture and the exact 12 registered performances,
+reproduces native PCM16 and operates in memory. It never synthesizes speech,
+plays or writes audio, accepts arbitrary inputs or changes scoring.
+
+The [predictor](../../scripts/qc/impulses.py) uses 12 samples on either
+side of each sample at 24 kHz. It estimates the local spectrum from
+eight surrounding frames outside the 4 ms frame under test. It looks
+for an isolated prediction error large relative to both local RMS and
+the largest neighboring error. Its own response extends 12 samples
+in either direction, so the comparison excludes those samples. The first
+and last 2.5 ms are unassessed. This is a diagnostic for isolated impulses.
+Do not extrapolate to dropouts, seams, sustained distortion or other rates.
+
+Compare the first four development performances separately from the
+other eight. For each, replace one sample at a time at the peak correction
+or step, a different loud unvoiced location, voiced speech and appended
+silence. Test amplitudes 0.95 and 0.25 with opposite polarity. Compare
+the same decoder injection before and after replaying the limiter.
+Separately inject into the marked file scaled to half peak. Preserve
+untouched files at original levels as well. The stages share performances.
+Never add their denominators to claim more independent examples.
+
+Require a changed waveform and no prior alert within 5 ms. Compare the
+strongest click feature and every isolated curvature event with every
+prediction event. `added` counts spikes only the predictor located.
+`legacyOnly` counts losses if it were substituted. Keep all misses,
+overlaps, unchanged inputs and background alerts. Inspect `limitedAlertReview`
+only after exact replay. Each entry swaps the limited positions within
+5 ms of a pre-mark alert into round-only PCM and back again. If the
+alert follows the exchange in both directions, those changes explain
+the detector response. An event in loud unvoiced speech may still need
+review. Neither an alert nor its absence establishes audibility.
 
 ### Check the pitch instruments
 

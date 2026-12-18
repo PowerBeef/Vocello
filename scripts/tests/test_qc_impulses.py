@@ -96,3 +96,17 @@ class ComparisonTests(unittest.TestCase):
             row["background"]["limited"]["prediction"].append(6144)
             with self.assertRaises(ValueError):
                 study.analyze(layout, "source", "output", create=False)
+
+    def test_local_exchange_excludes_distant_changes_and_keeps_both_sources(self):
+        from qc import impulse_controls as study
+        base = np.zeros(12000)
+        changed = base.copy()
+        changed[1800] = .25
+        changed[7600] = .8
+        snapshot = changed.copy()
+        self.assertEqual(study._exchange(base, changed, 1800),
+                         {"positions": 1, "roundedOnly": False, "inserted": True, "restored": False})
+        self.assertEqual(study._exchange(changed, changed, 1800),
+                         {"positions": 0, "roundedOnly": True, "inserted": True, "restored": True})
+        self.assertTrue(np.array_equal(snapshot, changed))
+        self.assertFalse(base.any())

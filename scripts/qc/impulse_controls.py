@@ -35,6 +35,11 @@ def _source(layout: store.Layout, root: Path, rule: dict) -> Path:
     return native
 
 
+def _pcm16(x: np.ndarray) -> np.ndarray:
+    scaled = (x * np.float32(32767)).astype(float)
+    return np.sign(scaled) * np.floor(np.abs(scaled) + .5) / 32768
+
+
 def _limit(x: np.ndarray) -> tuple[np.ndarray, int]:
     """Replay this panel's below-ceiling float32 steps and ties-away PCM16 conversion."""
     check(x.dtype == np.float32 and bool(np.max(np.abs(x)) < FASTQC["ceiling"]))
@@ -52,8 +57,7 @@ def _limit(x: np.ndarray) -> tuple[np.ndarray, int]:
         start = k + 1
     delta = np.abs(y - x)
     peak = int(np.argmax(delta)) if delta.any() else int(np.argmax(np.abs(np.diff(x)))) + 1
-    scaled = (y * np.float32(32767)).astype(float)
-    return np.sign(scaled) * np.floor(np.abs(scaled) + .5) / 32768, peak
+    return _pcm16(y), peak
 
 
 def _sites(marked: np.ndarray, peak: int) -> dict[str, int]:
@@ -148,7 +152,42 @@ def _summary(rows: list[dict]) -> dict:
     return result
 
 
-def analyze(layout: store.Layout, trace: str, session: str, *, create: bool) -> dict:
+def _exchange(rounded: np.ndarray, limited: np.ndarray, position: int) -> dict:
+    """Test both directions at one site without touching the saved arrays."""
+    changes = np.flatnonzero(rounded != limited)
+    local = changes[np.abs(changes - position) <= _TOLERANCE]
+
+    def present(base: np.ndarray, donor: np.ndarray) -> bool:
+        variant = base.copy()
+        variant[local] = donor[local]
+        return any(abs(k - position) <= _TOLERANCE for k in impulses.locate(variant, RATE))
+
+    return {"positions": int(len(local)), "roundedOnly": present(rounded, rounded),
+            "inserted": present(rounded, limited), "restored": present(limited, rounded)}
+
+
+def _attribute(native: Path, rows: list[dict]) -> list[dict]:
+    """Post hoc evidence for untouched pre-mark alerts. Never affects the paired counts."""
+    found = []
+    for i, row in enumerate(rows):
+        background = row["background"]
+        positions = background["limited"]["prediction"]
+        if not positions:
+            continue
+        raw = np.fromfile(native / f"original-{i}.f32", dtype="<f4")
+        rounded = _pcm16(raw)
+        limited = speech_trace._stage(native, f"decoder-{i}.wav", len(raw))[1]
+        marked = speech_trace._stage(native, f"marked-{i}.wav", len(raw))[1]
+        mask = features._loud_unvoiced_samples(marked, features.frame_profile(marked, RATE), RATE)
+        for k in positions:
+            nearby = {s: any(abs(j - k) <= _TOLERANCE for j in background[s]["prediction"])
+                      for s in ("decoder", "originalMarked")}
+            found.append({"loudUnvoiced": bool(mask[k]), "nearby": nearby, **_exchange(rounded, limited, k)})
+    return found
+
+
+def analyze(layout: store.Layout, trace: str, session: str, *, create: bool, attribute: bool = False) -> dict:
+    check(not (create and attribute))
     folder = multimodal.session_dir(layout, session)
     path = folder / "impulses.json"
     check(path.absolute() == path.resolve() and (not folder.exists() if create else path.is_file()))
@@ -166,4 +205,6 @@ def analyze(layout: store.Layout, trace: str, session: str, *, create: bool) -> 
             store.write_json_atomic(path, {"commit": head, "analysis": result})
         else:
             check(identity(store.read_json(path)["analysis"]) == identity(result))
+            if attribute:
+                return {**summary, "limitedAlertReview": _attribute(native, rows)}
         return summary

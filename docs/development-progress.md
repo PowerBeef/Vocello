@@ -18,14 +18,54 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Better impulse localization on retained Mandarin
+
+**Use prediction as an extra decoder diagnostic.** Keep both existing
+checks, Fast QC and the Chinese warnings intact. Hold downstream use
+and the experimental filter. Next check independent sharp consonants
+and short bursts with known edits before widening the detector's scope.
+Leave Korean at 300 units. No new generation, device or release work.
+
+The [offline comparison](reference/voice-controls.md#check-impulse-detection-on-sharp-consonants)
+at `c9a1ea07` reused the untouched `d0018c06` panel. The first passage
+(four performances) informed development. Settings were frozen before
+running the new predictor on the other two passages (eight performances).
+Prior detector results were already known. The private receipt is
+`dec18-impulses-01`. Each stage has two amplitudes at four locations
+per performance. All injections changed the signal with no preexisting
+alerts at their sites. Results below cover only the held-out passages.
+
+| Observed stage | Either existing check | Predictor | Added | Existing only | New background alerts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Decoder floats | 53/64 | 63/64 | 10 | 0 | 0 |
+| After limiting | 47/64 | 63/64 | 16 | 0 | 1 |
+| Separate marked-file injection | 53/64 | 63/64 | 10 | 0 | 1 |
+
+At the largest correction or step after limiting, localization improved
+from 0/16 to 15/16. The remaining miss was a weaker injection in loud
+unvoiced speech. All 16 additional unvoiced, 16 voiced and 16 silence
+interventions were located. On the development passage the predictor
+located 31/32, 30/32 and 31/32 respectively with zero background alerts.
+
+**One untouched event explains both downstream alerts.** In a palatal
+passage the predictor responded after limiting and within one sample
+after marking, including at the original gain. No corresponding event
+occurred on the decoder floats or after rounding alone. Transferring
+three nearby limiter changes into the rounded signal reproduced the
+alert and restoring those positions removed it. The event lies in loud
+unvoiced speech. This follow-up explains a detector response and does
+not establish a genuine audible defect. The existing warning and the
+new alert were on separate performances. No natural defect labels,
+perceptual clearance or new release evidence. Both prior gates remain
+`NOT_ASSESSED`.
+
 ### December 18, 2026 · Chinese filter failed to clear an independent warning
 
 **Stop the [registered panel](reference/voice-controls.md#check-a-chinese-sibilance-warning)
 and hold the filter.** Keep the production audio path, FP16 decoder, marking,
 Fast QC and promotion thresholds unchanged. The original Chinese warning
-still blocks acceptance. Before another sample change, check whether a
-detector can separate known impulses from loud consonants on the retained
-controls. Keep the Korean 300-unit setting and both long-form issues open.
+still blocks acceptance. The impulse comparison above follows up on the
+retained controls. Keep the Korean 300-unit setting and both long-form issues open.
 No iPhone or release work.
 
 At `d0018c06`, optimized Mac run `mac-core-20261218-052339-s5U8deHo`

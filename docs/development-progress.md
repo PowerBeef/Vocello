@@ -18,6 +18,79 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Limiter comparison, Korean endings and local qualification
+
+**Keep 4.0.0 build 37 unpublished.** The original Mandarin warning
+still blocks promotion. Keep the limiter, 300-unit Korean setting,
+refusals and all QC rules. No product, model or audio changes.
+
+**Limiter.** At `a1ad9eb5`, 30 separate decoder recordings reproduced
+the saved limited PCM and matched the expected marked digests. One
+stopped Korean section lacked an original and was excluded. None of
+18 Japanese recordings required limiting. Eleven of 12 Korean recordings
+did. The offline Fast QC comparison covered 900.32 seconds.
+
+| Offline result | Recordings | Limited samples | Clusters | Clusters with a new prediction alert |
+| --- | ---: | ---: | ---: | ---: |
+| Pass | 16 | 7 | 5 | 0 |
+| Other warning, no click flag | 13 | 137 | 40 | 2 |
+| Click flag | 1 | 177 | 10 | 0 |
+
+Both new responses were on different Korean recordings. Transferring
+the local corrections into rounded audio reproduced both alerts and
+removing them erased both. Neither had a corresponding short burst or
+persisted after marking. The sample includes earlier detector development
+material. Do not infer a population rate or audibility.
+
+**Mandarin.** The [matched comparison](reference/voice-controls.md#revisit-the-retained-mandarin-warnings)
+replayed exactly. At original gain, the warning recordings had 117 and
+314 disjoint pairs of adjacent samples exceeding the 0.42 step limit.
+Any output satisfying that limit must change at least one endpoint per
+pair. Compare with 109 and 84 samples at the current warning boundary.
+Even after hypothetical uniform attenuation of 1 dB the second recording
+has 190 disjoint pairs. This bounds required sample changes. It cannot
+predict Fast QC counts after preprocessing. Keep the filter on hold.
+
+**Korean.** The [ending comparison](reference/voice-controls.md#compare-korean-section-endings)
+at `1515c717` replayed exactly across three draws. Both recognizers,
+on complete and isolated audio, favored shorter scripts in 7/28
+delivered sections. The December 16 draw had four such endings and
+the two December 18 draws had one and two. All seven matched the
+extent of prior trailing alerts. One internal span was outside this
+test. Ten refused projects remain in the 24 attempts.
+
+The two second sections missed by selection favored dropping one and
+two sentences respectively. Edit counts fell by 32 and 50–52 across
+the four comparisons. Verified assembly trimmed only 233 and 1,693
+trailing frames (9.7 and 70.5 ms at 24 kHz), without a fade.
+The alternate seed with identical text and speaker was refused in
+both cases. Trace progress before the stop on the two delivered
+sections only. Neither has a delivered same-script control.
+This retrospective agreement uses shared recognition data. It cannot
+verify omissions or support automatic replacement. Keep the 11 internal
+silence failures. All six retained summaries and gates were unchanged.
+Two speech traces remain unassessed. Three whole-project gates and
+the 150-unit trial still have evaluation errors.
+
+**Local qualification at `1515c717`.** The Mac and generic iOS builds
+passed. Focused Mac tests passed 69 with one private fixture skipped.
+All 267 iOS logic tests and 110 purchase and release tooling tests
+passed. The promotion contract and candidate notes passed. The
+previous full Mac check at `39719393` has the same product sources.
+Classification still requires seven Mac and six iOS evidence lanes.
+The latest qualifying historical iOS records for engine, memory, UI
+generation and UI performance passed structure and take coverage at
+`07b1e85d`. No matching 4.0 iOS language record was found. Model
+download receipts and exact-source qualification remain open.
+
+**Next.** Arrange wireless device checks separately. The prior purchase
+run ending in `6dae2a8d` stopped on preexisting local transactions.
+Keep the failure and wait for maintainer cleanup before testing the
+[local purchase lifecycle](reference/ios-device-testing.md). No device
+was used here. Independent quality evidence, hardware coverage, exact
+candidate CI and authorized release checks remain open. Local receipts
+and replay steps are in `build/private/qc/qualification-dec18-02/RESUME.md`.
+
 ### December 18, 2026 · A limiter change explains one Mandarin detector response
 
 **Keep both warnings and the filter hold.** The [matched review](reference/voice-controls.md#revisit-the-retained-mandarin-warnings)
@@ -64,9 +137,7 @@ matched byte for byte. Gates remain `NOT_ASSESSED`. No new synthesis,
 listening, tone or pronunciation assessment. Local follow-up receipts
 and replay steps are in `build/private/qc/zh-matched-dec18-01/RESUME.md`.
 
-Next check how often limiting introduces a detector response on separate
-retained decoder traces with and without warnings. Keep the existing
-promotion requirements, default limiter and Korean 300-unit setting.
+The separate decoder comparison above follows up on these alerts.
 
 ### December 18, 2026 · Matched consonant validation complete
 

@@ -33,6 +33,7 @@ sourceOfTruth:
   - scripts/qc/clone_positions.py
   - scripts/qc/extra_intervals.py
   - scripts/qc/korean_omissions.py
+  - scripts/qc/korean_endings.py
   - scripts/qc/korean_projects.py
   - scripts/qc/korean_recurrence.py
   - scripts/qc/korean_locations.py
@@ -395,6 +396,38 @@ Fast QC verdicts and both whole-file gates before interpreting an empty
 list. The report selects no replacement audio. Use `compare` alone on
 `dec16-ko-fresh-01`, `dec18-ko-validate-01` and `dec18-ko-validate-02`
 with `--phone-reference dec16-fleurs-01` to replay the saved checks.
+
+### Compare Korean section endings
+
+On a clean commit with exclusive host ownership, replay a completed
+project study with both whole-file and isolated recognition caches.
+Use the three session names above. This step needs no phone reference.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls ko-projects --session dec18-ko-validate-02 --step endings
+```
+
+The [comparison](../../scripts/qc/korean_endings.py) verifies the
+section slices, recognition models and cache identity. It tries the
+complete text and successively shorter endings down to one sentence.
+Each joined comparison keeps all preceding and following sections
+intact and finds its own best alignment. Both word recognizers must
+uniquely prefer the same ending in the complete recording and the
+isolated section. `review` means a shorter script won in all four
+comparisons. `full` means the complete script won. Keep ties,
+disagreements and single-sentence sections separate.
+
+Read `minimumMargin` as the smallest edit distance advantage over
+the next best ending and `minimumEditReduction` relative to the
+full text. Neither measures confidence. Check the separate omission
+review for internal gaps, phone evidence and refusals. Shared
+recognition errors can affect both checks. No audio is selected,
+replaced or cleared by this comparison.
+
+On the December 18 draws, the second-section alerts are at request
+5 in the first draw and 4 in the second, counting from zero. Their
+matched alternates (4 and 5 respectively) were refused. Preserve both
+outcomes. The first-section probe below cannot trace these endings.
 
 ### Trace the repeated Korean section ending
 

@@ -18,12 +18,54 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Independent consonants and brief waveform defects
+
+**Keep the frozen predictor as an extra decoder check for isolated
+impulses.** Retain both existing checks. The predictor missed most longer
+bursts and all injected gaps. Next test separate burst and dropout checks
+on known edits. Keep the Chinese filter on hold, preserve the Fast QC
+warnings and leave Korean at 300 units. No generation or device work.
+
+The [independent challenge](reference/voice-controls.md#validate-on-independent-consonants-and-short-defects)
+at `448b3dd3` took 11 seconds on the Mac. Private session
+`dec18-transients-01` replayed exactly. The 24 distinct texts used
+different material from the Mandarin pilot and panel. All ten languages
+had an eligible site, but only 19 of the 24 recordings did. Two acoustic
+recognizers agreed on 8 sibilant or affricate locations and 18 oral stops.
+The other 22 class locations stayed missing. All eight sibilant locations
+fell inside the offline loud unvoiced mask. Separate repeats used 16
+additional Mandarin performances of two of the same texts, with 12
+eligible sites on nine recordings.
+
+| Injected defect | Marked, 21 sites | Decoder, 5 sites | Mandarin repeats, 12 sites |
+| --- | ---: | ---: | ---: |
+| Strong single sample | 21 | 5 | 12 |
+| Weaker single sample | 21 | 5 | 11 |
+| Two opposite samples | 21 | 5 | 11 |
+| Noise, 0.5 ms | 13 | 2 | 6 |
+| Noise, 2 ms | 1 | 0 | 2 |
+| Noise, 5 ms | 0 | 0 | 0 |
+| Gap, 2 ms or 5 ms | 0 each | 0 each | 0 each |
+
+Each entry counts predictor hits within 5 ms. Across the 26 primary
+sites the two earlier checks together found 63 of 78 single and paired
+pulses. Prediction found all 78. For 0.5 ms noise the predictor found
+15/26 and the earlier checks found 6/26. Together they found 18/26.
+Across both gap lengths all three missed 52/52. These are repeated edits
+at the same sites. The two repeat pulse misses were in the sibilant group.
+There were no predictor alerts on the 40 untouched recordings. The
+existing click feature flagged four. Their natural defect status is unknown.
+
+All 304 changes stayed within their intended intervals and all originals
+were preserved. No synthetic damage went through the speech recognizers.
+No conclusion about human perception, word accuracy or production safety
+follows. The retained voice matrix gate remains `NOT_ASSESSED` (exit 4).
+
 ### December 18, 2026 · Better impulse localization on retained Mandarin
 
 **Use prediction as an extra decoder diagnostic.** Keep both existing
-checks, Fast QC and the Chinese warnings intact. Hold downstream use
-and the experimental filter. Next check independent sharp consonants
-and short bursts with known edits before widening the detector's scope.
+checks, Fast QC and the Chinese warnings intact. The independent
+comparison above supports holding downstream use and the experimental filter.
 Leave Korean at 300 units. No new generation, device or release work.
 
 The [offline comparison](reference/voice-controls.md#check-impulse-detection-on-sharp-consonants)

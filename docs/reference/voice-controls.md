@@ -73,6 +73,7 @@ sourceOfTruth:
   - scripts/qc/waveform_events.py
   - scripts/qc/impulses.py
   - scripts/qc/impulse_controls.py
+  - scripts/qc/impulse_challenge.py
   - scripts/qc/linguistics.py
   - scripts/qc/tone_boundaries.py
   - scripts/qc/speaker_controls.py
@@ -678,6 +679,45 @@ only after exact replay. Each entry swaps the limited positions within
 alert follows the exchange in both directions, those changes explain
 the detector response. An event in loud unvoiced speech may still need
 review. Neither an alert nor its absence establishes audibility.
+
+### Validate on independent consonants and short defects
+
+Use the [transient challenge](../../scripts/qc/impulse_challenge.py)
+and its [frozen inputs](../../config/quality-screens.json). On a clean
+checkout, confirm worker ownership and replay the retained study.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls transients --session dec18-transients-01
+```
+
+Use `--record` only for a new session with a reason. No generation,
+playback, model inference or edited WAVs are needed. Keep the original
+voice matrix, decoder reference receipts, phone caches and both Mandarin
+plans. The comparison checks their hashes and the detector implementation.
+It requires exact marked PCM for the phone alignments and reproduces the
+saved pre-mark PCM16 from each FP16 decoder history.
+
+Keep the groups separate. The marked group rotates through Built-in
+voices for two texts in each of ten languages. The decoder group has
+two Japanese and two Korean passages. The repeat group uses 16 other
+performances of the same two Mandarin texts. Check the duration of both
+phone tracks. For each class select the largest adjacent step within
+an overlap of at least 5 ms between both acoustic recognizers. Keep
+sibilants and affricates together and report oral stops separately.
+An absent agreement stays missing. The broad classes locate challenging
+regions and cannot validate pronunciation.
+
+One in-memory replacement per test uses the native amplitude scale.
+The single samples have opposite polarity at 0.95 or 0.25. The two-sample
+pulse has opposite signs at 0.25. The fixed noise bursts last 0.5, 2
+or 5 ms at 0.25 and the digital gaps last 2 or 5 ms. Require an actual
+change and no original response within 5 ms of the changed interval.
+Compare the strongest click feature, all curvature alerts and all
+predictor alerts on the entire recording. Read `missingSites`, `overlap`,
+`unchanged`, `legacyOnly` and `missedByAll` alongside the hits.
+Background alerts are observations on unedited audio with unknown defect
+status. Keep the different edits on one site out of independent sample
+counts. This study never changes the release gate.
 
 ### Check the pitch instruments
 

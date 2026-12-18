@@ -22,7 +22,7 @@ def traces(layout: store.Layout, sessions: list[str], folder: Path, *, prepare: 
     sources = set()
     for name in sessions:
         origin, source, _, capture, _ = speech_dynamics._restore(layout, name)
-        four = "secondary" in source or "firstSections" in source
+        four = speech_trace.four_sections(source)
         check(four not in sources and len(capture["rows"]) == (4 if four else 23),
               "unexpected trace source")
         sources.add(four)

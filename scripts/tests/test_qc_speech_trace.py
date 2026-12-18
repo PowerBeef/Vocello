@@ -36,6 +36,30 @@ def wav(path: Path, value=0):
 
 
 class SpeechTraceTests(unittest.TestCase):
+    def test_second_draw_uses_only_deliveries_in_the_registered_order(self):
+        first = "65c476c444330a787bd12fd2e004bf0783a2c5403d3eb8d55e64980ed429c969"
+        second = "e1b1c8bac4e4abf64c9c53604823ecb221f01ce6b7e3c874c659fc88f8233dcb"
+        for draw, digest, delivered, order in [(0, first, {0, 5, 6}, (5,)), (1, second, {2, 3, 4, 7}, (4, 2, 3))]:
+            facts = [{"outcome": "generated" if i in delivered else "refused"} for i in range(8)]
+            self.assertEqual(trace._ending_requests(draw, digest, facts), order)
+            with self.assertRaises(multimodal.MultimodalError):
+                trace._ending_requests(1 - draw, digest, facts)
+            facts[order[0]]["outcome"] = "refused"
+            with self.assertRaises(multimodal.MultimodalError):
+                trace._ending_requests(draw, digest, facts)
+
+    def test_ending_draws_cannot_repeat_or_mix_with_other_trace_sources(self):
+        layout = store.Layout()
+        source = {"control": "one", "secondDraw": "two"}
+        with patch.object(trace, "_ending_sections", return_value={}) as endings:
+            trace._rebuild(layout, source)
+            endings.assert_called_once_with(layout, "one", "two")
+            for extra in ({"firstSections": True}, {"secondary": "x"}, {"original": "x"}, {"secondDraw": "one"}):
+                with self.assertRaises(multimodal.MultimodalError):
+                    trace._rebuild(layout, {**source, **extra})
+            with self.assertRaises(multimodal.MultimodalError):
+                trace.prepare(layout, "invalid", "one", None, None, first_sections=True, second_draw="two")
+
     def test_first_section_pair_never_shifts_after_refusals(self):
         december16 = "038bef9e7d69f6fea4000bf18aa832c989363dd5b5d7092f8e3979357f350c35"
         december18 = "e1b1c8bac4e4abf64c9c53604823ecb221f01ce6b7e3c874c659fc88f8233dcb"
@@ -91,6 +115,13 @@ class SpeechTraceTests(unittest.TestCase):
             self.assertEqual(result["withoutOriginal"], 0)
             self.assertIsNone(result["japanese"])
             self.assertEqual(len(manifest["takes"]), 4)
+            endings = {"planSHA256": "synthetic", "commit": "test", "secondDraw": "two"}
+            pair = [dict(t, cell="korean-ending") for t in specs]
+            self.assertTrue(trace._capture(folder, endings, pair)[0]["verifiedSaved"])
+            with self.assertRaises(multimodal.MultimodalError):
+                trace._capture(folder, endings, pair[:2])
+            pair[0]["expectedPCM"] = "mismatch"
+            self.assertFalse(trace._capture(folder, endings, pair)[1])
             fresh = {"planSHA256": "synthetic", "commit": "test", "firstSections": True}
             with self.assertRaises(multimodal.MultimodalError):
                 trace._capture(folder, fresh, specs)

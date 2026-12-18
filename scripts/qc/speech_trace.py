@@ -118,8 +118,8 @@ def _first_requests(digest: str, facts: list[dict]) -> tuple[int, ...]:
     return order
 
 
-def _first_sections(layout: store.Layout, control: str) -> dict:
-    from qc import korean_omissions, korean_projects
+def _projects(layout: store.Layout, control: str) -> tuple[Path, dict, dict]:
+    from qc import korean_projects
 
     folder = multimodal.session_dir(layout, control)
     bundle = store.read_json(_file(folder, "plan.json"))
@@ -129,6 +129,13 @@ def _first_sections(layout: store.Layout, control: str) -> dict:
     root = folder / korean_projects.ARM
     evidence, _ = korean_projects._evidence(root, bundle)
     check(store.read_json(_file(folder, "bindings.json")) == evidence)
+    return root, plan, evidence
+
+
+def _first_sections(layout: store.Layout, control: str) -> dict:
+    from qc import korean_omissions
+
+    root, plan, evidence = _projects(layout, control)
     takes = []
     for number in _first_requests(plan["planSHA256"], evidence["facts"]):
         request = plan["takes"][number]
@@ -144,7 +151,46 @@ def _first_sections(layout: store.Layout, control: str) -> dict:
     return {"schemaVersion": 1, "korean": identity(evidence), "takes": takes}
 
 
+def _ending_requests(draw: int, digest: str, facts: list[dict]) -> tuple[int, ...]:
+    # Original request indices. Both affected projects lost their alternate.
+    if draw == 0:
+        check(digest == "65c476c444330a787bd12fd2e004bf0783a2c5403d3eb8d55e64980ed429c969")
+        refused, order = {1, 2, 3, 4, 7}, (5,)
+    else:
+        check(draw == 1 and digest == "e1b1c8bac4e4abf64c9c53604823ecb221f01ce6b7e3c874c659fc88f8233dcb")
+        refused, order = {0, 1, 5, 6}, (4, 2, 3)
+    check([f["outcome"] for f in facts] == ["refused" if i in refused else "generated" for i in range(8)])
+    return order
+
+
+def _ending_sections(layout: store.Layout, control: str, second: str) -> dict:
+    """Two alerted endings, then the only delivered pair on a separate script."""
+    from qc import korean_omissions
+
+    takes, parents = [], []
+    for draw, session in enumerate((control, second)):
+        root, plan, evidence = _projects(layout, session)
+        parents.append(identity(evidence))
+        for number in _ending_requests(draw, plan["planSHA256"], evidence["facts"]):
+            request = plan["takes"][number]
+            project = project_evidence.read_saved(root / "wav" / (request["takeID"] + ".wav"))
+            spans = long_form_spans.bind(project.document["plan"], request["text"], "korean", request["seed"], project)
+            check(len(spans) == 2 and len(korean_omissions._parts(spans[1].text)) == 9)
+            takes.append({"text": spans[1].text, "speaker": request["speaker"], "language": "korean",
+                          "seed": spans[1].seed, "longForm": True, "streaming": False,
+                          "draw": draw, "delivery": number, "cell": "korean-ending",
+                          "expectedPCM": screen.pcm_digest(project.paths[1]),
+                          "expectedSeconds": evidence["facts"][number]["segments"][1]["seconds"]})
+    check(len({t["text"] for t in takes}) == 3 and takes[2]["text"] == takes[3]["text"]
+          and takes[2]["speaker"] == takes[3]["speaker"] and takes[2]["seed"] != takes[3]["seed"])
+    return {"schemaVersion": 1, "korean": identity(parents), "takes": takes}
+
+
 def _rebuild(layout: store.Layout, source: dict) -> dict:
+    if "secondDraw" in source:
+        check(bool(source["secondDraw"]) and source["control"] != source["secondDraw"]
+              and not {"firstSections", "secondary", "original", "followup"}.intersection(source))
+        return _ending_sections(layout, source["control"], source["secondDraw"])
     if "firstSections" in source:
         check(source["firstSections"] is True and not {"secondary", "original", "followup"}.intersection(source))
         return _first_sections(layout, source["control"])
@@ -155,9 +201,13 @@ def _rebuild(layout: store.Layout, source: dict) -> dict:
 
 
 def prepare(layout: store.Layout, session: str, control: str, original: str | None,
-            followup: str | None, secondary: str | None = None, first_sections: bool = False) -> dict:
+            followup: str | None, secondary: str | None = None, first_sections: bool = False,
+            second_draw: str | None = None) -> dict:
     check(bool(control))
-    if first_sections:
+    if second_draw is not None:
+        check(not (first_sections or original or followup or secondary) and bool(second_draw) and second_draw != control)
+        inputs = {"secondDraw": second_draw}
+    elif first_sections:
         check(not (original or followup or secondary))
         inputs = {"firstSections": True}
     elif secondary and not original and not followup:
@@ -321,9 +371,11 @@ def _capture(folder: Path, source: dict, planned: list[dict]) -> tuple[dict, dic
                      "traceSHA256": store.sha256_file(path), "stages": stages, "stats": stats})
     matched = sum(r["markedReproduced"] is True for r in rows)
     missing = sum(r["markedReproduced"] is None for r in rows)
-    four = "secondary" in source or "firstSections" in source
+    four = four_sections(source)
     if four:
         cell = "korean-first" if "firstSections" in source else "korean-secondary"
+        if "secondDraw" in source:
+            cell = "korean-ending"
         check(len(rows) == 4 and all(t["cell"] == cell and t["expectedPCM"] for t in planned))
     verified = matched + missing == len(rows) and missing == (0 if four else 1)
     manifest = _manifest(folder, planned, rows) if verified else {}
@@ -353,8 +405,12 @@ def _report(layout: store.Layout, manifest: dict, capture: dict, run: str) -> di
             "counts": dict(Counter(row["terminalReview"] for row in results))}
 
 
+def four_sections(source: dict) -> bool:
+    return bool({"firstSections", "secondary", "secondDraw"}.intersection(source))
+
+
 def run_step(layout: store.Layout, args) -> dict:
-    prep = (args.control, args.original, args.followup, args.secondary, args.first_sections)
+    prep = (args.control, args.original, args.followup, args.secondary, args.first_sections, args.second_draw)
     if args.step == "prepare":
         check(not args.run)
         return prepare(layout, args.session, *prep)

@@ -3,6 +3,20 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "matched-brief": {
+      "name": "matched-brief",
+      "version": 1,
+      "recorded": "2026-12-18",
+      "parent": "pulse-closures",
+      "detectorSHA256": "7fdb37547e39b8595749d6273c45e47250c5e990b2db34b11e39ecf3528e4acb",
+      "predictorSHA256": "a9a5b69e3f43c36e2ff275809dfa4b3cad79b2def473ada904e28b6f8b245959",
+      "priorSHA256": "af2fba613eec08f61324229b08feaaeb007ee840090615f3733fe55050bb4df1",
+      "audioSHA256": "45a1f8ad6e0b624581113c4427f57278d7f2d85530fecfe287997b1de8270b30",
+      "phonesSHA256": "14ba8fa2438193383fe412c968749c7e030c600ed9f463dfe032835efda87b65",
+      "population": "Distinct development texts outside all previous waveform studies. Four Built-in per available language in the accent rotation and three Design per language in the voice rotation. Require all 42 fixed controls, including recordings without agreed sites.",
+      "checks": "Use the strongest shared sibilant step and quietest shared 5 ms stop. Match each edit to that exact intact signal. Seeds start at 2000. Quantize Gaussian bursts of 9, 12, 15, 18 and 21 samples, zeros of 24, 48 and 120 samples and two residual levels at 36 to 96 samples to PCM16. Exclude unchanged samples, nonattenuating gap edits and original same-family alerts within 5 ms. Require interval IoU >= 0.5. Separately report pairs with a 48-sample flank below 0.0012 RMS.",
+      "decision": "Compare the union of both earlier checks with and without the supplement. Require additional localizations of both kinds, including quiet gap gains, and report every additional intact alert. Keep both earlier lists. No automatic decisions, perceptual claims or generation changes."
+    },
     "pulse-closures": {
       "name": "pulse-closures",
       "version": 1,

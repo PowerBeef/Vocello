@@ -28,7 +28,7 @@ extension Metal4HostIntegrationTests {
         let plan = try JSONDecoder().decode(SpeechTrace.Plan.self, from: data)
         guard plan.schemaVersion == 1, (1 ... 24).contains(plan.takes.count),
               plan.takes.allSatisfy({
-                  ($0.language == "korean" && $0.longForm || $0.language == "japanese" && !$0.longForm)
+                  $0.hasSupportedContext
                       && !$0.speaker.isEmpty && !$0.text.isEmpty && $0.text.utf8.count <= 2_048
               })
         else { throw SpeechTrace.Failure.invalidFixture }
@@ -53,6 +53,19 @@ extension Metal4HostIntegrationTests {
         )
         guard try Data(contentsOf: source) == data else { throw SpeechTrace.Failure.invalidFixture }
         try Data(SHA256.hash(data: data)).write(to: folder.appendingPathComponent("complete.sha256"), options: .withoutOverwriting)
+    }
+
+    func testSpeechTraceContextsKeepChineseInSingleTakeMode() {
+        for language in ["chinese", "japanese", "korean", "unknown"] {
+            for longForm in [false, true] {
+                let input = SpeechTrace.Input(
+                    text: "fixture", language: language, speaker: "fixture", seed: 1,
+                    streaming: true, longForm: longForm
+                )
+                XCTAssertEqual(input.hasSupportedContext, longForm
+                    ? language == "korean" : ["chinese", "japanese"].contains(language))
+            }
+        }
     }
 
     func testSpeechTraceRawStatsExcludeReservedCodesAndDoNotDuplicateEOS() throws {
@@ -80,6 +93,14 @@ enum SpeechTrace {
         let seed: UInt64
         let streaming: Bool
         let longForm: Bool
+
+        var hasSupportedContext: Bool {
+            switch language {
+            case "chinese", "japanese": !longForm
+            case "korean": longForm
+            default: false
+            }
+        }
     }
 
     struct Plan: Decodable {

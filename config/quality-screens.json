@@ -3,6 +3,20 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "chinese-slew": {
+      "name": "chinese-slew",
+      "version": 1,
+      "recorded": "2026-12-18",
+      "question": "Does the default Mimi precision account for the Chinese Built-in warning, and can FP32 remove it without changing words, pronunciation or voice?",
+      "cell": "custom-zh-pinned",
+      "parent": "397193931c293356d3876a1bb1fbfd96b1d2d49e",
+      "seeds": [2886559789908438617, 19790615],
+      "candidateEnvironment": {"QWENVOICE_MIMI_DECODER_WEIGHTS": "fp32"},
+      "requiresSelfTest": true,
+      "controls": "Use the unchanged full Mac language plan's Chinese pinned text, speaker, Expressive variation and streaming. Repeat both seeds on the clean optimized default CLI. Require exact repeated PCM, EOS, Fast QC, matching native trace, fixed-code decoder replay and original marked PCM on the first seed. Record between-seed drift before testing FP32. Preserve refusals and stop on operational errors.",
+      "attribution": "Locate every constrained sample on raw decoder floats. Require a sample-exact pre-mark match and the native counts. Check event neighborhoods against chunk boundaries, speech, high-frequency energy, both acoustic phone tracks and a known spike intervention. Zero detections cannot clear a native warning.",
+      "decision": "Repeat both candidate seeds once with a verified override. Require exact repeats, no lost delivery or new warnings, no increase in limited samples or quiet events on either seed and removal of the original warning. Reject on failure. Require no increase in either recognizer's edits or either phone track's reference distance, no new signal failures, pitch and speaker distance within the two-control spread. Missing coverage withholds clearance. Even a passing pair requires broader independent review. Never change thresholds or public defaults on this diagnostic."
+    },
     "korean-paced": {
       "name": "korean-paced",
       "version": 1,

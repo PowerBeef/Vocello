@@ -4,6 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import preference_gallery as gallery  # noqa: E402
 from qc import preference_enrollment as enrollment, preference_probes as probes  # noqa: E402
 from qc.review_contract import MultimodalError  # noqa: E402
 
@@ -60,6 +61,17 @@ class SpeechTests(unittest.TestCase):
 
 
 class SpeakerTests(unittest.TestCase):
+    def test_independent_probes_cannot_rescue_a_failed_enrollment(self):
+        ok = dict(both=True, rival=False)
+        tests = {"neutral": ok, "second": ok}
+        self.assertEqual(gallery.classify(True, tests, []), "supported")
+        self.assertEqual(gallery.classify(False, tests, []), "excluded")
+        self.assertEqual(gallery.classify(True, tests, [ok, dict(ok, rival=True)]), "rival")
+        self.assertEqual(gallery.classify(True, tests, [dict(ok, both=False), ok]), "unconfirmed")
+        self.assertEqual(gallery.classify(True, dict(tests, neutral={"missing": "refused"}), []), "incomplete")
+        with self.assertRaises(MultimodalError):
+            gallery.classify(True, {"second": ok}, [])
+
     def test_adversarial_gallery_and_absent_target(self):
         same = ([1, 0], [1, 0])
         other = ([0, 1], [0, 1])

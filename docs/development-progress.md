@@ -18,6 +18,24 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 17, 2026 · Wording, pronunciation, pace and enrollment
+
+**Keep training on hold.** Both [follow-up studies](reference/qwen3-preference-pilot.md#follow-up-on-the-four-limitations)
+replayed exactly. At `c53fd207`, `dec17-pref-follow-01` found local
+support in 100/108 Italian and 77/87 Portuguese recordings but four
+preferences for shortened scripts. The Portuguese phoneme comparisons
+were mixed. Only three of seven slow-rate warnings showed clear
+evidence of requested pacing. Preserve all warnings and exclusions.
+No two Voice Design readings qualified as a reference pair.
+
+At `b00263bb`, `dec17-pref-gallery-01` retained 26 Built-in candidate
+pairs across nine languages after two more texts per identity.
+Before expanding, check alternate readings and phone evidence for the
+shared Japanese second script. Both recognizers required edits for
+all nine voices. The private candidate list is for diagnostics only.
+It does not prove Clone quality. No new draws, device work or release.
+The separate Korean selection check remains open.
+
 ### December 17, 2026 · Two-seed preference pilot
 
 **Hold training and keep all three weights unchanged.** The
@@ -30,11 +48,8 @@ recoveries. One had worse phonetic error. Only 7/20 synthetic reference
 pairs qualified. All 23 available repeats matched. Both replays matched.
 The four-seed expansion stopped and release gates remain unassessed.
 
-Before considering more draws, improve Italian and Portuguese controls,
-check the four wording preferences at the phoneme level, separate
-requested slow delivery from defects and verify a stable synthetic
-Clone identity. Keep this panel evaluation-only. The separate fresh
-Korean selection check below remains open. No iPhone work is due here.
+Keep this panel evaluation-only. See the follow-up above before any
+new draws.
 
 ### December 17, 2026 · Preference optimization and synthetic teachers
 

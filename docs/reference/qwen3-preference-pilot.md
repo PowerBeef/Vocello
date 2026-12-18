@@ -2,8 +2,12 @@
 status: active
 owner: backend-and-platform
 reviewed: 2026-12-17
-summary: Two-seed Mac preference experiment, independent wording controls, 30-cell coverage, limitations and private replay.
+summary: Two-seed Mac preference experiment, localized wording and phoneme checks, slow delivery and synthetic speaker verification.
 sourceOfTruth:
+  - scripts/preference_followup.py
+  - scripts/preference_gallery.py
+  - scripts/qc/preference_probes.py
+  - scripts/qc/preference_enrollment.py
   - config/quality-screens.json
   - scripts/preference_pilot.py
   - scripts/qc/preference.py
@@ -22,6 +26,12 @@ and two in Portuguese Design. They do not establish better pronunciation
 or delivery. No mode earned a training run. Only 65 of 120 groups
 provided two usable takes. Seven of 20 synthetic reference pairs
 qualified, leaving four languages without any Clone audio.
+
+The [follow-up](#follow-up-on-the-four-limitations) found useful local
+wording evidence and 26 candidate Built-in reference pairs. It also
+found four preferences for an omitted word, conflicting Portuguese
+phone results and no supported Japanese enrollment. Hold training
+and retain all existing product checks.
 
 [Research rationale](qwen3-preference-research.md#proposed-experiment-in-decision-order)
 and [registered diagnostic](../../config/quality-screens.json) apply.
@@ -191,7 +201,7 @@ cannot test preference. These small counts describe coverage only.
   4 (`NOT_ASSESSED`). Cache-only pilot replay reproduced the output
   byte for byte and the wording control replay matched its receipt.
 
-**Next decision.** Improve the measurement first. Prioritize independent
+**Decision after the pilot.** Improve the measurement first. Prioritize independent
 reading alternatives for Italian and Portuguese, phoneme-level evidence
 on the four contrasts, requested versus unintended slow delivery and
 a stable, separately verified synthetic enrollment source. Preserve
@@ -219,3 +229,193 @@ with matching briefs and Chinese input, a new session ID and the
 registered controls ID. Already exposed texts cannot be reused as
 fresh draws. A new source requires a revised registration. Build via
 `scripts/build.sh cli-optimized`. Keep all raw outputs private.
+
+## Follow-up on the four limitations
+
+At `c53fd207`, `dec17-pref-follow-01` used the original audio, seeds and scores. `scripts/preference_followup.py`
+checks the parent receipts, complete manifests, current evaluator identities,
+render records, waveform hashes and synthetic source links. It never plays or
+generates speech. Only the local secondary speaker verifier needs new inference.
+The checks are exploratory. They have no effect on product decisions or the
+original pilot's eligibility.
+
+### Local evidence in long readings
+
+Italian and Portuguese had 3,698 and 2,897 expected words respectively.
+Each recognizer ran on all 195 recordings. In Italian A matched 11 whole
+passages and B matched five. They never matched the same entire passage.
+In Portuguese A matched five and B matched three, including one shared match.
+Removing spaces and accents alone still left B at five and four.
+Keep all lexical distinctions in the decision.
+
+Split from the first word into disjoint five-word blocks. Leave the short
+remainder in the alignment. In each block independently substitute, drop
+or add one word in the middle of the expected text. The novel word comes
+from the original predetermined distractor, never from recognizer output.
+Align each version against the full unchanged transcript. Take the least
+and greatest edit counts across every minimum-cost alignment. Abstain on
+a possible but uncertain exact match. A nominates one exact span and B
+must confirm it and reject the alternative. Challenge that rule with two
+identical and two wrong alternatives as well.
+
+| Language | Blocks supporting original / tested | Recordings with support | Family IDs with support | Wrong preference on removal | Untested tail words |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Italian | 356/698 | 100/108 | 27 | 3 | 208 |
+| Portuguese | 243/546 | 77/87 | 20 | 1 | 167 |
+
+The same 599 blocks supported the original against each of the three
+alterations. For additions and substitutions the other 645 blocks
+abstained. For removals, 641 abstained and four selected the shortened
+reading. With neither correct, the shortened alternative won three
+times in Italian and once in Portuguese. Identical alternatives yielded
+599 ties and 645 abstentions. These tests share blocks and must not be
+pooled. Even a joint exact match can favor an omission against the
+recorded script. This test cannot tell a reader omission from a shared
+recognizer error.
+
+These are repeated interventions on the same recordings. The blocks
+are correlated and the source passages may be imperfect. A localized
+match cannot clear a missing ending, an untested remainder or a failed
+whole-passage control. Preserve the Italian exclusion from the pilot.
+
+### Phone evidence for the four wording preferences
+
+Recompute each preference with both phone recognizers and the cached
+pronunciation, including optional French phones and the existing near-match
+rule. Reproduce the original primary error rate before comparing the second.
+For each expected phone position count a shared error when both recognizers
+align it to a deletion or a substitution beyond the near-match threshold.
+Insertions contribute to the rates separately. The two recognizers can
+disagree on what sound replaced an expected phone. All positions refer
+to a computed pronunciation and one alignment per recognizer.
+
+| Preferred take | Primary error rate, other → preferred | Secondary error rate, other → preferred | Shared errors resolved / new / persistent |
+| --- | ---: | ---: | ---: |
+| French Built-in neutral | .5000 → .2500 | .2500 → .0714 | 3 / 0 / 0 |
+| Korean Built-in higher | .4545 → .4318 | .4773 → .4091 | 3 / 2 / 14 |
+| Portuguese Design higher | .4688 → .3906 | .3438 → .3594 | 4 / 4 / 12 |
+| Portuguese Design faster | .3333 → .3725 | .3529 → .3529 | 8 / 8 / 6 |
+
+The French result is the strongest agreement, but it was already
+seed one. In Korean both rates fell while 14 shared error positions
+persisted. For the higher Portuguese reading the secondary rate rose.
+For the faster Portuguese reading the primary recognizer found four
+fewer deletions and six more substitutions. The second found four
+fewer deletions and four more substitutions. The wording improvement
+hides a change in error type. Do not infer that a particular sound
+was mispronounced from these alignments alone.
+
+### When longer speech reflects the instruction
+
+Pair the slow and fast Design outputs by text and seed. Keep warnings.
+Require both transcripts on both takes, the original 10% duration
+contrast, at least 10% more speech-frame time on the slow side and
+lower vowel-event density from both phone recognizers. Speech time sums the
+existing bridged speech mask on a 10 ms grid. This limits the influence
+of extra silence. Elapsed event density itself depends on duration.
+These are descriptive checks, with no new Fast QC thresholds.
+
+| Result | Pairs | Slow-side rate warning | Fast-side rate warning |
+| --- | ---: | ---: | ---: |
+| Supported slower delivery | 8 | 3 | 0 |
+| Duration contrast without enough active speech contrast | 5 | 1 | 0 |
+| Unavailable | 7 | 3 | 0 |
+
+The three supported warnings were two Chinese seeds on one text and
+one Spanish take. One of those three also had a separate flag. The
+Italian duration-only warning had 7.68 versus 4.32 seconds total,
+but 2.08 versus 2.26 seconds of speech frames. The other warnings
+lack a complete exact comparison. Keep the original flags and scores
+on all seven. Intent is a useful diagnostic annotation. Automatic
+suppression would hide other problems.
+
+### Separating reference identity from description
+
+Use all 20 Design pairs and the two neutral recordings of each of the
+nine Built-in identities per language from `dec16-register-01`. The
+second reading has separate text. Keep every rival. Check the first
+reading against the second gallery and reverse the roles. Use the
+existing ReDimNet and WeSpeaker exclusive cutoffs (0.4787978 and
+0.4971523) and seven-decimal cosine scores. Require both models to pick
+the correct unique winner. In a separate test remove the intended
+speaker on every trial and count a false match if both accept the
+same rival. A stable pair passes both directions
+without an agreed rival. For eligibility also require both readings to
+last 1–30 seconds, reach EOS in the requested language, pass Fast QC,
+have complete instruments and match both transcripts.
+
+| Source | Pairs | Both pick target, forward | Both accept a rival with target absent, forward | Stable both ways | Clean both readings | Both stable and clean |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Voice Design | 20 | 2 | 0 | 2 | 4 | 0 |
+| Built-in | 90 | 82 | 7 | 73 | 33 | 29 |
+
+The reverse trials gave the same aggregate correct and absent counts.
+When the target was present the verifiers agreed on one wrong Built-in
+identity forward. On the earlier public control with the target removed,
+the two verifiers accepted the same wrong speaker in 11/279 trials.
+
+The study measured 287 synthetic files locally. Of 40 neutral Built-in
+probes on further text, both picked the intended speaker on 39, but
+agreed on a rival in three target-absent trials. Of 80 planned Clone
+probes, 52 lacked their reference and one was refused. Both verifiers
+matched only 5 of 27 delivered probes against the separate enrollment.
+A second generated reading of a voice description is unsuitable as a
+trusted source for this experiment. No previously withheld reference
+was reinstated.
+
+**Challenge the 29 candidates.** At `b00263bb` the separate
+`dec17-pref-gallery-01` check reconstructed the ordered index for
+all 2,569 archived vectors from `dec16-verifier-01`, checked its
+digest and reused those vectors. No new inference was needed. Compare
+both neutral texts from `dec16-voices-02` against the second register
+gallery of nine. Both texts differ from the enrollment pair. This is
+a retrospective challenge on previously observed audio. Keep the
+original 40 neutral queries wherever available.
+
+Across all 90 identities by language, one of 180 probes was refused.
+Both models picked the intended target on 169/179 deliveries and
+agreed on a rival on 16/179 target-absent tests. Within the 29
+candidates, 56 of 57 delivered probes matched with no joint rival
+acceptances. Retain only a complete pair of probes, correct picks
+and no agreed rival in any available challenge, including the earlier
+neutral queries. One candidate lost a probe, one missed a correct
+pick and one failed the earlier absent-target challenge.
+
+**26 candidate pairs remain, covering nine voices and nine languages in total.**
+Counts are English 5, French 5, German 4, Italian 4, Chinese 3,
+Korean 2, Portuguese 1, Russian 1, Spanish 1 and Japanese 0.
+The private `gallery.json` identifies the supported pairs. These
+counts describe the selected subset. They cannot estimate accuracy
+on new text or qualify a Clone generation. The probes share texts
+across speakers and the earlier neutral queries covered only 20
+of 90 pair identities.
+
+Japanese had five stable identities but no pair with two clean
+readings. All 18 passed Fast QC. Both recognizers matched all nine
+first readings and required edits on all nine second readings.
+Before generating additional references, compare the shared second
+script with acceptable readings and localized phoneme evidence. Neither a
+speaker failure nor an audible Japanese defect follows from a text
+mismatch alone. Require new, disjoint text for a future Clone test.
+
+The two banks have different sizes and different text designs. A
+comparison of their raw rates cannot isolate the model effect. These
+are synthetic identities. Public controls have already exposed false
+accepts. Neither verifier can certify perceived identity or personal
+cloning. Keep all audio for evaluation only.
+
+### Replay the follow-up
+
+Use the same host checks as above. With the original local inputs and
+the verified WeSpeaker installation, run the following from the repository root.
+
+```sh
+PY="$(python3 scripts/select_python.py)"
+QVOICE_LEAD_ONLY=1 "$PY" scripts/preference_followup.py replay --session dec17-pref-follow-01
+QVOICE_LEAD_ONLY=1 "$PY" scripts/preference_gallery.py replay --session dec17-pref-gallery-01
+```
+
+Replay reads the retained vectors and checks the complete record. The
+`measure` or `record` action requires a new session ID and a documented reason.
+It uses only the pinned studies. It cannot enroll an arbitrary directory
+of recordings or replace the original observations.

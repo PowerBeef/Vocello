@@ -362,8 +362,10 @@ The [preference and synthetic teacher investigation](qwen3-preference-research.m
 considers a separate way to compare newly generated performances across
 all three parents. The [two-seed pilot](qwen3-preference-pilot.md)
 found limited wording gains. It did not establish improvements in
-pronunciation, identity or delivery. Resolve control coverage and
-synthetic reference reliability before expanding the study.
+pronunciation, identity or delivery. The [follow-up checks](qwen3-preference-pilot.md#follow-up-on-the-four-limitations)
+retained 26 potential Built-in reference pairs and no Voice Design
+pairs. Keep the Japanese wording gap and omitted-word errors open.
+These are diagnostic recordings only.
 
 The synthetic optimizer check verifies numerical plumbing. It supplies
 no training speech. Keep the three parents separate. The proposed first

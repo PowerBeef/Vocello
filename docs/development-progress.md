@@ -18,16 +18,78 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Reject the 150-unit Korean trial
+
+**Keep the 300-unit default, Fast QC and model weights unchanged.**
+The shorter limit cost a delivery and increased both recognizers'
+edit counts on the other seed. It did not demonstrate recovery of the
+seven missing-speech alerts. Keep automatic replacement off. For
+`R400-09`, compare the unchanged Mac candidate with the remaining
+qualification requirements. Keep Korean short readings and long
+pauses open as risks. There was no wireless test or release.
+
+**Checkpoint.** Pushed four commits through `6299ed25`.
+[CI required passed](https://github.com/PowerBeef/Vocello/actions/runs/50264672773).
+The contract, dependency graph and Linux test jobs passed. Routing
+skipped the Mac, iOS and website jobs. GitHub again reported dependency
+alert 12, tracked under `BKL-104`. This CI result covers the pushed
+checkpoint only.
+
+**Design.** Registered [`korean-paced`](../config/quality-screens.json)
+at `4b02ed80` before generation. Used the sole complete pair in
+`dec18-ko-validate-02`, requests 2 and 3, with the same optimized
+Mac CLI, Sohee, Expressive variation, 20 sentences and project seeds.
+Both 300-unit controls twice reproduced the saved PCM exactly. The
+150-unit limit changed the split from 11 + 9 sentences to four groups
+of five, changing segment seeds and joins. The delivered candidate
+repeated exactly. All delivered assemblies verified sample by sample.
+
+**Request 3 was refused.** Section 2 had seven pauses at least
+1.2 seconds long against four expected, triggering the excess-pause
+rule. Section 4 had a 3.117 s internal gap and a slow-rate warning.
+The two nonfailed sections cannot establish a complete reading.
+Retained the refusal without a retry. No score was assigned to it.
+
+**Request 2 delivered with warnings in all four sections.** The two
+recognizers found no sentence alerts on either version. Their edit
+counts include substitutions, deletions and insertions over 510
+normalized text units. The registered rule allowed no increase on
+this control, even within the much larger between-seed differences
+of 172 and 162 edits.
+
+| Request 2 | 300 units | 150 units |
+| --- | ---: | ---: |
+| Duration | 130.14 s | 135.48 s |
+| Recognizer A / B edits | 19 / 26 | 23 / 29 |
+| Longest interior quiet interval | 2.38 s | 2.20 s |
+| Intervals of at least 1.5 s | 8 | 7 |
+| Share of time in those intervals | 10.68% | 9.34% |
+| Fifth percentile of four-second speaker similarity | 0.743 | 0.773 |
+| Median pitch on agreeing frames | 221.5 Hz | 223.5 Hz |
+
+Quiet intervals use 20 ms bins below −50 dBFS on complete audio.
+None of the long intervals crossed a planned join. Fast QC uses
+separate section measurements. The candidate's whole-recording speaker
+distance to request 2 was 0.04444, just inside the 0.04452 distance
+between the controls. Those controls differ in spoken content. The
+voice checks on one delivery cannot establish perceived voice quality.
+
+**Stop here for this policy.** All five requested evaluators completed
+on `quality-screen-20261218-092923-12ea`. The scoring identity matched.
+The strict gate returned 2 with incomplete coverage and a missing
+phoneme input. This focused screen used two word recognizers, two
+pitch trackers and a speaker model. Keep the signal warning. No
+expanded testing or adoption follows. Local replay instructions and
+receipts are in `build/private/qc/ko-paced-dec18-01/RESUME.md`.
+
 ### December 18, 2026 · Short Korean reading, silence refusals and omission review
 
 **Keep the engine, 300-unit setting and Fast QC thresholds unchanged.**
 The short reading lost progress before a high-probability stop.
 The silence failures arose within generated sections before joining.
 Use the [per-section report](reference/voice-controls.md#check-new-korean-projects-across-seeds)
-for review. Keep automatic replacement off. The next Mac decision is
-whether a controlled change can improve both wording and delivery.
-Compare against the unchanged candidate on the same seeds and include
-refusals, voice, pauses and unaffected sections. Any change to samples
+for review. Keep automatic replacement off. The subsequent controlled
+experiment above tested both wording and delivery. Any change to samples
 requires a registered screen and self-test first. `R400-09` remains
 open. No device or release qualification follows from this study.
 

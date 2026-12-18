@@ -3,6 +3,19 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "pulse-closures": {
+      "name": "pulse-closures",
+      "version": 1,
+      "recorded": "2026-12-18",
+      "parent": "brief-defects",
+      "detectorSHA256": "d2d0aee506617f7a04f3fb2bd850f7e12f167966f3446894d65a4894dba8ef13",
+      "priorSHA256": "24fbee429947690f2582daf597637b813ec773be4ff2867612461efdf8d5e57a",
+      "audioSHA256": "165cf3a98e4931f82292794c32b62c98ee548fe57f53d0908f3def99d133c004",
+      "phonesSHA256": "d5cd45edb5416f3de4a1c49b80d7f5ded4fe2864d781c124a143921c379e2ed0",
+      "population": "Retained synthetic development controls from the second preference rotation. Two Built-in and two Design per language. Exclude texts overlapping earlier studies, the Mandarin probes and the trace. Require distinct audio, fixed order and both phone tracks. No substitutions.",
+      "checks": "Within shared consonants use the strongest sibilant step and quietest 5 ms stop. Add separate voiced and unvoiced sites where available. Use all six noise and five gap edits from brief-defects with Gaussian and floor seeds starting at 1000. Exclude unchanged edits and overlaps within 5 ms of either original same-family alert. Localize at interval IoU >= 0.5. Report paired gains and losses by site, edit and mode.",
+      "decision": "Keep all original intervals. Compare broadband priority and revised gap evidence separately against the earlier diagnostics. Any lost localization rules out replacement. Untreated alerts have unknown cause. No gates, release evidence, listening claims or generation changes."
+    },
     "brief-defects": {
       "name": "brief-defects",
       "version": 1,

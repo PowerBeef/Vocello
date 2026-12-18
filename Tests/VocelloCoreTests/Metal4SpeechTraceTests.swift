@@ -27,6 +27,7 @@ extension Metal4HostIntegrationTests {
         let data = try Data(contentsOf: source)
         let plan = try JSONDecoder().decode(SpeechTrace.Plan.self, from: data)
         guard plan.schemaVersion == 1, (1 ... 24).contains(plan.takes.count),
+              plan.sibilanceTrial != true || plan.takes.allSatisfy({ $0.language == "chinese" }),
               plan.takes.allSatisfy({
                   $0.hasSupportedContext
                       && !$0.speaker.isEmpty && !$0.text.isEmpty && $0.text.utf8.count <= 2_048
@@ -49,7 +50,7 @@ extension Metal4HostIntegrationTests {
             }, uniquingKeysWith: { first, _ in first }
         )
         try await Metal4SpeechEngineActor().observeSpeech(
-            plan.takes, descriptor: descriptor, languages: languages, model: directory, folder: folder
+            plan, descriptor: descriptor, languages: languages, model: directory, folder: folder
         )
         guard try Data(contentsOf: source) == data else { throw SpeechTrace.Failure.invalidFixture }
         try Data(SHA256.hash(data: data)).write(to: folder.appendingPathComponent("complete.sha256"), options: .withoutOverwriting)
@@ -66,6 +67,26 @@ extension Metal4HostIntegrationTests {
                     ? language == "korean" : ["chinese", "japanese"].contains(language))
             }
         }
+    }
+
+    func testSibilanceTrialPreservesIsolatedSpikesAndLowFrequencies() {
+        let length = 1_920
+        var spike = [Float](repeating: 0, count: length)
+        spike[500] = 0.9
+        XCTAssertEqual(SpeechTrace.soften(spike), spike)
+        XCTAssertEqual(SpeechTrace.soften([0, -1, 0]), [0, -1, 0])
+        let low = (0 ..< length).map { Float(sin(Double($0) * .pi / 24) * 0.4) }
+        XCTAssertEqual(SpeechTrace.soften(low), low)
+        let quiet = (0 ..< length).map { $0.isMultiple(of: 2) ? Float(0.04) : -0.04 }
+        XCTAssertEqual(SpeechTrace.soften(quiet), quiet)
+        var high = (0 ..< length).map { $0.isMultiple(of: 2) ? Float(0.3) : -0.3 }
+        let filtered = SpeechTrace.soften(high)
+        XCTAssertEqual(filtered.count, high.count)
+        XCTAssertEqual(filtered[960], 0.3 * pow(10, -1.0 / 20), accuracy: 1e-6)
+        XCTAssertEqual(filtered.first, high.first)
+        XCTAssertEqual(filtered.last, high.last)
+        high[960] = 1
+        XCTAssertEqual(SpeechTrace.soften(high), high)
     }
 
     func testSpeechTraceRawStatsExcludeReservedCodesAndDoNotDuplicateEOS() throws {
@@ -106,6 +127,37 @@ enum SpeechTrace {
     struct Plan: Decodable {
         let schemaVersion: Int
         let takes: [Input]
+        let sibilanceTrial: Bool?
+    }
+
+    // Offline only. The zero-phase filter sees samples on both sides of a decoder
+    // boundary. Its activation is independent of the limiter and the QC verdict.
+    static func soften(_ x: [Float]) -> [Float] {
+        let size = 240
+        guard x.count >= size + 2, x.allSatisfy({ $0.isFinite && abs($0) < 1 }) else { return x }
+        let depth = 1 - pow(Float(10), -1.0 / 20)
+        let weights = (0 ..< size).map { i in
+            depth * 0.5 * (1 - cos(2 * Float.pi * Float(i) / Float(size)))
+        }
+        var output = x
+        for start in stride(from: 1, through: x.count - size - 1, by: size / 2) {
+            var energy: Float = 0
+            var high: Float = 0
+            var peak: Float = 0
+            for i in start ..< start + size {
+                let residual = (2 * x[i] - x[i - 1] - x[i + 1]) * 0.25
+                energy += x[i] * x[i]
+                high += residual * residual
+                peak = max(peak, abs(residual))
+            }
+            let mean = high / Float(size)
+            guard mean >= 0.06 * 0.06, high >= 0.4 * energy, peak * peak <= 36 * mean else { continue }
+            for i in start ..< start + size {
+                let residual = (2 * x[i] - x[i - 1] - x[i + 1]) * 0.25
+                output[i] -= weights[i - start] * residual
+            }
+        }
+        return output
     }
 
     struct RawStats: Codable, Equatable {
@@ -171,7 +223,8 @@ enum SpeechTrace {
         return Data(hash.finalize())
     }
 
-    static func writePCM(_ samples: [Float], counts: [Int], to url: URL) throws {
+    @discardableResult
+    static func writePCM(_ samples: [Float], counts: [Int], to url: URL) throws -> PCM16StreamLimiter.Metrics {
         let writer = try IncrementalPCM16WAVFileWriter(sampleRate: 24_000, outputURL: url)
         defer { writer.discard() }
         let scratch = PCM16ScratchBuffer()
@@ -183,6 +236,7 @@ enum SpeechTrace {
         }
         guard offset == samples.count else { throw Failure.invalidReplay }
         try writer.finish()
+        return scratch.limiterMetrics
     }
 
     // The phone recovery path caps artifacts at 60 seconds. Keep the longer replay test-only.
@@ -240,7 +294,7 @@ enum SpeechTrace {
 
 private extension Metal4SpeechEngineActor {
     func observeSpeech(
-        _ inputs: [SpeechTrace.Input], descriptor: ModelAssetDescriptor,
+        _ plan: SpeechTrace.Plan, descriptor: ModelAssetDescriptor,
         languages: [String: String], model: URL, folder: URL
     ) async throws {
         let tokenizer = try await Metal4TokenizerLoader.load(fromModelDirectory: model, cacheDirectory: folder)
@@ -252,7 +306,7 @@ private extension Metal4SpeechEngineActor {
             )
         )
         defer { synth.hibernate() }
-        for (index, spec) in inputs.enumerated() {
+        for (index, spec) in plan.takes.enumerated() {
             try Task.checkCancellation()
             let request = GenerationRequest(
                 mode: .custom, modelID: descriptor.id, text: spec.text,
@@ -276,7 +330,7 @@ private extension Metal4SpeechEngineActor {
                   req.talkerSampling.seed == spec.seed, req.text == spec.text, !req.applyWatermark,
                   req.textConditioningMode == (spec.longForm ? .streamingTrailingText : .fullTextNonStreaming)
             else { throw SpeechTrace.Failure.invalidFixture }
-            let trace = try speechTraceRow(index, synth: synth, tokenizer: tokenizer, request: req, folder: folder)
+            let (trace, original) = try speechTraceRow(index, synth: synth, tokenizer: tokenizer, request: req, folder: folder)
             let raw = folder.appendingPathComponent("decoder-\(index).wav")
             let staged = folder.appendingPathComponent("marked-\(index).wav")
             try FileManager.default.copyItem(at: raw, to: staged)
@@ -287,16 +341,44 @@ private extension Metal4SpeechEngineActor {
                 try await self.markPCM(samples, weightsURL: config.weightsURL)
             }
             guard applied else { throw SpeechTrace.Failure.invalidCapture }
+            if plan.sibilanceTrial == true {
+                try await recordSibilanceTrial(original, trace: trace, text: spec.text, config: config, folder: folder)
+            }
             try JSONEncoder().encode(trace).write(
                 to: folder.appendingPathComponent("trace-\(index).json"), options: .withoutOverwriting
             )
         }
     }
 
+    func recordSibilanceTrial(
+        _ samples: [Float], trace: SpeechTrace.Trace, text: String, config: AudioMarkingConfiguration, folder: URL
+    ) async throws {
+        let limited = folder.appendingPathComponent("soft-\(trace.index).wav")
+        let marked = folder.appendingPathComponent("soft-marked-\(trace.index).wav")
+        let metrics = try SpeechTrace.writePCM(SpeechTrace.soften(samples), counts: trace.decodedCounts, to: limited)
+        let silence = try StreamingExecutionContext.persistedLimiterMetrics(at: limited)
+        try FileManager.default.copyItem(at: limited, to: marked)
+        let applied = try await AudioPublicationMarker.markWithActor(
+            at: marked, configuration: config, checkCancellation: { try Task.checkCancellation() }
+        ) { pcm in
+            try await self.markPCM(pcm, weightsURL: config.weightsURL)
+        }
+        guard applied else { throw SpeechTrace.Failure.invalidCapture }
+        let report = try StreamingExecutionContext.makePersistedWAVAudioQCReport(
+            at: marked, preWriteMetrics: metrics, unmarkedSilenceMetrics: silence,
+            expectedPauseCount: StreamingExecutionContext.expectedPauseCount(in: text),
+            expectedSampleRate: 24_000, expectedChannelCount: 1, expectedFrameCount: trace.samples,
+            speakingRateText: text, seamFrameOffsets: trace.frameEnds.dropLast().map { $0 * 1_920 }
+        )
+        try JSONEncoder().encode(report).write(
+            to: folder.appendingPathComponent("soft-qc-\(trace.index).json"), options: .withoutOverwriting
+        )
+    }
+
     func speechTraceRow(
         _ index: Int, synth: Metal4Qwen3Synthesizer, tokenizer: Metal4TokenizerLoader.Loaded,
         request: Metal4Qwen3Synthesizer.SynthesisRequest, folder: URL
-    ) throws -> SpeechTrace.Trace {
+    ) throws -> (SpeechTrace.Trace, [Float]) {
         let promptBox = Mutex<Metal4Qwen3PromptInputs?>(nil)
         let chunks = Mutex<[(Int, Int)]>([])
         let observer = Metal4Qwen3Synthesizer.SynthesisObserver(
@@ -336,7 +418,7 @@ private extension Metal4SpeechEngineActor {
         let (logits, steps) = try SpeechTrace.teacher(
             result.codes, prompt: prompt, talker: synth.talker, window: request.kvWindow
         )
-        return SpeechTrace.Trace(
+        let trace = SpeechTrace.Trace(
             index: index, promptRows: prompt.seqLen, targetTokens: prompt.targetTokenCount,
             chatTokens: chatIDs.count,
             firstPadStep: request.textConditioningMode == .streamingTrailingText ? prompt.trailingTextEmbeddings.count + 1 : nil,
@@ -348,5 +430,6 @@ private extension Metal4SpeechEngineActor {
             rawReplayEqual: original.elementsEqual(replay, by: { $0.bitPattern == $1.bitPattern }),
             maxAbsReplayDelta: delta, samples: original.count
         )
+        return (trace, original)
     }
 }

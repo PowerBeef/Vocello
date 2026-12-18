@@ -3,6 +3,18 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "chinese-sibilance": {
+      "name": "chinese-sibilance",
+      "version": 1,
+      "recorded": "2026-12-18",
+      "parent": "chinese-slew",
+      "requiresSelfTest": true,
+      "driver": "Metal4HostIntegrationTests/testMetal4SpeechTraceWithLocalFixture",
+      "question": "Can gentle upper-band attenuation confined to sustained, loud, high-frequency speech reduce hard slew limiting without hiding clicks or damaging consonants?",
+      "controls": "Replay the same four ordered Chinese inputs as chinese-slew. Require identical codes, decoder PCM and marked control PCM to that two-seed self-test, and exact candidate repeats. Use the measured chinese-slew control spread. Keep source gain, duration, native limiter, marking, QC and all original outcomes.",
+      "candidate": "Private full-buffer trial only. Subtract up to 1 dB at Nyquist using a symmetric three-tap high-pass residual. Hann crossfade 10 ms windows at 5 ms hops. Require residual RMS at least 0.06 and at least 40% of total power, with peak residual no more than six times its RMS. No intervention on clipped or nonfinite input.",
+      "decision": "Reject any lost delivery, new native warning, added limited samples or quiet events, persistent target warning, new waveform event or lower sensitivity on the same injected click controls. Require no increase in edits or broad phone error for either recognizer, absolute median pitch drift below 1 Hz, speaker cosine distance below 0.002 and below the measured noise floor, loudness change below 0.2 LU and no more than 1 dB loss above 4 kHz at each original event. Preserve all available speech. Incomplete evidence withholds clearance. Passing permits a wider study only. No product adoption, warning waiver or threshold change."
+    },
     "chinese-slew": {
       "name": "chinese-slew",
       "version": 1,

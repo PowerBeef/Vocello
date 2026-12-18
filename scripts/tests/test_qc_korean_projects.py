@@ -250,6 +250,47 @@ class KoreanLocationTests(unittest.TestCase):
         self.assertEqual(selection["selectedRequests"], [1])
         self.assertEqual(selection["missed"]["joinedAfterFirst"], 1)
 
+    def test_review_both_sections_and_single_final_sentence_even_when_selection_abstains(self):
+        self.rows[19].update(alert=True, joined=True, isolated=True, relative="absent", targetVote="omit")
+        original = copy.deepcopy(self.rows)
+        report = self.inspect()
+        review = report["omissionReview"]
+        self.assertEqual(report["selection"]["selectedRequests"], [])
+        self.assertEqual(review["sectionsChecked"], 4)
+        self.assertEqual(review["refusedRequests"], [0])
+        self.assertEqual([(r["requestIndex"], r["section"], r["startSentence"], r["endSentence"],
+                           r["atSectionEnd"]) for r in review["runs"]],
+                         [(1, 1, 9, 10, True), (1, 2, 11, 11, False), (1, 2, 20, 20, True),
+                          (2, 1, 9, 10, True), (2, 2, 11, 11, False)])
+        self.assertTrue(all(r["signal"] == "overlap" for r in review["runs"]))
+        self.assertEqual(review["runs"][0]["writtenQC"], "pass")
+        self.assertEqual(review["runs"][2]["writtenQC"], "warn")
+        self.assertTrue(review["neverGates"])
+        self.assertEqual(review["omissionTruth"], "NOT_ASSESSED")
+        self.assertEqual(self.rows, original)
+
+    def test_review_retains_split_and_missing_evidence_without_extending_consensus(self):
+        self.rows[8].update(isolated=False)
+        self.rows[10].update(relative="unavailable", targetVote="missing")
+        self.rows[11].update(relative="absent", targetVote="omit")
+        self.rows[12].update(relative="unavailable")
+        review = self.inspect()["omissionReview"]
+        self.assertEqual(review["incompletePhonePositions"], 2)
+        self.assertEqual([(r["signal"], r["startSentence"], r["endSentence"]) for r in review["runs"][:4]],
+                         [("wordAlert", 9, 9), ("overlap", 10, 10), ("wordAlert", 11, 11), ("phonesOnly", 12, 12)])
+        self.assertEqual(review["runs"][2]["evidence"][0]["relative"], "unavailable")
+        self.rows[8].update(alert=False)
+        with self.assertRaises(MultimodalError):
+            self.inspect()
+
+    def test_no_signal_is_not_proof_of_coverage(self):
+        for row in self.rows:
+            row.update(joined=False, isolated=False, alert=False, targetVote="keep")
+        review = self.inspect()["omissionReview"]
+        self.assertEqual(review["runs"], [])
+        self.assertEqual(review["omissionTruth"], "NOT_ASSESSED")
+        self.assertEqual(review["refusedRequests"], [0])
+
     def test_selection_requires_adjacent_agreement_and_matching_boundaries_to_repeat(self):
         for index in (10, 30):
             self.rows[index].update(alert=False, joined=False, isolated=False)

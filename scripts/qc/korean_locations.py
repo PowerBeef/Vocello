@@ -100,6 +100,41 @@ def _selection(rows: list, facts: list) -> dict:
             "unpairedDeliveries": len(pairs) - len(paired)}
 
 
+def _omission_review(sections: list[tuple], facts: list) -> dict:
+    """Localize individual signals independently of the first-section replacement experiment."""
+    requests = [i for i, fact in enumerate(facts) if fact["outcome"] == "generated"]
+    queue, incomplete = [], 0
+
+    def signal(row):
+        if _overlap(row):
+            return "overlap"
+        if row["alert"]:
+            return "wordAlert"
+        if row["relative"] == "absent" and row["targetVote"] == "omit":
+            return "phonesOnly"
+        return None
+
+    for verdict, section in sections:
+        for row in section:
+            check(row["alert"] == (row["joined"] or row["isolated"]))
+            incomplete += int(row["relative"] == "unavailable" or row["targetVote"] == "missing")
+        # Split on changes in evidence as well as boundaries. Never promote a weak neighbour.
+        for kind, group in groupby(section, signal):
+            if kind is None:
+                continue
+            run = list(group)
+            first, last = run[0], run[-1]
+            queue.append({"signal": kind, "requestIndex": requests[first["project"]],
+                          "seedSet": first["seedSet"], "section": first["segment"] + 1,
+                          "startSentence": first["position"] + 1, "endSentence": last["position"] + 1,
+                          "atSectionEnd": last["last"], "writtenQC": verdict,
+                          "evidence": [{k: r[k] for k in ("joined", "isolated", "fixed", "relative", "targetVote")}
+                                       for r in run]})
+    return {"sectionsChecked": len(sections), "incompletePhonePositions": incomplete,
+            "refusedRequests": [i for i, fact in enumerate(facts) if fact["outcome"] == "refused"],
+            "runs": queue, "omissionTruth": "NOT_ASSESSED", "neverGates": True}
+
+
 def inspect(rows: list, facts: list, takes: list, scores: list) -> dict:
     """Bind every row to its delivered section, original Fast QC and whole-file warning state."""
     delivered = [f for f in facts if f["outcome"] == "generated"]
@@ -135,5 +170,6 @@ def inspect(rows: list, facts: list, takes: list, scores: list) -> dict:
             "bySection": {str(i+1): _sections([(k, s) for k, s in sections if s[0]["segment"] == i])
                           for i in sorted({r["segment"] for r in rows})},
             "whole": whole, "paired": _paired(sections), "selection": _selection(rows, facts),
+            "omissionReview": _omission_review(sections, facts),
             "source": identity([rows, facts, scores]),
             "neverGates": True, "omissionTruth": "NOT_ASSESSED"}

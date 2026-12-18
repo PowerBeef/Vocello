@@ -18,6 +18,70 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Short Korean reading, silence refusals and omission review
+
+**Keep the engine, 300-unit setting and Fast QC thresholds unchanged.**
+The short reading lost progress before a high-probability stop.
+The silence failures arose within generated sections before joining.
+Use the [per-section report](reference/voice-controls.md#check-new-korean-projects-across-seeds)
+for review. Keep automatic replacement off. The next Mac decision is
+whether a controlled change can improve both wording and delivery.
+Compare against the unchanged candidate on the same seeds and include
+refusals, voice, pauses and unaffected sections. Any change to samples
+requires a registered screen and self-test first. `R400-09` remains
+open. No device or release qualification follows from this study.
+
+**First sections at `cbe23bf1`.** The [retained trace](reference/voice-controls.md#trace-the-repeated-korean-section-ending)
+reproduced all four marked recordings exactly. The decoder reproduced
+all four float sequences. The independent computation met its numerical
+limits and reproduced 3,345 sampled decisions including four stops.
+Both seeds for the same script received 278 target tokens. Padding
+began on step 279 for both. Counts below use the five fixed attention
+heads on the recorded histories. They measure model attention, not
+audibility.
+
+| Draw 2 request | Audio frames | Visits to sentences 5–11 | First sustained 90% crossing | Final stop probability |
+| --- | ---: | ---: | ---: | ---: |
+| 4, comparison | 1,017 | 660 | 924 | >99.99% |
+| 7, comparison | 1,090 | 745 | 966 | >99.99% |
+| 2, longer seed | 912 | 589 | 825 | >99.99% |
+| 3, shorter seed | 322 | 0 | None | 94.53% |
+
+The short reading never reached a sustained halfway crossing. With
+one or nine heads it recorded zero or three visits to sentences 5–11,
+versus 582 or 591 for the longer reading. This agrees with the word
+and phone alerts below. Input truncation and assembly loss do not
+explain the difference. The trace does not establish why progress
+stopped or that forcing more frames would recover the words.
+
+**Silence refusals.** The 32 original section records covered 16
+same-text pairs. Pair by normalized text digest, streaming mode, speaker
+and model within each draw. This comparison needs no assumed project
+position for refusals without a plan. All 11 failed sections had a
+single dropout flag and met the 2,000 ms long-content failure threshold.
+Five streamed and six did not. Eight had one qualifying gap and three
+had two. The longest gaps started between 18% and 88% of the way
+through the sections. These were internal pauses, separate from the
+planned join. No rejected recording was regenerated.
+
+One section text failed twice, nine failed on one seed and six on
+neither. In the nine split pairs, the median paired increase in the
+longest gap was 743 ms. Removing each recording's longest gap from
+both recorded interior silence and total duration still left a larger
+silence fraction on the failed side in seven pairs. The median paired
+difference was 9.56 percentage points. The records suggest broader
+pacing variation. They cannot locate missing speech inside rejected
+audio or distinguish intentional pauses from synthesis errors.
+
+**Review coverage.** The new view identified all ten known alerts
+across three sections in the two fresh draws, including both missed
+endings. On the December 16 study, 15 of 17 alerts had overlapping
+evidence and two remained word alerts. The original replacement rule
+and whole-file errors stand. These are replays of known cases.
+Sensitivity to real omissions and the false alarm rate remain unknown.
+See the private replay notes in
+`build/private/qc/ko-checkpoint-dec18-01/diagnosis/`.
+
 ### December 18, 2026 · Korean long-form selection across seeds
 
 **Keep 300 units and leave automatic replacement off.** The
@@ -26,9 +90,8 @@ covered seven of ten sentence alerts but only one of three affected
 sections. It missed both second-section endings. The fresh draws tested
 selection only. No model, generation setting or Fast QC threshold changed.
 
-**Next on Mac**, investigate the short first section in the only complete pair
-below and the separate silence refusals. Check both sections, including
-the last sentence, before considering a repair. Keep voice and pause
+The subsequent study above investigated the short first section in
+the only complete pair and the silence refusals. Keep voice and pause
 comparisons on matched wording. Choose a Mac candidate before expanding
 to wireless checks. Nine of ten milestones are complete. `R400-09`
 remains in flight. Keep 3.2.1 public and 4.0.0 build 37 unpublished.

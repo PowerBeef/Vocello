@@ -366,6 +366,26 @@ across seeds only for matching script and section boundaries. Unpaired
 deliveries and refusals cannot establish repeatability. This report
 neither regenerates sections nor verifies omissions.
 
+For a review of **every delivered section**, read
+`exploratoryLocations.omissionReview` in the same report. The new view
+keeps single sentences, including the last one, and separates adjacent
+signals at each section boundary or change of evidence. Request indices
+start at zero in the original plan. Sections and sentence numbers start
+at one. Sentence numbers span the whole project.
+
+- `overlap` requires the same word, reference-relative phone and subset
+  agreement described above. The fixed phone comparison is shown separately.
+- `wordAlert` keeps any remaining joined or isolated word alert, even
+  with missing or conflicting phone evidence.
+- `phonesOnly` records unanimous reference-relative absence and a subset
+  omission vote without a word alert. Inspect these disagreements separately.
+
+Check `incompletePhonePositions`, `refusedRequests`, the original written
+Fast QC verdicts and both whole-file gates before interpreting an empty
+list. The report selects no replacement audio. Use `compare` alone on
+`dec16-ko-fresh-01`, `dec18-ko-validate-01` and `dec18-ko-validate-02`
+with `--phone-reference dec16-fleurs-01` to replay the saved checks.
+
 ### Trace the repeated Korean section ending
 
 The four-section probe accepts two verified plans. For the December 18
@@ -374,6 +394,15 @@ draw use `--control dec18-ko-validate-02`. Trace zero-based requests
 Check all four marked waveforms against the retained sources. Compare
 the two seeds on visits to sentences 5–11, text padding and stop
 opportunities. Keep all four refusals outside the trace.
+
+For the retained December 18 study, use the command below on a clean
+checkpoint after the ownership checks. This recalculates the model
+history on CPU. The stored speech and original gate results stay intact.
+
+```sh
+QVOICE_LEAD_ONLY=1 "$(python3 scripts/select_python.py)" scripts/qwen3_reference.py \
+  --replay --session dec18-ends-01 --trace dec18-first-01 --dense-talker --reading
+```
 
 For the December 16 draw, use `--control dec16-ko-fresh-01`.
 Use the first sections of deliveries 3 and 5 as controls and

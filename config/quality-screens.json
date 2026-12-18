@@ -3,6 +3,16 @@
   "kind": "quality-remediation-screens",
   "description": "The paired machine screens of the quality remediation (RF-50), read by scripts/quality_screen.py. A screen names its population; a rule is added here, with the date it was recorded, before any take it will judge is generated.",
   "diagnostics": {
+    "chinese-impulses": {
+      "name": "chinese-impulses",
+      "version": 1,
+      "recorded": "2026-12-18",
+      "parent": "chinese-sibilance-panel",
+      "panelSHA256": "091ccdb79a497f6753a1938f81a97665a5bf3c9a1a531e006bdf6ccac7346d28",
+      "population": "Twelve distinct untouched control performances only. Develop on the first passage (four recordings). Freeze before checking the other two (eight recordings). The legacy stress results are already known. Do not count repeated captures or filtered copies as independent.",
+      "checks": "Compare local prediction, curvature and the strongest click feature at the largest correction or step, a separate loud unvoiced site, voiced speech and appended silence. One opposite-polarity sample at 0.95 or 0.25. Test raw floats, post-limiter PCM16 and separately normalized marked files. Credit a hit within 5 ms only on a changed waveform with no prior hit there. Retain whole-file background alerts, misses, overlaps and losses.",
+      "decision": "Report only. Require incremental localization without additional untreated alerts or lost detections in the held-out comparison to recommend a supplemental witness for a stage. Preserve Fast QC, detector thresholds, scoring identity and warnings. Never infer natural defect status or audibility."
+    },
     "chinese-sibilance-panel": {
       "name": "chinese-sibilance-panel",
       "version": 1,

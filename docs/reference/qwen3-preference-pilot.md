@@ -4,6 +4,8 @@ owner: backend-and-platform
 reviewed: 2026-12-17
 summary: Two-seed Mac preference experiment, localized wording and phoneme checks, slow delivery and synthetic speaker verification.
 sourceOfTruth:
+  - scripts/preference_japanese.py
+  - scripts/qc/preference_japanese.py
   - scripts/preference_followup.py
   - scripts/preference_gallery.py
   - scripts/qc/preference_probes.py
@@ -30,8 +32,10 @@ qualified, leaving four languages without any Clone audio.
 The [follow-up](#follow-up-on-the-four-limitations) found useful local
 wording evidence and 26 candidate Built-in reference pairs. It also
 found four preferences for an omitted word, conflicting Portuguese
-phone results and no supported Japanese enrollment. Hold training
-and retain all existing product checks.
+phone results and no supported Japanese enrollment. The [Japanese
+diagnosis](#japanese-enrollment-diagnosis) found a shared spelling
+difference and two likely changes in the spoken reading. Hold
+training and retain all existing product checks.
 
 [Research rationale](qwen3-preference-research.md#proposed-experiment-in-decision-order)
 and [registered diagnostic](../../config/quality-screens.json) apply.
@@ -393,16 +397,104 @@ of 90 pair identities.
 Japanese had five stable identities but no pair with two clean
 readings. All 18 passed Fast QC. Both recognizers matched all nine
 first readings and required edits on all nine second readings.
-Before generating additional references, compare the shared second
-script with acceptable readings and localized phoneme evidence. Neither a
-speaker failure nor an audible Japanese defect follows from a text
-mismatch alone. Require new, disjoint text for a future Clone test.
 
 The two banks have different sizes and different text designs. A
 comparison of their raw rates cannot isolate the model effect. These
 are synthetic identities. Public controls have already exposed false
 accepts. Neither verifier can certify perceived identity or personal
 cloning. Keep all audio for evaluation only.
+
+### Japanese enrollment diagnosis
+
+Use `dec17-pref-japanese-01` at `047c02b0`. The original optimized
+`voice-matrix-20261216-130422-89ad` execution was complete with a
+current scoring identity. Its strict gate returned 4 (`NOT_ASSESSED`).
+All nine voices read one shared first script and one shared second
+script. These 18 takes cover only two independent texts. Both ASR
+families reported Japanese. A whole-file language label cannot
+establish every word's language.
+
+**Spelling.** Use the first reading as an unchanged control. On the
+second, hold out one voice at a time. Look for a single kanji to
+hiragana substitution supported by both transcripts of at least two
+other voices, without conflicting forced substitutions. Require the
+same index and replacement across all nine folds. An alignment with
+multiple possible positions cannot nominate a change. Keep every
+other character and punctuation mark intact. Check the isolated
+change with the pinned UniDic pronunciation reader and eSpeak.
+
+The 19th normalized character of the second script changed in all
+18 alignments. Sixteen transcripts forced the same hiragana letter.
+The other two allowed multiple positions. At least seven of eight
+other voices supported the same replacement in every fold. The
+isolated replacement had zero kana and phone edits. As a diagnostic
+comparison only, it reduced total written edits from 58 to 40 and
+accounted for all differences in five of the 18 transcripts. Both
+transcripts matched the expected pronunciation for **two of nine**
+voices. All 18 first-script transcripts already matched as written.
+
+**Acoustic evidence.** Compare the script and each distinct ASR
+pronunciation hypothesis against all nine recordings of the same
+text, including voices that did not produce that hypothesis. Use
+ZIPA and wav2vec2-espeak. Compare PanPhon-weighted alignment costs
+and CTC log probabilities from each model's saved frame scores.
+Sum the probability of every complete tokenization of the broad
+phone string. Abstain on truncation, an unsupported phone string
+or a non-finite total. Count a preference only when both measures
+on both models favor the same side. The two measures from each
+model are correlated.
+
+The second reading yielded 11 different noncanonical phone sequences.
+All comparisons had complete coverage. ZIPA needed one tokenization
+per path and the second phone model needed 4–16. The following counts
+use voices as the unit.
+
+| Second reading | Voices | Interpretation |
+| --- | ---: | --- |
+| Both ASRs match the dictionary reading | 2 | Consistent with spelling alone |
+| Both ASRs give the same different pronunciation | 2 | Both acoustic comparisons favor that alternative on both models |
+| ASRs give different phone sequences | 5 | No single agreed alternative, including one case where one ASR matches the script |
+
+The two agreed alternatives deserve separate checks. Positions below
+are one-based normalized units and one-based dictionary phones.
+
+- **Possible omission.** After isolating spelling, both ASRs omitted
+  hiragana character 25. The proposed reading drops phones 61–62
+  of 72, including one vowel. The CTC log probability advantage
+  over the original was +14.1 and +15.5 natural log units. One
+  other voice with a more extensive ending discrepancy also favored
+  the shortened path on both measures. Both models favored the
+  original by CTC on the remaining seven voices.
+- **Possible substitution.** Both ASRs changed kanji character 16.
+  The dictionary phones differ over positions 37–42, with five
+  phones replacing six. The alternative gained +3.0 and +4.5
+  natural log units. None of the other eight recordings favored
+  this path on both measures from both models.
+
+The two spelling-only cases had stable speaker pairs. Comparing
+their identities with the existing `dec17-pref-gallery-01` probes
+showed two correct matches for one and one missed match for the
+other. This retrospective observation cannot promote either pair.
+
+**Limits.** The bracket between the common phone prefix and suffix
+describes the difference between two hypotheses. It may contain
+several edits and gives no timing or unique location of a defect.
+The probability comparison uses the complete utterance. Broad phones
+can collapse length, stress and tone. Neither a kana match nor a
+phone score proves pitch accent, naturalness, semantic equivalence
+or audibility. The ASRs proposed the alternatives on these same
+recordings. The saved posterior files were hashed on inspection.
+The original runner did not attest those hashes.
+
+**Decision.** Zero exact pairs does not establish nine faulty readings.
+The spelling difference alone cannot explain seven of the nine cases.
+Keep the original 26 candidates and the Japanese gap.
+For a follow-up, preselect fresh Japanese text with unambiguous
+readings and disjoint probe text. Freeze acceptable readings before
+generation. Test the two suspected errors on distinct sentences with
+the same voices and matched controls. Require a separate clean
+enrollment and two probe matches with no agreed rival. No training,
+text replacement or production retry follows from this study.
 
 ### Replay the follow-up
 
@@ -413,9 +505,11 @@ the verified WeSpeaker installation, run the following from the repository root.
 PY="$(python3 scripts/select_python.py)"
 QVOICE_LEAD_ONLY=1 "$PY" scripts/preference_followup.py replay --session dec17-pref-follow-01
 QVOICE_LEAD_ONLY=1 "$PY" scripts/preference_gallery.py replay --session dec17-pref-gallery-01
+QVOICE_LEAD_ONLY=1 "$PY" scripts/preference_japanese.py replay --session dec17-pref-japanese-01
 ```
 
-Replay reads the retained vectors and checks the complete record. The
+Replay checks each complete record. The Japanese comparison uses
+the pinned local reader and saved phone probabilities. The
 `measure` or `record` action requires a new session ID and a documented reason.
 It uses only the pinned studies. It cannot enroll an arbitrary directory
 of recordings or replace the original observations.

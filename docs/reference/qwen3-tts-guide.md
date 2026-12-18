@@ -364,7 +364,9 @@ all three parents. The [two-seed pilot](qwen3-preference-pilot.md)
 found limited wording gains. It did not establish improvements in
 pronunciation, identity or delivery. The [follow-up checks](qwen3-preference-pilot.md#follow-up-on-the-four-limitations)
 retained 26 potential Built-in reference pairs and no Voice Design
-pairs. Keep the Japanese wording gap and omitted-word errors open.
+pairs. The [Japanese enrollment check](qwen3-preference-pilot.md#japanese-enrollment-diagnosis)
+separated two spelling-only matches from two likely changes in
+pronunciation and five disputed cases. Keep the original exclusions.
 These are diagnostic recordings only.
 
 The synthetic optimizer check verifies numerical plumbing. It supplies

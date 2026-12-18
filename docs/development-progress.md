@@ -18,6 +18,22 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 17, 2026 · Japanese enrollment diagnosis
+
+**Keep the 26 candidates and hold training.** The [Japanese check](reference/qwen3-preference-pilot.md#japanese-enrollment-diagnosis)
+at `047c02b0` reproduced `dec17-pref-japanese-01` from the register
+panel, with strict gate 4. All nine voices had an edit at the same
+position. A spelling change explained both transcripts for two voices.
+For two others, both ASRs and both phone models favored a different
+reading. One likely lost a syllable and one changed a word. Five
+remain disputed. No scores or product behavior changed.
+
+If expanding, preselect fresh Japanese enrollment and independent
+probe texts. Freeze acceptable readings first. Test the possible
+omission and substitution separately before any broader generation.
+Keep existing exclusions. The separate Korean selection check remains
+open. No iPhone or release work is due for this diagnostic.
+
 ### December 17, 2026 · Wording, pronunciation, pace and enrollment
 
 **Keep training on hold.** Both [follow-up studies](reference/qwen3-preference-pilot.md#follow-up-on-the-four-limitations)
@@ -30,9 +46,8 @@ No two Voice Design readings qualified as a reference pair.
 
 At `b00263bb`, `dec17-pref-gallery-01` retained 26 Built-in candidate
 pairs across nine languages after two more texts per identity.
-Before expanding, check alternate readings and phone evidence for the
-shared Japanese second script. Both recognizers required edits for
-all nine voices. The private candidate list is for diagnostics only.
+The Japanese second script was checked above. The private candidate
+list is for diagnostics only.
 It does not prove Clone quality. No new draws, device work or release.
 The separate Korean selection check remains open.
 

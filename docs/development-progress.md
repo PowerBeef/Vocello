@@ -18,6 +18,56 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · A limiter change explains one Mandarin detector response
+
+**Keep both warnings and the filter hold.** The [matched review](reference/voice-controls.md#revisit-the-retained-mandarin-warnings)
+at `8ddb2ca3` replayed exactly. The original CLI PCM and Fast QC matched
+the pilot. The native `clicks` flag and the published `instability-warn`
+name reflect the same limited-sample fraction above 0.05%. Neither
+warning counts confirmed audible clicks.
+
+| Warning take | Limited samples | Clusters | Matched windows | Clusters with nearby alerts, decoder / rounded / limited / marked |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 127/218,880 | 15 | 7 | 0 / 0 / 1 / 1 |
+| Independent panel | 348/168,960 | 21 | 7 | 0 / 0 / 0 / 0 |
+
+All 475 constrained samples were in loud unvoiced frames. Both phone
+tracks placed sibilants within 40 ms of 27/36 midpoints. Eight of the
+14 matched pairs had this support. The other six were acoustic matches.
+Leave 22 centers unmatched. No alerts fell within 5 ms of any midpoint
+or its control. All matched warning windows had higher decoder RMS than
+their controls, with a median difference of 2.32 dB. The comparison
+cannot isolate consonant identity from level.
+
+**Inspect every constrained position.** A predictor and short-burst hit
+overlapped on the original warning 30.79 ms from the cluster midpoint.
+Both appeared after limiting and persisted after marking. The independent
+warning had no such hit. One other panel take without a click warning
+also showed both responses together after limiting.
+
+In a post hoc exchange on each affected take, transferring just the
+largest of three nearby limiter corrections into rounded PCM reproduced
+both alerts. Restoring that sample in the limited copy removed both.
+Separate intact neighbors matched at the two detector positions had
+neither response. The original detector position lacked joint sibilant
+support. This explains detector behavior without establishing audibility.
+
+| In-memory injection | All 36 centers, decoder → limited | 14 matched centers | 14 intact controls |
+| --- | ---: | ---: | ---: |
+| Strong impulse | 36 → 30 | 14 → 13 | 14 → 13 |
+| 0.625 ms noise | 27 → 19 | 11 → 9 | 8 → 8 |
+| 2 ms gap | 36 → 36 | 14 → 14 | 14 → 14 |
+
+The same sites recur across edits. Misses preclude clearing the warnings
+from an otherwise quiet scan. All five retained QC summaries and gates
+matched byte for byte. Gates remain `NOT_ASSESSED`. No new synthesis,
+listening, tone or pronunciation assessment. Local follow-up receipts
+and replay steps are in `build/private/qc/zh-matched-dec18-01/RESUME.md`.
+
+Next check how often limiting introduces a detector response on separate
+retained decoder traces with and without warnings. Keep the existing
+promotion requirements, default limiter and Korean 300-unit setting.
+
 ### December 18, 2026 · Matched consonant validation complete
 
 **Keep the new checks alongside both earlier checks, offline only.**
@@ -56,8 +106,8 @@ All seven saved QC summaries and gate outputs matched byte for byte.
 The gates remain `NOT_ASSESSED`. No new synthesis, Clone evaluation,
 listening or linguistic accuracy assessment took place.
 
-Next compare the retained Chinese warning locations with nearby intact
-consonants using all checks. Keep the original warnings, filter hold,
+The review above compares the retained Chinese warning locations with
+nearby intact consonants. Keep the original warnings, filter hold,
 Korean 300-unit setting and promotion requirements unchanged. An alert
 on original audio cannot establish audibility or a natural defect.
 

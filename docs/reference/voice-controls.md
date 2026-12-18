@@ -80,6 +80,7 @@ sourceOfTruth:
   - scripts/qc/pulse_controls.py
   - scripts/qc/matched_defects.py
   - scripts/qc/matched_controls.py
+  - scripts/qc/mandarin_controls.py
   - scripts/qc/linguistics.py
   - scripts/qc/tone_boundaries.py
   - scripts/qc/speaker_controls.py
@@ -640,6 +641,43 @@ accuracy. The broad phone inventory omits tones. Before any product
 change require independent material, spike controls, agreement between
 streaming and complete files, preserved marking and a registered
 sample-changing screen for the affected scope.
+
+### Revisit the retained Mandarin warnings
+
+Verify exclusive ownership and a clean checkout, then replay the
+[comparison](../../scripts/qc/mandarin_controls.py) on the unfiltered
+recordings. Keep the original Fast QC outcomes. The two warning names
+can arise from one event count when a click fraction triggers the
+instability channel.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls mandarin-warnings --session dec18-zh-matched-01
+```
+
+The check verifies the pinned CLI audio and report, both pilot controls
+and the twelve panel controls. It replays the limiter on the decoder
+floats and requires identical PCM16. Inspect alerts on the decoder,
+a separate rounding-only comparison, the actual limited audio and the
+marked file at original gain. Count each cluster once per stage if an
+alert falls within 5 ms of **any** constrained sample. The same alert
+can occur in multiple stages and detectors.
+
+For each warning midpoint, look for a separate loud unvoiced window on
+the same take within one second. Require a 20 ms control window clear
+of corrections by 5 ms. Match decoder level within 3 dB and the fraction
+of power above 4 kHz within ten percentage points. Match whether both
+phone tracks place a sibilant or affricate within 40 ms. Report this
+joint support separately. Unconfirmed unvoiced regions are acoustic
+comparisons only. Keep unmatched locations in the warning denominator.
+
+Test one strong impulse, a 0.625 ms noise burst and a 2 ms dropout on
+separate decoder copies at each center and matched neighbor. Repeat the
+detection after limiting. Keep identical burst samples within pairs.
+Require an impulse alert within 5 ms or an interval intersection over
+union of at least 50% with the changed span for bursts and gaps.
+Separate unchanged inputs and preexisting alerts from misses. No edited
+audio is saved, marked or sent through speech recognition. These tests
+cannot establish audibility, pronunciation or release eligibility.
 
 ### Check impulse detection on sharp consonants
 

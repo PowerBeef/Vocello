@@ -457,6 +457,19 @@ use a fresh trace name and replace the two bridge arguments at preparation
 with `--second-draw dec18-ko-validate-02`. Set `--control dec18-ko-validate-01`.
 Require exact marked PCM for all four before [reading replay](testing-runbook.md#compare-reading-progress-to-stopping-decisions).
 
+For the exploratory text sensitivity check, verify the four retained
+`dec18-last-ref-01` histories against `dec18-last-01` and native FP32
+logits first. Require maximum absolute logit error ≤ 0.005 and maximum
+raw total variation distance ≤ 0.001. Hold observed speech codes fixed.
+Reverse only the target token IDs of one sentence at a time (7, 8, 9).
+Verify unchanged input rows outside that sentence and drift below 0.0001
+before its first row. Compare the dense CPU distributions over legal
+speech IDs and EOS before penalties and filtering. Sum absolute probability
+differences and divide by two per frame. Average over the last 25, 50 and
+100 speech frames, excluding the final stop decision. This measures
+sensitivity to an artificial perturbation. Never score it as recognition,
+successful sampling replay or a candidate output.
+
 ### Trace the repeated Korean section ending
 
 The four-section probe accepts two verified plans. For the December 18
@@ -730,6 +743,17 @@ of power above 4 kHz within ten percentage points. Match whether both
 phone tracks place a sibilant or affricate within 40 ms. Report this
 joint support separately. Unconfirmed unvoiced regions are acoustic
 comparisons only. Keep unmatched locations in the warning denominator.
+
+To separate level from peak shape, use 480 decoder samples centered on
+each midpoint and its matched control. Compute first differences inside
+each window. Express peak absolute step in dB as the sum of waveform RMS
+in dB, step RMS relative to waveform RMS and peak step relative to step
+RMS. Subtract control values before averaging. For a level-only estimate,
+subtract the pair's waveform RMS difference in dB from the warning peak
+in dB and compare with `20 log10(0.42)`. Keep original gain for all QC.
+Separately compare constrained indices with raw step exceedances across
+the full take. Check that any correction without a raw exceedance
+immediately follows another correction.
 
 Test one strong impulse, a 0.625 ms noise burst and a 2 ms dropout on
 separate decoder copies at each center and matched neighbor. Repeat the

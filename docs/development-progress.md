@@ -18,12 +18,53 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Late Korean text sensitivity and Mandarin peak levels
+
+**Mac only.** [CI passed on `b4f2763e`](https://github.com/PowerBeef/Vocello/actions/runs/50393688939)
+for repository checks and Linux tests. Mac, iOS and website jobs skipped.
+Keep build 37 unpublished and defer device checks until the phone is available.
+The local study `progress-peaks-dec18-01` retained the scripts, hashes and
+outputs. No new generation or product changes. All eight summaries and gates
+matched byte for byte before and after. The three Korean gates still error
+on the long phonesB inputs. All five Mandarin gates remain unassessed.
+
+**Korean.** On the four histories below, changing the order of the last
+sentence's tokens had little effect on late predictions in both flagged
+takes. The preceding text still had a strong effect. Each column shows
+mean [total variation distance](reference/voice-controls.md#compare-korean-section-endings)
+over the last 50 speech frames when changing just that sentence.
+
+| Section | Sentence 7 | Sentence 8 | Sentence 9 |
+| --- | ---: | ---: | ---: |
+| First draw, request 5 | 0.129 | 0.329 | 0.019 |
+| Second draw, request 4 | 0.533 | 0.006 | 0.002 |
+| Separate script, request 2 | 0.020 | 0.035 | 0.545 |
+| Separate script, request 3 | 0.021 | 0.031 | 0.386 |
+
+The same sentence led over 25 frames in each case. At 100 frames the
+first alert shifted slightly toward sentence 7. Both comparison takes
+use a different script. The test cannot establish missing words or a
+cause. Preserve the draw mismatch and refusals. Next, locate where
+progress first slows in the saved histories and compare sentence
+transitions across the complete seed pair before considering any change
+to sampling or stopping.
+
+**Mandarin.** Of 127 and 348 constrained samples, respectively, 126 and
+348 already exceeded the raw step limit. Only one correction followed
+from a previous correction alone. Across 14 of 36 centers with
+[matched neighbors](reference/voice-controls.md#revisit-the-retained-mandarin-warnings),
+all 14 had higher RMS. Mean peak step rose 2.81 dB, comprising 2.30 dB
+of level, 0.16 dB of relative step RMS and 0.35 dB of step crest.
+At the neighbor's level, two of seven peaks in each recording would
+still exceed 0.42. The selection favors high peaks and leaves 22 centers
+unmatched. Keep both warnings and the limiter. Next, compare the four
+remaining peaks with independent intact consonants at similar levels
+before proposing a fix. Audibility remains unknown.
+
 ### December 18, 2026 · Korean progress before stopping and a rejected phase filter
 
 **Continue on the Mac.** Keep 4.0.0 build 37 unpublished. The iPhone
 is unavailable. Leave device probes for the next agreed window.
-Start with the [saved Korean histories](reference/voice-controls.md#compare-korean-section-endings)
-and check how the model uses earlier text as decoding continues.
 Preserve the failed replay and both Mandarin warnings. The diagnostic
 work changed no product code, weights, sampling or Fast QC thresholds.
 
@@ -70,9 +111,8 @@ histories passed strict replay for all 1,914 choices. Neither sensitivity
 check found any visits to the last two sentences in the second alert.
 
 Both affected projects lost their alternate to refusal. The separate
-pair cannot establish causality. Investigate how earlier text remains
-available during long decoding before trying any change to stop
-probabilities. Keep 300 units, the silence refusals and original gates.
+pair cannot establish causality. Keep 300 units, the silence refusals
+and original gates.
 
 **Mandarin.** Reject the [phase-only experiment](reference/voice-controls.md#revisit-the-retained-mandarin-warnings).
 The in-memory comparison and exact replay rejected 7/14 recordings.

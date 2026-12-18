@@ -74,6 +74,8 @@ sourceOfTruth:
   - scripts/qc/impulses.py
   - scripts/qc/impulse_controls.py
   - scripts/qc/impulse_challenge.py
+  - scripts/qc/brief_defects.py
+  - scripts/qc/brief_controls.py
   - scripts/qc/linguistics.py
   - scripts/qc/tone_boundaries.py
   - scripts/qc/speaker_controls.py
@@ -718,6 +720,46 @@ predictor alerts on the entire recording. Read `missingSites`, `overlap`,
 Background alerts are observations on unedited audio with unknown defect
 status. Keep the different edits on one site out of independent sample
 counts. This study never changes the release gate.
+
+### Check brief noise bursts and micro-dropouts
+
+After checking worker ownership on a clean checkout, replay the
+[combined comparison](../../scripts/qc/brief_controls.py) from its
+original receipt. Use `--record` only for a reasoned new measurement
+in a fresh session. Keep the preceding transient receipt and all
+source recordings and caches. The command uses no playback or models.
+
+```sh
+QVOICE_LEAD_ONLY=1 scripts/dev.sh qc controls brief-defects --session dec18-brief-01
+```
+
+The [two interval checks](../../scripts/qc/brief_defects.py) accept
+normalized mono speech at 24 kHz. The burst check compares energy in
+three overlapping bands with 4 ms on **each** side at several window
+lengths. It needs excess in two bands and energy outside the strongest
+four filter outputs. The dropout check looks for 10–144 consecutive
+samples at or below 0.0005 of full scale, with active sound immediately
+before and after. Quiet closures, fades and padding need special care.
+Insufficient context at an edge can hide a defect.
+
+Keep the earlier 304 tests separate from the 30 new scripts, two
+Built-in and one Design per language. The new scripts also have separate
+voiced and loud unvoiced controls selected away from the phone sites.
+Additional edits use Gaussian bursts at 0.10 RMS for 18, 60 and 96 samples,
+a 24-sample silent gap and gaps with a low noise floor for 36 and 96
+samples. The prior edits retain the original waveforms and locations.
+
+Report each group separately. `previous` combines the three existing
+checks and `combined` adds both interval checks. Either can match within
+5 ms. `target` requires the corresponding check. For bursts and gaps
+`localized` requires at least 50% intersection over union of the detected
+and changed intervals. For pulses it keeps the 5 ms predictor rule.
+Keep overlaps, unavailable sites, unchanged edits and observations on
+unedited speech visible. A missing site is the difference between
+`takes` and the count for that planned site. Earlier recordings have
+only phone sites. Do not count nearby edge clicks as accurate gap
+localization or interpret background alerts as confirmed defects.
+The checks are diagnostic and never change synthesis or admission.
 
 ### Check the pitch instruments
 

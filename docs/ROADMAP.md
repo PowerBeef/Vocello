@@ -112,7 +112,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `QC-04` (parked) Lanes on QC v2
 - `QC-06` (parked) Product follow-ups surfaced by QC
 - `QC-08` (parked) In-app Fast QC v9: relative silence, ending fade and loudness
-- `R400-09` (in-flight) Check brief noise bursts and dropouts separately before Mac and iPhone qualification for Vocello 4.0.0 build 37 (also: At the keyboard, iPhone)
+- `R400-09` (in-flight) Distinguish vocal pulses from noise bursts before Mac and iPhone qualification for Vocello 4.0.0 build 37 (also: At the keyboard, iPhone)
 - `RF-06` (parked) characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)
 - `RF-30` (parked) Cross-process History for the app and the CLI
 - `RF-31` (parked) CLI parity record, documentation and qualification
@@ -129,7 +129,7 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: Mac, remotely)
 - `ER-07` (parked) iPhone memory budget from measured limits
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: Mac, remotely)
-- `R400-09` (in-flight) Check brief noise bursts and dropouts separately before Mac and iPhone qualification for Vocello 4.0.0 build 37 (also: Mac, remotely, iPhone)
+- `R400-09` (in-flight) Distinguish vocal pulses from noise bursts before Mac and iPhone qualification for Vocello 4.0.0 build 37 (also: Mac, remotely, iPhone)
 - `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
 
 ### iPhone (35)
@@ -169,7 +169,7 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `ISU-5` (parked) AX-XXXL reachability: cap the tab dock's Dynamic Type growth, restore the switch role and adapt the App Language rows
 - `PA-20` (parked) Accessibility and localization reach every surface (also: Mac, remotely)
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: Mac, remotely)
-- `R400-09` (in-flight) Check brief noise bursts and dropouts separately before Mac and iPhone qualification for Vocello 4.0.0 build 37 (also: Mac, remotely, At the keyboard)
+- `R400-09` (in-flight) Distinguish vocal pulses from noise bursts before Mac and iPhone qualification for Vocello 4.0.0 build 37 (also: Mac, remotely, At the keyboard)
 - `VLR-07` (parked) Complete physical-device closure and publish the privacy-safe report
 
 ## Vocello 4.0: native Metal 4 engine (VocelloMetal4Core) with zero-copy mmap and Mac batching
@@ -182,12 +182,12 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
-| `R400-09` | in-flight | Check brief noise bursts and dropouts separately before Mac and iPhone qualification for Vocello 4.0.0 build 37 | `R400-08` |
+| `R400-09` | in-flight | Distinguish vocal pulses from noise bursts before Mac and iPhone qualification for Vocello 4.0.0 build 37 | `R400-08` |
 
 ### Open items in detail
 
-- **`R400-09`** (in-flight) — Check brief noise bursts and dropouts separately before Mac and iPhone qualification for Vocello 4.0.0 build 37.
-  gate: Confirm removal of the temporary v4.0 branch exception from commit lint, 4.0.0 build 37 in project.yml, release notes in docs/releases/v4.0.0.md and the matching candidateRelease version in the public product facts. Review the [Metal 4 checkpoint](development-progress.md#resume-now). The [preference experiment](reference/qwen3-japanese-follow-up.md) closed with unchanged weights. The [Korean selection study](reference/voice-controls.md#check-new-korean-projects-across-seeds) missed both affected second sections. The 150-unit trial lost a delivery and increased edits. Keep 300 units and review both sections on Mac. Keep automatic replacement off. Require evidence on wording, refusals, voice and pacing before selecting a changed candidate. The [private Chinese filter](reference/voice-controls.md#check-a-chinese-sibilance-warning) left a warning on independent speech. Hold streaming work. Use [prediction](reference/voice-controls.md#check-impulse-detection-on-sharp-consonants) for decoder diagnostics only. The [independent check](reference/voice-controls.md#validate-on-independent-consonants-and-short-defects) missed bursts and gaps. Test separate short defect checks before widening use. Resolve the original warning under the existing promotion contract. Complete deterministic and source-bound checks on Mac and physical iPhone. Require an authorized main push, green CI on the candidate and explicit approval before tagging. Validate promotion evidence for each exact tag before public Mac distribution or iOS App Review.
+- **`R400-09`** (in-flight) — Distinguish vocal pulses from noise bursts before Mac and iPhone qualification for Vocello 4.0.0 build 37.
+  gate: Confirm removal of the temporary v4.0 branch exception from commit lint, 4.0.0 build 37 in project.yml, release notes in docs/releases/v4.0.0.md and the matching candidateRelease version in the public product facts. Review the [Metal 4 checkpoint](development-progress.md#resume-now). The [preference experiment](reference/qwen3-japanese-follow-up.md) closed with unchanged weights. The [Korean selection study](reference/voice-controls.md#check-new-korean-projects-across-seeds) missed both affected second sections. The 150-unit trial lost a delivery and increased edits. Keep 300 units and review both sections on Mac. Keep automatic replacement off. Require evidence on wording, refusals, voice and pacing before selecting a changed candidate. The [private Chinese filter](reference/voice-controls.md#check-a-chinese-sibilance-warning) left a warning on independent speech. Hold streaming work. Use [prediction](reference/voice-controls.md#check-impulse-detection-on-sharp-consonants) for decoder diagnostics only. Keep [brief defect checks](reference/voice-controls.md#check-brief-noise-bursts-and-micro-dropouts) offline. Test voiced pulses and quiet stops on fresh controls before wider use. Resolve the original warning under the existing promotion contract. Complete deterministic and source-bound checks on Mac and physical iPhone. Require an authorized main push, green CI on the candidate and explicit approval before tagging. Validate promotion evidence for each exact tag before public Mac distribution or iOS App Review.
 
 ## Specialist-audit remediation
 

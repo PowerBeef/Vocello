@@ -18,12 +18,53 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Burst and dropout checks remain diagnostic
+
+**Keep automatic decisions unchanged.** The [combined offline check](reference/voice-controls.md#check-brief-noise-bursts-and-micro-dropouts)
+finds more injected defects. It also flags too much unedited speech for
+automatic use. Next test vocal pulses against short broadband noise and
+quiet stop closures against actual dropouts. Freeze any changes before
+using fresh controls. Preserve the Chinese warnings and filter hold,
+Korean 300-unit setting and existing release constraints.
+
+At `ee934857`, private session `dec18-brief-01` took 31 seconds and
+replayed exactly. Its independent set used 20 Built-in and 10 Voice Design
+recordings, 30 distinct texts across ten languages. The two phone tracks
+agreed on nine sibilant or affricate and 13 stop locations. Keep 38 missing
+class locations visible. Each recording also supplied separate voiced and
+loud unvoiced controls. Two of the 82 locations already had nearby burst
+alerts. Exclude all 28 edits there from credit. The remaining 1,120 tests
+reuse 80 locations.
+
+| Defect on independent speech | Previous checks nearby | Combined nearby | Target check localized |
+| --- | ---: | ---: | ---: |
+| Noise bursts | 179/480 | 424/480 | 400/480 |
+| Short dropouts | 105/400 | 356/400 | 347/400 |
+| One- and two-sample pulses | 236/240 | 236/240 | 236/240 |
+
+Nearby means within 5 ms. Localization requires at least 50% interval
+intersection over union for bursts and gaps, or a predictor hit within
+5 ms for pulses. On sibilants only 28/54 bursts localized. On stops
+49/65 dropouts localized. The burst check also flagged 117 regions on
+18 untouched recordings. In a follow-up, 95 alert centers fell in
+periodic voiced frames. The dropout check flagged one original region.
+These alerts have no natural defect or audibility labels.
+
+Separately, the original 304 edits on 40 recordings reproduced all prior
+decisions. Nearby burst detection improved from 37/114 to 111/114 and
+gap detection from 2/76 to 51/76. Pulses stayed at 112/114. The two
+new checks localized 106 bursts and 50 gaps and raised 148 and five
+background alerts respectively. No new speech or modified audio was
+saved. All 70 sources were preserved. Both retained voice matrix reports
+and gates matched exactly (exit 4, `NOT_ASSESSED`). This measures
+signal detection only. It cannot certify pronunciation or naturalness.
+
 ### December 18, 2026 · Independent consonants and brief waveform defects
 
 **Keep the frozen predictor as an extra decoder check for isolated
 impulses.** Retain both existing checks. The predictor missed most longer
-bursts and all injected gaps. Next test separate burst and dropout checks
-on known edits. Keep the Chinese filter on hold, preserve the Fast QC
+bursts and all injected gaps. The comparison above covers those defects
+separately. Keep the Chinese filter on hold, preserve the Fast QC
 warnings and leave Korean at 300 units. No generation or device work.
 
 The [independent challenge](reference/voice-controls.md#validate-on-independent-consonants-and-short-defects)

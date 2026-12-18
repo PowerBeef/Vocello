@@ -1,7 +1,7 @@
 ---
 status: active
 owner: ios
-reviewed: 2026-12-15
+reviewed: 2026-12-18
 summary: iOS physical-device testing — deterministic compile lanes, device preparation, explicit XCUITest lanes (smoke, candidate rows, purchase, control audit, perf), pause and resume, headless diagnostics and retained evidence.
 sourceOfTruth:
   - Tests/VocelloiOSUITests/VocelloiOSSmokeUITests.swift
@@ -47,7 +47,7 @@ results must not block preserving and sharing development work.
 
 These shared sources and assertions cover catalog and delivery-ledger validation, memory policy,
 cancellation semantics, app-support path gating, and privacy-safe diagnostics. Xcode
-27.2 (the pinned CI and local toolchain, DW-04) reports tool-hosted testing as unavailable for physical-device destinations, so the repository
+27.2 (the CI pin since DW-04) reports tool-hosted testing as unavailable for physical-device destinations, so the repository
 does not expose a device execution command for this target. Physical runtime assurance remains in
 the existing headless diagnostics and genuine XCUITest lanes; no Simulator substitute is used.
 

@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-16
+reviewed: 2026-12-18
 summary: The standing macOS release-QA checklist — deterministic gates, the per-candidate smoke step, release-notes and performance-surface obligations, packaging and verification.
 sourceOfTruth:
   - scripts/release.sh
@@ -182,9 +182,10 @@ release-readiness and artifact checks.
    Historically, `v3.1.0` was built on CI with Xcode 26.6 while measured on the benchmark Mac with
    Xcode 27.2 (maintainer decision of 2026-11-15), which required passing
    `create --accept-toolchain-difference "REASON"` so the manifest named the difference and why.
-   Since `DW-04` (2026-11-20), `config/toolchain.json` pins `Xcode 27.2` (`Swift 6.4.2`), matching
-   the local development Mac, so new promotions match toolchains directly (`create` refuses
-   `--accept-toolchain-difference` when no record differs).
+   Before scheduling benchmarks, compare the host reported by `scripts/dev.sh doctor --json`
+   with the release metadata. CI pins Xcode 27.2 and Swift 6.4.2. The December 18 development
+   Mac used Xcode 27.3 and Swift 6.4.4. Use the matching toolchain or obtain explicit
+   maintainer acceptance of the specific difference. The historical exception does not carry forward.
    Dispatch `promote-release.yml` from the tag itself (`gh workflow run promote-release.yml --ref
    <tag> -f tag=<tag>`; any other ref is refused). It runs under the reviewer-gated `release`
    environment, verifies every DMG and installer package the release evidence names (both DMGs and

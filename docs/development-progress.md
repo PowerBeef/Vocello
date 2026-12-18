@@ -18,6 +18,77 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Mac qualification and a Chinese warning
+
+**Next, locate the Chinese Built-in warning before scheduling a broader
+run.** Keep the original seed, model and Fast QC limits. Use the
+[click investigation](reference/voice-controls.md#resolve-conflicting-click-and-pause-reports)
+to check whether an exact decoder replay matches the delivered recording,
+then locate the limited samples against speech and decoder boundaries.
+If the replay does not match, stop attribution there. Leave Korean
+reading progress and internal pauses open at 300 units. A short control
+cannot clear those risks. No new model, threshold, release or device run.
+
+**Local checks on `39719393`.** The promotion contract, 4.0.0 notes and
+version facts agreed on the unpublished candidate (build 37). Commit
+lint allows only main in this checkout. The non-UI Mac check
+`release-readiness-20261218-045138` passed project inputs, app build,
+deterministic tests and crash delta. Python passed 4,015 tests with
+one skip. The core suite reported 2,097 tests with eight skips and the
+runtime suite ran 32, with no failures. The optimized CLI passed its
+version and memory policy checks. This Mac used Xcode 27.3 and Swift
+6.4.4. CI pins 27.2 and 6.4.2. No toolchain exception was granted.
+
+**Scope.** Classifying the committed changes since `v3.2.1` selected
+[seven Mac lanes](reference/quality-promotion.md#capture-after-the-candidate-is-frozen).
+Six historical 4.0 records passed record, lane and required take
+coverage checks. All six belong to other commits. None had a recorded
+compatible trend baseline. Counts refer to the historical runs only.
+
+| Check | Run suffix | Evidence and remaining gap |
+| --- | --- | --- |
+| UI generation | `b34627be` | 29 takes. Schedule first in the attended UI window. |
+| UI performance | `c1e2a145` | 12 scenarios. Repeat on the exact candidate. |
+| Engine | `79535b18` | Six focused takes. The source has changed. |
+| Delivery | `fc2b6a5e` | Five takes. The required paired metric was present. |
+| Retained memory | `f2a59e3d` | 11 takes. Later private run `11e93d6d` also passed on earlier source. |
+| Languages | `edc5cbef` | 23 takes. Two Chinese warning names disallowed. |
+| Model download | — | No 4.0 managed lifecycle receipt. Obtain approval before downloading. |
+
+The earlier language QC run `language-bench-20261210-194513-6818`
+returned strict exit 4 on replay because its scoring identity is stale.
+The Spanish cadence and written output warnings need explicit acceptance
+if present in a promotion record. The Chinese `clicks` and
+`instability-warn` cannot be accepted under the current contract.
+There is no 4.0 tag, release evidence or promotion manifest to validate.
+The last pushed CI result covers `6299ed25` only. Defer exact-source
+measurement to the authorized candidate. Keep the separate Mac smoke,
+attended review and signed CLI checks on the [release checklist](reference/macos-release-qa.md).
+
+**Three local diagnostics.** Compared the two warning cells and a short
+Korean control against the two saved language runs. Verified the full
+fixture plans apart from child IDs, fixed seeds, model integrity digests,
+WAV receipts and Fast QC v10. Each fresh take delivered once. All three
+repeated the December 10 Fast QC decisions and limited-sample counts.
+The PCM differed, so no old recognition scores transfer. The stable and
+development records have incompatible benchmark keys. These observations
+do not establish a performance trend or isolate an engine change.
+
+| Pinned Built-in | 3.2.1 limited samples | Current limited samples | Current clusters | Fast QC |
+| --- | ---: | ---: | ---: | --- |
+| Spanish | 0 | 0 | 0 | Cadence warning |
+| Chinese | 0 | 127 | 15 | Instability warning |
+| Korean | 0 | 8 | 1 | Pass |
+
+On Chinese, 127 of 218,880 samples (0.0580%) exceeded the 0.05%
+warning fraction. No cluster started at low energy. Offline waveform
+checks found no clicks, impulses or cuts on the nine marked WAVs.
+The largest step in the new Chinese WAV fell inside the offline
+detector's loud unvoiced mask. The marked waveform cannot identify
+the original constrained samples. Audibility remains unknown.
+Private replay instructions are in
+`build/private/qc/mac-qualification-39719393-01/RESUME.md`.
+
 ### December 18, 2026 · Reject the 150-unit Korean trial
 
 **Keep the 300-unit default, Fast QC and model weights unchanged.**

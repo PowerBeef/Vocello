@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-15
+reviewed: 2026-12-18
 summary: Codex setup, day-to-day commands, dependency policy, testing, CI, reviewer roles and the separate Antigravity integration.
 sourceOfTruth:
   - scripts/dev.sh
@@ -914,8 +914,8 @@ Never install or change global configuration simply to satisfy a routing table.
 
 When the development host runs a newer Xcode than the exact CI/release pin (`config/toolchain.json`),
 `doctor` reports the mismatch without changing the selected developer directory, and local success does
-not establish pinned-compiler acceptance (New Mac setup, section 1; since `DW-04`, CI and the
-development Mac both pin Xcode 27.2 / Swift 6.4.2 until local Xcode moves ahead again). Release
+not establish pinned-compiler acceptance. CI pins Xcode 27.2 and Swift 6.4.2. Compare the host
+with the [release metadata](quality-promotion.md#what-the-manifest-binds) before measurement. Release
 checks consume exact tools from `config/toolchain.json`. Run `scripts/dev.sh release-tools`
 to verify the dedicated release CLI without changing the normal PATH.
 An ambient newer `gh` is fine for ordinary read-only inspection but cannot qualify a pinned release.

@@ -18,6 +18,67 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Korean progress before stopping and a rejected phase filter
+
+**Next device window.** The [push of 22 commits](https://github.com/PowerBeef/Vocello/actions/runs/50384787755)
+passed `CI required` on `47041ccc`, including Linux tests, Mac
+deterministic tests, synthetic Metal 4 and ThreadSanitizer. Website and
+iOS compile jobs were skipped. Subsequent work is local. No release,
+product, weights, sampling or Fast QC changes.
+
+At `dca8e7e2` the Mac verified the device SDK and signing prerequisites,
+compiled all three iOS UI test bundles and passed 267 host-side logic
+tests. Both CoreDevice checks found the paired iPhone unavailable
+(exit 14). Check
+[wireless connectivity](reference/ios-device-testing.md#wireless-testing-and-benchmarking)
+when it is available, then use the one-take private engine check.
+The [local purchase fixture](reference/ios-device-testing.md#local-storekit-purchase-lane)
+still needs maintainer confirmation of a clean test state after the
+previous transaction failure. No phone install, purchase or restore.
+
+**Korean.** The [second-section trace](reference/voice-controls.md#compare-korean-section-endings)
+at `48c4cebc` reproduced all four original marked waveforms and the
+decoder floats. The model received all the text tokens in both
+alerted sections before it stopped. The five-head attention readout on
+fixed histories shows where the model focused. It cannot prove which
+words were spoken. The 90% crossing requires three consecutive frames.
+
+| Section | Frames | Visits to sentence 8 | Visits to sentence 9 | First sustained 90% crossing | Filtered stop probability |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First draw, request 5 | 593 | 76 | 2 | None | Withheld |
+| Second draw, request 4 | 463 | 0 | 0 | None | 99.63% |
+| Separate script, request 2 | 714 | 54 | 84 | 654 | >99.99% |
+| Same separate script, request 3 | 734 | 66 | 89 | 670 | >99.99% |
+
+The full strict stop replay failed. One of 2,508 draws disagreed
+with the independent CPU calculation. At frame 537 of the first
+recording, two adjacent speech choices were separated by a cumulative
+probability boundary only 3.58 × 10⁻⁸ from the draw. FP32 summation
+order changed the choice. Neither choice was the stop. Keep the
+failure. A separate attention-only calculation found two visits to
+the last sentence at frames 523–524, before that difference. The
+one- and nine-head checks found one and zero visits. The other three
+histories passed strict replay for all 1,914 choices. Neither sensitivity
+check found any visits to the last two sentences in the second alert.
+
+Both affected projects lost their alternate to refusal. The separate
+pair cannot establish causality. Investigate how earlier text remains
+available during long decoding before trying any change to stop
+probabilities. Keep 300 units, the silence refusals and original gates.
+
+**Mandarin.** Reject the [phase-only experiment](reference/voice-controls.md#revisit-the-retained-mandarin-warnings).
+The in-memory comparison and exact replay rejected 7/14 recordings.
+Limited samples rose from 127 to 149 on the original warning and 348
+to 349 on the panel warning. Five recordings gained a total of ten
+unmatched detector alerts. Maximum local high-band change was 0.201 dB
+and maximum loudness change was below 0.003 LU. Two previously detected
+injections overlapped new background responses and could no longer be
+assessed. These are detector results only. No candidate audio was
+exported or scored as fresh speech. Preserve both Mandarin warnings.
+The five Mandarin and three whole-project Korean QC reports and gates
+matched their prior results exactly. See private replay notes in
+`build/private/qc/ko-zh-device-dec18-01/RESUME.md`.
+
 ### December 18, 2026 · Limiter comparison, Korean endings and local qualification
 
 **Keep 4.0.0 build 37 unpublished.** The original Mandarin warning
@@ -64,8 +125,8 @@ two sentences respectively. Edit counts fell by 32 and 50–52 across
 the four comparisons. Verified assembly trimmed only 233 and 1,693
 trailing frames (9.7 and 70.5 ms at 24 kHz), without a fade.
 The alternate seed with identical text and speaker was refused in
-both cases. Trace progress before the stop on the two delivered
-sections only. Neither has a delivered same-script control.
+both cases. The trace above covers both delivered alerts.
+Neither has a delivered same-script control.
 This retrospective agreement uses shared recognition data. It cannot
 verify omissions or support automatic replacement. Keep the 11 internal
 silence failures. All six retained summaries and gates were unchanged.

@@ -366,8 +366,10 @@ pronunciation, identity or delivery. The [follow-up checks](qwen3-preference-pil
 retained 26 potential Built-in reference pairs and no Voice Design
 pairs. The [Japanese enrollment check](qwen3-preference-pilot.md#japanese-enrollment-diagnosis)
 separated two spelling-only matches from two likely changes in
-pronunciation and five disputed cases. Keep the original exclusions.
-These are diagnostic recordings only.
+pronunciation and five disputed cases. The [fresh Japanese study](qwen3-japanese-follow-up.md)
+added four candidates, bringing coverage to 30/90 combinations across
+all ten languages. These are diagnostic recordings only. The
+preference experiment ended without sufficient support for training.
 
 The synthetic optimizer check verifies numerical plumbing. It supplies
 no training speech. Keep the three parents separate. The proposed first

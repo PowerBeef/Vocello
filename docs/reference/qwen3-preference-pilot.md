@@ -35,7 +35,9 @@ found four preferences for an omitted word, conflicting Portuguese
 phone results and no supported Japanese enrollment. The [Japanese
 diagnosis](#japanese-enrollment-diagnosis) found a shared spelling
 difference and two likely changes in the spoken reading. Hold
-training and retain all existing product checks.
+training and retain all existing product checks. The subsequent
+[fresh Japanese study](qwen3-japanese-follow-up.md) added four
+candidate pairs and found one second-take wording gain in 16 pairs.
 
 [Research rationale](qwen3-preference-research.md#proposed-experiment-in-decision-order)
 and [registered diagnostic](../../config/quality-screens.json) apply.
@@ -488,13 +490,9 @@ The original runner did not attest those hashes.
 
 **Decision.** Zero exact pairs does not establish nine faulty readings.
 The spelling difference alone cannot explain seven of the nine cases.
-Keep the original 26 candidates and the Japanese gap.
-For a follow-up, preselect fresh Japanese text with unambiguous
-readings and disjoint probe text. Freeze acceptable readings before
-generation. Test the two suspected errors on distinct sentences with
-the same voices and matched controls. Require a separate clean
-enrollment and two probe matches with no agreed rival. No training,
-text replacement or production retry follows from this study.
+The [fresh study](qwen3-japanese-follow-up.md) preserved these 26
+candidates and all exclusions. It used new Japanese texts, readings
+frozen before generation and two independent probe recordings.
 
 ### Replay the follow-up
 

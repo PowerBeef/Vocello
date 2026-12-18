@@ -18,6 +18,12 @@ sourceOfTruth:
 ---
 # Can Vocello learn from better takes of the same request?
 
+**Decision after the [fresh Japanese follow-up](qwen3-japanese-follow-up.md).**
+Stop the current experiment. Only one of 16 new pairs gave a
+second-take wording gain. Neither suspected pronunciation error
+met the recurrence rule. Keep the deployed weights and avoid
+expanding the draw or introducing a teacher on this evidence.
+
 **Update after phases 1 and 2.** The [two-seed Mac pilot](qwen3-preference-pilot.md)
 found three second-take wording gains in 65 comparable groups and
 no Clone preferences. Control and synthetic reference coverage

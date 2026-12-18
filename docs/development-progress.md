@@ -18,6 +18,23 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 17, 2026 · Fresh Japanese results and preference decision
+
+**Stop the current preference experiment. Keep all three deployed
+models unchanged.** [Fresh Japanese tests](reference/qwen3-japanese-follow-up.md)
+at `acfd5d94` completed in 335 seconds. Neither predicted change met
+the recurrence rule. Nine of 32 primary challenges supported the
+expected reading and 23 remained unresolved. Four new Built-in pairs
+bring diagnostic coverage to 30/90 voice and language combinations
+across all ten languages. The verifiers still agreed on the same
+rival in 5/36 target-absent trials. No Clone quality claim follows.
+
+`dec17-ja-fresh-01` replayed exactly. Six repeats matched PCM.
+Both gates returned 4. The post hoc audit at `949d3461` found one
+second-take wording gain in 16 pairs. No larger draw, training,
+product change or release is justified. Resume the separate fresh
+Korean selection check before broader or wireless testing.
+
 ### December 17, 2026 · Japanese enrollment diagnosis
 
 **Keep the 26 candidates and hold training.** The [Japanese check](reference/qwen3-preference-pilot.md#japanese-enrollment-diagnosis)
@@ -28,11 +45,8 @@ For two others, both ASRs and both phone models favored a different
 reading. One likely lost a syllable and one changed a word. Five
 remain disputed. No scores or product behavior changed.
 
-If expanding, preselect fresh Japanese enrollment and independent
-probe texts. Freeze acceptable readings first. Test the possible
-omission and substitution separately before any broader generation.
-Keep existing exclusions. The separate Korean selection check remains
-open. No iPhone or release work is due for this diagnostic.
+The fresh study above used separate texts and retained the original
+exclusions.
 
 ### December 17, 2026 · Wording, pronunciation, pace and enrollment
 

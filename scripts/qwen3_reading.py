@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import dataclass
 import hashlib
 
 import numpy as np
@@ -50,6 +51,92 @@ def progress(positions: np.ndarray, widths: list[int]) -> dict:
     late = milestones["90"]
     return {"crossings": milestones, "sentenceEntries": entries,
             "framesAfter90": None if late is None else int(positions.size) - late}
+
+
+# Three frames confirm a crossing. The extra two frames matter for prefix decisions.
+_WINDOW = 50  # Four seconds of 12.5 Hz codec frames.
+_MILESTONES = ("25", "50", "75", "90")
+
+
+def _supported(pos: np.ndarray, trailing: bool) -> bool:
+    # Trailing text is initially hidden by the feedback mask. Allow at most
+    # one second of acquisition, never trim a gap at the end.
+    if trailing:
+        observed = np.flatnonzero(np.isfinite(pos))
+        if observed.size:
+            pos = pos[min(12, int(observed[0])):]
+    missing = np.isnan(pos)
+    return bool(pos.size >= 3 and 10 * missing.sum() <= pos.size and not missing[-1]
+                and crossing(missing, 1) is None)
+
+
+def detect_progress(positions: np.ndarray, widths: list[int], *, trailing: bool, finished: bool) -> dict:
+    """Prefix alarms plus separate end-of-history observations. Never decide EOS."""
+    check(type(trailing) is bool and type(finished) is bool, "invalid reading state")
+    timing = progress(positions, widths)
+    holds: dict[str, int | None] = {"before90": None, "from90": None}
+    if len(positions) >= _WINDOW + 2:
+        # A new high needs three successive votes. The value at t uses only
+        # rows t-2 through t. A missing row cannot be a vote or a new high.
+        windows = np.lib.stride_tricks.sliding_window_view
+        floor = windows(positions, 3).min(axis=1)
+        high = np.maximum.accumulate(np.where(np.isnan(floor), -1., floor))
+        spans = windows(high, _WINDOW)
+        valid = np.isfinite(floor)
+        eligible = valid[:len(spans)] & valid[_WINDOW - 1:] & (spans[:, -1] - spans[:, 0] <= 1)
+        late = .9 * (sum(widths) - 1)
+        # Don't use time on opposite sides of the boundary to make a hold.
+        for label, phase in (("before90", spans[:, -1] < late), ("from90", spans[:, 0] >= late)):
+            for start in np.flatnonzero(eligible & phase):
+                end = int(start) + _WINDOW + 1
+                if _supported(positions[start:end + 1], False):
+                    holds[label] = end
+                    break
+    terminal = None
+    if finished and _supported(positions, trailing):
+        terminal = {"unreached90": timing["crossings"]["90"] is None,
+                    "unvisitedSentences": [i for i, value in enumerate(timing["sentenceEntries"]) if value is None]}
+    return {"holdConfirmedAt": holds, "terminal": terminal, "neverGates": True}
+
+
+@dataclass(frozen=True)
+class ReadingSample:
+    """One head selection on one verified conditioning history, with no audio or stop logits."""
+
+    conditioning: str
+    seed: int
+    widths: tuple[int, ...]
+    trailing: bool
+    positions: np.ndarray
+
+
+def matched_delays(sample: ReadingSample, peers: list[ReadingSample]) -> dict:
+    """Use a fixed, independent set of complete seeds. Fail closed on a mixed baseline."""
+    group = [sample, *peers]
+    check(bool(sample.conditioning) and all(
+        (s.conditioning, s.widths, s.trailing) == (sample.conditioning, sample.widths, sample.trailing)
+        and type(s.seed) is int and 0 <= s.seed < 2**64 for s in group)
+        and len({s.seed for s in group}) == len(group), "unmatched or duplicate reading controls")
+    widths = list(sample.widths)
+    times = [progress(s.positions, widths) for s in group]
+    result: dict = {"peers": len(peers), "milestones": None, "neverGates": True}
+    if len(peers) < 3:
+        return {**result, "reason": "insufficientPeers"}
+    if any(not _supported(s.positions, s.trailing) or t["crossings"]["90"] is None
+           or None in t["sentenceEntries"] for s, t in zip(peers, times[1:], strict=True)):
+        return {**result, "reason": "incompletePeer"}
+    milestones = {}
+    for key in _MILESTONES:
+        latest = max(t["crossings"][key] for t in times[1:])
+        # Check after the last on-time onset can be confirmed.
+        decision = latest + max(13, latest // 4) + 2
+        if decision >= len(sample.positions) or not _supported(sample.positions[:decision + 1], sample.trailing):
+            continue
+        threshold = (sum(widths) - 1) * (int(key) / 100)
+        onset = crossing(sample.positions[:decision + 1], threshold)
+        milestones[key] = {"checkedAt": decision, "late": onset is None}
+    result["milestones"] = milestones
+    return result
 
 
 def draw_interval(probabilities: np.ndarray, column: int, uniform: float) -> dict:
@@ -187,7 +274,7 @@ class Reading:
             self.mass[i] = region.sum(axis=1)
             self.winner[i] = region.argmax(axis=1)
 
-    def describe(self, count: int, probe: dict | None = None) -> dict:
+    def positions(self, count: int) -> np.ndarray:
         check(count in (1, 5, 9) and np.all(self.mass <= 1.00001), "incomplete reading")
         mass = self.mass[:count]
         ok = mass >= .01
@@ -195,10 +282,15 @@ class Reading:
         order = np.sort(np.where(ok, self.winner[:count], self.tokens), axis=0)
         j = np.arange(self.frames)
         middle = (order[np.maximum(0, available - 1) // 2, j] + order[available // 2, j]) / 2
-        pos = np.where(available > count // 2, middle, np.nan)
+        return np.where(available > count // 2, middle, np.nan)
+
+    def describe(self, count: int, probe: dict | None = None) -> dict:
+        pos = self.positions(count)
+        mass = self.mass[:count]
         timing = progress(pos, self.widths)
         result = {"meanMass": float(mass.mean(dtype=np.float64)), "missing": int(np.isnan(pos).sum()),
                   "half": timing["crossings"]["50"], "late": timing["crossings"]["90"],
+                  "detector": detect_progress(pos, self.widths, trailing=self.trailing, finished=True),
                   "progress": timing, "visits": visits(pos, self.widths)}
         if probe is not None:
             result["influence"] = responses(pos, self.widths, probe, result["late"])

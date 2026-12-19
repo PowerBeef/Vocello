@@ -16,7 +16,8 @@ from qc.store import Layout  # noqa: E402
 from qwen3_dense import attention  # noqa: E402
 from qwen3_history import EOS, uniforms  # noqa: E402
 from qwen3_reading import (  # noqa: E402
-    HEADS, Reading, crossing, draw_interval, draw_trial, influences, opportunities, progress, responses, sentence_widths, visits,
+    HEADS, Reading, ReadingSample, crossing, detect_progress, draw_interval, draw_trial, influences,
+    matched_delays, opportunities, progress, responses, sentence_widths, visits,
 )
 import qwen3_reference as reference  # noqa: E402
 
@@ -100,6 +101,61 @@ class ReadingTests(unittest.TestCase):
         for invalid in (np.array([]), np.array([np.inf]), np.array([10.5])):
             with self.assertRaises(ValueError):
                 progress(invalid, [11])
+
+    def test_hold_is_a_confirmed_prefix_signal_and_never_straddles_90(self):
+        def assess(x, finished=False):
+            return detect_progress(np.array(x, dtype=float), [11], trailing=False, finished=finished)
+
+        early = [2] * 52
+        self.assertIsNone(assess(early[:-1])["holdConfirmedAt"]["before90"])
+        self.assertEqual(assess(early)["holdConfirmedAt"]["before90"], 51)
+        self.assertIsNone(assess(early)["terminal"])
+        self.assertEqual(assess(early + list(range(3, 11)))["holdConfirmedAt"]["before90"], 51)
+        self.assertEqual(assess([2] * 30 + [9] * 52)["holdConfirmedAt"], {"before90": None, "from90": 81})
+        self.assertIsNone(assess([8] * 26 + [9] * 26)["holdConfirmedAt"]["before90"])
+        self.assertIsNone(assess([2] * 26 + [4] * 26)["holdConfirmedAt"]["before90"])
+        self.assertEqual(assess([2] * 25 + [10, 10] + [2] * 25)["holdConfirmedAt"]["before90"], 51)
+        self.assertTrue(assess(early, True)["terminal"]["unreached90"])
+
+    def test_sparse_or_unfinished_reading_cannot_establish_omissions(self):
+        def result(x, trailing=False):
+            return detect_progress(np.array(x), [3, 4, 4], trailing=trailing, finished=True)
+
+        sparse = result([1.] * 25 + [np.nan] * 3 + [1.] * 25)
+        self.assertIsNone(sparse["terminal"])
+        self.assertIsNone(sparse["holdConfirmedAt"]["before90"])
+        self.assertIsNone(result([np.nan] * 30)["terminal"])
+        self.assertIsNone(result([1.] * 51 + [np.nan])["terminal"])
+        jump = [np.nan] * 8 + [1.] * 4 + [10.] * 4
+        self.assertEqual(result(jump, True)["terminal"], {"unreached90": False, "unvisitedSentences": [1]})
+        self.assertIsNone(result(jump)["terminal"])
+        self.assertIsNone(result([np.nan] * 5 + jump, True)["terminal"])
+
+    def test_deadlines_are_matched_and_do_not_use_future_attention_or_stop(self):
+        def sample(seed, n=4, key="x", extra=()):
+            pos = np.r_[np.repeat(np.arange(11), n), np.asarray(extra, dtype=float)]
+            return ReadingSample(key, seed, (11,), False, pos)
+
+        peers = [sample(seed) for seed in (1, 2, 3)]
+        slow = sample(0, 12)
+        actual = matched_delays(slow, peers)
+        self.assertEqual(actual["milestones"]["25"], {"checkedAt": 27, "late": True})
+        self.assertEqual(actual, matched_delays(sample(0, 12, extra=[np.nan] * 40), peers))
+        self.assertFalse(matched_delays(sample(0), peers)["milestones"]["25"]["late"])
+        for size, expected in [(27, {}), (28, {"25": {"checkedAt": 27, "late": True}})]:
+            prefix = ReadingSample("x", 0, (11,), False, slow.positions[:size])
+            self.assertEqual(matched_delays(prefix, peers)["milestones"], expected)
+        slow.positions[25:28] = 3
+        self.assertFalse(matched_delays(slow, peers)["milestones"]["25"]["late"])
+        slow.positions[25:28] = np.nan
+        self.assertNotIn("25", matched_delays(slow, peers)["milestones"])
+        self.assertIsNone(matched_delays(slow, peers[:2])["milestones"])
+        peers[0].positions[-1] = np.nan
+        self.assertIsNone(matched_delays(slow, peers)["milestones"])
+        for invalid in (sample(0), sample(1), sample(4, key="other")):
+            with self.assertRaises(ValueError):
+                matched_delays(slow, [*peers, invalid])
+        json.dumps(actual, allow_nan=False)
 
     def test_draw_interval_uses_the_first_inclusive_cumulative_boundary(self):
         p = np.zeros(2049)

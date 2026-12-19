@@ -18,7 +18,7 @@ from qc import speech_trace, store, text_influence
 from qwen3_dense import Weights, check
 from qwen3_feedback import measure
 from qwen3_history import compare, read_logits
-from qwen3_reading import Reading, sentence_widths
+from qwen3_reading import Reading, ReadingSample, matched_delays, sentence_widths
 
 
 def pieces(text: str) -> list[str]:
@@ -130,6 +130,7 @@ def analyze(folder: Path, model: Path, requests: list[dict], captured: list[dict
     vocab = TraceTokens(model)
     w = Weights(model / "model.safetensors")
     rows = []
+    samples: dict[int, ReadingSample] = {}
     for i in selected:
         native = captured[i]
         request = requests[i]
@@ -151,6 +152,14 @@ def analyze(folder: Path, model: Path, requests: list[dict], captured: list[dict
                     if reading else None)
         hidden = w.stack(x, observe=observer)[first:]
         logits = w.linear(hidden, "codec_head")
+        if observer is not None:
+            # Bind speaker, language, text and feedback to the actual native prompt.
+            digests = [base64.b64decode(trace[name], validate=True)
+                       for name in ("tokenDigest", "prefillDigest", "trailingDigest")]
+            check(all(len(digest) == 32 for digest in digests), "invalid prompt digest")
+            key = hashlib.sha256(b"".join(digests)).hexdigest()
+            samples[i] = ReadingSample(key, request["seed"], tuple(observer.widths), observer.trailing,
+                                       observer.positions(5))
         result = {}
         for kind in ("fp16", "fp32"):
             baseline, digest = read_logits(folder / "native", i, kind, len(codes))
@@ -173,6 +182,12 @@ def analyze(folder: Path, model: Path, requests: list[dict], captured: list[dict
             result["feedback"] = measure(folder / "native", i, predictor[i], codes, request["seed"],
                                          logits, compute, feedback)
         rows.append({"index": i, "samePublishedIDs": same, "steps": len(logits), **result})
+    if reading:
+        for row in rows:
+            current = samples[row["index"]]
+            peers = [other for other in samples.values()
+                     if other.conditioning == current.conditioning and other is not current]
+            row["reading"]["matchedDelays"] = matched_delays(current, peers)
     return summary(rows)
 
 

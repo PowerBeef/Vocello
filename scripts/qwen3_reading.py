@@ -28,6 +28,40 @@ def crossing(positions: np.ndarray, threshold: float) -> int | None:
     return int(starts[0]) if starts.size else None
 
 
+def progress(positions: np.ndarray, widths: list[int]) -> dict:
+    """Describe sustained text progress, independent of the stop decision or audio quality."""
+    check(positions.ndim == 1 and positions.size > 0 and bool(widths)
+          and all(type(w) is int and w > 0 for w in widths) and sum(widths) > 1
+          and np.all(np.isnan(positions) | ((positions >= 0) & (positions <= sum(widths) - 1))),
+          "invalid progress positions")
+    # A jump can cross several thresholds while skipping an entire sentence.
+    # Require three consecutive visits *inside* each sentence to credit entry.
+    start = 0
+    entries = []
+    for width in widths:
+        inside = (positions >= start) & (positions < start + width)
+        entries.append(crossing(inside, 1))
+        start += width
+    milestones = {str(percent): crossing(positions, (start - 1) * (percent / 100))
+                  for percent in (10, 25, 50, 75, 90)}
+    late = milestones["90"]
+    return {"crossings": milestones, "sentenceEntries": entries,
+            "framesAfter90": None if late is None else int(positions.size) - late}
+
+
+def draw_interval(probabilities: np.ndarray, column: int, uniform: float) -> dict:
+    """Locate a recorded choice under one policy, including when it would no longer be drawn."""
+    check(probabilities.shape == (2049,) and np.isfinite(probabilities).all()
+          and np.all(probabilities >= 0) and abs(float(probabilities.sum(dtype=np.float64)) - 1) < 1e-7
+          and 0 <= column < probabilities.size and 0 < uniform < 1, "invalid categorical interval")
+    cumulative = probabilities.cumsum(dtype=np.float64)
+    left = float(cumulative[column - 1]) if column else 0.0
+    right = float(cumulative[column])
+    # draw() counts entries strictly below the uniform. Left is open, right closed.
+    return {"left": left, "right": right, "mass": float(probabilities[column]),
+            "selected": left < uniform <= right, "margin": float(min(uniform - left, right - uniform))}
+
+
 def visits(positions: np.ndarray, widths: list[int]) -> list[dict]:
     check(positions.ndim == 1 and bool(widths) and min(widths) > 0 and
           np.all(np.isnan(positions) | ((positions >= 0) & (positions < sum(widths)))), "invalid reading range")
@@ -125,11 +159,12 @@ class Reading:
         j = np.arange(self.frames)
         middle = (order[np.maximum(0, available - 1) // 2, j] + order[available // 2, j]) / 2
         pos = np.where(available > count // 2, middle, np.nan)
-        late = crossing(pos, .9 * (self.tokens - 1))
+        timing = progress(pos, self.widths)
         result = {"meanMass": float(mass.mean(dtype=np.float64)), "missing": int(np.isnan(pos).sum()),
-                  "half": crossing(pos, .5 * (self.tokens - 1)), "late": late, "visits": visits(pos, self.widths)}
+                  "half": timing["crossings"]["50"], "late": timing["crossings"]["90"],
+                  "progress": timing, "visits": visits(pos, self.widths)}
         if probe is not None:
-            result["influence"] = responses(pos, self.widths, probe, late)
+            result["influence"] = responses(pos, self.widths, probe, result["late"])
         return result
 
     def report(self, logits: np.ndarray, codes: np.ndarray, seed: int, probe: dict | None = None) -> dict:
@@ -138,11 +173,18 @@ class Reading:
         raw, filtered = distribution(logits, codes)
         check(np.array_equal(draw(filtered, seed), np.append(codes, EOS)), "unreproduced stop history")
         p, u = filtered[:, -1], uniforms(seed, self.frames + 1)
+        # Exclude the terminal EOS. Every remaining observation corresponds to 80 ms.
+        intervals = [draw_interval(row, int(code), float(value))
+                     for row, code, value in zip(filtered[:-1], codes, u[:-1], strict=True)]
+        closest = min(range(self.frames), key=lambda i: intervals[i]["margin"])
+        rarest = min(range(self.frames), key=lambda i: intervals[i]["mass"])
         late = heads["5"]["late"]
         # The last twelve earlier choices could save at most 0.96 s.
         # Exclude them for a separate check of material overruns.
         earlier = opportunities(p[:-13], u[:-13], 0) if self.frames >= 13 else None
         return {"frames": self.frames, "trailing": self.trailing, "heads": heads,
+                "closestBoundary": {"frame": closest, **intervals[closest]},
+                "leastLikelyChoice": {"frame": rarest, **intervals[rarest]},
                 "stop": {"final": float(p[-1]), "finalRaw": float(raw[-1, -1]),
                          "prior": opportunities(p[:-1], u[:-1], 0), "atLeastSecondEarlier": earlier,
                          "fromLate": opportunities(p[late:-1], u[late:-1], late) if late is not None else None}}

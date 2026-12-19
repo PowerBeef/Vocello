@@ -314,6 +314,21 @@ boundary of the verified input. `first`, `endExclusive`, `half` and
 codec time. `missing` counts frames without majority support. Missing
 crossings are null. The final query predicts stop and produces no audio.
 
+`reading.heads["5"].progress` gives the first of three consecutive
+frames reaching 10, 25, 50, 75 or 90 percent of the target token span.
+Multiply frame indices by 0.08 for seconds. A jump may cross several
+thresholds at once. Check `sentenceEntries` separately. Each entry
+needs three consecutive frames inside that sentence. Missing evidence
+breaks a run. A null entry cannot establish an omission.
+`framesAfter90` includes the crossing frame and excludes terminal EOS.
+These attention measurements do not align words or qualify audio.
+
+`reading.closestBoundary` and `reading.leastLikelyChoice` locate the
+speech draws nearest a cumulative probability boundary and with the
+least selected probability mass. Indices are zero-based. These are
+conditional measurements on the recorded history. An unusually small
+interval warrants comparison across precisions, never automatic rejection.
+
 `reading.stop` uses the **native FP16-cache history**. Its independent
 draws must reproduce every recorded first code and the terminal EOS.
 `prior` excludes the terminal draw. `fromLate` starts at the first

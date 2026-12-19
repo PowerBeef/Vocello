@@ -15,7 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from qc.store import Layout  # noqa: E402
 from qwen3_dense import attention  # noqa: E402
 from qwen3_history import EOS  # noqa: E402
-from qwen3_reading import HEADS, Reading, crossing, influences, opportunities, responses, sentence_widths, visits  # noqa: E402
+from qwen3_reading import (  # noqa: E402
+    HEADS, Reading, crossing, draw_interval, influences, opportunities, progress, responses, sentence_widths, visits,
+)
 import qwen3_reference as reference  # noqa: E402
 
 
@@ -49,6 +51,31 @@ class ReadingTests(unittest.TestCase):
         for x in ([-1], [float("inf")], [5]):
             with self.assertRaises(ValueError):
                 visits(np.array(x), [2, 3])
+
+    def test_progress_does_not_credit_skipped_or_interrupted_sentences(self):
+        pos = np.array([0., 0., 1., 4., 4., np.nan, 10., 10., 10., 1.])
+        result = progress(pos, [3, 4, 4])
+        self.assertEqual(result["sentenceEntries"], [0, None, 6])
+        self.assertEqual(result["crossings"], {"10": 2, "25": 6, "50": 6, "75": 6, "90": 6})
+        self.assertEqual(result["framesAfter90"], 4)
+        missing = progress(np.array([9., 10., np.nan, 10.]), [11])
+        self.assertIsNone(missing["framesAfter90"])
+        self.assertEqual(missing["sentenceEntries"], [None])
+        for invalid in (np.array([]), np.array([np.inf]), np.array([10.5])):
+            with self.assertRaises(ValueError):
+                progress(invalid, [11])
+
+    def test_draw_interval_uses_the_first_inclusive_cumulative_boundary(self):
+        p = np.zeros(2049)
+        p[0], p[2], p[-1] = .25, .5, .25
+        self.assertTrue(draw_interval(p, 0, .25)["selected"])
+        self.assertFalse(draw_interval(p, 1, .25)["selected"])
+        self.assertFalse(draw_interval(p, 2, .25)["selected"])
+        self.assertEqual(draw_interval(p, 2, .5)["margin"], .25)
+        self.assertEqual(draw_interval(p, 2, .875)["margin"], -.125)
+        self.assertTrue(draw_interval(p, 2048, .875)["selected"])
+        with self.assertRaises(ValueError):
+            draw_interval(p * 2, 2, .5)
 
     def test_mask_discards_self_and_four_prior_keys_and_does_not_renormalize(self):
         r = Reading(9, 9, [1, 2], True)
@@ -127,6 +154,9 @@ class ReadingTests(unittest.TestCase):
         scores[-1, EOS] = 1000
         codes = np.full(14, 7, dtype=np.int32)
         row = r.report(scores, codes, 29)
+        self.assertLess(row["closestBoundary"]["frame"], 14)
+        self.assertLess(row["leastLikelyChoice"]["frame"], 14)
+        self.assertTrue(row["leastLikelyChoice"]["selected"])
         self.assertEqual(row["stop"]["final"], 1)
         self.assertEqual(row["stop"]["prior"]["supported"], 12)
         self.assertEqual(row["stop"]["fromLate"]["frames"], 12)

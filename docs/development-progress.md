@@ -18,18 +18,38 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### December 18, 2026 · Desktop regression comparison
+### December 18, 2026 · Six desktop audio checks
+
+**Keep R400-09 open and hold publication.** See the
+[six follow-up checks](reference/metal4-mlx-audio-comparison.md#six-follow-up-checks)
+and private study `desktop-resolve-dec18-01`. The native replay at
+`982cc6b1` reproduced 728/728 Mandarin Talker decisions with the
+production cache. Frame 11 changed with tiny shifts in cumulative
+probability. Its role in the long reading remains unproven. The
+offline progress checks at `75b96715` distinguish slow reading from
+missing sentence visits. Production code is unchanged from `28ee034a`.
+
+On 30 other calibration texts in all ten languages, both recognizers
+were exact under v4 on 38/49 released and 32/49 candidate takes.
+Both control gates returned 4 (`NOT_ASSESSED`). Keep the missing Korean
+transcript-backed Clone slot on both arms. Investigate the new German
+Built-in severe result separately from the earlier merge. Compare
+Japanese audio-only Clone with the transcript-backed route and keep
+the Korean Design pacing cases. French cross-language Clone endings
+scored lower on both verifiers even after adjusting the window for
+quiet. Word-matched endings remain unavailable. Original Mandarin
+warnings and all desktop gates below still stand. No iPhone needed.
+
+### December 18, 2026 · Initial desktop regression comparison
 
 **Keep R400-09 on hold for publication.** [MLX and Metal 4 comparison](reference/metal4-mlx-audio-comparison.md)
 at `28ee034a` added four paired seeds on each of seven previously
 examined requests. Both recognizers were exact together on 23/28
 released takes and 17/28 candidate takes. No general parity claim.
 
-**Start with the saved Mandarin traces.** The 32.32 s reading versus
-6.56 s on MLX slowed throughout the text. Verify the native score
-boundary at step 11 against the independent CPU mismatch. Keep the
-separate waveform blocker below. CPU FP32 reproduced all 127 original
-slew positions. Preserve the limiter, seeds, refusals and both warnings.
+The Mandarin 32.32 s reading versus 6.56 s on MLX slowed throughout
+the text. CPU FP32 reproduced all 127 original slew positions.
+Preserve the limiter, seeds, refusals and both warnings.
 The private study `engine-cause-dec18-02` contains the analysis manifest
 and links to the native capture `dec18-zh-progress-02`. No new iPhone
 work or sample changes. Follow the desktop gates below.
@@ -74,9 +94,9 @@ repeated. Across eight French Clone pairs, mean reference cosine
 similarity changed by +0.0016 and worst-window similarity by −0.0057.
 The largest individual whole-take loss was 0.146 on a cross-language
 case. Both versions had 3/4 severe cross-language and 0/4 severe
-same-language readings. No paired late-window evidence. The two original
-Japanese draws were severe only on Metal. These selected cases cannot
-estimate incidence. Keep the wider replication separate.
+same-language readings. This initial study lacked paired ending windows.
+The two original Japanese draws were severe only on Metal. These selected
+cases cannot estimate incidence. Keep the wider replication separate.
 
 **SwiftUI.** All runs below used the Mac. IDs are the suffix of
 `macos-xcui-<lane>-20261218-`. At `c6e4b060`, benchmark

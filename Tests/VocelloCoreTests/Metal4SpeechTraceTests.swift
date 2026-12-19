@@ -544,7 +544,7 @@ private extension Metal4SpeechEngineActor {
                     try bytes.write(to: folder.appendingPathComponent("\(name)-\(index).f32"), options: .withoutOverwriting)
                 }
             }
-            if plan.sibilanceTrial == true || plan.mode == .design {
+            if plan.sibilanceTrial == true || plan.mode == .design || plan.drawTrial != nil {
                 // Retain the shared input for independent replay and impulse controls.
                 let floats = original.withBufferPointer { unsafe Data(buffer: $0) }
                 try floats.write(to: folder.appendingPathComponent("original-\(index).f32"), options: .withoutOverwriting)
@@ -585,6 +585,8 @@ private extension Metal4SpeechEngineActor {
             else { throw SpeechTrace.Failure.invalidReplay }
             let counts = zip([0] + branch.frameEnds, branch.frameEnds).map { ($1 - $0) * 1_920 }
             let url = folder.appendingPathComponent("branch-\(slot).wav")
+            let raw = samples.withBufferPointer { unsafe Data(buffer: $0) }
+            try raw.write(to: folder.appendingPathComponent("branch-\(slot).f32"), options: .withoutOverwriting)
             let limits = try SpeechTrace.writePCM(samples, counts: counts, to: url)
             let marked = folder.appendingPathComponent("branch-marked-\(slot).wav")
             try FileManager.default.copyItem(at: url, to: marked)

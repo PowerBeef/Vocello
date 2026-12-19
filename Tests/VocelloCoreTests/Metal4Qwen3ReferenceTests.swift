@@ -24,6 +24,13 @@ extension Metal4HostIntegrationTests {
         XCTAssertTrue(supports(valid))
         XCTAssertFalse(supports(valid, sources: 2))
         XCTAssertFalse(supports(valid, trial: true))
+        let trial = SpeechTrace.DrawTrial(
+            step: 11, original: 1, controlDigest: Data(repeating: 0, count: 32),
+            alternatives: [.init(code: 2, key: 5)]
+        )
+        XCTAssertFalse(QwenReferencePlan.supportsHistory(
+            .init(schemaVersion: 1, takes: valid, sibilanceTrial: nil, drawTrial: trial), sources: 1
+        ))
         XCTAssertFalse(supports(first))
         for other in [take(1), take(4, "japanese"), take(4, long: true),
                       take(4, speaker: "other"), take(4, text: "other"), take(4, streaming: false)] {
@@ -100,7 +107,8 @@ private struct QwenReferencePlan: Decodable {
 
     static func supportsHistory(_ plan: SpeechTrace.Plan, sources: Int) -> Bool {
         let takes = plan.takes
-        guard plan.schemaVersion == 1, plan.sibilanceTrial != true, [4, 23].contains(takes.count), takes.allSatisfy({
+        guard plan.schemaVersion == 1, plan.drawTrial == nil, plan.sibilanceTrial != true,
+              [4, 23].contains(takes.count), takes.allSatisfy({
             $0.hasSupportedContext && !$0.speaker.isEmpty && !$0.text.isEmpty && $0.text.utf8.count <= 2_048
         }) else { return false }
         guard let control = takes.first(where: { $0.language == "chinese" }) else { return true }

@@ -73,8 +73,12 @@ def distribution(logits: np.ndarray, codes: np.ndarray) -> tuple[np.ndarray, np.
     return raw, softmax(values.astype(np.float64))
 
 
+def uniform_draw(seed: int, step: int) -> float:
+    return (float(philox(seed, step) >> 9) + .5) / 8388608
+
+
 def uniforms(seed: int, count: int) -> np.ndarray:
-    return np.array([(float(philox(seed, i) >> 9) + .5) / 8388608 for i in range(count)])
+    return np.array([uniform_draw(seed, i) for i in range(count)])
 
 
 def draw(probabilities: np.ndarray, seed: int) -> np.ndarray:

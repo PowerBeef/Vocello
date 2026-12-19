@@ -31,6 +31,10 @@ where the extra time or waveform change occurs. **We have yet to isolate
 an implementation change that systematically increases the failure rate.**
 Changing a random draw can expose a difficult reading in either direction.
 
+A [controlled intervention](#mandarin-frame-11-intervention) isolated
+one choice that affected both duration and transcription on that
+Mandarin recording. Both alternative readings still warned.
+
 The [six follow-up checks](#six-follow-up-checks) explain the Mandarin
 replay discrepancy at frame 11. On 49 further paired requests,
 both recognizers were exact under the benchmark metric on 38 released
@@ -262,7 +266,8 @@ do not explain these matched positions or the verified frame counts.
 
 The desktop follow-up used the same production sources as `28ee034a`.
 Only tests, offline analysis and documentation changed. The first discrepancy now has
-a numerical explanation. The cause of the long reading remains open.
+a numerical explanation. The [later intervention](#mandarin-frame-11-intervention) tests its
+effect on the rest of the reading.
 
 ### 1. Mandarin frame 11
 
@@ -490,24 +495,171 @@ result requires at least 50% errors from each recognizer.
   accuracy or emotion adherence. The draws share texts, profiles and
   seeds. They do not estimate a population failure rate.
 
-## What would justify changing the engine
+## Controlled follow-up on five open cases
 
-Keep desktop publication on hold. First isolate the German Built-in
-case with paired seeds, language attribution and aligned phones.
-Keep the earlier German merge separate. Test Japanese audio-only Clone
-against its transcript-backed control for reference speech carryover
-and excess words. Keep the Mandarin warning cases and Korean pacing
-checks in the comparison. For cross-language Clone prioritize
-matched intelligible speech before interpreting end-window identity.
+These are targeted development checks. Keep the original failures.
+The additional CLI pairs used the verified signed 3.2.1 payload and
+optimized builds with unchanged production sources. The request set
+and new seeds were fixed before scoring. German, Japanese and Korean CLI
+pairs used `0d9a033c`. The Mandarin test harness was added in `dcdfdfa5`.
+Exact and severe below use the same two recognizers and v4 language
+metric as the preceding panel. Each row is a small selected sample.
 
-For causal attribution, a controlled branch from the same verified
-prefix at frame 11 would test whether that decision changes the rest
-of the reading. It would require an experimental harness and separate
-outcomes. Preserve the original draws. The [long-form attention study](https://arxiv.org/abs/2609.16989)
-uses a different workload and cannot validate a new stop rule here.
-Require the registered RF-57 screen and a self-test noise floor before
-any sample-altering production change. The diagnostic panel cannot
-replace either requirement.
+### German Built-in
+
+The severe result did **not** recur on any of four new paired seeds
+with the same speaker and text. All four Metal takes were exact on
+both recognizers. Two of the four MLX takes were exact. Both
+recognizers identified German on all eight. Including the original
+draw gives four exact and one severe outcome on Metal versus two
+exact and zero severe outcomes on MLX.
+
+Changing only the speaker to a second Built-in voice on the first two
+new seeds produced two severe MLX readings. Metal produced one exact
+reading and one with split language identification. The first speaker
+was exact on both engines at those same two seeds. This rules out a
+reproducible failure of the text on every Metal draw. It does not
+explain the original severe result or justify replacing the voice.
+Keep this text separate from the earlier word-boundary case.
+
+### Japanese Clone
+
+The audio and transcript routes shared the same synthetic reference,
+target, language hint and numeric seed. Three new paired seeds plus
+the original yielded the following results.
+
+| Route | Severe MLX | Severe Metal | Median reference cosine, MLX → Metal |
+| --- | ---: | ---: | ---: |
+| Audio only | 2/4 | 2/4 | 0.788 → 0.765 |
+| Transcript-backed | 0/4 | 0/4 | 0.808 → 0.804 |
+
+The same two seeds produced severe outcomes on both engines. On the
+new severe pair, both phone error rates exceeded 60% on both versions.
+Providing the transcript held both recognition error rates below 9%
+on every draw. Only one of those eight transcript-backed readings was
+exact on both recognizers. The two recognizers agreed on 15 six-unit
+phrases unique to the reference. None appeared in both transcripts of
+a target output. This weakens the case for literal reference copying
+and leaves shorter or poorly recognized carryover unresolved.
+
+The useful intervention here is the existing transcript-backed route
+when the correct reference text is available. Keep explicit audio-only
+selection and its original results. Do not fabricate missing transcripts
+or switch routes silently. Other voices and passages still need checks.
+
+### Mandarin frame 11 intervention
+
+**One Talker choice changed the later timing and recognized words in
+this recording.** Both alternatives ended sooner and removed the two
+shared character errors. Both still had abnormal pauses.
+
+We selected every distinct alternate speech code predicted at step 11
+by the earlier CPU and native FP32 comparisons. A new
+[test-only replay](../../Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift)
+first reproduced all 404 original groups, the original chunk boundaries
+and stop through the experimental loop. The regular synthesis matched
+the saved CLI marked PCM. The original request seed remained unchanged.
+A separate draw key forced the chosen Talker code at that step alone.
+Every earlier group was identical. The predictor and all later Talker
+draws kept the original random streams. After the change all 15 residual
+books and subsequent speech could evolve freely.
+
+| Outcome | Original | Code from rounded-cache CPU | Code from native FP32 and dense FP32 |
+| --- | ---: | ---: | ---: |
+| Speech groups before EOS | 404 | 218 | 277 |
+| Duration | 32.32 s | 17.44 s | 22.16 s |
+| Total time below −55 dBFS in 10 ms windows | 14.81 s | 6.99 s | 9.14 s |
+| Whisper middle unit end | 16.38 s | 9.30 s | 11.02 s |
+| Whisper final unit end | 32.14 s | 17.28 s | 21.96 s |
+| Character edits per 27 expected, Qwen / Whisper | 2 / 2 | 0 / 0 | 0 / 0 |
+| Whole recording cosine to the original, ReDimNet | 1.000 | 0.857 | 0.889 |
+| Fast QC | Passed | Slow rate and excess pauses | Slow rate and 1,267 ms dropout |
+
+The marked original passed Fast QC despite the slowdown and two errors.
+Fast QC and the offline −55 dBFS measure use different silence criteria.
+The diagnostic controls support a causal effect **on this one fixed
+history**. They do not identify an engine-wide reason for the failure.
+Both alternatives are still far longer than the released 6.56 s
+reading. Changing an entire cache to FP32 could also alter earlier
+residual codes. This test changes only the choice at frame 11. Do not
+promote either intervention, replace the seed or relax Fast QC.
+
+### Korean Design pacing
+
+Two new seeds per instruction plus the original give three pairs per
+pitch instruction on one text. Five of six Metal and all six MLX
+readings were exact. One Metal reading had one edit on one recognizer.
+The original 14.08 s low-pitch result did not repeat on the two new
+Metal seeds. The high-pitch instruction was longer on Metal in all
+three comparisons.
+
+| Median over three seeds, 3.2.1 → Metal | Total duration | Below −55 dBFS | Remaining time |
+| --- | ---: | ---: | ---: |
+| Lower pitch | 7.84 → 8.32 s | 2.48 → 4.16 s | 4.28 → 4.16 s |
+| Higher pitch | 7.04 → 9.84 s | 1.56 → 2.35 s | 4.80 → 7.49 s |
+
+Each column uses its own median. Above-threshold time can include
+noise and breaths. These short controls do not qualify long-form
+endings. The two new seed pairs included one released dropout warning
+and two candidate cadence warnings. One of those candidate takes
+also had a click warning with 400 constrained samples in eight groups.
+No clipping or low-energy click groups were reported. Keep this case
+for pre-limiter replay. Marked audio alone cannot determine which
+consonants or waveform defects led to the warning.
+
+### French Clone endings on independent targets
+
+The new CLI comparison covered all eight French reuse rows of the
+synthetic calibration panel at `dcdfdfa5`. Each of two profiles
+contributed a target passage with one fixed new seed. Each passage
+used French and English references, with and without their transcripts.
+The same reference recording was used for each route pair. The
+reference language contrast also changes the recording and script.
+
+Both recognizers were exact on six of eight recordings per engine.
+The two cross-language transcript-backed requests were the exceptions
+on both versions. No pair met the dual severe definition. No Fast QC
+warnings occurred. Each take scored closer to the intended reference
+than either reference from the other profile on both speaker models.
+The eight pairs share two profiles and two texts.
+
+| Mean cross-language similarity, four pairs | 3.2.1 | Metal 4 | Lower on Metal |
+| --- | ---: | ---: | ---: |
+| ReDimNet, whole | 0.638 | 0.641 | 2/4 |
+| WeSpeaker, whole | 0.649 | 0.667 | 2/4 |
+| ReDimNet, last 1.5 s ending at activity | 0.625 | 0.597 | 3/4 |
+| WeSpeaker, last 1.5 s ending at activity | 0.655 | 0.639 | 3/4 |
+
+The ending window used the same three consecutive 10 ms windows at
+or above −40 dBFS as the earlier sensitivity check. Only three pairs
+qualified for a comparison on identical final words. The sole
+cross-language pair with that support covered the same four words for
+at least 1.5 s on each side. ReDimNet went from 0.589 to 0.623 and
+WeSpeaker from 0.628 to 0.571. Their disagreement leaves perceptual
+drift unresolved. Do not extrapolate the improved Japanese reading
+with a transcript into a general Clone policy.
+
+### What to test before changing the engine
+
+1. Preserve the original Mandarin warnings. Include the new Korean
+   click case in a pre-limiter comparison against intact, level-matched
+   consonants. Diagnose the high-pitch timing separately from silence.
+2. Use early progress and local timing as diagnostic signals on
+   additional slow and ordinary readings. A rare draw alone is
+   insufficient to trigger rejection or resampling. The
+   [long-form attention study](https://arxiv.org/abs/2609.16989)
+   uses a different workload and cannot validate a new stop rule here.
+3. For Clone, compare more intelligible final phrases across profiles
+   before attributing identity loss to the engine. Keep both routes,
+   both speaker models and language checks. Keep the severe German
+   control in the regression set.
+
+The four CLI studies generated 48 files plus a native control and two
+experimental continuations. All nine offline runs completed with
+current scoring identities, zero runner failures and gate exit **4,
+NOT_ASSESSED**. The control lane's detected-defect result cannot clear
+release coverage. No human listening occurred. Keep RF-57 and the
+self-test noise floor as prerequisites for production sample changes.
 
 ## Evidence boundaries
 
@@ -527,3 +679,15 @@ test `mac-core-20261218-205044-hWhjF3eB`. The two offline run IDs are
 `voice-matrix-20261219-020926-17af` for 3.2.1 and
 `voice-matrix-20261219-021241-e846` for the candidate. All audio
 was synthetic. No listening judgments were collected.
+
+The controlled follow-up is `desktop-isolate-dec18-01`. The Mandarin
+fixture `dec18-zh-branch-01` used `mac-core-20261218-213826-fUoYmnuR`.
+The offline reports share the prefix `voice-matrix-20261219-`.
+
+| Study | Released suffix | Candidate suffix |
+| --- | --- | --- |
+| German | `023005-0472` | `023042-52d4` |
+| Japanese | `023145-d910` | `023225-8694` |
+| Korean | `023432-adf9` | `023510-9cd3` |
+| French | `024413-6a48` | `024453-0b31` |
+| Mandarin intervention | No MLX intervention | `024143-324d` |

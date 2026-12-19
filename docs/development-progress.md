@@ -18,6 +18,31 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Controlled desktop follow-up
+
+**Hold publication under R400-09.** [Results and remaining decisions](reference/metal4-mlx-audio-comparison.md#controlled-follow-up-on-five-open-cases)
+come from private study `desktop-isolate-dec18-01` and the native
+fixture `dec18-zh-branch-01`. Production sources remain identical to
+`28ee034a`. At `dcdfdfa5` the test-only loop reproduced the full
+Mandarin control. Changing only the Talker draw at frame 11 brought
+32.32 s down to 17.44 or 22.16 s. Both removed two character errors
+and both still warned. No precision or sampling change justified.
+
+The severe German Built-in reading did not recur on four new seeds
+with the same speaker. Japanese audio-only Clone was severe on two
+of four seeds with each version versus none with the same reference
+and its transcript. High-pitch Korean Design ran longer on Metal for
+all three paired seeds. Keep the new Korean click warning, original
+Mandarin warnings and the desktop gates below. No iPhone needed.
+
+The new French cross-language comparison again showed lower mean
+similarity on activity-aligned endings. Only one pair had verified
+matching last words. The two verifiers disagreed on that pair.
+All nine offline gates returned 4 (`NOT_ASSESSED`). Next compare the
+retained warnings before limiting and check pacing independently.
+Use the [test-only intervention procedure](reference/testing-runbook.md#isolate-one-mandarin-talker-choice)
+for fixed-prefix work. No request to push or release.
+
 ### December 18, 2026 · Six desktop audio checks
 
 **Keep R400-09 open and hold publication.** See the
@@ -25,7 +50,7 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 and private study `desktop-resolve-dec18-01`. The native replay at
 `982cc6b1` reproduced 728/728 Mandarin Talker decisions with the
 production cache. Frame 11 changed with tiny shifts in cumulative
-probability. Its role in the long reading remains unproven. The
+probability. The later intervention above tested its effect. The
 offline progress checks at `75b96715` distinguish slow reading from
 missing sentence visits. Production code is unchanged from `28ee034a`.
 

@@ -228,6 +228,31 @@ Only review aggregate results. Keep vectors, trace inputs and WAVs private.
 The diagnostic uses already-quantized weights. It cannot certify the original
 unquantized model, stochastic sampling, an assembled project or a physical phone.
 
+### Isolate one Mandarin Talker choice
+
+Use this only for a previously verified single streaming Mandarin
+Built-in trace. In a new private speech fixture, supply the original
+take and seed, schema version 2 and a single `drawTrial` object.
+Use `qwen3_reading.draw_trial` with the complete recorded 16-book array,
+seed, zero-based frame, the filtered native probability row in code
+order and one to three distinct alternate speech codes observed in
+fixed-prefix comparisons. Freeze that selection before synthesis.
+The helper rejects missing support and stops after 500,000 candidate
+keys per alternative. It searches for an interior draw without
+generating speech. The resulting keys affect only that frame in
+the test-only loop. Never put them into product requests.
+
+Run the optimized `Metal4HostIntegrationTests/testMetal4SpeechTraceWithLocalFixture`
+via the usual isolated speech fixture lane. Keep the control, all
+continuations and all warnings. Require the completed native receipt,
+plan hash and original marked PCM digest. The harness verifies the
+control code digest, a full unchanged-key replay including EOS and
+chunk boundaries, every prefix code and the selected Talker code.
+A capped continuation records `stopped = false`. Check marked audio,
+Fast QC and independent recognition separately. The private fixture
+adapter and [observed results](metal4-mlx-audio-comparison.md#mandarin-frame-11-intervention)
+are distinct from the regular reference CLI and release gates.
+
 ### Repeat only the CPU checks
 
 After the same lead-only checks, use `--replay` with the original run

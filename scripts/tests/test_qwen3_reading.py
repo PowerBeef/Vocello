@@ -14,9 +14,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from qc.store import Layout  # noqa: E402
 from qwen3_dense import attention  # noqa: E402
-from qwen3_history import EOS  # noqa: E402
+from qwen3_history import EOS, uniforms  # noqa: E402
 from qwen3_reading import (  # noqa: E402
-    HEADS, Reading, crossing, draw_interval, influences, opportunities, progress, responses, sentence_widths, visits,
+    HEADS, Reading, crossing, draw_interval, draw_trial, influences, opportunities, progress, responses, sentence_widths, visits,
 )
 import qwen3_reference as reference  # noqa: E402
 
@@ -32,6 +32,42 @@ def matrices_for(r: Reading) -> dict[int, np.ndarray]:
 
 
 class ReadingTests(unittest.TestCase):
+    def test_draw_trial_binds_all_books_and_selects_only_interior_draws(self):
+        history = np.arange(64, dtype=np.int32).reshape(4, 16)
+        seed, step = 17, 2
+        p = np.zeros(2049)
+        p[[32, 33, 34]] = [.25, .5, .25]
+        observed = int(np.searchsorted(p.cumsum(), uniforms(seed, step + 1)[step]))
+        history[step, 0] = observed
+        others = sorted({32, 33, 34} - {observed})
+        result = draw_trial(history, seed, step, p, others[::-1])
+        self.assertEqual(result, draw_trial(history.astype(">i8"), seed, step, p, others))
+        self.assertEqual(result["original"], observed)
+        self.assertEqual(result["step"], step)
+        self.assertEqual([r["code"] for r in result["alternatives"]], others)
+        for entry in result["alternatives"]:
+            self.assertNotEqual(entry["key"], seed)
+            u = float(uniforms(entry["key"], step + 1)[step])
+            interval = draw_interval(p, entry["code"], u)
+            self.assertGreater(interval["margin"], interval["mass"] / 4)
+        history[-1, -1] += 1
+        self.assertNotEqual(draw_trial(history, seed, step, p, others)["controlDigest"], result["controlDigest"])
+
+    def test_draw_trial_rejects_mismatched_history_and_unsupported_alternatives(self):
+        history = np.zeros((3, 16), np.int32)
+        p = np.zeros(2049)
+        p[0] = 1
+        with self.assertRaises(ValueError):
+            draw_trial(history, 0, 2, p, [True])
+        for args in (
+            (history, 0, 2, p, []), (history, 0, 2, p, [0]), (history, 0, 2, p, [1]),
+            (history, 0, 2, p, [2048]), (history, 0, 2, p, [1, 1]),
+            (history, 0, 3, p, [1]), (history, 0, 1, p, [1]), (history + 1, 0, 2, p, [0]),
+            (history[:, :15], 0, 2, p, [1]), (history, -1, 2, p, [1]),
+        ):
+            with self.assertRaises(ValueError):
+                draw_trial(*args)
+
     def test_full_utf8_boundaries_and_leading_space(self):
         a, b = chr(0x3042), chr(0xd55c)
         self.assertEqual(sentence_widths([a + ".", " " + b], [1, 2, 1, 2, 2]), [3, 2])

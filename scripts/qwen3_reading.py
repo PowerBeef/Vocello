@@ -1,11 +1,14 @@
 """Exploratory readout of fixed prefixes. Never score a take, move a stop or change the sampler."""
 from __future__ import annotations
 
+import base64
+import hashlib
+
 import numpy as np
 
 from qc import multimodal, store, text_influence
 from qwen3_dense import check
-from qwen3_history import EOS, distribution, draw, uniforms
+from qwen3_history import EOS, distribution, draw, uniform_draw, uniforms
 
 # Frozen on four other Japanese texts. Order matters for the sensitivity checks.
 HEADS = ((3, 0), (3, 1), (3, 13), (3, 12), (1, 5), (18, 2), (2, 11), (17, 9), (14, 14))
@@ -60,6 +63,40 @@ def draw_interval(probabilities: np.ndarray, column: int, uniform: float) -> dic
     # draw() counts entries strictly below the uniform. Left is open, right closed.
     return {"left": left, "right": right, "mass": float(probabilities[column]),
             "selected": left < uniform <= right, "margin": float(min(uniform - left, right - uniform))}
+
+
+def draw_trial(codes: np.ndarray, seed: int, step: int, probabilities: np.ndarray, replacements: list[int]) -> dict:
+    """Build only the private XCTest intervention. Never change a generation request's seed.
+
+    Supply the filtered native Talker distribution at the selected frame, and the distinct
+    alternative speech codes observed when replaying the same prefix with other arithmetic.
+    Use a separate key only for that frame, well inside the desired interval. The native
+    fixture verifies the full control, the prefix and the actual selection independently.
+    """
+    check(codes.ndim == 2 and codes.shape[1] == 16 and codes.dtype.kind in "iu"
+          and type(step) is int and 2 <= step < len(codes) <= 2048
+          and type(seed) is int and 0 <= seed < 2**64 and bool(np.all((codes >= 0) & (codes < 2048))),
+          "invalid trial history")
+    original = int(codes[step, 0])
+    check(1 <= len(replacements) <= 3 and all(type(c) is int and 0 <= c < 2048 and c != original
+                                            for c in replacements)
+          and len(set(replacements)) == len(replacements), "invalid replacement codes")
+    uniform = uniform_draw(seed, step)
+    check(draw_interval(probabilities, original, uniform)["selected"], "original choice does not replay")
+    alternatives = []
+    for code in sorted(replacements):
+        bounds = draw_interval(probabilities, code, uniform)
+        check(bounds["mass"] > 0, "replacement outside native support")
+        middle = (bounds["left"] + bounds["right"]) / 2
+        quarter = bounds["mass"] / 4
+        # Bounded diagnostic key search. Do not substitute another code if this fails.
+        key = next((i for i in range(500_000) if i != seed
+                    and abs(uniform_draw(i, step) - middle) < quarter), None)
+        check(key is not None, "no interior draw found for this intervention")
+        alternatives.append({"code": code, "key": key})
+    digest = hashlib.sha256(codes.astype("<i4").tobytes()).digest()
+    return {"step": step, "original": original, "controlDigest": base64.b64encode(digest).decode("ascii"),
+            "alternatives": alternatives}
 
 
 def visits(positions: np.ndarray, widths: list[int]) -> list[dict]:

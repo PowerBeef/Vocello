@@ -9,6 +9,30 @@ import VocelloSharedPolicies
 /// Synthetic conditioning and optional local generated-code replay. scripts/qwen3_reference.py checks the recorded
 /// values against a dense CPU calculation with the same installed artifacts.
 extension Metal4HostIntegrationTests {
+    func testMandarinHistoryRequiresOneFourSeedSingleTakeFixture() {
+        func take(_ seed: UInt64, _ language: String = "chinese", long: Bool = false,
+                  speaker: String = "fixture", text: String = "test", streaming: Bool = true) -> SpeechTrace.Input {
+            .init(text: text, language: language, speaker: speaker, seed: seed, streaming: streaming, longForm: long)
+        }
+        func supports(_ takes: [SpeechTrace.Input], sources: Int = 1, trial: Bool? = nil) -> Bool {
+            QwenReferencePlan.supportsHistory(
+                .init(schemaVersion: 1, takes: takes, sibilanceTrial: trial), sources: sources
+            )
+        }
+        let first = [take(1), take(2), take(3)]
+        let valid = first + [take(4)]
+        XCTAssertTrue(supports(valid))
+        XCTAssertFalse(supports(valid, sources: 2))
+        XCTAssertFalse(supports(valid, trial: true))
+        XCTAssertFalse(supports(first))
+        for other in [take(1), take(4, "japanese"), take(4, long: true),
+                      take(4, speaker: "other"), take(4, text: "other"), take(4, streaming: false)] {
+            XCTAssertFalse(supports(first + [other]))
+        }
+        let previous = [take(1, "korean", long: true)] + Array(repeating: take(2, "japanese"), count: 22)
+        XCTAssertTrue(supports(previous, sources: 2))
+    }
+
     func testMetal4Qwen3ReferenceWithLocalFixture() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let path = env["VOCELLO_TEST_BENCH_FIXTURE"] else {
@@ -74,6 +98,21 @@ private struct QwenReferencePlan: Decodable {
     let decoderContext: Bool?
     let predictorHistory: Bool?
 
+    static func supportsHistory(_ plan: SpeechTrace.Plan, sources: Int) -> Bool {
+        let takes = plan.takes
+        guard plan.schemaVersion == 1, plan.sibilanceTrial != true, [4, 23].contains(takes.count), takes.allSatisfy({
+            $0.hasSupportedContext && !$0.speaker.isEmpty && !$0.text.isEmpty && $0.text.utf8.count <= 2_048
+        }) else { return false }
+        guard let control = takes.first(where: { $0.language == "chinese" }) else { return true }
+        // The Mandarin comparison changes only the seed. Never mix its traces
+        // with the Japanese and Korean studies or with a waveform trial.
+        return sources == 1 && takes.count == 4 && Set(takes.map(\.seed)).count == 4
+            && takes.allSatisfy {
+                $0.language == control.language && $0.speaker == control.speaker
+                    && $0.text.utf8.elementsEqual(control.text.utf8) && $0.streaming == control.streaming
+            }
+    }
+
     func historyInputs(in repository: URL) throws -> [SpeechTrace.Input] {
         guard let history else { return [] }
         guard (1 ... 2).contains(history.count) else { throw QwenReferenceFailure.invalidFixture }
@@ -87,11 +126,7 @@ private struct QwenReferencePlan: Decodable {
             let data = try Data(contentsOf: url)
             guard SHA256.hash(data: data).hexString == source.planSHA256 else { throw QwenReferenceFailure.invalidFixture }
             let plan = try JSONDecoder().decode(SpeechTrace.Plan.self, from: data)
-            guard plan.schemaVersion == 1, [4, 23].contains(plan.takes.count),
-                  plan.takes.allSatisfy({
-                      ($0.language == "korean" && $0.longForm || $0.language == "japanese" && !$0.longForm)
-                          && !$0.speaker.isEmpty && !$0.text.isEmpty && $0.text.utf8.count <= 2_048
-                  })
+            guard Self.supportsHistory(plan, sources: history.count)
             else { throw QwenReferenceFailure.invalidFixture }
             inputs.append(contentsOf: plan.takes)
         }

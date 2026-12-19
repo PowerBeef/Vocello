@@ -13,6 +13,7 @@ sourceOfTruth:
   - scripts/qwen3_history.py
   - scripts/qwen3_full_history.py
   - scripts/qwen3_reading.py
+  - scripts/qc/waveform_origin.py
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - scripts/ios_device.sh
   - scripts/ui_test.sh
@@ -253,6 +254,36 @@ Fast QC and independent recognition separately. The private fixture
 adapter and [observed results](metal4-mlx-audio-comparison.md#mandarin-frame-11-intervention)
 are distinct from the regular reference CLI and release gates.
 
+### Trace a warning before limiting
+
+Use the same private speech test. A schema 2 intervention retains the
+control in `original-0.f32` and each branch in `branch-N.f32`. For Korean
+Design use schema 3, exactly three seeds with the same two distinct
+briefs per seed, one identical Korean text, streaming single takes and
+an empty speaker. Pass the instruction as `designBrief`. Omit both
+experimental overrides. Each take saves `original-N.f32`, the prompt
+and pad tensors, trace, control QC and decoder, rechunked and marked
+WAVs. Keep all of these private. Schema 3 has no production route.
+
+Check the optimized receipt, completion digest, frame counts and
+original marked PCM digest before analysis. Compare all 16 codes and
+chunk ends when available. Keep container hashes separate from the
+PCM digest. Verify the prompt and pad hashes against the trace for
+Design. A missing or mismatched stage invalidates attribution.
+
+Pass raw little-endian float32, limited and marked mono PCM16 decoded
+with divisor 32768, and internal chunk offsets in samples to
+[`waveform_origin.localize`](../../scripts/qc/waveform_origin.py).
+Use 24 kHz and only a verified below-ceiling capture. The helper
+checks the float32 recurrence and exact limited samples. The caller
+must bind the marked file. Compare half-open warning spans with
+independent impulse, burst and gap events at each stage. Look at the
+raw steps hidden by earlier corrections and corrections inherited
+from earlier steps. For each stage, `pauses` lists interior runs at
+the short cadence threshold and the longest interior run. Compare
+actual ranges as well as durations. Fast QC uses its own pause budget
+and judges the written PCM before marking. No result clears a warning.
+
 ### Repeat only the CPU checks
 
 After the same lead-only checks, use `--replay` with the original run
@@ -347,6 +378,30 @@ needs three consecutive frames inside that sentence. Missing evidence
 breaks a run. A null entry cannot establish an omission.
 `framesAfter90` includes the crossing frame and excludes terminal EOS.
 These attention measurements do not align words or qualify audio.
+
+`reading.heads["5"].detector.holdConfirmedAt` gives the first
+zero-based frame **confirming** a four-second hold on either side
+of 90%. At each frame take the smallest position of the last three
+consecutive votes, then the greatest value reached so far. Look for
+50 successive estimates with at most one token of new progress.
+Require supported endpoints, at least 90% coverage and no three-frame
+gap in the window. A hold can reflect revisiting earlier text. The
+terminal check lists unvisited zero-based sentences separately from
+failure to reach 90%. It abstains on sparse evidence or a missing
+last frame. Trailing-text histories allow up to 12 initial frames
+for acquisition. A null hold alone cannot establish normal pacing.
+
+`reading.matchedDelays` compares each five-head trace to the other
+selected seeds with identical native token, prompt and feedback
+digests. Fix the selection before replay. A minimum of three complete
+peers must reach 90% and enter every sentence. Duplicate seeds are
+invalid. At 25, 50, 75 and 90% wait until the latest peer onset plus
+the larger of 13 frames or a quarter of that onset (rounded down),
+then allow two frames for confirmation. A missing crossing at this
+deadline means late. An unsupported or unreached deadline contributes
+no comparison. The candidate's future frames cannot change that
+decision. Include peers on the same replay command. Poor readings
+among peers can hide real delays. Use this only to prioritize review.
 
 `reading.closestBoundary` and `reading.leastLikelyChoice` locate the
 speech draws nearest a cumulative probability boundary and with the

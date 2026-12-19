@@ -14,6 +14,7 @@ sourceOfTruth:
   - scripts/qwen3_reading.py
   - scripts/qwen3_dense.py
   - scripts/qc/speech_trace.py
+  - scripts/qc/waveform_origin.py
 ---
 # What changed in Mac speech between MLX and Metal 4
 
@@ -603,9 +604,8 @@ noise and breaths. These short controls do not qualify long-form
 endings. The two new seed pairs included one released dropout warning
 and two candidate cadence warnings. One of those candidate takes
 also had a click warning with 400 constrained samples in eight groups.
-No clipping or low-energy click groups were reported. Keep this case
-for pre-limiter replay. Marked audio alone cannot determine which
-consonants or waveform defects led to the warning.
+No clipping or low-energy click groups were reported. The [pre-limiter replay](#where-the-waveform-warnings-arise)
+below isolates the warning from the cadence measurements.
 
 ### French Clone endings on independent targets
 
@@ -639,27 +639,130 @@ WeSpeaker from 0.628 to 0.571. Their disagreement leaves perceptual
 drift unresolved. Do not extrapolate the improved Japanese reading
 with a transcript into a general Clone policy.
 
-### What to test before changing the engine
-
-1. Preserve the original Mandarin warnings. Include the new Korean
-   click case in a pre-limiter comparison against intact, level-matched
-   consonants. Diagnose the high-pitch timing separately from silence.
-2. Use early progress and local timing as diagnostic signals on
-   additional slow and ordinary readings. A rare draw alone is
-   insufficient to trigger rejection or resampling. The
-   [long-form attention study](https://arxiv.org/abs/2609.16989)
-   uses a different workload and cannot validate a new stop rule here.
-3. For Clone, compare more intelligible final phrases across profiles
-   before attributing identity loss to the engine. Keep both routes,
-   both speaker models and language checks. Keep the severe German
-   control in the regression set.
-
 The four CLI studies generated 48 files plus a native control and two
 experimental continuations. All nine offline runs completed with
 current scoring identities, zero runner failures and gate exit **4,
 NOT_ASSESSED**. The control lane's detected-defect result cannot clear
 release coverage. No human listening occurred. Keep RF-57 and the
 self-test noise floor as prerequisites for production sample changes.
+
+## Reading progress and pre-limiter waveforms
+
+**Keep the release hold and all original warnings.** These are offline
+development observations on selected synthetic recordings. No change to
+sampling, stopping, limiting, marking or Fast QC. The experiments do not
+measure audibility. See the [reading procedure](testing-runbook.md#compare-reading-progress-to-stopping-decisions)
+and [waveform procedure](testing-runbook.md#trace-a-warning-before-limiting).
+
+### Reading delays
+
+At `cfcb2dea` the detector distinguishes a missed deadline against
+matched peers, four seconds of little new progress and missing
+sentence visits at the end. It never uses the candidate's final length
+to trigger a prefix alert. The rules were written before the expanded
+replay, after seeing the original timing cases. This is retrospective
+development evidence. It cannot estimate sensitivity on unseen speech.
+
+| Retained histories | Five-head result |
+| --- | --- |
+| Four Mandarin Built-in seeds | The slow seed missed the first 25% deadline at frame 40 (3.20 s). The three other seeds reached 25% at frames 22–25. They are the reference, too few to score each other independently. |
+| Two frame 11 alternatives | Both still missed all four deadlines. The 218-frame continuation had no four-second hold. A hold alone misses slow but steady reading. |
+| 18 Japanese Built-in | Only the two known slow draws triggered holds. One first triggered before 90% at frame 218, the other after reaching 90% at frame 277. The eight same-request controls had none. One control lacked terminal support, so the matched deadline comparison for the slow pair abstained. |
+| Four Korean long-form ending probes | Both flagged readings missed 90%. Sentence nine lacked sustained entry on one and eight and nine on the other. Both controls on a different text entered all nine. Only one flagged case had a hold. |
+| Nine earlier Korean Built-in | Seven had holds. These include long and difficult readings. The count cannot distinguish a natural pause or revisit from a defect. |
+| Six Korean Design | No holds. Five terminal results were withheld for missing support. Each instruction had only two other seeds, below the matched comparison minimum. |
+
+The 1-, 5- and 9-head checks agreed on which Japanese readings had
+holds and which sentences the four ending probes lacked. They differed
+on timing. Both Korean ending probes and all Mandarin variants remain
+in the results. Keep the prior Korean frame 537 draw discrepancy
+separate and withhold that stop interpretation. Attention cannot prove
+that a word was skipped, repeated or spoken correctly.
+
+Of the 43 histories, 35 had full native FP32 logit comparisons across
+14,472 positions including terminal queries. The maximum absolute logit
+difference was below 0.00051 and maximum unfiltered total variation
+below 0.000058. The two altered continuations and six Design histories
+are exploratory. They lack full per-step native scores. Design used
+the exact saved prefix and feedback pad, checking the text embedding
+rows before selecting attention columns. An independent run of the
+regular `--reading` route on five Japanese histories reproduced all
+three sets of detector and milestone results.
+
+### Where the waveform warnings arise
+
+The six Korean Design captures and three Mandarin frame 11 histories
+matched their prior marked PCM sample for sample. The latter WAV
+container hashes changed. All 23 recordings, including the 14 earlier
+Mandarin controls, reproduced their limited PCM from decoder floats.
+Only three recordings had Fast QC click warnings. A raw step is the
+absolute difference of two neighboring decoder samples above 0.42.
+A correction compares the current sample with the prior **output**.
+
+| Warning | Raw steps | Corrected samples | Corrections inherited from a previous change | Groups | Groups near sibilants on both recognizers |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mandarin original | 135 | 127 | 1 | 15 | 10 |
+| Mandarin independent passage | 382 | 348 | 0 | 21 | 17 |
+| Korean higher-pitch Design | 477 | 400 | 0 | 8 | 7 |
+
+All 44 centers were in loud unvoiced regions. Across each complete
+group span plus 5 ms on either side, no independent impulse, brief
+noise or gap detector fired on the raw or rounded-only signal.
+The two downstream responses warrant separate investigation.
+
+- **Mandarin original.** A raw step of 0.611 was limited to about
+  0.420. The isolated prediction error and short noise detectors then
+  fired together. In a copy of the rounded-only signal, substituting
+  just that one corrected sample reproduced both responses. Restoring
+  the uncorrected sample in the limited copy cleared both. This is a
+  localized effect of limiting. The raw step still exceeds the safety
+  bound. Do not remove the protection.
+- **Korean Design.** One prediction alert appeared only after marking.
+  Its residual relative to the local noise floor rose from 0.19 on
+  the raw waveform to 8.81 after limiting and 9.05 after marking,
+  just over the detector threshold of 9. Swapping one marked sample
+  into the limited signal did not reproduce it. Swapping the surrounding
+  10 ms on each side did. This group crossed a chunk boundary. Replaying
+  all six histories in 25-frame blocks kept every raw float and limited
+  sample identical. The evidence weakens a streaming seam explanation.
+  Preserve provenance and treat this response as borderline.
+
+For Korean, three of eight centers had untreated same-take matches
+within 3 dB of local level, 0.10 of high-band energy fraction and
+the same dual sibilant classification. Two still exceeded 0.42 at
+matched level. No eligible match was found in the other unwarned
+seeds of the same passage. For Mandarin, a separate one-to-one search
+over all 36 centers found 29 untreated matches on other texts,
+including 19 of the 22 previously missing local matches. Seven of
+29 remained above 0.42 after matching. No control center triggered
+the independent detectors. These are 20 ms windows. A match at the
+center cannot characterize the whole group. Keep the earlier four-peak
+experiment separate because the matching pools differ.
+
+### Pauses and next checks
+
+Both Mandarin continuations already had ten interior runs of at least
+350 ms before limiting. In the second, the longest raw run and the
+limited run occupied exactly the same 30,431 samples (1,267 ms when
+truncated). The rounded-only and limited pause ranges agreed on all
+three histories. This rules out the slew limiter as the source of the
+long dropout. The Korean click case also had both cadence pauses before
+limiting. All three higher-pitch Metal draws ran longer than MLX.
+Time above −55 dBFS increased by 4.91 and 2.69 s on two and decreased
+by 0.93 s on the click case. Both recognizers were exact on all six
+higher-pitch outputs. Silence alone cannot explain the longer delivery.
+
+1. Test deadlines and holds on independently selected passages with
+   enough same-request controls. Check recognized words and pause
+   placement. Retain missing observations and the Korean stop caveat.
+   The [long-form attention study](https://arxiv.org/abs/2609.16989)
+   uses a different workload and cannot validate a stop rule here.
+2. Seek more intact Korean controls at comparable level and spectrum.
+   Before considering a limiter change, use RF-57, the noise floor,
+   protection against injected defects and an audibility assessment.
+   Leave marking enabled.
+3. Continue the French ending comparison on intelligible aligned
+   phrases. Keep both Clone routes and both speaker models.
 
 ## Evidence boundaries
 
@@ -691,3 +794,10 @@ The offline reports share the prefix `voice-matrix-20261219-`.
 | Korean | `023432-adf9` | `023510-9cd3` |
 | French | `024413-6a48` | `024453-0b31` |
 | Mandarin intervention | No MLX intervention | `024143-324d` |
+
+The private study is `desktop-progress-dec18-01`. Korean fixture
+`dec18-ko-design-01` used `mac-core-20261218-220525-mqrOtNmh`
+at `7766ca1b`. Mandarin fixture `dec18-zh-raw-01` used
+`mac-core-20261218-220942-Kq8Nuu6o` at `32bb1fe6`. The manifest
+binds the stage comparisons, head sensitivity and local sample swaps.
+These are control studies without a release gate or listening verdict.

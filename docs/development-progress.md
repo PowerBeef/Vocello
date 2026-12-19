@@ -18,6 +18,33 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Reading delays and waveform attribution
+
+**Hold publication under R400-09.** [Results and next checks](reference/metal4-mlx-audio-comparison.md#reading-progress-and-pre-limiter-waveforms)
+are in private study `desktop-progress-dec18-01`. Use the
+[reading detector](reference/testing-runbook.md#compare-reading-progress-to-stopping-decisions)
+and [waveform check](reference/testing-runbook.md#trace-a-warning-before-limiting)
+at `cfcb2dea`. Test fixtures at `7766ca1b` and `32bb1fe6` reproduced
+the six Korean Design and three Mandarin outputs. Production sources
+remain unchanged from `28ee034a`. No iPhone or new release required.
+
+Of 43 histories, the slow Mandarin draw and both alternatives missed the
+first deadline at frame 40. Only the two known slow Japanese draws had
+holds among 18. The two flagged Korean endings lacked sustained final
+sentence visits. Keep the frame 537 stop interpretation withheld.
+The detector is offline and cannot establish omissions or trigger a stop.
+
+Across 23 recordings, no independent raw event was detected near the
+44 click-warning groups. A single limiter correction reproduced a Mandarin
+detector response. A borderline Korean response appeared after marking.
+Changing decoder chunk size preserved all six Korean waveforms exactly.
+The Mandarin dropout was present before limiting. Keep all warnings,
+protection and marking. No listening or release qualification.
+
+Next validate pacing on independent passages, find more matched Korean
+consonants and revisit aligned French Clone endings. Require RF-57 and
+the self-test noise floor before changing any product samples.
+
 ### December 18, 2026 · Controlled desktop follow-up
 
 **Hold publication under R400-09.** [Results and remaining decisions](reference/metal4-mlx-audio-comparison.md#controlled-follow-up-on-five-open-cases)
@@ -38,8 +65,8 @@ Mandarin warnings and the desktop gates below. No iPhone needed.
 The new French cross-language comparison again showed lower mean
 similarity on activity-aligned endings. Only one pair had verified
 matching last words. The two verifiers disagreed on that pair.
-All nine offline gates returned 4 (`NOT_ASSESSED`). Next compare the
-retained warnings before limiting and check pacing independently.
+All nine offline gates returned 4 (`NOT_ASSESSED`). The next study above separates
+waveform warnings from reading pace.
 Use the [test-only intervention procedure](reference/testing-runbook.md#isolate-one-mandarin-talker-choice)
 for fixed-prefix work. No request to push or release.
 

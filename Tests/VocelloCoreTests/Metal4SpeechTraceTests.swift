@@ -26,20 +26,14 @@ extension Metal4HostIntegrationTests {
         else { return XCTFail("Use a new private speech trace fixture and the isolated model lane") }
         let data = try Data(contentsOf: source)
         let plan = try JSONDecoder().decode(SpeechTrace.Plan.self, from: data)
-        guard plan.supportsTrial, (1 ... 24).contains(plan.takes.count),
-              plan.sibilanceTrial != true || plan.takes.allSatisfy({ $0.language == "chinese" }),
-              plan.takes.allSatisfy({
-                  $0.hasSupportedContext
-                      && !$0.speaker.isEmpty && !$0.text.isEmpty && $0.text.utf8.count <= 2_048
-              })
-        else { throw SpeechTrace.Failure.invalidFixture }
+        guard plan.supportsCapture else { throw SpeechTrace.Failure.invalidFixture }
         try FileManager.default.createDirectory(
             at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
         )
         let registry = try ContractBackedModelRegistry(
             manifestURL: repository.appendingPathComponent("Sources/Resources/qwenvoice_contract.json")
         )
-        let model = try XCTUnwrap(registry.models.first { $0.mode == .custom })
+        let model = try XCTUnwrap(registry.models.first { $0.mode == plan.mode })
         let descriptor = ModelAssetDescriptor(model: model, version: model.artifactVersion, artifacts: [])
         let directory = root.appendingPathComponent("models", isDirectory: true)
             .appendingPathComponent(model.folder, isDirectory: true)
@@ -87,6 +81,34 @@ extension Metal4HostIntegrationTests {
         XCTAssertEqual(trial.sampling(at: 2, original: base, alternative: other),
                        .init(repetitionPenalty: 1.05, seed: other.key))
         XCTAssertEqual(trial.sampling(at: 3, original: base, alternative: other), base)
+    }
+
+    func testDesignTraceRequiresMatchedKoreanPairsAndSeparateSchema() {
+        func take(_ seed: UInt64, _ brief: String?, language: String = "korean", text: String = "fixture",
+                  speaker: String = "", streaming: Bool = true, long: Bool = false) -> SpeechTrace.Input {
+            .init(text: text, language: language, speaker: speaker, seed: seed,
+                  streaming: streaming, longForm: long, designBrief: brief)
+        }
+        let prefix = [take(1, "a"), take(1, "b"), take(2, "a"), take(2, "b"), take(3, "a")]
+        func plan(_ last: SpeechTrace.Input, version: Int = 3, trial: Bool = false) -> SpeechTrace.Plan {
+            .init(schemaVersion: version, takes: prefix + [last], sibilanceTrial: trial)
+        }
+        let last = take(3, "b")
+        XCTAssertTrue(plan(last).supportsCapture)
+        XCTAssertEqual(plan(last).mode, .design)
+        XCTAssertEqual(last.payload, .design(voiceDescription: "b", deliveryStyle: nil))
+        XCTAssertFalse(last.hasSupportedContext)
+        let duplicates = (1 ... 3).flatMap { seed in
+            [take(UInt64(seed), "a"), take(UInt64(seed), " a ")]
+        }
+        XCTAssertFalse(SpeechTrace.Plan(schemaVersion: 3, takes: duplicates, sibilanceTrial: nil).supportsCapture)
+        XCTAssertFalse(plan(last, version: 1).supportsCapture)
+        XCTAssertFalse(plan(last, trial: true).supportsCapture)
+        for invalid in [take(4, "b"), take(3, "a"), take(3, "c"), take(3, nil), take(3, " "),
+                        take(3, "b", language: "chinese"), take(3, "b", speaker: "fixture"),
+                        take(3, "b", text: "other"), take(3, "b", streaming: false), take(3, "b", long: true)] {
+            XCTAssertFalse(plan(invalid).supportsCapture)
+        }
     }
 
     func testSpeechTraceContextsKeepChineseInSingleTakeMode() {
@@ -147,9 +169,16 @@ enum SpeechTrace {
         let seed: UInt64
         let streaming: Bool
         let longForm: Bool
+        var designBrief: String?
+
+        var payload: GenerationRequest.Payload {
+            if let designBrief { return .design(voiceDescription: designBrief, deliveryStyle: nil) }
+            return .custom(speakerID: speaker, deliveryStyle: nil)
+        }
 
         var hasSupportedContext: Bool {
-            switch language {
+            guard designBrief == nil else { return false }
+            return switch language {
             case "chinese", "japanese": !longForm
             case "korean": longForm
             default: false
@@ -162,6 +191,35 @@ enum SpeechTrace {
         let takes: [Input]
         let sibilanceTrial: Bool?
         var drawTrial: DrawTrial?
+
+        var mode: GenerationMode { schemaVersion == 3 ? .design : .custom }
+
+        var supportsCapture: Bool {
+            guard (1 ... 24).contains(takes.count), takes.allSatisfy({
+                !$0.text.isEmpty && $0.text.utf8.count <= 2_048
+            }) else { return false }
+            if mode == .design {
+                // Three matched seeds, two instructions, one text. Never mix with a waveform
+                // trial, a draw intervention or long-form trailing-text conditioning.
+                guard drawTrial == nil, sibilanceTrial != true, takes.count == 6,
+                      let first = takes.first else { return false }
+                var pairs: [UInt64: Set<String>] = [:]
+                for take in takes {
+                    guard take.language == "korean", take.streaming, !take.longForm, take.speaker.isEmpty,
+                          take.text.utf8.elementsEqual(first.text.utf8), let brief = take.designBrief,
+                          brief.utf8.count <= 2_048
+                    else { return false }
+                    let instruction = Metal4Qwen3ChatTemplateText.preparedForTemplate(brief)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !instruction.isEmpty else { return false }
+                    pairs[take.seed, default: []].insert(instruction)
+                }
+                return pairs.count == 3 && pairs.values.allSatisfy { $0.count == 2 && $0 == pairs[first.seed] }
+            }
+            return supportsTrial && takes.allSatisfy {
+                $0.hasSupportedContext && !$0.speaker.isEmpty && (sibilanceTrial != true || $0.language == "chinese")
+            }
+        }
 
         var supportsTrial: Bool {
             guard let drawTrial else { return schemaVersion == 1 }
@@ -438,11 +496,11 @@ private extension Metal4SpeechEngineActor {
         for (index, spec) in plan.takes.enumerated() {
             try Task.checkCancellation()
             let request = GenerationRequest(
-                mode: .custom, modelID: descriptor.id, text: spec.text,
+                mode: plan.mode, modelID: descriptor.id, text: spec.text,
                 outputPath: folder.appendingPathComponent("marked-\(index).wav").path,
                 shouldStream: spec.streaming,
                 streamingInterval: spec.streaming ? GenerationSemantics.appStreamingInterval : nil,
-                languageHint: spec.language, payload: .custom(speakerID: spec.speaker, deliveryStyle: nil),
+                languageHint: spec.language, payload: spec.payload,
                 generationID: UUID(), seed: spec.seed, suppressStreamingPreview: true, longFormSegment: spec.longForm
             )
             let item = try await Metal4GenerationBridge.prepareItem(
@@ -452,7 +510,7 @@ private extension Metal4SpeechEngineActor {
                 speakerNativeLanguages: languages,
                 samplingConfiguration: Qwen3TalkerSamplingOverride.samplingConfiguration(for: request),
                 parityOptions: .production, warmState: .warm, operationGeneration: UInt64(index + 1),
-                loadCapabilityProfile: .customOnly
+                loadCapabilityProfile: plan.mode == .design ? .designOnly : .customOnly
             )
             let req = item.synthesisRequest
             guard req.streaming == spec.streaming, req.language == spec.language,
@@ -477,7 +535,16 @@ private extension Metal4SpeechEngineActor {
                     trial, trace: trace, prompt: prompt, request: req, synth: synth, config: config, folder: folder
                 )
             }
-            if plan.sibilanceTrial == true {
+            if plan.mode == .design {
+                // The instruction changes the prefix length. Preserve the actual prompt and
+                // feedback pad for an independent attention replay without re-tokenizing it.
+                guard prompt.trailingTextEmbeddings.count == 1 else { throw SpeechTrace.Failure.invalidCapture }
+                for (name, values) in [("prefill", prompt.inputEmbeddings), ("pad", prompt.ttsPadEmbedding)] {
+                    let bytes = values.withBufferPointer { unsafe Data(buffer: $0) }
+                    try bytes.write(to: folder.appendingPathComponent("\(name)-\(index).f32"), options: .withoutOverwriting)
+                }
+            }
+            if plan.sibilanceTrial == true || plan.mode == .design {
                 // Retain the shared input for independent replay and impulse controls.
                 let floats = original.withBufferPointer { unsafe Data(buffer: $0) }
                 try floats.write(to: folder.appendingPathComponent("original-\(index).f32"), options: .withoutOverwriting)
@@ -486,6 +553,8 @@ private extension Metal4SpeechEngineActor {
                     limited: raw, marked: staged, metrics: metrics,
                     to: folder.appendingPathComponent("control-qc-\(index).json")
                 )
+            }
+            if plan.sibilanceTrial == true {
                 try await recordSibilanceTrial(original, trace: trace, text: spec.text, config: config, folder: folder)
             }
             try JSONEncoder().encode(trace).write(

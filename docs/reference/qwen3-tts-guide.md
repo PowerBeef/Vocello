@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-17
+reviewed: 2026-12-18
 summary: Qwen3-TTS 1.7B architecture, conditioning, numerical checks, timing, memory and engineering decisions for the Metal 4 engine. Includes historical 3.x research.
 sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Config.swift
@@ -594,6 +594,10 @@ stack and the next Talker input may then differ. Compare logits on fixed
 histories before attributing a changed waveform to numerical error.
 
 ## How closely Metal follows the checkpoint
+
+For the shipped CLI comparison, see [what changed between MLX and Metal 4](metal4-mlx-audio-comparison.md).
+It separates slow reading from waveform warnings and tests the first
+residual code where the two samplers diverge on the same scores.
 
 ### Independent checks on the 15 December Mac checkpoint
 

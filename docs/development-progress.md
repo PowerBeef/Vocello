@@ -18,6 +18,22 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 18, 2026 · Desktop regression comparison
+
+**Keep R400-09 on hold for publication.** [MLX and Metal 4 comparison](reference/metal4-mlx-audio-comparison.md)
+at `28ee034a` added four paired seeds on each of seven previously
+examined requests. Both recognizers were exact together on 23/28
+released takes and 17/28 candidate takes. No general parity claim.
+
+**Start with the saved Mandarin traces.** The 32.32 s reading versus
+6.56 s on MLX slowed throughout the text. Verify the native score
+boundary at step 11 against the independent CPU mismatch. Keep the
+separate waveform blocker below. CPU FP32 reproduced all 127 original
+slew positions. Preserve the limiter, seeds, refusals and both warnings.
+The private study `engine-cause-dec18-02` contains the analysis manifest
+and links to the native capture `dec18-zh-progress-02`. No new iPhone
+work or sample changes. Follow the desktop gates below.
+
 ### December 18, 2026 · Mac and CLI first, iOS deferred
 
 **Hold publication.** Qualify the Mac app and CLI together. Revisit iOS

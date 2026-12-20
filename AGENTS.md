@@ -101,15 +101,17 @@ version. `config/roadmap.json` and `config/roadmap-archive.json` own work (`road
   (`scripts/qwen3_core_contract.py`). Exact `GRDB`, `Sparkle`, `swift-transformers` and
   `swift-huggingface` pins move only with authorization and evidence
   (`config/swift-dependency-update-policy.json`).
-- **Model delivery:** `qwenvoice_contract.json` and the generated production catalog
-  (`qwenvoice_production_model_catalog.json` + `config/model-artifact-receipts.json`) pin exact
-  sizes and SHA-256 digests (`PowerBeef02/*-hybrid-attn`, reused unchanged across 3.1, 3.2.x and
-  4.0); hosts download, verify, then atomically activate.
+- **Model delivery.** `qwenvoice_contract.json` and `qwenvoice_production_model_catalog.json`
+  pin sizes and SHA-256 for `PowerBeef02/*-hybrid-attn` (3.1 through 4.0).
+  [Shared receipts](docs/reference/model-delivery.md) come from `qwenvoice_ios_model_catalog.json`.
+  Mac-only `config/model-artifact-receipts.json` is empty. Verify before atomic activation.
 - **Audio quality.** Fast QC gates takes. [Offline QC](docs/reference/qc.md) is diagnostic.
   Check `gate` separately from reports. Preserve exits `0` assessed pass, `1` fail, `2` error,
   `3` warn and `4` `NOT_ASSESSED`. Section results cannot qualify a join or whole file.
   RF-72 v1 Gemini receipts are historical. Keep advisory v2 outside Fast QC and `SCORING_SOURCES`.
   [Replay saved evidence first](docs/reference/qc.md#choose-the-smallest-audio-check).
+  [Paired diagnostics](docs/reference/qc.md#diagnose-repeated-readings-and-clone-references)
+  preserve transcripts and refusals. Shader replay cannot clear a failed CPU stop check.
   Inspect gaps with `scripts/dev.sh qc report --run RUN --inputs`.
   [Voice controls](docs/reference/voice-controls.md) and [CPU replay](docs/reference/testing-runbook.md#repeat-only-the-cpu-checks)
   are diagnostic. Preserve a failed replay even when a subset passes. Detector alerts alone

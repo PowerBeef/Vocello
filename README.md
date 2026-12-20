@@ -186,7 +186,7 @@ The build generates the Xcode project from `project.yml`. Run `scripts/dev.sh ch
 
 **We’re testing the words and the voice separately.** Our [Mac tests](docs/reference/voice-controls.md) cover Built-in Voice, Voice Design and Voice Cloning across all ten languages. In small Japanese and French trials, some changes improved transcription but also changed how closely the voice matched the comparison recording. We kept the original behavior and model weights.
 
-**Two speech issues are under investigation.** On two long Korean recordings, the model appeared to stop following the text near the end. We’re also investigating two Mandarin warnings around sharp consonants. The warnings alone can’t tell us whether a click is audible. Neither experimental filter resolved both warnings, so we kept the original audio processing.
+**Where we're focusing next.** In a [follow-up on difficult Mac requests](docs/reference/metal4-mlx-audio-comparison.md#december-20-desktop-follow-up), both recognizers matched the requested words on 17 of 24 Built-in Voice takes with 3.2.1 and 11 with Metal 4. Voice Design went from nine to eleven matches in 20 takes. These selected examples don’t measure typical performance. We’re also checking Korean endings, Mandarin click warnings and how well cloned voices keep their sound and pace.
 
 **Before release**, we still need to test the candidate on Mac and physical iPhones for memory pressure, sustained energy use, accessibility and localization. We also need to verify purchases, restore and export on iPhone. Testing a lower-memory iPhone is experimental. Follow the [current checkpoint](docs/development-progress.md#resume-now) and [roadmap](docs/ROADMAP.md).
 

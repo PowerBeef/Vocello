@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-18
+reviewed: 2026-12-20
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,6 +17,39 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
 through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every checkpoint before them.
 
 ## Resume now
+
+### December 20, 2026 · Desktop audio comparison and diagnostic replay
+
+**Keep R400-09 open and 4.0.0 (37) unpublished.** All six diagnostic steps
+are recorded in the [desktop follow-up](reference/metal4-mlx-audio-comparison.md#december-20-desktop-follow-up).
+Stable is 3.2.1. The paired candidate is the optimized `99380f81` CLI.
+Sources, packages and project inputs are unchanged from `28ee034a`.
+Keep the original warnings, refusals, reference inputs, 300-unit Korean
+setting, model files, hardware floor and training hold. No iPhone was used.
+
+- `d99b2bde` adds the [fixed-prefix shader check](reference/testing-runbook.md#independent-qwen3-calculation).
+  It reproduced all 2,508 Korean draws. The independent CPU result still
+  differs at frame 537. Keep the corresponding stop interpretation withheld.
+- `2e237215` adds [offline diagnostics](reference/qc.md#diagnose-repeated-readings-and-clone-references).
+  Private study `desktop-qualification-dec20-01` includes the interrupted
+  attempts and `checked-commit-01` replay. The committed tools reproduced
+  the observations for 184 recordings, five waveform bounds, one public
+  reference and 34 English and French phrase comparisons. All twelve
+  paired-study QC runs returned gate 4. No listener or release qualification.
+- Selected fresh seeds gave 17 → 11 exact Built-in readings of 24 and
+  9 → 11 Design readings of 20. Mandarin gave 18 → 14 of 30. No new
+  severe case appeared on those panels. Keep the earlier severe cases.
+  The German control 23 reference appears to contain more speech than
+  its supplied transcript. Both proposed continuations rescued the
+  selected readings on both engines. Never substitute them for the source.
+
+**Resume on Mac.** First check the recurrent Japanese Built-in and German
+sites on independent material with pronunciation controls. Then compare
+matched first sections in Korean and test intelligible French Clone
+endings with cross-language transcripts. Reuse retained local evidence
+before drawing more. Pre-register RF-57 and measure the self-test floor
+before changing output. Ask for a wireless phone window only when a
+specific device lane is ready. Keep publication and tags separate.
 
 ### December 18, 2026 · Reading delays and waveform attribution
 

@@ -19,6 +19,45 @@ import qwen3_history as history  # noqa: E402
 
 
 class TalkerHistoryTests(unittest.TestCase):
+    def test_shader_replay_preserves_independent_disagreement_and_terminal_query(self):
+        codes = np.array([7, 2, 7], dtype=np.int32)
+        logits = np.full((4, 3072), -20, dtype=np.float32)
+        logits[np.arange(4), [7, 3, 7, history.EOS]] = 20
+        with tempfile.TemporaryDirectory() as directory:
+            native = Path(directory)
+            draws = native / "sampler-0.i32"
+            signature = native / "sampler-0.i32.sha256"
+
+            def replay(values):
+                data = np.asarray(values, dtype="<i4").tobytes()
+                draws.write_bytes(data)
+                signature.write_bytes(hashlib.sha256(data).digest())
+                return history.sampler_replay(native, 0, logits, codes, 42)
+
+            observed = replay([7, 2, 7, history.EOS])
+            self.assertEqual(observed["queries"], 4)
+            self.assertEqual(observed["offRecordedDraw"], 0)
+            self.assertIsNone(observed["firstOffRecorded"])
+            self.assertEqual(observed["independentOnly"], [1])
+            self.assertEqual(observed["offIndependentDraw"], 1)
+            self.assertTrue(observed["finalDrawEOS"])
+            changed = replay([7, 3, history.EOS, 7])
+            self.assertEqual(changed["offRecordedDraw"], 3)
+            self.assertEqual(changed["firstOffRecorded"], 1)
+            self.assertEqual(changed["independentOnly"], [])
+            self.assertEqual(changed["earlyEOSDraws"], 1)
+            self.assertFalse(changed["finalDrawEOS"])
+            for wrong in ([7, 2, 7], [7, 2, 7, history.EOS, 7], [-1, 2, 7, history.EOS],
+                          [7, history.EOS, 7, history.EOS], [7, 2, 2_048, history.EOS]):
+                with self.assertRaises(ValueError):
+                    replay(wrong)
+            signature.write_bytes(bytes(32))
+            with self.assertRaisesRegex(ValueError, "changed sampler"):
+                history.sampler_replay(native, 0, logits, codes, 42)
+            draws.unlink()
+            with self.assertRaisesRegex(ValueError, "private speech evidence"):
+                history.sampler_replay(native, 0, logits, codes, 42)
+
     def test_only_the_first_different_book_has_a_common_prefix(self):
         control = np.zeros((5, 15), dtype=int)
         other = control.copy()

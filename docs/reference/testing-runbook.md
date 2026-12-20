@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-18
+reviewed: 2026-12-20
 summary: Choose local, CI and release checks, read retained results in Codex and distinguish synthetic kernel tests, evaluator verification and product evidence.
 sourceOfTruth:
   - scripts/check_project_inputs.sh
@@ -182,6 +182,26 @@ It cannot predict the next free-running group or a change in accuracy.
 The history statistics have no acoustic pass threshold. The process exit
 covers evidence integrity and the fixed synthetic comparisons only.
 
+Use `--sampler-history` to investigate a disagreement between an FP64
+draw and the recorded code. This option includes the Talker comparison.
+On the FP16 KV path it also runs the shipping Metal sampler on every
+teacher-forced logit row, including the final EOS query. The test feeds
+back the **recorded** semantic tokens for the repetition penalty. A
+different sampled token cannot change the next prefix. This fixture
+covers the fixed expressive policy only. It does not generate audio.
+
+```sh
+QVOICE_LEAD_ONLY=1 "$(python3 scripts/select_python.py)" scripts/qwen3_reference.py --session sampler-01 --trace dec18-last-01 --sampler-history
+```
+
+Inspect `talkerHistory[].sampler` alongside `paths[0]`. An invalid or
+incomplete native capture is an evidence error. A valid shader draw
+that differs from the recording fails this diagnostic. `independentOnly`
+lists zero-based positions where the shader matches the recording and
+the FP64 check differs. Keep the FP64 discrepancy and its stop caveat.
+A match does not establish which arithmetic operation caused a difference
+or establish listening quality.
+
 Use `--predictor-history` in place of `--talker-history` only when
 investigating a change to the predictor. It includes the Talker check
 and retains both sets of Float32 hidden rows in memory. For each historical
@@ -289,7 +309,7 @@ and judges the written PCM before marking. No result clears a warning.
 After the same lead-only checks, use `--replay` with the original run
 ID and the original `--trace` arguments in order. Omit both trace options
 for a fixture-only run. The retained plan selects the mode. Leave off
-`--decoder-context`, `--talker-history` and `--predictor-history`.
+`--decoder-context`, `--talker-history`, `--sampler-history` and `--predictor-history`.
 
 ```sh
 QVOICE_LEAD_ONLY=1 "$(python3 scripts/select_python.py)" scripts/qwen3_reference.py --replay --session dec15-04 --trace trace-dec14-01 --trace endings-trace-dec14-01
@@ -301,7 +321,8 @@ input plan, rechecks the optimized test against the capture commit and
 recomputes all CPU results. It neither invokes Xcode nor writes a new
 result. Exit 2 includes any disagreement with the saved report. A
 successful recalculation retains the original numerical outcome (exit
-0 or 1). Inspect `controlDrawMismatches` separately on histories. A
+0 or 1). Inspect `controlDrawMismatches` separately on histories.
+`shaderDrawMismatches` is null for captures without the sampler check. A
 match verifies the old calculation, **not** today's GPU output. To
 test new native code, capture under a new ID on a clean checkpoint.
 

@@ -151,8 +151,10 @@ def captured_test(layout: store.Layout, folder: Path) -> Path:
 
 
 def fixture_inputs(layout: store.Layout, head: str, folder: Path, folders: dict[str, Path], traces: list[str],
-                   *, prepare: bool, talker: bool, predictor: bool, context: bool) -> tuple[dict, list, list]:
+                   *, prepare: bool, talker: bool, predictor: bool, context: bool,
+                   sampler: bool = False) -> tuple[dict, list, list]:
     check((not predictor or talker) and not (talker and context)
+          and (not sampler or (talker and not predictor))
           and (bool(traces) or not (talker or context)), "invalid history mode")
     direct = {m: store.sha256_file(p / "tokenizer.json") for m, p in folders.items() if (p / "tokenizer.json").exists()}
     history = qwen3_codec.traces(layout, traces, folder, prepare=prepare)
@@ -164,6 +166,8 @@ def fixture_inputs(layout: store.Layout, head: str, folder: Path, folders: dict[
         plan["history"], inputs = qwen3_history.sources(layout, traces, history)
     if predictor:
         plan["predictorHistory"] = True
+    if sampler:
+        plan["samplerHistory"] = True
     if context:
         plan["decoderContext"] = True
     return plan, history, inputs
@@ -182,13 +186,14 @@ def assess(layout: store.Layout, folder: Path, traces: list[str], plan: dict, si
     proof = native_receipt(artifacts, head)
     talker_history = "history" in plan
     predictor_history = plan.get("predictorHistory") is True
+    sampler_history = plan.get("samplerHistory") is True
     decoder_context = plan.get("decoderContext") is True
     verified, history, inputs = fixture_inputs(
         layout, head, folder, folders, traces, prepare=False, talker=talker_history,
-        predictor=predictor_history, context=decoder_context)
+        predictor=predictor_history, context=decoder_context, sampler=sampler_history)
     check(digest(plan) == digest(verified), "trace, tokenizer, catalog or environment changed")
     tokenizer = tokenizer_evidence(native, folders, verified["directTokenizerSHA256"])
-    trajectory = qwen3_history.analyze(folder, history, inputs) if talker_history else []
+    trajectory = qwen3_history.analyze(folder, history, inputs, sampler=sampler_history) if talker_history else []
     residuals = qwen3_history.predictor(folder, history) if predictor_history else []
     context = qwen3_context.analyze(native, history) if decoder_context else []
     codec = [] if talker_history or decoder_context else qwen3_codec.analyze(layout, folder, history)
@@ -207,16 +212,19 @@ def assess(layout: store.Layout, folder: Path, traces: list[str], plan: dict, si
                 comparisons[name] = {**result, "sha256": store.sha256_file(raw)}
         del weights
     check(len(comparisons) == 2 * len(CASES), "missing reference cases")
+    matched = not sampler_history or (bool(trajectory) and all(
+        row["sampler"]["offRecordedDraw"] == 0 for row in trajectory))
     return {**plan, "native": proof, "planSHA256": signature, "tokenizer": tokenizer, "cases": comparisons,
             "talkerHistory": trajectory, "predictor": residuals, "codec": codec, "context": context,
-            "passed": all(row["passed"] for row in comparisons.values()), "neverGates": True}
+            "passed": matched and all(row["passed"] for row in comparisons.values()), "neverGates": True}
 
 
 def run(layout: store.Layout, session: str, traces: list[str], *, talker_history: bool = False,
-        decoder_context: bool = False, predictor_history: bool = False) -> dict:
+        decoder_context: bool = False, predictor_history: bool = False, sampler_history: bool = False) -> dict:
     check(os.environ.get("QVOICE_LEAD_ONLY") == "1", "confirm exclusive host ownership before running")
     check(bool(re.fullmatch("[a-z0-9][a-z0-9-]{0,63}", session)), "use a short lowercase run ID")
-    talker_history = talker_history or predictor_history
+    talker_history = talker_history or predictor_history or sampler_history
+    check(not (predictor_history and sampler_history), "choose one history check")
     check(not (talker_history or decoder_context) or bool(traces), "history checks require a saved trace session")
     check(not (talker_history and decoder_context), "choose one history check")
     folder = layout.private / "qwen3-reference" / session
@@ -226,7 +234,7 @@ def run(layout: store.Layout, session: str, traces: list[str], *, talker_history
         folder.mkdir(parents=True, mode=0o700)
         (folder / "models").symlink_to(root, target_is_directory=True)
         plan, _, _ = fixture_inputs(layout, head, folder, folders, traces, prepare=True, talker=talker_history,
-                                    predictor=predictor_history, context=decoder_context)
+                                    predictor=predictor_history, context=decoder_context, sampler=sampler_history)
         store.write_json_atomic(folder / "plan.json", plan)
         signature = store.sha256_file(folder / "plan.json")
     # The native lane takes its own host lock.
@@ -279,7 +287,7 @@ def replay(layout: store.Layout, session: str, traces: list[str], *,
         if dense_indices is not None:
             verified, _, requests = fixture_inputs(
                 layout, plan["commit"], folder, folders, traces, prepare=False, talker=True,
-                predictor=plan.get("predictorHistory") is True, context=False)
+                predictor=plan.get("predictorHistory") is True, context=False, sampler=plan.get("samplerHistory") is True)
             check(digest(verified) == digest(plan), "changed dense Talker inputs")
             dense = qwen3_full_history.analyze(
                 folder, folders["pro_custom"], requests, report["talkerHistory"], dense_indices,
@@ -291,6 +299,8 @@ def replay(layout: store.Layout, session: str, traces: list[str], *,
                 "run": report["native"]["run"], "cases": len(report["cases"]), "traces": len(report["traces"]),
                 "steps": sum(row["steps"] for row in report["talkerHistory"]),
                 "controlDrawMismatches": sum(row["paths"][0]["offRecordedDraw"] for row in report["talkerHistory"]),
+                "shaderDrawMismatches": (sum(row["sampler"]["offRecordedDraw"] for row in report["talkerHistory"])
+                                         if plan.get("samplerHistory") is True else None),
                 "predictorGroups": sum(row["frames"] for row in report["predictor"]),
                 "contextGroups": sum(row["frames"] for row in report["context"]),
                 "codecGroups": sum(row["frames"] for row in report["codec"])}
@@ -308,6 +318,8 @@ def main() -> int:
                       help="on --trace inputs, compare both Talker KV precisions instead of replaying the codec")
     mode.add_argument("--predictor-history", action="store_true",
                       help="extend the Talker check to residual prediction with both choices of KV precision")
+    mode.add_argument("--sampler-history", action="store_true",
+                      help="replay the Metal sampler on each recorded prefix with FP16 KV, keeping the FP64 check")
     mode.add_argument("--decoder-context", action="store_true",
                       help="on --trace inputs, compare decoder context choices with the same FP32 matrices")
     parser.add_argument("--dense-talker", action="store_true",
@@ -335,7 +347,8 @@ def main() -> int:
                             influence=args.influence, feedback=args.feedback)
         else:
             report = run(store.Layout(), args.session, args.trace, talker_history=args.talker_history,
-                         decoder_context=args.decoder_context, predictor_history=args.predictor_history)
+                         decoder_context=args.decoder_context, predictor_history=args.predictor_history,
+                         sampler_history=args.sampler_history)
     except ReferenceFailure as error:
         print(f"Reference check failed ({error}).", file=sys.stderr)
         return 2

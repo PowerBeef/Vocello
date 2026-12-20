@@ -130,7 +130,33 @@ def read_logits(native: Path, i: int, precision: str, frames: int) -> tuple[np.n
     return np.frombuffer(data, dtype="<f4").reshape(frames + 1, 3072), digest.hex()
 
 
-def analyze(folder: Path, histories: list[dict], inputs: list[dict]) -> list[dict]:
+def sampler_replay(native: Path, index: int, logits: np.ndarray, codes: np.ndarray, seed: int) -> dict:
+    """Compare two fixed-prefix draws to the recording, including its terminal query."""
+    name = f"sampler-{index}.i32"
+    path = speech_trace._file(native, name)
+    check(path.stat().st_size == (len(codes) + 1) * 4, "wrong sampler draw count")
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).digest()
+    check(digest == speech_trace._file(native, name + ".sha256").read_bytes(), "changed sampler draws")
+    shader = np.frombuffer(data, dtype="<i4")
+    check(len(shader) == len(codes) + 1 and bool(np.all(
+        ((0 <= shader) & (shader < 2048)) | ((np.arange(len(shader)) >= 2) & (shader == EOS))
+    )), "invalid sampler output")
+    observed = np.append(codes, EOS)
+    _, probabilities = distribution(logits, codes)
+    independent = draw(probabilities, seed)
+    changed = np.flatnonzero(shader != observed)
+    cpu_only = np.flatnonzero((independent != observed) & (shader == observed))
+    return {
+        "sha256": digest.hex(), "queries": len(shader),
+        "offRecordedDraw": len(changed), "firstOffRecorded": int(changed[0]) if len(changed) else None,
+        "offIndependentDraw": int(np.count_nonzero(shader != independent)),
+        "independentOnly": cpu_only.tolist(),
+        "earlyEOSDraws": int(np.count_nonzero(shader[:-1] == EOS)), "finalDrawEOS": bool(shader[-1] == EOS),
+    }
+
+
+def analyze(folder: Path, histories: list[dict], inputs: list[dict], *, sampler: bool = False) -> list[dict]:
     rows = []
     for i, (h, request) in enumerate(zip(histories, inputs, strict=True)):
         trace = store.read_json(speech_trace._file(folder, f"trace-{i}.json"))
@@ -144,6 +170,8 @@ def analyze(folder: Path, histories: list[dict], inputs: list[dict]) -> list[dic
               "different initial Talker logits")
         rows.append({"traceSHA256": h["traceSHA256"], "fp16": half, "fp32": full, "cell": request["cell"],
                      **compare(fp16, fp32, codes, request["seed"])})
+        if sampler:
+            rows[-1]["sampler"] = sampler_replay(folder / "native", i, fp16, codes, request["seed"])
     return rows
 
 

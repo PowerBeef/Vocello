@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Metal
 import XCTest
 @testable import QwenVoiceCore
 import VocelloMetal4Core
@@ -9,6 +10,26 @@ import VocelloSharedPolicies
 /// Synthetic conditioning and optional local generated-code replay. scripts/qwen3_reference.py checks the recorded
 /// values against a dense CPU calculation with the same installed artifacts.
 extension Metal4HostIntegrationTests {
+    func testQwenSamplerKeepsRecordedPrefixAndBothSeedWords() throws {
+        var sampler = QwenSamplerReplay(seed: 0x0123_4567_89AB_CDEF)
+        let start = sampler.parameters
+        XCTAssertEqual(start, [
+            3_072, 2_048, 2_150, 18, Float(0.9).bitPattern, Float(1).bitPattern, 50,
+            0, Float(1.05).bitPattern, 0, 0x89AB_CDEF, 0x0123_4567, 0, 0,
+        ])
+        XCTAssertThrowsError(try sampler.advance(recorded: -1))
+        XCTAssertThrowsError(try sampler.advance(recorded: 2_048))
+        XCTAssertThrowsError(try sampler.advance(recorded: 2_150))
+        XCTAssertEqual(sampler.parameters, start)
+        try sampler.advance(recorded: 2_047)
+        XCTAssertEqual(sampler.parameters[3], 18)
+        try sampler.advance(recorded: 2_047)
+        XCTAssertEqual(sampler.parameters[3], 19)
+        XCTAssertEqual(sampler.parameters[12], 2)
+        XCTAssertEqual(sampler.seen[2_047], 1)
+        XCTAssertEqual(sampler.seen.filter { $0 != 0 }.count, 1)
+    }
+
     func testMandarinHistoryRequiresOneFourSeedSingleTakeFixture() {
         func take(_ seed: UInt64, _ language: String = "chinese", long: Bool = false,
                   speaker: String = "fixture", text: String = "test", streaming: Bool = true) -> SpeechTrace.Input {
@@ -63,7 +84,8 @@ extension Metal4HostIntegrationTests {
               !FileManager.default.fileExists(atPath: folder.path),
               plan.catalogSHA256 == digest.hexString,
               plan.decoderContext != true || (plan.history == nil && !plan.traces.isEmpty),
-              plan.predictorHistory != true || plan.history != nil
+              plan.predictorHistory != true || plan.history != nil,
+              plan.samplerHistory != true || (plan.history != nil && plan.predictorHistory != true)
         else { throw QwenReferenceFailure.invalidFixture }
 
         let registry = try ContractBackedModelRegistry(manifestURL: manifest)
@@ -104,6 +126,7 @@ private struct QwenReferencePlan: Decodable {
     let history: [Source]?
     let decoderContext: Bool?
     let predictorHistory: Bool?
+    let samplerHistory: Bool?
 
     static func supportsHistory(_ plan: SpeechTrace.Plan, sources: Int) -> Bool {
         let takes = plan.takes
@@ -325,7 +348,8 @@ private extension Metal4SpeechEngineActor {
             if !inputs.isEmpty {
                 if let history = try recordQwenHistory(
                     trace, index: i, input: inputs[i], tokenizer: tokenizer, folder: folder,
-                    synth: synth, checkPredictor: plan.predictorHistory == true
+                    synth: synth, checkPredictor: plan.predictorHistory == true,
+                    checkSampler: plan.samplerHistory == true && !full
                 ) { histories.append(history) }
                 continue
             }
@@ -434,7 +458,8 @@ private extension Metal4SpeechEngineActor {
 
     func recordQwenHistory(
         _ trace: SpeechTrace.Trace, index: Int, input: SpeechTrace.Input,
-        tokenizer: Metal4TokenizerLoader.Loaded, folder: URL, synth: Metal4Qwen3Synthesizer, checkPredictor: Bool
+        tokenizer: Metal4TokenizerLoader.Loaded, folder: URL, synth: Metal4Qwen3Synthesizer,
+        checkPredictor: Bool, checkSampler: Bool
     ) throws -> QwenPredictionHistory? {
         let text = Metal4Qwen3ChatTemplateText.preparedForTemplate(input.text)
         let ids = tokenizer.encode(text: "<|im_start|>assistant\n\(text)<|im_end|>\n<|im_start|>assistant\n")
@@ -451,12 +476,21 @@ private extension Metal4SpeechEngineActor {
         else { throw QwenReferenceFailure.invalidFixture }
         let full = synth.talker.configuration.kvCachePrecision == .fp32
         var states = [[Float]]()
+        var sampler = QwenSamplerReplay(seed: input.seed)
+        var sampled = [Int32]()
         var raw = Data(capacity: (trace.codes.count + 1) * 3_072 * 4)
         let (first, stats) = try SpeechTrace.teacher(trace.codes, prompt: prompt, talker: synth.talker, window: nil) {
             step, logits, hidden in
             if checkPredictor && step < trace.codes.count { states.append(hidden) }
             guard step * 3_072 * 4 == raw.count, logits.count == 3_072 else { throw QwenReferenceFailure.invalidFixture }
             logits.withBufferPointer { unsafe raw.append(Data(buffer: $0)) }
+            if checkSampler {
+                let code = try autoreleasepool {
+                    try sampler.draw(logits: logits, runtime: synth.runtime)
+                }
+                sampled.append(code)
+                if step < trace.codes.count { try sampler.advance(recorded: trace.codes[step][0]) }
+            }
         }
         guard stats.count == trace.codes.count + 1,
               full || (first == trace.stepZeroLogits && stats == trace.teacherForced)
@@ -465,11 +499,74 @@ private extension Metal4SpeechEngineActor {
         let file = folder.appendingPathComponent("talker-\(index)-\(suffix).f32")
         try raw.write(to: file, options: .withoutOverwriting)
         try Data(SHA256.hash(data: raw)).write(to: file.appendingPathExtension("sha256"), options: .withoutOverwriting)
+        if checkSampler {
+            guard !full, sampled.count == stats.count else { throw QwenReferenceFailure.invalidFixture }
+            let data = sampled.withBufferPointer { unsafe Data(buffer: $0) }
+            let draws = folder.appendingPathComponent("sampler-\(index).i32")
+            try data.write(to: draws, options: .withoutOverwriting)
+            try Data(SHA256.hash(data: data)).write(
+                to: draws.appendingPathExtension("sha256"), options: .withoutOverwriting
+            )
+        }
         guard checkPredictor else { return nil }
         guard states.count == trace.codes.count else { throw QwenReferenceFailure.invalidFixture }
         return QwenPredictionHistory(
             index: index, precision: synth.talker.configuration.kvCachePrecision, seed: input.seed,
             codes: trace.codes, hidden: states
         )
+    }
+}
+
+/// Test-only ABI mirror of TalkerSampleParams for the fixed expressive control in qwen3_history.py.
+/// Keep the seen mask on the recorded trajectory even if the shader returns a different draw.
+private struct QwenSamplerReplay {
+    let seed: UInt64
+    private(set) var seen = [UInt8](repeating: 0, count: 3_072)
+    private var step: UInt32 = 0
+
+    init(seed: UInt64) { self.seed = seed }
+
+    var parameters: [UInt32] {
+        // Suppress reserved IDs, compute introspection and permit EOS from query two (zero based).
+        // Disable mask updates. Codebook zero, output slot zero, no EOS reinsertion.
+        let config = Metal4TalkerEngine.SamplingConfig(repetitionPenalty: 1.05, seed: seed)
+        return [
+            3_072, 2_048, 2_150, step >= 2 ? 19 : 18,
+            config.temperature.bitPattern, config.topP.bitPattern, UInt32(config.topK), config.minP.bitPattern,
+            config.repetitionPenalty.bitPattern, 0, UInt32(truncatingIfNeeded: seed), UInt32(seed >> 32), step, 0,
+        ]
+    }
+
+    mutating func advance(recorded: Int32) throws {
+        guard (0 ..< 2_048).contains(recorded) else { throw QwenReferenceFailure.invalidFixture }
+        seen[Int(recorded)] = 1
+        step += 1
+    }
+
+    func draw(logits: [Float], runtime: Metal4Runtime) throws -> Int32 {
+        guard logits.count == seen.count else { throw QwenReferenceFailure.invalidFixture }
+        let pipeline = try runtime.pipeline(named: "vocello_talker_sample_and_introspect_f32")
+        let output = try runtime.makeConstantBuffer(Int32(-1))
+        let buffers = [
+            try runtime.makeSharedBuffer(copying: logits),
+            try runtime.makeSharedBuffer(copying: seen),
+            output, try runtime.makeSharedBuffer(byteCount: 8),
+            try runtime.makeSharedBuffer(copying: parameters),
+        ]
+        try runtime.submitAndWait(temporaryBuffers: buffers) { encoder, args in
+            for (index, buffer) in buffers.enumerated() {
+                args.setAddress(buffer.gpuAddress, index: index)
+            }
+            encoder.setComputePipelineState(pipeline)
+            encoder.setArgumentTable(args)
+            encoder.dispatchThreadgroups(
+                threadgroupsPerGrid: MTLSize(width: 1, height: 1, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+            )
+        }
+        let result = unsafe output.contents().load(as: Int32.self)
+        guard (0 ..< 2_048).contains(result) || (step >= 2 && result == 2_150)
+        else { throw QwenReferenceFailure.invalidFixture }
+        return result
     }
 }

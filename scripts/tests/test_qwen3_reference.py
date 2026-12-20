@@ -149,6 +149,43 @@ class ReferenceEvidenceTests(unittest.TestCase):
 
 
 class ReferenceReplayTests(unittest.TestCase):
+    def test_shader_mismatch_fails_diagnostic_without_erasing_the_cpu_result(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            layout = store.Layout(root=root)
+            folder = layout.private / "qwen3-reference" / "sample"
+            (folder / "native").mkdir(parents=True)
+            (folder / "models").symlink_to(root, target_is_directory=True)
+            plan = {"commit": "1" * 40, "traces": ["a"], "history": [{}],
+                    "samplerHistory": True, "directTokenizerSHA256": {}}
+            store.write_json_atomic(folder / "plan.json", plan)
+            signature = store.sha256_file(folder / "plan.json")
+            (folder / "native/complete.sha256").write_bytes(bytes.fromhex(signature))
+            with (
+                patch.dict(reference.os.environ, {"QVOICE_LEAD_ONLY": "1"}),
+                patch.object(reference, "locked", return_value=nullcontext("2" * 40)),
+                patch.object(reference, "captured_test", return_value=root),
+                patch.object(reference, "native_receipt", return_value={"run": "fixture"}),
+                patch.object(reference, "models", return_value=(root, {})),
+                patch.object(reference, "fixture_inputs", return_value=(plan, [{}], [{}])),
+                patch.object(reference, "tokenizer_evidence", return_value={}),
+                patch.object(reference, "CASES", {}),
+                patch.object(reference.qwen3_history, "analyze") as analyze,
+            ):
+                for changed in (0, 1):
+                    analyze.return_value = [{"sampler": {"offRecordedDraw": changed},
+                                             "paths": [{"offRecordedDraw": 1}], "steps": 4}]
+                    report = reference.assess(layout, folder, ["a"], plan, signature, root, {})
+                    self.assertIs(analyze.call_args.kwargs["sampler"], True)
+                    self.assertEqual(report["passed"], not changed)
+                    store.write_json_atomic(folder / "result.json", report)
+                    result = reference.replay(layout, "sample", ["a"])
+                    self.assertEqual(result["passed"], not changed)
+                    self.assertEqual(result["shaderDrawMismatches"], changed)
+                    self.assertEqual(result["controlDrawMismatches"], 1)
+                analyze.return_value = []
+                self.assertFalse(reference.assess(layout, folder, ["a"], plan, signature, root, {})["passed"])
+
     def test_historical_replay_recomputes_without_native_capture_or_mutation(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -199,6 +236,7 @@ class ReferenceReplayTests(unittest.TestCase):
                 original = out.read_bytes()
                 result = reference.replay(layout, "sample", [])
                 self.assertTrue(result["replayed"] and result["passed"] and result["neverGates"])
+                self.assertIsNone(result["shaderDrawMismatches"])
                 self.assertEqual((result["captureCommit"], result["replayCommit"]), (historical, current))
                 self.assertEqual(result["cases"], 2)
                 self.assertNotIn("denseTalker", result)
@@ -242,6 +280,10 @@ class ReferenceReplayTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reference.fixture_inputs(layout, "1" * 40, Path("."), {}, traces, prepare=False,
                                          talker=talker, predictor=predictor, context=context)
+        for talker, predictor in [(False, False), (True, True)]:
+            with self.assertRaisesRegex(ValueError, "invalid history mode"):
+                reference.fixture_inputs(layout, "1" * 40, Path("."), {}, ["a"], prepare=False,
+                                         talker=talker, predictor=predictor, context=False, sampler=True)
 
 
 class CodecDiagnosticTests(unittest.TestCase):

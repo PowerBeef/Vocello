@@ -43,11 +43,24 @@ setting, model files, hardware floor and training hold. No iPhone was used.
   its supplied transcript. Both proposed continuations rescued the
   selected readings on both engines. Never substitute them for the source.
 
-**Resume on Mac.** First check the recurrent Japanese Built-in and German
-sites on independent material with pronunciation controls. Then compare
-matched first sections in Korean and test intelligible French Clone
-endings with cross-language transcripts. Reuse retained local evidence
-before drawing more. Pre-register RF-57 and measure the self-test floor
+**Three follow-ups complete on Mac.** See [pronunciation, reading and
+speaker checks](reference/metal4-mlx-audio-comparison.md#pronunciation-reading-and-speaker-checks).
+Private study `desktop-localize-dec20-01` used tooling `0f9c9d6c`.
+The new Japanese original-spelling readings tied at 1/4. German improved
+on the original two words but lost two exact compound readings. Both
+new Korean traces reproduced saved PCM. All five alerted first sections
+ended short of 90% text progress and all three peers passed 99%.
+The four-second hold check missed all five with five heads. The initial
+FP16 versus dense FP32 check failed. The same-precision comparison passed.
+Both speaker models scored Metal lower on six of eight French audio-only
+endings and two of six transcript-backed endings on identical final words.
+All four new gates returned 4. No product change or parity clearance.
+
+**Resume on Mac.** Prioritize the French audio-only gap with more
+synthetic speakers and matched durations. Establish which Korean first
+sections can be compared on 3.2.1 with the exact split, conditioning
+and seed. Preserve the German compound cases. Keep audio private.
+Pre-register RF-57 and measure the self-test floor
 before changing output. Ask for a wireless phone window only when a
 specific device lane is ready. Keep publication and tags separate.
 

@@ -16,6 +16,7 @@ sourceOfTruth:
   - scripts/qc/speech_trace.py
   - scripts/qc/waveform_origin.py
   - scripts/qc/reading_evidence.py
+  - scripts/qc/phone_contrast.py
   - scripts/qc/phrase_evidence.py
   - scripts/qc/clone_reference_coverage.py
   - scripts/qc/slew_feasibility.py
@@ -966,12 +967,8 @@ the catalog by size and digest, totaling 6,701,627,782 bytes. Keep the
 [training decision](qwen3-japanese-follow-up.md#4-decide-on-preference-optimization)
 closed. No evaluation material is eligible for training.
 
-Next isolate the recurring Japanese Built-in change and the German
-positions on independently selected text with intact controls. Use
-matched Korean first sections to test whether reading progress and
-voice similarity move together. For French, prioritize intelligible
-cross-language transcript-backed endings. Retain RF-57, the self-test
-noise floor, all original warnings and the separate release gates.
+The [follow-up](#pronunciation-reading-and-speaker-checks) checks
+the recurrent readings, Korean progress and French Clone endings.
 
 ### December 20 evidence
 
@@ -990,6 +987,189 @@ gates returned **4, NOT_ASSESSED**. No human listening occurred.
 | Public Clone reference | `220611-e6a2` | `220744-b679` |
 | Transcript-only probes | `221237-6d09` | `221331-faff` |
 | English Clone lengths | `222056-a303` | `222307-a412` |
+
+## Pronunciation, reading and speaker checks
+
+Private Mac study `desktop-localize-dec20-01` used clean tooling
+`0f9c9d6c`, the verified shipped 3.2.1 CLI and optimized Metal CLI
+`99380f81`. Product sources and project inputs were unchanged. These
+are selected development controls. New sentences were written for
+these questions. They are outside the reserved confirmation material.
+Each comparison keeps both engines on identical requests and seeds.
+No replacement draws, hearing judgments or training.
+
+### Built-in pronunciation
+
+The original Japanese position 9 looked worse on four additional
+Metal seeds. At the sound level, the requested segment with three
+neighboring phones on either side appeared once in 8/8 baseline
+recognizer readings and 6/8 Metal readings. On two Metal takes just
+one recognizer inferred an extra nasal. Neither take had agreement
+from both phone decoders for that change. A separate ending error
+and the original control with a possible consonant swap remain open.
+A transcript converted to phones is still a recognition hypothesis.
+
+We placed each site in two new sentences and used two new seeds.
+Japanese had an additional kana spelling and a different onset.
+German had a competing compound. All 40 outputs reached EOS
+without Fast QC warnings. The columns count takes with both
+recognizers exact on the entire request using v4.
+
+| Condition | 3.2.1 | Metal 4 |
+| --- | ---: | ---: |
+| Japanese original spelling | 1/4 | 1/4 |
+| Japanese kana | 2/4 | 1/4 |
+| Japanese different onset | 4/4 | 4/4 |
+| German original two words | 2/4 | 4/4 |
+| German compound | 2/4 | 0/4 |
+
+For the Japanese original spelling, both engines had 5/8
+recognizer readings matching the complete broad phone sequence.
+The requested kana and original spellings had equivalent expected
+phones in both contexts. Neither a universal respelling rule nor a
+clear new Metal failure follows from these counts.
+
+The two German words failed together on one prior fresh MLX seed
+and two Metal seeds. Both acoustic tracks favored a voiced consonant
+over the requested voiceless one on precisely those three of eight.
+The signed cost differences were only about 0.017 per track. The two
+tracks never agreed on deleting the two words. On new material, one
+original-word take per engine favored the voiced alternative, including
+a Metal take with both transcripts exact. Both phone tracks favored
+the requested consonant in 13/16 new German takes. They favored the
+alternative twice and split or tied once. This exploratory test changes
+just that consonant. Comparing whole words gave a different picture.
+The compound was favored on all eight compound requests and even
+on two MLX originals. Both Metal compound readings in the second
+context had a shared unmatched word. Keep the recognition loss open.
+Do not turn either comparison into a pronunciation gate.
+
+### Korean first-section endings
+
+All four passages with two delivered first sections had 11 sentences
+each. The comparison retains the full 24-project denominator and the ten
+refusals in the earlier study. We checked the original recordings and
+project boundaries, matched text tokens, prompt and trailing embeddings,
+and held the speaker and streaming mode fixed. Six traces existed. Both
+missing captures reproduced the original marked PCM exactly.
+No new project was selected.
+
+| Matched passage | Ending alerts by seed | Sustained text progress by seed | Sentences without sustained entry by seed |
+| --- | --- | --- | --- |
+| 1 | yes / no | 70.2% / 100% | 3 / 0 |
+| 2 | yes / no | 78.7% / 100% | 2 / 0 |
+| 3 | yes / yes | 45.1% / 63.3% | 5 / 4 |
+| 4 | no / yes | 99.6% / 35.0% | 0 / 7 |
+
+Progress is the highest token position sustained for three consecutive
+frames with the five-head estimator. **All five alerted sections ended
+below 90% and all three other sections exceeded 99%.** This separation
+held for one and nine heads. Of 22 alerted sentence positions, 21
+lacked sustained entry with five or nine heads. On the exception the
+sixth sentence was entered only eight frames (0.64 s) from the end.
+The one-head estimate missed that entry as well. No other sentence
+lacked entry. The five-head four-second hold detector fired on none
+of the eight. At 25% the affected seed was later on one discordant
+pair and earlier on two. A slow-start rule would be unreliable here.
+There are too few independent complete seeds per passage for the
+matched-delay test.
+
+We rechecked the same four-second crops and both speaker models.
+In the three discordant pairs, the alerted take had a lower
+cross-join similarity on both models in only one pair. Comparing
+each ending to the median similarity against 12 other first-section
+openings from different passages gave lower scores on both models
+in two pairs and higher scores on both in one. These windows can
+contain different words. Keep voice evidence separate from incomplete
+reading. No speaker threshold follows from these observations.
+
+The first CPU check compared dense FP32 to the production FP16-cache
+initial scores. It exceeded 0.005 on the first trace (0.00799).
+That failed check is retained. We compared **all steps** to the
+corresponding native FP32 calculation, keeping 0.005. Maximum absolute
+difference was 0.000348 or less. Native FP16 initial scores matched
+the original FP16 scores byte for byte. The CPU sampling check on
+those FP16 scores reproduced all 5,554 decisions. A separate shader
+replay verified all 2,378 decisions on the two newly traced histories
+and two previously captured controls. These totals overlap. The earlier
+frame 537 disagreement concerns a different section and remains open.
+
+The evidence favors investigating why the model selects a stop before
+it has followed the ending. It does not prove which words were heard,
+why a stop was drawn or whether 3.2.1 would have fared better.
+Do not suppress EOS, retry, speed up or change the 300-unit setting
+on this evidence.
+
+### French Clone identity
+
+Two new French passages crossed two synthetic English references,
+two new seeds and both routes. All 32 takes reached EOS, passed Fast
+QC and were identified as French by both recognizers. Both were exact
+on all eight audio-only requests on each engine. With transcripts, both
+were exact on seven of eight per engine. The two exceptions involved
+different requests and different recognizers, each with two edits.
+Whole-recording word accuracy alone misses the speaker result.
+
+The [shared phrase check](qc.md#diagnose-repeated-readings-and-clone-references)
+found strictly timed final words in all eight audio-only pairs and
+six transcript-backed pairs. The other two shared an earlier phrase
+only. For each final pair we also checked the shortest qualifying
+opening of at least two words and 1.5 seconds in each take. It had
+to start all four transcripts, have phone support, be unique in
+the request and each transcript and end before or at the final
+phrase's start. All 14 had disjoint openings. The two routes do
+not necessarily cover identical words or equal durations.
+
+Mean cosine similarity to the intended reference is shown as
+3.2.1 → Metal 4. Lower indicates less speaker similarity for that
+model. Absolute values across models are on different scales.
+
+| Route and window | Pairs | ReDimNet | WeSpeaker | Both lower |
+| --- | ---: | ---: | ---: | ---: |
+| Audio only, whole | 8 | 0.621 → 0.609 | 0.586 → 0.568 | 4 |
+| Audio only, last active 1.5 s | 8 | 0.529 → 0.468 | 0.562 → 0.521 | 7 |
+| Audio only, same final words | 8 | 0.543 → 0.494 | 0.550 → 0.507 | 6 |
+| With transcript, whole | 8 | 0.795 → 0.790 | 0.843 → 0.828 | 4 |
+| With transcript, last active 1.5 s | 8 | 0.672 → 0.673 | 0.727 → 0.683 | 4 |
+| With transcript, same final words | 6 | 0.695 → 0.718 | 0.747 → 0.730 | 2 |
+
+On the same audio-only **opening words**, mean similarity rose from
+0.463 to 0.478 and 0.426 to 0.447 respectively. For each pair we
+subtracted its opening score from its ending score, then compared
+that change across engines. Both models showed a smaller gain or
+larger loss on Metal in six of eight audio-only and three of six
+transcript-backed pairs. Both engines still had higher mean ending
+scores than opening scores. The risk is a relative loss versus
+3.2.1 on endings. It does not establish a voice switch. Both
+verifiers ranked the requested voice above the other English
+reference for every whole take, activity-ending crop and matched
+phrase. Two voices and two texts do not establish perceptual parity.
+
+### Decision and receipts
+
+Keep the generation paths, Clone defaults, warnings, refusals and
+thresholds intact. First isolate the audio-only ending loss on
+additional synthetic speakers with matched words and duration.
+For Korean compare the same section inputs on 3.2.1 where the
+original split, seed and conditioning can be verified. Keep the
+two German compound misses as fixed controls. Preregister RF-57
+and measure the self-test noise floor before a sample change.
+
+The private study retains the initial preflight with the wrong
+manifest name, the failed precision comparison, the linked
+reference calculation and all outcomes. Native runs were
+`mac-core-20261220-175703-PggqTzA1` and
+`mac-core-20261220-180132-YpIS3qDH`. Both passed. The pronunciation
+helper replayed 80 comparisons on the 40 new recordings. We
+recomputed the French window selection and both similarity tables
+from the saved evidence. Reports completed with current evaluators.
+All four strict gates returned **4, NOT_ASSESSED**. No listening
+or release decision follows from these checks.
+
+| Run suffix after `voice-matrix-20261220-` | 3.2.1 | Metal 4 |
+| --- | --- | --- |
+| Japanese and German | `225335-20d4` | `225501-351d` |
+| French Clone | `230619-15b1` | `230740-cf3c` |
 
 ## Evidence boundaries
 

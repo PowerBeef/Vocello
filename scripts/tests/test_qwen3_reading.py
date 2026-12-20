@@ -117,6 +117,18 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(assess([2] * 25 + [10, 10] + [2] * 25)["holdConfirmedAt"]["before90"], 51)
         self.assertTrue(assess(early, True)["terminal"]["unreached90"])
 
+    def test_smooth_progress_can_stop_early_without_a_hold(self):
+        widths = [10] * 11
+        trajectory = np.r_[[np.nan] * 8, np.repeat(np.arange(110), 3)]
+        short = trajectory[:8 + 80 * 3]
+        live = detect_progress(short, widths, trailing=True, finished=False)
+        self.assertIsNone(live["terminal"])
+        end = detect_progress(short, widths, trailing=True, finished=True)
+        self.assertEqual(end["holdConfirmedAt"], {"before90": None, "from90": None})
+        self.assertEqual(end["terminal"], {"unreached90": True, "unvisitedSentences": [8, 9, 10]})
+        complete = detect_progress(trajectory, widths, trailing=True, finished=True)
+        self.assertEqual(complete["terminal"], {"unreached90": False, "unvisitedSentences": []})
+
     def test_sparse_or_unfinished_reading_cannot_establish_omissions(self):
         def result(x, trailing=False):
             return detect_progress(np.array(x), [3, 4, 4], trailing=trailing, finished=True)

@@ -68,6 +68,7 @@ sourceOfTruth:
   - scripts/qc/reading_evidence.py
   - scripts/qc/clone_reference_coverage.py
   - scripts/qc/phrase_evidence.py
+  - scripts/qc/phone_contrast.py
   - scripts/qc/slew_feasibility.py
   - config/qc/review-bridge-v1.json
   - config/qc/review-japanese-v1.json
@@ -746,6 +747,21 @@ development material. Retain every slot including refusals.
 | Can two speaker scores use the same words? | [`shared_phrase`](../../scripts/qc/phrase_evidence.py) takes the target, language and two `(seconds, outputs)` pairs with both ASRs and both phone tracks. Use word languages, up to 128 normalized words and 60 seconds per recording. It finds the latest unique sequence shared by the target and all four readings, at least two words and 1.5 seconds per arm. Keep the shortest qualifying span at that end. Rejoined fragments require literal agreement apart from whitespace and matching normalized characters. Record `regrouped` separately. Only `final` qualifies as a shared ending. Inspect actual PCM and compare both verifiers on the corresponding windows. |
 | Can a different limiter spare the samples? | Use the [step constraint bound](testing-runbook.md#trace-a-warning-before-limiting) on the verified native float stream. It cannot assess audibility. |
 
+For a suspected sound change, use
+[`contrast(language, seconds, outputs, alternative, model_dir)`](../../scripts/qc/phone_contrast.py)
+on a verified recording of up to 60 seconds. Supply both phone tracks
+and the target G2P in `outputs`, one alternative G2P changing only
+the site under test, and the verified G2P model directory. Keep optional
+phones on both sides. Each delta is the alternative alignment cost
+minus the target cost on one decoder. A positive value favors the
+target. Equal broad sequences and optional flags are equivalent.
+Any tie or disagreement between the tracks is inconclusive. Missing
+support, excess alignment size or unavailable PanPhon tables withhold
+the direction. Check both intended and altered controls. The
+[Japanese and German examples](metal4-mlx-audio-comparison.md#built-in-pronunciation)
+show why recognition spelling, pronunciation and omission need
+separate evidence.
+
 For a retained comparison, construct each `ReadingTake` with the same
 verified condition digest across seeds and engines. Keep the original target
 and conditioning in private storage. For a generated row, supply its
@@ -759,6 +775,7 @@ The fast regression checks use synthetic inputs only.
 
 ```sh
 scripts/dev.sh py scripts/tests/test_qc_reading_evidence.py \
+  scripts/tests/test_qc_phone_contrast.py \
   scripts/tests/test_qc_clone_reference_coverage.py \
   scripts/tests/test_qc_phrase_evidence.py scripts/tests/test_qc_slew_feasibility.py
 ```

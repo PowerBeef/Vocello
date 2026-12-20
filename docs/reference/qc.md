@@ -745,7 +745,19 @@ development material. Retain every slot including refusals.
 | Was the same site already problematic? | [`repeated_readings`](../../scripts/qc/reading_evidence.py) compares the same condition over the original seed list. Require at least two distinct candidate seeds with a shared edit and no shared edit of any kind at that index on the baseline. One unusable pair withholds the recurrence claim. A single ASR can still have an error there. |
 | Could the supplied transcript stop before the speech? | [`clone_reference_coverage.inspect`](../../scripts/qc/clone_reference_coverage.py) checks a verified public MLS reference. Fix `split` and `end` in **samples** at 16 kHz before inspecting the results. Use current cached ASR results for the original and mono PCM16 WAVs for `[0, split)`, `[split, end)` and `[0, end)`. Each recognizer must recover the supplied opening and its own continuation. Keep disagreement and missing evidence visible. Never auto-complete a transcript or replace a failed control. |
 | Can two speaker scores use the same words? | [`shared_phrase`](../../scripts/qc/phrase_evidence.py) takes the target, language and two `(seconds, outputs)` pairs with both ASRs and both phone tracks. Use word languages, up to 128 normalized words and 60 seconds per recording. It finds the latest unique sequence shared by the target and all four readings, at least two words and 1.5 seconds per arm. Keep the shortest qualifying span at that end. Rejoined fragments require literal agreement apart from whitespace and matching normalized characters. Record `regrouped` separately. Only `final` qualifies as a shared ending. Inspect actual PCM and compare both verifiers on the corresponding windows. |
+| Does the speaker difference persist at equal duration? | Use `paired_edges` with the same inputs as `shared_phrase`. Require both `opening` and `fixed`. Keep the full word comparisons separate from the equal-time sensitivity check below. |
 | Can a different limiter spare the samples? | Use the [step constraint bound](testing-runbook.md#trace-a-warning-before-limiting) on the verified native float stream. It cannot assess audibility. |
+
+`paired_edges` requires strict times, a true final phrase and a unique
+opening starting all four readings. Both phrases need phone support
+and must be disjoint on each recording. In baseline then candidate
+order, `fixed` gives two intervals in seconds per recording. Crop
+1.5 seconds forward from the opening word and backward from the
+last word's end. Round both endpoints to sample indices and verify
+the length against the source PCM. These cuts can split a word on
+the inner edge. Compare speaker scores on full phrases first, then
+on the cuts. Report missing pairs, model disagreement and variation
+by voice. Neither measure establishes a speaker change on its own.
 
 For a suspected sound change, use
 [`contrast(language, seconds, outputs, alternative, model_dir)`](../../scripts/qc/phone_contrast.py)

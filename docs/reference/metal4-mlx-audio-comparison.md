@@ -1148,11 +1148,9 @@ phrase. Two voices and two texts do not establish perceptual parity.
 ### Decision and receipts
 
 Keep the generation paths, Clone defaults, warnings, refusals and
-thresholds intact. First isolate the audio-only ending loss on
-additional synthetic speakers with matched words and duration.
-For Korean compare the same section inputs on 3.2.1 where the
-original split, seed and conditioning can be verified. Keep the
-two German compound misses as fixed controls. Preregister RF-57
+thresholds intact. The [next three comparisons](#december-20-voice-and-pronunciation-controls)
+extend the French voices, match Korean first sections with 3.2.1
+and localize the German compound misses. Preregister RF-57
 and measure the self-test noise floor before a sample change.
 
 The private study retains the initial preflight with the wrong
@@ -1170,6 +1168,171 @@ or release decision follows from these checks.
 | --- | --- | --- |
 | Japanese and German | `225335-20d4` | `225501-351d` |
 | French Clone | `230619-15b1` | `230740-cf3c` |
+
+## December 20 voice and pronunciation controls
+
+Private study `desktop-follow-dec20-01` starts at `254bc478` with the
+same optimized Metal CLI and verified shipped 3.2.1 CLI. The work
+below is diagnostic. No sample, acceptance rule or release claim changed.
+
+### French audio-only Clone across six voices
+
+We kept the two passages and two seeds, added four synthetic English
+references and rechecked the original two references. Both arms used
+the same reference audio for each pair. Both recognizers were exact
+on all 48 French recordings. All reached EOS and passed Fast QC.
+
+The [paired phrase check](qc.md#diagnose-repeated-readings-and-clone-references)
+found disjoint openings and endings in all 24 pairs. The full phrases
+match words across engines. A second comparison takes 1.5 seconds
+from the first word's start or up to the last word's end. Those cuts
+match time but can split an interior word. Cache replay reproduced
+all 96 cuts at 36,000 samples each. Each column of scores is the
+mean cosine to the reference, 3.2.1 → Metal. Counts require both
+models to score Metal lower in the same pair.
+
+| References and window | ReDimNet | WeSpeaker | Both lower |
+| --- | ---: | ---: | ---: |
+| Earlier two, final words | 0.543 → 0.494 | 0.550 → 0.507 | 6/8 |
+| Earlier two, final 1.5 s | 0.502 → 0.465 | 0.529 → 0.489 | 5/8 |
+| Additional four, whole | 0.621 → 0.623 | 0.566 → 0.563 | 7/16 |
+| Additional four, opening words | 0.445 → 0.453 | 0.425 → 0.434 | 4/16 |
+| Additional four, final words | 0.520 → 0.512 | 0.519 → 0.514 | 7/16 |
+| Additional four, final 1.5 s | 0.499 → 0.492 | 0.506 → 0.504 | 8/16 |
+
+Subtracting each opening from its ending before comparing engines
+gave lower gains on both models for 6/8 earlier and 6/16 additional
+pairs on full words. Fixed windows gave 7/8 and 5/16. One new voice
+had four lower fixed endings but only two lower full phrases. In
+a follow-up sensitivity check, omitting just that voice reversed
+both new-group mean differences on both ending measures. Keep all
+voices in the evidence. Repeated seeds on the same two passages
+cannot establish a population effect.
+
+Both models ranked the intended voice first for every whole take
+and full ending, both among the four new references and in the
+expanded six-voice comparison. Short windows were less reliable.
+ReDimNet preferred another reference on an earlier Metal fixed
+ending and on one activity-based tail per engine. WeSpeaker also
+missed a new MLX opening on both cuts. Keep the earlier loss open.
+There is no basis to change Clone conditioning or trim references.
+
+### Korean first sections on shipped 3.2.1
+
+We ran all eight controls from the earlier [paired progress
+analysis](#korean-first-section-endings) through the signed 3.2.1
+CLI as full projects, once each. All eight Metal projects had
+already delivered, by selection, from the earlier 14/24. Keep both
+denominators. We verified the first section of each two-part plan,
+target digest, seed, sampling policy, speaker, language, model and
+tokenizer identities, conditioning and streaming. Later sections
+can differ in streaming mode and are outside this comparison.
+
+Four 3.2.1 projects were refused in the first section. All four
+failed Fast QC with longest silences of 2.100–2.560 seconds.
+There is no published first-section audio to compare on these
+requests. Their Metal peers include two alerted and two unalerted
+endings. Neither count measures a change in refusal rate.
+
+For the four delivered pairs the table follows the earlier passage
+and seed order. Each first section has 11 sentences. Counts show
+3.2.1 → Metal. Two recognizers must both miss at least eight of
+the same normalized units and at least half the sentence for review.
+The last column counts units necessarily deleted by both recognizers
+across minimum-cost alignments of the whole section.
+
+| Passage and seed position | Duration in seconds | Sentences for review | Joint deletions |
+| --- | ---: | ---: | ---: |
+| 1, second | 68.40 → 68.32 | 0 → 0 | 0 → 0 |
+| 2, first | 76.16 → 49.52 | 0 → 2 | 0 → 61 |
+| 3, second | 70.72 → 45.60 | 3 → 4 | 72 → 97 |
+| 4, second | 71.76 → 25.76 | 0 → 7 | 0 → 173 |
+
+The two new discrepancies coincide with Metal ending at 78.7% and
+35.0% sustained text progress. In the latter case Fast QC passed
+the short Metal take. The shared case shows a similar warning
+can also occur on 3.2.1. All eight scored sections reached
+EOS. The Metal sentence alerts reproduced on isolated sections and
+also appear in the joins. This localizes the risk before assembly.
+The retained Metal replay assigned EOS 45.0% and 94.5% of the
+filtered probability on those two final draws. The unaffected
+comparison ended at 1.6% and the shared warning at 93.7%. Looking
+only for unlikely stops would miss the most severe new case. These are
+conditional on Metal's generated history. They cannot explain when
+the two engines diverged. The earlier frame 537 mismatch concerns
+a different section. Keep stop behavior and the 300-unit limit.
+
+### German consonants and the disputed compound
+
+We added Ryan on the same eight requests as Aiden, then used Aiden
+on two different German word pairs with two seeds each. The latter
+pairs change only /t/ versus /d/ in the normalized expected phones.
+The original two-word phrase and compound differ at more than that
+one site. Keep those comparisons separate. All 32 new takes reached
+EOS. Fast QC flagged cadence once on Metal with a 470 ms pause.
+Retain it even though both recognizers were exact on that take.
+
+| Voice and request | Both exact on 3.2.1 | Both exact on Metal | Both phone tracks favor requested consonant, 3.2.1 → Metal |
+| --- | ---: | ---: | ---: |
+| Aiden, original two words | 2/4 | 4/4 | 3 → 3 |
+| Aiden, compound | 2/4 | 0/4 | 3 → 4 |
+| Ryan, original two words | 3/4 | 4/4 | 4 → 4 |
+| Ryan, compound | 2/4 | 2/4 | 4 → 4 |
+| Aiden, new /t/ words | 0/4 | 4/4 | 1 → 3 |
+| Aiden, new /d/ words | 3/4 | 1/4 | 4 → 3 |
+
+Exactness covers the entire reading. On Ryan, both recognizers
+missed the compound together on one MLX take and no Metal takes.
+On the new /d/ words only one of eight individual Metal recognizer
+readings gave the /t/ counterpart. Both acoustic tracks still
+favored /d/ on that take. On the new /t/ words five of eight MLX
+readings gave the /d/ counterpart, with two of the four recordings
+favoring /d/ on both acoustic tracks. Retain both directions.
+
+For the two Aiden Metal compound misses in the second context,
+both acoustic decoders returned /d/ at the tested position on
+both takes. We compared the actual recognizer alternatives in
+a separate exploratory check. The surrounding words and broad
+phones outside the compound matched.
+
+- On the first seed both recognizers proposed the same change to
+  the preceding vowel. The acoustic decoders split on that change.
+- On the second seed the recognizers proposed different changes
+  beginning three phone positions after /d/. Both acoustic tracks
+  favored each alternative over the target. The precise reading
+  remains unresolved.
+
+We substituted each of those three hypotheses into all 16 compound
+controls, keeping every other word and the optional phone flags
+of each hypothesis. Only the second seed above favored either
+later change on both tracks. The two tracks never agreed in favor
+of the vowel change. These hypotheses were selected from
+the same data. Carry that single later site into fresh controls
+and retain the two recognition misses. A general voicing correction
+would address the wrong part of the word.
+
+### Decision after the three comparisons
+
+Investigate Korean progress first. Compare the two new differences
+with their other Metal seeds and the shared miss at the last
+sustained sentence boundary. Test any proposed predictor against
+completed sections and retain all refusals. Keep the German
+compound and the weaker French voices as separate controls.
+Use new text before drawing conclusions about generalization.
+Keep RF-57 and self-test prerequisites for any sample change.
+
+| Run suffix after `voice-matrix-20261220-` | 3.2.1 | Metal 4 |
+| --- | --- | --- |
+| Synthetic English controls | Same reference files | `232210-108d` |
+| Additional French voices | `232458-a7ae` | `232639-87a9` |
+| German controls | `233957-d02a` | `234117-11d4` |
+
+All five reports completed without runner failures. Each gate
+returned 4 (`NOT_ASSESSED`). The Korean cache comparison scores
+isolated sections only. A French repeat preflight initially stopped
+on memory pressure. The retained cache replay verified the scores
+and cuts without regenerating takes. No listener, device, whole
+project quality or release verdict follows from these checks.
 
 ## Evidence boundaries
 

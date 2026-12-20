@@ -130,3 +130,39 @@ def shared_phrase(text: str, language: str, baseline: tuple[float, dict], candid
                                     "final": end == len(expected) and x["final"] and y["final"]}
                 return result
     return result
+
+
+def paired_edges(text: str, language: str, baseline: tuple[float, dict], candidate: tuple[float, dict]) -> dict:
+    """Locate disjoint openings and endings plus fixed-duration sensitivity windows.
+
+    Require exact word boundaries. Never use a shared interior phrase as
+    an edge. Fixed windows start with the opening or end with the ending,
+    and may cut a word on the inner side. Only full phrases match words.
+    """
+    result = shared_phrase(text, language, baseline, candidate)
+    result.update(opening=None, fixed=None)
+    last = result["phrase"]
+    if result["timing"] != "strict" or not last or not last["final"] or last["start"] < 2:
+        return result
+    expected = scoring_units(text, language)[0]
+    left, right = (_track(language, *arm) for arm in (baseline, candidate))
+    if left is None or right is None:
+        return result
+    for n in range(2, last["start"] + 1):
+        words = expected[:n]
+        if any(_unique(seq, words) != 0 for seq in (expected, left.first, left.timed, right.first, right.timed)):
+            continue
+        first, second = _region(left, words), _region(right, words)
+        if first is None or second is None:
+            continue
+        regions = [first, second]
+        edges = list(zip(regions, last["regions"], strict=True))
+        if any(start["end"] > end["start"] for start, end in edges):
+            continue
+        result["opening"] = {"start": 0, "end": n, "regions": regions}
+        result["fixed"] = [
+            {"opening": [a["start"], a["start"] + _MIN_SECONDS],
+             "ending": [b["end"] - _MIN_SECONDS, b["end"]]} for a, b in edges
+        ]
+        break
+    return result

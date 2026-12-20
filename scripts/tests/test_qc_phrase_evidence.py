@@ -11,7 +11,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from qc.phrase_evidence import shared_phrase  # noqa: E402
+from qc.phrase_evidence import paired_edges, shared_phrase  # noqa: E402
 
 
 def evidence(text, pieces=None, *, first=None):
@@ -25,6 +25,45 @@ def evidence(text, pieces=None, *, first=None):
 
 
 class PhraseEvidenceTests(unittest.TestCase):
+    def test_disjoint_edges_and_equal_time_windows(self):
+        text = "one two red green blue gold"
+        arm = evidence(text)
+        other = evidence(text)
+        # Faster opening forces the same extra word on both recordings.
+        for i, item in enumerate(other[1]["asrB"]["words"]):
+            item.update(start=i * .7, end=(i + 1) * .7)
+        result = paired_edges(text, "english", arm, other)
+        self.assertTrue(result["neverGates"])
+        self.assertEqual(result["opening"]["end"], 3)
+        self.assertEqual(result["phrase"]["start"], 3)
+        for bounds in result["fixed"]:
+            self.assertLessEqual(bounds["opening"][1], bounds["ending"][0])
+            for start, end in bounds.values():
+                self.assertAlmostEqual(end - start, 1.5)
+        self.assertNotIn("blue", json.dumps(result, allow_nan=False))
+
+    def test_no_credit_for_overlap_insertion_missing_ending_or_regrouping(self):
+        text = "red blue green yellow"
+        arm = evidence(text)
+        for candidate in (evidence("orange " + text), evidence(text, first="orange " + text),
+                          evidence("red blue green"), evidence(text, ["r", "ed", "blue", "green", "yellow"]),
+                          evidence("red blue red blue green yellow")):
+            result = paired_edges(text, "english", arm, candidate)
+            self.assertIsNone(result["opening"])
+            self.assertIsNone(result["fixed"])
+        short = "one two three"
+        self.assertIsNone(paired_edges(short, "english", evidence(short), evidence(short))["fixed"])
+
+    def test_no_fixed_window_when_opening_lacks_phone_support(self):
+        text = "red blue green yellow"
+        arm = evidence(text)
+        for key in ("phones", "phonesB"):
+            arm[1][key]["phones"][0]["start"] = 2.1
+        result = paired_edges(text, "english", evidence(text), arm)
+        self.assertTrue(result["phrase"]["final"])
+        self.assertIsNone(result["opening"])
+        self.assertIsNone(result["fixed"])
+
     def test_latest_and_shortest_shared_span_end_to_end(self):
         text = "red blue green yellow"
         result = shared_phrase(text, "english", evidence(text), evidence("red orange blue green yellow"))

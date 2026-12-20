@@ -56,10 +56,25 @@ Both speaker models scored Metal lower on six of eight French audio-only
 endings and two of six transcript-backed endings on identical final words.
 All four new gates returned 4. No product change or parity clearance.
 
-**Resume on Mac.** Prioritize the French audio-only gap with more
-synthetic speakers and matched durations. Establish which Korean first
-sections can be compared on 3.2.1 with the exact split, conditioning
-and seed. Preserve the German compound cases. Keep audio private.
+**Three comparisons completed.** Private study `desktop-follow-dec20-01`
+starts at `254bc478`. See [voice and pronunciation controls](reference/metal4-mlx-audio-comparison.md#december-20-voice-and-pronunciation-controls)
+for the paired results. The five new gates returned 4. No sample changes.
+
+- French audio-only Clone had lower scores on both verifiers on 7/16
+  additional matched endings and 8/16 fixed-duration endings. One
+  profile influenced both averages. Keep the earlier controls.
+- Of eight selected Korean Metal deliveries, 3.2.1 delivered four
+  and refused four. Two delivered pairs had new Metal ending alerts,
+  one had alerts on both engines and one had neither. Keep the
+  original 24 requests, all refusals and the isolated section results.
+- The second German voice tied at 2/4 for the compound. Both original
+  misses preserved /d/ on both phone tracks. One has evidence for a
+  later change in the word. Keep the cadence warning on a new control.
+
+**Resume on Mac.** Prioritize the last sustained sentence boundary on
+the two new Korean discrepancies, their other seeds and the shared
+miss. Preserve the affected French voices and the later German site
+for fresh text. Keep audio private.
 Pre-register RF-57 and measure the self-test floor
 before changing output. Ask for a wireless phone window only when a
 specific device lane is ready. Keep publication and tags separate.

@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-18
+reviewed: 2026-12-20
 summary: Offline QC v2 coverage and calibration, RF-57 paired and exact Metal 4 screens, and separate RF-72 advisory evidence.
 sourceOfTruth:
   - scripts/qc.py
@@ -65,6 +65,10 @@ sourceOfTruth:
   - scripts/qc/speech_cache.py
   - scripts/qc/speech_support.py
   - scripts/qc/text_coverage.py
+  - scripts/qc/reading_evidence.py
+  - scripts/qc/clone_reference_coverage.py
+  - scripts/qc/phrase_evidence.py
+  - scripts/qc/slew_feasibility.py
   - config/qc/review-bridge-v1.json
   - config/qc/review-japanese-v1.json
   - config/qc/review-reserve-v1.json
@@ -722,6 +726,42 @@ on a clean checkout. No model download, generation or listening is needed.
 | Korean or Japanese decoder history | [Recheck sensitivity to the input text](#measure-sensitivity-to-a-sentence-using-fixed-audio-codes) with `--step report --peaks` | Save the optimized native fixture for new probes. |
 | Slow Japanese reading | [Separate quiet and recognized intervals](#account-for-elapsed-time-in-japanese-readings) | [Inspect the extra sound](#check-unassigned-japanese-audio-for-voicing) on the saved pitch run. |
 | Same-speaker Clone alternatives | [Recheck reference choices](#same-speaker-reference-comparison) with `--choices` | Compare recognition errors, refusals and speaker similarity on the same requests. |
+
+### Diagnose repeated readings and Clone references
+
+Use the [Mac comparison](metal4-mlx-audio-comparison.md#december-20-desktop-follow-up)
+for the worked cases. The following offline helpers read local observations.
+They have no role in generation, scoring, gate decisions or sample selection.
+Use the original report and strict gate first. Check the host, then work on
+a clean checkout inside `speech_cache.locked(layout)`. Verify the source
+plan, current runner receipts, audio hashes, reference, prompt, language,
+voice settings and seeds before pairing. Run the helpers only on approved
+development material. Retain every slot including refusals.
+
+| Question | Helper and interpretation |
+| --- | --- |
+| Does an edit recur at one location? | [`unit_observations`](../../scripts/qc/reading_evidence.py) uses v4 word or character units. A shared index must be unmatched on **every** minimum-cost path of **both** ASRs. Word splits, merges and ties count. An insertion may change the total without a corresponding target index. Exact timing requires a whole recognized word boundary. |
+| Was the same site already problematic? | [`repeated_readings`](../../scripts/qc/reading_evidence.py) compares the same condition over the original seed list. Require at least two distinct candidate seeds with a shared edit and no shared edit of any kind at that index on the baseline. One unusable pair withholds the recurrence claim. A single ASR can still have an error there. |
+| Could the supplied transcript stop before the speech? | [`clone_reference_coverage.inspect`](../../scripts/qc/clone_reference_coverage.py) checks a verified public MLS reference. Fix `split` and `end` in **samples** at 16 kHz before inspecting the results. Use current cached ASR results for the original and mono PCM16 WAVs for `[0, split)`, `[split, end)` and `[0, end)`. Each recognizer must recover the supplied opening and its own continuation. Keep disagreement and missing evidence visible. Never auto-complete a transcript or replace a failed control. |
+| Can two speaker scores use the same words? | [`shared_phrase`](../../scripts/qc/phrase_evidence.py) takes the target, language and two `(seconds, outputs)` pairs with both ASRs and both phone tracks. Use word languages, up to 128 normalized words and 60 seconds per recording. It finds the latest unique sequence shared by the target and all four readings, at least two words and 1.5 seconds per arm. Keep the shortest qualifying span at that end. Rejoined fragments require literal agreement apart from whitespace and matching normalized characters. Record `regrouped` separately. Only `final` qualifies as a shared ending. Inspect actual PCM and compare both verifiers on the corresponding windows. |
+| Can a different limiter spare the samples? | Use the [step constraint bound](testing-runbook.md#trace-a-warning-before-limiting) on the verified native float stream. It cannot assess audibility. |
+
+For a retained comparison, construct each `ReadingTake` with the same
+verified condition digest across seeds and engines. Keep the original target
+and conditioning in private storage. For a generated row, supply its
+duration and the outputs from `Cache.read`. For a refusal, failed request,
+interruption or missing reference, supply its outcome without fabricated
+audio. Count `bothExact`, `losses` and `gains` only over `paired`. Keep
+`planned` and both `unassessed` counts beside them. No helper can confirm
+what a listener heard.
+
+The fast regression checks use synthetic inputs only.
+
+```sh
+scripts/dev.sh py scripts/tests/test_qc_reading_evidence.py \
+  scripts/tests/test_qc_clone_reference_coverage.py \
+  scripts/tests/test_qc_phrase_evidence.py scripts/tests/test_qc_slew_feasibility.py
+```
 
 ### Triage retained coverage
 

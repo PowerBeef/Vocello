@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-18
+reviewed: 2026-12-20
 summary: Where Mac speech diverges between the released MLX engine and the Metal 4 candidate, with controlled replay and the remaining tests for attribution.
 sourceOfTruth:
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
@@ -15,6 +15,10 @@ sourceOfTruth:
   - scripts/qwen3_dense.py
   - scripts/qc/speech_trace.py
   - scripts/qc/waveform_origin.py
+  - scripts/qc/reading_evidence.py
+  - scripts/qc/phrase_evidence.py
+  - scripts/qc/clone_reference_coverage.py
+  - scripts/qc/slew_feasibility.py
 ---
 # What changed in Mac speech between MLX and Metal 4
 
@@ -30,6 +34,10 @@ which outcomes got worse on these inputs. Replaying fixed scores shows
 how the new engine can pick different codes. Tracing the codes shows
 where the extra time or waveform change occurs. **We have yet to isolate
 an implementation change that systematically increases the failure rate.**
+
+The [December 20 comparison](#december-20-desktop-follow-up) separates
+the new accuracy losses, a reference transcript issue shared by both
+engines and a discrepancy in the independent sampler check.
 Changing a random draw can expose a difficult reading in either direction.
 
 A [controlled intervention](#mandarin-frame-11-intervention) isolated
@@ -763,6 +771,225 @@ higher-pitch outputs. Silence alone cannot explain the longer delivery.
    Leave marking enabled.
 3. Continue the French ending comparison on intelligible aligned
    phrases. Keep both Clone routes and both speaker models.
+
+## December 20 desktop follow-up
+
+**Keep 3.2.1 public and build 37 on hold.** We compared the signed
+3.2.1 CLI with the optimized Metal build from `99380f81`. Production
+sources, packages and project inputs match `28ee034a`. The new sampler
+check is test-only at `d99b2bde`. No output policy changed.
+
+We deliberately revisited difficult inputs. Fresh seeds on those texts
+measure recurrence within a request. They cannot estimate a population
+error rate. Exact means zero v4 edits on both usable recognizers.
+Losses and gains use paired outcomes. A severe case requires at least
+50% error on **each** recognizer. Missing evidence stays unassessed.
+
+| Selected requests | Exact 3.2.1 | Exact Metal | Losses | Gains |
+| --- | ---: | ---: | ---: | ---: |
+| Mandarin panel, six conditions × five seeds | 18/30 | 14/30 | 6 | 2 |
+| Additional short Korean Design controls | 3/6 | 6/6 | 0 | 3 |
+| Built-in, six conditions × four fresh seeds | 17/24 | 11/24 | 7 | 1 |
+| Design, five conditions × four fresh seeds | 9/20 | 11/20 | 3 | 5 |
+| Built-in and Design combined, fresh seeds only | 26/44 | 22/44 | 10 | 6 |
+
+### 1. Mandarin timing and waveform evidence
+
+All 30 pairs reached EOS. Across 720 characters Qwen ASR edits fell
+from four to two and Whisper edits rose from 13 to 20. The six exact
+losses were Whisper-only. Four readings had the same broad phone
+mapping. On two, both phone decoders also preferred the alternative
+on matched exact controls. Neither outcome settles pronunciation.
+Keep the separate two-recognizer discrepancy on `zh-09` where the
+baseline was also inexact.
+
+The original slow case remains. On the expanded panel only `zh-16`
+missed the 90% deadline. Both versions were exact. Duration rose from
+6.96 to 8.80 s and Whisper placed the 90% boundary at 6.40 and 8.08 s.
+Only ten pairs supported exact word timing. Only three of the 30
+candidate recordings ran long enough to observe the 90% deadline.
+All crossed 90%, with no
+four-second hold. This cannot establish a rule for stopping generation.
+
+Across 44 waveforms, five warnings covered 77 groups. Independent
+detectors responded near zero groups on raw or rounded audio, five
+Mandarin groups after limiting and one additional Korean group after
+marking. Neither stage establishes audibility. There were 59 matched
+untreated Mandarin controls for 69 groups. Only two of eight Korean
+groups had matches, both on the other delivery instruction. None of
+the matched controls triggered a response. In ten injected examples
+per defect, detection before and after limiting was 10 → 9 for impulses,
+8 → 7 for bursts and 10 → 10 for gaps. Do not dismiss a warning simply
+because an independent detector is silent.
+
+The [step bound](testing-runbook.md#trace-a-warning-before-limiting)
+exceeded the 0.05% warning fraction on all five. Three Mandarin panel
+examples required at least 314, 93 and 195 changed samples under the
+relaxed step constraint. The limiter changed 348, 99 and 214. Replacing
+the correction algorithm alone cannot get these counts below that
+fraction while retaining the constraint. Keep protection and marking.
+
+### 2. Where accuracy changed
+
+All 24 no-change renders reproduced PCM and Fast QC flags, including
+the prior severe German candidate. The 44 additional pairs all reached
+EOS without another dual severe result. Warnings fell from eight to six
+despite fewer exact pairs. Across 556 words, Qwen and Whisper edits
+rose from 17 to 28 and five to 16 respectively. Both rose from ten
+to 14 over 260 Japanese characters. One Portuguese candidate had split
+language identification.
+
+The [all-path comparison](qc.md#diagnose-repeated-readings-and-clone-references)
+found no shared unmatched position recurring on two new Metal seeds
+and absent on all four corresponding MLX seeds. That test cannot
+exclude single-recognizer losses, insertions or scattered errors.
+Japanese Built-in position 9 rose from one to four seeds. Over the
+eight recognizer transcripts per engine, exact normalized kana fell
+from eight to four. German positions 3 and 4 rose from one to two
+seeds. Phone evidence for deletion was mixed. Both phone paths retained
+the disputed Italian word on the earlier example and a new one. The
+Spanish Design opening loss did not recur. Positions are zero-based.
+
+### 3. Native sampling and precision
+
+The [shader replay](testing-runbook.md#independent-qwen3-calculation)
+used the recorded prefix, seen tokens and native FP16-cache scores.
+The production sampler reproduced **2,508 of 2,508** choices, including
+four terminal draws. All eight FP32 and FP16 score files matched their
+earlier digests. The independent CPU control differed once, at Korean
+frame 537, choosing the adjacent nonterminal code about 3.58 × 10⁻⁸
+from a boundary. Across 14,472 saved choices that was its only mismatch.
+Serial FP32 accumulation recovered this draw while other reduction
+orders did not. The precise arithmetic cause remains unresolved.
+**Withhold the strict stop calculation** on that history.
+
+Over 4,998 fixed-prefix choices in 18 histories, rounding the rotary
+tables to BF16 changed 30 choices, rounding the cache changed 45 and
+both together changed 55. No stop or reading detector outcome changed.
+None reproduced the original Mandarin frame 11 choice through that
+perturbation alone. Fixed histories do not estimate a full rollout.
+Keep FP16 cache, full history, predictor feedback and sampling unchanged.
+
+### 4. Clone input, identity and pace
+
+**German public control 23.** The stored WAV and six supplied words
+match the local MLS manifest. Both recognizers recovered those six
+words in the first 2.35 s and eight more in the next 4.85 s. Each
+reconstructed its own 14-word reading on the combined region. They
+disagreed on the continuation. On the full 11.75 s source Whisper
+returned only the opening. This is evidence of a possible partial
+transcript. Neither proposed continuation is verified ground truth.
+
+| Same three targets and two seeds | Delivered 3.2.1 → Metal | Exact out of six, 3.2.1 → Metal |
+| --- | ---: | ---: |
+| Supplied reference | 4 → 5 | 3 → 2 |
+| Same transcript, remove 4.55 s quiet tail | 5 → 3 | 1 → 1 |
+| Different recording and transcript, same speaker | 6 → 6 | 5 → 6 |
+| Original audio, append first recognizer's continuation | 6 → 6 | 6 → 6 |
+| Original audio, append second recognizer's continuation | 6 → 6 | 6 → 6 |
+
+All six repeat controls and 15 earlier Metal outcomes matched.
+The original Metal arm included one unassessable reading and a severe
+30.12 s overrun. Trimming reduced the reference from 143 to 85 frames
+and caused three severe MLX readings. Both transcript-only probes
+kept the same 143 frames and reference embedding and code digest.
+All 24 outputs passed Fast QC and lasted 3.04–5.44 s. Against a third
+recording of that speaker, median Metal ReDimNet and WeSpeaker cosines
+rose from 0.507 and 0.592 to 0.598 and 0.639 or 0.604 and 0.649.
+The delivered subsets differ. The input mismatch can explain failures
+on both engines. Preserve the original baseline and avoid automatic
+trimming or transcript completion.
+
+**French endings.** Retain the original three strict final phrases
+among 16 pairs. An additional sensitivity check verified the literal
+characters of split timing fragments and required both phone tracks.
+Eight pairs supported final phrases, including the original three.
+Two more only supported earlier phrases. In the two cross-language
+endings, both audio-only, ReDimNet rose 0.589 → 0.623 and 0.509 → 0.512.
+WeSpeaker fell 0.628 → 0.571 and 0.562 → 0.522. No cross-language
+transcript-backed ending qualified. The earlier absolute losses remain
+unresolved.
+
+**English pacing.** We reran all nine archived Mac Clone seeds and
+three lengths on both CLIs with the original synthetic reference and
+a second synthetic reference. With the first reference each CLI
+reproduced all nine archived durations and longest pauses for its engine.
+This checks those two fields only. All 36 renders passed Fast QC.
+The 12 short and medium requests were exact on both engines. On all
+12 long recordings both recognizers disputed the same target word
+at index 27. The broad phone sequence matched the target on 22 of
+24 transcripts. No excess repeated three-word sequence was observed.
+
+| Metal minus 3.2.1 on three long seeds, seconds | Total change | Change below −55 dBFS | Remaining change |
+| --- | --- | --- | --- |
+| Archived voice | +0.54, +2.62, +1.80 | −0.59, +0.27, +0.60 | +1.13, +2.35, +1.20 |
+| Second voice | −1.26, +1.32, +0.06 | −0.40, −0.47, +0.02 | −0.86, +1.79, +0.04 |
+
+The largest slowdown was already 2.08 s at the shared words near 75%.
+The remainder includes quiet phones, breaths and noise. All 18 pairs
+had a comparable final phrase, with mixed speaker-score directions.
+These are single takes. There is no evidence for a global speed change.
+
+### 5. Korean project completion and joins
+
+The earlier eight projects delivered seven. The two subsequent sets
+delivered seven of 16. Across all 24 attempts we bound 48 section
+results, including 13 Fast QC silence failures across ten refused
+projects. We verified assembly of all 14 delivered WAVs. Seven of
+28 sections had a final-sentence alert. Among eight matched section
+pairs, three had an alert on just one seed. Each was a first section.
+The alerted take had 9.77, 17.06 or 23.20 s less audio above the
+−55 dBFS threshold. Another matched pair had two alerts.
+
+The two flagged end histories reached 75% at frames 503/593 and
+456/463. Only 7.20 and 0.56 s remained, including 3.70 and 0.13 s
+below threshold. Neither sustained 90%. Two controls on **another
+passage** had 14.40 and 14.96 s remaining and sustained 90%.
+Attention cannot establish missing words.
+
+We compared 84 disjoint four-second crops, three per section, excluding
+planned silence. We compared the end-to-start cosine at each join with
+the median of four adjacent within-section cosines. Both verifiers were
+lower across the join on six of seven projects with an alert and four
+of seven without. The median paired difference for ReDimNet and
+WeSpeaker was −0.086 and −0.106 with alerts, −0.016 and −0.026 without.
+Different words and delivery remain confounders. Keep the 300-unit setting, the original
+seeds and all refusals. These retained Metal results cannot establish
+parity with 3.2.1 or justify retrying, shortening or speeding up a take.
+
+### 6. Model identity and decision
+
+The production catalog, iOS source catalog and empty Mac-only receipts
+file are byte-identical at `v3.1.0`, `v3.2.0`, `v3.2.1` and the tested
+checkpoint. All 42 installed entries across the three models matched
+the catalog by size and digest, totaling 6,701,627,782 bytes. Keep the
+[training decision](qwen3-japanese-follow-up.md#4-decide-on-preference-optimization)
+closed. No evaluation material is eligible for training.
+
+Next isolate the recurring Japanese Built-in change and the German
+positions on independently selected text with intact controls. Use
+matched Korean first sections to test whether reading progress and
+voice similarity move together. For French, prioritize intelligible
+cross-language transcript-backed endings. Retain RF-57, the self-test
+noise floor, all original warnings and the separate release gates.
+
+### December 20 evidence
+
+Private study `desktop-qualification-dec20-01` holds the plans, audio,
+receipts and both interrupted attempts. Native run
+`mac-core-20261220-165231-Osvreq4o` used `dec20-stop-01`.
+The six CLI comparisons below use run IDs prefixed by
+`voice-matrix-20261220-`. The reports completed. All twelve strict
+gates returned **4, NOT_ASSESSED**. No human listening occurred.
+
+| Private comparison | 3.2.1 suffix | Metal suffix |
+| --- | --- | --- |
+| Mandarin | `043045-03b2` | `043318-df95` |
+| Korean Design | `044022-f86e` | `044112-eaec` |
+| Built-in and Design | `213842-3ed9` | `214244-e735` |
+| Public Clone reference | `220611-e6a2` | `220744-b679` |
+| Transcript-only probes | `221237-6d09` | `221331-faff` |
+| English Clone lengths | `222056-a303` | `222307-a412` |
 
 ## Evidence boundaries
 

@@ -14,6 +14,7 @@ sourceOfTruth:
   - scripts/qwen3_full_history.py
   - scripts/qwen3_reading.py
   - scripts/qc/waveform_origin.py
+  - scripts/qc/slew_feasibility.py
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - scripts/ios_device.sh
   - scripts/ui_test.sh
@@ -304,6 +305,17 @@ the short cadence threshold and the longest interior run. Compare
 actual ranges as well as durations. Fast QC uses its own pause budget
 and judges the written PCM before marking. No result clears a warning.
 
+For the same verified raw capture, pass a finite, one-dimensional,
+below-ceiling float32 array to
+[`slew_feasibility.bounds`](../../scripts/qc/slew_feasibility.py).
+It counts the fewest samples that must change to respect the maximum
+step, relaxed by two float32 units of precision at 1.0. It also bounds
+the largest required change separately. The two minima need not be
+attainable together. If `aboveWarningFraction` is true, even an ideal
+correction would move more samples than the warning fraction allows
+under that constraint. This says nothing about audibility or the
+actual Fast QC verdict. Preserve the original warning and marked PCM.
+
 ### Repeat only the CPU checks
 
 After the same lead-only checks, use `--replay` with the original run
@@ -432,6 +444,10 @@ interval warrants comparison across precisions, never automatic rejection.
 
 `reading.stop` uses the **native FP16-cache history**. Its independent
 draws must reproduce every recorded first code and the terminal EOS.
+The separate `--sampler-history` check can confirm the shader result
+even when the CPU control disagrees. Keep the affected stop calculation
+unavailable in that case. See the
+[fixed-history comparison](metal4-mlx-audio-comparison.md#december-20-desktop-follow-up).
 `prior` excludes the terminal draw. `fromLate` starts at the first
 sustained 90% crossing. `atLeastSecondEarlier` excludes the final 12
 pre-stop choices, which are at most 0.96 s before the end. Each slice

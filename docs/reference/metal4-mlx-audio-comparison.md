@@ -28,13 +28,19 @@ sourceOfTruth:
 ---
 # What changed in Mac speech between MLX and Metal 4
 
-**Keep the desktop release on hold.** The [Korean early stops](#korean-early-stops-on-retained-histories)
-and slow readings remain open. A new Mandarin take needed 32.32 seconds for
+**Keep the desktop release on hold.** When we [exchanged earlier audio groups](#exchanging-earlier-audio-groups),
+both engines fell behind on the slow Mandarin opening. At the Korean
+handoff only Metal continuing its own history stopped by query 322.
+Applying the released sampling rule to the recorded Metal scores and draws
+preserved all 5,153 Korean choices, including the stop. No correction qualified.
+
+The [Korean early stops](#korean-early-stops-on-retained-histories)
+and slow readings remain open. One Mandarin take needed 32.32 seconds for
 text the released CLI read in 6.56 seconds. The extra time accumulated
 throughout the passage. Two Japanese stress cases show a similar pattern.
 The original Mandarin waveform warning has a separate explanation.
 An independent CPU decoder reproduced all 127 affected sample positions.
-The [latest desktop comparison](#korean-word-loss-and-french-clone-endings)
+The [word alignment comparison](#korean-word-loss-and-french-clone-endings)
 locates the Korean losses inside two words. The French rank changes
 disappeared on longer endings, with mixed changes in voice similarity.
 Keep the [German consonant controls](#german-compound-and-final-consonant).
@@ -346,6 +352,96 @@ on the original path. MLX captures `lp01` and `fp02` used the tagged
 CLI. A launcher name collision stopped `fp01` before model invocation.
 The six CLI calls took about 187 seconds combined, excluding builds.
 Local Xcode 27.3 differs from the 27.2 pin. No release receipt changed.
+
+#### Exchanging earlier audio groups
+
+**Decision on December 21.** Close the two comparisons and the Korean
+cutoff check. Keep the production sampler, predictor and stop policy.
+Neither case identified an incorrect operation that explains the lost
+speech or slow delivery. No product samples changed. No candidate
+advanced to [step 3](#3-test-one-correction) or wider validation.
+
+Both engines first reproduced their own original choices. For each row
+below we then supplied the same earlier groups to both engines, rebuilt
+each cache incrementally and used the original Metal random values for
+every subsequent frame and codebook. From the handoff each engine chose
+and fed back its own codes. We reused the natural Metal control when it
+already supplied that path. Frame numbers start at zero.
+
+**Mandarin.** We estimated text progress with the existing five-head
+attention measure. Both engines missed the [frame 40 check](#reading-delays)
+with the slow opening. With the released opening they reached the first
+quarter at the same time. The later choices affected how long the delay
+lasted. The two openings bundle earlier differences in scores and draws.
+This comparison cannot assign the delay to one of those differences.
+
+| First 11 groups, frames 0–10 | First quarter with Metal | First quarter with MLX |
+| --- | ---: | ---: |
+| Metal, original draws | Frame 69 (5.52 s) | Frame 46 (3.68 s) |
+| Released MLX, original draws | Frame 19 (1.52 s) | Frame 19 (1.52 s) |
+
+The original MLX control with its own later draws crossed at frame 18.
+We kept 72 groups to confirm a three-frame visit beginning as late as
+frame 69. On the slow opening the first new primary differed at frame 11.
+Both filters picked the same code on each fixed score row. Changing
+that choice alone had already left [two slow readings](#mandarin-frame-11-intervention).
+The separate waveform warning remains open.
+
+**Korean passage 4, second seed.** At the failing path’s estimated
+entry into sentence four we used frames
+0–214 from Metal and from [MLX running on the same Metal draws](#korean-random-draw-crossover).
+Only Metal continuing its own earlier groups stopped at query 322.
+With the same failing prefix, MLX reached sentence five before that
+query. With the other prefix, Metal also reached sentence five.
+
+| First 215 groups | Engine continuing | Sentence five entry | Filtered stop probability at 322 | Decision |
+| --- | --- | ---: | ---: | --- |
+| Metal | Metal | None | 94.53% | Stop |
+| Metal | MLX | 309 | 0.00061% | Continue |
+| MLX | Metal | 298 | 0% | Continue |
+| MLX | MLX | 280 | 0% | Continue |
+
+The original MLX control with its own draws entered sentence five at
+291. The repetition masks matched the supplied primary codes. Cache
+offsets and expected text rows agreed with the layout, including the
+text end marker at 278 and first pad at 279. The intact passage 1 control
+matched its original codes through 258 groups and the next decision,
+including its transition at 256–257. These checks cover the replay
+inputs. They do not independently observe every fused production input.
+
+**Would changing the top-50 rule fix Korean?** On the failing prefix
+the first split was frame 215, residual book 6. The two engines agreed
+on the primary and five preceding residuals. MLX had 47 scores above
+the cutoff and ten tied there. Keeping three ties chose code 669.
+Keeping all ten on that same score row chose 693. Metal already chose
+693 on its own scores, with a unique 50th entry.
+
+We therefore tested the proposed rule on the entire original Metal
+path. Exposing the residual scores preserved all groups, primary scores
+and the terminal decision. **MLX 0.32.3 filtering and inverse cumulative
+sampling on the saved Metal scores and draws reproduced all 323 primary
+and 4,830 residual choices.** The only tie across rank 50 was at frame
+11, book 6. Either way of retaining exactly 50 selected the same code.
+Changing the cutoff alone cannot recover the missing words on this path.
+
+**Scope and evidence.** The existing five-head measure estimates text
+progress from a common dense FP32 replay. One and nine heads agreed on
+which paths missed the Mandarin check and the Korean sentence visit.
+For the three Korean paths that chose to continue at query 322, we
+recorded that decision and went no further. No new audio was rendered.
+These comparisons cannot establish pronunciation, complete
+readings, identity, failure rates or parity. Preserve the original
+[omissions](#first-missing-words-against-shipped-321) and earlier QC outcomes.
+
+Private run `prefix-transfer-dec21-01` at `87a04d54` binds 210 files
+(inventory SHA-256 prefix `ff75b98a1448dd93`). Six optimized native
+tests passed. The three original controls reproduced 10,432 codes per
+engine. The tagged MLX observer matched the compiled choices and embedding
+sums on all 988 freely computed groups. Its per-pass scores remain observer
+measurements. The first input check stopped on different tokenizer JSON
+serialization. Parsed contents, canonical digests and token IDs matched.
+The first cutoff analysis stopped on a local name collision. The corrected
+calculation reused the same capture. Xcode 27.3 differs from the 27.2 pin.
 
 ### 3. Test one correction
 

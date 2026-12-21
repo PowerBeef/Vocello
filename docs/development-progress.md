@@ -18,6 +18,31 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Mandarin and Korean history comparisons closed
+
+**R400-09 remains on hold.** Keep 3.2.1 public and 4.0.0 (37)
+unpublished. In the [matched continuations](reference/metal4-mlx-audio-comparison.md#exchanging-earlier-audio-groups),
+both engines missed the first Mandarin progress check with the slow
+opening and met it with the released opening. In Korean only Metal
+continuing the original failing history at frame 215 stopped before
+sentence five. The other paths reached the observation limit. Their
+endings and spoken words remain unverified.
+
+**Decision.** Replaying the 3.2.1 sampling rule on Metal scores and
+draws kept all 5,153 Korean decisions, including the premature stop.
+Keep the sampler, predictor and stop policy. No product or QC change
+qualified. Reuse `prefix-transfer-dec21-01` at `87a04d54`. Do not
+repeat the opening, final group, handoff or cutoff comparisons.
+
+**Resume condition.** The regressions remain open. Require a new,
+specific implementation discrepancy that predicts a change in speech
+before [testing a correction](reference/metal4-mlx-audio-comparison.md#3-test-one-correction).
+Keep QC frozen. Require RF-57 registration, repeatability and an
+independent noise floor before a sample change. Only a surviving
+candidate needs the wider comparison. No device work is due here.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Korean final group investigation closed
 
 **R400-09 stays on hold.** Keep 3.2.1 public and 4.0.0 (37)
@@ -40,8 +65,6 @@ open. No correction qualified for [step 3](reference/metal4-mlx-audio-comparison
 Resume there only with a specific implementation discrepancy linked to
 a speech outcome. Keep QC frozen and require RF-57 and a passing noise
 floor before any sample change.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Korean final group isolated
 

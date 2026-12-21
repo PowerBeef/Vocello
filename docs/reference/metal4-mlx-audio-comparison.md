@@ -176,7 +176,8 @@ cannot prove bit-identical compiled scores.
 The chat token digests, prompt lengths and text layouts matched the
 retained Metal traces. Mandarin used 29 prompt rows and a pad row.
 Korean used 10 prompt rows with 278 and 256 trailing rows respectively.
-Embedding values still need comparison. MLX emitted four frames per
+The [paired prefix comparison](#paired-prefix-results) checked the
+prompt and feedback embeddings. MLX emitted four frames per
 chunk, while Metal started with four and continued with eight, with a
 short final chunk where needed. Align by codec frame.
 
@@ -2157,8 +2158,10 @@ bound the four adapter changes against `v3.2.1` (`1d0cd995`),
 17 app pins, 15 package pins and the earlier MLX shader bundle.
 The build used Xcode 27.3 with historical warnings. The pin is 27.2.
 Keep the failed rounded-cache sensitivity comparison separate.
-Close this final-group hypothesis. Keep the predictor, sampling and
-stop policy unchanged.
+
+**Investigation closed.** Both engines can produce this ending given
+the same history and draws. Keep the predictor, sampling thresholds
+and EOS policy unchanged.
 
 ### Where the readings ended
 

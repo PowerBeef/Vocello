@@ -47,7 +47,9 @@ On [the same 322 Korean groups](#same-korean-stop-on-both-engines),
 both engines stopped. Both continued on the first 322 released groups.
 When [both engines chose their own codes with exchanged random draws](#korean-random-draw-crossover),
 only Metal with its original draws stopped by query 322. The cause of
-the missing speech remains open.
+the missing speech remains open. The [Code Predictor comparison](#korean-code-predictor-arithmetic)
+separates the effect of the Talker input at book 6 from score rounding
+at book 3.
 
 There are three different questions. The released executable establishes
 which outcomes got worse on these inputs. Replaying fixed scores shows
@@ -1781,6 +1783,83 @@ Metal adapter used a flag rejected by the predictor before group 0.
 The corrected adapter kept the original flags and passed both streams
 through the seed fields. Preserve both setup failures. Local Xcode 27.3
 differs from the 27.2 pin.
+
+### Korean Code Predictor arithmetic
+
+**The first difference on the failing path followed the Talker input.**
+On the other random stream, the predictors made different choices even
+with identical inputs. Neither observation establishes which choice
+caused missing words. Keep the cache, score precision and filters
+unchanged.
+
+The [draw crossover](#korean-random-draw-crossover) identified the
+first disagreement on each stream in the second audio group (frame 1).
+For each row below, the engines received identical earlier codes, the
+same Talker hidden vector and the same draw. We replayed the scores
+with each engine's own filter. The two vectors were the Metal state
+rounded to MLX's BF16 input precision and the original MLX state. The
+unrounded Metal control chose 1699 and 1300 respectively.
+
+| Draw stream | Book | Talker state | Metal choice | MLX choice |
+| --- | ---: | --- | ---: | ---: |
+| Metal | 6 | Metal, rounded | 1699 | 1699 |
+| Metal | 6 | MLX | 1685 | 1685 |
+| MLX | 3 | Metal, rounded | 1300 | 1385 |
+| MLX | 3 | MLX | 1300 | 1393 |
+
+**Book 6, Metal draws.** Changing the Talker vector alone moved Metal
+from 1699 to 1685. Rounding its own vector alone left it at 1699.
+The agreement in the table concerns selected codes. The two score
+distributions still differ. The filter matters in one crossed case.
+On the rounded Metal input, MLX scores had 48 entries above the cutoff
+and 12 tied there. The [Metal filter](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal)
+kept all 60 and chose 1685. The [3.2.1 filter](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSCodePredictorCompiled.swift#L69-L85)
+kept 50. All 66 ways to keep two of the 12 ties chose 1699.
+On the original MLX state, 36 of 330 hypothetical tie selections
+would change the choice. The recorded selection gave 1685. The two
+original score rows kept their respective choices under both filters.
+
+**Book 3, MLX draws.** Here the final projection matters. We took the
+exact normalized vector from the tagged predictor, unpacked the same
+4-bit weights, projected in double precision and converted to FP32.
+Rounding those scores to BF16 changed the choice on both inputs.
+
+| Talker state into MLX | Dense projection | After BF16 rounding | Actual MLX projection |
+| --- | ---: | ---: | ---: |
+| Metal, rounded | 1300 | 1385 | 1385 |
+| MLX | 1383 | 1393 | 1393 |
+
+The exact top 50 IDs stayed the same in each row. The change in
+probability within those IDs moved the draw across a boundary.
+Rounding reproduced the choice but matched only 1,426 and 1,345 of
+2,048 individual MLX scores respectively. A separate MLX quantized
+matrix product on the saved normalized vectors matched all 8,192
+Swift scores across the four rows of the first table.
+
+Earlier calculations also contributed. With the MLX Talker state,
+substituting successive MLX states into an independent calculation
+first moved 1300 to 1383 after the third feed-forward block. The
+final projection moved it to 1393. This cumulative substitution
+cannot isolate a faulty layer. Rounding only Metal's own final scores
+kept both original choices. The [earlier book 5 probe](#paired-prefix-results)
+used Metal draws on the released history. Book 3 uses MLX draws.
+
+**Checks and limits.** The two original controls recovered all nine
+predictor score rows through the target books on each engine. The
+tagged Swift replay also matched all 12 recorded intermediate states
+per pass. Switching only Metal's predictor cache from FP16 to FP32
+changed zero of six choices. The independent dense calculation
+recovered all 12 Metal choices across the two cache precisions.
+Two offline attempts to reproduce the complete MLX predictor missed
+intermediate values and chose 1385 in place of 1393. Retain those
+misses. The tables use the native score captures and offline sampling
+with the recorded draws. No new speech or evaluation panel was needed.
+
+Private run `ko-predictor-dec21-01` on `f712cc31` binds 66 files
+(inventory SHA-256 prefix `6bd24756530abac5`). The optimized Metal
+test ran as `mac-core-20261221-032850-AFDRJaop`. The isolated
+`v3.2.1` CLI used the same compiled per-pass observer as before.
+Local Xcode 27.3 differs from the 27.2 pin. No release evidence changed.
 
 ### Where the readings ended
 

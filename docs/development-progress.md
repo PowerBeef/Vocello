@@ -18,6 +18,24 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Mac speech recovery plan ready
+
+**Next action is [stage A](reference/metal4-mlx-audio-comparison.md#recovery-sequence).**
+Allow 20 minutes for source review only. Trace the actual production
+route from the last group's 16 codes to the next Talker input. Check
+the committed buffer and text row against the model contract. The
+earlier handoff experiment exchanged histories and did not capture
+every fused input. Do not rerun it. Start from the investigation at
+`72c1fb24` and the evidence IDs below.
+
+No new experiment has run. Spend up to 40 more minutes on confirmation
+only if source review identifies a concrete violation with a predicted
+speech effect. Otherwise close this hypothesis and keep 3.2.1 public.
+The [roadmap](ROADMAP.md) holds 4.0.0 (37). Qualification, device
+testing and publication remain separate decisions.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Qwen weights and inference limits
 
 **Keep 3.2.1 public and 4.0.0 (37) on hold.** The [working hypothesis](reference/metal4-mlx-audio-comparison.md#how-a-small-difference-can-change-a-reading)
@@ -40,8 +58,6 @@ final group or cutoff comparisons, no new panel and no phone work.
 Published model limitations cannot clear a regression. The [roadmap](ROADMAP.md)
 retired the historical MLX timing task and consolidated decoder context
 and retained speech evidence under ER-09 and QC-06. Those plans stay parked.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Mandarin and Korean history comparisons closed
 

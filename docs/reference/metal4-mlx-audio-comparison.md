@@ -2,7 +2,7 @@
 status: active
 owner: backend-and-platform
 reviewed: 2026-12-21
-summary: Where Mac speech diverges between the released MLX engine and the Metal 4 candidate, with controlled replay and the remaining tests for attribution.
+summary: Step-by-step Mac speech recovery plan, stopping rules and retained comparisons between Metal 4 and the released MLX engine.
 sourceOfTruth:
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
   - Sources/QwenVoiceCore/GenerationOutputAdapter.swift
@@ -27,6 +27,9 @@ sourceOfTruth:
   - scripts/qc/slew_feasibility.py
 ---
 # What changed in Mac speech between MLX and Metal 4
+
+For implementation, start with the [speech recovery plan](#inference-engineering-under-r400-09).
+The recorded experiments below it are evidence to reuse.
 
 **Keep the desktop release on hold.** When we [exchanged earlier audio groups](#exchanging-earlier-audio-groups),
 both engines fell behind on the slow Mandarin opening. At the Korean
@@ -113,18 +116,133 @@ also give no basis to waive a paired loss.
 
 ## Inference engineering under R400-09
 
-**Decision to make.** Can one change to Metal recover missing speech or
-normal pacing without losing accuracy or voice quality against 3.2.1?
-Use the [roadmap](../ROADMAP.md) for status. This is the procedure for
-its one open release item. Keep 3.2.1 public throughout.
+**Goal.** Recover complete Korean speech and natural Mandarin pacing
+while preserving the words, delivery, voice and reliability of 3.2.1.
+An improvement to one case can establish progress. Both regressions
+must be resolved before Mac qualification. Keep 3.2.1 public.
+The [roadmap](../ROADMAP.md) is the only work ledger.
 
-**Work limit.** One mechanism at a time. Budget 30–60 minutes of Mac
-testing for the first comparison. Stop at the first decisive result
-or at the budget, whichever comes first. Before further runs, record
-the cause of any overrun. Allow one targeted follow-up for a specific
-mismatch, at most two experiments per hypothesis. A blocked build
-gets a precise prerequisite. An inconclusive result gets a decision
-to hold or change direction. Neither starts another panel.
+**Starting point.** The signed reference, prefix exchanges, random
+draws, last group and cutoff comparisons are complete. The [weight
+study](qwen3-tts-weights-and-limits.md) rules out changed feedback
+tables. A different score or code can be legitimate. We have no
+confirmed faulty operation. Do not restart the numbered historical
+experiments below.
+
+### Recovery sequence
+
+**A. Trace one production handoff in source.** Start here on the Mac.
+Spend at most 20 minutes. No generation, instrumentation or build.
+Use the [three retained requests](#1-recover-the-released-execution-path)
+and the source revisions in [the checkpoint](../development-progress.md#resume-now).
+Confirm which single or batched path actually served each request
+before drawing conclusions from the code.
+
+1. Follow the prefill and continuation calls in
+   [the synthesizer](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift).
+   For query `t > 0`, check that [the text lookup](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift)
+   selects trailing row `t - 1` or pad. Mandarin uses pad after prefill.
+   Korean passage 4 receives the text end marker at 278 and pad at 279.
+   The intact control crosses that boundary at 256 and 257.
+2. Trace the 16 codes from group `t - 1` through the
+   [sum kernel](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal)
+   to the buffer actually added to text before layer zero. Check read
+   and write slots, completion, cache position and commit order in
+   [generateFrame](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift)
+   or [the batch session](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift)
+   as applicable. Account for slot reuse only on a route that used it.
+3. Compare with [Qwen's recurrence](qwen3-tts-weights-and-limits.md#walk-one-generation-step)
+   and the recorded path. A reconstructed row is distinct from a captured
+   GPU input. Require a source location, a violated invariant, the first
+   affected query and a predicted effect on speech. If there is no
+   concrete discrepancy, **stop at A**. Do not infer a bug from missing
+   instrumentation, rounding or a different random draw.
+
+**B. Confirm only that discrepancy.** Allow up to 40 additional minutes
+of Mac investigation. Start with
+the saved scores, inputs and receipts. If needed, use the [existing
+reference tests](testing-runbook.md#independent-qwen3-calculation)
+on the affected history and intact control. Hold the history, random
+values and all unrelated operations fixed. Record expected versus
+observed input and the effect on the next decision. If the only
+evidence is a different evaluation shape, an isolated near-tie or
+an attention alert, stop. Do not add a detector or comparison suite.
+
+**C. Define success before changing samples.** Name the single operation,
+expected recovery and protected control. Use the [RF-57 paired screen](qc.md#paired-screens-for-a-change-that-alters-samples).
+Commit the applicable rule, population, seeds, margins, rejection
+conditions and time estimate before candidate output exists. Verify
+baseline repeatability and the independent noise floor. The failed
+Korean reset floor cannot qualify a change. Missing or invalid evidence
+blocks the patch. Keep the three discovery cases outside the decision
+population. Limit each hypothesis to one diagnostic experiment in B
+and one targeted correction in D. Record how the first result justifies
+the correction. The formal decision run in E is separate.
+
+**D. Correct one operation and run the three cases.** Add the smallest
+regression test that fails on the broken implementation. Keep weights,
+Philox, sampling and stop rules, full history, the 300-unit policy,
+limiting, marking and Fast QC unchanged. Use the [native review and
+package checks](testing-runbook.md#metal-4-package-tests) and a clean,
+optimized candidate. Generate freely with the original requests and
+their own seeds. Compare against unchanged Metal and signed 3.2.1.
+Start with the case the change predicts will improve. Stop on harm.
+
+| Case | Required observation before advancing |
+| --- | --- |
+| Korean passage 4, second seed | If targeted, recover word 34 and the 60 missing whole words through the ending. Check both alignments, earlier speech and natural pauses. Merely continuing past query 322 is insufficient. |
+| Mandarin Built-in | If targeted, resolve the two character errors and extended pauses without rushing or skipping. Use timing, both recognizers and delivery evidence. The separate [waveform warning](#why-the-original-mandarin-take-warned) remains a promotion issue. |
+| Korean passage 1, second seed | Keep the intact ending, earlier words, timing and voice. Count refusals and new warnings. Validate joined output separately from sections. |
+
+Require improvement on the declared target and no worsening elsewhere.
+Reject forced continuations, hand-picked codes, seed substitutions,
+silent retries or a gain obtained by changing speaker or delivery.
+If only one failure recovers, retain the scoped result and **hold**.
+Do not run broad qualification on a partial fix. The remaining case
+needs its own specific new evidence before work resumes.
+
+**E. Validate one surviving candidate.** Run the registered comparison
+once on independent material using existing coverage for all ten
+languages, Built-in, Design, transcript-backed Clone and speaker-only
+Clone. Generate every candidate take. Reuse controls and scores only
+where [identity and eligibility](qc.md#exact-metal-4-comparisons) permit.
+Check each language and mode for losses hidden by averages. Include
+the other Korean omission, Japanese outliers, German consonants,
+French Clone endings, refusals, joins, pacing, voice identity, speed
+and memory. Check report and gate separately. Only an eligible
+`ADOPT` with complete required evidence advances. A missing result,
+failed control, `REJECT`, `INERT` or `INCONCLUSIVE` leaves 4.0 on hold.
+Keep listening requirements separate from machine scores.
+
+**F. Qualify Mac and CLI first.** Only after E, resolve the Mandarin
+warning under the [promotion contract](quality-promotion.md), then
+complete the seven required Mac lanes, signed CLI checks, Clone and
+SwiftUI review on the eligible build. Keep the [release order and
+approvals](release-first-execution-2026-09.md#current-focus). Ask for
+the wireless iPhone only when separate iOS qualification is due.
+No push, tag, deployment or release follows automatically.
+
+### Stop and hand off
+
+The first decision costs at most one hour of investigation across A
+and B. Record prerequisites and stop on a blocker or overrun. Before
+any later run, estimate its cost from the eligible retained runs and
+run only the next required check. Never shorten a required screen to
+fit the investigation budget.
+
+At every exit record the stage, source, evidence IDs, attempts used,
+outcome and **one next action** in `R400-09` and the resume checkpoint.
+If A or B finds no actionable defect, close this line of investigation
+and keep 3.2.1 as the shipping engine. Reopen only for new evidence
+that names a different violated operation and predicts a speech effect.
+Do not repeat the handoff review, expand QC, train a model or launch
+a parameter sweep. A hold is a completed decision.
+
+## Earlier investigation and reproduction procedures
+
+Steps 1 and 2 below document completed work. Steps 3 and 4 preserve the
+original correction and validation rules. Follow the [recovery sequence](#recovery-sequence)
+for the order of work and stopping conditions.
 
 ### 1. Recover the released execution path
 

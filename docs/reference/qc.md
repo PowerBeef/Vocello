@@ -1,7 +1,7 @@
 ---
 status: active
 owner: release-qa
-reviewed: 2026-12-20
+reviewed: 2026-12-21
 summary: Offline QC v2 coverage and calibration, RF-57 paired and exact Metal 4 screens, and separate RF-72 advisory evidence.
 sourceOfTruth:
   - scripts/qc.py
@@ -66,6 +66,7 @@ sourceOfTruth:
   - scripts/qc/speech_support.py
   - scripts/qc/text_coverage.py
   - scripts/qc/reading_evidence.py
+  - scripts/qc/reading_activity.py
   - scripts/qc/clone_reference_coverage.py
   - scripts/qc/phrase_evidence.py
   - scripts/qc/phone_contrast.py
@@ -747,6 +748,7 @@ development material. Retain every slot including refusals.
 | Can two speaker scores use the same words? | [`shared_phrase`](../../scripts/qc/phrase_evidence.py) takes the target, language and two `(seconds, outputs)` pairs with both ASRs and both phone tracks. Use word languages, up to 128 normalized words and 60 seconds per recording. It finds the latest unique sequence shared by the target and all four readings, at least two words and 1.5 seconds per arm. Keep the shortest qualifying span at that end. Rejoined fragments require literal agreement apart from whitespace and matching normalized characters. Record `regrouped` separately. Only `final` qualifies as a shared ending. Inspect actual PCM and compare both verifiers on the corresponding windows. |
 | Does the speaker difference persist at equal duration? | Use `paired_edges` with the same inputs as `shared_phrase`. Require both `opening` and `fixed`. Keep the full word comparisons separate from the equal-time sensitivity check below. |
 | Can a different limiter spare the samples? | Use the [step constraint bound](testing-runbook.md#trace-a-warning-before-limiting) on the verified native float stream. It cannot assess audibility. |
+| Did attention visit a quiet sentence? | Use [`reading_activity`](../../scripts/qc/reading_activity.py) on the verified unmarked PCM and original attention votes. Compare elapsed and active groups separately as described below. |
 
 `paired_edges` requires strict times, a true final phrase and a unique
 opening starting all four readings. Both phrases need phone support
@@ -774,6 +776,58 @@ the direction. Check both intended and altered controls. The
 show why recognition spelling, pronunciation and omission need
 separate evidence.
 
+Use [`site_operations`](../../scripts/qc/phone_contrast.py) to check a
+specific required phone. Supply the same language, seconds, verified
+outputs and model directory as `contrast`, with the zero-based
+`index` in the **normalized** target phone sequence in place of the
+alternative. Map from raw G2P indices using
+`phones.normalize_with_owners`. A raw phone can expand or disappear.
+Withhold ambiguous mappings and optional sounds.
+
+Each track returns all operations possible at that position across
+minimum-cost alignments. A list containing only `delete` on each
+track is evidence for a local deletion in those decoded sequences.
+Retain `match`, `sub`, ties and disagreement. Missing tracks or
+weights give `operations=None`. A cheaper whole reading after
+omitting one phone can coexist with a direct match on both tracks.
+The [German example](metal4-mlx-audio-comparison.md#german-compound-and-final-consonant)
+includes that case and independent spelling controls. Neither
+a local deletion nor a lower alignment cost proves an audible error.
+
+For Korean section replay, use a [verified, fixed native history](testing-runbook.md#compare-reading-progress-to-stopping-decisions).
+Compare the assigned frames with the corresponding **unmarked** decoder audio.
+Do not align a trimmed or joined file. Each emitted group has 1,920 mono
+samples at 24 kHz. Exclude the stop draw. Read signed PCM16 as floating
+point divided by 32,768. Keep the recording's gain.
+
+```python
+from qc import reading_activity
+
+active = reading_activity.activity(pcm, sample_rate)
+result = reading_activity.compare(
+    reading.positions(5), token_widths, units, active,
+    trailing=trailing, finished=finished,
+)
+```
+
+Use the exact sentence token widths from the model tokenizer and the
+normalized Korean unit count for each of the same sentences. Keep missing
+votes as NaNs. The default activity test looks for at least one 10 ms
+interval at or above −55 dBFS RMS within each 80 ms group. A noise burst
+can also pass this test. For sensitivity, use −50, −60 or `None` for the
+Fast QC peak floor. A positive `offset` compares a vote to later audio.
+At either edge, exclude unpaired groups.
+
+`terminal` is `None` on unfinished or unsupported histories. A visit
+needs three consecutive votes inside the sentence. The two ratios
+compare total or active groups per normalized unit to the median rate
+of other visited sentences with at least eight units. Require at least
+three such peers and a positive median. Preserve `None` for unavailable
+ratios. Report missing support, non-visits, short turns and disagreements
+separately. Use the paired [Korean activity controls](metal4-mlx-audio-comparison.md#korean-sentence-activity)
+before interpreting a low ratio. Neither attention nor signal energy
+establishes that the requested words were spoken.
+
 For a retained comparison, construct each `ReadingTake` with the same
 verified condition digest across seeds and engines. Keep the original target
 and conditioning in private storage. For a generated row, supply its
@@ -787,6 +841,7 @@ The fast regression checks use synthetic inputs only.
 
 ```sh
 scripts/dev.sh py scripts/tests/test_qc_reading_evidence.py \
+  scripts/tests/test_qc_reading_activity.py scripts/tests/test_qwen3_reading.py \
   scripts/tests/test_qc_phone_contrast.py \
   scripts/tests/test_qc_clone_reference_coverage.py \
   scripts/tests/test_qc_phrase_evidence.py scripts/tests/test_qc_slew_feasibility.py

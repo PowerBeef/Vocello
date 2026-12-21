@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-20
+reviewed: 2026-12-21
 summary: Where Mac speech diverges between the released MLX engine and the Metal 4 candidate, with controlled replay and the remaining tests for attribution.
 sourceOfTruth:
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
@@ -18,6 +18,7 @@ sourceOfTruth:
   - scripts/qc/speech_trace.py
   - scripts/qc/waveform_origin.py
   - scripts/qc/reading_evidence.py
+  - scripts/qc/reading_activity.py
   - scripts/qc/phone_contrast.py
   - scripts/qc/phrase_evidence.py
   - scripts/qc/clone_reference_coverage.py
@@ -31,6 +32,8 @@ text the released CLI read in 6.56 seconds. The extra time accumulated
 throughout the passage. Two Japanese stress cases show a similar pattern.
 The original Mandarin waveform warning has a separate explanation.
 An independent CPU decoder reproduced all 127 affected sample positions.
+The [latest desktop work](#december-21-desktop-validation) covers Korean
+reading activity, French Clone and the disputed German compound.
 
 There are three different questions. The released executable establishes
 which outcomes got worse on these inputs. Replaying fixed scores shows
@@ -1677,15 +1680,10 @@ The observations reuse texts, voices and many identical prefixes.
 The labels come from automatic recognition. Short sentences and
 quiet speech could behave differently. No threshold follows.
 
-#### Next Korean check
+#### Follow-up on Korean speech activity
 
-Test whether the reading estimate still distinguishes speech from
-silence on different voices, short sentences, quiet articulation
-and intentional pauses. Freeze the comparison before scoring.
-Include middle omissions and unfinished phrases alongside missing
-endings. Require word recovery, voice stability, natural pacing and
-clean joins before considering a change. Keep the 300-unit setting,
-RF-57, the repeatability requirement and every failed outcome.
+The [frozen comparison](#korean-sentence-activity) tests new voices,
+short turns, lower levels, inserted pauses and silenced spans.
 
 Private study `desktop-korean-native-dec20-01` binds both native
 predictor runs, all twelve optimized speech captures and their
@@ -1693,6 +1691,274 @@ offline checks. No new whole-project gate or human listening verdict
 was collected. The original three gate errors remain open. The
 released CLI does not expose matched internal draws. This experiment
 cannot identify the first divergence from MLX.
+
+## December 21 desktop validation
+
+Private study `desktop-reading-dec20-01` started at `ad66dff8`.
+It used local development material only. The previous Korean project
+gate errors and all refusals still stand. There was no listening
+assessment, device trial or change to samples in the product.
+
+### Korean sentence activity
+
+**Keep the detector offline.** Combining attention with measured audio
+energy helped locate suspected omissions. It missed six joint alerts and
+changed its decisions when the volume changed. Do not use it to
+extend a reading, replace a take or clear a warning.
+
+We froze the [comparison](qc.md#diagnose-repeated-readings-and-clone-references)
+before generation. Four disjoint sections of 13 sentences each
+contained 262–274 normalized units, including three short turns per
+section. We used Sohee, Ryan and Vivian with the same two seeds,
+plus one repeat per voice. These were isolated native streaming
+sections. The released CLI exposes no equivalent internal trace.
+The test does not compare complete Korean projects across releases.
+
+- The optimized Metal test reproduced the decoder PCM on all 27
+  histories. All three repeats also reproduced the marked PCM.
+  The production sampler reproduced 25,086 draws including repeats.
+  On the 24 distinct histories, switching the cache from FP16 to FP32 in
+  fixed-prefix replay changed 37 of 22,524 draw choices. Both
+  precisions chose stop at all 24 final positions and nowhere earlier
+  on those prefixes. This cannot predict a free-running alternative.
+- The CPU readout used the original codes and matched the native
+  FP32 replay within the frozen limits on all 24 histories. Maximum
+  logit error was below 0.000427 and maximum raw total variation
+  was below 0.000058. An exponential overflow warning occurred in
+  the CPU activation. All saved logits and attention weights were
+  finite. Two FP32 draw choices differed. Use the readout only for
+  position, and preserve the [earlier draw discrepancy](#korean-early-stops-on-retained-histories).
+- The offline helper reproduced 18,660 earlier counts across 311
+  positions. A separate frame loop checked 37,440 new observations
+  across three head selections, four energy floors and five timing
+  offsets. Repeated settings and shared passages are dependent.
+
+We required three consecutive votes inside a sentence for a visit.
+On the five-head readout, four consecutive missing votes excluded
+one recording from the comparison. The remaining 299 of 312 positions
+included 26 joint recognition alerts across seven readings. Both
+recognizers must miss the same eight or more units on every optimal
+alignment. They must account for at least half the sentence. A sentence
+shorter than eight units cannot trigger this alert.
+
+For the two rate checks, flag a missing visit or a rate strictly
+below half the median of the other visited sentences of at least
+eight units. Require three peers and a positive median. Each rate
+counts assigned 80 ms groups per normalized unit. The active rate
+counts a group only if at least one 10 ms cell reaches −55 dBFS RMS
+before marking.
+
+| Check on original recordings | Joint alerts found, of 26 | Flags on 204 other positions of ≥8 units | Flags on 69 short turns |
+| --- | ---: | ---: | ---: |
+| Visit only | 14 | 0 | 9 |
+| Visit and elapsed rate | 19 | 2 | 11 |
+| Visit and active rate | 20 | 0 | 13 |
+
+The active rate flagged at least one joint alert in all seven affected
+recordings. Five of the six misses came from one Ryan reading.
+Both alignments required deletion of at least half the units on 17
+of the 26 alerts. The active check found all 17. On the 13 additional
+short flags, omitting the whole sentence reduced edit distance for
+both recognizers in all 13 cases. Nine required at least half deleted.
+These secondary alignment checks reuse the same transcripts. They
+cannot confirm omissions or label the other cases false positives.
+
+No primary activity flag fell on the 84 supported sentences where
+both recognizers necessarily matched every target unit. Insertions
+remain possible. Of the 18 such short turns, including unsupported
+positions, nine had **13 or fewer** active groups. The
+[earlier separation](#a-missed-middle-sentence) fails on short speech.
+An exploratory check used complete, unambiguous timed words on 87
+original sentences. All 24 in the lower quartiles by voice and length
+had support and no activity flag. We ranked sentences by the 90th
+percentile of 10 ms word energy. This does not establish whisper
+coverage. The nine-head sensitivity checks flagged up to one
+fully matched sentence.
+
+### Korean pause and omission controls
+
+On six preselected sources we edited only offline copies, using
+the same positions in marked audio for recognition and unmarked
+audio for activity. The two silence replacements leave the original
+attention history intact. Compare each edit to its own original.
+
+| Change | New joint alerts | New alerts found by visit or elapsed rate | New alerts found by active rate |
+| --- | ---: | ---: | ---: |
+| Silence the middle third | 17 | 0 | 15 |
+| Silence the final quarter | 13 | 0 | 13 |
+
+The active rate found all ten entirely unmatched sentences and 18
+of 20 partial cases. Both misses had 17 of 34 units unmatched. Their
+ratios remained 0.60 and 0.61. We also inserted a two-second pause
+at the quietest group boundary in the central 40% of each recording,
+holding the following vote fixed. The insertion changed no active
+flags across 78 positions. It added one elapsed-rate flag on a
+consistently recognized sentence.
+
+Lowering gain by 30 dB added no joint recognition alerts. It added
+15 activity flags, four on the 23 sentences with all target units
+matched before and after. Keep this failure even if a different
+level reference works on the same recordings.
+
+A **post hoc** check moved the floor by the difference between
+each recording's integrated loudness and the existing −23 LUFS
+target. No PCM changed. This eliminated all 15 gain-related flips
+but lost a natural alert. The ratio for a 34-unit sentence with
+23 jointly unmatched units moved from 0.477 to 0.505. It also lost
+one six-unit turn with all six unmatched. Results on the new
+silenced-span alerts stayed at 15/17 and 13/13. Do not choose
+between these floors using this panel.
+
+### French audio-only Clone on fresh passages
+
+We used the signed 3.2.1 package and the same optimized Metal CLI
+at `99380f81`. The product sources, packages and project definition
+were unchanged. Each engine used the same six synthetic English
+Design references, two fresh French passages and two seeds. Both
+delivered all 24 readings with normal stops and no Fast QC warnings.
+Both recognizers matched every word on 24/24 shipped readings and
+23/24 Metal readings. Qwen3-ASR reported two edits on the other
+Metal reading. Whisper reported none. The two phone decoders split
+on the suggested replacement on both engines.
+
+Both speaker models ranked the intended reference first among six on
+all 48 complete recordings. The average scores moved in opposite
+directions. Both scores declined on eight pairs on the first passage
+and three on the second. On the [two original profiles](#french-audio-only-clone-across-six-voices)
+both whole-recording scores were lower on five of eight pairs.
+
+| Scope | ReDimNet, 3.2.1 → Metal | WeSpeaker, 3.2.1 → Metal | Both lower |
+| --- | ---: | ---: | ---: |
+| Whole recording | 0.645 → 0.641 | 0.602 → 0.607 | 11/24 |
+| Second passage, strict opening | 0.502 → 0.511 | 0.494 → 0.510 | 3/12 |
+| Second passage, strict ending | 0.506 → 0.510 | 0.509 → 0.515 | 2/12 |
+| Second passage, final 1.5 seconds | 0.473 → 0.485 | 0.495 → 0.511 | 2/12 |
+| First passage, regrouped ending | 0.443 → 0.436 | 0.495 → 0.490 | 5/12 |
+| First passage, final 1.5 seconds | 0.411 → 0.417 | 0.461 → 0.440 | 5/12 |
+
+The [strict comparison](qc.md#diagnose-repeated-readings-and-clone-references)
+required disjoint openings and endings with matched words in all
+four transcripts and support from both phone tracks. Only the second
+passage qualified. Both models scored Metal lower at the end on
+0/4 strict pairs from the original two profiles, compared with 6/8
+on the earlier texts. On these four new pairs ReDimNet rose from
+0.518 to 0.535 while WeSpeaker fell from 0.524 to 0.485.
+
+All 12 pairs on the first passage needed literal regrouping of
+Whisper timing fragments. They still had matching final words.
+We measured those endings separately, without inferring an opening
+or cutting inside a fragment to set a word boundary. Excluding the
+disputed transcription left the same five declines in 11 pairs.
+The 1.5-second sensitivity windows may cut a word at the inner edge.
+
+On one of the four additional profiles, WeSpeaker ranked another
+reference above the intended one on both Metal crops and one full
+final phrase. That phrase was already 1.5 seconds long, so the three
+comparisons cover only two recordings. Both recognizers matched both
+full readings. The same rival ranked first on both crops. ReDimNet
+retained the intended reference by only 0.0006 on one ending.
+Keep this voice, both seeds and both passages as controls.
+The comparison is sensitive to passage and window.
+No speaker loss or equivalence is established.
+
+### German compound and final consonant
+
+The first panel used four new contexts, Aiden and Ryan and the
+[previous two seeds](#german-consonants-and-the-disputed-compound).
+The 16 original requests and four spelling controls were delivered
+by both engines. Aiden had one cadence warning on 3.2.1. Keep it.
+
+| Both recognizers agree with the request | 3.2.1 | Metal 4 |
+| --- | ---: | ---: |
+| Entire reading, Aiden | 5/8 | 3/8 |
+| Entire reading, Ryan | 3/8 | 6/8 |
+| Compound at its requested position, both voices | 9/16 | 11/16 |
+
+The two phone decoders favored the intended form over each of the
+two earlier late changes on 16/16 and 14/16 shipped readings, then
+15/16 and 14/16 Metal readings. Other results were inconclusive.
+Neither earlier alternative nor the vowel change won on both
+tracks on any normal reading. In all four deliberately altered
+controls per engine the phone costs favored the supplied change.
+Neither engine had any of those four controls transcribed exactly
+by both recognizers. Keep the distinction between recognition and
+pronunciation.
+
+**A separate final /k/ warning needs local evidence.** A new Aiden
+recognition disagreement suggested two alternatives. One removed
+only the required final /k/ in the broad phone sequence. We compared
+it on the same tracks across all 16 pairs. Both decoders required a
+deletion at that position on two Metal readings and none on 3.2.1.
+One was inside the sentence on Aiden, the other at the end on Ryan.
+Both recognizers got Ryan's entire reading right. These two findings
+were exploratory. A different Ryan alternative was favored on both
+engines in its source pair.
+
+Rechecking the eight older compound pairs exposed a measurement
+trap. On one Metal take, removing the final /k/ lowered whole-reading
+cost on both tracks, yet every optimal alignment to the original
+had a direct /k/ match there. Other phones had realigned. Use
+[site operations](qc.md#diagnose-repeated-readings-and-clone-references)
+before attributing a whole-reading preference to one sound.
+
+**Fresh /k/ comparison.** We froze two further contexts, before a
+vowel and at the end, and paired the ordinary spelling with the
+alternative on both voices and seeds. The two-word control removed
+only the final /k/ in the G2P sequence in both contexts. Spelling,
+stress and timing may also affect a generated reading. A control
+does not guarantee which phone was spoken.
+
+| Result across eight requests per spelling | 3.2.1 | Metal 4 |
+| --- | ---: | ---: |
+| Both tracks require deletion on ordinary spelling | 2 | 0 |
+| Both tracks require deletion on altered spelling | 8 | 6 |
+| Exact whole readings on ordinary spelling | 1 | 5 |
+| Exact whole readings on altered spelling | 6 | 2 |
+
+Both ordinary deletion signals were phrase-final on Aiden. All
+32 recordings finished normally. One altered Ryan control on Metal
+had a slow-rate warning. The direction reversed on fresh contexts
+and the tracks disagreed on two altered Metal readings. Preserve
+the original warnings. The evidence does not justify changing
+German pronunciation or the shared stop policy.
+
+### Receipts and next desktop work
+
+The committed helpers at `ab69b6d4` reproduced all 18,660 earlier
+and 37,440 new Korean counts, plus the site observations from both
+phone tracks on 80 German recordings. The private manifest binds
+the four native captures, 1,204 cached scores and all six reports.
+Another host build overlapped one capture. Use these observations
+for audio analysis only. No speed or memory comparison was made.
+
+| Run suffix after `voice-matrix-20261221-` | 3.2.1 | Metal 4 |
+| --- | --- | --- |
+| French Clone | `045840-084c` | `050105-0f86` |
+| German compound and earlier controls | `050647-88d4` | `050814-8370` |
+| German final consonant controls | `051605-8f2a` | `051710-f42b` |
+
+All six reports completed without runner failures. All six strict
+gates returned **4, NOT_ASSESSED**. Keep the three original Korean
+project gate errors. Isolated checks cannot qualify whole projects.
+
+1. **Reading accuracy.** Localize the six missed natural alerts
+   and the two sentences lost when adjusting the floor. Check both
+   recognizers' deletion bounds and compare independently timed
+   phone evidence on retained audio. Fix the windows and matched
+   unaffected controls before scoring. Withhold unsupported spans.
+2. **Korean release comparison.** Return to the [four delivered
+   pairs](#korean-first-sections-on-shipped-321) and retain the four
+   refusals. Check the earliest unsupported words in the two Metal-only
+   failures against the shared miss and clean pair. Keep evidence
+   on wording, delivery, voice, pauses and joins separate.
+3. **Clone identity.** Check whether the French rank changes persist
+   on longer, complete, word-matched endings using the same six
+   references. Keep the two timing methods and all original pairs.
+   Retain the German cases as controls for any future engine change.
+
+Keep automatic replacement off. Preserve the 300-unit limit and
+Fast QC. A sample change still requires RF-57 and a measured
+repeatability floor. Nothing here qualifies a release.
 
 ## Evidence boundaries
 

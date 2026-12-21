@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-20
+reviewed: 2026-12-21
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -17,6 +17,50 @@ Older checkpoints live in git history (`git log -p -- docs/development-progress.
 through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every checkpoint before them.
 
 ## Resume now
+
+### December 21, 2026 · Korean reading activity and fresh desktop controls
+
+**R400-09 stays open.** Stable is 3.2.1. Keep 4.0.0 (37) unpublished.
+`ad66dff8` is the last pushed checkpoint. The [desktop validation](reference/metal4-mlx-audio-comparison.md#december-21-desktop-validation)
+used the same optimized Metal CLI at `99380f81` for the paired
+French and German tests. The Korean traces used `ad66dff8`.
+No product code, model, sampling, limit or Fast QC change. No phone needed.
+
+**All three Mac follow-ups are complete.** Private study
+`desktop-reading-dec20-01` has a verified inventory of 2,238 files.
+See its `FINAL.md` before replay. The [offline helpers](reference/qc.md#diagnose-repeated-readings-and-clone-references)
+at `ab69b6d4` reproduced 56,100 Korean measurements and 160 German
+phone-track observations. All six new strict gates returned 4.
+Keep the three earlier whole-project gate errors.
+
+- Korean activity caught 20/26 joint alerts, up from 14/26 with
+  visits alone. It found 15/17 new middle and 13/13 new ending
+  alerts. Reducing volume changed 15 flags. Adjusting the floor
+  lost a natural alert. Neither is a stopping or selection rule.
+- Both verifiers ranked the intended French Clone first on all
+  48 full recordings. WeSpeaker preferred another reference on
+  two short Metal endings from one profile. Full-text matches
+  moved from 24 to 23 of 24.
+- The earlier German changes did not recur on both phone tracks.
+  Two apparent Metal-only final /k/ losses reversed direction on
+  new contexts. Keep the spelling controls and the two rate or
+  cadence warnings. No general pronunciation change is supported.
+
+**Resume on Mac** with the [next desktop checks](reference/metal4-mlx-audio-comparison.md#receipts-and-next-desktop-work).
+
+1. Use the retained Korean recordings to distinguish content loss
+   from substitutions in the six missed alerts. Include the two
+   cases lost with the loudness adjustment and matched controls.
+2. Locate the first affected words in the two original Metal-only
+   Korean failures against delivered 3.2.1. Keep the shared warning,
+   clean pair and four refusals. No automatic extension or retry.
+3. Check longer matched French endings around the two rank changes.
+   Keep all six references, including the recurring rival.
+
+Leave 300 units and the stopping policy in place. Pre-register RF-57
+and measure the self-test floor before changing output. Request a
+wireless phone window only for a concrete device lane. Approval for
+publication and tags remains separate.
 
 ### December 20, 2026 · Desktop audio comparison and diagnostic replay
 
@@ -96,22 +140,10 @@ including 9 of 12 branches on the two Metal-only cases. Fast QC
 warned on 13 of the 15 and failed two. The pauses predated limiting. Passage 4
 also showed pitch and voice continuity concerns. No product change.
 
-**Resume on Mac.** Attention reached the end of one reading even
-though both recognizers flagged a [missing middle sentence](reference/metal4-mlx-audio-comparison.md#a-missed-middle-sentence).
-Of the 56 frames assigned to that sentence, 44 fell inside a quiet gap.
-
-1. Freeze the [offline comparison](reference/metal4-mlx-audio-comparison.md#next-korean-check)
-   before scoring new texts and voices. Compare attention alone with
-   attention plus speech activity. The retained examples cannot set a threshold.
-2. Check missed middle sentences, unfinished phrases and missing endings.
-   Measure false alarms on short sentences, quiet speech and intentional pauses.
-   Keep the 300-unit limit, stopping policy and Fast QC unchanged.
-3. Recheck the affected French Clone voices and the later German pronunciation
-   issue on fresh text. Keep audio private.
-
-Pre-register RF-57 and measure the self-test floor before changing
-output. Ask for a wireless phone window only when a specific device
-lane is ready. Keep publication and tags separate.
+The [missing middle sentence](reference/metal4-mlx-audio-comparison.md#a-missed-middle-sentence)
+had 44 of 56 assigned frames in a quiet gap. It motivated the
+[activity comparison](reference/metal4-mlx-audio-comparison.md#korean-sentence-activity)
+recorded above.
 
 ### December 18, 2026 · Reading delays and waveform attribution
 

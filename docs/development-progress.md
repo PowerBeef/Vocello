@@ -71,10 +71,20 @@ for the paired results. The five new gates returned 4. No sample changes.
   misses preserved /d/ on both phone tracks. One has evidence for a
   later change in the word. Keep the cadence warning on a new control.
 
-**Resume on Mac.** Prioritize the last sustained sentence boundary on
-the two new Korean discrepancies, their other seeds and the shared
-miss. Preserve the affected French voices and the later German site
-for fresh text. Keep audio private.
+**Korean stop investigation.** The [retained comparisons](reference/metal4-mlx-audio-comparison.md#korean-early-stops-on-retained-histories)
+at `00292e35` are in `desktop-korean-stop-dec20-01`. All eight final
+draws survived the FP32 cache check on fixed prefixes. On the shortest
+Metal take, recomputing the last 15 residuals for three alternate
+primary codes removed the immediate stop on all three. Two completed
+controls kept all six stops. No subsequent words were generated.
+Two control groups differed, including book 8 on the other Metal-only
+case. Keep all three whole-project gate errors for overlong phone
+inputs. No sample or release decision.
+
+**Resume on Mac.** Replay the final two predictor groups natively,
+checking the recorded choices before testing alternatives. Preserve
+the affected French voices and the later German site for fresh text.
+Keep audio private.
 Pre-register RF-57 and measure the self-test floor
 before changing output. Ask for a wireless phone window only when a
 specific device lane is ready. Keep publication and tags separate.

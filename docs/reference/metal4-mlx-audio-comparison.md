@@ -11,6 +11,8 @@ sourceOfTruth:
   - Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - scripts/qwen3_history.py
+  - scripts/qwen3_full_history.py
+  - scripts/qwen3_precision.py
   - scripts/qwen3_reading.py
   - scripts/qwen3_dense.py
   - scripts/qc/speech_trace.py
@@ -23,8 +25,8 @@ sourceOfTruth:
 ---
 # What changed in Mac speech between MLX and Metal 4
 
-**Keep the desktop release on hold.** The strongest candidate-specific
-failure is slow reading. A new Mandarin take needed 32.32 seconds for
+**Keep the desktop release on hold.** The [Korean early stops](#korean-early-stops-on-retained-histories)
+and slow readings remain open. A new Mandarin take needed 32.32 seconds for
 text the released CLI read in 6.56 seconds. The extra time accumulated
 throughout the passage. Two Japanese stress cases show a similar pattern.
 The original Mandarin waveform warning has a separate explanation.
@@ -1313,10 +1315,9 @@ would address the wrong part of the word.
 
 ### Decision after the three comparisons
 
-Investigate Korean progress first. Compare the two new differences
-with their other Metal seeds and the shared miss at the last
-sustained sentence boundary. Test any proposed predictor against
-completed sections and retain all refusals. Keep the German
+The [Korean follow-up](#korean-early-stops-on-retained-histories)
+compares the two new differences with their other Metal seeds and
+the shared miss. Keep all refusals. Keep the German
 compound and the weaker French voices as separate controls.
 Use new text before drawing conclusions about generalization.
 Keep RF-57 and self-test prerequisites for any sample change.
@@ -1333,6 +1334,166 @@ isolated sections only. A French repeat preflight initially stopped
 on memory pressure. The retained cache replay verified the scores
 and cuts without regenerating takes. No listener, device, whole
 project quality or release verdict follows from these checks.
+
+## Korean early stops on retained histories
+
+**The strongest new lead is the final audio feedback on passage 4,
+second seed.** The 25.76 s Metal reading stopped at sentence four
+of eleven. On the recorded prefix, three likely alternatives to its
+last primary audio code kept the immediate stop when paired with the
+old residual codes. Recomputing those 15 codes removed the immediate
+stop in all three cases. That isolates a dependency in this history.
+It does not establish how far a new take would read or explain the
+first divergence from MLX.
+
+The private study `desktop-korean-stop-dec20-01` starts at `00292e35`.
+It reuses the [eight selected first sections](#korean-first-sections-on-shipped-321),
+their four shipped audio comparisons and four shipped refusals.
+The earlier Metal project denominator stays 14/24 delivered. Rechecking
+the three original whole-project gates returned exit 2 on all three.
+The second phone model rejected 3, 3 and 2 recordings over its 120 s
+limit. The source checks verified those exact duration errors and
+the shorter tracks. Isolated ASR results and model replays cannot
+repair missing whole-project coverage.
+
+### Where the readings ended
+
+Sentence and seed positions are one-based. The attention estimate
+requires three consecutive visits within a sentence. The last column
+is the filtered probability of EOS on the native Metal prefix at the
+final query. A frame is 80 ms. The final query emits no audio.
+
+| Passage, seed | Sentence alerts on 3.2.1 → Metal | Last sustained sentence on Metal | Frames from text end marker to stop | EOS |
+| --- | --- | ---: | ---: | ---: |
+| 1, first | Refused → 3 | 8 | 450 | 99.45% |
+| 1, second | 0 → 0 | 11 | 598 | 1.63% |
+| 2, first | 0 → 2 | 9 | 327 | 45.04% |
+| 2, second | Refused → 0 | 11 | 792 | >99.99% |
+| 3, first | Refused → 6 | 6 | 170 | 0.48% |
+| 3, second | 3 → 4 | 7 | 261 | 93.70% |
+| 4, first | Refused → 0 | 11 | 634 | >99.99% |
+| 4, second | 0 → 7 | 4 | 44 | 94.53% |
+
+The trailing layout delivers the first target token at query zero
+and the text end marker at query `targetTokens`. Every stop came
+after that marker. Receiving the text does not guarantee reading it.
+The five-head estimate reached the last token of sentence four on
+the shortest take, but stopped eight token positions short of the
+end of sentence nine on passage 2. The one- and nine-head estimates
+agreed on the sentence in both cases. On passage 3, first seed, the
+brief entry into sentence six remains sensitive to the head count.
+
+The independent sampler reproduced all 5,554 recorded decisions
+using native FP16-cache scores. With native FP32-cache scores on
+the same prefixes, ten earlier primary choices differed across five
+histories. No stop moved on those fixed prefixes. On the shortest
+history even the earlier primary decisions agreed. These checks
+leave the earlier frame 537 discrepancy on a separate section open.
+
+### Text sensitivity near the stop
+
+The dense FP32 replay first matched the earlier dense logits,
+attention winners and masses exactly. For each alerted take we
+reversed the interior tokens of its last sentence without an alert,
+then separately those of the following sentence. The other seeds
+without alerts used the same boundaries as their affected peers.
+Keep all audio codes fixed. Measure mean total variation of the raw
+next-code distribution in the 12 audio frames preceding the stop,
+or preceding sustained entry to the following sentence on controls.
+Exclude the stop query. Earlier logits were identical up to the
+first changed input.
+
+- Passage 4, second seed gave 0.524 for the current sentence and
+  0.004 for the following one. Its other seed gave 0.373 and 0.005.
+- Passage 2, first seed gave 0.641 and 0.006. Its other seed gave
+  0.711 and 0.030.
+- The current sentence had greater influence on all eight histories
+  at 6, 12 and 24 frames. This also happened on complete readings.
+  A small response to the following sentence is a poor alarm by itself.
+
+Reversing the following sentence preserved all eight final stop
+draws. In a separate experiment, presenting all text up front
+preserved seven of eight stops. The two Metal-only cases still
+stopped with probabilities of 96.95% and 34.35% respectively.
+Every full-text replay would have diverged by step 22 if allowed
+to select its own codes. The result concerns the recorded history
+only. Both products already use trailing text for these sections.
+
+### Which audio feedback changed the next decision
+
+A preliminary control exchanged one recorded group with groups one
+and twelve frames earlier. Exchanging just the residuals could move
+the stop probability even on complete readings. Those combinations
+may be inconsistent. The next test recomputed the residuals.
+
+1. At the last emitted frame, take the three most probable **other**
+   speech codes under the original Metal distribution. Exclude EOS.
+   Keep the actual earlier codes. Report the mass covered by the
+   three choices without renormalizing.
+2. For each code, keep the recorded residuals once, then recompute
+   all 15 with the original frame index, predictor seed and codebook
+   draws. Check sequential decoding against a parallel calculation
+   given the same preceding codes. Withhold both comparisons unless
+   the recorded choice first reproduces every original residual.
+3. Evaluate the next query in dense FP32. Respect its original position,
+   text padding, repetition history including the substituted primary
+   code, sampling policy and uniform draw. Count only an immediate
+   change from stop to continuation. Never feed the predicted next
+   code back. These are hypothetical changes to an input, without
+   audio generation or seed substitution.
+
+| Passage, seed | Mass of alternatives | Continuations with old residuals | With recomputed residuals |
+| --- | ---: | ---: | ---: |
+| 1, first | 73.18% | 0/3 | 3/3 |
+| 1, second | 43.58% | Withheld | Withheld |
+| 2, first | 3.97% | Withheld | Withheld |
+| 2, second | 30.49% | 0/3 | 0/3 |
+| 3, first | 0.45% | 1/3 | 2/3 |
+| 3, second | 55.79% | 0/3 | 2/3 |
+| 4, first | 58.43% | 0/3 | 0/3 |
+| 4, second | 97.49% | 0/3 | 3/3 |
+
+On passage 4, second seed the final primary code ranked 25th
+with 0.0105% probability. The previous stop probability was only
+0.009%. With the three alternative primary codes and the original
+residuals, the next stop probability stayed between 86.9% and
+88.8%. Recomputing their residuals brought it below 0.003% in
+every case. The opposite seed completed the passage and retained
+all three stops. There is no evidence here of an invalid draw.
+A similar dependency on passage 1 has no shipped audio comparison.
+
+Passage 2 is different. EOS already had 69.37% probability before
+the last group was emitted. The recorded uniform selected speech.
+On the last group, the first residual mismatch was book 8. On
+passage 1, second seed it was book 9. Supplying the original earlier
+codes at each depth isolated one mismatch per group. Repeating
+the test one frame earlier on both Metal-only cases and their
+opposite seeds reproduced the control only on passage 4, first
+seed. Keep these failed controls. Do not use the earlier experiment
+to infer continuation on either affected take.
+
+The CPU calculation shared a prefix across independent query rows.
+Each query saw only earlier base rows and itself. Across 51 numerical
+checks, including unchanged rows and selected serial recalculations,
+the largest absolute logit difference was below 0.000093 and the
+largest raw total variation below 0.000013. These are FP32 checks.
+The native half-precision predictor remains the control to match.
+
+### Next Korean check
+
+First replay the last two Code Predictor groups natively on the
+retained prefixes. Require exact original codes and identical earlier
+decisions before testing a branch. Prioritize passages 4 and 2,
+their other seeds and the shared warning. Then test a bounded
+continuation on a separate diagnostic path only if the controls
+match. A later stop can still produce silence, repetitions or
+a different voice. Require evidence of recovered words, voice
+identity, pacing and clean joins before considering a candidate.
+
+MLX and Metal use different random streams. The released recordings
+do not expose matching internal decisions. No threshold, automatic
+retry, EOS suppression, text layout change or sampling change follows.
+Keep the 300-unit setting, RF-57 and the repeatability requirement.
 
 ## Evidence boundaries
 

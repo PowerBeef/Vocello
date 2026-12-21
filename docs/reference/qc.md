@@ -67,6 +67,8 @@ sourceOfTruth:
   - scripts/qc/text_coverage.py
   - scripts/qc/reading_evidence.py
   - scripts/qc/reading_activity.py
+  - scripts/qc/korean_word_spans.py
+  - scripts/qc/clone_endings.py
   - scripts/qc/clone_reference_coverage.py
   - scripts/qc/phrase_evidence.py
   - scripts/qc/phone_contrast.py
@@ -845,6 +847,58 @@ scripts/dev.sh py scripts/tests/test_qc_reading_evidence.py \
   scripts/tests/test_qc_phone_contrast.py \
   scripts/tests/test_qc_clone_reference_coverage.py \
   scripts/tests/test_qc_phrase_evidence.py scripts/tests/test_qc_slew_feasibility.py
+```
+
+### Locate word loss and compare longer endings
+
+Start with the [retained study](metal4-mlx-audio-comparison.md#korean-word-loss-and-french-clone-endings)
+and the [source and lock checks](#diagnose-repeated-readings-and-clone-references).
+These helpers inspect existing observations. Keep audio, transcripts,
+boundaries and reference embeddings private. None can alter a take,
+trigger a retry, clear an alert or qualify a release.
+
+For a complete Korean section use [`korean_word_spans`](../../scripts/qc/korean_word_spans.py).
+
+- `localize(text, seconds, outputs)` needs usable `asrA` and `asrB`.
+  A missing or unalignable reading yields `observations=None`. Keep
+  each sentence's whitespace-delimited words. Positions start at
+  zero. Unit ranges are half-open. Report the first word affected,
+  the first completely deleted word and the uninterrupted deleted
+  suffix in units separately.
+- `unsupported` counts units neither transcript can match on any
+  minimum-cost path. Only `deleted` requires deletion on every path
+  of both transcripts. `bounds` gives the minimum and maximum
+  deletions per word for each recognizer. Positions can be ambiguous
+  even when a deletion somewhere in a word is certain.
+- `phone_cuts(sentence, reading)` takes a private lookup returning
+  the cached, normalized broad Korean phones or `None`. Use the
+  exact punctuated sentence and the original text fragments on
+  either side of each word boundary. Only use words with both cuts
+  known. Check both decoder clocks separately before assigning times.
+  Never infer the timestamp of a deleted sound.
+- `prefix_costs(words, heard)` takes a list of nonempty unit lists,
+  one per word, and the complete observed unit sequence. Use the
+  same units on both sides. Keep every minimum in `best`, indexed
+  by the number of words retained, including zero. A shorter prefix
+  can fit better on an intact reading. Keep all four tracks separate.
+
+For matched Clone requests in word-scored languages, use
+[`shared_ending`](../../scripts/qc/clone_endings.py) with the same
+inputs as `shared_phrase` and a preselected `minimum` of 1.5 to
+60 seconds. The ending must be unique in the target and final in
+all four transcripts. Both recordings need complete words, enough
+duration and the existing minimum phone coverage **on each track**.
+Keep `strict` and `regrouped` results separate. An absent `ending`
+means unavailable. Use both returned time ranges without trimming.
+Verify the actual samples, keep all comparison voices, and report
+rank, similarity and the margin over the closest rival. Longer
+windows include earlier speech and cannot clear a shorter warning.
+
+Run the synthetic checks without inference.
+
+```sh
+scripts/dev.sh py scripts/tests/test_qc_korean_word_spans.py \
+  scripts/tests/test_qc_korean_endings.py scripts/tests/test_qc_phrase_evidence.py
 ```
 
 ### Triage retained coverage

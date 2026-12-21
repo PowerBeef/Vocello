@@ -18,6 +18,46 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Korean word loss and French Clone endings
+
+**R400-09 remains open.** Keep stable 3.2.1 and unpublished 4.0.0 (37).
+`ad66dff8` is the last pushed checkpoint. All three Mac investigations
+used retained synthetic audio. [Results and controls](reference/metal4-mlx-audio-comparison.md#korean-word-loss-and-french-clone-endings)
+are bound to `e0fafacb` with offline helpers at `a9cb48a5`. No change
+to production code, model weights, sampling, limits or Fast QC.
+
+- **Six missed Korean alerts.** Both phone tracks required at least
+  half the phones deleted in three of the six. The other three
+  remain ambiguous. Keep both cases lost after adjusting the level.
+  The shorter windows reproduced all five Ryan alerts. Preserve
+  the isolated Whisper repetition and the fragmented Vivian timing.
+- **Korean against signed 3.2.1.** In the two new early endings,
+  joint deletions began inside words 78/102 and 34/97, before the
+  first sentence alerts. Both recognizers also place the shared
+  failure earlier on Metal. Keep the unaffected ending,
+  four refusals and three whole-project gate errors.
+- **French audio-only Clone.** Both speaker verifiers ranked the
+  intended voice first on all 96 longer endings. On seven of 24
+  requests both similarity scores declined on the whole reading
+  and both longer endings. Preserve both short rank changes and
+  both strict gate exits of 4. No listening or parity verdict.
+
+**Resume on Mac** using private study `desktop-localize-dec21-01`.
+Read its `RESUME.md` and verify the 1,459-file inventory before replay.
+The [next desktop checks](reference/metal4-mlx-audio-comparison.md#verification-and-next-desktop-work)
+use retained evidence first.
+
+1. Check recovery of the partially lost Korean words on saved
+   histories and continuations. Compare intact seeds and preserve
+   earlier words, pacing, voice, refusals and joins.
+2. Validate the phone comparison against separate Korean controls,
+   including fragmented attention, partial loss and low levels.
+3. Check the seven French declines against within-engine variation.
+
+Keep 300 units, the existing stop policy and no automatic replacement.
+Pre-register RF-57 and measure the repeatability floor before changing
+samples. No phone needed for these steps. Publication remains separate.
+
 ### December 21, 2026 · Korean reading activity and fresh desktop controls
 
 **R400-09 stays open.** Stable is 3.2.1. Keep 4.0.0 (37) unpublished.
@@ -46,21 +86,8 @@ Keep the three earlier whole-project gate errors.
   new contexts. Keep the spelling controls and the two rate or
   cadence warnings. No general pronunciation change is supported.
 
-**Resume on Mac** with the [next desktop checks](reference/metal4-mlx-audio-comparison.md#receipts-and-next-desktop-work).
-
-1. Use the retained Korean recordings to distinguish content loss
-   from substitutions in the six missed alerts. Include the two
-   cases lost with the loudness adjustment and matched controls.
-2. Locate the first affected words in the two original Metal-only
-   Korean failures against delivered 3.2.1. Keep the shared warning,
-   clean pair and four refusals. No automatic extension or retry.
-3. Check longer matched French endings around the two rank changes.
-   Keep all six references, including the recurring rival.
-
-Leave 300 units and the stopping policy in place. Pre-register RF-57
-and measure the self-test floor before changing output. Request a
-wireless phone window only for a concrete device lane. Approval for
-publication and tags remains separate.
+The [word and speaker checks](reference/metal4-mlx-audio-comparison.md#korean-word-loss-and-french-clone-endings)
+above followed these observations on unchanged audio.
 
 ### December 20, 2026 · Desktop audio comparison and diagnostic replay
 

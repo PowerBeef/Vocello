@@ -19,6 +19,8 @@ sourceOfTruth:
   - scripts/qc/waveform_origin.py
   - scripts/qc/reading_evidence.py
   - scripts/qc/reading_activity.py
+  - scripts/qc/korean_word_spans.py
+  - scripts/qc/clone_endings.py
   - scripts/qc/phone_contrast.py
   - scripts/qc/phrase_evidence.py
   - scripts/qc/clone_reference_coverage.py
@@ -32,8 +34,10 @@ text the released CLI read in 6.56 seconds. The extra time accumulated
 throughout the passage. Two Japanese stress cases show a similar pattern.
 The original Mandarin waveform warning has a separate explanation.
 An independent CPU decoder reproduced all 127 affected sample positions.
-The [latest desktop work](#december-21-desktop-validation) covers Korean
-reading activity, French Clone and the disputed German compound.
+The [latest desktop comparison](#korean-word-loss-and-french-clone-endings)
+locates the Korean losses inside two words. The French rank changes
+disappeared on longer endings, with mixed changes in voice similarity.
+Keep the [German consonant controls](#german-compound-and-final-consonant).
 
 There are three different questions. The released executable establishes
 which outcomes got worse on these inputs. Replaying fixed scores shows
@@ -1922,7 +1926,7 @@ and the tracks disagreed on two altered Metal readings. Preserve
 the original warnings. The evidence does not justify changing
 German pronunciation or the shared stop policy.
 
-### Receipts and next desktop work
+### Desktop validation receipts
 
 The committed helpers at `ab69b6d4` reproduced all 18,660 earlier
 and 37,440 new Korean counts, plus the site observations from both
@@ -1941,24 +1945,206 @@ All six reports completed without runner failures. All six strict
 gates returned **4, NOT_ASSESSED**. Keep the three original Korean
 project gate errors. Isolated checks cannot qualify whole projects.
 
-1. **Reading accuracy.** Localize the six missed natural alerts
-   and the two sentences lost when adjusting the floor. Check both
-   recognizers' deletion bounds and compare independently timed
-   phone evidence on retained audio. Fix the windows and matched
-   unaffected controls before scoring. Withhold unsupported spans.
-2. **Korean release comparison.** Return to the [four delivered
-   pairs](#korean-first-sections-on-shipped-321) and retain the four
-   refusals. Check the earliest unsupported words in the two Metal-only
-   failures against the shared miss and clean pair. Keep evidence
-   on wording, delivery, voice, pauses and joins separate.
-3. **Clone identity.** Check whether the French rank changes persist
-   on longer, complete, word-matched endings using the same six
-   references. Keep the two timing methods and all original pairs.
-   Retain the German cases as controls for any future engine change.
+## Korean word loss and French Clone endings
 
-Keep automatic replacement off. Preserve the 300-unit limit and
-Fast QC. A sample change still requires RF-57 and a measured
-repeatability floor. Nothing here qualifies a release.
+**Keep 4.0 on hold.** In the two Korean cases with a new early
+ending, both recognizers agree on loss starting inside a word
+before the first sentence alert. Extending a recording from the
+first alerted sentence could leave that word unfinished. In French,
+longer excerpts recovered the intended speaker rank. Similarity to
+the reference still declined on some requests.
+
+The December 21 follow-up used retained synthetic recordings only.
+Private study `desktop-localize-dec21-01` binds the comparison plan
+at `e0fafacb`, the earlier inventories and the [offline diagnostics](qc.md#locate-word-loss-and-compare-longer-endings)
+at `a9cb48a5`. No synthesis, device test or human listening took place.
+The three comparisons below measure different things.
+
+### Six Korean alerts missed by activity
+
+These are the [new Korean sections](#korean-sentence-activity),
+without paired 3.2.1 recordings. We fixed eight positions before
+phonetic scoring, then used all six unedited readings of each
+sentence, including the other seed of the same voice. The 48 positions
+come from only 18 recordings. We kept five weaker comparisons separate.
+The 13 exact controls require both recognizers to match every target
+unit on every optimal path. The 22 partial controls require at least
+75% matched. Both control groups require complete attention support
+and no recognition or activity alert.
+
+| Sentence group | Positions | Both phone tracks fit better after removing the sentence | Both also require at least half the phones deleted | Both prefer target to a different sentence in the assigned frames |
+| --- | ---: | ---: | ---: | ---: |
+| Missed by activity | 6 | 6 | 3 | 0 |
+| Lost after adjusting the energy floor | 2 | 2 | 1 | 1 |
+| Exact controls | 13 | 1 | 0 | 13 |
+| Partial controls | 22 | 2 | 0 | 22 |
+
+The first two tests realigned each full section on both independent
+phone tracks. The last used only phone midpoints in the exact 80 ms
+groups assigned by the five attention heads. We compared unit edit
+cost to a different sentence of the closest available phone length
+from outside the passage. Ties do not count. Shifting the audio
+160 ms either way changed the final column to 1/6 misses and 34/35
+controls. These selected examples cannot calibrate a decision rule.
+
+Across the six misses, 118 of 141 normalized units were unsupported
+by both transcripts. That includes every unit in 36 of 52 words.
+No individual unit required deletion on both transcripts across
+all optimal alignments. Two required substitution. Both phone
+decoders required deletion of at least half the expected sounds in
+eight words. Five of those words were also entirely unsupported by
+both transcripts. No word in the 319 control words met the phone
+deletion condition. Individual Korean G2P readings remain uncertain.
+
+- **Ryan, five misses on one recording.** Whisper repeated one unit
+  112 times in succession. The other recognizer's longest run was
+  three. Both phone decoders had at most two identical consecutive
+  sounds. No active 80 ms or one-second block repeated exactly on
+  the unmarked audio grid. These checks do not exclude a variable
+  acoustic loop. All five alerts recurred when both recognizers
+  processed shorter windows. Three met the full-section phone
+  deletion condition. Preserve the uncertainty on the other two.
+- **Vivian, one miss.** The two phone decoders required at least
+  34 and 19 deletions respectively out of 44 phones. The alert did
+  not recur on the contiguous excerpt. It spanned 57.76 seconds,
+  including 592 groups between the first and last votes that were
+  outside this sentence's assignment. Other speech can supply
+  apparent matches. This result cannot clear the original alert.
+- **Two losses after the loudness adjustment.** Both recognizers
+  deleted all six units of the short turn, below the eight-unit
+  alert minimum. On the longer sentence, both required deletion of
+  at least 19 of 34 units. The phone minima were 59 and 56 of 80.
+  Both phone tracks still favored the target over the other sentence
+  in its assigned groups. Recognizable fragments can survive a loss.
+
+The contiguous checks spanned the first to last assigned group with
+two extra groups per side where available. We preserved gaps. Of 48
+positions, 45 had a supported visit. None of the 35 control excerpts
+triggered an alert. For a separate archive check, 34 of 36 saved
+phone probability arrays reproduced the decoded sounds. Two XLS-R
+arrays exceeded the two-million-cell limit. We checked only their
+headers and hashes and kept the original timed outputs separate.
+
+### First missing words against shipped 3.2.1
+
+We verified the [eight original requests](#korean-first-sections-on-shipped-321)
+and retained all four 3.2.1 refusals. The comparison covers only the
+first section of each delivered pair. All eight first sections ended
+with EOS. The table numbers whitespace-delimited words from one
+across each section. A joint deletion must be unavoidable on both
+full recognizer alignments. A partly affected word is excluded from
+the count of fully deleted words.
+
+| Passage | Words | First word with a joint deletion, 3.2.1 → Metal | Fully deleted words, 3.2.1 → Metal | Deleted units, 3.2.1 → Metal |
+| --- | ---: | --- | ---: | ---: |
+| 1, second seed | 98 | None → none | 0 → 0 | 0 → 0 |
+| 2, first seed | 102 | None → 78 | 0 → 24 | 0 → 61 |
+| 3, second seed | 97 | 72 → 60 | 22 → 30 | 72 → 97 |
+| 4, second seed | 97 | None → 34 | 0 → 60 | 0 → 173 |
+
+**Passage 2.** The earliest word with no matched units on Metal
+was word 13. All three units were substitutions. The same word
+had no jointly unsupported units on 3.2.1. The sustained
+loss began at unit 223, the last unit of sentence 9, word 6.
+The remaining 24 words all required deletion. The original alerts
+started in sentence 10. On 3.2.1 the partly affected word matched
+completely and no unit required deletion.
+
+**Passage 4.** The early substitution at word 18 occurred on both
+engines. The new loss began at unit 99, inside sentence 4, word 9.
+Only three of the final 176 units escaped joint deletion. The last
+of these leaves an uninterrupted loss of just 53 units. The first
+entirely deleted word starts sentence 5. The same word and its
+predecessor were fully matched on 3.2.1. Fast QC passed this Metal
+recording. A terminal-only check would understate the loss.
+
+As a separate sensitivity check, we compared each complete transcript
+and each complete phone track to **every** whole-word prefix, including
+the empty prefix. Each range below gives the earliest and latest
+minimum across the two tracks, including ties. Intermediate positions
+need not be minima. All 16 phone archives reproduced the original
+phone sequences.
+
+| Passage | Recognizer prefix lengths, 3.2.1 → Metal | Phone prefix lengths, 3.2.1 → Metal |
+| --- | --- | --- |
+| 1 | 98 → 98 | 96–97 → 96–97 |
+| 2 | 102 → 77–78 | 102 → 72–77 |
+| 3 | 71–72 → 60 | 70–71 → 56–58 |
+| 4 | 97 → 33–34 | 94–96 → 27–32 |
+
+Both phone tracks support substantially earlier endings on passages
+2 and 4. They can prefer a shorter prefix even on passage 1, where
+there was no joint deletion. Use passage 1 as an ending control only.
+Its two recognition edit counts rose from 5 and 6 to 18 and 14.
+Keep passage 3 as a shared failure that began earlier on Metal.
+These observations cannot identify the exact acoustic cut, the
+first divergent model operation, or the cause of the stop. Preserve
+the discrepancies on earlier words and the separate delivery, pacing
+and join evidence.
+
+### Longer French Clone endings
+
+We reproduced the [two short rank changes](#french-audio-only-clone-on-fresh-passages)
+before selecting longer excerpts. Each comparison required the same
+unique final words in all four transcripts, complete timing fragments,
+the previous end time and phone support from each decoder. Both sides
+had to reach the minimum duration. We retained all 24 pairs at both
+lengths. The passages use different timing methods, so their effects
+cannot be separated here.
+
+**Both verifiers placed the intended reference first among six on all
+96 longer excerpts.** The table gives mean cosine similarity to that
+reference for 12 pairs per row. The last column counts pairs where
+both scores declined on Metal.
+
+| Passage and minimum | Matched words | ReDimNet, 3.2.1 → Metal | WeSpeaker, 3.2.1 → Metal | Both lower |
+| --- | ---: | ---: | ---: | ---: |
+| First, regrouped, 3 s | 12–13 | 0.569 → 0.557 | 0.561 → 0.555 | 6/12 |
+| First, regrouped, 4.5 s | 14–17 | 0.611 → 0.599 | 0.597 → 0.591 | 7/12 |
+| Second, strict, 3 s | 12 | 0.568 → 0.571 | 0.556 → 0.574 | 4/12 |
+| Second, strict, 4.5 s | 14–19 | 0.610 → 0.616 | 0.575 → 0.601 | 3/12 |
+
+On the two affected Metal recordings, the same rival remained
+closest. WeSpeaker's intended-minus-rival margins moved from
+−0.0245 and −0.0040 at 1.5 seconds to +0.2108 and +0.1836 at the
+3-second minimum, then +0.2407 and +0.1954 at 4.5 seconds. The
+longer clips contain earlier speech and can conceal a brief change
+at the end. Keep both short warnings.
+
+On eight pairs both scores declined at both longer lengths. Seven
+also declined on the complete recordings, six on the first passage.
+The windows overlap and some differences were below 0.001. These
+counts provide no perceptual threshold or independent listening
+verdict. The earlier transcription disagreement remains open.
+
+### Verification and next desktop work
+
+The committed helpers reproduced 2,546 Korean word records, 3,184
+prefix costs and all 96 French windows. An independent calculation
+verified all 1,152 comparisons with the six references. The private
+inventory covers 1,459 files, including 1,232 cache artifacts.
+The two French reports completed with current scoring identities
+and no detected defect. Both strict gates returned **4, NOT_ASSESSED**.
+The three Korean whole-project gates still returned **2, error**
+for the second phone runner. Section evidence cannot replace them.
+
+1. **Korean endings.** Compare the last intact word and the partially
+   lost word at positions 78 and 34 on the saved Metal histories,
+   other seeds and existing continuations. Check whether divergence
+   starts before the final two audio groups. Require the earlier words
+   to survive any apparent recovery. Retain the shared and clean controls.
+2. **Reading detector.** Check the difference between intended and
+   alternative phone sequences on separate retained controls. Include
+   split attention, partial readings, low levels and pauses. Keep this
+   offline and withhold a verdict when the evidence conflicts.
+3. **Clone identity.** Compare the seven consistent declines with
+   same-engine variation across the fixed seeds. Retain both short
+   endings and the other passage for each voice. Preserve the German
+   controls for a future candidate.
+
+Keep automatic replacement off, the 300-unit limit, production
+stopping and Fast QC unchanged. A sample change still requires
+RF-57 and a measured repeatability floor. No release is qualified.
 
 ## Evidence boundaries
 

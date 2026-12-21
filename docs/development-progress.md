@@ -18,21 +18,23 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### December 21, 2026 · Mac speech recovery plan ready
+### December 21, 2026 · Mac production feedback review closed
 
-**Next action is [stage A](reference/metal4-mlx-audio-comparison.md#recovery-sequence).**
-Allow 20 minutes for source review only. Trace the actual production
-route from the last group's 16 codes to the next Talker input. Check
-the committed buffer and text row against the model contract. The
-earlier handoff experiment exchanged histories and did not capture
-every fused input. Do not rerun it. Start from the investigation at
-`72c1fb24` and the evidence IDs below.
+**Stop at [recovery stage A](reference/metal4-mlx-audio-comparison.md#stage-a-decision).**
+Keep 3.2.1 public and 4.0.0 (37) on hold under [R400-09](ROADMAP.md).
+One review at `a08d1cdd` used source and saved evidence only. No new
+generation, confirmation experiment or patch. The three original Metal
+recordings matched their saved single-request replays exactly in marked
+PCM. In particular, Korean passage 4 stopped at query 322 with or
+without a second section running. The source showed no incorrect audio
+group, text row or position. The recordings do not capture every GPU input.
 
-No new experiment has run. Spend up to 40 more minutes on confirmation
-only if source review identifies a concrete violation with a predicted
-speech effect. Otherwise close this hypothesis and keep 3.2.1 public.
-The [roadmap](ROADMAP.md) holds 4.0.0 (37). Qualification, device
-testing and publication remain separate decisions.
+Keep `engine-cause-dec18-02`, the two Korean projects mapped by
+`desktop-follow-dec20-01` and the traces bound by `mlx-reference-dec21-01`.
+The Korean omission and Mandarin slowdown still block qualification.
+**Reopen only if new evidence identifies a different faulty operation,
+its first affected query and a predicted speech improvement.** Do not
+repeat the handoff review, expand QC or start device work.
 
 ## Earlier checkpoints
 

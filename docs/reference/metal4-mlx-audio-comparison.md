@@ -6,6 +6,10 @@ summary: Step-by-step Mac speech recovery plan, stopping rules and retained comp
 sourceOfTruth:
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
   - Sources/QwenVoiceCore/GenerationOutputAdapter.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift
+  - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal
   - Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift
@@ -28,8 +32,9 @@ sourceOfTruth:
 ---
 # What changed in Mac speech between MLX and Metal 4
 
-For implementation, start with the [speech recovery plan](#inference-engineering-under-r400-09).
-The recorded experiments below it are evidence to reuse.
+The [production feedback review](#stage-a-decision) closed at stage A.
+Keep the [speech recovery plan](#inference-engineering-under-r400-09)
+on hold pending a specific new finding.
 
 **Keep the desktop release on hold.** When we [exchanged earlier audio groups](#exchanging-earlier-audio-groups),
 both engines fell behind on the slow Mandarin opening. At the Korean
@@ -122,41 +127,86 @@ An improvement to one case can establish progress. Both regressions
 must be resolved before Mac qualification. Keep 3.2.1 public.
 The [roadmap](../ROADMAP.md) is the only work ledger.
 
-**Starting point.** The signed reference, prefix exchanges, random
+**Prior evidence.** The signed reference, prefix exchanges, random
 draws, last group and cutoff comparisons are complete. The [weight
 study](qwen3-tts-weights-and-limits.md) rules out changed feedback
 tables. A different score or code can be legitimate. We have no
 confirmed faulty operation. Do not restart the numbered historical
 experiments below.
 
+### Stage A decision
+
+**December 21, 2026 · Stop before B.** One source review at `a08d1cdd`
+found no query where the production code used the wrong group, text
+row, slot or cache position. The original Korean omission and Mandarin
+slowdown remain unresolved. No new experiment or correction ran.
+
+**Which paths ran.** The Mandarin CLI outcome records a single request.
+Each Korean project saved two sections. Its engine records show two
+requests sharing one batch load, with the first section streaming.
+The [bridge](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift)
+passed both to [synthesizeBatch](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift#L934).
+Neither a rotating cache nor stop suppression triggered serial fallback.
+There was no third section to reuse a slot.
+
+**Reconstruction from source.** Query zero predicts the first group
+from the prompt. For query `t > 0`,
+the input at zero-based cache position `promptRows + t - 1` combines
+group `t - 1` with [trailing text row](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift#L176)
+`t - 1` or padding. A text end marker does not stop speech. A sampled
+codec end token ends the request without emitting another group.
+
+| Retained case | Prompt rows / target tokens | Text at continuation | Last query → input group / cache position |
+| --- | --- | --- | --- |
+| Mandarin, single | 29 / 18 | Full text in prompt, pad from 1 | 404 → 403 / 432 |
+| Korean 4, second seed, slot 0 | 10 / 278 | Text end at 278, pad from 279 | 322 → 321 / 331 |
+| Korean 1, second seed, slot 0 | 10 / 256 | Text end at 256, pad from 257 | 854 → 853 / 863 |
+
+**Single take.** [generateFrame](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L1809)
+reads the committed buffer and writes the other. Prefill writes buffer 1.
+Query 11 therefore reads group 10 from buffer 1 and adds pad at position
+39. The first 256 cache positions already cover the slow opening.
+
+**Two sections.** [decodeBatchStep](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift#L993)
+stages audio and text from the same slot in row `slot - firstActiveSlot`
+and copies the result back to that slot. In passage 4, both slots were
+active at query 322 and the initial 512 cache positions still sufficed.
+The peer produced 734 groups. In the intact control the cache grew while
+both slots were active. When the peer stopped at query 820, the active
+width fell to one. Slot 0 remained row 0 through query 854.
+
+**Order of operations.** The [single](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L1327)
+and [batch](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L3629)
+kernels sum the primary embedding and 15 residuals in order in FP32.
+Both paths [wait for GPU completion](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Runtime.swift#L1004)
+and validate the result before committing the next buffer and advancing
+the position. A device barrier separates the text and audio addition
+from the first Talker layer. This follows [Qwen's recurrence](qwen3-tts-weights-and-limits.md#walk-one-generation-step).
+
+**Check against saved audio.** The three original Metal recordings
+matched the marked PCM of their saved [single-request replays](../../Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift#L585)
+byte for byte. The traces contain 1,580 complete groups of 16 codes.
+The Korean failure thus reproduced without a peer. This weakens a
+batch-only explanation. The comparison covers each first section
+separately and the single Mandarin take. It cannot establish equality
+with MLX or reveal every live GPU input.
+
+The original evidence is `engine-cause-dec18-02` (`28ee034a`),
+`dec18-ko-validate-02` (`6ed868c8`) and `dec16-ko-fresh-01`
+(`cb96bb0f`). The only product source difference since the control was
+in downstream join analysis. The Korean mappings are in
+`desktop-follow-dec20-01`. The `mlx-reference-dec21-01` receipt binds
+the native traces in `dec18-zh-progress-02`, `dec20-ko-step-19-1-01`
+and `dec20-ko-step-3-1-01`.
+
 ### Recovery sequence
 
-**A. Trace one production handoff in source.** Start here on the Mac.
-Spend at most 20 minutes. No generation, instrumentation or build.
-Use the [three retained requests](#1-recover-the-released-execution-path)
-and the source revisions in [the checkpoint](../development-progress.md#resume-now).
-Confirm which single or batched path actually served each request
-before drawing conclusions from the code.
-
-1. Follow the prefill and continuation calls in
-   [the synthesizer](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift).
-   For query `t > 0`, check that [the text lookup](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift)
-   selects trailing row `t - 1` or pad. Mandarin uses pad after prefill.
-   Korean passage 4 receives the text end marker at 278 and pad at 279.
-   The intact control crosses that boundary at 256 and 257.
-2. Trace the 16 codes from group `t - 1` through the
-   [sum kernel](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal)
-   to the buffer actually added to text before layer zero. Check read
-   and write slots, completion, cache position and commit order in
-   [generateFrame](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift)
-   or [the batch session](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift)
-   as applicable. Account for slot reuse only on a route that used it.
-3. Compare with [Qwen's recurrence](qwen3-tts-weights-and-limits.md#walk-one-generation-step)
-   and the recorded path. A reconstructed row is distinct from a captured
-   GPU input. Require a source location, a violated invariant, the first
-   affected query and a predicted effect on speech. If there is no
-   concrete discrepancy, **stop at A**. Do not infer a bug from missing
-   instrumentation, rounding or a different random draw.
+**A. Trace one production handoff in source.** [Closed](#stage-a-decision)
+within the 20-minute limit using the [three retained requests](#1-recover-the-released-execution-path).
+Do not repeat. B remains blocked until new evidence identifies a
+specific operation, its source location, the rule it breaks, the
+first affected query and a predicted speech effect. Missing GPU
+observations, rounding or a different random draw alone do not qualify.
 
 **B. Confirm only that discrepancy.** Allow up to 40 additional minutes
 of Mac investigation. Start with

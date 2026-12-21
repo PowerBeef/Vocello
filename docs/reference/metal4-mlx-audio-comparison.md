@@ -55,6 +55,9 @@ in isolation preserved the original choice. On [four retained Korean
 histories](#korean-progress-on-four-histories), only the failing path
 ended before sustained attention reached sentence five. Its stop
 probability rose sharply before the sampling filters were applied.
+In the [final group replay](#korean-final-group-feedback), the 15
+residual codes carried most of that increase. We have no evidence
+that Metal summed the wrong embeddings.
 
 There are three different questions. The released executable establishes
 which outcomes got worse on these inputs. Replaying fixed scores shows
@@ -2000,6 +2003,98 @@ an attention threshold qualifies for step 3. Private run
 prefix `298c03dd3a72c9e1`). The original dense Metal replay reproduced
 all saved attention masses, winners and logits exactly. No new
 generation, playback, device run or quality gate was needed.
+
+### Korean final group feedback
+
+**The stop followed the combination of residual codes.** On Korean
+passage 4, second seed, hold groups 0–320 fixed. At query 321 Metal
+selected the 25th-ranked primary audio code with 0.01047% filtered
+probability. Both native Talker cache settings selected it. All four
+native combinations of Talker and predictor cache precision recovered
+the same 15 residual codes for that last group. This agreement is
+specific to group 321.
+
+Metal [adds the 16 embeddings](qwen3-tts-guide.md) in book order,
+then adds the projected text row. Padding began at query 279, so
+queries 321 and 322 both used the same text pad. The replay kept
+the prefix, position, pad and draw at 322 fixed. For sampling it
+included the substituted primary in the repetition history.
+
+Use the original group and the [three native alternatives](#one-decision-at-a-time)
+from the identical prefix, ordered by primary probability. Each
+alternative changed all 15 residuals. The table gives **raw** stop
+probabilities at query 322 from a common FP32 Talker.
+
+| Primary code | Original residuals | Alternative 1 residuals | Alternative 2 residuals | Alternative 3 residuals |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 92.079% | 0.00316% | 0.00492% | 0.00680% |
+| Alternative 1 | 83.860% | 0.00192% | 0.00261% | 0.00390% |
+| Alternative 2 | 83.030% | 0.00197% | 0.00241% | 0.00355% |
+| Alternative 3 | 85.269% | 0.00178% | 0.00301% | 0.00419% |
+
+Only the first column stopped after filtering. Only the diagonal
+represents groups recorded on this prefix. On those four controls
+the replay recovered every next choice and came within 0.001 absolute
+probability of each native raw score. On the three actual continuations
+the remaining sentence alerts were 0, 7 and 1. Fast QC respectively
+warned, passed and failed. An immediate continuation can still lose
+the rest of the passage.
+
+**No single code explained both directions.** Replacing just residual
+book 1 in the original group dropped raw EOS to 0.039–0.292% and
+prevented the stop with all three donors. Book 2 did so with donors
+1 and 2, book 4 with donor 3. No other single replacement prevented
+it. In reverse, none of the 48 individual substitutions into an
+alternative induced a stop. Restoring the original books in order,
+starting at primary book 0, first restored the stop through books
+9, 7 and 8 respectively. Those positions depend on the order.
+
+**History mattered too.** Move the original failing group to the
+[aligned sentence boundary](#korean-progress-on-four-histories)
+in each other history. Keep the recipient's earlier codes and text
+row, including its end marker at query 278. The raw stop probability
+rose to 10.86% on Metal with MLX draws, 15.68% on MLX with Metal
+draws and 78.93% on the released history. Conversely, the three
+groups from those transitions each gave less than 0.029% on the
+failing prefix. The released recording's true final group produced
+99.07% at its own ending and only 3.95% on the failing prefix.
+These are input substitutions in the common replay. They do not
+measure native MLX choices or speech quality.
+
+**Check which groups the predictor could actually produce.** Two
+of the three transplanted first residuals were outside the filtered
+support on the original primary. In a separate FP32 calculation,
+vary just one selection, then recompute every later book of the
+group using its recorded random value. Keep the draw at 322 fixed.
+
+| Selection varied at 321 | Choices that led to a stop at 322 | Combined probability of those choices |
+| --- | ---: | ---: |
+| Primary, using native Metal scores | 7 of 49 speech codes | 0.3091% |
+| First residual given the original primary, using FP32 scores | 9 of 50 | 43.51% |
+
+The first row leaves 0.00869% for stopping at query 321 itself.
+The original first residual ranked first at 31.55%. Both rows include
+the original choice. These are conditional probabilities with every
+other draw fixed on one selected history. They cannot estimate a
+failure rate or justify excluding low-probability codes.
+
+**Numerical checks.** Rounding cached keys and values to FP16 preserved
+all 192 distinct fixed-group stop decisions. Two continuing speech
+choices changed. For the recomputed groups the incremental and
+full-prefix predictor calculations agreed on every unforced choice
+in all 99 FP32 cases. **Withhold the rounded-cache aggregate.** Four
+cases disagreed on a code and 19 exceeded the 0.005 absolute score
+tolerance. Across the two checks 22 distinct cases were affected.
+None was one of the four recorded controls. Keep the failed run.
+
+**Decision.** This explains the immediate stop on the recorded input.
+It does not establish an incorrect Metal operation or a higher failure
+rate than 3.2.1. Keep sampling, feedback, precision and EOS unchanged.
+No step 3 candidate. Private run `ko-feedback-dec21-01` at `8f265be1`
+binds 36 files (inventory SHA-256 prefix `9b1d1e15c17666b4`). The
+initial input check expected a flag where the trace stores 323 replay
+rows. The corrected check verified all of them before model execution.
+No speech was generated and no earlier quality verdict changed.
 
 ### Where the readings ended
 

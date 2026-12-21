@@ -18,6 +18,24 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Korean final group isolated
+
+**R400-09 stays on hold.** Keep 3.2.1 public and 4.0.0 (37)
+unpublished. In the [final group replay](reference/metal4-mlx-audio-comparison.md#korean-final-group-feedback)
+the original 15 residuals kept raw stop probability above 83% with
+all four primary codes. Each alternative residual set brought it below
+0.007%. The first residual mattered, but copying it alone into any
+alternative did not recreate the stop. The earlier history mattered too.
+
+**Decision.** Close this comparison. No incorrect operation or safe
+correction was demonstrated. Preserve the failed rounded-cache
+predictor comparison and reuse private run `ko-feedback-dec21-01` at
+`8f265be1`. Keep the current engine and QC. Step 3 needs a specific
+implementation discrepancy linked to the speech outcome, RF-57 and
+a passing noise floor. The Korean loss and Mandarin slowdown remain open.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Korean sentence boundary compared
 
 **R400-09 remains on hold.** Keep 3.2.1 public and 4.0.0 (37)
@@ -35,8 +53,6 @@ open. Keep the engine and QC unchanged. Prior recoveries had pause
 warnings or failures. Step 3 still requires a
 specific causal mechanism, RF-57 and a passing noise floor before
 changing samples. The Mandarin slowdown remains open.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Korean Talker replay complete
 

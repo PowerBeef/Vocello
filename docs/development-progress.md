@@ -22,8 +22,12 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 **Keep R400-09 open and 4.0.0 (37) unpublished.** All six diagnostic steps
 are recorded in the [desktop follow-up](reference/metal4-mlx-audio-comparison.md#december-20-desktop-follow-up).
-Stable is 3.2.1. The paired candidate is the optimized `99380f81` CLI.
-Sources, packages and project inputs are unchanged from `28ee034a`.
+Stable is 3.2.1. The eight commits pushed through `4881b50b`
+cover diagnostic tests, offline QC tools and comparison results.
+[Push CI](https://github.com/PowerBeef/Vocello/actions/runs/50710771503)
+covers that checkpoint. The paired recordings used the optimized
+`99380f81` CLI. Sources, packages and project inputs are unchanged
+from `28ee034a`.
 Keep the original warnings, refusals, reference inputs, 300-unit Korean
 setting, model files, hardware floor and training hold. No iPhone was used.
 
@@ -88,19 +92,26 @@ controls at `37c9806d` and test-only continuations at `af15d897`.
 Production precision reproduced all 83,190 residuals, including the
 last two groups on all eight readings. Of 36 branches, 17 added over
 four seconds. Both recognizers cleared the sentence alerts on 15,
-including 9 of 12 branches on the two Metal-only cases. All 15 still
-warned or failed Fast QC. The pauses predated limiting. Passage 4
+including 9 of 12 branches on the two Metal-only cases. Fast QC
+warned on 13 of the 15 and failed two. The pauses predated limiting. Passage 4
 also showed pitch and voice continuity concerns. No product change.
 
-**Resume on Mac.** Challenge the exploratory link between attention
-and nonquiet audio on different texts and voices. Include intentional
-pauses, short sentences, quiet articulation and a skipped middle
-sentence. Keep this separate from generation policy. Preserve the
-affected French voices and the later German site for fresh text.
-Keep audio private.
-Pre-register RF-57 and measure the self-test floor
-before changing output. Ask for a wireless phone window only when a
-specific device lane is ready. Keep publication and tags separate.
+**Resume on Mac.** Attention reached the end of one reading even
+though both recognizers flagged a [missing middle sentence](reference/metal4-mlx-audio-comparison.md#a-missed-middle-sentence).
+Of the 56 frames assigned to that sentence, 44 fell inside a quiet gap.
+
+1. Freeze the [offline comparison](reference/metal4-mlx-audio-comparison.md#next-korean-check)
+   before scoring new texts and voices. Compare attention alone with
+   attention plus speech activity. The retained examples cannot set a threshold.
+2. Check missed middle sentences, unfinished phrases and missing endings.
+   Measure false alarms on short sentences, quiet speech and intentional pauses.
+   Keep the 300-unit limit, stopping policy and Fast QC unchanged.
+3. Recheck the affected French Clone voices and the later German pronunciation
+   issue on fresh text. Keep audio private.
+
+Pre-register RF-57 and measure the self-test floor before changing
+output. Ask for a wireless phone window only when a specific device
+lane is ready. Keep publication and tags separate.
 
 ### December 18, 2026 · Reading delays and waveform attribution
 

@@ -75,3 +75,68 @@ class PhoneContrastTests(unittest.TestCase):
             self.assertIsNone(self.compare(reading("ada"))["direction"])
         with self.assertRaises(ValueError):
             pc.contrast("german", float("nan"), self.data, reading("ata"), Path("."))
+
+    def site(self, index):
+        return pc.site_operations("german", 1., self.data, index, Path("."))
+
+    def test_lower_whole_cost_after_removal_need_not_mean_a_missing_phone(self):
+        # Matching k after dropping a costs 1. Dropping k from the *hypothesis*
+        # lets a replace k for less. Both tracks nevertheless match k exactly.
+        self.data.update(g2p=reading("ak"), phones=track("k"), phonesB=track("k"))
+        with patch.object(pc.phones, "default_distance",
+                          return_value=(lambda a, b: .3 * (a != b), "panphon")):
+            self.assertEqual(self.compare(reading("a"))["direction"], "alternative")
+            self.assertEqual(self.site(1), {"neverGates": True, "operations": {
+                "phones": ["match"], "phonesB": ["match"]}})
+
+    def test_one_track_can_substitute_while_the_other_deletes(self):
+        self.data.update(g2p=reading("aka"), phones=track("aa"), phonesB=track("ata"))
+        self.assertEqual(self.site(1)["operations"], {"phones": ["delete"], "phonesB": ["sub"]})
+        self.data.update(g2p=reading("akk"), phones=track("ak"), phonesB=track("akk"))
+        for index in (1, 2):
+            self.assertEqual(self.site(index)["operations"],
+                             {"phones": ["match", "delete"], "phonesB": ["match"]})
+
+    def test_site_preserves_optional_neighbors_and_withholds_incomplete_evidence(self):
+        self.data.update(g2p=reading("akk", [1]), phones=track("ak"), phonesB=track("ak"))
+        self.assertEqual(self.site(2)["operations"], {"phones": ["match"], "phonesB": ["match"]})
+        for index in (-1, True, 1, 3):
+            with self.assertRaises(ValueError):
+                self.site(index)
+        with patch.object(pc.phones, "default_distance", return_value=(None, "coarse")):
+            self.assertIsNone(self.site(2)["operations"])
+        with patch.object(pc.text_coverage, "MAX_CELLS", 5):
+            self.assertIsNone(self.site(2)["operations"])
+        self.data["phonesB"]["truncated"] = True
+        self.assertIsNone(self.site(2)["operations"])
+
+    def test_all_optimal_site_operations_against_exhaustive_short_paths(self):
+        # Enumerate all edits, including insertions at either edge. Use non-unit
+        # substitutions and free optional deletions to distinguish weighted paths.
+        def distance(a, b):
+            return 0. if a == b else .5
+
+        for word in ("a", "aa", "ak", "aka", "akk"):
+            for heard in ("a", "k", "ka", "ak", "kk", "kak"):
+                for optional in ([False] * len(word), [i == 0 for i in range(len(word))]):
+                    def paths(i, j):
+                        if i == len(word):
+                            yield len(heard) - j, []
+                            return
+                        for cost, ops in paths(i + 1, j):
+                            yield cost + int(not optional[i]), ["delete", *ops]
+                        if j < len(heard):
+                            for cost, ops in paths(i, j + 1):
+                                yield cost + 1, ops
+                            for cost, ops in paths(i + 1, j + 1):
+                                yield (cost + distance(word[i], heard[j]),
+                                       ["match" if word[i] == heard[j] else "sub", *ops])
+
+                    candidates = list(paths(0, 0))
+                    best = min(cost for cost, _ in candidates)
+                    for index, skip in enumerate(optional):
+                        if skip:
+                            continue
+                        expected = {ops[index] for cost, ops in candidates if cost == best}
+                        found = pc._site_operations(list(word), optional, list(heard), index, distance)
+                        self.assertEqual(set(found), expected, (word, heard, index, optional))

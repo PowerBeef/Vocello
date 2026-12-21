@@ -632,6 +632,8 @@ def progress(root: pathlib.Path, data: dict | None = None, archive: dict | None 
 
 def render(root: pathlib.Path, data: dict | None = None, archive: dict | None = None) -> str:
     data = load(root) if data is None else data
+    archive = load_archive(root) if archive is None else archive
+    satisfied = {item["id"] for item in archive.get("items", [])}
     report = progress(root, data, archive)
     lines = [
         "# Roadmap",
@@ -650,8 +652,8 @@ def render(root: pathlib.Path, data: dict | None = None, archive: dict | None = 
     if data.get("primaryPlan") in summary:
         primary = summary[data["primaryPlan"]]
         lines += [f"**Current execution plan: {primary['title']}** (`{primary['id']}`).",
-                  "Follow its ordered milestones; the other plans retain the underlying defect records",
-                  "and deferred backlog. Milestone progress is not a release-readiness score.", ""]
+                  "Start with the active plan below. Progress counts completed milestones.",
+                  "The open gates determine release readiness.", ""]
         lock = data.get("focusLock")
         if isinstance(lock, dict) and lock.get("plan") == primary["id"]:
             lines += [f"**Focus lock** (decided {lock.get('decided')}): {lock.get('decision')}",
@@ -662,6 +664,8 @@ def render(root: pathlib.Path, data: dict | None = None, archive: dict | None = 
                 lines += [f"**Frozen** at `{freeze['commit']}`: every later commit names an item of this plan "
                           "in its subject.", ""]
 
+    # Put the live gate before the full inventory, even with a long parked backlog.
+    lines += _plan_details(data, [p for p in plans if p["id"] == data.get("primaryPlan")], satisfied)
     lines += ["## Plans", "",
               "| Plan | Status | Owner | Progress |", "| --- | --- | --- | --- |"]
     for plan in plans:
@@ -672,9 +676,13 @@ def render(root: pathlib.Path, data: dict | None = None, archive: dict | None = 
     lines.append("")
 
     lines += _needs_section(data)
+    lines += _plan_details(data, [p for p in plans if p["id"] != data.get("primaryPlan")], satisfied)
+    return "\n".join(lines).rstrip() + "\n"
 
+
+def _plan_details(data: dict, plans: list[dict], satisfied: set[str]) -> list[str]:
+    lines: list[str] = []
     for plan in plans:
-        row = summary[plan["id"]]
         lines += [f"## {plan['title']}", "",
                   f"`{plan['id']}` · **{plan['status']}** · {plan['owner']} · adopted {plan['adopted']}", ""]
         lines += [f"{plan['goal']}", ""]
@@ -690,7 +698,7 @@ def render(root: pathlib.Path, data: dict | None = None, archive: dict | None = 
             continue
         lines += ["| Item | Status | Title | Blocked by |", "| --- | --- | --- | --- |"]
         for item in sorted(owned, key=lambda i: _item_sort_key(i["id"])):
-            blocked = ", ".join(f"`{b}`" for b in item.get("blockedBy", [])) or "—"
+            blocked = ", ".join(f"`{b}`" for b in item.get("blockedBy", []) if b not in satisfied) or "—"
             lines.append(
                 f"| `{item['id']}` | {item['status']} | {item['title']} | {blocked} |"
             )
@@ -715,7 +723,7 @@ def render(root: pathlib.Path, data: dict | None = None, archive: dict | None = 
                 if item["status"] == "parked" and item.get("gate") and item.get("unparkWhen"):
                     lines.append(f"  unparkWhen: {item['unparkWhen']}")
                 lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
+    return lines
 
 
 def _needs_section(data: dict) -> list[str]:
@@ -724,9 +732,9 @@ def _needs_section(data: dict) -> list[str]:
     if not tagged:
         return []
     lines = ["## Open work by what it needs", "",
-             "Every open item is tagged with what it needs; an untagged item is not shown here. "
-             "An item that needs more than one appears under each, with the others named. Each item's "
-             "plan and gate are in its plan's section below.", ""]
+             "Items appear under each resource they need across all stages. "
+             "Check the active gate for the current step. Parked items stay deferred. "
+             "Items without resource tags appear only in their plan.", ""]
     for need in NEEDS:
         heading, meaning = NEEDS_HEADINGS[need]
         members = sorted((item for item in tagged if need in item["needs"]), key=lambda i: _item_sort_key(i["id"]))

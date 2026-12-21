@@ -18,6 +18,37 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Compare inference with shipped 3.2.1
+
+**R400-09 is at [step 1 of 4](reference/metal4-mlx-audio-comparison.md#inference-engineering-under-r400-09).
+No replay attempts yet.** Keep 4.0.0 (37) unpublished. Work on the Mac.
+The production engine at `8f3790aa` is unchanged from `28ee034a`.
+The 23 intervening commits improved diagnosis without correcting speech.
+
+**Next action** — recover the tagged `Qwen3TalkerReplayDiagnosticTests`
+in an isolated Release test and reproduce the 6.56 s Mandarin control
+from the signed CLI. Check conditioning and the capture limit first.
+The tagged package's 15 pins matched local checkouts. No historical
+build or audio match has been verified in this step.
+
+1. Reproduce the compiled reference on the Mandarin slowdown and
+   Korean first sections 4 and 1, both second seeds. Preserve the
+   recorded refusals. Use the original requests without substitutions.
+2. Force identical prefixes and compare the same draws through the
+   Talker, all 15 predictor passes and the feedback into the next step.
+3. Test a single correction only after isolating a discrepancy and
+   meeting RF-57. Stop if there is no credible fix.
+4. Run the existing wider comparison once for a surviving candidate.
+   Keep all Mac release checks and later physical iPhone gates.
+
+Budget 30–60 minutes of tests for the first comparison. Allow at
+most two experiments per hypothesis. Record the decision and one
+next action here. Defer new detectors, exploratory panels, training,
+automatic retries and streaming work. The earlier checklists below
+are history. No phone, push, tag or release is needed now.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Korean word loss and French Clone endings
 
 **R400-09 remains open.** Keep stable 3.2.1 and unpublished 4.0.0 (37).
@@ -42,21 +73,9 @@ to production code, model weights, sampling, limits or Fast QC.
   and both longer endings. Preserve both short rank changes and
   both strict gate exits of 4. No listening or parity verdict.
 
-**Resume on Mac** using private study `desktop-localize-dec21-01`.
-Read its `RESUME.md` and verify the 1,459-file inventory before replay.
-The [next desktop checks](reference/metal4-mlx-audio-comparison.md#verification-and-next-desktop-work)
-use retained evidence first.
-
-1. Check recovery of the partially lost Korean words on saved
-   histories and continuations. Compare intact seeds and preserve
-   earlier words, pacing, voice, refusals and joins.
-2. Validate the phone comparison against separate Korean controls,
-   including fragmented attention, partial loss and low levels.
-3. Check the seven French declines against within-engine variation.
-
-Keep 300 units, the existing stop policy and no automatic replacement.
-Pre-register RF-57 and measure the repeatability floor before changing
-samples. No phone needed for these steps. Publication remains separate.
+Private study `desktop-localize-dec21-01` retains the 1,459-file
+inventory and replay instructions. Preserve the [open observations](reference/metal4-mlx-audio-comparison.md#verification-and-next-desktop-work)
+for the candidate review. Keep 300 units and the existing stop policy.
 
 ### December 21, 2026 · Korean reading activity and fresh desktop controls
 

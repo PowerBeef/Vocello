@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-17
+reviewed: 2026-12-21
 summary: How to decide whether Qwen3-TTS fine-tuning merits investment, from training data eligibility through a bounded Built-in trial and independent tests for Design and Clone.
 sourceOfTruth:
   - config/roadmap.json
@@ -335,7 +335,7 @@ losses with intervals, worst affected subgroup, compute used and what
 would reopen the decision. Keep recordings, text and individual rights
 records private. Preserve the original weights throughout.
 
-Independent of training, the next Korean check remains [four fresh
-projects at two seeds](voice-controls.md#check-new-korean-projects-across-seeds)
-with the 300-unit default. Measure which sections the current rule
-selects and misses. Keep those eight attempts entirely outside training.
+The [Korean selection study](../development-progress.md#december-18-2026--korean-long-form-selection-across-seeds)
+finished on December 18. It missed both affected second sections.
+Keep the 300-unit default and all evaluation material outside training.
+Follow the [current checkpoint](../development-progress.md#resume-now) for engine work.

@@ -454,14 +454,18 @@ class ProgressTests(unittest.TestCase):
     def test_primary_plan_is_first_in_status_and_render_without_hiding_other_plans(self):
         data = copy.deepcopy(MINIMAL)
         data["plans"].append(dict(data["plans"][0], id="z-primary", title="Primary programme"))
-        data["items"].append(dict(data["items"][0], id="RF-01", plan="z-primary"))
+        data["items"].append(dict(data["items"][0], id="RF-01", plan="z-primary",
+                                  gate="Resolve the primary gate", needs=["mac"]))
         data["primaryPlan"] = "z-primary"
         with mock.patch.object(roadmap, "load", return_value=data):
             self.assertEqual([p["id"] for p in roadmap.progress(REPO_ROOT)["plans"]],
                              ["z-primary", "p1"])
             rendered = roadmap.render(REPO_ROOT)
         self.assertIn("Current execution plan: Primary programme", rendered)
-        self.assertLess(rendered.index("## Primary programme"), rendered.index("## Plan one"))
+        self.assertLess(rendered.index("Resolve the primary gate"), rendered.index("## Plans"))
+        self.assertLess(rendered.index("## Open work by what it needs"), rendered.index("## Plan one"))
+        self.assertEqual(rendered.count("## Primary programme"), 1)
+        self.assertEqual(rendered.count("Resolve the primary gate"), 1)
         self.assertIn("`A-1`", rendered)
         self.assertIn("`RF-01`", rendered)
 
@@ -492,6 +496,16 @@ class ProgressTests(unittest.TestCase):
                 mock.patch.object(roadmap, "load_archive", return_value=archive):
             plan = roadmap.progress(REPO_ROOT)["plans"][0]
         self.assertEqual((plan["items"], plan["finished"], plan["percent"]), (2, 1, 50))
+
+    def test_only_outstanding_dependencies_appear_as_blockers(self):
+        data = copy.deepcopy(MINIMAL)
+        data["items"].append(dict(data["items"][0], id="A-2", blockedBy=["A-0", "A-1"]))
+        data["items"][0]["blockedBy"] = ["A-0"]
+        archive = {"items": [{"id": "A-0", "plan": "p1", "status": "done"}]}
+        rendered = roadmap.render(REPO_ROOT, data, archive)
+        self.assertIn("| `A-1` | planned | an item | — |", rendered)
+        self.assertIn("| `A-2` | planned | an item | `A-1` |", rendered)
+        self.assertEqual(data["items"][1]["blockedBy"], ["A-0", "A-1"])
 
     def test_the_shipped_roadmap_is_valid_and_tracks_several_plans(self):
         report = roadmap.validate(REPO_ROOT)

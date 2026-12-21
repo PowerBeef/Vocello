@@ -60,6 +60,160 @@ both recognizers were exact under the benchmark metric on 38 released
 and 32 candidate takes. The cross-language Clone ending scores fell
 on both speaker models. Keep accuracy and identity checks separate.
 
+## Inference engineering under R400-09
+
+**Decision to make.** Can one change to Metal recover missing speech or
+normal pacing without losing accuracy or voice quality against 3.2.1?
+Use the [roadmap](../ROADMAP.md) for status. This is the procedure for
+its one open release item. Keep 3.2.1 public throughout.
+
+**Work limit.** One mechanism at a time. Budget 30–60 minutes of Mac
+testing for the first comparison. Stop at the first decisive result
+or at the budget, whichever comes first. Before further runs, record
+the cause of any overrun. Allow one targeted follow-up for a specific
+mismatch, at most two experiments per hypothesis. A blocked build
+gets a precise prerequisite. An inconclusive result gets a decision
+to hold or change direction. Neither starts another panel.
+
+### 1. Recover the released execution path
+
+Start with the short Mandarin request. Use only these three retained
+Built-in requests in development. Preserve the exact text, voice,
+instruction, seed, tokenizer, model, streaming and request mode.
+The times identify recordings. They are not duration targets.
+
+| Order and purpose | Released → Metal | Check |
+| --- | --- | --- |
+| [Mandarin slowdown](#mandarin-frame-11-intervention) | 6.56 → 32.32 s | Full text. Inspect the first diverging group and frame 11. Keep the independent waveform warning separate. |
+| [Korean passage 4, second seed](#korean-first-sections-on-shipped-321) | 71.76 → 25.76 s | First section, trailing text. Word 34 is partly lost and 60 whole words are absent from both alignments. |
+| [Korean passage 1, second seed](#first-missing-words-against-shipped-321) | 68.40 → 68.32 s | Same layout. Both endings are intact. Keep the earlier transcription errors visible. |
+
+1. Verify the private manifests for `desktop-isolate-dec18-01`,
+   `desktop-korean-native-dec20-01` and `desktop-localize-dec21-01`
+   and their parent receipts. Use a new private run directory.
+   Keep the signed CLI PCM and the original optimized Metal PCM as
+   separate controls. Passage 4's other seed was refused on 3.2.1.
+2. Use a read-only export of `v3.2.1` (`1d0cd995`) as input to an
+   isolated, opt-in Mac test. Start from the [tagged replay test](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3TalkerReplayDiagnosticTests.swift).
+   Adapt the repository's [native test route](../../scripts/macos_test.sh)
+   for the historical package. The current runtime lane loads only the
+   compatibility facade. Keep the test adapter separate from the export.
+   Use the host lock, Release settings, isolated scratch space and the
+   matching MLX Metal resource bundle. Keep the checkout on main.
+   Leave product targets, dependency pins and CI untouched.
+   Check available space and [host ownership](testing-runbook.md#storage-and-concurrency)
+   first. All 15 package pins matched cached checkout revisions on
+   December 21, including mlx-swift 0.32.3. Verify again before building.
+   No repin, download or cache cleanup is implied.
+3. **Fix two diagnostic assumptions before running.** In the tag,
+   `prepareCustomVoiceInputs` defaults to trailing text while the
+   capture's sampling policy defaults to full text. Pass the
+   [host's resolved conditioning](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Sources/QwenVoiceCore/UnsafeSpeechGenerationModel.swift#L52-L74)
+   to both. Check prefix and trailing token identities. The old
+   600-frame ceiling covers 48 seconds. Bound the diagnostic by the
+   existing 2,048-decision limit, collect the terminal query separately
+   and never interpret the fixture limit as end of speech (EOS).
+   Separate capture from the old test's input trace length check.
+   A Metal reading can be much shorter than its MLX counterpart.
+4. Reproduce each signed result with the tagged compiled path before
+   trusting its trace. The package test only counts audio samples.
+   Retain the samples privately. Require the same PCM digest after
+   identical host processing at the same section boundary, including
+   marking. Keep joins separate. Start with
+   codec capture alone. Enabling [the sampler observer](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTS.swift#L2845-L2892)
+   changes the compiled predictor path. Require identical groups,
+   termination, chunk boundaries and PCM with observation enabled.
+   On observer drift use the unobserved codes for forced replay and
+   withhold the observer scores. If the compiled control itself differs,
+   stop attribution to 3.2.1. Report the first failed identity check.
+
+### 2. Find the first consequential difference
+
+Feed each engine the **same recorded prefix**. Begin with the failing
+Metal history and check the released history at the suspect step.
+Use the [existing Metal reference test](testing-runbook.md#independent-qwen3-calculation).
+Capture compact per-step differences. Save full tensors only around
+the first disagreement. Compare steps from zero since a later match
+can hide an earlier change.
+
+1. Verify prompt embeddings, positions, masks, cache offsets, text
+   and padding. Compare Talker hidden states and raw scores, then
+   repetition, EOS eligibility, temperature, top-k support and ties.
+2. Recover each recorded choice on its own scores and random draws.
+   Then use one uniform value per step and codebook across engines.
+   First compare both samplers on one score row. Then apply one
+   sampler to each engine's scores in the same token order. Preserve
+   both original streams as controls. Do not search for a better draw.
+   [MLX splits keys](https://github.com/ml-explore/mlx-swift/blob/19601207e9a0de51e03ee6ec0c3c5f3784275075/Source/MLX/State.swift#L51-L57)
+   and uses [inverse cumulative sampling for this shape](https://github.com/ml-explore/mlx/blob/1f8e74e3f12f31365464a6867c6579f0e9b29d85/mlx/random.cpp#L391-L431).
+   [Metal](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal)
+   indexes Philox by step and book. Equal seeds do not align these
+   draws. Record the distance to the sampling boundary. Preserve the
+   [frame 537 disagreement](#3-native-sampling-and-precision).
+3. Force the same primary token and earlier books before comparing
+   each of 15 residual predictions. Check the sum of all 16 embeddings
+   plus the next text or pad input against [Qwen's feedback sequence](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L1526-L1547).
+   If a score shifts a choice, narrow that step to the first operator
+   with a reproducible discrepancy. Compare incremental and fresh
+   cache results there. If codes agree, replay identical codes through
+   each decoder before investigating limiting or marking.
+
+**Decide where to intervene.** Report the first affected frame, book,
+operation and change in the chosen token or stop probability. Check
+whether it also occurs on the intact control. A tiny rounding change
+near a boundary alone cannot justify a product change.
+
+| Reproducible finding | Next action |
+| --- | --- |
+| Identical scores and uniform, different choice | Check mask, token order, ties and cumulative sum in the sampler. |
+| Same sampler and uniform, different choice | Compare the first changed input, attention, cache or projection with the [independent calculation](testing-runbook.md#independent-qwen3-calculation). |
+| Primary token agrees, a residual differs | Force earlier books, compare predictor state and the next Talker input. |
+| Only the random streams differ | Retain Philox. Record no demonstrated calculation error and stop. A new seed cannot establish improved accuracy. |
+| A control cannot be reproduced | Withhold attribution. Use the single follow-up to resolve the specific gap or report it. |
+
+### 3. Test one correction
+
+For a specific mismatch, predict which decision and which speech
+outcome will change. Name the affected source and a control that
+must stay intact. Change only that operation. For example, correct
+a misplaced text token, a cache offset or the first inconsistent
+predictor input. Preserve full history, the 300-unit policy and the
+other production settings. No hand-picked tokens, retries or trimming.
+
+Before changing samples, commit the applicable [RF-57 rule](qc.md#paired-screens-for-a-change-that-alters-samples)
+and verify baseline repeatability and the independent noise floor.
+Use the existing scoring tools. The transparent optimization rules
+require identical samples. The failed Korean reset floor cannot
+authorize a candidate. If no rule fits, register the smallest valid
+comparison for the change before generating. Keep discovery examples
+separate from the decision population.
+
+Run the changed code freely from the original input with its ordinary
+production random stream. Check the predicted mechanism and outcome
+together. Reject a correction that only helps under forced replay,
+damages the intact ending, adds an omission, refusal or voice change,
+or exchanges missing speech for long pauses. If neither attempt
+produces a viable candidate, hold 4.0 and record the decision.
+Do not switch to another detector or start a parameter sweep.
+
+### 4. Validate a surviving candidate once
+
+Generate every planned candidate take from the clean optimized build.
+Compare with unchanged Metal and the signed 3.2.1 controls. Use the
+registered decision rule and existing ten-language coverage across
+Built-in, Design and both Clone paths. Check both recognizers,
+refusals, pacing, voice identity, warnings, joins, memory and speed.
+Retain [known exceptions](#verification-and-next-desktop-work)
+and the original Mandarin waveform warning. Reject, inconclusive,
+inert or missing evidence cannot establish improvement. An unchanged
+product needs no new broad run. A successful comparison advances to
+[Mac and CLI qualification](release-first-execution-2026-09.md#current-focus).
+It grants no publication authority. iPhone work stays separate.
+
+At each handoff update `R400-09` and [Resume now](../development-progress.md#resume-now)
+with the step, source and run IDs, attempts spent, decisive observation
+and **one next action**. Keep raw inputs, outputs and traces private.
+
 ## What the executable comparison found
 
 The controls were the verified 3.2.1 Mac CLI payload from the signed
@@ -770,17 +924,13 @@ Time above −55 dBFS increased by 4.91 and 2.69 s on two and decreased
 by 0.93 s on the click case. Both recognizers were exact on all six
 higher-pitch outputs. Silence alone cannot explain the longer delivery.
 
-1. Test deadlines and holds on independently selected passages with
-   enough same-request controls. Check recognized words and pause
-   placement. Retain missing observations and the Korean stop caveat.
-   The [long-form attention study](https://arxiv.org/abs/2609.16989)
-   uses a different workload and cannot validate a stop rule here.
-2. Seek more intact Korean controls at comparable level and spectrum.
-   Before considering a limiter change, use RF-57, the noise floor,
-   protection against injected defects and an audibility assessment.
-   Leave marking enabled.
-3. Continue the French ending comparison on intelligible aligned
-   phrases. Keep both Clone routes and both speaker models.
+The [long-form attention study](https://arxiv.org/abs/2609.16989)
+uses a different workload and cannot validate a stop rule here.
+The [later desktop work](#december-21-desktop-validation) covered
+Korean activity, matched controls and French endings. Keep the
+limiter and marking unchanged. A future limiter proposal would
+require RF-57, a noise floor, protection against injected defects
+and an audibility assessment.
 
 ## December 20 desktop follow-up
 
@@ -2128,19 +2278,13 @@ and no detected defect. Both strict gates returned **4, NOT_ASSESSED**.
 The three Korean whole-project gates still returned **2, error**
 for the second phone runner. Section evidence cannot replace them.
 
-1. **Korean endings.** Compare the last intact word and the partially
-   lost word at positions 78 and 34 on the saved Metal histories,
-   other seeds and existing continuations. Check whether divergence
-   starts before the final two audio groups. Require the earlier words
-   to survive any apparent recovery. Retain the shared and clean controls.
-2. **Reading detector.** Check the difference between intended and
-   alternative phone sequences on separate retained controls. Include
-   split attention, partial readings, low levels and pauses. Keep this
-   offline and withhold a verdict when the evidence conflicts.
-3. **Clone identity.** Compare the seven consistent declines with
-   same-engine variation across the fixed seeds. Retain both short
-   endings and the other passage for each voice. Preserve the German
-   controls for a future candidate.
+**Preserve for candidate review.** Keep both Korean losses at words
+78 and 34, earlier words, the shared failure, both short French rank
+changes, the seven longer declines and German and Japanese controls.
+The new [inference sequence](#inference-engineering-under-r400-09)
+supersedes the proposed continuation survey, additional phonetic
+detector validation and French seed study. None is a prerequisite
+to beginning the engine comparison.
 
 Keep automatic replacement off, the 300-unit limit, production
 stopping and Fast QC unchanged. A sample change still requires

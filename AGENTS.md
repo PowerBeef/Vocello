@@ -58,6 +58,8 @@ without model weights or cloud inference. The website uses React and Vite.
   stable version until the public facts change.
 - **Development on `main`** is qualifying unpublished `4.0.0` build `37` under `R400-09`.
   Prior device results apply only to their commits. MLX and Metal 4 audio parity remains open.
+  Follow the [inference steps](docs/reference/metal4-mlx-audio-comparison.md#inference-engineering-under-r400-09).
+  MLX stays test-only. Defer QC expansion.
   Routine iOS validation compiles against the device SDK. Device and iOS UI tests require a paired
   physical iPhone. The iOS app targets iPhone (`TARGETED_DEVICE_FAMILY=1`) and admits
   eligible 8 GB+ iPads in portrait compatibility mode.

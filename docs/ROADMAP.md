@@ -5,13 +5,30 @@
 > `config/roadmap-archive.json` and only count toward progress here.
 
 **Current execution plan: Vocello 4.0: native Metal 4 engine (VocelloMetal4Core) with zero-copy mmap and Mac batching** (`release-4-0-2026-12`).
-Follow its ordered milestones; the other plans retain the underlying defect records
-and deferred backlog. Milestone progress is not a release-readiness score.
+Start with the active plan below. Progress counts completed milestones.
+The open gates determine release readiness.
 
 **Focus lock** (decided 2026-12-10): Maintainer decision of 2026-12-10: after Apple approved and maintainer released Vocello 3.2.1 for iOS (build 36, READY_FOR_DISTRIBUTION across 174 territories including EU-27) and pushed the 3.2.1 live public update (35ddd301), merge v4.0 (native Metal 4 VocelloMetal4Core engine, zero MLX) into local main and complete R400-09 (4.0.0 version bump, curated release notes, and full Mac + physical-iPhone promotion qualification). Freeze commit is 35ddd301 (3.2.1 live baseline on main); every subsequent commit names an R400-* item in its subject.
 Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 **Frozen** at `35ddd3016a3a2eb844a02191b2949360e70d6dfb`: every later commit names an item of this plan in its subject.
+
+## Vocello 4.0: native Metal 4 engine (VocelloMetal4Core) with zero-copy mmap and Mac batching
+
+`release-4-0-2026-12` · **active** · backend-and-platform · adopted 2026-12-09
+
+Replace the MLX/C++ inference stack with a pure Swift 6 + Metal 4 engine (Packages/VocelloMetal4Core) on macOS 26+ and iOS 26+ while keeping zero model re-download on existing unmodified SHA-256 safetensors, passing strict Stage A numerical parity against MLX and Stage B pre-registered RF-57 audio quality gates, adding Mac B=2..4 batched synthesis, and preserving full iOS App Store conformance.
+
+Narrative authority: [`docs/development-progress.md`](development-progress.md)
+
+| Item | Status | Title | Blocked by |
+| --- | --- | --- | --- |
+| `R400-09` | in-flight | Resolve Metal 4 speech regressions on Mac, then qualify macOS and CLI before iOS | — |
+
+### Open items in detail
+
+- **`R400-09`** (in-flight) — Resolve Metal 4 speech regressions on Mac, then qualify macOS and CLI before iOS.
+  gate: Start on Mac with [inference step 1](reference/metal4-mlx-audio-comparison.md#inference-engineering-under-r400-09). Reproduce 3.2.1, compare both engines on identical histories and draws, then test one isolated correction or record a stop decision. Use three retained requests. Freeze QC expansion. Keep the [checkpoint](development-progress.md#resume-now) current. Before any sample change require RF-57 registration, repeat and noise evidence. Require better affected readings with preserved wording, delivery, voice, refusals and joins before wider validation. Keep automatic replacement off. Resolve the original Mandarin warning under the [promotion contract](reference/quality-promotion.md). For macOS and CLI recheck build 37, release notes, candidate facts and branch restrictions. Require all seven Mac lanes, signed CLI checks and separate Clone and SwiftUI review. Defer physical iPhone qualification to the iOS release. Require an authorized main push, green CI on the candidate, explicit approval before tagging and exact-tag promotion evidence before public Mac distribution or iOS App Review.
 
 ## Plans
 
@@ -29,7 +46,7 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 | `ios-generation-startup-reliability-2026-08` | parked | backend-and-platform | 4/6 (67%) |
 | `ios-settings-2026-08` | parked | ios | 3/5 (60%) |
 | `macos-ui-fidelity-2026-09` | parked | backend-and-platform | 7/8 (88%) |
-| `post-3-0-backlog-2026-10` | parked | release-qa | 73/106 (69%) |
+| `post-3-0-backlog-2026-10` | parked | release-qa | 74/106 (70%) |
 | `project-audit-2026-09` | parked | backend-and-platform | 26/32 (81%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
@@ -38,33 +55,32 @@ Only this plan may hold planned or in-flight work, at most 3 items in flight.
 
 ## Open work by what it needs
 
-Every open item is tagged with what it needs; an untagged item is not shown here. An item that needs more than one appears under each, with the others named. Each item's plan and gate are in its plan's section below.
+Items appear under each resource they need across all stages. Check the active gate for the current step. Parked items stay deferred. Items without resource tags appear only in their plan.
 
-### Mac, remotely (73)
+### Mac, remotely (72)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
 - `AUD-03` (parked) Studio screens stop owning generation Tasks
 - `AUD-04` (parked) Clone readiness reflects the context it actually has (also: iPhone)
 - `AUD-06` (parked) iOS modals hide their background from VoiceOver (also: iPhone)
-- `AUD-11` (parked) Use constant-time sampler membership without changing token order
+- `AUD-11` (parked) Historical MLX sampler membership performance comparison
 - `AUD-12` (parked) Migrate off the deprecated audio-session interruption keys (also: iPhone)
 - `AV-08` (parked) P2 — qualify multilingual output beyond a single cohort (also: iPhone)
 - `AV-13` (parked) XCUITest coverage for the identifiers never exercised (82 macOS, 38 iOS at the 2026-09-22 recount) (also: iPhone)
-- `AV-17` (parked) First canonical Mac mini M6 16 GB baseline and recalibration (consent-bound runs)
+- `AV-17` (parked) Decide whether the M6 baseline and emulation cover the 8 GB Mac floor
 - `BKL-09` (parked) Privacy and security hygiene (also: iPhone)
 - `BKL-57` (parked) Every iPhone candidate waits on Swift CodeQL and a website npm audit
 - `BKL-76` (parked) Notes from the 3.1 release review of the command line, the MCP server and the player
 - `BKL-78` (parked) The tracker still shows two resolved issues open and has no review line
 - `BKL-80` (parked) A pass over try? in the engine, model-management and History paths
 - `BKL-81` (parked) Split GenerationOutputAdapter and HuggingFaceDownloader by concern
-- `BKL-82` (parked) Dependabot's two grouped updates wait for the 3.1.0 promotion
+- `BKL-82` (parked) Review the disposition of grouped dependency updates #115 and #119
 - `BKL-83` (parked) The swift-transformers 1.4.0 bump (PR #120) needs a token-ID comparison and a benchmark review
 - `BKL-85` (parked) Window resize in the Mac perf lane rose from 34 to 50-61 ms per action inside one week
 - `BKL-88` (parked) test_host_preflight's cache-only ownership test failed once under the parallel suite
 - `BKL-91` (parked) macOS UI parity for iOS 3.2 AI consent and notice sheets
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: At the keyboard)
-- `BKL-95` (parked) Replace residual try! default decodes and as! layer casts in VocelloQwen3Core
 - `BKL-96` (parked) Modularize publish_benchmark_history.py and benchmark_history.py
 - `BKL-97` (parked) Limit wireless benchmark transfers to required diagnostics (also: iPhone)
 - `BKL-98` (parked) Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest
@@ -112,7 +128,7 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `QC-04` (parked) Lanes on QC v2
 - `QC-06` (parked) Product follow-ups surfaced by QC
 - `QC-08` (parked) In-app Fast QC v9: relative silence, ending fade and loudness
-- `R400-09` (in-flight) Qualify macOS and CLI 4.0.0 build 37 first, then iOS separately (also: At the keyboard, iPhone)
+- `R400-09` (in-flight) Resolve Metal 4 speech regressions on Mac, then qualify macOS and CLI before iOS (also: At the keyboard, iPhone)
 - `RF-06` (parked) characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)
 - `RF-30` (parked) Cross-process History for the app and the CLI
 - `RF-31` (parked) CLI parity record, documentation and qualification
@@ -129,8 +145,8 @@ Needs the maintainer present: a permission prompt, a keychain or password, a rel
 - `BKL-93` (parked) Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads (also: Mac, remotely)
 - `ER-07` (parked) iPhone memory budget from measured limits
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: Mac, remotely)
-- `R400-09` (in-flight) Qualify macOS and CLI 4.0.0 build 37 first, then iOS separately (also: Mac, remotely, iPhone)
-- `RF-23` (parked) The Mac app offers new versions and installs them through Sparkle
+- `R400-09` (in-flight) Resolve Metal 4 speech regressions on Mac, then qualify macOS and CLI before iOS (also: Mac, remotely, iPhone)
+- `RF-23` (parked) Verify an end-to-end signed Mac update through Sparkle
 
 ### iPhone (35)
 
@@ -169,25 +185,8 @@ Needs the paired iPhone, in a window the maintainer announces.
 - `ISU-5` (parked) AX-XXXL reachability: cap the tab dock's Dynamic Type growth, restore the switch role and adapt the App Language rows
 - `PA-20` (parked) Accessibility and localization reach every surface (also: Mac, remotely)
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: Mac, remotely)
-- `R400-09` (in-flight) Qualify macOS and CLI 4.0.0 build 37 first, then iOS separately (also: Mac, remotely, At the keyboard)
+- `R400-09` (in-flight) Resolve Metal 4 speech regressions on Mac, then qualify macOS and CLI before iOS (also: Mac, remotely, At the keyboard)
 - `VLR-07` (parked) Complete physical-device closure and publish the privacy-safe report
-
-## Vocello 4.0: native Metal 4 engine (VocelloMetal4Core) with zero-copy mmap and Mac batching
-
-`release-4-0-2026-12` · **active** · backend-and-platform · adopted 2026-12-09
-
-Replace the MLX/C++ inference stack with a pure Swift 6 + Metal 4 engine (Packages/VocelloMetal4Core) on macOS 26+ and iOS 26+ while keeping zero model re-download on existing unmodified SHA-256 safetensors, passing strict Stage A numerical parity against MLX and Stage B pre-registered RF-57 audio quality gates, adding Mac B=2..4 batched synthesis, and preserving full iOS App Store conformance.
-
-Narrative authority: [`docs/development-progress.md`](development-progress.md)
-
-| Item | Status | Title | Blocked by |
-| --- | --- | --- | --- |
-| `R400-09` | in-flight | Qualify macOS and CLI 4.0.0 build 37 first, then iOS separately | `R400-08` |
-
-### Open items in detail
-
-- **`R400-09`** (in-flight) — Qualify macOS and CLI 4.0.0 build 37 first, then iOS separately.
-  gate: Confirm removal of the temporary v4.0 branch exception from commit lint, 4.0.0 build 37 in project.yml, release notes in docs/releases/v4.0.0.md and the matching candidateRelease version in the public product facts. Review the [Metal 4 checkpoint](development-progress.md#resume-now). The [preference experiment](reference/qwen3-japanese-follow-up.md) closed with unchanged weights. The [Korean selection study](reference/voice-controls.md#check-new-korean-projects-across-seeds) missed both affected [second sections](reference/voice-controls.md#compare-korean-section-endings), which lacked sustained late progress. Keep 300 units. The 150-unit trial lost a delivery and increased edits. Preserve the failed draw replay. The [native predictor](reference/metal4-mlx-audio-comparison.md#native-korean-continuations) reproduced both final groups on all eight readings. Of 36 continuations, 15 cleared all sentence alerts and none of those passed Fast QC. The [retained comparisons](reference/metal4-mlx-audio-comparison.md#korean-word-loss-and-french-clone-endings) place the two new Korean losses inside words 78 and 34. Next on Mac, [check recovery](reference/metal4-mlx-audio-comparison.md#verification-and-next-desktop-work) against intact words, then validate phone evidence on separate controls and examine seven French Clone declines across seeds. Preserve the German controls. Keep the stopping policy unchanged and automatic replacement off. Require evidence on wording, refusals, voice, pacing and joins before selecting a changed candidate. The [private Chinese filter](reference/voice-controls.md#check-a-chinese-sibilance-warning) left a warning on independent speech. Reject the phase filter on persistent warnings and new detector alerts. Hold streaming work. Use [prediction](reference/voice-controls.md#check-impulse-detection-on-sharp-consonants) for decoder diagnostics only. Keep [brief defect checks](reference/voice-controls.md#check-brief-noise-bursts-and-micro-dropouts) offline. Keep all [burst alerts](reference/voice-controls.md#check-pulse-priorities-and-quiet-closures). The [Mandarin limiter finding](reference/voice-controls.md#revisit-the-retained-mandarin-warnings) persisted after marking. Two new Korean prediction alerts did not. Separate level from peak shape. Keep the production limiter unchanged. Resolve the original warning under the existing promotion contract. Qualify Mac and CLI first. Require all seven Mac lanes, signed CLI checks and a separate review of Clone and SwiftUI. Defer physical iPhone qualification to the iOS release. Require an authorized main push, green CI on the candidate and explicit approval before tagging. Validate promotion evidence for each exact tag before public Mac distribution or iOS App Review.
 
 ## Specialist-audit remediation
 
@@ -202,30 +201,30 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 | `AUD-03` | parked | Studio screens stop owning generation Tasks | — |
 | `AUD-04` | parked | Clone readiness reflects the context it actually has | — |
 | `AUD-06` | parked | iOS modals hide their background from VoiceOver | — |
-| `AUD-11` | parked | Use constant-time sampler membership without changing token order | — |
+| `AUD-11` | parked | Historical MLX sampler membership performance comparison | — |
 | `AUD-12` | parked | Migrate off the deprecated audio-session interruption keys | — |
 
 ### Open items in detail
 
 - **`AUD-03`** (parked) — Studio screens stop owning generation Tasks.
   gate: No Studio screen starts a generation Task; the actor-owned lifecycle owns cancellation and prewarm; macOS smoke and the cancellation journey pass unchanged.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`AUD-04`** (parked) — Clone readiness reflects the context it actually has.
   gate: Define which clone-context states permit on-demand preparation; required preparation failures produce a visible outcome; regression tests preserve the requested transcript/reference through optional prime failure and verify any deliberate fallback.
-  unparkWhen: A maintainer-announced iPhone window after the 3.2 iOS submission (CONV-20, which this cited, was superseded on 2026-10-12).
+  unparkWhen: When this audit resumes in an announced physical iPhone window.
 
 - **`AUD-06`** (parked) — iOS modals hide their background from VoiceOver.
   gate: With a panel presented, VoiceOver focus cannot reach a control behind it.
-  unparkWhen: A maintainer-announced iPhone window after the 3.2 iOS submission (CONV-20, which this cited, was superseded on 2026-10-12).
+  unparkWhen: When this audit resumes in an announced physical iPhone window.
 
-- **`AUD-11`** (parked) — Use constant-time sampler membership without changing token order.
+- **`AUD-11`** (parked) — Historical MLX sampler membership performance comparison.
   gate: The per-step token dedup is a set membership test; runtime parity is proven by the seeded runtime tests and the gate bench shows no regression.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: Only for a matched historical MLX comparison around 814b664b. A Metal run cannot measure the old change.
 
 - **`AUD-12`** (parked) — Migrate off the deprecated audio-session interruption keys.
   gate: Interruption handling uses AVAudioSessionDidBecomeInactiveNotification and AVAudioSessionResumptionRecommendationNotification behind an availability gate, with the current path kept for the deployment target; proven on the phone.
-  unparkWhen: A maintainer-announced iPhone window after the 3.2 iOS submission (CONV-20, which this cited, was superseded on 2026-10-12).
+  unparkWhen: When this audit resumes in an announced physical iPhone window.
 
 ## Autonomous validation audit remediation
 
@@ -240,7 +239,7 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 | `AV-08` | parked | P2 — qualify multilingual output beyond a single cohort | `QC-04` |
 | `AV-09` | parked | P2 — make stateful physical-device lanes independently repeatable | — |
 | `AV-13` | parked | XCUITest coverage for the identifiers never exercised (82 macOS, 38 iOS at the 2026-09-22 recount) | — |
-| `AV-17` | parked | First canonical Mac mini M6 16 GB baseline and recalibration (consent-bound runs) | `BT-01`, `BT-02`, `BT-03`, `BT-04` |
+| `AV-17` | parked | Decide whether the M6 baseline and emulation cover the 8 GB Mac floor | `BT-01`, `BT-03`, `BT-04` |
 
 ### Open items in detail
 
@@ -254,9 +253,9 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 - **`AV-13`** (parked) — XCUITest coverage for the identifiers never exercised (82 macOS, 38 iOS at the 2026-09-22 recount).
   gate: The 2026-09-11 XCUITest audit found 78 of 102 macOS and 34 of 93 iOS accessibility identifiers never exercised. macOS: add acceptance coverage, in the existing lane structure, for Voice Design and Voice Cloning generation through the visible controls, saved-voice enrollment (recording to enrollment and Save), History playback, export and delete, the seed pin, the Settings model download route, and batch cancel; each lane asserts real persisted state and restores user data. iOS: extend the control-audit plan (config/ios-control-audit.json) and the smoke or control-audit classes so onboarding, on-device recording, save-as-voice, History recovery, delivery advisories and enrollment warnings are source-bound, observed on the paired iPhone through genuine controls and cleaned up, and replace the remaining English-label lookups (History clear and delete confirmations, seed unpin menu, Play/Pause labels) with stable identifiers or accessibility values in Sources/iOS. No hidden markers or seeded state. Validated only by explicitly requested scripts/ui_test.sh macos <lane> and scripts/ui_test.sh ios <lane> runs.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
-- **`AV-17`** (parked) — First canonical Mac mini M6 16 GB baseline and recalibration (consent-bound runs).
+- **`AV-17`** (parked) — Decide whether the M6 baseline and emulation cover the 8 GB Mac floor.
   gate: On mac-mini-m6-16gb (live `publish_benchmark_history.py verify-hardware --platform macos` PASS): (1) QWENVOICE_GATE_BENCH_SEED=1 scripts/macos_test.sh gate at least three times on one clean commit seeds a pooled baseline (five warm takes each), committed as benchmarks/baselines/mac-gate-bench.json with its published records; (2) one clean scripts/ui_test.sh macos benchmark publishes the first canonical M6 ui-generation record, and in the same commit the charts are regenerated (pooled medians of the newest lineage and build) and the README prose and the website medians, provenance line, anchor and pool size are updated; (3) counted scripts/ui_test.sh macos perf sessions re-derive config/ui-perf-thresholds.json with calibrationProfile mac-mini-m6-16gb; (4) scripts/macos_test.sh memory publishes the first M6 memory-qualification record after a maintainer decision on keeping retained-memory-v1 (5% of 16 GiB) or adopting a floor-anchored v2; (5) retired with the v1 audio QC on 2026-10-01 (QC v2's models run on the M6 within budget, QC-01); (6) decide whether a forced floor8GBMac diagnostic lane covers the 8 GB support floor. M2 records are never rewritten or compared.
   unparkWhen: The maintainer explicitly requests the M6 baseline runs and the production Mac models are Ready.
 
@@ -279,11 +278,11 @@ Narrative authority: [`docs/reference/telemetry-and-benchmarking.md`](reference/
 
 - **`BT-01`** (parked) — Trustworthy memory evidence.
   gate: Offline replay puts the 8 in-process macOS UI records near 1.0 (peak over mlxPeakMB), routine cache clears raise no warnings, every committed record reports a peak-missed count, and all legacy records still validate; the next consented memory lane shows the kernel peak at or above mlxPeakMB on every take.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`BT-03`** (parked) — UI benchmark and ui-perf lanes ready for the M6.
   gate: The first canonical M6 UI benchmark validates in one pass under a declared stall contract with every take on the Speed variant, and M6 perf records carry an M6 calibration profile rather than M2 verdicts.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`BT-04`** (parked) — Lineage identity, history and CI evidence tests.
   gate: Offline lineage replay links canonical macOS UI records that measured the same thing, with legacy keys unchanged; the complete benchmark-history suite runs on Linux without platform skips, and every manifest producer round-trips through validate_record. Deferred #76: if representative valid records cannot fit the 256 KiB cap after allowed delta reduction, version a cells-free format, prove offline compatibility and preserve all legacy keys and records.
@@ -291,7 +290,7 @@ Narrative authority: [`docs/reference/telemetry-and-benchmarking.md`](reference/
 
 - **`BT-06`** (parked) — Timing attribution, profiles and device-lane observers.
   gate: The token read has its own timer and signpost, a kept-trace macOS profile publishes per-take interval statistics that pass the 36x(tokens+1) completeness check, the iOS memory profile passes the VM auto-snapshot guard, and the iOS memory, clone-conditioning and gate waits poll only the sentinel and check that the process is alive.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 ## Delivery instruction quality and Qwen3-TTS prompting
 
@@ -340,59 +339,59 @@ Narrative authority: [`docs/audits/2026-10-16-engine-runtime-audit.md`](audits/2
 
 - **`ER-01`** (parked) — Measurement and test scaffolding.
   gate: A golden seeded-sampling canary, parity fixtures (Mimi and speaker encoders, decoder, the exact compiled code predictor), error-scope tests on every facade entry, MLX leak canaries, cancellation tests inside load, warm and marking, MLXModelLoadCoordinator tests, a URLProtocol-stubbed downloader suite and History wiring tests run in CI; profile --kind metal, a launch-to-Studio-ready metric, an audible-start trend, a marking split and an iPhone per-chunk-clear knob exist; the iPhone benchmark build matches the shipped build; fresh iPhone, 8 GB Mac and long-form baselines are published (audit F-14, F-17, F-18, F-20 to F-25, B-30, D measurement gaps, D-04, D-09).
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-02`** (parked) — Crash and hang class.
   gate: Cancellation checkpoints in load, warm and hashing (CONC-1, B-04); the rest of BG-1 (a marking window probe, diagnostics events for the prebuild and marking); a macOS quit barrier (B-03); the CLI's forced exit with _exit after stopAll (B-12); a non-blocking App Group lock (E-07); suspension for a database opened while backgrounded (DB-3, E-11); the AudioQCSignalObserver trap (C-13); integer chunk frames (A-15); finite and required-key checks (A-20, A-21). Each lands with tests, and the iPhone background-warmup scenario covers all four BG-1 paths.
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-03`** (parked) — Long-form and text-conditioning parity.
   gate: After RF-18: the speaker-only clone text layout is decided by screen (G-14); planner v3 lands with balanced segments and unspeakable segments merged (C-02, C-04); the joined transcript, fades and join pauses are fixed (C-15 to C-17); a natural long-form fixture replaces the repeated paragraph (A-23); ICA-06, ICA-15 and RF-06 are re-measured under the conditioning RF-18 chose.
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-04`** (parked) — Clone pipeline parity.
   gate: Audio preparation is versioned first (G-13). The Mimi encoder uses the rotate-half RoPE layout, with an encoder version in speakerFeatureVersion so stored prompts rebuild (A-02, G-03), proven by a code-parity experiment against mlx-audio's encoder. Enrollment refuses transcripts without edge coverage (G-01); audio-only is an explicit request state (G-02); scripts and sidecar text go through review (G-04, G-05); mono mixing, reference edges and resampling are explicit (G-06, G-07, G-16 to G-21); streamed clones decode with primed reference history cached per prompt (A-04, A-26); A-11, A-12 and the remaining G findings are fixed or recorded with a reason.
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-05`** (parked) — Sampling and input normalization parity.
   gate: D2 and D6 are decided by machine screen; subtalker sampling is independent of the talker for non-default variations; codec embeddings sum in one reduction (A-17); briefs and instructions are NFC-normalized (A-18); conditioning caches are keyed by content or load epoch (A-10); a script made only of chat-template control tokens is refused with the typed short-script error (BKL-01).
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-06`** (parked) — Lifecycle, cancellation and memory.
   gate: A cancelled warm never unloads and the published load state matches residency (B-02, E1-02); the maintainer's DA-05 decision on macOS cache clearing is implemented with one allocator seam (E2-01, E2-02); MEM-1 to MEM-6, CONC-2 to CONC-7, B-10, B-11, B-13, B-15 to B-18, B-20 to B-25, B-28, B-29, B-33, B-34, A-13, A-14, D-04, D-05, C-12, C-14/E-08, G-22 and G-23 are fixed with deterministic tests; DA-06's remaining items (E1-03, E3-01 to E3-04, E5-02, E5-04, E5-05, E6-02, A16-01, A16-02) are fixed or declined with a reason; the leak canaries stay green.
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-07`** (parked) — iPhone memory budget from measured limits.
   gate: IOSMemoryBudgetPolicy's bands, config/ios-memory-budget-policy.json, scripts/benchmark_memory.py and their pinning test derive from the measured process limit, with memory-qualified records on 8 GB and 12 GB iPhones under iOS 26 and 27 (D-06); the idle-unload and per-chunk-clear policy follows the measured headroom (EN-6, PERF-7); the 8 GB Mac's unaccounted Metal allocation is explained (D-09).
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-08`** (parked) — Identity-safe performance.
   gate: Each lever is byte-identical on a fixed-seed PCM digest and shows its dispatch-count and gate-bench effect: a speed-aware live-preview prebuffer (D-01); a Custom decoder warm-up (D-02); weight hashes reused from install receipts on both platforms (B-07, E-15); MLX setup out of App.init (B-08); a write-on-mismatch iPhone protection pass (E-16); a reject-only gross check before marking (D-08); marking without per-take weight reloads or redundant clears (B-09, C-06); PERF-2 to PERF-6; a held compiled code-predictor plan keyed by epoch (PERF-10, A-16); the telemetry-off, hashing and executor-hop removals (B-17 to B-19, C-20 to C-25, E-17, E-18, F-16, PERF-11).
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-09`** (parked) — Numerically shifting performance.
   gate: PERF-1, the decoder mask and chunked encoder (A-27, A-28), the decode-cost levers (D-10, D-11), the per-chunk clear (PERF-7) and a talker KV window, allowed only with the full-text layout (A-05), each land with a pre-registered machine screen and the gate bench.
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-10`** (parked) — Delivery, storage and persistence.
   gate: NET-2 and NET-4 to NET-10, E-03 (staging keyed by artifact version, before any layout change), E-04, E-05, E-06 and E-09 to E-14 are fixed; STOR-1 to STOR-6 run through one janitor with a contract test listing every hidden-name family against its sweeper; DB-1 to DB-6 and SER-3 to SER-9 have real-GRDB and newer-version fixtures; BKL-14, DA-14 and F-06's durable unqueued marker are closed.
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-11`** (parked) — Fast QC and output-path hygiene.
   gate: One new Fast QC version, shipped with QC-08 and calibrated on QC v2's human controls with the Swift code, the Python mirror and the calibration record changed together and the benchmark lineage re-seeded, covers frame-relative silence (C-05), the expected-pause model (C-07), leading silence (C-08), clipping introduced by marking and the QC wording (C-09), surfaced fsync errors (C-11), cadence evidence caps (C-18, C-19), the shadow-plan binding (C-22), the delivery receipt (C-26) and C-29 to C-32. Never inside a screen window.
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-12`** (parked) — Tests, dead code, docs and registry.
   gate: Dead fork code and the HuggingFace client are removed with the inventory and facade baseline regenerated (A-22, F-12, F-13, C-27, C-28); stale docs and comments are corrected (A-19, C-10/EN-5, F-08, F-09, F-15, ARCHITECTURE sections 4.5 and 4.8); the concurrency registry drops ResolvedCloneConditioning (B-20); PA-26's B6 and E6-02 are closed.
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`PA-16`** (parked) — Speech-tokenizer attention honors the model's sliding windows.
   gate: The decoder transformer applies its 72-frame sliding window with a bounded KV cache; the encoder keeps full causal attention, as the reference runs it (corrected 2026-11-11: the codec guide and the model research say not to add its 250-frame window); a reference-parity fixture against the upstream tokenizer passes, and the fixed-seed QC battery and gate bench show no regression.
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`PA-33`** (parked) — Engine-side lease for model deletion.
   gate: Deleting a model's files takes an engine-side lease that refuses or waits out every load, warm (including a model-only warm that publishes no state) and generation of that model until the files are gone, with tests over the engine's operation gate.
-  unparkWhen: Right after the 3.2 iOS submission lifts the focus lock (the earlier re-homing route ended with the RF-09 freeze on 2026-10-23).
+  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 ## 2026-08 engineering review remediation
 
@@ -405,37 +404,37 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
 | `F-06` | parked | Medium — durably couple audio publication and History persistence | — |
-| `F-15` | parked | P1 — preserve macOS Voice Design language, seed, and variation at launch | `RF-10` |
-| `F-18` | parked | P1 — preserve pre-existing generation destinations across failure and cancellation | `RF-10` |
-| `F-20` | parked | P2 — make CLI signal cancellation graceful and bounded | `RF-10` |
-| `F-21` | parked | P1 — restore CLI batch admission and preserve partial outcomes | `RF-10` |
-| `F-23` | parked | P2 — preserve explicit Play intent across live-to-file finalization | `RF-10` |
+| `F-15` | parked | P1 — preserve macOS Voice Design language, seed, and variation at launch | — |
+| `F-18` | parked | P1 — preserve pre-existing generation destinations across failure and cancellation | — |
+| `F-20` | parked | P2 — make CLI signal cancellation graceful and bounded | — |
+| `F-21` | parked | P1 — restore CLI batch admission and preserve partial outcomes | — |
+| `F-23` | parked | P2 — preserve explicit Play intent across live-to-file finalization | — |
 
 ### Open items in detail
 
 - **`F-06`** (parked) — Medium — durably couple audio publication and History persistence.
   gate: Preserve the implemented durable History outbox, startup/open reconciliation and database-first deletion. Close the remaining enqueue-failure gap with typed saved/queued-for-recovery/unable-to-queue outcomes, visible retry/export while successful audio remains playable, idempotent retry and long-form integration on both platform paths. Prove enqueue/database failures and recovery cannot duplicate History, delete referenced audio, or mislabel successful synthesis as an engine failure. Source tests and applicable corrected-candidate acceptance are required.
-  unparkWhen: A corrected candidate (RF-10 macOS, RF-12 iOS) exercises enqueue-failure retry and export.
+  unparkWhen: A corrected candidate exercises enqueue-failure retry and export across the affected platforms.
 
 - **`F-15`** (parked) — P1 — preserve macOS Voice Design language, seed, and variation at launch.
   gate: Capture the complete Design draft and variation before asynchronous startup. Behavioral request-path tests prove explicit French, Auto, pinned/default seed, and subsequent UI edits cannot change the prepared request. Focused tests and macOS build pass; candidate acceptance proves visible selection-to-engine parity.
-  unparkWhen: RF-10 closed on 2026-11-01 by decision, without these lanes; after the 3.2 iOS submission, when the maintainer picks the next plan.
+  unparkWhen: When the maintainer resumes this plan. RF-10 closed without these checks.
 
 - **`F-18`** (parked) — P1 — preserve pre-existing generation destinations across failure and cancellation.
   gate: Define publication ownership and the no-clobber or explicit atomic-replacement policy before touching an existing destination. Failed startup, QC rejection, cancellation, allocation retry and publication failure must preserve pre-existing bytes; clean only operation-owned staging/output. Native sentinel-hash fixtures cover successful replacement, reference/output aliasing and two writers targeting one path. Qualify corrected app and copied-CLI paths without hidden retry.
-  unparkWhen: RF-10 closed on 2026-11-01 by decision, without these lanes; after the 3.2 iOS submission, when the maintainer picks the next plan.
+  unparkWhen: When the maintainer resumes this plan. RF-10 closed without these checks.
 
 - **`F-20`** (parked) — P2 — make CLI signal cancellation graceful and bounded.
   gate: Bridge SIGINT and SIGTERM to the existing owned generation cancellation lifecycle, await terminal cleanup, and preserve documented cancellation exit codes. Bound shutdown and explicitly distinguish a forced second-signal/timeout from graceful completion. Native isolated-process tests prove cleanup, accepted-output preservation and no live child/task; copied-package qualification repeats the affected paths. Host removal of partial output alone cannot satisfy this gate.
-  unparkWhen: RF-10 closed on 2026-11-01 by decision, without these lanes; after the 3.2 iOS submission, when the maintainer picks the next plan.
+  unparkWhen: When the maintainer resumes this plan. RF-10 closed without these checks.
 
 - **`F-21`** (parked) — P1 — restore CLI batch admission and preserve partial outcomes.
   gate: Build ordinary single-take requests with CLI-owned index/total bookkeeping, preserving per-item identities, text, mode, delivery and seeds. Test the production builder against the real engine support policy for every mode while retaining rejection of batch-only fields. Return stable row identities and completed/failed/cancelled/not-attempted states for every input, preserving successful WAVs and nonzero exits. Test later-row error, cancellation, empty input and legacy success compatibility. Qualify one actual two-item batch from the copied signed CLI under RF-10. Reject unsupported options explicitly; no hidden retry, seed substitution or new resume feature.
-  unparkWhen: RF-10 closed on 2026-11-01 by decision, without these lanes; after the 3.2 iOS submission, when the maintainer picks the next plan.
+  unparkWhen: When the maintainer resumes this plan. RF-10 closed without these checks.
 
 - **`F-23`** (parked) — P2 — preserve explicit Play intent across live-to-file finalization.
   gate: Explicit Play after finalization resumes heard currentTime (or restarts at end), independently of Auto-play and buffered duration. Deterministic fixtures pass; a source-bound long-clip UI pilot and applicable packaged macOS playback prove play/pause/scrub/History. Preserve failed pilots; unavailable controls never count as exercised.
-  unparkWhen: RF-10 closed on 2026-11-01 by decision, without these lanes; after the 3.2 iOS submission, when the maintainer picks the next plan.
+  unparkWhen: When the maintainer resumes this plan. RF-10 closed without these checks.
 
 ## iOS App Store readiness
 
@@ -453,7 +452,7 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 - **`ASR-12`** (parked) — Complete current signed-candidate physical-device acceptance.
   gate: Install the exact signed candidate on a supported physical iPhone and pass repository XCUITest smoke, all three model installs/modes, model cancellation/retry/restoration/update/delete/reinstall, saved voices, startup parity, consent and permission denial/recovery, import/record/export/history, offline/interrupted/background/low-storage/memory recovery, VoiceOver, AX-L/AX-XXXL, Reduce Motion/Transparency, contrast/focus/progress/error review, and accepted-size screenshot capture with no Simulator, alternate UI driver, hidden state, automatic retry, or historical-result substitution.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 ## Exhaustive physical-iPhone control and generation audit
 
@@ -465,7 +464,7 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
-| `ICA-04` | parked | Execute the complete physical-device campaign | `RF-09` |
+| `ICA-04` | parked | Execute the complete physical-device campaign | — |
 | `ICA-05` | parked | Publish the evidence-linked device findings checkpoint | `ICA-04` |
 | `ICA-06` | parked | P1 — localize the long-Chinese non-EOS generation failure and terminal message | — |
 | `ICA-15` | parked | P1 — bound deterministic CustomVoice over-continuation without truncating valid speech | — |
@@ -474,7 +473,7 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 - **`ICA-04`** (parked) — Execute the complete physical-device campaign.
   gate: On the paired unlocked, charged, thermally nominal iPhone, complete inventory, stateful, external, accessibility, saved-voice, isolated model diagnose/queue/acceptance, generation, smoke, and perf phases against one frozen source identity. Every row must receive a terminal classification, every generated take must correlate visible request, receipt, QC, History and playback, and no failed row may be automatically retried or replaced. Run in bounded mode-grouped shards with frozen seeds and corpus, reserve collection at least 20 minutes before each device deadline, verify unattended screen protection, termination and cleanup, and correlate UI, receipt, QC, History, playback and cleanup after every shard. Accounted-for is not PASS: no difficult, failed or missing row may be dropped or substituted.
-  unparkWhen: After the 3.2 iOS submission (RF-15 moved the 201-take campaign there), on the submitted candidate's tag in an announced iPhone window. RF-09 froze on 2026-10-23.
+  unparkWhen: When the deferred campaign resumes on the submitted candidate tag in an announced iPhone window.
 
 - **`ICA-05`** (parked) — Publish the evidence-linked device findings checkpoint.
   gate: After ICA-04, re-pin the historical audit report with every control and generation row represented, P0-P3 findings separated into product, harness, infrastructure, prerequisite, preservation-policy, not-applicable and post-failure categories, exact untracked artifact references, restoration proof, and objective remediation gates. No product fix may be folded into the audit without a separate request.
@@ -550,7 +549,7 @@ Narrative authority: [`docs/reference/macos-ios-ui-reset-2026-09.md`](reference/
 
 - **`UIF-08`** (parked) — Native acceptance of the iOS-derived screens on current source.
   gate: On one committed source identity after the September 19 Studio changes: consented macOS localization, smoke and perf lanes pass; the error, missing-model and wide-window states of all three Studio modes, the Cmd+, Settings window and the Studio model links are exercised through genuine controls; the iOS scroll helper's delta-dependent anchor-size limit is corrected with a captured-bounds regression test and one complete consented iOS localization lane passes including Pseudo-AX-XXXL. Runner PASS requires diagnostics, crash deltas and restoration; no retries, no hidden state.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 ## Post-3.0 backlog
 
@@ -578,7 +577,7 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-78` | parked | The tracker still shows two resolved issues open and has no review line | — |
 | `BKL-80` | parked | A pass over try? in the engine, model-management and History paths | — |
 | `BKL-81` | parked | Split GenerationOutputAdapter and HuggingFaceDownloader by concern | — |
-| `BKL-82` | parked | Dependabot's two grouped updates wait for the 3.1.0 promotion | — |
+| `BKL-82` | parked | Review the disposition of grouped dependency updates #115 and #119 | — |
 | `BKL-83` | parked | The swift-transformers 1.4.0 bump (PR #120) needs a token-ID comparison and a benchmark review | — |
 | `BKL-85` | parked | Window resize in the Mac perf lane rose from 34 to 50-61 ms per action inside one week | — |
 | `BKL-86` | parked | Attended check of the output-device change under a paused live preview | — |
@@ -586,7 +585,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-89` | parked | The iPhone Settings reveal cannot scroll a page whose only free text is its title | — |
 | `BKL-91` | parked | macOS UI parity for iOS 3.2 AI consent and notice sheets | — |
 | `BKL-93` | parked | Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads | — |
-| `BKL-95` | parked | Replace residual try! default decodes and as! layer casts in VocelloQwen3Core | — |
 | `BKL-96` | parked | Modularize publish_benchmark_history.py and benchmark_history.py | — |
 | `BKL-97` | parked | Limit wireless benchmark transfers to required diagnostics | — |
 | `BKL-98` | parked | Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest | — |
@@ -594,89 +592,89 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-100` | parked | Show the complete iPhone pacing advisory beside Generate again | — |
 | `BKL-101` | parked | Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation | — |
 | `BKL-104` | parked | Record the disposition of GitHub dependency alert 12 | — |
-| `RF-06` | parked | characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred) | `RF-05` |
+| `RF-06` | parked | characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred) | — |
 
 ### Open items in detail
 
 - **`BKL-08`** (parked) — iOS energy hygiene.
   gate: Fix EN-1 to EN-8 from the 2026-10-13 core engine review: the inline player card's display link stops when playback is not live, the download heartbeat is gated in production, timers carry tolerance, the opened-file wait is event-driven, marking docs match the GPU path, and cold-reload churn and Low Power Mode are profiled with Power Profiler.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
+  unparkWhen: When the maintainer selects this backlog work.
 
 - **`BKL-09`** (parked) — Privacy and security hygiene.
   gate: Fix SEC-1, SEC-3, SEC-5, SEC-7 and SEC-8 from the 2026-10-13 core engine review: neutral names for shared and saved audio copies, no latent Hugging Face download client or Documents write in the package (with the invariant extended to Packages/), secure delete for History, telemetry gated on internal diagnostics with package errors routed through DiagnosticPrivacy, and no developer README or debug entitlements as defaults in the app bundle.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
+  unparkWhen: When the maintainer selects this backlog work.
 
 - **`BKL-16`** (parked) — iOS UI text replacement cannot clear an editor whose caret lands at the start.
   gate: VocelloUITextEntry.replace on iOS clears existing text wherever the tap leaves the caret and verifies the result, and the control audit's Design brief restore observes the restored value.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
+  unparkWhen: When the maintainer selects this backlog work.
 
 - **`BKL-27`** (parked) — Import the iOS signing identity non-extractable in the release workflow.
   gate: release.yml's iOS distribution-certificate import passes -x like the macOS imports (RF-08 security review L5), with the credential-hygiene test covering it, and a signed iOS archive still exports.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
+  unparkWhen: When the maintainer selects this backlog work.
 
 - **`BKL-42`** (parked) — The iPhone composer-typing perf test hangs restoring a non-System App Language under the keyboard.
   gate: VocelloiOSPerfUITests.test06ComposerTyping passes, and its teardown restores a non-System App Language, with the composer keyboard up: the session dismisses the keyboard before navigating to Settings, as it already does for History search.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan, or the maintainer makes it a release blocker.
+  unparkWhen: When the maintainer selects this backlog work or confirms a release blocker.
 
 - **`BKL-43`** (parked) — The iPhone crash-baseline pull fails when a download journal is pruned mid-copy.
   gate: A lane's pre-run crash baseline on the iPhone survives a diagnostics file the app removes during the copy (a pruned model-download journal) without losing crash-delta coverage.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan, or the maintainer makes it a release blocker.
+  unparkWhen: When the maintainer selects this backlog work or confirms a release blocker.
 
 - **`BKL-45`** (parked) — Compiles that share the iPhone lanes' DerivedData make the next iPhone lane rebuild.
   gate: A routed check's unsigned generic compile of the iOS UI bundles (scripts/build_ui_test_bundles.sh) no longer overwrites the products an iPhone lane's build skip relies on, so a lane after a check that touched test code skips its build when nothing it ships changed.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan, or the maintainer makes it a release blocker.
+  unparkWhen: When the maintainer selects this backlog work or confirms a release blocker.
 
 - **`BKL-54`** (parked) — A farm runner restart drops the test filter and reruns the whole UI bundle.
   gate: A BrowserStack farm build whose selected test fails or exits early still runs only the selected tests, shown by a deliberately failing selected test in a farm build, with scripts/lib/farm_smoke.py and its tests updated.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan, or a farm run is planned before then.
+  unparkWhen: When the maintainer selects this work or before the next farm run.
 
 - **`BKL-57`** (parked) — Every iPhone candidate waits on Swift CodeQL and a website npm audit.
   gate: An -ios.N candidate's archive no longer waits on the full Security workflow, or the maintainer records that the exact-source rule keeps it.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
+  unparkWhen: When the maintainer selects this backlog work.
 
 - **`BKL-60`** (parked) — Studio's install request is dropped while the model's status is still checking.
   gate: Tapping Studio's install button before Voice Models has a status for the model still presents the download prompt once the status arrives.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
+  unparkWhen: When the maintainer selects this backlog work.
 
 - **`BKL-65`** (parked) — The App Store privacy and support URLs sit on a vercel.app subdomain.
   gate: The listing's privacy, support and marketing URLs are on a domain the maintainer controls, and the app's links match.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
+  unparkWhen: When the maintainer selects this backlog work.
 
 - **`BKL-69`** (parked) — The iPhone frame-health lane's player scenarios open whatever take is newest in History.
   gate: The sheet and scrub scenarios of ui_test.sh ios perf open a seeded row, so their result no longer depends on what ran before; and the player's frame health with a two-minute take open is measured on purpose.
-  unparkWhen: The 3.2 submission is done and the maintainer picks the next plan.
+  unparkWhen: When the maintainer selects this backlog work.
 
 - **`BKL-76`** (parked) — Notes from the 3.1 release review of the command line, the MCP server and the player.
   gate: Each note is fixed with a test or declined with its reason: an opt-in flag for the MCP history and saved-voice transcript tools (a maintainer decision); the forced exit uses _exit; models install reports success when a cancel lands after the swap; a text-mode take that finished exits 0 on a late signal; an interrupted bench sweep records cancelled cells as cancelled; models remove takes the staging lock; the live preview's audio engine stops at the hand-off to the file.
-  unparkWhen: The 3.1 iOS submission is done and the maintainer picks the next plan.
+  unparkWhen: When the maintainer selects this backlog work.
 
 - **`BKL-78`** (parked) — The tracker still shows two resolved issues open and has no review line.
   gate: Issue #101 (the consent gate) is closed with a comment naming PA-17 (ff301d4f, 62fda9e2) and its tests; #95 (Simplified Chinese interface) is answered or closed with the localization state as it is; every other open issue is answered, labeled or closed; and docs/reference/macos-release-qa.md carries a line that the tracker is reviewed at each tag.
-  unparkWhen: Authorized now (it needs no iPhone): do it after the 3.1.0 promotion, closed in the change that fixes it.
+  unparkWhen: Authorized Mac backlog. Close in the fixing commit.
 
 - **`BKL-80`** (parked) — A pass over try? in the engine, model-management and History paths.
   gate: Every try? in the engine, model-management and History code that hides a failure changing what the user sees becomes a logged, typed error or carries a comment saying why discarding it is right; cleanup, sleep and directory-sweep sites stay as they are; the decisions are recorded in the change.
-  unparkWhen: Authorized now (it needs no iPhone): do it after the 3.1.0 promotion, closed in the change that fixes it.
+  unparkWhen: Authorized Mac backlog. Close in the fixing commit.
 
 - **`BKL-81`** (parked) — Split GenerationOutputAdapter and HuggingFaceDownloader by concern.
   gate: Each file is split with its lines moved unchanged and the identity proven the way RF-46 proved the runtime split, no behavior change, and the routed check and the affected suites pass.
-  unparkWhen: The 3.1 iOS submission is done and the maintainer opens the 3.2 cycle.
+  unparkWhen: During Mac code maintenance under the current focus rules.
 
-- **`BKL-82`** (parked) — Dependabot's two grouped updates wait for the 3.1.0 promotion.
+- **`BKL-82`** (parked) — Review the disposition of grouped dependency updates #115 and #119.
   gate: PR #115 (GitHub Actions group, three updates) and PR #119 (website development group, five updates) are each read against their changelogs, pass the routed check and, for #119, the website check, and are merged or closed with a reason; a merge is a push and needs the maintainer's word.
-  unparkWhen: The 3.1.0 promotion is finished and the maintainer says to push.
+  unparkWhen: Recheck both pull requests during dependency maintenance. A push or merge needs an explicit request.
 
 - **`BKL-83`** (parked) — The swift-transformers 1.4.0 bump (PR #120) needs a token-ID comparison and a benchmark review.
   gate: With the maintainer's authorization the 1.3.5 to 1.4.0 move is reviewed as the coupled pin it is (docs/reference/mlx-guide.md section 9): the tokenizer produces identical token IDs on a fixed script set across every mode and language, the engine gate bench stays inside its floor, and #120 is then merged or closed with the reason.
-  unparkWhen: The maintainer authorizes the repin after the 3.1.0 promotion.
+  unparkWhen: When the maintainer authorizes the dependency change.
 
 - **`BKL-85`** (parked) — Window resize in the Mac perf lane rose from 34 to 50-61 ms per action inside one week.
   gate: The rise is attributed, to the app or to XCUITest's accessibility snapshots, with a sampler read as BKL-77 read the delivery menu, and the resize scenario's ceiling decision is recorded.
-  unparkWhen: Authorized now (it needs no iPhone): do it after the 3.1.0 promotion, closed in the change that fixes it.
+  unparkWhen: Authorized Mac backlog. Close in the fixing commit.
 
 - **`BKL-86`** (parked) — Attended check of the output-device change under a paused live preview.
   gate: With a second output device (headphones or an AirPlay speaker), the maintainer changes the output while a live preview is paused and while one is held for underrun; the take then plays from the heard position and its History file is complete, and the maintainer confirms the record.
-  unparkWhen: The maintainer is at the keyboard after the 3.1.0 promotion.
+  unparkWhen: During an attended Mac session with a second output device.
 
 - **`BKL-88`** (parked) — test_host_preflight's cache-only ownership test failed once under the parallel suite.
   gate: scripts/tests/test_host_preflight.py::HostPreflightTests::test_cache_only_analysis_retains_worker_ownership_checks passes under pytest -n auto in repeated full runs, or its dependence on the host's real worker leases is removed.
@@ -688,19 +686,15 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 
 - **`BKL-91`** (parked) — macOS UI parity for iOS 3.2 AI consent and notice sheets.
   gate: Mirror the iOS 3.2 AI UI flows (inline Voice Cloning consent sheet before Record/Import/Save/Generate and passive Save/Import permission reminder) in macOS Vocello.app, with deterministic tests and macOS XCUITest smoke passing.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock).
+  unparkWhen: During the next Mac consent and disclosure review.
 
 - **`BKL-93`** (parked) — Add a secondary immutable CDN mirror with SHA-256 fallback for model downloads.
   gate: The three immutable 1.7B hybrid-attn model bundles are mirrored to a maintainer-controlled object store (such as Cloudflare R2), IOSModelDeliverySupport and HuggingFaceDownloader allowlist and fall back to it using the same pinned SHA-256 digests, config/model-host-availability-policy.json and website/public/privacy/index.html are updated, and failover tests pass.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock and the maintainer approves a secondary mirror host (target: 3.3).
-
-- **`BKL-95`** (parked) — Replace residual try! default decodes and as! layer casts in VocelloQwen3Core.
-  gate: The four compile-time empty-JSON try! default decodes in MLXAudioTTS and the as! casts in Qwen3TTSSpeechTokenizer.swift and MLXAudioCodecs/Mimi/Transformer.swift are replaced with explicit Swift defaults and typed layer dispatch, with Qwen3RuntimeTests passing.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (alongside DW-03).
+  unparkWhen: When the focus lock allows this work and the maintainer approves a secondary mirror host.
 
 - **`BKL-96`** (parked) — Modularize publish_benchmark_history.py and benchmark_history.py.
   gate: scripts/publish_benchmark_history.py (~5,205 lines) and scripts/benchmark_history.py (~4,803 lines) are split into focused tested modules under scripts/lib/ with no schema or output drift and their full pytest suites passing.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock.
+  unparkWhen: When the focus lock allows benchmark tooling work.
 
 - **`BKL-97`** (parked) — Limit wireless benchmark transfers to required diagnostics.
   gate: Test both the per-run mirror and the engine and app fallback in ios_device.sh cmd_bench. In memory qualification, transfer only the current run and its required dependencies. Verify all nine rows, outputs, sidecars and failure evidence on a physical iPhone.
@@ -708,11 +702,11 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 
 - **`BKL-98`** (parked) — Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest.
   gate: .github/workflows/promote-release.yml runs on ubuntu-latest (pinned Python and gh, no Xcode dependency), passes scripts/supply_chain_contract.py and scripts/release_source_contract.py, and promotes a rehearsal or release cleanly.
-  unparkWhen: After 3.2.1 closes, before cutting the next macOS release.
+  unparkWhen: Before the next macOS release.
 
 - **`BKL-99`** (parked) — Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad.
   gate: IOSRecordingOverlay surfaces explicit Settings recovery feedback on first-time .undetermined microphone denial, the remaining secondary .confirmationDialog sites under Sources/iOS/ are audited/migrated to .alert where appropriate for iPad compatibility mode, and iOS smoke/localization pass.
-  unparkWhen: After 3.2.1 closes, in the next iOS UX maintenance cycle.
+  unparkWhen: During the next iOS interface maintenance cycle.
 
 - **`BKL-100`** (parked) — Show the complete iPhone pacing advisory beside Generate again.
   gate: The advisory and its guidance remain readable with the action available on the completed Studio player. Verify the default text size and accessibility sizes on a physical iPhone.
@@ -728,7 +722,7 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 
 - **`RF-06`** (parked) — characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred).
   gate: Per the September 7 scheduling amendment in docs/reference/release-first-execution-2026-09.md: keep the English long-form generated-code failure as an open known limitation with its original code/audio/seed/receipt evidence and uncertainty preserved; verify explicit rejection, recovery and accepted-output preservation on current source; measure incidence and workflow impact through RF-11's frozen 201-take campaign rather than a new research matrix. The separate French interior-gap and Chinese trailing-silence/cadence findings stay open under VLR-07/ICA-15. QC, seeds, prompts, token caps and model pins stay unchanged absent causal proof; no sampled-output pathology becomes harness PASS, and shipping with an unresolved required failure needs a separately recorded risk decision.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 ## Takeover audit follow-ups
 
@@ -751,7 +745,7 @@ Narrative authority: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)
 
 - **`PA-08`** (parked) — Consolidate duplicated platform logic and misleading names.
   gate: Each consolidation lands separately with unchanged identifiers and behavior: one download driver seam, one observation model for the model managers, one Mac player card, root models constructed once, generateVoiceDesign renamed for the all-mode loop, OWNERSHIP.json lists MLXAudioMark, and the Cmd-6 menu title matches its destination.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`PA-10`** (parked) — Release signing is isolated from dispatch and build inputs.
   gate: Signing jobs use a tag-restricted release environment, a dispatched release runs only from its own tag ref with a validated output name, the keychain grants codesign only, no Actions cache is restored after secrets exist, checkouts do not persist credentials, and signing material is removed right after release.sh.
@@ -759,19 +753,19 @@ Narrative authority: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)
 
 - **`PA-20`** (parked) — Accessibility and localization reach every surface.
   gate: macOS and iOS route computed English and typed errors through catalog keys with plural rules and the in-app locale, VoiceOver announces generation state changes, fixed fonts scale, timed banners with actions stay, and website text meets 4.5:1 contrast.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`PA-25`** (parked) — Docs and tooling stay proportional.
   gate: Resume now keeps only current checkpoints, dated reports move out of docs/reference with an index, research-only scripts run outside the product gate with their own environment, source-text tests are replaced, and a contract lands only when another retires.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`PA-26`** (parked) — Low-severity backlog from the external audit.
   gate: Every Low and Info finding in the external audit that no other item covers is fixed or declined with a reason, section by section.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`PA-30`** (parked) — Leftovers from PA-21, PA-22 and AUD-05.
   gate: A failed History clear is never silent and a pending clear has its own banner copy on both platforms; a long-form acceptance interrupted by app suspension is retried after resume and keeps its audio, with copy that matches; a set-aside unreadable audio-removal list is reported once or can be discarded; the iPhone offers a one-time, confirmed removal of audio earlier clears left in its private storage (maintainer decision 2026-09-24: the Mac outputs folder stays untouched); the resident speech tokenizer gets an owner-scoped release (ENG-06) only with a device memory re-qualification.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 ## Deep audit follow-ups, October 2026
 
@@ -793,23 +787,23 @@ Narrative authority: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)
 
 - **`DA-02`** (parked) — Studio state and window ownership.
   gate: Each finding has a fix or a recorded decision: Save as voice state lives with the attempt (A10-01), programmatic routes cannot switch mode during a take (A10-02), a Mac take survives or is stopped by a window close (A10-04, needs one run of the app to settle), an engine-cancelled line batch closes its attempt (A14-01), a cancel during clone priming is honoured (A14-03), the footer drops a stale error (A14-04), Navigate is disabled during batch and long-form work (A14-05), and the P3 items A10-05, A10-06, A14-06, A14-08, A14-53.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`DA-03`** (parked) — Accessibility, localization and glass gating.
   gate: The A12, A13, A9 findings and A2-03 are fixed or declined with a reason: large-text layouts for onboarding, the recording overlay, the capsule selector and filter chips; VoiceOver state and announcements; controls under 44 pt; English literals reaching VoiceOver and error cards; glass applied outside the gated modifier; token drift between the iOS and shared themes.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`DA-07`** (parked) — Playback and recording defects that need a device.
   gate: A failed recording start shows a localized status on iOS (A7-02), the live preview playhead does not jump after a pause or an underrun (A7-03, verified by listening), and A7-05 is settled.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`DA-12`** (parked) — Guard, tooling, docs and website hygiene.
   gate: The remaining T1, T3, T4, T5, T6, T7 and A15 findings are fixed or declined with a reason, first the two P2s: the native build lock no longer spins when its parent is not writable (T3-01) and the done-item evidence rule of the roadmap validator actually runs (T5-01).
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`DA-13`** (parked) — Follow-ups from the audit's second fix pass.
   gate: Each follow-up the second pass's reviews found is fixed with a test or declined with a reason: the iPhone download-cancel dead ends (a final cancel record that cannot be written leaves Retry, which reinstalls; the kept-cancellable message is overwritten by the next progress tick and is English), a corrupt clear-History marker with no exit, set-aside History records kept forever, a blocked iPhone deletion losing its partial download, Mac drafts owned by the window, an engine-cancelled batch that does not say why, a refused Voices tap with no announcement, untyped English busy refusals in the engine, the voice-picker filter row at large text sizes, staging files left in a Files folder by a killed copy, the normalized clone cache outside the voice-store lock, and the release group's queued-run replacement.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 ## Vocello QC v2: lean audio QC calibrated on human speech (report-only)
 
@@ -821,23 +815,23 @@ Narrative authority: [`docs/reference/qc.md`](reference/qc.md)
 
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
-| `QC-04` | parked | Lanes on QC v2 | `QC-03` |
-| `QC-06` | parked | Product follow-ups surfaced by QC | `QC-03` |
-| `QC-08` | parked | In-app Fast QC v9: relative silence, ending fade and loudness | `QC-03` |
+| `QC-04` | parked | Lanes on QC v2 | — |
+| `QC-06` | parked | Product follow-ups surfaced by QC | — |
+| `QC-08` | parked | In-app Fast QC v9: relative silence, ending fade and loudness | — |
 
 ### Open items in detail
 
 - **`QC-04`** (parked) — Lanes on QC v2.
   gate: lang-bench, qc-takes, the clone lane and the iOS lane's Mac-side check run qc.py; strict gate exit codes 0/3/1/2/4 distinguish assessed outcomes, execution errors and NOT_ASSESSED coverage; the listening queue opens in the label tool; one real run of each completes with qualified required coverage. Missing, stale or unqualified coverage never counts as PASS.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`QC-06`** (parked) — Product follow-ups surfaced by QC.
   gate: Each finding has a product item or a decision: register anchoring for Built-in and Design (take-to-take SD 2.4 and 3.1 st vs 1.1 human; these figures have no measurement record in the repository and are re-measured first, noted 2026-11-11), regenerate-on-outlier, Design brief gender, clone pitch, and the three defects heard on fr-0101--dylan (whispered final syllable, false start before a word, over-linked liaison with an inserted vowel).
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`QC-08`** (parked) — In-app Fast QC v9: relative silence, ending fade and loudness.
   gate: Fast QC measures silence in 20 ms frames relative to the take's median speech level (20 dB under it), keeping the -60 dBFS floor for true dropouts, so a pause holding breath or low noise feeds the existing cadence:excess warning; single takes get a short fade and a fixed tail, and a loudness gain toward -23 LUFS. Each change is first measured on QC v2's human controls; fastqc@9 ships with a new calibration record, the Swift, Python mirror and record edited together, and a re-seeded benchmark lineage.
-  unparkWhen: After the 3.2 iOS App Store submission lifts the focus lock (config/roadmap.json focusLock); earlier only if the maintainer confirms it as a release blocker and it is re-homed into release-first-3-0-2026-09.
+  unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 ## Vocello 3.2 — Pack B/C engine upgrades, the 3.2 Mac and CLI release, and the iOS App Store submission
 
@@ -851,7 +845,7 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | --- | --- | --- | --- |
 | `DW-03` | parked | Development workflow: product-side quality (audit Phase 2) | — |
 | `DW-04` | parked | Development workflow: longer-term modernization (audit Phase 3) | — |
-| `RF-23` | parked | The Mac app offers new versions and installs them through Sparkle | — |
+| `RF-23` | parked | Verify an end-to-end signed Mac update through Sparkle | — |
 | `RF-30` | parked | Cross-process History for the app and the CLI | — |
 | `RF-31` | parked | CLI parity record, documentation and qualification | — |
 
@@ -859,23 +853,23 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 
 - **`DW-03`** (parked) — Development workflow: product-side quality (audit Phase 2).
   gate: Audit P2-1 to P2-7 land with the release candidate's evidence: target-scoped dev optimization so MLX and packages build at -O, dwarf test builds and a registered compilation cache, a shared framework instead of compiling app files into VocelloCoreTests by path, Swift Testing for new parametrized and property tests, test-adequacy work (fakes that reach the code, ground-truth assertions, load-coordinator and runtime seam tests, interleavings, a nightly shipped-configuration run), the strictness ratchet and the observability items; release build settings stay identical unless a change is reviewed as a release change.
-  unparkWhen: The 3.2 submission is done: P2-3 steps 2-4 change the iOS app, and package warnings-as-errors waits on the MLXArray Sendable warnings.
+  unparkWhen: When product quality work resumes. Recheck the iOS changes and package warning policy against the Metal runtime.
 
 - **`DW-04`** (parked) — Development workflow: longer-term modernization (audit Phase 3).
   gate: Audit P3-1 to P3-5: CI on Xcode 27 with CONV-21 once runners offer it; @Observable, Mutex and fewer AnyView; NonisolatedNonsendingByDefault and strict memory safety behind the UI stall gate; Periphery, a Python type checker and website type checks (each new tool approved first); lane orchestration moved into tested Python modules.
-  unparkWhen: After the 3.2 iPhone App Review submission (RF-16), by maintainer decision 2026-11-01.
+  unparkWhen: When the maintainer resumes workflow modernization after release work.
 
-- **`RF-23`** (parked) — The Mac app offers new versions and installs them through Sparkle.
+- **`RF-23`** (parked) — Verify an end-to-end signed Mac update through Sparkle.
   gate: Maintainer request 2026-10-20, for the Mac 3.0 release (RF-10); no iPhone change. Sparkle 2.10.0 pinned exactly through SwiftPM (MIT) with the supply-chain, attribution and license inventories updated, and the release tool pin tied to it. One SPUStandardUpdaterController: Vocello > Check for Updates… and a Settings > Updates category; Sparkle's own permission prompt on the second launch, no system profile, no silent installs (SUAllowsAutomaticUpdates off), a signed feed required (SURequireSignedFeed) and updates verified before extraction. SUFeedURL is the latest GitHub release's appcast.xml; SUPublicEDKey comes from the maintainer's EdDSA key, the private half the release environment's secret. The release workflow signs the notarized DMG and the feed in a minimal job from the shipped app; the privacy page names the check. Deterministic tests cover the pipeline, the Mac layout lane covers the menu item and Settings, and one end-to-end update between two signed builds proves download, verification, install and relaunch before the first public Mac release with Sparkle.
-  unparkWhen: After the 3.2 iPhone App Review submission (RF-16), by maintainer decision 2026-11-01.
+  unparkWhen: When an authorized signed Sparkle update between two public Mac releases can be verified.
 
 - **`RF-30`** (parked) — Cross-process History for the app and the CLI.
   gate: A History process lock wraps every History mutation in the app and the CLI, with a macOS busy timeout, a schema-skew guard, change notifications the app observes and the engine lease in the app; CLI History on by default with delete, clear and recover; iOS behaviour identical; cross-process tests and the Mac smoke pass.
-  unparkWhen: The iOS 3.2 submission is done.
+  unparkWhen: When work resumes on Mac app and CLI integration.
 
 - **`RF-31`** (parked) — CLI parity record, documentation and qualification.
   gate: config/cli-parity.json maps every app feature to a command or a recorded exclusion; cli.md and an agent guide document the contract and MCP; the extended qualifier proves the History round trip, voices, long-form, MCP generate and cancel and app coexistence on the installed pkg and the copied DMG folder (RF-10); the CLI ships with the Mac release.
-  unparkWhen: The iOS 3.2 submission is done.
+  unparkWhen: When work resumes on Mac app and CLI integration.
 
 ## Clone identity, enrollment transcription, and French Voice Design reliability
 

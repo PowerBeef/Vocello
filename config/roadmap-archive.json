@@ -8386,6 +8386,25 @@
         "file:Tests/VocelloCoreTests/LongFormAssemblyTests.swift",
         "file:scripts/tests/test_qc_long_form_spans.py"
       ]
+    },
+    {
+      "id": "BKL-95",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Replace residual try! default decodes and as! layer casts in VocelloQwen3Core",
+      "status": "declined",
+      "blockedBy": [],
+      "gate": "The four compile-time empty-JSON try! default decodes in MLXAudioTTS and the as! casts in Qwen3TTSSpeechTokenizer.swift and MLXAudioCodecs/Mimi/Transformer.swift are replaced with explicit Swift defaults and typed layer dispatch, with Qwen3RuntimeTests passing.",
+      "sourceOfTruth": [
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift",
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift",
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift"
+      ],
+      "updated": "2026-12-21",
+      "notes": "Parked 2026-12-01 from counter-verified external v3.2.0 audit (AUD-F05). Counter-verification confirmed all four try! sites decode compile-time '{}' literals (never disk JSON) and the pinned Qwen3 checkpoints satisfy Mimi/TransformerLayer's fixed config, but Mimi/Transformer.swift:285-288 would trap if a future config enabled gating, rms_norm or nil layerScale.",
+      "evidence": [
+        "commit:93434b98"
+      ],
+      "reason": "Obsolete on main. R400-07 removed the MLXAudioTTS and MLXAudioCodecs implementations that owned these casts and default decodes. The historical 3.x source stays unchanged."
     }
   ]
 }

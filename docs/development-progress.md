@@ -18,6 +18,30 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Korean stop comparison complete
+
+**R400-09 remains on hold.** On passage 4, second seed, both engines
+[stopped after the exact 322 Metal groups](reference/metal4-mlx-audio-comparison.md#same-korean-stop-on-both-engines).
+Metal assigned 94.53% to stopping and MLX 95.35%. Both continued on
+the corresponding released history. Swapping filters and draws at
+query 322 preserved every decision. Reuse private run
+`korean-eos-dec21-01` on `9257ac3d`. Keep 3.2.1 public and 4.0.0 (37)
+unpublished. No change to inference, sampling or QC.
+
+**Decision.** Close the final stopping-rule hypothesis for this take.
+The earlier word loss and Mandarin slowdown remain open. Both step 2
+attempts are spent. No step 3 without a demonstrated mechanism and RF-57.
+
+**If further investigation is authorized**, isolate the effect of the
+random stream on this one reading. Let both engines choose their own
+codes through query 322 with the two existing draw sequences aligned
+by frame and codebook. Require both original controls to replay before
+interpreting the two swapped sequences. Stop at EOS or the cap. Record
+an inconclusive result if neither factor explains the split. No new
+seeds, forced continuation, new detector or wider panel.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Opening-frame comparison complete
 
 **R400-09 remains on hold after [step 2](reference/metal4-mlx-audio-comparison.md#paired-prefix-results).**
@@ -32,18 +56,6 @@ score-sensitive residual on the Metal history occurred at frame 1, book 2
 for Mandarin and book 6 for Korean. The intact ending was sensitive from
 frame 0. Retain the registered sampler, caches and precision. Keep the
 crossed Korean CPU miss, frame 537, existing refusals and warnings open.
-
-**One next action if inference work resumes** — test a different question
-at the [Korean stop](reference/metal4-mlx-audio-comparison.md#korean-early-stops-on-retained-histories).
-On passage 4, seed 2, force the 322 emitted Metal groups through both
-Talkers. Require the original Metal stop to replay. Compare EOS support,
-probability and draw margins on that prefix and the corresponding released
-prefix at query 322. If both agree under the same draws, close the direct
-stopping-rule hypothesis. No new takes, detectors or seed search. This
-probe is pending. No product change without a causal result and RF-57.
-No phone, push, tag or release is needed for this comparison.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Shipped MLX reference recovered
 

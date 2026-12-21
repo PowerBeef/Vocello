@@ -43,6 +43,9 @@ The [paired prefix comparison](#paired-prefix-results) recovered the
 first two frames on both engines. The first split on the two affected
 readings followed the random draw. Later score differences also changed
 choices, including on an intact ending. No correction qualified for step 3.
+On [the same 322 Korean groups](#same-korean-stop-on-both-engines),
+both engines stopped. Both continued on the first 322 released groups.
+The missing speech remains unexplained upstream of that decision.
 
 There are three different questions. The released executable establishes
 which outcomes got worse on these inputs. Replaying fixed scores shows
@@ -316,8 +319,9 @@ Metal choice. On the forced released Korean passage 4 history it
 missed frame 1, book 10 with the Metal draw (1191 versus 1185, CPU
 boundary distance `0.0000119`). Retain that miss separately from
 [frame 537](#3-native-sampling-and-precision) and the [Mandarin
-frame 11 intervention](#mandarin-frame-11-intervention). The comparison
-did not test query 322, establish perceptual parity or clear a warning.
+frame 11 intervention](#mandarin-frame-11-intervention). The opening
+frames alone cannot establish perceptual parity or clear a warning.
+The [separate stop replay](#same-korean-stop-on-both-engines) covers query 322.
 
 Private run `paired-prefix-dec21-01` on `2d612f39` binds 133 files
 (inventory SHA-256 prefix `fff34b01a395be68`). The optimized reference
@@ -1670,6 +1674,54 @@ The second phone model rejected 3, 3 and 2 recordings over its 120 s
 limit. The source checks verified those exact duration errors and
 the shorter tracks. Isolated ASR results and model replays cannot
 repair missing whole-project coverage.
+
+### Same Korean stop on both engines
+
+**MLX also stopped after the exact 322 Metal groups** on passage 4,
+second seed, first section. In the original readings Metal stopped in
+sentence four at 25.76 s. The released CLI ran for 897 groups (71.76 s).
+The replay asks what each engine would do given the same prior audio
+codes. It cannot show how often either engine reaches that point unaided.
+
+For each history, start each Talker with fresh caches and the same
+Built-in request, voice and trailing text. Feed all 16 codes of each
+group from 0 through 321 in order (5,152 codes). Do not feed the stop
+token. Query 322 is the next decision. Each engine reproduced all 323
+original primary choices on its own history. Neither proposed an earlier
+stop on either history. The tagged MLX build also reproduced all 323
+primary random keys on each path.
+
+| First 322 groups from | Scoring engine | Raw stop probability | Raw rank | After sampling filters | Native decision |
+| --- | --- | ---: | ---: | ---: | --- |
+| Metal | Metal | 92.12% | 1 | 94.53% | Stop |
+| Metal | MLX 3.2.1 | 93.15% | 1 | 95.35% | Stop |
+| Released MLX | Metal | 0.000061% | 140 | 0% | Continue |
+| Released MLX | MLX 3.2.1 | 0.000067% | 140 | 0% | Continue |
+
+Raw probabilities cover legal audio tokens and EOS. The filtered column
+uses each engine's repetition penalty (1.05), temperature (0.9) and
+top 50 policy. In a separate offline check, applying both filters and
+both fixed draws (0.715750 and 0.520628) to each score row preserved
+all four decisions. On Metal's history the draws cleared the lower
+stop boundary by at least 0.4659. On the released history Metal's
+filter kept 52 entries on MLX scores because of a tie. EOS remained
+excluded and every combination picked primary code 813. These are
+cross-checks of the same four rows.
+
+**Close the hypothesis of a Metal-specific final stop decision on this
+take.** Earlier choices led to different histories. The replay does
+not identify which choices caused the word loss. Keep EOS, the random
+streams and production inference unchanged.
+
+Private run `korean-eos-dec21-01` on `9257ac3d` binds 56 files
+(inventory SHA-256 prefix `c8276289f42fa9f2`). Optimized native test
+`mac-core-20261221-024914-lHeoHjks` reproduced all 323 saved Metal
+score rows on its own history. The MLX replay used an isolated build
+from `v3.2.1` with diagnostic input and capture hooks. Its first launch
+exited 78 before scoring because the raw model lacked the prepared
+tokenizer. The same executable succeeded with verified host-prepared
+inputs. Retain the setup error separately from product refusals.
+Local Xcode 27.3 differs from the 27.2 pin. No new audio was generated.
 
 ### Where the readings ended
 

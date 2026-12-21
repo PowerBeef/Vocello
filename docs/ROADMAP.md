@@ -28,25 +28,25 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 ### Open items in detail
 
 - **`R400-09`** (in-flight) — Resolve Metal 4 speech regressions on Mac, then qualify macOS and CLI before iOS.
-  gate: The [Mandarin and Korean comparisons](reference/metal4-mlx-audio-comparison.md#exchanging-earlier-audio-groups) are closed. Hold step 3 until a specific implementation discrepancy explains a speech regression. Use three retained requests. Freeze QC expansion. Keep the [checkpoint](development-progress.md#resume-now) current. Before any sample change require RF-57 registration, repeat and noise evidence. Require better affected readings with preserved wording, delivery, voice, refusals and joins before wider validation. Keep automatic replacement off. Resolve the original Mandarin warning under the [promotion contract](reference/quality-promotion.md). For macOS and CLI recheck build 37, release notes, candidate facts and branch restrictions. Require all seven Mac lanes, signed CLI checks and separate Clone and SwiftUI review. Defer physical iPhone qualification to the iOS release. Require an authorized main push, green CI on the candidate, explicit approval before tagging and exact-tag promotion evidence before public Mac distribution or iOS App Review.
+  gate: Use the [Qwen weight study](reference/qwen3-tts-weights-and-limits.md) and [history comparisons](reference/metal4-mlx-audio-comparison.md#how-a-small-difference-can-change-a-reading). Hold step 3 until a specific implementation discrepancy predicts an improvement in the Korean omissions or Mandarin slowdown. Use only three retained requests for isolation. Preserve the BKL-101 Japanese and Clone evidence in QC-06. Freeze QC expansion. Keep the [checkpoint](development-progress.md#resume-now) current. Before any sample change require RF-57 registration, repeat and noise evidence. Require better affected readings with preserved wording, delivery, voice, refusals and joins before wider validation. Keep automatic replacement off. Resolve the original Mandarin warning under the [promotion contract](reference/quality-promotion.md). For macOS and CLI recheck build 37, release notes, candidate facts and branch restrictions. Require all seven Mac lanes, signed CLI checks and separate Clone and SwiftUI review. Defer physical iPhone qualification to the iOS release. Require an authorized main push, green CI on the candidate, explicit approval before tagging and exact-tag promotion evidence before public Mac distribution or iOS App Review.
 
 ## Plans
 
 | Plan | Status | Owner | Progress |
 | --- | --- | --- | --- |
 | `release-4-0-2026-12` | active | backend-and-platform | 9/10 (90%) |
-| `audit-remediation-2026-09` | parked | backend-and-platform | 3/8 (38%) |
+| `audit-remediation-2026-09` | parked | backend-and-platform | 4/8 (50%) |
 | `autonomous-validation-remediation-2026-08` | parked | release-qa | 13/17 (76%) |
 | `benchmark-telemetry-audit-2026-09` | parked | backend-and-platform | 2/6 (33%) |
 | `delivery-prompting-2026-08` | parked | backend-mlx | 33/34 (97%) |
-| `engine-remediation-2026-10` | parked | backend-and-platform | 0/14 (0%) |
+| `engine-remediation-2026-10` | parked | backend-and-platform | 1/14 (7%) |
 | `engineering-review-remediation-2026-08` | parked | backend-and-platform | 18/24 (75%) |
 | `ios-app-store-readiness-2026-08` | parked | release-qa | 2/3 (67%) |
 | `ios-control-audit-2026-08` | parked | ios | 17/21 (81%) |
 | `ios-generation-startup-reliability-2026-08` | parked | backend-and-platform | 4/6 (67%) |
 | `ios-settings-2026-08` | parked | ios | 3/5 (60%) |
 | `macos-ui-fidelity-2026-09` | parked | backend-and-platform | 7/8 (88%) |
-| `post-3-0-backlog-2026-10` | parked | release-qa | 74/106 (70%) |
+| `post-3-0-backlog-2026-10` | parked | release-qa | 75/106 (71%) |
 | `project-audit-2026-09` | parked | backend-and-platform | 26/32 (81%) |
 | `project-audit-2026-10` | parked | backend-and-platform | 9/14 (64%) |
 | `qc-v2-2026-10` | parked | backend-mlx | 5/8 (62%) |
@@ -57,14 +57,13 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 
 Items appear under each resource they need across all stages. Check the active gate for the current step. Parked items stay deferred. Items without resource tags appear only in their plan.
 
-### Mac, remotely (72)
+### Mac, remotely (69)
 
 Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes that run unattended once the Mac is handed over.
 
 - `AUD-03` (parked) Studio screens stop owning generation Tasks
 - `AUD-04` (parked) Clone readiness reflects the context it actually has (also: iPhone)
 - `AUD-06` (parked) iOS modals hide their background from VoiceOver (also: iPhone)
-- `AUD-11` (parked) Historical MLX sampler membership performance comparison
 - `AUD-12` (parked) Migrate off the deprecated audio-session interruption keys (also: iPhone)
 - `AV-08` (parked) P2 — qualify multilingual output beyond a single cohort (also: iPhone)
 - `AV-13` (parked) XCUITest coverage for the identifiers never exercised (82 macOS, 38 iOS at the 2026-09-22 recount) (also: iPhone)
@@ -86,7 +85,6 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `BKL-98` (parked) Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest
 - `BKL-99` (parked) Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad (also: iPhone)
 - `BKL-100` (parked) Show the complete iPhone pacing advisory beside Generate again (also: iPhone)
-- `BKL-101` (parked) Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation
 - `BKL-104` (parked) Record the disposition of GitHub dependency alert 12
 - `BT-01` (parked) Trustworthy memory evidence
 - `BT-03` (parked) UI benchmark and ui-perf lanes ready for the M6
@@ -101,12 +99,12 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `DW-04` (parked) Development workflow: longer-term modernization (audit Phase 3)
 - `ER-01` (parked) Measurement and test scaffolding
 - `ER-02` (parked) Crash and hang class
-- `ER-03` (parked) Long-form and text-conditioning parity
+- `ER-03` (parked) Long-form planning and joined speech integrity
 - `ER-04` (parked) Clone pipeline parity
-- `ER-05` (parked) Sampling and input normalization parity
+- `ER-05` (parked) Conditioning cache identity across model replacement
 - `ER-06` (parked) Lifecycle, cancellation and memory
 - `ER-08` (parked) Identity-safe performance (also: iPhone)
-- `ER-09` (parked) Numerically shifting performance
+- `ER-09` (parked) Consider decoder context and other numerical changes only for a measured problem
 - `ER-10` (parked) Delivery, storage and persistence
 - `ER-11` (parked) Fast QC and output-path hygiene
 - `ER-12` (parked) Tests, dead code, docs and registry
@@ -119,14 +117,13 @@ Doable on the Mac with nobody at the keyboard: tests and scripts here, and lanes
 - `ICA-05` (parked) Publish the evidence-linked device findings checkpoint
 - `PA-08` (parked) Consolidate duplicated platform logic and misleading names
 - `PA-10` (parked) Release signing is isolated from dispatch and build inputs (also: At the keyboard)
-- `PA-16` (parked) Speech-tokenizer attention honors the model's sliding windows
 - `PA-20` (parked) Accessibility and localization reach every surface (also: iPhone)
 - `PA-25` (parked) Docs and tooling stay proportional
 - `PA-26` (parked) Low-severity backlog from the external audit
 - `PA-30` (parked) Leftovers from PA-21, PA-22 and AUD-05 (also: iPhone)
 - `PA-33` (parked) Engine-side lease for model deletion
 - `QC-04` (parked) Lanes on QC v2
-- `QC-06` (parked) Product follow-ups surfaced by QC
+- `QC-06` (parked) Preserve speech outliers and investigate specific voice or delivery failures
 - `QC-08` (parked) In-app Fast QC v9: relative silence, ending fade and loudness
 - `R400-09` (in-flight) Resolve Metal 4 speech regressions on Mac, then qualify macOS and CLI before iOS (also: At the keyboard, iPhone)
 - `RF-06` (parked) characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred)
@@ -201,7 +198,6 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 | `AUD-03` | parked | Studio screens stop owning generation Tasks | — |
 | `AUD-04` | parked | Clone readiness reflects the context it actually has | — |
 | `AUD-06` | parked | iOS modals hide their background from VoiceOver | — |
-| `AUD-11` | parked | Historical MLX sampler membership performance comparison | — |
 | `AUD-12` | parked | Migrate off the deprecated audio-session interruption keys | — |
 
 ### Open items in detail
@@ -217,10 +213,6 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
 - **`AUD-06`** (parked) — iOS modals hide their background from VoiceOver.
   gate: With a panel presented, VoiceOver focus cannot reach a control behind it.
   unparkWhen: When this audit resumes in an announced physical iPhone window.
-
-- **`AUD-11`** (parked) — Historical MLX sampler membership performance comparison.
-  gate: The per-step token dedup is a set membership test; runtime parity is proven by the seeded runtime tests and the gate bench shows no regression.
-  unparkWhen: Only for a matched historical MLX comparison around 814b664b. A Metal run cannot measure the old change.
 
 - **`AUD-12`** (parked) — Migrate off the deprecated audio-session interruption keys.
   gate: Interruption handling uses AVAudioSessionDidBecomeInactiveNotification and AVAudioSessionResumptionRecommendationNotification behind an availability gate, with the current path kept for the deployment target; proven on the phone.
@@ -322,17 +314,16 @@ Narrative authority: [`docs/audits/2026-10-16-engine-runtime-audit.md`](audits/2
 | --- | --- | --- | --- |
 | `ER-01` | parked | Measurement and test scaffolding | — |
 | `ER-02` | parked | Crash and hang class | `ER-01` |
-| `ER-03` | parked | Long-form and text-conditioning parity | — |
+| `ER-03` | parked | Long-form planning and joined speech integrity | — |
 | `ER-04` | parked | Clone pipeline parity | — |
-| `ER-05` | parked | Sampling and input normalization parity | — |
+| `ER-05` | parked | Conditioning cache identity across model replacement | — |
 | `ER-06` | parked | Lifecycle, cancellation and memory | `ER-01` |
 | `ER-07` | parked | iPhone memory budget from measured limits | `ER-01` |
 | `ER-08` | parked | Identity-safe performance | `ER-01` |
-| `ER-09` | parked | Numerically shifting performance | `ER-08`, `ER-03`, `PA-16` |
+| `ER-09` | parked | Consider decoder context and other numerical changes only for a measured problem | `ER-08`, `ER-03` |
 | `ER-10` | parked | Delivery, storage and persistence | `ER-01` |
 | `ER-11` | parked | Fast QC and output-path hygiene | — |
 | `ER-12` | parked | Tests, dead code, docs and registry | — |
-| `PA-16` | parked | Speech-tokenizer attention honors the model's sliding windows | — |
 | `PA-33` | parked | Engine-side lease for model deletion | — |
 
 ### Open items in detail
@@ -345,16 +336,16 @@ Narrative authority: [`docs/audits/2026-10-16-engine-runtime-audit.md`](audits/2
   gate: Cancellation checkpoints in load, warm and hashing (CONC-1, B-04); the rest of BG-1 (a marking window probe, diagnostics events for the prebuild and marking); a macOS quit barrier (B-03); the CLI's forced exit with _exit after stopAll (B-12); a non-blocking App Group lock (E-07); suspension for a database opened while backgrounded (DB-3, E-11); the AudioQCSignalObserver trap (C-13); integer chunk frames (A-15); finite and required-key checks (A-20, A-21). Each lands with tests, and the iPhone background-warmup scenario covers all four BG-1 paths.
   unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
-- **`ER-03`** (parked) — Long-form and text-conditioning parity.
-  gate: After RF-18: the speaker-only clone text layout is decided by screen (G-14); planner v3 lands with balanced segments and unspeakable segments merged (C-02, C-04); the joined transcript, fades and join pauses are fixed (C-15 to C-17); a natural long-form fixture replaces the repeated paragraph (A-23); ICA-06, ICA-15 and RF-06 are re-measured under the conditioning RF-18 chose.
+- **`ER-03`** (parked) — Long-form planning and joined speech integrity.
+  gate: Check balanced segments and unspeakable spans in planner v3 (C-02, C-04), the joined transcript, fades and pauses (C-15 to C-17) and the natural long-form fixture (A-23). Keep the RF-18, RF-21 and RF-70 layout decisions. Speaker-only Clone already uses trailing text. G-14 concerns transcript-backed Clone. Reopen it only for new matched evidence of a layout defect. ICA-06, ICA-15 and RF-06 retain their own outcomes and checks. Do not duplicate those campaigns here.
   unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-04`** (parked) — Clone pipeline parity.
   gate: Audio preparation is versioned first (G-13). The Mimi encoder uses the rotate-half RoPE layout, with an encoder version in speakerFeatureVersion so stored prompts rebuild (A-02, G-03), proven by a code-parity experiment against mlx-audio's encoder. Enrollment refuses transcripts without edge coverage (G-01); audio-only is an explicit request state (G-02); scripts and sidecar text go through review (G-04, G-05); mono mixing, reference edges and resampling are explicit (G-06, G-07, G-16 to G-21); streamed clones decode with primed reference history cached per prompt (A-04, A-26); A-11, A-12 and the remaining G findings are fixed or recorded with a reason.
   unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
-- **`ER-05`** (parked) — Sampling and input normalization parity.
-  gate: D2 and D6 are decided by machine screen; subtalker sampling is independent of the talker for non-default variations; codec embeddings sum in one reduction (A-17); briefs and instructions are NFC-normalized (A-18); conditioning caches are keyed by content or load epoch (A-10); a script made only of chat-template control tokens is refused with the typed short-script error (BKL-01).
+- **`ER-05`** (parked) — Conditioning cache identity across model replacement.
+  gate: For A-10 verify current conditioning and tokenizer cache invalidation on unload, deletion and replacement at the same path. Require content identity or a verified load epoch. Preserve the existing sampling, normalization and control-token checks. Revisit D6 only with new eligible undetected requests meeting its registered minimum.
   unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`ER-06`** (parked) — Lifecycle, cancellation and memory.
@@ -369,9 +360,9 @@ Narrative authority: [`docs/audits/2026-10-16-engine-runtime-audit.md`](audits/2
   gate: Each lever is byte-identical on a fixed-seed PCM digest and shows its dispatch-count and gate-bench effect: a speed-aware live-preview prebuffer (D-01); a Custom decoder warm-up (D-02); weight hashes reused from install receipts on both platforms (B-07, E-15); MLX setup out of App.init (B-08); a write-on-mismatch iPhone protection pass (E-16); a reject-only gross check before marking (D-08); marking without per-take weight reloads or redundant clears (B-09, C-06); PERF-2 to PERF-6; a held compiled code-predictor plan keyed by epoch (PERF-10, A-16); the telemetry-off, hashing and executor-hop removals (B-17 to B-19, C-20 to C-25, E-17, E-18, F-16, PERF-11).
   unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
-- **`ER-09`** (parked) — Numerically shifting performance.
-  gate: PERF-1, the decoder mask and chunked encoder (A-27, A-28), the decode-cost levers (D-10, D-11), the per-chunk clear (PERF-7) and a talker KV window, allowed only with the full-text layout (A-05), each land with a pre-registered machine screen and the gate bench.
-  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
+- **`ER-09`** (parked) — Consider decoder context and other numerical changes only for a measured problem.
+  gate: Require a current waveform or memory problem before reopening PA-16. Keep full encoder history and continuous decoding. Test a 72-frame decoder window separately from chunking and compare identical codes, upstream behavior, bounded cache use and output integrity. For any candidate under PERF-1, A-27, A-28, D-10, D-11 or PERF-7, require the relevant performance comparison and RF-57 evidence before adoption. Preserve the full Talker history. Decoder windowing cannot fix early EOS.
+  unparkWhen: After the focus lock allows this plan to resume and a current profile or matched waveform comparison identifies a specific problem.
 
 - **`ER-10`** (parked) — Delivery, storage and persistence.
   gate: NET-2 and NET-4 to NET-10, E-03 (staging keyed by artifact version, before any layout change), E-04, E-05, E-06 and E-09 to E-14 are fixed; STOR-1 to STOR-6 run through one janitor with a contract test listing every hidden-name family against its sweeper; DB-1 to DB-6 and SER-3 to SER-9 have real-GRDB and newer-version fixtures; BKL-14, DA-14 and F-06's durable unqueued marker are closed.
@@ -383,10 +374,6 @@ Narrative authority: [`docs/audits/2026-10-16-engine-runtime-audit.md`](audits/2
 
 - **`ER-12`** (parked) — Tests, dead code, docs and registry.
   gate: Dead fork code and the HuggingFace client are removed with the inventory and facade baseline regenerated (A-22, F-12, F-13, C-27, C-28); stale docs and comments are corrected (A-19, C-10/EN-5, F-08, F-09, F-15, ARCHITECTURE sections 4.5 and 4.8); the concurrency registry drops ResolvedCloneConditioning (B-20); PA-26's B6 and E6-02 are closed.
-  unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
-
-- **`PA-16`** (parked) — Speech-tokenizer attention honors the model's sliding windows.
-  gate: The decoder transformer applies its 72-frame sliding window with a bounded KV cache; the encoder keeps full causal attention, as the reference runs it (corrected 2026-11-11: the codec guide and the model research say not to add its 250-frame window); a reference-parity fixture against the upstream tokenizer passes, and the fixed-seed QC battery and gate bench show no regression.
   unparkWhen: When the focus lock allows this plan to resume. Recheck the scope against the current runtime.
 
 - **`PA-33`** (parked) — Engine-side lease for model deletion.
@@ -480,12 +467,12 @@ Narrative authority: [`docs/development-progress.md`](development-progress.md)
   unparkWhen: ICA-04's frozen campaign completes on the freeze commit.
 
 - **`ICA-06`** (parked) — P1 — localize the long-Chinese non-EOS generation failure and terminal message.
-  gate: One no-retry physical reproduction by request identity (mode, speaker, language, text, delivery: Aiden, angry.normal, Chinese output, Consistent variation, the long corpus script) showing the typed generation.incomplete terminal after published audio, the exact receipt, the safety discard and no seed substitution, plus deterministic regression coverage of that terminal; the exact-seed clause is withdrawn because the production UI has no seed entry and the rejected take left no History row.
-  unparkWhen: The paired iPhone is available for the one no-retry reproduction by request identity.
+  gate: Preserve the original Aiden long Chinese request, angry.normal delivery and retired Consistent setting. During the authorized physical campaign make one no-retry check of the same supported inputs. RF-58 retired the variation. Record the actual policy and any mismatch. The UI has no seed entry and the rejected take has no History row. Require the typed generation.incomplete terminal after published audio, exact receipt, safety discard, no seed substitution and deterministic terminal coverage. A different outcome leaves the historical failure unresolved.
+  unparkWhen: When this plan resumes and a paired iPhone is available for its no-retry check. Do not restore retired variations or count a different configuration as reproduction.
 
 - **`ICA-15`** (parked) — P1 — bound deterministic CustomVoice over-continuation without truncating valid speech.
-  gate: Preserve the exact custom-005 Eric, Calm Strong, Italian, Consistent request and independently reproduce its sampled-output failure across warm/cold and streaming/non-streaming paths. The retained codec traces, full and incremental decoder replays, final model counters, EOS/token-cap state, AudioQC, memory, and publication outcome must identify the first divergent layer. Evaluate any continuation-budget candidate on a pre-registered representative CustomVoice corpus spanning script lengths, languages, deliveries, speakers, seeds, and both output modes. A production change qualifies only if it prevents the reproduced pathological continuation without converting valid speech to token-cap/incomplete failures, worsening WER/CER or delivery evidence, changing sampling defaults, or weakening mandatory QC. If no candidate qualifies, preserve fail-closed rejection and explicit user-controlled retry; never trim, silently regenerate, or substitute a seed.
-  unparkWhen: The paired iPhone is available for the no-retry custom-005 reproduction and the pre-registered CustomVoice corpus evaluation on current source. Sampling changed since (c62390d6, RF-18, RF-21), so the recorded seed may no longer reproduce the custom-005 take.
+  gate: Preserve the original custom-005 Eric, Calm Strong, Italian, Consistent request. RF-58 retired Consistent. Keep any current production attempt separate. A non-recurrence is inconclusive. Require a reproduced failure on supported settings before comparing warm and cold starts and both output paths. The retained codec traces, full and incremental decoder replays, final model counters, EOS/token-cap state, AudioQC, memory, and publication outcome must identify the first divergent layer. Evaluate any continuation-budget candidate on a pre-registered representative CustomVoice corpus spanning script lengths, languages, deliveries, speakers, seeds, and both output modes. A production change qualifies only if it prevents the reproduced pathological continuation without converting valid speech to token-cap/incomplete failures, worsening WER/CER or delivery evidence, changing sampling defaults, or weakening mandatory QC. If no candidate qualifies, preserve fail-closed rejection and explicit user-controlled retry. Never trim, silently regenerate, or substitute a seed.
+  unparkWhen: When this plan resumes and a paired iPhone is available for the no-retry custom-005 check. Only a reproduced failure and registered candidate justify the broader comparison.
 
 ## iOS Built-in Voice startup reliability
 
@@ -590,7 +577,6 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
 | `BKL-98` | parked | Move promote-release.yml off macOS xcode-27 runners onto ubuntu-latest | — |
 | `BKL-99` | parked | Polish iOS microphone denial feedback and secondary confirmationDialog sites for iPad | — |
 | `BKL-100` | parked | Show the complete iPhone pacing advisory beside Generate again | — |
-| `BKL-101` | parked | Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation | — |
 | `BKL-104` | parked | Record the disposition of GitHub dependency alert 12 | — |
 | `RF-06` | parked | characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred) | — |
 
@@ -712,16 +698,12 @@ Narrative authority: [`docs/reference/release-first-execution-2026-09.md`](refer
   gate: The advisory and its guidance remain readable with the action available on the completed Studio player. Verify the default text size and accessibility sizes on a physical iPhone.
   unparkWhen: During the next authorized iOS interface maintenance cycle.
 
-- **`BKL-101`** (parked) — Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation.
-  gate: Retain the original outcomes, scripts and seeds. Any sample-changing remedy needs independent RF-57 controls and a separate decision.
-  unparkWhen: During authorized work on underlying speech accuracy.
-
 - **`BKL-104`** (parked) — Record the disposition of GitHub dependency alert 12.
   gate: Record the resolution or accepted disposition of the Dependabot notice reported on the push through fcc531e9. Keep dependency changes subject to the existing approval rules.
   unparkWhen: The maintainer schedules dependency maintenance.
 
 - **`RF-06`** (parked) — characterize the natural-text audio failures through the frozen campaign (known limitation; causal research deferred).
-  gate: Per the September 7 scheduling amendment in docs/reference/release-first-execution-2026-09.md: keep the English long-form generated-code failure as an open known limitation with its original code/audio/seed/receipt evidence and uncertainty preserved; verify explicit rejection, recovery and accepted-output preservation on current source; measure incidence and workflow impact through RF-11's frozen 201-take campaign rather than a new research matrix. The separate French interior-gap and Chinese trailing-silence/cadence findings stay open under VLR-07/ICA-15. QC, seeds, prompts, token caps and model pins stay unchanged absent causal proof; no sampled-output pathology becomes harness PASS, and shipping with an unresolved required failure needs a separately recorded risk decision.
+  gate: Keep the English long-form generated-code failure as an open known limitation. Preserve its original codes, audio, seed, receipt and uncertainty. Verify explicit rejection, recovery and accepted-output preservation on current source. Use the existing 201-take campaign under ICA-04 and ICA-05 for incidence and workflow impact. RF-11 was superseded. Preserve the separate French gap and Chinese cadence findings with VLR-07 and ICA-15. Keep QC, seeds, prompts, token caps and weights unchanged absent causal proof. Never count a sampled failure as a pass. Any unresolved required failure needs a separately recorded risk decision before release.
   unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 ## Takeover audit follow-ups
@@ -816,7 +798,7 @@ Narrative authority: [`docs/reference/qc.md`](reference/qc.md)
 | Item | Status | Title | Blocked by |
 | --- | --- | --- | --- |
 | `QC-04` | parked | Lanes on QC v2 | — |
-| `QC-06` | parked | Product follow-ups surfaced by QC | — |
+| `QC-06` | parked | Preserve speech outliers and investigate specific voice or delivery failures | — |
 | `QC-08` | parked | In-app Fast QC v9: relative silence, ending fade and loudness | — |
 
 ### Open items in detail
@@ -825,8 +807,8 @@ Narrative authority: [`docs/reference/qc.md`](reference/qc.md)
   gate: lang-bench, qc-takes, the clone lane and the iOS lane's Mac-side check run qc.py; strict gate exit codes 0/3/1/2/4 distinguish assessed outcomes, execution errors and NOT_ASSESSED coverage; the listening queue opens in the label tool; one real run of each completes with qualified required coverage. Missing, stale or unqualified coverage never counts as PASS.
   unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
-- **`QC-06`** (parked) — Product follow-ups surfaced by QC.
-  gate: Each finding has a product item or a decision: register anchoring for Built-in and Design (take-to-take SD 2.4 and 3.1 st vs 1.1 human; these figures have no measurement record in the repository and are re-measured first, noted 2026-11-11), regenerate-on-outlier, Design brief gender, clone pitch, and the three defects heard on fr-0101--dylan (whispered final syllable, false start before a word, over-linked liaison with an inserted vowel).
+- **`QC-06`** (parked) — Preserve speech outliers and investigate specific voice or delivery failures.
+  gate: Keep BKL-101 original scripts, seeds, Japanese outliers and fresh draws separate. Retain Clone requests 4, 32, 90 and 92 including the limit refusal, and the identity trade-off on speaker-only controls. Keep independent review and RF-57 protections. Retain the French final syllable, false start and liaison findings, Design brief adherence, Clone pitch and Built-in and Design register concerns. Require matched evidence before proposing a fix. The old pitch spread figures lack a measurement record. Do not target exact pitch across takes or automatically regenerate outliers.
   unparkWhen: When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.
 
 - **`QC-08`** (parked) — In-app Fast QC v9: relative silence, ending fade and loudness.

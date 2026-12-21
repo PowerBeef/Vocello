@@ -18,6 +18,31 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Qwen weights and inference limits
+
+**Keep 3.2.1 public and 4.0.0 (37) on hold.** The [working hypothesis](reference/metal4-mlx-audio-comparison.md#how-a-small-difference-can-change-a-reading)
+is that small score differences and different draws can change a group
+of audio codes, which changes later timing and stopping decisions.
+The final Korean group demonstrates the effect of residual feedback.
+What made the failing history more likely, if anything, remains open.
+
+The [official checkpoint study](reference/qwen3-tts-weights-and-limits.md)
+compared all three verified BF16 models with the installed hybrids.
+The 16 feedback tables per model were unchanged. On 652 recorded groups
+the same CPU calculation returned identical parent and hybrid sums.
+Keep private `qwen-weights-dec21-02` at `103fa704` and
+`prefix-transfer-dec21-01` at `87a04d54`. No sample, QC or model changed.
+
+**Resume only for a specific implementation discrepancy** that predicts
+a better free-running reading on the [three existing cases](reference/metal4-mlx-audio-comparison.md#inference-engineering-under-r400-09).
+Keep the RF-57 prerequisites. No repeat of the opening, handoff,
+final group or cutoff comparisons, no new panel and no phone work.
+Published model limitations cannot clear a regression. The [roadmap](ROADMAP.md)
+retired the historical MLX timing task and consolidated decoder context
+and retained speech evidence under ER-09 and QC-06. Those plans stay parked.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Mandarin and Korean history comparisons closed
 
 **R400-09 remains on hold.** Keep 3.2.1 public and 4.0.0 (37)
@@ -40,8 +65,6 @@ before [testing a correction](reference/metal4-mlx-audio-comparison.md#3-test-on
 Keep QC frozen. Require RF-57 registration, repeatability and an
 independent noise floor before a sample change. Only a surviving
 candidate needs the wider comparison. No device work is due here.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Korean final group investigation closed
 

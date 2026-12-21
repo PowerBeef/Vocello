@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-18
+reviewed: 2026-12-21
 summary: Qwen3-TTS 1.7B architecture, conditioning, numerical checks, timing, memory and engineering decisions for the Metal 4 engine. Includes historical 3.x research.
 sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Config.swift
@@ -55,6 +55,13 @@ sourceOfTruth:
 ---
 
 # Qwen3-TTS Reference Guide
+
+For the current accuracy investigation, read the [direct weight comparison,
+official inference stack and limits by language](qwen3-tts-weights-and-limits.md).
+The [feedback hypothesis](metal4-mlx-audio-comparison.md#how-a-small-difference-can-change-a-reading)
+explains how two implementations can diverge even with identical model files.
+The historical parity ledger below records 3.x decisions. The [current
+roadmap](../ROADMAP.md) owns any remaining work.
 
 For model work, start with the [1.7B architecture](#what-the-17b-checkpoints-compute),
 then check [prompt layout](#checkpoint-specific-alignment-decisions),
@@ -158,6 +165,9 @@ from the three top-level model configs. It also checks the unchanged codec and
 The fields agree for all three hybrids. This establishes configuration identity.
 The production catalog separately covers the converted weights. Comparing the
 hybrids with one another does not test fidelity to unconverted BF16 weights.
+The [December 21 tensor comparison](qwen3-tts-weights-and-limits.md#what-conversion-changed)
+measured the change from each verified parent across all 251 quantized
+matrices and checked every other tensor for exact equality after layout conversion.
 
 ### Reconstruct the unchanged parent before testing any update
 

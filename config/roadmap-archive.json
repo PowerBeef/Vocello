@@ -8405,6 +8405,59 @@
         "commit:93434b98"
       ],
       "reason": "Obsolete on main. R400-07 removed the MLXAudioTTS and MLXAudioCodecs implementations that owned these casts and default decodes. The historical 3.x source stays unchanged."
+    },
+    {
+      "id": "PA-16",
+      "title": "Speech-tokenizer attention honors the model's sliding windows",
+      "status": "superseded",
+      "gate": "The decoder transformer applies its 72-frame sliding window with a bounded KV cache; the encoder keeps full causal attention, as the reference runs it (corrected 2026-11-11: the codec guide and the model research say not to add its 250-frame window); a reference-parity fixture against the upstream tokenizer passes, and the fixed-seed QC battery and gate bench show no regression.",
+      "sourceOfTruth": [
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift",
+        "docs/reference/mimi-codec-guide.md",
+        "docs/audits/2026-10-13-core-engine-review.md"
+      ],
+      "notes": "External audit ENG-01 (High), confirmed 2026-09-22 and wider: the decoder mask is always full causal with an unbounded KVCacheSimple kept for the whole take, and sliding_window: 72 is decoded but never read; all six installed models declare it. Streaming resets only at start and end, so output diverges from the reference after about 6 s. The encoder also ignores its 250-frame window, which affects clone references longer than 10 s. Model runs and the listening sign-off are consent-bound. Changes all codec output. 2026-10-13 core engine review: the gate should add that no encoder KV stays resident after an encode; a window alone does not fix MEM-1 (BKL-03). 2026-10-16: re-homed into engine-remediation-2026-10; audit A-03 refines it (the decoder's fp32 KV grows for the whole take) and the MLX refresh goes first. 2026-11-11: RF-54 takes up the decoder's window before the iOS submission; the encoder clause is not taken up. December 21. Retain the window as a conditional decoder comparison under ER-09. RF-54 did not qualify a change.",
+      "plan": "engine-remediation-2026-10",
+      "updated": "2026-12-21",
+      "evidence": [
+        "file:docs/reference/mimi-codec-guide.md"
+      ],
+      "supersededBy": "ER-09"
+    },
+    {
+      "id": "BKL-101",
+      "plan": "post-3-0-backlog-2026-10",
+      "title": "Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation",
+      "status": "superseded",
+      "blockedBy": [],
+      "gate": "Retain the original outcomes, scripts and seeds. Any sample-changing remedy needs independent RF-57 controls and a separate decision.",
+      "sourceOfTruth": [
+        "config/quality-screens.json",
+        "scripts/quality_screen.py"
+      ],
+      "updated": "2026-12-21",
+      "notes": "At 833c8f95 both fixed seed sets produced high transcription error on one Japanese Built-in Voice request. Clone noise take 92 reached the generation limit before EOS. Neither observation establishes a cause. In the Clone panel, seed set 40 had high machine transcription error on takes 4 and 92. Set 41 flagged 4, 32 and 90 alongside the refusal at 92. Preserve all four requests. In the December 14 Mac comparison both recognizers flagged the Japanese request on both 4.0 seeds and neither 3.2.1 seed. Keep both versions for blind review. At 1a94f5e0 the two-recognizer outlier did not recur on eight fresh draws on either binary. Preserve the original failures and separate sentence evidence. No sample change is justified. At 9abf35a3 all four recognizers found higher error for 4.0 on both sentences of both selected original Japanese draws across optimal cuts. Fresh sentence comparisons varied. Keep the two cohorts separate. At b2f9760c the matched Clone comparison reproduced 92 including the limit. Audio-only cleared the severe screen outcomes but lowered speaker similarity on 7/7 paired targets. Keep the defaults and review independently. Retained in QC-06 and R400-09. No pass.",
+      "evidence": [
+        "file:docs/reference/qc.md"
+      ],
+      "supersededBy": "QC-06"
+    },
+    {
+      "id": "AUD-11",
+      "title": "Historical MLX sampler membership performance comparison",
+      "status": "declined",
+      "gate": "The per-step token dedup is a set membership test; runtime parity is proven by the seeded runtime tests and the gate bench shows no regression.",
+      "sourceOfTruth": [
+        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift",
+        "docs/audits/2026-10-13-core-engine-review.md"
+      ],
+      "notes": "Reviewed 2026-10-10 at 38d295c4. Commit 814b664b implements set membership with ordered token storage/cache invalidation preserved; focused sampler and seeded production generate-loop tests pass in the full native suite. Qualified M6 gate benches already exist, so the old claim that none ran is obsolete. However mac-gate-bench-20260925-200552-0c056a16 compares sources that both contain the dedup change; pre-change retained evidence uses different M2 hardware/lineage. Open: a compatible pre/post-change gate comparison establishing no regression, with clean source identities and normal benchmark safeguards. October 10 telemetry parity compares telemetry modes on the same sampler and cannot close this clause. No measured optimization benefit is claimed. 2026-10-13 core engine review: the sampler is already Set-backed; only the gate evidence is open. 2026-10-16 engine audit: the sampler is Set-backed in code; ER-01 records the gate-bench evidence.",
+      "plan": "audit-remediation-2026-09",
+      "updated": "2026-12-21",
+      "evidence": [
+        "file:docs/reference/metal4-mlx-audio-comparison.md"
+      ],
+      "reason": "The historical MLX membership change is already implemented in 3.x. Timing a pre-3.2.1 change cannot qualify Metal or explain the recorded accuracy losses. No historical speedup is claimed. Preserve the released executable as the outcome control."
     }
   ]
 }

@@ -185,7 +185,7 @@
       "blockedBy": [
         "R400-08"
       ],
-      "gate": "The [Mandarin and Korean comparisons](reference/metal4-mlx-audio-comparison.md#exchanging-earlier-audio-groups) are closed. Hold step 3 until a specific implementation discrepancy explains a speech regression. Use three retained requests. Freeze QC expansion. Keep the [checkpoint](development-progress.md#resume-now) current. Before any sample change require RF-57 registration, repeat and noise evidence. Require better affected readings with preserved wording, delivery, voice, refusals and joins before wider validation. Keep automatic replacement off. Resolve the original Mandarin warning under the [promotion contract](reference/quality-promotion.md). For macOS and CLI recheck build 37, release notes, candidate facts and branch restrictions. Require all seven Mac lanes, signed CLI checks and separate Clone and SwiftUI review. Defer physical iPhone qualification to the iOS release. Require an authorized main push, green CI on the candidate, explicit approval before tagging and exact-tag promotion evidence before public Mac distribution or iOS App Review.",
+      "gate": "Use the [Qwen weight study](reference/qwen3-tts-weights-and-limits.md) and [history comparisons](reference/metal4-mlx-audio-comparison.md#how-a-small-difference-can-change-a-reading). Hold step 3 until a specific implementation discrepancy predicts an improvement in the Korean omissions or Mandarin slowdown. Use only three retained requests for isolation. Preserve the BKL-101 Japanese and Clone evidence in QC-06. Freeze QC expansion. Keep the [checkpoint](development-progress.md#resume-now) current. Before any sample change require RF-57 registration, repeat and noise evidence. Require better affected readings with preserved wording, delivery, voice, refusals and joins before wider validation. Keep automatic replacement off. Resolve the original Mandarin warning under the [promotion contract](reference/quality-promotion.md). For macOS and CLI recheck build 37, release notes, candidate facts and branch restrictions. Require all seven Mac lanes, signed CLI checks and separate Clone and SwiftUI review. Defer physical iPhone qualification to the iOS release. Require an authorized main push, green CI on the candidate, explicit approval before tagging and exact-tag promotion evidence before public Mac distribution or iOS App Review.",
       "sourceOfTruth": [
         "project.yml",
         "config/public-product-facts.json",
@@ -198,7 +198,7 @@
         "iphone"
       ],
       "updated": "2026-12-21",
-      "notes": "Hold 4.0.0 (37). Stable 3.2.1. Step 2 closed. Reuse prefix-transfer-dec21-01 at 87a04d54 and its parent evidence. With the same later draws both engines missed the Mandarin progress check on the slow opening. Only Metal continuing its failing Korean history at frame 215 stopped by query 322. The released sampling rule preserved all 5,153 choices on Metal scores and draws. No safe correction qualified. Do not repeat the opening, final group, handoff or cutoff work. No wider comparison without a candidate. Withhold the rounded-cache predictor aggregate. Preserve original errors, warnings, refusals, frame 537, German and Japanese controls and French Clone endings. Keep 300 units, full history, FP16 KV, Philox, stopping, limiter, marking, Fast QC, weights, voices and hardware floor unchanged during isolation. No detector, training, streaming or device work now. Keep nine blank ballots and 144 reserved texts out of development. Exact-source Mac, CI, physical 15 Pro and A16, pressure recovery, sustained energy, independent QC, purchase and restore after StoreKitTest cleanup and authorized delivery checks remain."
+      "notes": "Hold 4.0.0 (37). Stable 3.2.1. Step 2 closed. qwen-weights-dec21-02 at 103fa704 found 652 identical fixed-ID sums on CPU. Reuse prefix-transfer-dec21-01 at 87a04d54 and its parent evidence. With the same later draws both engines missed the Mandarin progress check on the slow opening. Only Metal continuing its failing Korean history at frame 215 stopped by query 322. MLX filtering kept all 5,153 Metal choices. No safe correction qualified. Do not repeat the opening, final group, handoff or cutoff work. No wider comparison without a candidate. Withhold the rounded-cache predictor aggregate. Preserve original errors, warnings, refusals, frame 537, German and Japanese controls and French Clone endings. Keep 300 units, full history, FP16 KV, Philox, stopping, limiter, marking, Fast QC, weights, voices and hardware floor unchanged during isolation. No detector, training, streaming or device work now. Keep nine blank ballots and 144 reserved texts out of development. Exact-source Mac, CI, physical 15 Pro and A16, pressure recovery, sustained energy, independent QC, purchase and restore after StoreKitTest cleanup and authorized delivery checks remain."
     },
     {
       "id": "RF-06",
@@ -208,7 +208,7 @@
       "blockedBy": [
         "RF-05"
       ],
-      "gate": "Per the September 7 scheduling amendment in docs/reference/release-first-execution-2026-09.md: keep the English long-form generated-code failure as an open known limitation with its original code/audio/seed/receipt evidence and uncertainty preserved; verify explicit rejection, recovery and accepted-output preservation on current source; measure incidence and workflow impact through RF-11's frozen 201-take campaign rather than a new research matrix. The separate French interior-gap and Chinese trailing-silence/cadence findings stay open under VLR-07/ICA-15. QC, seeds, prompts, token caps and model pins stay unchanged absent causal proof; no sampled-output pathology becomes harness PASS, and shipping with an unresolved required failure needs a separately recorded risk decision.",
+      "gate": "Keep the English long-form generated-code failure as an open known limitation. Preserve its original codes, audio, seed, receipt and uncertainty. Verify explicit rejection, recovery and accepted-output preservation on current source. Use the existing 201-take campaign under ICA-04 and ICA-05 for incidence and workflow impact. RF-11 was superseded. Preserve the separate French gap and Chinese cadence findings with VLR-07 and ICA-15. Keep QC, seeds, prompts, token caps and weights unchanged absent causal proof. Never count a sampled failure as a pass. Any unresolved required failure needs a separately recorded risk decision before release.",
       "sourceOfTruth": [
         "Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift",
         "Tests/VocelloCoreTests/DiagnosticMemoryPolicyExportTests.swift",
@@ -223,7 +223,7 @@
       "needs": [
         "mac"
       ],
-      "updated": "2026-10-16",
+      "updated": "2026-12-21",
       "evidence": [
         "doc:docs/reference/release-first-execution-2026-09.md#historical-programme-checkpoints",
         "commit:5029a348",
@@ -727,7 +727,7 @@
       "plan": "ios-control-audit-2026-08",
       "title": "P1 — localize the long-Chinese non-EOS generation failure and terminal message",
       "status": "parked",
-      "gate": "One no-retry physical reproduction by request identity (mode, speaker, language, text, delivery: Aiden, angry.normal, Chinese output, Consistent variation, the long corpus script) showing the typed generation.incomplete terminal after published audio, the exact receipt, the safety discard and no seed substitution, plus deterministic regression coverage of that terminal; the exact-seed clause is withdrawn because the production UI has no seed entry and the rejected take left no History row.",
+      "gate": "Preserve the original Aiden long Chinese request, angry.normal delivery and retired Consistent setting. During the authorized physical campaign make one no-retry check of the same supported inputs. RF-58 retired the variation. Record the actual policy and any mismatch. The UI has no seed entry and the rejected take has no History row. Require the typed generation.incomplete terminal after published audio, exact receipt, safety discard, no seed substitution and deterministic terminal coverage. A different outcome leaves the historical failure unresolved.",
       "sourceOfTruth": [
         "Tests/VocelloiOSUITests/VocelloiOSControlAuditUITests.swift",
         "Sources/QwenVoiceCore",
@@ -740,16 +740,16 @@
       "evidence": [
         "commit:343635cb"
       ],
-      "updated": "2026-11-10",
+      "updated": "2026-12-21",
       "notes": "Re-scoped on 2026-09-13 (maintainer acceptance of the September 11 proposal): the exact-seed physical reproduction is unreachable through the production UI (no arbitrary-seed entry; the rejected take left no History row), so closure evidence is one no-retry physical reproduction by request identity (mode, speaker, language, text, delivery) showing the typed generation.incomplete terminal, exact receipt, safety discard and no seed substitution, plus the existing deterministic coverage. The retained run proved a post-startup model terminal: 293 chunks decoded over about 96.8 s with nominal thermal and memory state before Qwen3-TTS exhausted its 2,048-token budget without EOS (upstream uses the same ceiling and reports the same rare failure). The adapter emits generation.incomplete at streamGenerationEnded with an explicit retry message; Vocello keeps discarding the incomplete take. (Earlier history: git log -p -- config/roadmap.json.) 2026-10-16 engine audit (A-09): Chinese reaches the post-text regime almost at once; ER-03 re-measures it. 2026-11-10 review: sampling changed since (c62390d6, RF-18, RF-21), so the recorded seed may no longer reproduce.",
-      "unparkWhen": "The paired iPhone is available for the one no-retry reproduction by request identity."
+      "unparkWhen": "When this plan resumes and a paired iPhone is available for its no-retry check. Do not restore retired variations or count a different configuration as reproduction."
     },
     {
       "id": "ICA-15",
       "plan": "ios-control-audit-2026-08",
       "title": "P1 — bound deterministic CustomVoice over-continuation without truncating valid speech",
       "status": "parked",
-      "gate": "Preserve the exact custom-005 Eric, Calm Strong, Italian, Consistent request and independently reproduce its sampled-output failure across warm/cold and streaming/non-streaming paths. The retained codec traces, full and incremental decoder replays, final model counters, EOS/token-cap state, AudioQC, memory, and publication outcome must identify the first divergent layer. Evaluate any continuation-budget candidate on a pre-registered representative CustomVoice corpus spanning script lengths, languages, deliveries, speakers, seeds, and both output modes. A production change qualifies only if it prevents the reproduced pathological continuation without converting valid speech to token-cap/incomplete failures, worsening WER/CER or delivery evidence, changing sampling defaults, or weakening mandatory QC. If no candidate qualifies, preserve fail-closed rejection and explicit user-controlled retry; never trim, silently regenerate, or substitute a seed.",
+      "gate": "Preserve the original custom-005 Eric, Calm Strong, Italian, Consistent request. RF-58 retired Consistent. Keep any current production attempt separate. A non-recurrence is inconclusive. Require a reproduced failure on supported settings before comparing warm and cold starts and both output paths. The retained codec traces, full and incremental decoder replays, final model counters, EOS/token-cap state, AudioQC, memory, and publication outcome must identify the first divergent layer. Evaluate any continuation-budget candidate on a pre-registered representative CustomVoice corpus spanning script lengths, languages, deliveries, speakers, seeds, and both output modes. A production change qualifies only if it prevents the reproduced pathological continuation without converting valid speech to token-cap/incomplete failures, worsening WER/CER or delivery evidence, changing sampling defaults, or weakening mandatory QC. If no candidate qualifies, preserve fail-closed rejection and explicit user-controlled retry. Never trim, silently regenerate, or substitute a seed.",
       "sourceOfTruth": [
         "Sources/QwenVoiceCore/GenerationOutputAdapter.swift",
         "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift",
@@ -763,9 +763,9 @@
       "evidence": [
         "doc:docs/reference/ios-device-testing.md"
       ],
-      "updated": "2026-11-10",
+      "updated": "2026-12-21",
       "notes": "Current-source run ios-xcui-control-audit-20260903-172247-b8fc963e completed four Custom rows and rejected custom-005 before History publication for a 1.851-second interior gap plus 11.096 seconds of terminal silence. Two independent four-cell diagnostics, ios-startup-reliability-20260903-174346-f3006528 and corrected-source ios-startup-reliability-20260903-180139-ecb380f1, reproduced failure in every warm/cold and streaming/non-streaming cell with healthy memory and no crash delta. Warm/cold trace pairs are byte-identical. Incremental and full Mimi replays reproduce each trace's failure, excluding UI, memory admission, publication, incremental-only decoder behavior, and WAV persistence as the first divergence; common decoder/platform numerics remain possible. Finalized terminal diagnostics show 28 target tokens, a 2,048 effective budget, voluntary... M6 2026-09-25 (mac-lang-bench-20260926-015639-e2fb806e, fixed seeds, artifacts kept locally): Custom zh over-continues on the Mac too: custom-zh-pinned 17.9 s and custom-zh-auto 34.3 s for a sentence Design reads in 5.6 s; the Auto take's whisper CER is 0.259 (火车 as 红尘, 城市 as 神奇), so the language gate correctly refused publication.",
-      "unparkWhen": "The paired iPhone is available for the no-retry custom-005 reproduction and the pre-registered CustomVoice corpus evaluation on current source. Sampling changed since (c62390d6, RF-18, RF-21), so the recorded seed may no longer reproduce the custom-005 take."
+      "unparkWhen": "When this plan resumes and a paired iPhone is available for the no-retry custom-005 check. Only a reproduced failure and registered candidate justify the broader comparison."
     },
     {
       "id": "VLR-07",
@@ -946,23 +946,6 @@
       "unparkWhen": "When this audit resumes in an announced physical iPhone window."
     },
     {
-      "id": "AUD-11",
-      "title": "Historical MLX sampler membership performance comparison",
-      "status": "parked",
-      "gate": "The per-step token dedup is a set membership test; runtime parity is proven by the seeded runtime tests and the gate bench shows no regression.",
-      "sourceOfTruth": [
-        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3Synthesizer.swift",
-        "docs/audits/2026-10-13-core-engine-review.md"
-      ],
-      "needs": [
-        "mac"
-      ],
-      "notes": "Reviewed 2026-10-10 at 38d295c4. Commit 814b664b implements set membership with ordered token storage/cache invalidation preserved; focused sampler and seeded production generate-loop tests pass in the full native suite. Qualified M6 gate benches already exist, so the old claim that none ran is obsolete. However mac-gate-bench-20260925-200552-0c056a16 compares sources that both contain the dedup change; pre-change retained evidence uses different M2 hardware/lineage. Open: a compatible pre/post-change gate comparison establishing no regression, with clean source identities and normal benchmark safeguards. October 10 telemetry parity compares telemetry modes on the same sampler and cannot close this clause. No measured optimization benefit is claimed. 2026-10-13 core engine review: the sampler is already Set-backed; only the gate evidence is open. 2026-10-16 engine audit: the sampler is Set-backed in code; ER-01 records the gate-bench evidence.",
-      "plan": "audit-remediation-2026-09",
-      "updated": "2026-10-16",
-      "unparkWhen": "Only for a matched historical MLX comparison around 814b664b. A Metal run cannot measure the old change."
-    },
-    {
       "id": "AUD-12",
       "title": "Migrate off the deprecated audio-session interruption keys",
       "status": "parked",
@@ -1037,24 +1020,6 @@
       "plan": "project-audit-2026-09",
       "updated": "2026-10-12",
       "unparkWhen": "After the first release run on the release-environment secrets succeeds (3.0): delete the 11 repository copies, then the build/sign split and signer pinning; under the focus lock until then."
-    },
-    {
-      "id": "PA-16",
-      "title": "Speech-tokenizer attention honors the model's sliding windows",
-      "status": "parked",
-      "gate": "The decoder transformer applies its 72-frame sliding window with a bounded KV cache; the encoder keeps full causal attention, as the reference runs it (corrected 2026-11-11: the codec guide and the model research say not to add its 250-frame window); a reference-parity fixture against the upstream tokenizer passes, and the fixed-seed QC battery and gate bench show no regression.",
-      "sourceOfTruth": [
-        "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift",
-        "docs/reference/mimi-codec-guide.md",
-        "docs/audits/2026-10-13-core-engine-review.md"
-      ],
-      "needs": [
-        "mac"
-      ],
-      "notes": "External audit ENG-01 (High), confirmed 2026-09-22 and wider: the decoder mask is always full causal with an unbounded KVCacheSimple kept for the whole take, and sliding_window: 72 is decoded but never read; all six installed models declare it. Streaming resets only at start and end, so output diverges from the reference after about 6 s. The encoder also ignores its 250-frame window, which affects clone references longer than 10 s. Model runs and the listening sign-off are consent-bound. Changes all codec output. 2026-10-13 core engine review: the gate should add that no encoder KV stays resident after an encode; a window alone does not fix MEM-1 (BKL-03). 2026-10-16: re-homed into engine-remediation-2026-10; audit A-03 refines it (the decoder's fp32 KV grows for the whole take) and the MLX refresh goes first. 2026-11-11: RF-54 takes up the decoder's window before the iOS submission; the encoder clause is not taken up.",
-      "plan": "engine-remediation-2026-10",
-      "updated": "2026-11-11",
-      "unparkWhen": "When the focus lock allows this plan to resume. Recheck the scope against the current runtime."
     },
     {
       "id": "PA-20",
@@ -1254,21 +1219,24 @@
     {
       "id": "QC-06",
       "plan": "qc-v2-2026-10",
-      "title": "Product follow-ups surfaced by QC",
+      "title": "Preserve speech outliers and investigate specific voice or delivery failures",
       "status": "parked",
       "blockedBy": [
         "QC-03"
       ],
-      "gate": "Each finding has a product item or a decision: register anchoring for Built-in and Design (take-to-take SD 2.4 and 3.1 st vs 1.1 human; these figures have no measurement record in the repository and are re-measured first, noted 2026-11-11), regenerate-on-outlier, Design brief gender, clone pitch, and the three defects heard on fr-0101--dylan (whispered final syllable, false start before a word, over-linked liaison with an inserted vowel).",
+      "gate": "Keep BKL-101 original scripts, seeds, Japanese outliers and fresh draws separate. Retain Clone requests 4, 32, 90 and 92 including the limit refusal, and the identity trade-off on speaker-only controls. Keep independent review and RF-57 protections. Retain the French final syllable, false start and liaison findings, Design brief adherence, Clone pitch and Built-in and Design register concerns. Require matched evidence before proposing a fix. The old pitch spread figures lack a measurement record. Do not target exact pitch across takes or automatically regenerate outliers.",
       "sourceOfTruth": [
         "docs/reference/qc.md"
       ],
       "needs": [
         "mac"
       ],
-      "updated": "2026-11-11",
+      "updated": "2026-12-21",
       "unparkWhen": "When this plan resumes, or sooner if confirmed as a release blocker and moved to the active plan.",
-      "notes": "Implemented: strict NOT_ASSESSED coverage, signed Clone evidence, transcript review, French starter, actual-audio enrollment, private receipts and bounded replay. CTC/DSP evidence now includes phonation, unaligned-fragment and reviewed-boundary producers; review corrected availability/export-loss coverage. Clean d52d5ae9 completed thirteen retained development clips in four runs, all strict gate 4. New candidates overlap Dylan whisper (IoU .474) and missed false start (.75), but acceptable clips also nominate. Existing measurements/model bindings are unchanged; thirteen held-out confirmations stay excluded. Next: independent class definitions/localized labels, complete negatives, genuine reviewed boundary paths, exact failing Clone pairs, accent and causal qualification. No qualified acceptance, shipping decoder repair or regeneration. QC-08/RF-14 remain separate. Linked audits preserve failed checks and initial pressure refusals. The 2026-10-12 tooling research puts class/span labels and generator-divergence A/B tests first; no phase started."
+      "notes": "Implemented: strict NOT_ASSESSED coverage, signed Clone evidence, transcript review, French starter, actual-audio enrollment, private receipts and bounded replay. CTC/DSP evidence now includes phonation, unaligned-fragment and reviewed-boundary producers; review corrected availability/export-loss coverage. Clean d52d5ae9 completed thirteen retained development clips in four runs, all strict gate 4. New candidates overlap Dylan whisper (IoU .474) and missed false start (.75), but acceptable clips also nominate. Existing measurements/model bindings are unchanged; thirteen held-out confirmations stay excluded. Next: independent class definitions/localized labels, complete negatives, genuine reviewed boundary paths, exact failing Clone pairs, accent and causal qualification. No qualified acceptance, shipping decoder repair or regeneration. QC-08/RF-14 remain separate. Linked audits preserve failed checks and initial pressure refusals. The 2026-10-12 tooling research puts class/span labels and generator-divergence A/B tests first; no phase started.",
+      "legacyIds": [
+        "BKL-101"
+      ]
     },
     {
       "id": "QC-08",
@@ -1824,24 +1792,6 @@
       "notes": "In foreground-exit run e2e96e6d on 3ed96b4c, frame 3 clipped the title and guidance. Playback and Generate again remained available."
     },
     {
-      "id": "BKL-101",
-      "plan": "post-3-0-backlog-2026-10",
-      "title": "Preserve the Japanese transcription outlier and incomplete Clone take in quality evaluation",
-      "status": "parked",
-      "blockedBy": [],
-      "gate": "Retain the original outcomes, scripts and seeds. Any sample-changing remedy needs independent RF-57 controls and a separate decision.",
-      "sourceOfTruth": [
-        "config/quality-screens.json",
-        "scripts/quality_screen.py"
-      ],
-      "needs": [
-        "mac"
-      ],
-      "updated": "2026-12-14",
-      "unparkWhen": "During authorized work on underlying speech accuracy.",
-      "notes": "At 833c8f95 both fixed seed sets produced high transcription error on one Japanese Built-in Voice request. Clone noise take 92 reached the generation limit before EOS. Neither observation establishes a cause. In the Clone panel, seed set 40 had high machine transcription error on takes 4 and 92. Set 41 flagged 4, 32 and 90 alongside the refusal at 92. Preserve all four requests. In the December 14 Mac comparison both recognizers flagged the Japanese request on both 4.0 seeds and neither 3.2.1 seed. Keep both versions for blind review. At 1a94f5e0 the two-recognizer outlier did not recur on eight fresh draws on either binary. Preserve the original failures and separate sentence evidence. No sample change is justified. At 9abf35a3 all four recognizers found higher error for 4.0 on both sentences of both selected original Japanese draws across optimal cuts. Fresh sentence comparisons varied. Keep the two cohorts separate. At b2f9760c the matched Clone comparison reproduced 92 including the limit. Audio-only cleared the severe screen outcomes but lowered speaker similarity on 7/7 paired targets. Keep the defaults and review independently."
-    },
-    {
       "id": "BKL-104",
       "plan": "post-3-0-backlog-2026-10",
       "title": "Record the disposition of GitHub dependency alert 12",
@@ -1904,9 +1854,9 @@
     {
       "id": "ER-03",
       "plan": "engine-remediation-2026-10",
-      "title": "Long-form and text-conditioning parity",
+      "title": "Long-form planning and joined speech integrity",
       "status": "parked",
-      "gate": "After RF-18: the speaker-only clone text layout is decided by screen (G-14); planner v3 lands with balanced segments and unspeakable segments merged (C-02, C-04); the joined transcript, fades and join pauses are fixed (C-15 to C-17); a natural long-form fixture replaces the repeated paragraph (A-23); ICA-06, ICA-15 and RF-06 are re-measured under the conditioning RF-18 chose.",
+      "gate": "Check balanced segments and unspeakable spans in planner v3 (C-02, C-04), the joined transcript, fades and pauses (C-15 to C-17) and the natural long-form fixture (A-23). Keep the RF-18, RF-21 and RF-70 layout decisions. Speaker-only Clone already uses trailing text. G-14 concerns transcript-backed Clone. Reopen it only for new matched evidence of a layout defect. ICA-06, ICA-15 and RF-06 retain their own outcomes and checks. Do not duplicate those campaigns here.",
       "sourceOfTruth": [
         "docs/audits/2026-10-16-engine-runtime-audit.md",
         "Sources/QwenVoiceCore/LongFormPlanning.swift",
@@ -1915,9 +1865,9 @@
       "needs": [
         "mac"
       ],
-      "updated": "2026-11-10",
+      "updated": "2026-12-21",
       "unparkWhen": "When the focus lock allows this plan to resume. Recheck the scope against the current runtime.",
-      "notes": "A-09: ICA-06, ICA-15 and RF-06 share A-01's post-text regime; they stay in their plans and are re-measured here. 2026-11-10 review: the baseline is RF-18 plus RF-21 (9cd075bd gave single streamed takes their whole script). 2026-11-11: RF-53 takes up the long-form D1 screen before the iOS submission."
+      "notes": "The earlier common post-text explanation was a hypothesis. The Korean trailing-text stop and Mandarin full-text slowdown have different conditioning. RF-70 rejected the full-text Korean switch. See the December 21 weight and history comparisons."
     },
     {
       "id": "ER-04",
@@ -1941,9 +1891,9 @@
     {
       "id": "ER-05",
       "plan": "engine-remediation-2026-10",
-      "title": "Sampling and input normalization parity",
+      "title": "Conditioning cache identity across model replacement",
       "status": "parked",
-      "gate": "D2 and D6 are decided by machine screen; subtalker sampling is independent of the talker for non-default variations; codec embeddings sum in one reduction (A-17); briefs and instructions are NFC-normalized (A-18); conditioning caches are keyed by content or load epoch (A-10); a script made only of chat-template control tokens is refused with the typed short-script error (BKL-01).",
+      "gate": "For A-10 verify current conditioning and tokenizer cache invalidation on unload, deletion and replacement at the same path. Require content identity or a verified load epoch. Preserve the existing sampling, normalization and control-token checks. Revisit D6 only with new eligible undetected requests meeting its registered minimum.",
       "sourceOfTruth": [
         "docs/audits/2026-10-16-engine-runtime-audit.md",
         "Sources/QwenVoiceCore/GenerationSemantics.swift",
@@ -1952,9 +1902,9 @@
       "needs": [
         "mac"
       ],
-      "updated": "2026-11-10",
+      "updated": "2026-12-21",
       "unparkWhen": "When the focus lock allows this plan to resume. Recheck the scope against the current runtime.",
-      "notes": "Absorbs BKL-01. RF-18 hypothesis (2026-10-16, not investigated): every failure in RF-18's screen ran under Consistent, whose talker values (0.7/0.9) the subtalker also takes, while the reference keeps it at 0.9/50/1.0; a screen arm with the subtalker on reference values would test whether that independence removes Consistent's long-form stalls. 2026-10-17: RF-18's follow-up screen supports it: C1 (Consistent with the subtalker on reference values) failed 2 of 56 long-form projects against 9 for C0; adoption goes with RF-18 once E4 finishes. 2026-10-20: done with RF-18 (7a125aaf): the subtalker keeps the reference sampling for every variation and D2 (EOS filtered) is production, both by the follow-up screen's pre-registered rules. Left here: D6, A-17, A-18, A-10 and BKL-01. 2026-11-11: RF-51 takes up A-18 and RF-53 takes up D6 before the iOS submission. 2026-11-16: BKL-01 done (control-token-only scripts have nothing to speak).",
+      "notes": "Absorbs BKL-01. RF-18 hypothesis (2026-10-16, not investigated): every failure in RF-18's screen ran under Consistent, whose talker values (0.7/0.9) the subtalker also takes, while the reference keeps it at 0.9/50/1.0; a screen arm with the subtalker on reference values would test whether that independence removes Consistent's long-form stalls. 2026-10-17: RF-18's follow-up screen supports it: C1 (Consistent with the subtalker on reference values) failed 2 of 56 long-form projects against 9 for C0; adoption goes with RF-18 once E4 finishes. 2026-10-20: done with RF-18 (7a125aaf): the subtalker keeps the reference sampling for every variation and D2 (EOS filtered) is production, both by the follow-up screen's pre-registered rules. Left here: D6, A-17, A-18, A-10 and BKL-01. 2026-11-11: RF-51 takes up A-18 and RF-53 takes up D6 before the iOS submission. 2026-11-16: BKL-01 done (control-token-only scripts have nothing to speak). December 21. RF-51 handled A-18. RF-53 found only 7/24 required D6 cases. Metal sums all 16 tables in one FP32 dispatch (A-17). The old MLX optimization is obsolete.",
       "legacyIds": [
         "BKL-01"
       ]
@@ -2035,9 +1985,9 @@
     {
       "id": "ER-09",
       "plan": "engine-remediation-2026-10",
-      "title": "Numerically shifting performance",
+      "title": "Consider decoder context and other numerical changes only for a measured problem",
       "status": "parked",
-      "gate": "PERF-1, the decoder mask and chunked encoder (A-27, A-28), the decode-cost levers (D-10, D-11), the per-chunk clear (PERF-7) and a talker KV window, allowed only with the full-text layout (A-05), each land with a pre-registered machine screen and the gate bench.",
+      "gate": "Require a current waveform or memory problem before reopening PA-16. Keep full encoder history and continuous decoding. Test a 72-frame decoder window separately from chunking and compare identical codes, upstream behavior, bounded cache use and output integrity. For any candidate under PERF-1, A-27, A-28, D-10, D-11 or PERF-7, require the relevant performance comparison and RF-57 evidence before adoption. Preserve the full Talker history. Decoder windowing cannot fix early EOS.",
       "sourceOfTruth": [
         "docs/audits/2026-10-16-engine-runtime-audit.md",
         "Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift"
@@ -2045,12 +1995,14 @@
       "needs": [
         "mac"
       ],
-      "updated": "2026-11-10",
-      "unparkWhen": "When the focus lock allows this plan to resume. Recheck the scope against the current runtime.",
-      "notes": "Blocked by the MLX refresh, PA-16 and ER-03/ER-08 so baselines are re-pooled once. 2026-11-10 review: the MLX refresh is no longer a blocker (CONV-21, 2026-10-20).",
+      "updated": "2026-12-21",
+      "unparkWhen": "After the focus lock allows this plan to resume and a current profile or matched waveform comparison identifies a specific problem.",
+      "notes": "PA-16 consolidated here. RF-54 declined the 72-frame default after an inconclusive screen. The independent Mandarin decoder replay retained 124 constrained samples with that window versus 127 with full context. No automatic adoption. See the current Qwen weight study and codec guide.",
       "blockedBy": [
         "ER-08",
-        "ER-03",
+        "ER-03"
+      ],
+      "legacyIds": [
         "PA-16"
       ]
     },

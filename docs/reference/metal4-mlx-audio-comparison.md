@@ -87,6 +87,30 @@ both recognizers were exact under the benchmark metric on 38 released
 and 32 candidate takes. The cross-language Clone ending scores fell
 on both speaker models. Keep accuracy and identity checks separate.
 
+## How a small difference can change a reading
+
+**Working hypothesis, December 21.** Different draws or small changes
+in scores can select a different primary or residual code. Each
+80 ms group becomes part of the next Talker input. Subsequent decisions
+can then diverge in pace, attention to the script and probability of
+stopping. The [official loop and weight comparison](qwen3-tts-weights-and-limits.md)
+support this mechanism. They do not establish a systematic Metal bias.
+
+| Evidence | What it tells us |
+| --- | --- |
+| [Mandarin opening exchange](#exchanging-earlier-audio-groups) | The first 11 groups carried a slow start into both engines. Their later choices changed how long it lasted. |
+| [Korean draw exchange](#korean-random-draw-crossover) and [handoff](#exchanging-earlier-audio-groups) | At the 215-group handoff the primary and first five residuals agreed on the failing prefix. Book 6 split. Only Metal continuing its own history stopped by query 322. No individual split has been shown to cause the omission. |
+| [Final Korean group](#korean-final-group-feedback) | Keeping the primary fixed and substituting three other sets of residuals lowered raw EOS probability from 92.079% to below 0.007%. On the actual final group [MLX also stopped](#mlx-predictor-on-the-last-korean-group). The final state explains why the stop was likely, without explaining how the model got there. |
+| [652 saved groups](qwen3-tts-weights-and-limits.md#how-much-the-residuals-contribute) | Parent and hybrid feedback lookups matched exactly under the same CPU sum. The residual sum was substantial on the intact control as well. Leave the tables and the relative weighting of the books alone. |
+
+**Decision.** Only pursue a specific operation that changes the distribution
+on a matched history and predicts worse speech on the affected request.
+Earlier choices interacting with the evolving state remain plausible.
+The evidence does not justify replacing Philox, forcing a continuation,
+matching MLX's cutoff, increasing weight precision or changing text layout.
+The [published limits](qwen3-tts-weights-and-limits.md#how-much-the-published-results-cover)
+also give no basis to waive a paired loss.
+
 ## Inference engineering under R400-09
 
 **Decision to make.** Can one change to Metal recover missing speech or
@@ -232,7 +256,7 @@ can hide an earlier change.
    [frame 537 disagreement](#3-native-sampling-and-precision).
 3. Force the same primary token and earlier books before comparing
    each of 15 residual predictions. Check the sum of all 16 embeddings
-   plus the next text or pad input against [Qwen's feedback sequence](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L1526-L1547).
+   plus the next text or pad input against [Qwen's feedback sequence](https://github.com/QwenLM/Qwen3-TTS/blob/022e286b98fbec7e1e916cb940cdf532cd9f488e/qwen_tts/core/models/modeling_qwen3_tts.py#L1664-L1693).
    If a score shifts a choice, narrow that step to the first operator
    with a reproducible discrepancy. Compare incremental and fresh
    cache results there. If codes agree, replay identical codes through

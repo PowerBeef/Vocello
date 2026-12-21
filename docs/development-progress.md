@@ -76,14 +76,27 @@ at `00292e35` are in `desktop-korean-stop-dec20-01`. All eight final
 draws survived the FP32 cache check on fixed prefixes. On the shortest
 Metal take, recomputing the last 15 residuals for three alternate
 primary codes removed the immediate stop on all three. Two completed
-controls kept all six stops. No subsequent words were generated.
+controls kept all six stops. That CPU check generated no further words.
 Two control groups differed, including book 8 on the other Metal-only
 case. Keep all three whole-project gate errors for overlong phone
 inputs. No sample or release decision.
 
-**Resume on Mac.** Replay the final two predictor groups natively,
-checking the recorded choices before testing alternatives. Preserve
-the affected French voices and the later German site for fresh text.
+**Native continuation completed.** See the [Korean results](reference/metal4-mlx-audio-comparison.md#native-korean-continuations)
+and [test procedure](reference/testing-runbook.md#test-a-korean-continuation-at-one-of-the-last-two-groups).
+Private study `desktop-korean-native-dec20-01` binds the predictor
+controls at `37c9806d` and test-only continuations at `af15d897`.
+Production precision reproduced all 83,190 residuals, including the
+last two groups on all eight readings. Of 36 branches, 17 added over
+four seconds. Both recognizers cleared the sentence alerts on 15,
+including 9 of 12 branches on the two Metal-only cases. All 15 still
+warned or failed Fast QC. The pauses predated limiting. Passage 4
+also showed pitch and voice continuity concerns. No product change.
+
+**Resume on Mac.** Challenge the exploratory link between attention
+and nonquiet audio on different texts and voices. Include intentional
+pauses, short sentences, quiet articulation and a skipped middle
+sentence. Keep this separate from generation policy. Preserve the
+affected French voices and the later German site for fresh text.
 Keep audio private.
 Pre-register RF-57 and measure the self-test floor
 before changing output. Ask for a wireless phone window only when a

@@ -1337,14 +1337,14 @@ project quality or release verdict follows from these checks.
 
 ## Korean early stops on retained histories
 
-**The strongest new lead is the final audio feedback on passage 4,
-second seed.** The 25.76 s Metal reading stopped at sentence four
+**The [native continuation tests](#native-korean-continuations)
+recovered words and exposed new pauses.** This section first describes
+the earlier fixed-history investigation on passage 4, second seed.
+The 25.76 s Metal reading stopped at sentence four
 of eleven. On the recorded prefix, three likely alternatives to its
 last primary audio code kept the immediate stop when paired with the
 old residual codes. Recomputing those 15 codes removed the immediate
-stop in all three cases. That isolates a dependency in this history.
-It does not establish how far a new take would read or explain the
-first divergence from MLX.
+stop in all three cases. That test predicted only the next decision.
 
 The private study `desktop-korean-stop-dec20-01` starts at `00292e35`.
 It reuses the [eight selected first sections](#korean-first-sections-on-shipped-321),
@@ -1479,21 +1479,220 @@ the largest absolute logit difference was below 0.000093 and the
 largest raw total variation below 0.000013. These are FP32 checks.
 The native half-precision predictor remains the control to match.
 
-### Next Korean check
+### Native Korean continuations
 
-First replay the last two Code Predictor groups natively on the
-retained prefixes. Require exact original codes and identical earlier
-decisions before testing a branch. Prioritize passages 4 and 2,
-their other seeds and the shared warning. Then test a bounded
-continuation on a separate diagnostic path only if the controls
-match. A later stop can still produce silence, repetitions or
-a different voice. Require evidence of recovered words, voice
-identity, pacing and clean joins before considering a candidate.
+**Changing one group can restore missing speech. Fast QC warned
+or failed on every recovery.** Keep the current
+sampling policy. The [private test](testing-runbook.md#test-a-korean-continuation-at-one-of-the-last-two-groups)
+checked eight first sections. These are selected histories and
+choices with unequal probabilities. They cannot estimate how often
+a retry would work.
 
-MLX and Metal use different random streams. The released recordings
-do not expose matching internal decisions. No threshold, automatic
-retry, EOS suppression, text layout change or sampling change follows.
-Keep the 300-unit setting, RF-57 and the repeatability requirement.
+#### Reproducing the predictor
+
+At `37c9806d` the primary draws and all eight stops matched the
+recordings. With production KV caches the native predictor reproduced
+all 83,190 residuals in 5,546 groups, including all 240 in the last
+two groups. Each comparison held the original prefix, primary code,
+group index and predictor draws fixed.
+
+| Talker KV | Predictor KV | Groups with a difference | Differing residual positions |
+| --- | --- | ---: | ---: |
+| FP16 | FP16 | 0 | 0 |
+| FP16 | FP32 | 909 | 5,167 |
+| FP32 | FP16 | 554 | 3,303 |
+| FP32 | FP32 | 951 | 5,533 |
+
+The independent FP32 computation matched native FP32 on all 16 end
+groups. Five differed from production. Only the first differing book
+within each group has the same earlier residuals.
+
+- Changing only predictor KV first changed books 13 and 8 in the last
+  two groups of passage 2, first seed. It also changed book 9 in the
+  final group of the complete passage 1, second seed.
+- Changing only Talker KV changed book 12 in the penultimate group of
+  passage 4, second seed. Either change alone affected book 14 in the
+  penultimate group of passage 2, second seed.
+
+These results explain the earlier failed controls. They measure
+sensitivity to precision and give no quality ranking. Keep the CPU
+predictions withheld on those controls.
+
+#### One decision at a time
+
+At `af15d897` the test regenerated every control, replayed it with
+unchanged keys and independently verified the predictor at each
+intervention. Control codes, raw EOS probabilities, chunk ends and
+marked PCM matched. The four repeated controls also agreed on Fast
+QC and both recognizers' outputs despite different WAV file hashes.
+
+We froze the three most probable other speech codes per intervention.
+Each branch changed one primary draw. The model recomputed all 15
+residuals and continued with the original later keys. EOS stayed
+available. On the six eligible last groups the CPU study correctly
+predicted 18/18 immediate stop or continue decisions, even though
+two of those alternatives differed in their residual codes. Across
+all 36 alternatives, nine differed from the FP32 residual calculation.
+
+All 36 branches reached EOS within the original budget. Seventeen
+lasted over four seconds longer, three added 0.08 to 0.88 seconds,
+13 kept their original duration and three ended 0.08 seconds earlier.
+All 17 longer extensions came from the five readings with
+sentence alerts. Fast QC warned on 14 extensions and failed three.
+No complete reading changed by more than 0.64 seconds.
+
+Each triple follows decreasing probability of the alternative speech
+codes, excluding the original and EOS. **Mass** is their combined
+probability before any rescaling. The first column identifies the
+passage and seed by position. **Prior** changes the penultimate group.
+An alert requires the same missing units under both recognizers on
+all optimal alignments, at least eight units and at least half the
+sentence.
+
+| Passage, seed | Group | Mass | Original s | Added seconds | Sentence alerts left |
+| --- | --- | ---: | ---: | --- | --- |
+| 1, first | Last | 73.18% | 56.48 | 29.36 / 25.60 / 26.32 | 0 / 0 / 0 |
+| 1, second | Last | 43.58% | 68.32 | 0.64 / 0.08 / 0 | 0 / 0 / 0 |
+| 2, first | Last | 3.97% | 49.52 | 16.56 / 13.12 / 14.32 | 0 / 0 / 0 |
+| 2, first | Prior | 92.44% | 49.52 | 14.24 / 14.08 / 15.68 | 0 / 0 / 0 |
+| 2, second | Last | 30.49% | 86.72 | 0 / 0 / 0 | 0 / 0 / 0 |
+| 2, second | Prior | 47.69% | 86.72 | −0.08 / −0.08 / −0.08 | 0 / 0 / 0 |
+| 3, first | Last | 0.45% | 38.32 | 0 / 52.32 / 45.60 | 6 / 0 / 0 |
+| 3, second | Last | 55.79% | 45.60 | 32.24 / 0 / 20.56 | 0 / 4 / 1 |
+| 4, first | Last | 58.43% | 72.96 | 0 / 0 / 0 | 0 / 0 / 0 |
+| 4, first | Prior | 56.07% | 72.96 | 0 / 0 / 0 | 0 / 0 / 0 |
+| 4, second | Last | 97.49% | 25.76 | 44.88 / 0.88 / 54.48 | 0 / 7 / 1 |
+| 4, second | Prior | 55.59% | 25.76 | 46.56 / 45.36 / 0 | 0 / 0 / 7 |
+
+On passage 4, second seed, two changes to the penultimate group
+led to the same final primary code at the original position. Each
+changed 14 of its 15 residuals. One reading stopped at 25.76 seconds.
+The other reached 72.32 seconds. The primary code alone cannot
+identify the failure.
+
+#### Recovered speech and errors
+
+Qwen3-ASR 1.7B and Whisper large v3 assessed every marked recording.
+Of the 17 longer extensions, **15 cleared all sentence alerts**.
+Fast QC warned on 13 of these and failed two. None of the 15 added
+a new jointly unmatched character before the first alerted sentence.
+Neither recognizer found additional repeated sequences of six
+characters on any branch. The original four shipped refusals stand.
+
+| First section | Seconds | Character edits, Qwen / Whisper | Jointly unmatched | Sentence alerts |
+| --- | ---: | ---: | ---: | ---: |
+| Passage 4, second seed, shipped | 71.76 | 15 / 17 | 10 | 0 |
+| Original Metal | 25.76 | 183 / 180 | 176 | 7 |
+| Three branches clearing all seven alerts | 70.64–72.32 | 10–19 / 13–15 | 5–7 | 0 |
+| Passage 2, first seed, shipped | 76.16 | 11 / 13 | 8 | 0 |
+| Original Metal | 49.52 | 79 / 74 | 71 | 2 |
+| All six branches | 62.64–66.08 | 16–20 / 12–19 | 9–14 | 0 |
+
+The denominators are 274 and 283 normalized characters, respectively.
+One passage 4 continuation reached 71.12 seconds with 10 / 14 edits
+and three excess pauses. All six passage 2 continuations finished
+at least ten seconds earlier than 3.2.1 and had more Qwen edits.
+
+Feeding the recognizers only audio **after the original endpoint**
+reproduced all 17 sentence-alert outcomes. In the three passage 4
+recoveries, both recognizers matched 154–161 of the 174 alerted
+characters on every optimal alignment. On passage 2 they matched
+50–53 of 53. A follow-up included the eight preceding characters
+that both recognizers had deleted in the original. Five continuations
+matched seven of those eight on both tracks and one matched four.
+A sentence alert clearing can still leave a partial omission.
+
+The passage 4 branch that stayed at 25.76 seconds after changing
+the preceding group illustrates a scoring trap. The recognizers
+returned only 98 and 97 units. All 174 units in the alerted span
+remained jointly unmatched, yet zero positions were forced deletions
+on both tracks. Tied alignments can change the edit label without
+recovering speech.
+
+#### Pauses and voice continuity
+
+Every decoder stream first changed at the start of the selected
+group. Limited PCM first differed zero to 38 samples later.
+In marked PCM the first difference preceded the group by 64–103 ms.
+The eight distinct controls and 36 branches were free of clipping
+and nonfinite samples. Offline replay reproduced the click-event
+counts. In all 17 longer extensions the longest interior low-level
+intervals before and after limiting overlapped by at least 99.7%
+of their union. Six were already in the original prefix.
+The three failures had gaps of
+about 4.50, 2.52 and 2.02 seconds in decoder audio itself.
+
+We used four-second activity-based windows and two speaker verifiers.
+Every extension over four seconds had a final window entirely inside
+the added audio. Keep the shipped passage 3 end comparison unavailable
+at 9.75% activity, below the existing 10% requirement.
+
+- All three passage 4 recoveries scored lower than 3.2.1 on
+  start-to-end similarity with both ReDimNet and WeSpeaker. Their
+  endings scored higher on both against twelve same-voice openings
+  from other passages. Holding the Metal opening fixed split the two
+  verifiers on all three. This suggests a continuity concern.
+  It does not establish a speaker change.
+- Both verifiers scored start-to-end similarity lower on one of six
+  passage 2 branches. Both phoneme models counted fewer vowel events
+  in the four seconds after the old endpoint than before it on five
+  of six branches. The windows contain different words.
+- Two pitch trackers with an independent periodicity check supported
+  64 of 88 distinct windows. Median pitch fell 4.10–4.97 semitones
+  from opening to ending on the three passage 4 recoveries, compared
+  with 0.31 on 3.2.1. The original short Metal reading already fell
+  3.71 semitones. These exploratory measures cannot certify delivery,
+  pronunciation, speaker identity or a newly assembled join.
+
+#### A missed middle sentence
+
+Both recognizers flagged sentence 7 in the 80.24-second passage 4
+branch, including on the isolated extension. The independent
+five-head reading estimate nevertheless reached 100% and visited
+every sentence for at least three frames. Of 56 frames assigned to
+sentence 7, 44 fell wholly inside the longest quiet gap. Across the 251
+unflagged sentences the highest share with five heads was 28.6%.
+The other partial recovery, passage 3, second seed, missed sentence
+11 and had no sustained visit there.
+
+For all 17 longer branches the independent FP32 calculation agreed
+with the retained FP32 logits on the common prefix within 0.00015.
+There were 16 different primary draws **after** the intervention
+across 11 histories when replayed in FP32. Use the native captures
+for outcomes. The attention estimate only describes fixed histories.
+
+After observing the missed sentence, we counted 80 ms groups assigned
+to each sentence. We called a group active if at least one unmarked
+PCM16 sample reached the Fast QC silence floor. We also tried requiring
+at least one 10 ms RMS window to reach −50, −55 or −60 dBFS. The
+extremes below span all four measurements, one, five or nine attention
+heads and offsets of up to two frames in either direction.
+
+| Material | Flagged sentences | Maximum active groups per flagged sentence | Unflagged | Minimum active groups per unflagged sentence |
+| --- | ---: | ---: | ---: | ---: |
+| Eight first sections and 17 extensions | 24 | 13 | 251 | 28 |
+| Four previously studied second sections on three other texts | 3 | 0 | 33 | 35 |
+
+The observations reuse texts, voices and many identical prefixes.
+The labels come from automatic recognition. Short sentences and
+quiet speech could behave differently. No threshold follows.
+
+#### Next Korean check
+
+Test whether the reading estimate still distinguishes speech from
+silence on different voices, short sentences, quiet articulation
+and intentional pauses. Freeze the comparison before scoring.
+Include middle omissions and unfinished phrases alongside missing
+endings. Require word recovery, voice stability, natural pacing and
+clean joins before considering a change. Keep the 300-unit setting,
+RF-57, the repeatability requirement and every failed outcome.
+
+Private study `desktop-korean-native-dec20-01` binds both native
+predictor runs, all twelve optimized speech captures and their
+offline checks. No new whole-project gate or human listening verdict
+was collected. The original three gate errors remain open. The
+released CLI does not expose matched internal draws. This experiment
+cannot identify the first divergence from MLX.
 
 ## Evidence boundaries
 

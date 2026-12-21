@@ -16,6 +16,7 @@ sourceOfTruth:
   - scripts/qc/waveform_origin.py
   - scripts/qc/slew_feasibility.py
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
+  - Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift
   - scripts/ios_device.sh
   - scripts/ui_test.sh
   - config/orchestration-contract.json
@@ -203,8 +204,8 @@ the FP64 check differs. Keep the FP64 discrepancy and its stop caveat.
 A match does not establish which arithmetic operation caused a difference
 or establish listening quality.
 
-Use `--predictor-history` in place of `--talker-history` only when
-investigating a change to the predictor. It includes the Talker check
+Use `--predictor-history` in place of `--talker-history` to investigate
+the predictor or verify a continuation control. It includes the Talker check
 and retains both sets of Float32 hidden rows in memory. For each historical
 group, cross the two Talker KV paths with both predictor KV precisions.
 Hold code zero, seed and group index fixed. Call the isolated predictor
@@ -275,9 +276,46 @@ Fast QC and independent recognition separately. The private fixture
 adapter and [observed results](metal4-mlx-audio-comparison.md#mandarin-frame-11-intervention)
 are distinct from the regular reference CLI and release gates.
 
+### Test a Korean continuation at one of the last two groups
+
+Use only for a verified streaming Korean Built-in long-form section.
+Save the original refusal and all project and section outcomes. Start
+with the [predictor history](#independent-qwen3-calculation) check on
+the full original history. Require all 15 residuals for every group
+with the production KV settings. Keep every other precision result
+separate. Check the original primary draws and EOS before selecting
+any alternatives. Withhold the study if the controls disagree.
+
+1. Let `N` be the number of emitted groups, excluding EOS. Use one
+   new private schema 4 speech fixture per intervention. Supply one
+   original take and one `drawTrial` with `terminalDistance` equal to
+   1 or 2 and `step = N - terminalDistance`. The control must finish
+   within the 2,048 decisions including EOS. Do not set other trials.
+2. Freeze one to three other speech choices with positive mass at
+   that step. For the [December study](metal4-mlx-audio-comparison.md#native-korean-continuations)
+   take the three most probable alternatives after the production
+   filters, breaking ties by lower code. Exclude the original and EOS.
+   Report the original probability mass without rescaling. Build the
+   per-step keys and full-history digest with `qwen3_reading.draw_trial`
+   as above. Add the distance to that object. Keep fixture data private.
+3. Run the same optimized speech test as for Mandarin. Check the
+   receipt, completion hash, control codes, PCM, chunk ends and EOS
+   against the retained take. The test also compares a second unchanged
+   loop and independently recomputes all 15 residuals at the selected
+   position for the control and each branch. The alternative key applies
+   to the primary code at that step only. Every later decision uses
+   its original key and the new audio history. EOS remains available.
+4. Check `rawEOS` through the selected step against the control.
+   This is the unfiltered probability, including the stop query only
+   when `stopped` is true. Treat a cap as an incomplete reading.
+   Inspect decoder, limited and marked audio separately. Check the
+   sentence spans with both recognizers, repeats, voice continuity
+   and Fast QC. Preserve every failed or unavailable result. An extra
+   group does not demonstrate recovery of the ending or a clean join.
+
 ### Trace a warning before limiting
 
-Use the same private speech test. A schema 2 intervention retains the
+Use the same private speech test. A schema 2 or 4 intervention retains the
 control in `original-0.f32` and each branch in `branch-N.f32`. For Korean
 Design use schema 3, exactly three seeds with the same two distinct
 briefs per seed, one identical Korean text, streaming single takes and

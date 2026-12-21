@@ -18,11 +18,36 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Opening-frame comparison complete
+
+**R400-09 remains on hold after [step 2](reference/metal4-mlx-audio-comparison.md#paired-prefix-results).**
+Both attempts are spent. No candidate advances to step 3 or broad QC.
+Keep 3.2.1 public and 4.0.0 (37) unpublished. The unchanged production
+engine still has the Mandarin slowdown and Korean early stop.
+
+**Decision.** Local run `paired-prefix-dec21-01` at `2d612f39` recovered
+96/96 choices per engine. On both affected readings the frame 0 book 14
+split and the frame 1 primary split followed the random draw. The first
+score-sensitive residual on the Metal history occurred at frame 1, book 2
+for Mandarin and book 6 for Korean. The intact ending was sensitive from
+frame 0. Retain the registered sampler, caches and precision. Keep the
+crossed Korean CPU miss, frame 537, existing refusals and warnings open.
+
+**One next action if inference work resumes** — test a different question
+at the [Korean stop](reference/metal4-mlx-audio-comparison.md#korean-early-stops-on-retained-histories).
+On passage 4, seed 2, force the 322 emitted Metal groups through both
+Talkers. Require the original Metal stop to replay. Compare EOS support,
+probability and draw margins on that prefix and the corresponding released
+prefix at query 322. If both agree under the same draws, close the direct
+stopping-rule hypothesis. No new takes, detectors or seed search. This
+probe is pending. No product change without a causal result and RF-57.
+No phone, push, tag or release is needed for this comparison.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Shipped MLX reference recovered
 
-**R400-09 is ready for [step 2 of 4](reference/metal4-mlx-audio-comparison.md#2-find-the-first-consequential-difference)
-on the Mac.** Keep 3.2.1 public and 4.0.0 (37) unpublished. No engine
-change or parity claim. The production sources at `7a3606ac` still match
+The production sources at `7a3606ac` still match
 `28ee034a`. The [push checks](https://github.com/PowerBeef/Vocello/actions/runs/50745686661)
 passed on `7a3606ac` including CI required. Routing skipped the iOS SDK,
 website, macOS deterministic and ThreadSanitizer jobs.
@@ -33,22 +58,6 @@ All nine host replays matched the signed samples. The sampler observer
 preserved every compiled group, stop and chunk boundary. Keep the
 original errors and the separate refused seed. No further reference
 generation is needed for these histories.
-
-**Next action** — start at Mandarin frame 0. Compare prompt values,
-positions and Talker scores, then force the shared books 0–13. Recover
-each choice at book 14 on its own draw before applying a common draw.
-Check the embedding sum and the primary choice at frame 1. Repeat on
-Korean passage 4 and the intact ending of passage 1, both second seeds.
-Their first differing books were 14 and 11 respectively. Early divergence
-alone cannot explain lost words.
-
-Keep the [time and experiment limits](reference/metal4-mlx-audio-comparison.md#inference-engineering-under-r400-09).
-Stop if only random draws differ. A demonstrated error can advance to
-one RF-57 correction and one wider comparison. Defer QC expansion, training,
-automatic retries and streaming changes. Retain all release checks.
-No phone, push, tag or release is needed for step 2.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Korean word loss and French Clone endings
 

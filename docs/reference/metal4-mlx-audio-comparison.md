@@ -39,6 +39,11 @@ locates the Korean losses inside two words. The French rank changes
 disappeared on longer endings, with mixed changes in voice similarity.
 Keep the [German consonant controls](#german-compound-and-final-consonant).
 
+The [paired prefix comparison](#paired-prefix-results) recovered the
+first two frames on both engines. The first split on the two affected
+readings followed the random draw. Later score differences also changed
+choices, including on an intact ending. No correction qualified for step 3.
+
 There are three different questions. The released executable establishes
 which outcomes got worse on these inputs. Replaying fixed scores shows
 how the new engine can pick different codes. Tracing the codes shows
@@ -159,7 +164,7 @@ Embedding values still need comparison. MLX emitted four frames per
 chunk, while Metal started with four and continued with eight, with a
 short final chunk where needed. Align by codec frame.
 
-**Start the controlled comparison at frame 0.** Mandarin and Korean
+**The histories already diverged at frame 0.** Mandarin and Korean
 passage 4 each differed in only book 14 there. The intact control already
 differed in two books. By Mandarin frame 11 all 16 codes differed on
 these independent histories. The earlier [frame 11 intervention](#mandarin-frame-11-intervention)
@@ -222,6 +227,107 @@ near a boundary alone cannot justify a product change.
 | Primary token agrees, a residual differs | Force earlier books, compare predictor state and the next Talker input. |
 | Only the random streams differ | Retain Philox. Record no demonstrated calculation error and stop. A new seed cannot establish improved accuracy. |
 | A control cannot be reproduced | Withhold attribution. Use the single follow-up to resolve the specific gap or report it. |
+
+#### Paired prefix results
+
+**Stop the opening-frame investigation.** On December 21 the Mac
+comparison and its one follow-up exhausted the two attempts for this
+hypothesis. Neither established that an early calculation error caused
+the Mandarin slowdown or Korean omissions. Retain Philox, precision,
+filtering and stop rules. No candidate goes to step 3 or wider validation.
+
+We forced the recorded earlier codes from each engine in turn. For
+frames 0 and 1, each engine produced one Talker score row and 15
+predictor rows per frame. Its own scores and draws recovered **96/96
+choices per engine** across the three requests. Replaying the opposite
+history fixes the earlier codes even after a different choice. It
+cannot predict a free-running reading. EOS was ineligible at both steps.
+
+| Request | First split (frame, book) | Metal draw on Metal / MLX scores | MLX draw on Metal / MLX scores | First score-sensitive choice on the Metal history¹ |
+| --- | --- | --- | --- | --- |
+| Mandarin | 0, 14 | 1213 / 1213 | 812 / 812 | Frame 1, book 2, 315 → 346 |
+| Korean passage 4 | 0, 14 | 812 / 812 | 1213 / 1213 | Frame 1, book 6, 1699 → 1685 |
+| Korean passage 1, intact ending | 0, 11 | 248 / 1247 | 1247 / 1247 | Frame 0, book 11, 248 → 1247 |
+
+¹ Hold the Metal draw, ascending token order and inclusive top-k rule
+fixed. Codes are local identifiers within a book. Swapping the filter
+also left every choice in the two draw columns unchanged. The smallest
+distance to a cumulative probability boundary at the first split was
+0.01172, 0.00866 and 0.00120 respectively across the crossed conditions.
+At frame 1 **all three primary choices followed the draw** on both
+histories, including after substituting the entire first group.
+
+**What the controls ruled out at these positions**
+
+- Metal reproduced the saved prompt and trailing digests and first
+  logits exactly. MLX reproduced all 96 earlier observed score rows.
+  The two new MLX passes matched all three signed PCM controls including
+  the separate Korean second sections and joins. Position and causal
+  mask checks used the prompt length then a one-row cache advance.
+  The predictor started with two rows and advanced one position per book.
+- Against the independent dense calculation, Metal's maximum absolute
+  differences were below `7e-7` for the prompt and `2e-7` for feedback.
+  The sum of the 16 codec embeddings matched exactly on Metal.
+  Rounding after each addition reproduced the MLX BF16 sum and the
+  next text or pad addition exactly. No misplaced row was found.
+- Both paths suppressed EOS and reserved tokens, applied the Talker
+  repetition penalty once and scaled by temperature 0.9. The [tagged
+  MLX sampler](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Packages/VocelloQwen3Core/Sources/MLXAudioTTS/Models/Qwen3TTS/Qwen3TTSSampling.swift#L282-L305)
+  retains 50 entries. Metal also retains ties at rank 50. In the
+  offline crossover, neither original draw changed under a filter swap
+  on any of 192 Metal score rows. On MLX scores, 113 rows had extra
+  ties and 25 of 384 conditional choices changed. These counts include
+  shared prefixes and are not independent speech trials.
+
+**Where the scores mattered.** We substituted progressively longer
+recorded MLX prefixes inside the independent calculation and recomputed
+the remaining operations. The first affected location identifies a
+sensitive boundary. A prefix includes all earlier differences.
+
+- **Mandarin.** At frame 1, book 2, the choice stayed 315 through
+  the final predictor normalization. Substituting the MLX output
+  projection changed it to 346. On the released history, book 3
+  similarly changed 1319 → 1236. Rounding the independent projection
+  to BF16 alone reproduced neither change.
+- **Korean passage 4.** At frame 1, book 6, swapping prompt or
+  feedback values separately or together kept 1699. The first changed
+  choice appeared after Talker block 11 (zero-based), reversed after
+  block 12 and switched again later. The final MLX hidden state alone
+  yielded 1685. Substituting the predictor input projection restored
+  1699, then the attention residual in predictor layer 3 yielded
+  1685. The released history first differed at book 5. These reversals
+  do not isolate a faulty layer.
+- **Intact ending.** At frame 0, book 11, substituting the first
+  predictor attention residual changed 248 → 903. The next MLP
+  restored 248. Further changes ended at 1247. This sensitivity also
+  occurred without a missing ending.
+
+**Keep the exceptions.** Fresh Metal prefill and incremental frame 1
+agreed on both primary draws on all six histories. Fresh MLX prefill
+changed one crossed primary choice on the Mandarin Metal history with
+the Metal draw. On the same forced prefixes, fresh MLX predictor
+evaluation at the affected positions also differed from cached MLX.
+On the Metal histories the fresh choices were 315 and 1699 with the
+Metal draw. A fresh prefix changes the operation shapes as well as
+cache use. This alone cannot diagnose cache corruption.
+
+The independent FP16-rounded calculation recovered every original
+Metal choice. On the forced released Korean passage 4 history it
+missed frame 1, book 10 with the Metal draw (1191 versus 1185, CPU
+boundary distance `0.0000119`). Retain that miss separately from
+[frame 537](#3-native-sampling-and-precision) and the [Mandarin
+frame 11 intervention](#mandarin-frame-11-intervention). The comparison
+did not test query 322, establish perceptual parity or clear a warning.
+
+Private run `paired-prefix-dec21-01` on `2d612f39` binds 133 files
+(inventory SHA-256 prefix `fff34b01a395be68`). The optimized reference
+test ran as `mac-core-20261221-021754-WsgG9Jr0` in an isolated export.
+The diagnostic stored real predictor scores separately from the forced
+sampling inputs. The natural Metal replay matched the forced score rows
+on the original path. MLX captures `lp01` and `fp02` used the tagged
+CLI. A launcher name collision stopped `fp01` before model invocation.
+The six CLI calls took about 187 seconds combined, excluding builds.
+Local Xcode 27.3 differs from the 27.2 pin. No release receipt changed.
 
 ### 3. Test one correction
 

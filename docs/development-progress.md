@@ -18,6 +18,25 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Korean random draw comparison complete
+
+**R400-09 remains on hold.** Keep 3.2.1 public and 4.0.0 (37)
+unpublished. The [four-way comparison](reference/metal4-mlx-audio-comparison.md#korean-random-draw-crossover)
+on passage 4, second seed, reproduced both controls. Only Metal with
+its original draws stopped at query 322. Metal with MLX draws continued,
+as did MLX with either sequence. The three continuing runs ended at
+the diagnostic cap. No new audio or completion claim.
+
+**Decision.** Close this comparison. Keep the original seeds, Philox,
+precision, filters and stop rule. Neither the stream alone nor the
+engine alone explains this stop. Do not repeat the panel or expand QC.
+The Korean word loss and Mandarin slowdown remain open. Step 3 still
+needs a specific causal mechanism and RF-57 before any sample change.
+Reuse private run `ko-streams-dec21-01` at `00413851` for the four
+histories, including the two setup failures.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Korean stop comparison complete
 
 **R400-09 remains on hold.** On passage 4, second seed, both engines
@@ -31,16 +50,6 @@ unpublished. No change to inference, sampling or QC.
 **Decision.** Close the final stopping-rule hypothesis for this take.
 The earlier word loss and Mandarin slowdown remain open. Both step 2
 attempts are spent. No step 3 without a demonstrated mechanism and RF-57.
-
-**If further investigation is authorized**, isolate the effect of the
-random stream on this one reading. Let both engines choose their own
-codes through query 322 with the two existing draw sequences aligned
-by frame and codebook. Require both original controls to replay before
-interpreting the two swapped sequences. Stop at EOS or the cap. Record
-an inconclusive result if neither factor explains the split. No new
-seeds, forced continuation, new detector or wider panel.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Opening-frame comparison complete
 

@@ -45,7 +45,9 @@ readings followed the random draw. Later score differences also changed
 choices, including on an intact ending. No correction qualified for step 3.
 On [the same 322 Korean groups](#same-korean-stop-on-both-engines),
 both engines stopped. Both continued on the first 322 released groups.
-The missing speech remains unexplained upstream of that decision.
+When [both engines chose their own codes with exchanged random draws](#korean-random-draw-crossover),
+only Metal with its original draws stopped by query 322. The cause of
+the missing speech remains open.
 
 There are three different questions. The released executable establishes
 which outcomes got worse on these inputs. Replaying fixed scores shows
@@ -1722,6 +1724,63 @@ exited 78 before scoring because the raw model lacked the prepared
 tokenizer. The same executable succeeded with verified host-prepared
 inputs. Retain the setup error separately from product refusals.
 Local Xcode 27.3 differs from the 27.2 pin. No new audio was generated.
+
+### Korean random draw crossover
+
+**Only Metal with its original draws stopped by query 322.** On Korean
+passage 4, second seed, swapping the full sequence of random values
+changed Metal's result. Giving MLX the Metal sequence did not transfer
+the stop. This one request implicates the combination of scores and
+draws. It cannot establish a defect in either random generator.
+
+| Engine choosing the codes | Random draws | Filtered stop probability at query 322 | Next choice |
+| --- | --- | ---: | --- |
+| Metal | Metal | 94.53% | Stop |
+| Metal | MLX | 0.0021% | Continue |
+| MLX 3.2.1 | Metal | 0% | Continue |
+| MLX 3.2.1 | MLX | 0% | Continue |
+
+Each engine started from the same Built-in request with fresh caches
+and fed back its own codes. We aligned the random values by frame and
+codebook, keeping each engine's scores, filters and precision. Each run
+used 322 groups × 16 draws plus the next primary draw. None stopped
+earlier. Only that last primary decision counts at the cap. The three
+continuations leave later omissions and completion untested.
+We generated no audio and assessed no new wording or voice quality.
+
+**Controls.** Before exchanging streams, both replays recovered all
+5,152 original codes and the next primary choice. Metal passed its own
+reconstructed Philox draws through the same shader input as the MLX
+draws. Its replay matched all 323 saved primary score rows. The tagged
+MLX build checked every original key and uniform and compared its
+inverse cumulative calculation with native categorical sampling on
+all 5,153 rows of each run. The MLX control matched the compiled
+release history using the observed per-pass predictor.
+
+**Where the choices split.** With the same draws the engines matched
+through frame 0. On Metal draws the first difference came at frame 1,
+book 6 (1699 versus 1685). On MLX draws it came at frame 1, book 3
+(1300 versus 1393). Indices start at zero. Each pair lists the code
+selected by Metal first.
+Both results matched the [earlier forced calculation](#paired-prefix-results).
+Neither identifies the choice responsible for the lost words. Trying
+both final draws on each of the four final score rows preserved every
+stop or continue decision. Earlier feedback changed the outcome.
+
+**Decision.** Close the random-stream comparison. Keep Philox, the
+existing stop rule and the release hold. No seed change or inference
+correction qualifies from this result.
+
+Private run `ko-streams-dec21-01` on `00413851` binds 100 files
+(inventory SHA-256 prefix `b3395c68b2bb6d07`). The successful Metal
+control and swap ran as `mac-core-20261221-031140-vXHfvmyh` and
+`mac-core-20261221-031258-1o1ntpEw`. Together with the two isolated
+`v3.2.1` CLI invocations, execution took about 35 s excluding builds
+and setup. The first CLI build failed Swift isolation checks. The first
+Metal adapter used a flag rejected by the predictor before group 0.
+The corrected adapter kept the original flags and passed both streams
+through the seed fields. Preserve both setup failures. Local Xcode 27.3
+differs from the 27.2 pin.
 
 ### Where the readings ended
 

@@ -33,7 +33,8 @@ sourceOfTruth:
 # What changed in Mac speech between MLX and Metal 4
 
 The [production feedback review](#stage-a-decision) closed at stage A.
-Keep the [speech recovery plan](#inference-engineering-under-r400-09)
+The [rare primary choices](#rare-primary-choices) also failed to
+distinguish the regressions. Keep the [speech recovery plan](#inference-engineering-under-r400-09)
 on hold pending a specific new finding.
 
 **Keep the desktop release on hold.** When we [exchanged earlier audio groups](#exchanging-earlier-audio-groups),
@@ -118,6 +119,81 @@ The evidence does not justify replacing Philox, forcing a continuation,
 matching MLX's cutoff, increasing weight precision or changing text layout.
 The [published limits](qwen3-tts-weights-and-limits.md#how-much-the-published-results-cover)
 also give no basis to waive a paired loss.
+
+## Rare primary choices
+
+**December 21 · Priority 1 closed.** Keep the sampler unchanged. Two
+unusually unlikely speech codes affected individual readings. The
+pattern did not repeat at the other Korean endings. On matched audio
+histories Metal did not consistently assign more probability than MLX
+to these choices. No correction advances.
+
+We fixed the comparison before counting, after seeing the two examples.
+A rare choice here means a Talker speech code with filtered probability
+at most 0.1%. For each emitted group, sum the probability of all such
+codes and divide by the probability of speech. The sum across the
+recorded positions gives the expected count given those opportunities.
+This accounts for different lengths and excludes the terminal query.
+The 15 residual choices per group are outside this question.
+
+| Original Metal recordings | Groups | Rare choices | Expected count | In the 12-group windows |
+| --- | ---: | ---: | ---: | ---: |
+| Mandarin slow draw | 404 | 1 | 1.33 | 1/12 |
+| Three other Mandarin draws | 320 | 0 | 0.71 | 0/36 |
+| Five Korean first sections with ending alerts | 2,696 | 8 | 10.03 | 1/60 |
+| Three Korean first sections without ending alerts | 2,850 | 17 | 10.43 | 0/36 |
+
+The windows cover the first 0.96 seconds of Mandarin and the last
+0.96 seconds of each Korean first section. Removing Mandarin frame 11
+and Korean passage 4 frame 321 leaves **zero rare choices in the other
+142 window positions**. The [other new Korean omission](#first-missing-words-against-shipped-321)
+lost 24 whole words after a final primary ranked second at 24.19%.
+Each Korean control had five or six rare choices earlier in the reading.
+
+The sensitivity checks were mixed. With the two examples removed, the
+five alerted Korean sections had one choice at or below 0.01% and three
+ranked below the top 20. The three controls had zero and one respectively.
+None occurred in those ending windows. The slow Mandarin reading had
+one more choice outside the top 20, also outside the window. There
+is no second slow Mandarin example here to confirm the association.
+
+**Same history, different engines.** We compared the probability
+assigned to the original Metal code and then applied the same random
+value to both distributions. These are conditional calculations on
+the [saved prefixes](#exchanging-earlier-audio-groups).
+
+| Position | Metal probability and rank | MLX probability and rank | MLX with the Metal draw |
+| --- | ---: | ---: | --- |
+| Mandarin 11 | 0.000662%, 33 | 0.000720%, 31 | Chose rank 7 instead |
+| Korean 321 | 0.01047%, 25 | 0.01089%, 25 | Chose the same code |
+
+The mean probability of any rare code given speech was 0.3453% on
+Metal and 0.3458% on MLX over 23 distinct Mandarin positions. Across
+429 Korean positions it was 0.3834% and 0.3866%. These cover queries
+0–11 or 0–215 on two histories per language, plus the [matched Korean
+query at 321](#mlx-predictor-on-the-last-korean-group). We counted shared
+prefixes once and excluded two Korean queries where a tie involving
+EOS made the MLX speech probability uncertain. Restricting the comparison
+to 18 Mandarin and 321 Korean rows with known cutoff membership kept
+the same direction. Both alternative definitions (0.01% and rank
+outside the top 20) gave slightly higher mean mass on Metal for both
+languages. The direction depends on the definition.
+
+Separately, the saved original Metal and MLX paths each covered 72
+Mandarin groups, 322 on Korean passage 4 and 258 on passage 1. Their
+rare counts were 1 versus 0, 1 versus 1 and 1 versus 0 respectively. These are partial
+readings with different histories. The [eight selected Korean projects](#korean-first-sections-on-shipped-321)
+include only Metal deliveries. Four shipped refusals still stand.
+Positions within one reading are dependent. These data cannot establish
+relative failure rates, perceptual parity or the safety of suppressing codes.
+
+Private `primary-risk-dec21-01` at `c3a52832` binds 123 input files
+(inventory SHA-256 prefix `e7e4e530a6bb6315`). The recorded Metal draws
+reproduced all 6,270 primary choices and 12 stops. An independent sort
+and probability calculation verified the counts. The first MLX check
+stopped on an EOS tie. The second recorded all such ties for exclusion
+and verified reconstruction against 36 saved processed score rows.
+No new audio, QC gate, model run or product change.
 
 ## Inference engineering under R400-09
 

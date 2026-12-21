@@ -18,6 +18,25 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Rare sampling choices compared
+
+**Close [Priority 1](reference/metal4-mlx-audio-comparison.md#rare-primary-choices)
+and leave sampling unchanged.** On `c3a52832` the saved score review
+reproduced 6,270 Metal speech choices and 12 stops. After excluding
+the two known examples, no other choice at or below 0.1% occurred in
+the 142 remaining Mandarin opening and Korean ending positions.
+The other new Korean omission ended on a rank-two primary. Metal
+and MLX assigned similar probability to rare choices on the same
+histories. Keep private `primary-risk-dec21-01`, including the first
+tie check and the corrected comparison. No new generation or patch.
+
+Keep 3.2.1 public and 4.0.0 (37) on hold. The two regressions remain
+open. Do not start a sampler trial. Reopen [R400-09 stage B](reference/metal4-mlx-audio-comparison.md#recovery-sequence)
+only for new evidence of a specific incorrect operation, its first
+affected query and a predicted speech improvement. No phone needed.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Mac production feedback review closed
 
 **Stop at [recovery stage A](reference/metal4-mlx-audio-comparison.md#stage-a-decision).**
@@ -35,8 +54,6 @@ The Korean omission and Mandarin slowdown still block qualification.
 **Reopen only if new evidence identifies a different faulty operation,
 its first affected query and a predicted speech improvement.** Do not
 repeat the handoff review, expand QC or start device work.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Qwen weights and inference limits
 

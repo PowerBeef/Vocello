@@ -18,6 +18,26 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · MLX reproduced the failing Korean group
+
+**R400-09 stays on hold.** Keep 3.2.1 public and 4.0.0 (37)
+unpublished. On the [first 321 Metal groups](reference/metal4-mlx-audio-comparison.md#mlx-predictor-on-the-last-korean-group)
+with Metal draws, the tagged MLX Talker independently selected the
+same primary. The MLX predictor matched all 15 residuals and the
+Talker stopped at query 322. With the same forced primary and MLX
+residual draws, all 15 changed and both terminal draws continued.
+Both engines also continued on the three alternative primaries,
+despite residual differences.
+
+**Decision.** Close the final-group hypothesis. No predictor or
+sampling correction qualified. Reuse private run `ko-mlx-final-dec21-01`
+at `ef2ef5fd`. Preserve the failed rounded-cache check. The earlier
+path divergence, Korean omissions and Mandarin slowdown remain open.
+Keep QC frozen. Step 3 still requires a causal implementation discrepancy,
+RF-57 and a passing noise floor before any sample change.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Korean final group isolated
 
 **R400-09 stays on hold.** Keep 3.2.1 public and 4.0.0 (37)
@@ -33,8 +53,6 @@ predictor comparison and reuse private run `ko-feedback-dec21-01` at
 `8f265be1`. Keep the current engine and QC. Step 3 needs a specific
 implementation discrepancy linked to the speech outcome, RF-57 and
 a passing noise floor. The Korean loss and Mandarin slowdown remain open.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Korean sentence boundary compared
 

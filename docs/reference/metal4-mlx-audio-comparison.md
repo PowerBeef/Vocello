@@ -56,8 +56,9 @@ histories](#korean-progress-on-four-histories), only the failing path
 ended before sustained attention reached sentence five. Its stop
 probability rose sharply before the sampling filters were applied.
 In the [final group replay](#korean-final-group-feedback), the 15
-residual codes carried most of that increase. We have no evidence
-that Metal summed the wrong embeddings.
+residual codes carried most of that increase. Given the first 321
+Metal groups and the same draws, the [tagged MLX predictor](#mlx-predictor-on-the-last-korean-group)
+reproduced the entire last group and MLX stopped too.
 
 There are three different questions. The released executable establishes
 which outcomes got worse on these inputs. Replaying fixed scores shows
@@ -2095,6 +2096,69 @@ binds 36 files (inventory SHA-256 prefix `9b1d1e15c17666b4`). The
 initial input check expected a flag where the trace stores 323 replay
 rows. The corrected check verified all of them before model execution.
 No speech was generated and no earlier quality verdict changed.
+
+### MLX predictor on the last Korean group
+
+**MLX reproduced all 15 residuals and stopped.** The [earlier
+replay](#same-korean-stop-on-both-engines) supplied 322 complete
+groups. This time the tagged 3.2.1 CLI received only groups 0–320 of
+the failing Korean passage 4, second seed. Its own Talker computed
+the hidden state. We supplied the failing primary code at frame 321
+and the 15 recorded Metal draws. The predictor computed each residual
+from the preceding choices. We fed the compiled sum back into the
+Talker and left query 322 free.
+
+| On the failing prefix with Metal draws | Metal 4 | MLX 3.2.1 replay |
+| --- | ---: | ---: |
+| Rank of the primary at 321 | 25 | 25 |
+| Filtered probability of that primary | 0.01047% | 0.01089% |
+| Residuals matching the original Metal group | 15/15 | 15/15 |
+| Raw stop probability at 322 | 92.12% | 93.15% |
+| Filtered stop probability at 322 | 94.53% | 95.35% |
+| Decision | Stop | Stop |
+
+We also recorded the primary MLX would have drawn **before forcing
+it**. The same Metal draw selected that exact primary on MLX scores.
+The draw was only 0.0000151 from the nearer cumulative probability
+boundary on MLX. All 15 residual draws cleared their respective
+boundaries by at least 0.00526. MLX's raw and filtered scores at
+322 matched the earlier replay with all 322 groups supplied.
+
+**Changing only the residual draws changed the outcome.** With the
+same Metal history, forced primary and MLX hidden state, the original
+MLX random keys produced 15 different residuals. Raw stop probability
+fell to 0.0561% and filtered probability to 0.0739%. Both final draws
+continued on that group and both stopped on the matched group. The
+MLX primary draw would also have selected a different primary if left
+free. This is a controlled comparison on Metal's history. The released
+recording followed its own history and lasted 897 groups.
+
+**Limits of the match.** On the [three saved alternative primaries](#korean-final-group-feedback),
+both engines continued at 322 with the same Metal draws. The first
+different residual was book 2, 2 and 1 respectively in descending
+primary probability order. Later books already had different input
+codes. Each engine computed its own Talker state. The failing group
+and stop can arise on both implementations. Why the paths diverged
+earlier and whether one engine is more prone to omissions remain open.
+
+**Checks.** Six isolated optimized CLI invocations took about 25 s
+combined, excluding the build. The released control recovered its
+recorded group, next choice and scores. The compiled frame used the
+tag's categorical sampler for native keys. For Metal draws a local
+adapter supplied the recorded Float32 value at the inverse CDF after
+the original filtering. The separate per-pass path agreed on all
+90 residuals and all six embedding sums. An independent calculation
+verified the draws on 102 score rows, including the unforced primary
+and next query in each run. No alternative was decoded to speech.
+
+Private run `ko-mlx-final-dec21-01` at `ef2ef5fd` binds 41 files
+(inventory SHA-256 prefix `99643694def70c43`). The source check
+bound the four adapter changes against `v3.2.1` (`1d0cd995`),
+17 app pins, 15 package pins and the earlier MLX shader bundle.
+The build used Xcode 27.3 with historical warnings. The pin is 27.2.
+Keep the failed rounded-cache sensitivity comparison separate.
+Close this final-group hypothesis. Keep the predictor, sampling and
+stop policy unchanged.
 
 ### Where the readings ended
 

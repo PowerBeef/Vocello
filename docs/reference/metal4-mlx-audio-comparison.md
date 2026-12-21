@@ -93,11 +93,13 @@ The times identify recordings. They are not duration targets.
    and their parent receipts. Use a new private run directory.
    Keep the signed CLI PCM and the original optimized Metal PCM as
    separate controls. Passage 4's other seed was refused on 3.2.1.
-2. Use a read-only export of `v3.2.1` (`1d0cd995`) as input to an
-   isolated, opt-in Mac test. Start from the [tagged replay test](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3TalkerReplayDiagnosticTests.swift).
-   Adapt the repository's [native test route](../../scripts/macos_test.sh)
-   for the historical package. The current runtime lane loads only the
-   compatibility facade. Keep the test adapter separate from the export.
+2. Keep an untouched export of `v3.2.1` (`1d0cd995`) for the baseline.
+   Use the [tagged CLI build](https://github.com/PowerBeef/Vocello/blob/v3.2.1/scripts/build.sh)
+   with `cli-optimized` in both the baseline and a separate diagnostic
+   copy. Adapt the [tagged replay test](https://github.com/PowerBeef/Vocello/blob/v3.2.1/Packages/VocelloQwen3Core/Tests/Qwen3RuntimeTests/Qwen3TalkerReplayDiagnosticTests.swift)
+   in that copy only. The CLI preserves host request preparation, streaming,
+   marking and long-form assembly. The current runtime lane loads only the
+   compatibility facade.
    Use the host lock, Release settings, isolated scratch space and the
    matching MLX Metal resource bundle. Keep the checkout on main.
    Leave product targets, dependency pins and CI untouched.
@@ -126,6 +128,56 @@ The times identify recordings. They are not duration targets.
    On observer drift use the unobserved codes for forced replay and
    withhold the observer scores. If the compiled control itself differs,
    stop attribution to 3.2.1. Report the first failed identity check.
+
+#### Recovered reference on December 21
+
+**All nine replays matched the signed 3.2.1 PCM.** On the Mac, each
+request ran once on the unchanged tag, once with compiled codec capture
+and once with the sampler observer. Each pass matched all 3,521,280
+selected samples at 24 kHz. Both Korean projects also matched their
+second sections and joins separately. The other seed's refusal stands.
+The nine CLI invocations took about 4½ minutes in total, excluding builds.
+
+| Built-in request | MLX → Metal frames | MLX terminal query (one-based) | First different book in frame 0 | First different primary frame |
+| --- | ---: | ---: | ---: | ---: |
+| Mandarin slowdown | 82 → 404 | 83 | 14 | 1 |
+| Korean passage 4, early stop | 897 → 322 | 898 | 14 | 1 |
+| Korean passage 1, intact ending | 855 → 854 | 856 | 11 | 1 |
+
+Frames and books start at zero. Book 0 is the Talker. Each MLX trace
+ended on EOS below 2,048 decisions. The terminal query contributed no
+audio. The observer switched all 1,837 decisions from the compiled frame
+function to per-pass sampling. It preserved all 1,834 groups of 16 codes,
+three stops and 460 chunk ends. Keep the compiled sequences as controls.
+The observer's scores describe the observed path. Matching choices alone
+cannot prove bit-identical compiled scores.
+
+The chat token digests, prompt lengths and text layouts matched the
+retained Metal traces. Mandarin used 29 prompt rows and a pad row.
+Korean used 10 prompt rows with 278 and 256 trailing rows respectively.
+Embedding values still need comparison. MLX emitted four frames per
+chunk, while Metal started with four and continued with eight, with a
+short final chunk where needed. Align by codec frame.
+
+**Start the controlled comparison at frame 0.** Mandarin and Korean
+passage 4 each differed in only book 14 there. The intact control already
+differed in two books. By Mandarin frame 11 all 16 codes differed on
+these independent histories. The earlier [frame 11 intervention](#mandarin-frame-11-intervention)
+remains evidence about that Metal history. It cannot locate the first
+cross-engine cause. Equal seeds still give different random streams.
+
+Private run `mlx-reference-dec21-01` verified 3,934 entries across eight
+input inventories before and after replay. The new inventory covers
+117 files (SHA-256 prefix `09d9e9428a7f9648`). It binds both builds, the two-file
+diagnostic change, the three sets of outputs and the resumption notes.
+Use `codec01` for emitted histories and `observe01` for keys and choices.
+Scores cover frames 0, 1, 11, the final emission and the terminal query.
+The build receipts identify the enclosing checkout `7a3606ac`. Source
+verification independently bound the tag, 17 app pins and 15 package
+pins. The builds used Xcode 27.3 with historical compiler warnings
+and the same MLX shader bundle. The project pins 27.2. This establishes
+a reference for three requests only. Metal parity and release qualification
+remain open.
 
 ### 2. Find the first consequential difference
 

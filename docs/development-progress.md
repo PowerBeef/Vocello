@@ -18,41 +18,42 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
-### December 21, 2026 · Compare inference with shipped 3.2.1
+### December 21, 2026 · Shipped MLX reference recovered
 
-**R400-09 is at [step 1 of 4](reference/metal4-mlx-audio-comparison.md#inference-engineering-under-r400-09).
-No replay attempts yet.** Keep 4.0.0 (37) unpublished. Work on the Mac.
-The production engine at `8f3790aa` is unchanged from `28ee034a`.
-The 23 intervening commits improved diagnosis without correcting speech.
+**R400-09 is ready for [step 2 of 4](reference/metal4-mlx-audio-comparison.md#2-find-the-first-consequential-difference)
+on the Mac.** Keep 3.2.1 public and 4.0.0 (37) unpublished. No engine
+change or parity claim. The production sources at `7a3606ac` still match
+`28ee034a`. The [push checks](https://github.com/PowerBeef/Vocello/actions/runs/50745686661)
+passed on `7a3606ac` including CI required. Routing skipped the iOS SDK,
+website, macOS deterministic and ThreadSanitizer jobs.
 
-**Next action** — recover the tagged `Qwen3TalkerReplayDiagnosticTests`
-in an isolated Release test and reproduce the 6.56 s Mandarin control
-from the signed CLI. Check conditioning and the capture limit first.
-The tagged package's 15 pins matched local checkouts. No historical
-build or audio match has been verified in this step.
+**Step 1 passed.** Reuse the [three signed controls and traces](reference/metal4-mlx-audio-comparison.md#recovered-reference-on-december-21)
+in private run `mlx-reference-dec21-01`. Check its inventory before use.
+All nine host replays matched the signed samples. The sampler observer
+preserved every compiled group, stop and chunk boundary. Keep the
+original errors and the separate refused seed. No further reference
+generation is needed for these histories.
 
-1. Reproduce the compiled reference on the Mandarin slowdown and
-   Korean first sections 4 and 1, both second seeds. Preserve the
-   recorded refusals. Use the original requests without substitutions.
-2. Force identical prefixes and compare the same draws through the
-   Talker, all 15 predictor passes and the feedback into the next step.
-3. Test a single correction only after isolating a discrepancy and
-   meeting RF-57. Stop if there is no credible fix.
-4. Run the existing wider comparison once for a surviving candidate.
-   Keep all Mac release checks and later physical iPhone gates.
+**Next action** — start at Mandarin frame 0. Compare prompt values,
+positions and Talker scores, then force the shared books 0–13. Recover
+each choice at book 14 on its own draw before applying a common draw.
+Check the embedding sum and the primary choice at frame 1. Repeat on
+Korean passage 4 and the intact ending of passage 1, both second seeds.
+Their first differing books were 14 and 11 respectively. Early divergence
+alone cannot explain lost words.
 
-Budget 30–60 minutes of tests for the first comparison. Allow at
-most two experiments per hypothesis. Record the decision and one
-next action here. Defer new detectors, exploratory panels, training,
-automatic retries and streaming work. The earlier checklists below
-are history. No phone, push, tag or release is needed now.
+Keep the [time and experiment limits](reference/metal4-mlx-audio-comparison.md#inference-engineering-under-r400-09).
+Stop if only random draws differ. A demonstrated error can advance to
+one RF-57 correction and one wider comparison. Defer QC expansion, training,
+automatic retries and streaming changes. Retain all release checks.
+No phone, push, tag or release is needed for step 2.
 
 ## Earlier checkpoints
 
 ### December 21, 2026 · Korean word loss and French Clone endings
 
 **R400-09 remains open.** Keep stable 3.2.1 and unpublished 4.0.0 (37).
-`ad66dff8` is the last pushed checkpoint. All three Mac investigations
+`ad66dff8` was the previous pushed checkpoint. All three Mac investigations
 used retained synthetic audio. [Results and controls](reference/metal4-mlx-audio-comparison.md#korean-word-loss-and-french-clone-endings)
 are bound to `e0fafacb` with offline helpers at `a9cb48a5`. No change
 to production code, model weights, sampling, limits or Fast QC.

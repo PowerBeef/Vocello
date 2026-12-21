@@ -83,6 +83,51 @@ extension Metal4HostIntegrationTests {
         XCTAssertEqual(trial.sampling(at: 3, original: base, alternative: other), base)
     }
 
+    func testKoreanContinuationBindsOnlyTheLastTwoLongFormGroups() throws {
+        typealias Trial = SpeechTrace.DrawTrial
+        let codes = (1 ... 4).map { [Int32](repeating: Int32($0), count: 16) }
+        let digest = SpeechTrace.digest(codes.flatMap { $0 })
+        func plan(
+            step: Int = 3, distance: Int? = 1, version: Int = 4, language: String = "korean",
+            streaming: Bool = true, longForm: Bool = true, waveform: Bool = false, copies: Int = 1
+        ) -> SpeechTrace.Plan {
+            let input = SpeechTrace.Input(
+                text: "fixture", language: language, speaker: "fixture", seed: 1,
+                streaming: streaming, longForm: longForm
+            )
+            let trial = Trial(
+                step: step, original: codes.indices.contains(step) ? codes[step][0] : 1, controlDigest: digest,
+                alternatives: [.init(code: 8, key: 2)], terminalDistance: distance
+            )
+            return .init(
+                schemaVersion: version, takes: Array(repeating: input, count: copies),
+                sibilanceTrial: waveform, drawTrial: trial
+            )
+        }
+        for valid in [plan(), plan(step: 2, distance: 2)] {
+            XCTAssertTrue(valid.supportsCapture)
+            let trial = try XCTUnwrap(valid.drawTrial)
+            XCTAssertTrue(trial.matches(codes))
+            var changed = codes
+            changed[0][15] += 1
+            XCTAssertFalse(trial.matches(changed))
+        }
+        for invalid in [
+            plan(distance: nil), plan(distance: 0), plan(distance: 3), plan(version: 2),
+            plan(language: "chinese", longForm: false), plan(version: 2, language: "chinese", longForm: false),
+            plan(streaming: false), plan(longForm: false), plan(waveform: true), plan(copies: 2)
+        ] {
+            XCTAssertFalse(invalid.supportsCapture)
+        }
+        XCTAssertFalse(try XCTUnwrap(plan(step: 2, distance: 1).drawTrial).matches(codes))
+        XCTAssertFalse(try XCTUnwrap(plan(step: 3, distance: 2).drawTrial).matches(codes))
+        // The stop decision itself needs a slot inside the generation budget.
+        for distance in 1 ... 2 {
+            XCTAssertTrue(plan(step: 2_047 - distance, distance: distance).supportsCapture)
+            XCTAssertFalse(plan(step: 2_048 - distance, distance: distance).supportsCapture)
+        }
+    }
+
     func testDesignTraceRequiresMatchedKoreanPairsAndSeparateSchema() {
         func take(_ seed: UInt64, _ brief: String?, language: String = "korean", text: String = "fixture",
                   speaker: String = "", streaming: Bool = true, long: Bool = false) -> SpeechTrace.Input {
@@ -223,7 +268,8 @@ enum SpeechTrace {
 
         var supportsTrial: Bool {
             guard let drawTrial else { return schemaVersion == 1 }
-            return schemaVersion == 2 && sibilanceTrial != true && takes.count == 1 && drawTrial.supports(takes[0])
+            return sibilanceTrial != true && takes.count == 1
+                && drawTrial.supports(takes[0], schemaVersion: schemaVersion)
         }
     }
 
@@ -240,9 +286,21 @@ enum SpeechTrace {
         let controlDigest: Data
         let alternatives: [Alternative]
 
-        func supports(_ input: Input) -> Bool {
-            input.language == "chinese" && input.streaming && !input.longForm
-                && (2 ..< 2_048).contains(step) && (0 ..< 2_048).contains(original)
+        // Only schema 4 may vary a Korean group. Distance 1 is the final emitted group.
+        var terminalDistance: Int?
+
+        func supports(_ input: Input, schemaVersion: Int) -> Bool {
+            guard input.streaming, input.hasSupportedContext, (2 ..< 2_048).contains(step) else { return false }
+            switch schemaVersion {
+            case 2:
+                guard input.language == "chinese", terminalDistance == nil else { return false }
+            case 4:
+                guard input.language == "korean", let terminalDistance, (1 ... 2).contains(terminalDistance),
+                      step + terminalDistance < 2_048 else { return false }
+            default:
+                return false
+            }
+            return (0 ..< 2_048).contains(original)
                 && controlDigest.count == 32 && (1 ... 3).contains(alternatives.count)
                 && Set(alternatives.map(\.code)).count == alternatives.count
                 && Set(alternatives.map(\.key)).count == alternatives.count
@@ -263,7 +321,9 @@ enum SpeechTrace {
         }
 
         func matches(_ codes: [[Int32]]) -> Bool {
-            codes.indices.contains(step) && codes[step].first == original
+            guard codes.indices.contains(step) else { return false }
+            if let terminalDistance, codes.count - step != terminalDistance { return false }
+            return codes[step].first == original
                 && SpeechTrace.digest(codes.flatMap { $0 }) == controlDigest
         }
     }
@@ -272,6 +332,7 @@ enum SpeechTrace {
         let codes: [[Int32]]
         let stopped: Bool
         let frameEnds: [Int]
+        var rawEOS: [Float]?
     }
 
     static func continueSpeech(
@@ -290,6 +351,7 @@ enum SpeechTrace {
         } else { .linear }
 
         var codes: [[Int32]] = []
+        var rawEOS: [Float]? = trial.terminalDistance == nil ? nil : []
         var stopped = false
         for index in 0 ..< request.maxNewTokens {
             try Task.checkCancellation()
@@ -302,6 +364,13 @@ enum SpeechTrace {
                 subtalkerSampling: request.subtalkerSampling, stepIndex: index,
                 allowsEOS: index >= request.minimumFramesBeforeEOS
             )
+            if trial.terminalDistance != nil {
+                // The alternative changes the draw, never the distribution used to draw it.
+                guard !frame.didSuppressEOS, (0 ... 1).contains(frame.eosProbability),
+                      index > trial.step || frame.eosProbability == control.eos[index]
+                else { throw Failure.invalidReplay }
+                rawEOS?.append(frame.eosProbability)
+            }
             if frame.isEOS {
                 stopped = true
                 break
@@ -314,7 +383,7 @@ enum SpeechTrace {
         guard codes.indices.contains(trial.step), codes[trial.step].first == alternative.code
         else { throw Failure.invalidReplay }
         let ends = Array(stride(from: request.firstChunkFrames, to: codes.count, by: request.laterChunkFrames))
-        return Continuation(codes: codes, stopped: stopped, frameEnds: ends + [codes.count])
+        return Continuation(codes: codes, stopped: stopped, frameEnds: ends + [codes.count], rawEOS: rawEOS)
     }
 
     // Offline only. The zero-phase filter sees samples on both sides of a decoder
@@ -517,8 +586,9 @@ private extension Metal4SpeechEngineActor {
                   req.talkerSampling.seed == spec.seed, req.text == spec.text, !req.applyWatermark,
                   req.textConditioningMode == (spec.longForm ? .streamingTrailingText : .fullTextNonStreaming)
             else { throw SpeechTrace.Failure.invalidFixture }
-            let (trace, original, metrics, prompt) = try speechTraceRow(
-                index, synth: synth, tokenizer: tokenizer, request: req, folder: folder
+            let (trace, original, metrics, prompt, hidden) = try speechTraceRow(
+                index, synth: synth, tokenizer: tokenizer, request: req, folder: folder,
+                predictorStep: plan.schemaVersion == 4 ? plan.drawTrial?.step : nil
             )
             let raw = folder.appendingPathComponent("decoder-\(index).wav")
             let staged = folder.appendingPathComponent("marked-\(index).wav")
@@ -532,7 +602,8 @@ private extension Metal4SpeechEngineActor {
             guard applied else { throw SpeechTrace.Failure.invalidCapture }
             if let trial = plan.drawTrial {
                 try await recordContinuations(
-                    trial, trace: trace, prompt: prompt, request: req, synth: synth, config: config, folder: folder
+                    trial, trace: trace, prompt: prompt, request: req, synth: synth, config: config, folder: folder,
+                    predictorInput: hidden
                 )
             }
             if plan.mode == .design {
@@ -566,20 +637,33 @@ private extension Metal4SpeechEngineActor {
     func recordContinuations(
         _ trial: SpeechTrace.DrawTrial, trace: SpeechTrace.Trace, prompt: Metal4Qwen3PromptInputs,
         request: Metal4Qwen3Synthesizer.SynthesisRequest, synth: Metal4Qwen3Synthesizer,
-        config: AudioMarkingConfiguration, folder: URL
+        config: AudioMarkingConfiguration, folder: URL, predictorInput: [Float]?
     ) async throws {
         // The explicit loop must also match the synthesizer after the chosen step, including EOS.
         let control = try SpeechTrace.continueSpeech(
             trial, alternative: .init(code: trial.original, key: request.talkerSampling.seed),
             control: trace, prompt: prompt, request: request, talker: synth.talker
         )
-        guard control.stopped, control.codes == trace.codes, control.frameEnds == trace.frameEnds else {
+        guard control.stopped, control.codes == trace.codes, control.frameEnds == trace.frameEnds,
+              trial.terminalDistance == nil || control.rawEOS == trace.eos else {
             throw SpeechTrace.Failure.invalidReplay
         }
+        // Independently replay the predictor at the unchanged hidden state. All 15 residuals
+        // must agree with the integrated generation loop before we decode any altered audio.
+        func verifyPredictor(_ group: [Int32]) throws {
+            guard trial.terminalDistance != nil else { return }
+            guard let predictorInput, let first = group.first else { throw SpeechTrace.Failure.invalidFixture }
+            let residuals = try synth.talker.runCodePredictor(
+                talkerHidden: predictorInput, code0: first, sampling: request.subtalkerSampling, stepIndex: trial.step
+            )
+            guard residuals.elementsEqual(group.dropFirst()) else { throw SpeechTrace.Failure.invalidReplay }
+        }
+        try verifyPredictor(control.codes[trial.step])
         for (slot, alternative) in trial.alternatives.enumerated() {
             let branch = try SpeechTrace.continueSpeech(
                 trial, alternative: alternative, control: trace, prompt: prompt, request: request, talker: synth.talker
             )
+            try verifyPredictor(branch.codes[trial.step])
             let samples = try SpeechTrace.replay(branch.codes, through: synth.mimiDecoder, ends: branch.frameEnds)
             guard samples.count == branch.codes.count * 1_920, samples.allSatisfy(\.isFinite)
             else { throw SpeechTrace.Failure.invalidReplay }
@@ -642,8 +726,8 @@ private extension Metal4SpeechEngineActor {
 
     func speechTraceRow(
         _ index: Int, synth: Metal4Qwen3Synthesizer, tokenizer: Metal4TokenizerLoader.Loaded,
-        request: Metal4Qwen3Synthesizer.SynthesisRequest, folder: URL
-    ) throws -> (SpeechTrace.Trace, [Float], PCM16StreamLimiter.Metrics, Metal4Qwen3PromptInputs) {
+        request: Metal4Qwen3Synthesizer.SynthesisRequest, folder: URL, predictorStep: Int?
+    ) throws -> (SpeechTrace.Trace, [Float], PCM16StreamLimiter.Metrics, Metal4Qwen3PromptInputs, [Float]?) {
         let promptBox = Mutex<Metal4Qwen3PromptInputs?>(nil)
         let chunks = Mutex<[(Int, Int)]>([])
         let observer = Metal4Qwen3Synthesizer.SynthesisObserver(
@@ -680,9 +764,12 @@ private extension Metal4SpeechEngineActor {
         let delta = zip(original, replay).lazy.map { abs($0.0 - $0.1) }.max() ?? 0
         let metrics = try SpeechTrace.writePCM(original, counts: counts, to: folder.appendingPathComponent("decoder-\(index).wav"))
         try SpeechTrace.writePCM(replay, counts: counts, to: folder.appendingPathComponent("replay-\(index).wav"))
+        var predictorInput: [Float]?
         let (logits, steps) = try SpeechTrace.teacher(
             result.codes, prompt: prompt, talker: synth.talker, window: request.kvWindow
-        )
+        ) { step, _, hidden in
+            if predictorStep == step { predictorInput = hidden }
+        }
         let trace = SpeechTrace.Trace(
             index: index, promptRows: prompt.seqLen, targetTokens: prompt.targetTokenCount,
             chatTokens: chatIDs.count,
@@ -695,6 +782,6 @@ private extension Metal4SpeechEngineActor {
             rawReplayEqual: original.elementsEqual(replay, by: { $0.bitPattern == $1.bitPattern }),
             maxAbsReplayDelta: delta, samples: original.count
         )
-        return (trace, original, metrics, prompt)
+        return (trace, original, metrics, prompt, predictorInput)
     }
 }

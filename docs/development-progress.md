@@ -18,6 +18,26 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Korean sentence boundary compared
+
+**R400-09 remains on hold.** Keep 3.2.1 public and 4.0.0 (37)
+unpublished. On [four Korean histories](reference/metal4-mlx-audio-comparison.md#korean-progress-on-four-histories)
+only Metal with its original draws stopped before attention entered
+sentence five. Native raw EOS probability rose from 0.0200% to
+92.12% after the last group. Both engines stopped given that prefix.
+Replaying the released codes showed attention reaching all eleven
+sentences. The two crossed histories have no audio or known ending.
+
+**Decision.** Close this comparison. Reuse private run
+`ko-progress-dec21-01` at `ea75a3a7`. The jump precedes sampling
+filters and the last draw. Its cause earlier in the history remains
+open. Keep the engine and QC unchanged. Prior recoveries had pause
+warnings or failures. Step 3 still requires a
+specific causal mechanism, RF-57 and a passing noise floor before
+changing samples. The Mandarin slowdown remains open.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Korean Talker replay complete
 
 **R400-09 stays on hold.** Keep 3.2.1 public and 4.0.0 (37)
@@ -34,8 +54,6 @@ extend the layer comparisons or expand QC. Reuse private run
 `ko-talker-dec21-01` at `2f269ab8`. The Korean early stop and Mandarin
 slowdown remain open. Step 3 requires a causal mechanism and RF-57
 before any sample change.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Korean Code Predictor arithmetic isolated
 

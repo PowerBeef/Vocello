@@ -51,7 +51,10 @@ the missing speech remains open. The [Code Predictor comparison](#korean-code-pr
 separates the effect of the Talker input at book 6 from score rounding
 at book 3. [Replaying the Talker](#korean-talker-at-frame-1) changed
 book 6 with accumulated MLX states. Every individual operation tested
-in isolation preserved the original choice.
+in isolation preserved the original choice. On [four retained Korean
+histories](#korean-progress-on-four-histories), only the failing path
+ended before sustained attention reached sentence five. Its stop
+probability rose sharply before the sampling filters were applied.
 
 There are three different questions. The released executable establishes
 which outcomes got worse on these inputs. Replaying fixed scores shows
@@ -1922,6 +1925,81 @@ No audio was generated. Private run `ko-talker-dec21-01` on
 Metal runs were `mac-core-20261221-035156-kpyFSKxo`,
 `mac-core-20261221-035508-bRTRbzOQ` and `mac-core-20261221-035721-HdLPxA6f`.
 Local Xcode 27.3 differs from the 27.2 pin. No release evidence changed.
+
+### Korean progress on four histories
+
+**Attention reached the last token of sentence four before the
+early stop.** On passage 4, second seed, the original Metal run entered
+sentence four six frames earlier than Metal with MLX draws. It then
+spent 107 frames (8.56 s) from entry to stop. The other three paths
+took 84–91 frames (6.72–7.28 s) from entry to sentence five. Only the
+original Metal path lacked a sustained visit to sentence five by the
+common cutoff. The other paths still had text left to read.
+
+We replayed the [four draw histories](#korean-random-draw-crossover)
+through the same dense FP32 Talker. This estimates attention on fixed
+audio codes. The existing five-head measure requires three successive
+frames inside a sentence and reports the first. Each path visited
+sentences one through four in order. Frames and target tokens start
+at zero. Frames 0–321 carry audio. Query 322 is a decision only.
+
+| Engine | Draws | Sentence 4 entry | Token at text end marker (frame 278) | Sentence 5 entry | Native decision at 322 |
+| --- | --- | ---: | ---: | ---: | --- |
+| Metal | Metal | 215 | 83 | None | Stop |
+| Metal | MLX | 221 | 84 | 312 | Continue |
+| MLX 3.2.1 | Metal | 196 | 97 | 280 | Continue |
+| MLX 3.2.1 | MLX | 206 | 94 | 291 | Continue |
+
+**Compare at the same point in the text.** Sentence four covers tokens
+70–97. We took the next query after three consecutive positions at or
+beyond token 97. The three positions were 97, 97, 97 except for Metal
+on MLX draws, where the third was 98. This descriptive comparison
+uses the same scoring and sampling calculation on all four histories.
+The MLX captures lack native scores at the two earlier queries.
+
+| Engine | Draws | Aligned query | Filtered stop probability in common replay |
+| --- | --- | ---: | ---: |
+| Metal | Metal | 322 | 94.50% |
+| Metal | MLX | 311 | 0.00174% |
+| MLX 3.2.1 | Metal | 278 | 0.00064% |
+| MLX 3.2.1 | MLX | 289 | 0% |
+
+On the failing path, **native** Metal scores put EOS at rank 27 with
+0.0200% raw probability at query 321. After feedback from group 321,
+EOS ranked first with 92.12% at query 322. Filtering moved those
+probabilities to 0.00869% and 94.53%. All earlier filtered values
+on the failing path were below 0.078%. Native Metal with MLX draws
+gave 0.00174% at query 311. The [same-history experiment](#same-korean-stop-on-both-engines)
+also had both engines stop on the failing prefix. The final draw and
+filter cannot explain the rise in raw scores. The earlier choices
+that made this history prone to stopping remain unresolved.
+
+**Limits and controls.** One, five and nine heads agreed on which paths
+reached sentence five. Rounding the key and value caches to FP16 in the
+replay preserved every position under all three settings. The exact
+boundary is less robust. One head alone reached a sustained high of
+96 on the failing path. Five heads found no four-second hold on any
+path. One and nine heads flagged the failing path at frame 273, and
+nine also flagged Metal with MLX draws at 211. Keep holds diagnostic.
+
+The [original recordings](#korean-first-sections-on-shipped-321)
+show why attention alone cannot certify speech. Even with attention
+at token 97, both transcript alignments showed two of the three
+normalized units missing from word 34, the last word of sentence
+four. They also showed 60 whole words missing later in the Metal
+section. The released section had no joint deletions.
+Replaying all 897 released groups reproduced the first 322 positions
+and visited all eleven sentences. Neither crossed path has a recording
+or a known ending. No word, voice or quality verdict follows for them.
+
+**Decision.** Keep the engine unchanged. The existing [native
+continuations](#native-korean-continuations) that recovered speech
+had pause warnings or failures. Neither delaying EOS nor using
+an attention threshold qualifies for step 3. Private run
+`ko-progress-dec21-01` at `ea75a3a7` binds 17 files (inventory SHA-256
+prefix `298c03dd3a72c9e1`). The original dense Metal replay reproduced
+all saved attention masses, winners and logits exactly. No new
+generation, playback, device run or quality gate was needed.
 
 ### Where the readings ended
 

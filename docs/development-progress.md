@@ -18,6 +18,25 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Korean Talker replay complete
+
+**R400-09 stays on hold.** Keep 3.2.1 public and 4.0.0 (37)
+unpublished. The [frame 1 Talker replay](reference/metal4-mlx-audio-comparison.md#korean-talker-at-frame-1)
+on passage 4, second seed, preserved book 6 in all 56 individual
+operation substitutions. Accumulated MLX states changed it at 29/56
+boundaries when replacing both the prompt and frame 1 rows. All
+earlier choices matched. The FP32 cache and repeated BF16 rounding
+controls did not reproduce the split.
+
+**Decision.** Close the opening-frame comparison. No specific operation
+was shown to cause word loss. Keep the current implementation. Do not
+extend the layer comparisons or expand QC. Reuse private run
+`ko-talker-dec21-01` at `2f269ab8`. The Korean early stop and Mandarin
+slowdown remain open. Step 3 requires a causal mechanism and RF-57
+before any sample change.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Korean Code Predictor arithmetic isolated
 
 **R400-09 remains on hold.** Keep 3.2.1 public and 4.0.0 (37)
@@ -33,12 +52,7 @@ The predictor cache precision switch changed none of six choices.
 Rounding Metal's final scores alone left both original choices intact.
 Use private run `ko-predictor-dec21-01` at `f712cc31`. Preserve the
 two full-predictor proxy misses. No evidence connects either early
-choice to the lost words. If inference work resumes, focus on how the
-Talker formed the frame 1 state on the failing Metal path. No broader
-QC, sample change or step 3 without a causal result and RF-57.
-The Korean word loss and Mandarin slowdown remain open.
-
-## Earlier checkpoints
+choice to the lost words.
 
 ### December 21, 2026 · Korean random draw comparison complete
 

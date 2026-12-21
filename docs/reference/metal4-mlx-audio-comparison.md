@@ -49,7 +49,9 @@ When [both engines chose their own codes with exchanged random draws](#korean-ra
 only Metal with its original draws stopped by query 322. The cause of
 the missing speech remains open. The [Code Predictor comparison](#korean-code-predictor-arithmetic)
 separates the effect of the Talker input at book 6 from score rounding
-at book 3.
+at book 3. [Replaying the Talker](#korean-talker-at-frame-1) changed
+book 6 with accumulated MLX states. Every individual operation tested
+in isolation preserved the original choice.
 
 There are three different questions. The released executable establishes
 which outcomes got worse on these inputs. Replaying fixed scores shows
@@ -1859,6 +1861,66 @@ Private run `ko-predictor-dec21-01` on `f712cc31` binds 66 files
 (inventory SHA-256 prefix `6bd24756530abac5`). The optimized Metal
 test ran as `mac-core-20261221-032850-AFDRJaop`. The isolated
 `v3.2.1` CLI used the same compiled per-pass observer as before.
+Local Xcode 27.3 differs from the 27.2 pin. No release evidence changed.
+
+### Korean Talker at frame 1
+
+**Close the opening-frame investigation.** The first difference on
+the failing Metal path depended on values accumulated across the
+Talker. No single tested attention or feed-forward operation explains
+it. We have no evidence that changing this choice would restore the
+missing words. Keep production arithmetic, caches and sampling unchanged.
+
+We used the same Korean passage 4, second seed, prior codes and Metal
+draws as the [predictor comparison](#korean-code-predictor-arithmetic).
+The original frame 1 Talker states differed by 1.85% in relative L2
+distance, using Metal as the reference. We tested the outputs of
+attention and the feed-forward network after residual addition in each
+of 28 layers. Each test replaced one of those 56 outputs, then ran the
+remaining Metal layers and the native Code Predictor. Both primary
+codes, all 15 earlier residuals in frame 0 and the first five in frame 1
+stayed intact. This makes book 6 the first possible change.
+
+| Values supplied at one boundary | Prompt rows only | Frame 1 row only | Both |
+| --- | ---: | ---: | ---: |
+| One MLX operation on the corresponding Metal input rounded to BF16 | 0/56 | 0/56 | 0/56 |
+| MLX state including the preceding calculations | 2/56 | 24/56 | 29/56 |
+
+Counts show changes from 1699 to 1685 on the same draw. They are
+overlapping interventions on one request. The frame 1 row already
+contains information from the prompt. The two columns cannot separate
+the causes of that information or estimate a failure rate.
+
+The accumulated result changed direction several times. Replacing both
+sets of rows just after attention in layer 10 (zero-based) first moved
+the choice to 1685. Replacing them after that layer's feed-forward
+operation restored 1699. All 28 layer-end choices matched the
+[earlier independent calculation](#paired-prefix-results). At the
+last layer the MLX state already selected 1685 through Metal's own
+final normalization and predictor. Substituting MLX's final
+normalization was unnecessary.
+
+**Precision controls.** Substituting the MLX prompt, feedback from
+the first group, or both preserved all 32 codes. So did switching
+only the Talker cache to FP32. Rounding each individual Metal output
+to BF16, or rounding both its input and output, gave zero book 6
+changes in 56 tests each. An independent dense calculation with
+FP16 key and value storage also gave zero changes at all 56 points,
+with or without BF16 rounding after every residual addition. On
+matched inputs the largest relative L2 difference between a native
+Metal operation and its dense calculation was below 0.001% across
+the prompt and frame 1 checks. This comparison does not cover other
+requests or longer cache histories.
+
+**Evidence.** Metal reproduced the original hidden states and scores
+with capture on and off. The isolated tagged Swift MLX build reproduced
+all 28 recorded layer outputs on both steps and their final states
+and scores. The native tests took about 34 seconds together, plus
+3 seconds for the tagged CLI, excluding builds, setup and analysis.
+No audio was generated. Private run `ko-talker-dec21-01` on
+`2f269ab8` binds 91 files (inventory SHA-256 prefix `6725eb718bc164a2`).
+Metal runs were `mac-core-20261221-035156-kpyFSKxo`,
+`mac-core-20261221-035508-bRTRbzOQ` and `mac-core-20261221-035721-HdLPxA6f`.
 Local Xcode 27.3 differs from the 27.2 pin. No release evidence changed.
 
 ### Where the readings ended

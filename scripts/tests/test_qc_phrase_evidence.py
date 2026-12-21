@@ -11,6 +11,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+from qc.clone_endings import shared_ending  # noqa: E402
 from qc.phrase_evidence import paired_edges, shared_phrase  # noqa: E402
 
 
@@ -25,6 +26,50 @@ def evidence(text, pieces=None, *, first=None):
 
 
 class PhraseEvidenceTests(unittest.TestCase):
+    def test_longer_ending_keeps_identical_words_and_the_original_end(self):
+        text = "one two three four five six seven"
+        left, right = evidence(text), evidence(text)
+        for i, row in enumerate(right[1]["asrB"]["words"]):
+            row.update(start=i * .75, end=(i + 1) * .75)
+        for seconds, first in [(3.0, 3), (4.5, 1)]:
+            result = shared_ending(text, "english", left, right, minimum=seconds)
+            self.assertTrue(result["neverGates"])
+            self.assertEqual(result["timing"], "strict")
+            ending = result["ending"]
+            self.assertEqual((ending["start"], ending["end"]), (first, 7))
+            self.assertEqual([(r["start"], r["end"]) for r in ending["regions"]],
+                             [(first, 7), (.75 * first, 5.25)])
+            self.assertNotIn("seven", json.dumps(result))
+
+    def test_ending_cannot_use_interior_duplicate_or_missing_final_words(self):
+        text = "one two three four"
+        for other in (evidence("one two three"), evidence(text, first=text + " five"),
+                      evidence(text, first=text + " " + text)):
+            self.assertIsNone(shared_ending(text, "english", evidence(text), other, minimum=3.)["ending"])
+        self.assertIsNone(shared_ending(text, "english", evidence(text), evidence(text), minimum=4.5)["ending"])
+
+    def test_regrouped_duration_does_not_split_a_timing_fragment(self):
+        text = "one two three four five"
+        # The start of "three" lies inside the recorded fragment "twothree".
+        other = evidence(text, ["one", "twothree", "four", "five"])
+        result = shared_ending(text, "english", evidence(text), other, minimum=3.)
+        self.assertEqual(result["timing"], "regrouped")
+        self.assertEqual(result["ending"]["start"], 1)
+        other[1]["asrB"]["words"][1]["text"] = "twosix"
+        self.assertIsNone(shared_ending(text, "english", evidence(text), other, minimum=3.)["ending"])
+
+    def test_both_phone_tracks_must_cover_the_ending(self):
+        text = "one two three four five"
+        arm = evidence(text)
+        arm[1]["phonesB"]["phones"][0]["end"] = .04
+        self.assertTrue(shared_phrase(text, "english", arm, arm)["phrase"]["final"])
+        self.assertIsNone(shared_ending(text, "english", arm, arm, minimum=3.)["ending"])
+        arm[1]["phonesB"]["truncated"] = True
+        self.assertIsNone(shared_ending(text, "english", arm, arm, minimum=3.)["timing"])
+        for invalid in (True, 1.49, float("nan"), 61.):
+            with self.assertRaises(ValueError):
+                shared_ending(text, "english", arm, arm, minimum=invalid)
+
     def test_disjoint_edges_and_equal_time_windows(self):
         text = "one two red green blue gold"
         arm = evidence(text)

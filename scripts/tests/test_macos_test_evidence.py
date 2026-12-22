@@ -4,12 +4,15 @@ The shipped functions run from the sourced scripts/macos_test.sh (scripts/tests/
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import shlex
 import sys
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from shell_stubs import LaneShell
 
@@ -96,6 +99,47 @@ cmd_metal_test {args}
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("swift", shell.names())
 
+    def test_gpu_recording_allows_only_exact_pairs_and_ci_stays_pinned(self):
+        binding = metal.inputs(metal.ROOT)
+        native = {"xcode": "27.2", "swift": "6.4.2"}
+        local = {"xcode": "27.3", "swift": "6.4.4"}
+        self.assertEqual(binding["ciToolchain"], native)
+        self.assertEqual(binding["gpuToolchain"], local)
+
+        def check(pair, recording):
+            outputs = [mock.Mock(stdout=f"Xcode {pair['xcode']}\nBuild version 27C47\n"),
+                       mock.Mock(stdout=f"Apple Swift version {pair['swift']} (swiftlang)\nTarget: arm64\n")]
+            with mock.patch.object(metal.subprocess, "run", side_effect=outputs):
+                return metal.check_toolchain(binding, recording=recording)
+
+        for recording in (True, False):
+            self.assertEqual(check(native, recording), native)
+            for bad in (dict(local, swift=native["swift"]), dict(native, swift=local["swift"]),
+                        dict(local, swift="6.4.40"), dict(local, xcode="27.3 beta"), dict(local, xcode="27.4")):
+                with self.subTest(bad=bad, recording=recording), self.assertRaises(ValueError):
+                    check(bad, recording)
+        self.assertEqual(check(local, True), local)
+        with self.assertRaises(ValueError):
+            check(local, False)
+
+    def test_record_rejects_compiler_change_between_approved_pairs_and_ci_recording(self):
+        pins = metal.inputs(metal.ROOT)
+        before = io.StringIO()
+        with mock.patch.dict(os.environ, {"CI": ""}), mock.patch.object(
+            metal, "check_toolchain", side_effect=[pins["gpuToolchain"], pins["ciToolchain"]]
+        ), mock.patch.object(metal.jsonio, "atomic_json") as write:
+            with mock.patch.object(sys, "argv", ["verifier", "fingerprint-record"]), redirect_stdout(before):
+                self.assertEqual(metal.main(), 0)
+            args = ["verifier", "record", "--before", before.getvalue().strip(), "--summary", "unused"]
+            error = io.StringIO()
+            with mock.patch.object(sys, "argv", args), redirect_stderr(error):
+                self.assertEqual(metal.main(), 3)
+                self.assertIn("Metal inputs changed", error.getvalue())
+                os.environ["CI"] = "true"
+                self.assertEqual(metal.main(), 3)
+                self.assertIn("CI cannot record", error.getvalue())
+            write.assert_not_called()
+
     def test_gpu_result_requires_both_dispatches_and_an_identical_fallback(self):
         def summary(*verdicts):
             names = (*metal.GPU_TESTS, metal.NAX_TEST, "MetalTests/testCPU")
@@ -105,16 +149,20 @@ cmd_metal_test {args}
                 require_complete=True,
             )
 
-        source = {"packageSHA256": "1" * 64, "xcode": "27.2", "swift": "6.4.2"}
+        source = metal.inputs(metal.ROOT)
         receipt, direct = metal.validate(summary(*(["passed"] * 4)), source)
         self.assertTrue(direct)
         self.assertEqual(receipt["passed"], 5)
         for unavailable in (summary("skipped", "skipped", "skipped", "passed"),
                             summary("passed", "passed", "skipped", "passed")):
-            self.assertFalse(metal.validate(unavailable, source, fallback=receipt)[1])
+            for pair in (source["gpuToolchain"], source["ciToolchain"]):
+                recorded = dict(receipt, gpuToolchain=pair)
+                self.assertEqual(metal.validate(unavailable, source, fallback=recorded), (recorded, False))
             for invalid in (None, {}, dict(receipt, passed=3), dict(receipt, skipped=False),
                             dict(receipt, packageSHA256="2" * 64), dict(receipt, testsSHA256="3" * 64),
-                            dict(receipt, xcode="27.1"), dict(receipt, swift="6.4.1")):
+                            dict(receipt, ciToolchain=source["gpuToolchain"]), dict(receipt, schemaVersion=1),
+                            dict(receipt, gpuToolchain={"xcode": "27.3", "swift": "6.4.2"}),
+                            dict(receipt, gpuToolchain={"xcode": "27.2", "swift": "6.4.4"})):
                 with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                     metal.validate(unavailable, source, fallback=invalid)
         for partial in (summary("passed", "skipped", "passed", "passed"),

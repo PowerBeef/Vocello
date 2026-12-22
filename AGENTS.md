@@ -197,7 +197,7 @@ Lane notes:
   [Long-form smoke](docs/reference/macos-testing.md#long-form-evidence) isolates History and
   the installed model copy. Report timing for the first join. Verify both joined WAVs.
 - **For CI without full GPU support**, refresh `config/metal4-synthetic-receipt.json` after Metal
-  package changes on an Apple10+ Mac using the pinned toolchain. Use
+  package changes on Apple10+ with the `metalReceipt` or `native` pins. Use
   `scripts/dev.sh check --record-metal-receipt` to run the full synthetic suite once
   and include the receipt in validation. See [Metal 4 tests](docs/reference/testing-runbook.md#metal-4-package-tests).
 - **Refused benchmark takes stand** as product outcomes; seeds never move (2026-11-15).

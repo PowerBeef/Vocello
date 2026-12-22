@@ -68,6 +68,10 @@
       ]
     }
   },
+  "metalReceipt": {
+    "xcode": "27.3",
+    "swift": "6.4.4"
+  },
   "codeql": {
     "xcode": {
       "version": "26.6",

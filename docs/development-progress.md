@@ -18,6 +18,15 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 22, 2026 · Metal receipt for the sequential checkpoint
+
+The full local GPU run `mac-metal-20261222-000629-na88Y9D8` passed
+91 synthetic tests with no skips. The [schema 2 receipt](reference/testing-runbook.md#metal-4-package-tests)
+records Xcode 27.3 and Swift 6.4.4 for Apple10+ coverage. The native CI
+and release pins remain 27.2 and 6.4.2. The new receipt supersedes the
+earlier requirement to install 27.2 locally for this package. The
+speech findings and next action below still apply.
+
 ### December 21, 2026 · Sequential streaming and iOS priority
 
 **[R400-09](ROADMAP.md)** Production now runs one request at a time
@@ -49,8 +58,7 @@ Require a concrete operation and predicted benefit before another
 speech trial. Use the next available iPhone window for a single-request
 baseline of latency, speed and memory. Preserve RF-57, the current
 eligibility floor and the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
-Keep 3.2.1 public and 4.0 on hold. The Metal fallback receipt still
-needs the pinned toolchain before a push.
+Keep 3.2.1 public and 4.0 on hold.
 
 ## Earlier checkpoints
 

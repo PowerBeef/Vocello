@@ -1,13 +1,19 @@
 {
+  "ciToolchain": {
+    "swift": "6.4.2",
+    "xcode": "27.2"
+  },
   "configuration": "release",
   "deviceFamily": "metal4",
   "failed": 0,
-  "packageSHA256": "a20680d85f68f4587e8aa87c9981234f5793556e5dacd4b9637f52aa94aeb661",
-  "passed": 89,
-  "schemaVersion": 1,
+  "gpuToolchain": {
+    "swift": "6.4.4",
+    "xcode": "27.3"
+  },
+  "packageSHA256": "b2e1d94e17d6cf4a98fa852484e9b58091d5db8431344d2e527a05be3e3c7d6a",
+  "passed": 91,
+  "schemaVersion": 2,
   "selection": "synthetic",
   "skipped": 0,
-  "swift": "6.4.2",
-  "testsSHA256": "5142cd8b1c1bbb7fa26144f5832809a49424986851eeeecca9ddfb4cc8291279",
-  "xcode": "27.2"
+  "testsSHA256": "9d361c2bcdba02e430a9c7b8467e8797e32dbafc4944793d0fdde9b256431e9a"
 }

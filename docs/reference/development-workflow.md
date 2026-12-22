@@ -284,7 +284,8 @@ gh run view RUN_ID --json headSha,jobs --jq '{sha: .headSha, jobs: [.jobs[] | {n
 `scripts/ci/classify_changes.py` supplies shared routing. The local router adds a synthetic
 `metal-test` for changes to `.swift`, `.metal` or `.h` under `Packages/VocelloMetal4Core/`.
 The static `scripts/dev.sh ci` sequence and the required Mac push job also run it.
-On an Apple10+ Mac with pinned Xcode, use `scripts/dev.sh check --record-metal-receipt`
+On Apple10+ with the `metalReceipt` or `native` Xcode and Swift pair in
+`config/toolchain.json`, use `scripts/dev.sh check --record-metal-receipt`
 after a package edit. This runs the selected synthetic tests first, updates the
 [source-bound receipt](testing-runbook.md#metal-4-package-tests) on success and
 checks the result with the other changes. Review and include the receipt with the
@@ -928,7 +929,9 @@ Never install or change global configuration simply to satisfy a routing table.
 
 When the development host runs a newer Xcode than the exact CI/release pin (`config/toolchain.json`),
 `doctor` reports the mismatch without changing the selected developer directory, and local success does
-not establish pinned-compiler acceptance. CI pins Xcode 27.2 and Swift 6.4.2. Compare the host
+not establish pinned-compiler acceptance. CI pins Xcode 27.2 and Swift 6.4.2.
+Only the [synthetic GPU receipt](testing-runbook.md#metal-4-package-tests) also allows
+Xcode 27.3 with Swift 6.4.4 on the recording Mac. Compare the host
 with the [release metadata](quality-promotion.md#what-the-manifest-binds) before measurement. Release
 checks consume exact tools from `config/toolchain.json`. Run `scripts/dev.sh release-tools`
 to verify the dedicated release CLI without changing the normal PATH.

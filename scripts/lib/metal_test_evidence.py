@@ -35,18 +35,25 @@ def inputs(root: Path) -> dict:
             raise ValueError(f"Metal package has no {folder} inputs")
         paths.extend(files)
     sources = {str(path.relative_to(package)): jsonio.sha256_file(path) for path in paths}
-    native = jsonio.load_json(root / "config/toolchain.json")["native"]
-    return {"packageSHA256": jsonio.sha256_json(sources), "xcode": native["xcode"]["version"],
-            "swift": native["swift"]["version"]}
+    pins = jsonio.load_json(root / "config/toolchain.json", reject_duplicate_keys=True)
+    native = {key: pins["native"][key]["version"] for key in ("xcode", "swift")}
+    return {"packageSHA256": jsonio.sha256_json(sources), "ciToolchain": native,
+            "gpuToolchain": pins["metalReceipt"]}
 
 
-def check_toolchain(binding: dict) -> None:
-    for key, command, label in (("xcode", ["xcodebuild", "-version"], "Xcode"),
-                                ("swift", ["swift", "--version"], "Swift version")):
+def check_toolchain(binding: dict, *, recording: bool) -> dict:
+    """The local GPU pair is never a substitute for the CI compiler."""
+    observed = {}
+    for key, command, pattern in (("xcode", ["xcodebuild", "-version"], r"^Xcode ([0-9.]+)$"),
+                                  ("swift", ["swift", "--version"], r"\bApple Swift version ([0-9.]+)(?: |$)")):
         result = subprocess.run(command, capture_output=True, text=True, check=True, timeout=30)
-        versions = re.findall(rf"\b{label} ([0-9.]+)", result.stdout)
-        if not versions or versions[0] != binding[key]:
-            raise ValueError(f"Metal receipt requires the pinned {key} version")
+        versions = re.findall(pattern, result.stdout, re.MULTILINE)
+        if len(versions) != 1:
+            raise ValueError(f"Cannot verify Metal {key} version")
+        observed[key] = versions[0]
+    if observed != binding["ciToolchain"] and not (recording and observed == binding["gpuToolchain"]):
+        raise ValueError(f"Unapproved Metal toolchain pair: {observed}")
+    return observed
 
 
 def validated_outcomes(summary: dict) -> dict[str, str]:
@@ -85,7 +92,7 @@ def validate(summary: dict, binding: dict, *, fallback: dict | None = None) -> t
     if any(re.search(r"/test(RealInstalled|Phase0Microbench)", name) for name in outcomes):
         raise ValueError("installed-model tests cannot supply synthetic Metal coverage")
     receipt = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         **binding,
         "configuration": "release",
         "deviceFamily": "metal4",
@@ -100,15 +107,16 @@ def validate(summary: dict, binding: dict, *, fallback: dict | None = None) -> t
         raise ValueError("partial GPU execution or unexpected test skip")
     # The CI runner still builds the whole suite and executes its CPU tests.
     # No failure, missing test or different package can take this branch.
-    if fallback is None or jsonio.canonical_bytes(fallback) != jsonio.canonical_bytes(receipt):
-        raise ValueError("Required GPU capabilities unavailable and no matching result. On an Apple10+ Mac run "
-                         "scripts/macos_test.sh metal-test --record-receipt and include the updated receipt.")
-    return receipt, False
+    for expected in (receipt, dict(receipt, gpuToolchain=binding["ciToolchain"])):
+        if fallback is not None and jsonio.canonical_bytes(fallback) == jsonio.canonical_bytes(expected):
+            return expected, False
+    raise ValueError("Required GPU capabilities unavailable and no matching result. On an Apple10+ Mac run "
+                     "scripts/macos_test.sh metal-test --record-receipt and include the updated receipt.")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("fingerprint", "require", "record", "ci", "selected"))
+    parser.add_argument("action", choices=("fingerprint", "fingerprint-record", "require", "record", "ci", "selected"))
     parser.add_argument("--installed", action="store_true")
     parser.add_argument("--only")
     parser.add_argument("--product-sha256")
@@ -117,8 +125,15 @@ def main() -> int:
     args = parser.parse_args()
     try:
         binding = inputs(ROOT)
-        digest = jsonio.sha256_json(binding)
-        if args.action == "fingerprint":
+        if args.action in ("fingerprint-record", "record"):
+            if os.environ.get("CI"):
+                raise ValueError("CI cannot record a local Metal result")
+            observed = check_toolchain(binding, recording=True)
+            digest = jsonio.sha256_json([binding, observed])
+            binding["gpuToolchain"] = observed
+        else:
+            digest = jsonio.sha256_json(binding)
+        if args.action in ("fingerprint", "fingerprint-record"):
             print(digest)
             return 0
         if args.before != digest or args.summary is None:
@@ -136,11 +151,10 @@ def main() -> int:
         if selected != bool(args.installed or args.only):
             raise ValueError("installed or filtered Metal results require selected mode")
         receipt, executed = ({}, True) if selected else validate(summary, binding, fallback=fallback)
+        if args.action == "ci":
+            check_toolchain(binding, recording=False)
         parity = parity_outcomes(outcomes, installed=args.installed, only=args.only, matching_receipt=not executed)
         if args.action == "record":
-            if os.environ.get("CI"):
-                raise ValueError("CI cannot record a local Metal result")
-            check_toolchain(binding)
             jsonio.atomic_json(receipt_path, receipt)
             print(f"Updated {RECEIPT} from this full synthetic run.")
         jsonio.atomic_json(args.summary.with_name("metal-execution.json"), {
@@ -161,7 +175,8 @@ def main() -> int:
             print(f"Metal 4 GPU execution verified. All {receipt['passed']} synthetic tests passed here.")
         else:
             print(f"::notice::This runner skipped {summary['counts']['skipped']} hardware tests. "
-                  f"Verified a matching Mac receipt for {receipt['passed']} tests.")
+                  f"Verified a matching Mac receipt for {receipt['passed']} tests "
+                  f"with Xcode {receipt['gpuToolchain']['xcode']} and Swift {receipt['gpuToolchain']['swift']}.")
         return 0
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f"error: {error}", file=sys.stderr)

@@ -705,10 +705,10 @@ or [native comparison](#native-projection-result). The latter supplied
 no trigger for a live feedback capture, precision change or speech trial.
 The Korean omissions and Mandarin slowdown remain open.
 
-**Projection repair complete locally.** Before relying on GPU fallback
-in CI, refresh the [package receipt](testing-runbook.md#metal-4-package-tests)
-on Apple10+ with Xcode 27.2 and Swift 6.4.2. The existing receipt covers
-the previous package. Keep Mimi's bindings separate from the speech
+**Projection repair complete locally.** The [package receipt](testing-runbook.md#metal-4-package-tests)
+now covers all 91 synthetic tests on Apple10+ with Xcode 27.3 and
+Swift 6.4.4. CI still requires Xcode 27.2 and Swift 6.4.2.
+Keep Mimi's bindings separate from the speech
 investigation. Establish C before changing samples.
 
 **Only follow the first unexplained difference.** If the next Talker

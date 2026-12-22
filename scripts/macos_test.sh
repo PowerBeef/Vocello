@@ -1007,7 +1007,9 @@ cmd_metal_test() {
     if [[ -n "$only" ]]; then evidence+=(--only "$only"); fi
     if (( installed )); then evidence+=(--installed); fi
   fi
-  before="$(python3 "$verifier" fingerprint)" || return 3
+  local fingerprint=fingerprint
+  if [[ "$action" == record ]]; then fingerprint="fingerprint-record"; fi
+  before="$(python3 "$verifier" "$fingerprint")" || return 3
   acquire_native_lock "macos-test:swiftpm-metal4" || return 1
   if ensure_swiftpm_scratch_location "$package" "$cache"; then
     run_with_deadline "$(mac_test_deadline_seconds)" "$out/metal.log" \

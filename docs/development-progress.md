@@ -18,6 +18,25 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 22, 2026 · Korean and Mandarin sequence probabilities
+
+**[R400-09](ROADMAP.md)** At `a5b97efe` we compared the [Korean endings
+and Mandarin openings](reference/metal4-mlx-audio-comparison.md#probabilities-of-the-korean-endings-and-mandarin-openings).
+Metal gave the last two groups of the shortened Korean readings
+0.908 and 0.831 times the probability assigned by tagged MLX.
+Two slow Mandarin openings also had lower probability on Metal.
+MLX excluded a code in the third at a tied cutoff. Exclusions also
+occurred on intact speech. The selected sequences cannot establish
+failure rates or audio parity. Keep `ending-risk-dec22-01` with the
+earlier controls and failed attempts. No new audio or product change.
+
+**Decision** Keep 3.2.1 public and 4.0 on hold. Close the numerical
+investigation. Reopen only for new evidence identifying a specific
+incorrect operation, the first affected query and a predicted speech
+improvement under the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+No precision sweep, code ban, QC expansion or new phone baseline.
+Korean omissions and Mandarin slowdown remain unresolved.
+
 ### December 22, 2026 · Mandarin reading 7 Talker comparison
 
 **[R400-09](ROADMAP.md)** At `49df5be4` we [traced the first residual
@@ -29,13 +48,8 @@ selected 229. On Metal's own state the same arithmetic kept 193.
 Keep `m7-talker-dec22-01` including the one dense approximation miss.
 Native replay reproduced that score row exactly. No speech trial.
 
-**Next** keep 3.2.1 public and 4.0 on hold. Close the reading 7
-investigation. The other two slow histories still chose 193 under
-both original score sets. No normalization patch, code ban, precision
-sweep, QC expansion or new iPhone baseline. Before changing samples,
-require a specific operation, affected query and predicted improvement
-under the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
-Mandarin slowdown and Korean omissions remain unresolved.
+The other two slow histories still chose 193 under both original
+score sets. The reading 7 investigation closed without a patch.
 
 ### December 22, 2026 · Mandarin reading 7 predictor arithmetic
 

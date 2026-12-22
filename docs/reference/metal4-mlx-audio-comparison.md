@@ -69,6 +69,8 @@ the released Talker output alone moved Metal from 193 to 229.
 an interaction between the accumulated state and final normalization.
 Changing the normalization alone kept 193 on Metal. The timing effect
 on one text does not explain the engine regression.
+The [complete code sequences](#probabilities-of-the-korean-endings-and-mandarin-openings)
+showed no consistent shift toward either failure. Close this investigation.
 Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
 explains which proposed checks the existing evidence already covers.
 
@@ -1473,6 +1475,94 @@ The optimized Mac builds and calculations took under eight minutes
 combined. No speech was generated. Keep `m7-talker-dec22-01`
 (106 files, inventory SHA-256 prefix `2cbb0ad6e89eda94`). Leave
 the engine, sampler and QC unchanged.
+
+### Probabilities of the Korean endings and Mandarin openings
+
+**December 22 · R400-09 at `a5b97efe`.** We found no consistent tendency
+for Metal to give the problematic sequences more probability than
+3.2.1. The omissions and slowdown remain unresolved. Leave arithmetic,
+sampling and stopping unchanged. Keep 3.2.1 public and 4.0 on hold.
+
+We replayed the same earlier codes in both engines. For each recorded
+choice we calculated its probability after filtering, then multiplied
+those probabilities along the sequence using sums of logarithms.
+The **ratio** divides Metal's probability by tagged MLX's. A value
+above one means Metal gave that exact sequence more weight. A code
+outside an engine's eligible set has zero probability. We leave the
+ratio undefined when MLX excludes a code. The next stop decision is
+separate from the sequence.
+
+**1. Korean.** Start at group 617 on passage 2. After that group both
+engines already gave stopping about a 70% chance. We compared all 15
+residual codes given the primary, then did the same for each of the
+[three previously tested alternatives](#one-decision-at-a-time).
+The alternatives are ordered by their original Metal primary probability.
+The last column gives the number of sentence alerts remaining on each
+alternative recording, in the same order.
+
+| Passage and group | Original ratio | Three alternative ratios | Alerts left |
+| --- | ---: | --- | --- |
+| 2, group 617 | 1.104 | 1.342 / 0.888 / 0.822 | 0 / 0 / 0 |
+| 2, group 618 | 0.786 | 1.613 / 0.950 / 1.474 | 0 / 0 / 0 |
+| 4, group 321 | 0.837 | 0.973 / 0.635 / 0.844 | 0 / 7 / 1 |
+| 4, group 320 | 1.080 | 0.921 / 1.354 / 1.662 | 0 / 0 / 7 |
+| 1, group 853, intact ending | MLX excluded one code | 1.421 / 1.334 / 1.206 | 0 / 0 / 0 |
+
+On passage 2 the three alternative primaries at 617 carried 92.44% of
+Metal's probability and 92.56% of MLX's. All three cleared the sentence
+alerts with the saved later draws. All three had Fast QC warnings.
+Their probabilities cannot be counted as the chance of a good reading.
+Including both primaries and all residuals in the original last **two**
+groups gave ratios of 0.908 on passage 2 and 0.831 on passage 4.
+One alternate passage 4 ending that retained all seven alerts had
+a ratio of 3.668. This preference did not recur on either original loss.
+Two exclusions at the MLX cutoff occurred on controls, at book 12 of the
+intact ending and book 15 of the other passage 2 seed at group 617.
+
+**2. Mandarin.** The opening covers all 32 codes of frames 0 and 1,
+including both primaries. We compared the 12 [original Metal histories](#text-attention-on-matched-histories)
+and the 26 [changed openings](#mandarin-pace-after-changing-code-193)
+once each. All use the same text and voice.
+
+| Slow reading | Duration | Ratio under original rules | Ratio with both engines keeping cutoff ties |
+| --- | ---: | ---: | ---: |
+| Original | 32.32 s | 0.937 | 1.144 |
+| Later 5 | 25.84 s | 0.812 | 0.902 |
+| Later 7 | 13.68 s | MLX excluded one code | 1.460 |
+
+The nine other natural openings ranged from 0.717 to 1.778 under
+the original rules. On reading 7, frame 1 book 7 ranked 50th on Metal
+and tied for ranks 48–53 on MLX. MLX dropped that ID when keeping
+exactly 50. Across all 38 openings, four had a code excluded by MLX.
+Extending the comparison through frame 4 raised that count to 14.
+Of the ten faster replacements for 193, three had finite ratios on
+both the slow and faster paths. All three faster paths had the higher
+ratio. Keeping cutoff ties on both engines gave the same direction
+in all eight comparable pairs. This comparison uses code timing only.
+
+The 38 openings share **seven** distinct histories just before the
+draw for 193. Counting each history once covered 79.82% of Metal's
+probability and 76.02% of MLX's at that point. The combined probability
+of one of those histories followed by 193 was 1.640% and 1.585%,
+respectively. Conditional on being in that set it was 2.055% and
+2.086%. The 38 complete openings together carried less than
+2 × 10⁻¹⁵ probability on either engine. These Metal-selected examples
+cannot estimate the frequency of slow speech or prove parity.
+
+**3. Decision and checks.** No specific incorrect operation predicted
+recovery. Close this comparison without a candidate, a precision sweep,
+a change to code 193 or more QC. Require new evidence under the
+[recovery limits](#recovery-sequence) before another speech trial.
+The optimized Mac observers reproduced 10,943 archived Korean primary
+rows per engine, including repeated prefixes. The original tagged
+sampler matched 25 Korean rows with both draws. All four score and
+filter combinations matched the 120 archived Mandarin residual rows
+checked. Independent calculations recovered all 3,479 unchanged choices
+in the selected groups and verified the other 41 fixed interventions.
+No speech was rendered or assessed. Keep `ending-risk-dec22-01` (236
+files, inventory SHA-256 prefix `af11b67a88d64bd5`), including the initial
+branch order check and the diagnostic build failure. The local builds
+used Xcode 27.3. The CI and release pin stays at 27.2.
 
 ### Recovery sequence
 

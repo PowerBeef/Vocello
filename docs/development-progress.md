@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-21
+reviewed: 2026-12-22
 summary: Current resume checkpoint; config/roadmap.json owns open work, config/roadmap-archive.json holds finished work, and older narrative lives in git history.
 sourceOfTruth:
   - config/roadmap.json
@@ -18,14 +18,35 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 22, 2026 · MLX precision diagnostic complete
+
+**[R400-09](ROADMAP.md)** At `9e21f33c` the isolated
+[3.2.1 precision comparison](reference/metal4-mlx-audio-comparison.md#activation-precision-in-the-released-mlx-engine)
+reproduced all 192 saved stock score rows and all 24 signed Built-in
+recordings. Widening activations and feedback brought the opening
+distributions close to Metal. The free readings scored 17/24 exact
+against 19/24 stock and 13/24 historical Metal. Only one recognizer's
+edit total rose. The original Mandarin request took 7.60 s when
+widened. The Korean long passage was outside this short panel.
+
+Keep `precision-dec22-01`. All 48 requests finished once and the
+scores replayed. Stop this experiment. No precision switch, larger
+trial, new QC rules or release. Keep 3.2.1 public and 4.0 on hold.
+
+**Next** use the next available iPhone window for a single-request
+baseline of latency, generation speed and memory. Preserve RF-57,
+the current eligibility floor and the
+[recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+Require a concrete operation and predicted benefit before another
+speech trial.
+
 ### December 22, 2026 · Metal receipt for the sequential checkpoint
 
 The full local GPU run `mac-metal-20261222-000629-na88Y9D8` passed
 91 synthetic tests with no skips. The [schema 2 receipt](reference/testing-runbook.md#metal-4-package-tests)
 records Xcode 27.3 and Swift 6.4.4 for Apple10+ coverage. The native CI
 and release pins remain 27.2 and 6.4.2. The new receipt supersedes the
-earlier requirement to install 27.2 locally for this package. The
-speech findings and next action below still apply.
+earlier requirement to install 27.2 locally for this package.
 
 ### December 21, 2026 · Sequential streaming and iOS priority
 
@@ -52,13 +73,6 @@ at `66563127` predate this change. All 48 outcomes were verified from
 saved data. Keep `engine-seeds-dec21-01`, including the original JSON
 comparison error. No repeat. The Mandarin slowdown recurred twice on
 Metal. Korean project refusals made comparable deliveries scarce.
-
-**Next** keep the speech investigation upstream of waveform decoding.
-Require a concrete operation and predicted benefit before another
-speech trial. Use the next available iPhone window for a single-request
-baseline of latency, speed and memory. Preserve RF-57, the current
-eligibility floor and the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
-Keep 3.2.1 public and 4.0 on hold.
 
 ## Earlier checkpoints
 

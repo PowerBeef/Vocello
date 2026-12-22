@@ -1,7 +1,7 @@
 ---
 status: active
 owner: backend-and-platform
-reviewed: 2026-12-21
+reviewed: 2026-12-22
 summary: Step-by-step Mac speech recovery plan, stopping rules and retained comparisons between Metal 4 and the released MLX engine.
 sourceOfTruth:
   - Sources/VocelloCLI/CLIBatchExecution.swift
@@ -48,7 +48,10 @@ produced [no numerical change on the tested Mac inputs](#native-projection-resul
 The [projection repair](#projection-repair) preserves the tested code
 sequences. [Two rounding steps](#what-changed-the-mandarin-predictor-choice)
 explain an early Mandarin code change on fixed inputs. No speech
-benefit has been demonstrated.
+benefit has been demonstrated. [Widening MLX activations and feedback](#activation-precision-in-the-released-mlx-engine)
+brought early probabilities much closer to Metal. The selected Built-in
+requests lost two net exact matches and the extreme Mandarin slowdown
+did not recur. Stop the precision experiment here.
 Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
 explains which proposed checks the existing evidence already covers.
 
@@ -682,6 +685,103 @@ This diagnostic cannot establish naturalness, RF-57 qualification,
 general equivalence, device speed or memory savings. Keep the
 sequential path and stop investigating scheduling for these failures.
 
+### Activation precision in the released MLX engine
+
+**December 22, 2026 · R400-09.** At `9e21f33c` we tested the precision
+hypothesis in an isolated export of `v3.2.1` (`1d0cd995`). Both optimized
+builds used Xcode 27.3 and the original dependency revisions. The stock
+build reproduced the signed CLI's PCM and Fast QC on all 24 Built-in
+requests before the experimental build generated speech. Keep the
+export, private patch and results in `precision-dec22-01`. The product
+contains no MLX code from this experiment.
+
+**Fixed histories.** Use the first two groups of the Mandarin slowdown,
+the Korean passage 4 omission and the intact Korean passage 1 control.
+At each step supply either the saved Metal or the saved MLX history.
+Use the same forced codes, masks and inclusive top-50 filter on both
+score vectors. Compare probability distributions by total variation
+(half the sum of absolute probability differences). Each row below
+covers 12 Talker and 180 predictor comparisons. Shared prefixes repeat
+some inputs. These are arithmetic checks, not independent speech trials.
+
+| MLX activation and feedback precision | Mean Talker distance | Mean predictor distance | Predictor choices differing from Metal with Metal draws | With MLX draws |
+| --- | ---: | ---: | ---: | ---: |
+| Stock BF16 | 0.004343 | 0.023144 | 19 | 26 |
+| FP32 activations, BF16 feedback | 0.000472 | 0.000962 | 1 | 2 |
+| FP32 activations and feedback | 0.000359 | 0.000942 | 1 | 2 |
+
+The original 192 score rows matched exactly. All three variants agreed
+with Metal on every primary choice under each shared draw sequence.
+The remaining predictor difference under Metal draws occurred on the
+intact Korean control. Widening the Talker and predictor accounted for
+most of the improvement in agreement. Widening the 16-code embedding
+sum and text addition as well changed neither mismatch count.
+
+The probe checked Talker cache and output types, predictor pass buffers,
+compiled frame choices and the accumulated embedding. The widened sum
+matched the recorded Metal sum. These checks leave prompt preparation,
+hybrid weights and decoder as shipped. They do not establish that every
+intermediate operation uses FP32.
+
+**Free generation.** Use only the 24 Built-in requests from
+`engine-cause-dec18-02`, one previously selected text per language and
+four original seeds per text. Change activations and feedback together
+in MLX, preserving its own sampler and random stream. Compare both
+recognizers against the expected text using the same v4 metric as the
+[original comparison](#what-the-executable-comparison-found).
+The historical Metal column is context from `28ee034a`. No new Metal
+recordings were made, and a shared seed across engines gives different
+random draws.
+
+| Both recognizers exact | Stock MLX | Widened MLX | Earlier Metal |
+| --- | ---: | ---: | ---: |
+| German | 3/4 | 3/4 | 2/4 |
+| Mandarin | 4/4 | 2/4 | 3/4 |
+| Spanish | 4/4 | 4/4 | 3/4 |
+| Japanese | 0/4 | 0/4 | 0/4 |
+| Korean | 4/4 | 4/4 | 3/4 |
+| Italian | 4/4 | 4/4 | 2/4 |
+| **Total** | **19/24** | **17/24** | **13/24** |
+
+Widening lost three exact pairs and gained one. Qwen3-ASR went from
+zero to two word edits, both German. Whisper's two German word edits
+disappeared and its character edits rose from seven to nine. Its two
+new Mandarin mismatches each involved one character. Japanese accounted
+for the same seven Whisper edits in each build. Every newly lost pair
+still had an exact result from one recognizer.
+
+Two losses occurred on requests that also lost exactness on Metal.
+The original Mandarin slowdown took 6.56 s on stock MLX, 7.60 s when
+widened and 32.32 s on Metal. Whisper's new mismatch occurred at
+character 10. Both recognizers had flagged characters 19–20 on Metal.
+For German the affected span was again words 4–5, but the normalized
+Qwen3-ASR reading differed from Metal and Whisper was exact. The Korean
+requests here are short. They cannot test the passage 4 omission.
+
+Both MLX builds delivered all 24 recordings, each ending at EOS with
+zero clipped samples. Cadence warnings fell from four to one. None of
+the widened recordings reproduced the stock PCM. Duration ratios
+ranged from 0.657 to 1.500 (median 0.987). Whole-recording ReDimNet2+
+cosine against the signed recording ranged down to 0.689 (median 0.862).
+The lowest similarity was a German recording with two exact transcripts
+whose duration fell from 13.76 to 9.04 s. This comparison cannot
+certify voice identity or naturalness. No listening was performed.
+
+**Stop here.** The predeclared criterion for further study required
+at least three net lost pairs across two or more texts, increased
+edit totals on both recognizers and two or more previous losses.
+Net loss was two and only one recognizer's total rose. The selected
+texts and repeated seeds cannot estimate general failure rates.
+The substantial improvement in numerical agreement does not establish
+that wider precision alone explains Metal's speech failures. Do not
+switch Metal to BF16 or start a larger sweep on this result.
+
+Generation and scoring took 5 min 23 s, excluding setup, builds and
+fixed-history checks. Cache replay reproduced the scores. A separate
+count verified the 24 signed PCM matches and all paired outcomes.
+The private inventory covers 297 files (SHA-256 prefix
+`902e73381e49ec36`). No product changes or QC expansion.
+
 ### Recovery sequence
 
 **Sequential execution on every tier.** Following the multi-seed
@@ -698,7 +798,8 @@ Prioritize complete speech and voice quality against 3.2.1, then measure
 single-request first audio, sustained generation speed and peak physical
 footprint on iPhone. Check memory pressure and recovery before lowering
 the device floor. Mac results cannot qualify a phone. Do not repeat the
-multi-seed comparison or reopen arithmetic changes on these results alone.
+multi-seed comparison or the [MLX precision diagnostic](#activation-precision-in-the-released-mlx-engine).
+Neither justified changing production arithmetic.
 
 **A and B are closed.** Do not repeat the [handoff review](#stage-a-decision)
 or [native comparison](#native-projection-result). The latter supplied

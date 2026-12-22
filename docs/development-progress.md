@@ -18,6 +18,25 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 22, 2026 · Mandarin pace after changing code 193
+
+**[R400-09](ROADMAP.md)** At `5d43ce34` we [changed only the first
+residual of the second frame](reference/metal4-mlx-audio-comparison.md#mandarin-pace-after-changing-code-193)
+and recomputed every subsequent choice with the original random draws.
+All ten replacements on three slow readings advanced both halfway and
+90%. Inserting 193 delayed three faster readings and advanced one.
+All 33 sequences stopped naturally. The seven original and seven
+self-forced controls matched. Keep `b1-193-dec22-01` with its parent
+evidence. Code timing on one text cannot establish speech accuracy.
+
+**Next** keep 3.2.1 public and 4.0 on hold. Close the 193 comparison.
+The same draw on MLX scores still selected 193 on two slow histories.
+Changing an interval on one draw cannot establish a systematic bias.
+Require a specific operation, affected query and predicted improvement
+under the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+No code ban, new speech trial, precision sweep, iPhone baseline or QC
+expansion. Mandarin slowdown and Korean omissions remain unresolved.
+
 ### December 22, 2026 · Why the audio codes diverged
 
 **[R400-09](ROADMAP.md)** At `f9310ad9` the [matched code comparison](reference/metal4-mlx-audio-comparison.md#why-the-audio-codes-diverged)
@@ -27,15 +46,9 @@ scores alone switched 211 primary choices and no stop. The first
 split on Korean passage 2 followed the draw at frame 1, book 1.
 Keep `code-choice-dec22-01` and the original failed readings.
 
-**Next** keep 3.2.1 public and 4.0 on hold. The comparison is closed.
 All three slow Mandarin takes shared code 193 at frame 1, book 1.
-None of nine other Metal takes did. Two slow histories still selected
-193 on tagged scores with the Metal draw. This retrospective pattern
-on one text cannot justify suppressing a code. Require a specific
-operation that predicts a change in pace after the remaining books
-are recomputed before considering a correction. Follow the
-[recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
-No new speech trial, precision sweep, iPhone baseline or QC expansion.
+None of nine other Metal takes did. This pattern motivated the
+intervention above.
 
 ### December 22, 2026 · Mandarin pacing and Korean passage 2
 

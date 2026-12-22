@@ -61,8 +61,10 @@ and their probabilities. On the [same recorded Metal histories](#text-attention-
 both engines tracked the slow Mandarin readings and would stop early
 on Korean passages 2 and 4 with Metal's draw. The [code comparison](#why-the-audio-codes-diverged)
 separates the effect of random draws from changes in probability.
-All three slow Mandarin readings shared an early residual code.
-Its effect on pace remains unknown.
+[Changing the first residual in frame 1](#mandarin-pace-after-changing-code-193)
+advanced text progress in all three slow Mandarin readings. The reverse
+change delayed three faster readings and advanced one. This establishes
+a timing effect on one text. The engine regression remains unexplained.
 Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
 explains which proposed checks the existing evidence already covers.
 
@@ -1225,10 +1227,8 @@ Exchanging scores alone with Metal's draw and filter preserved every
 speech versus stop decision across all 18 histories.
 
 **Decision.** Close this comparison. Leave Philox, top-k, precision,
-the stop rule and QC unchanged. Code 193 is a passage-specific clue.
-Before considering a correction, require evidence that a particular
-operation changes reading progress when the later books are recomputed.
-Suppressing an ID or changing the seed cannot establish that.
+the stop rule and QC unchanged. The [subsequent intervention](#mandarin-pace-after-changing-code-193)
+recomputed the remaining books to isolate the effect of choosing 193.
 
 Private `code-choice-dec22-01` retains 138 files (inventory SHA-256
 prefix `755e2f27f2a9d87f`). The locked MLX 0.32.3 sampler recovered
@@ -1239,6 +1239,90 @@ code choices. A separate sparse calculation verified the switches
 and interval probabilities. The first MLX input conversion failed
 before any measurement. Native work including builds took under nine
 minutes. No new audio, production change, listener verdict or release.
+
+### Mandarin pace after changing code 193
+
+**December 22 · The early choice can change reading speed.** At
+`5d43ce34` we changed one of the first 18 audio codes in the native
+Metal loop. All ten substitutions across the three slow readings
+advanced the quarter, halfway and 90% text crossings. The time
+**between** 25% and 90% also fell in all ten. On the original reading
+that interval fell from 250 frames to 96–122, a saving of 10.24–12.32
+seconds before the ending. We observed model attention and code time.
+We did not decode speech or assess words, sound or identity.
+
+**What changed.** We kept the first 17 codes and the request's random
+draws fixed. Only the sampler input for frame 1, book 1 changed. The
+selected code went through the normal embedding lookup. Metal sampled
+books 2–15 again and generated every later group through its normal
+stop. All choices were eligible on the original row. There were
+seven seeds, one text and one Built-in voice. The original three slow
+readings were already known when we designed this experiment.
+
+| Slow reading | Alternatives | Halfway with 193 → alternatives (frames) | 90% with 193 → alternatives (frames) | Total code time with 193 → alternatives (s) |
+| --- | --- | ---: | ---: | ---: |
+| Original | 468, 1630, 1829 | 147 → 65–93 | 319 → 128–164 | 32.32 → 11.44–15.76 |
+| Later index 5 | 468, 1630, 1829 | 145 → 54–86 | 257 → 94–164 | 25.84 → 8.80–16.40 |
+| Later index 7 | 1861, 1870, 229, 468 | 83 → 41–53 | 147 → 73–92 | 13.68 → 6.88–9.12 |
+
+**Does the delay transfer?** Only later index 7 had faster peers
+with all 17 preceding codes identical. The table shows **halfway /
+90% / stop** in frames on that shared prefix. Bold marks each original
+choice. A frame is 80 ms. The other columns change only the first
+residual of the second group and keep that row's later draws.
+
+| Reading | 193 | 1861 | 1870 | 229 | 468 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Later 7 | **83 / 147 / 171** | 43 / 77 / 96 | 41 / 77 / 94 | 43 / 73 / 86 | 53 / 92 / 114 |
+| Original 2 | 96 / 170 / 213 | 38 / 68 / 82 | **40 / 71 / 87** | 34 / 59 / 70 | 46 / 78 / 91 |
+| Original 3 | 74 / 121 / 150 | **57 / 101 / 130** | 42 / 74 / 92 | 48 / 92 / 110 | 59 / 99 / 120 |
+| Later 3 | 41 / 70 / 83 | **45 / 83 / 103** | 42 / 68 / 80 | 37 / 66 / 77 | 47 / 87 / 102 |
+| Later 4 | 46 / 81 / 99 | 44 / 82 / 97 | **40 / 68 / 82** | 35 / 61 / 73 | 45 / 77 / 90 |
+
+Putting 193 into faster readings delayed both milestones and the
+stop in three of four. Later 3 reversed all three effects. Its stop
+moved **20 frames earlier**. Even without 193, other choices moved
+the stop by up to 38 frames on this shared prefix. The prediction that
+193 would delay every seed against both 1861 and 1870 failed. Only
+three of five seeds met it on all three measures.
+
+**How the change propagated.** Across the 26 substitutions, 10–14
+of the next 14 residuals changed. The primary distribution changed
+at Talker query 2 in every case. The sampled primary changed there
+in 17 cases and first changed at queries 3–8 in the other nine.
+This measures the whole effect of choosing a code and following its
+consequences. It does not isolate the contribution of its embedding
+from those of the later residuals.
+
+**What this explains about MLX.** On later 7, the [same Metal draw
+with tagged MLX scores](#why-the-audio-codes-diverged) selected 229.
+That one substitution advanced halfway by 40 frames and 90% by 74.
+The entire interval for 193 on Metal fell inside the interval for
+229 on MLX. Conversely, the entire MLX interval for 193 selected
+138 on Metal. Both engines assigned 193 about half a percent on
+that prefix (0.525% and 0.503%). The engines had already diverged
+in frame 0. On the two other slow histories the same Metal draw
+still selected 193 on tagged scores. A large effect on a particular
+draw does not establish a systematic increase in slowdown risk.
+
+**Checks and decision.** All 33 sequences stopped naturally within
+the 512-frame limit, with 4,269 emitted groups. The seven natural
+controls matched the saved codes, scores and attention inputs.
+Forcing the original ID also reproduced every control exactly.
+An independent calculation recovered all later book choices in the
+changed group and every primary and stop. Direct FP64 attention
+confirmed all 99 one-, five- and nine-head trajectories and their
+crossings. Five heads covered every frame. One head lacked 25
+positions. All three readouts agreed on the direction of the halfway
+and 90% changes for the ten replacements of 193 and four insertions.
+
+Keep 193 eligible. No sampler, stop, precision or QC change qualifies.
+The remaining engineering question is whether a specific operation
+systematically shifts probability toward slower continuations. A
+change that only moves the interval past one draw is insufficient.
+Keep [the recovery limits](#recovery-sequence). The private optimized
+Mac run took 285 seconds including the build. `b1-193-dec22-01`
+retains 144 files (inventory SHA-256 prefix `922fc70f89b721e2`).
 
 ### Recovery sequence
 

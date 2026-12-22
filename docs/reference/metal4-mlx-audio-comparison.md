@@ -43,7 +43,8 @@ sourceOfTruth:
 The [production feedback review](#stage-a-decision) closed at stage A.
 The [rare primary choices](#rare-primary-choices) also failed to
 distinguish the regressions. A separate [residual binding defect](#residual-bindings-and-q4-rounding)
-now warrants one native check. Its effect on speech is unknown.
+produced [no numerical change on the tested Mac inputs](#native-projection-result).
+The contract still needs repair. No speech benefit has been demonstrated.
 Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
 explains which proposed checks the existing evidence already covers.
 
@@ -306,7 +307,7 @@ and 15 passes of five predictor layers give 206 logical projections
 per full single-stream step. This count measures exposure. The earlier
 Metal checkpoint `ff3f2aec` already has the overlap.
 
-**Next Mac check.** The [prompt-tail test](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift#L1273)
+**Test limitation.** The [prompt-tail test](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift#L1273)
 binds `[y, y, y]` for bias, output and residual in both variants.
 Compare production against the same calculation with separate output,
 immutable nonzero residual and distinct bias storage. Check inactive
@@ -410,35 +411,44 @@ attempt `mac-core-20261221-194737-TH7mwXsF` could not create the host
 lock and stopped before building. The policy tests do not exercise
 GPU dispatch. No new synthesis or change to a QC decision.
 
+### Native projection result
+
+**December 21, 2026 · Stage B closed.** The single permitted comparison
+found zero differing bits across 1,474,313 output values with residuals
+enabled and the same number with them disabled. Maximum absolute
+difference was zero. The independent CPU residual addition also matched
+every output. Input, matrix, disjoint residual and bias checks passed.
+
+| Synthetic projection | Inputs × outputs | Configurations | Values per flag setting |
+| --- | --- | ---: | ---: |
+| Q8 | 2048 × 2048 and 1024 × 1029 | 28 | 670,786 |
+| Q4 | 6144 × 2048 and 1024 × 1029 | 28 | 670,786 |
+| BF16 dense | 1024 × 1029 | 10 | 132,741 |
+
+For each shape the temporary test dispatched the single-row shader,
+batch variants 1–4 and tiled rows 5, 10, 29, 33 and 41. Quantized
+variants included 16 additional final-tile cases. The control used
+distinct buffers, a nonzero signed residual and a separate bias slot.
+It checked results against the disjoint projection without residual
+plus the same residual on CPU. Only the observation repeated the
+original overlapping bindings.
+
+At `7e2df88d`, `mac-metal-20261221-202626-1rT2NxIp` passed one
+focused test with zero skips in 22 seconds including the build.
+Private `residual-bindings-dec21-01` (inventory SHA-256 prefix
+`151053dfb791f9d0`) retains the reviewed probe, instrumented file
+digest, route counts and run digests. The original test file was
+restored byte for byte. The probe called the shaders directly on
+Xcode 27.3. It did not exercise the Swift binding helpers, installed
+models, speech generation or other hardware. It cannot establish that
+overlap is legal or harmless everywhere.
+
 ### Recovery sequence
 
-**A. Trace one production handoff in source.** [Closed](#stage-a-decision)
-within the 20-minute limit using the [three retained requests](#1-recover-the-released-execution-path).
-Do not repeat. The [binding defect](#residual-bindings-and-q4-rounding)
-opens B for one native comparison only.
-
-**B. Isolate the projection on Mac.** Budget 40 minutes total for this
-decision. Keep Q4 arithmetic, weights, history, draws, flags and row
-order fixed. Use the existing [Metal package lane](testing-runbook.md#metal-4-package-tests).
-
-1. **Establish the reference.** In the existing prompt-tail test use
-   separate input, output, bias and immutable nonzero residual storage.
-   Verify the residual contribution independently with a known sum.
-   Start with Talker Q8 attention output and Q4 down projection. Compare like
-   shapes and dispatch routes. Preserve the original implementation as
-   the observation only. Never use overlapping arguments as the reference.
-2. **Compare once.** Check single-row decode, the two-row predictor
-   prefill, batch and tiled prompt tails. Include dense fallback and
-   disabled arguments. Record route, dimensions, first unequal element,
-   maximum error and any input mutation. Compare identical operations
-   bitwise. Keep existing CPU tolerances for different reduction orders.
-   A skipped route or invalid control leaves that result open.
-3. **Decide.** Equal outputs leave a contract defect to repair, with
-   no evidence of a speech effect on those inputs. If outputs differ,
-   use the [existing reference path](testing-runbook.md#independent-qwen3-calculation)
-   to locate the first affected query on the retained failure and intact
-   control. Require a reproducible change to a decision or reading
-   progress before proposing a speech fix. Stop on overrun or ambiguity.
+**A and B are closed.** Do not repeat the [handoff review](#stage-a-decision)
+or [native comparison](#native-projection-result). The latter supplied
+no trigger for a live feedback capture, precision change or speech trial.
+The Korean omissions and Mandarin slowdown remain open.
 
 **Repair the binding independently.** Use one read/write argument for
 an element owned by one writer, or distinct storage. Remove overlapping

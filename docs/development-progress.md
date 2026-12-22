@@ -18,6 +18,25 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Projection comparison complete
+
+**Next under [R400-09](ROADMAP.md)** repair the [binding contract](reference/metal4-mlx-audio-comparison.md#recovery-sequence)
+in single and batch Talker and predictor projections. Keep arithmetic
+fixed, remove overlapping optional arguments and cover the production
+binding helpers. Preserve RF-57 for any sample risk. The package receipt
+requires the pinned toolchain. This Mac has Xcode 27.3 instead of 27.2.
+
+Stage B closed at `7e2df88d`. [One native test](reference/metal4-mlx-audio-comparison.md#native-projection-result)
+found identical values in all 66 synthetic configurations. No speech
+cause established. Keep `residual-bindings-dec21-01`. No repeat, new
+QC work, live capture or precision experiment. The revised project
+skills distinguish unqualified coverage from missing inputs. Never
+rerun a recording to cure a missing calibration.
+
+Keep 3.2.1 public and 4.0.0 (37) on hold. No phone needed.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · External reviews complete, native comparison next
 
 **Start at [B in the recovery sequence](reference/metal4-mlx-audio-comparison.md#recovery-sequence).**
@@ -38,8 +57,6 @@ audio, GPU comparison or product change. Do not repeat the batch
 reading, switch conditioning, modify the sampler or start a decoder
 study. Keep 3.2.1 public and 4.0.0 (37) on hold under [R400-09](ROADMAP.md).
 No iPhone needed.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Verify Metal residual bindings on Mac
 

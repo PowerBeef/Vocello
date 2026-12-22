@@ -18,6 +18,16 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · Multi-seed comparison registered
+
+**[R400-09](ROADMAP.md)** Run the [fixed 24 pairs](reference/metal4-mlx-audio-comparison.md#bounded-multi-seed-comparison)
+on the Mac at this plan commit. Keep `engine-seeds-dec21-01` local.
+Check the attempt ledger before resuming. Never rerun an attempted
+request. Compare the existing engines only. Keep 4.0 on hold, 3.2.1
+public and QC frozen. No phone needed.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Mandarin predictor rounding isolated
 
 **[R400-09](ROADMAP.md) stays open.** [Two Q4 rounding steps](reference/metal4-mlx-audio-comparison.md#what-changed-the-mandarin-predictor-choice)
@@ -33,8 +43,6 @@ Require a specific affected operation and predicted speech benefit
 before RF-57. Keep QC frozen. Before pushing, refresh the [Metal
 receipt](reference/testing-runbook.md#metal-4-package-tests) on Apple10+
 with Xcode 27.2 and Swift 6.4.2. The local 27.3 results remain diagnostic.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Talker and predictor bindings repaired locally
 

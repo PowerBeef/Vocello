@@ -514,7 +514,59 @@ The installed tests use synthetic inputs. They establish specific Metal
 controls only. They cannot establish equivalence to MLX or recovery on
 the two failing passages.
 
+### Bounded multi-seed comparison
+
+**December 21 · Priority 1.** One authorized exception to the stop
+on generation. Test whether severe outcomes recur more often on Metal
+across new seeds for the [three discovery passages](#1-recover-the-released-execution-path).
+This comparison is exploratory. It cannot establish equivalence,
+qualify a release or identify a faulty operation.
+
+- Compare the verified signed 3.2.1 CLI with the clean optimized Metal
+  CLI at the plan commit. Use identical installed hybrid weights,
+  Built-in speakers, prompts, language settings, variation and streaming.
+  Keep the complete Korean projects and their two sections. Score the
+  first section separately. Count the project outcome even if a section
+  is unavailable. Keep the usual Fast QC policy.
+- For indices 0 through 7 in order, run Mandarin (`zh`), Korean
+  passage 4 (`ko19`), then Korean passage 1 (`ko3`). For each,
+  take the first four bytes of SHA-256 of UTF-8
+  `vocello-R400-09-multi-v1/{key}/{index}` as an unsigned big-endian
+  request seed. Match the seed between engines. Run MLX first for even
+  indices, Metal first for odd. Check both Korean section seeds.
+  Equal seeds do not synchronize the random draws.
+- At most 24 pairs and 48 CLI requests. No replacement or retry.
+  Budget about 25–40 minutes for generation and scoring. Stop starting
+  pairs after 35 minutes of generation. Stop on execution or binding
+  error, retain partial outcomes and withhold a decision on missing
+  evidence. No playback, external scoring, parameter change or new QC
+  detector.
+- Primary adverse outcome per request is any refusal, a delivered
+  Mandarin reading at least twice the original 6.56 seconds, or a
+  delivered Korean first section with at least ten consecutive whole
+  words forced deleted by both existing ASR alignments. Count each
+  request once. These exploratory thresholds distinguish the large
+  failures from isolated edits. Report each component and refusal
+  location separately. A refusal has no inferred transcript.
+- Use both recognizers' edit counts, shared missing units, timing,
+  quiet spans, Fast QC warnings and speaker similarity to the same
+  passage's original shipped recording as secondary evidence. Keep
+  unavailable measures explicit. Voice similarity cannot establish
+  naturalness or perceptual parity.
+- Report each passage separately. For the one pooled primary question,
+  use an exact one-sided paired sign test on discordant outcomes
+  (Metal worse, 0.05). Report the numerator, denominator and the
+  direction for each passage. Interpret only for this balanced set
+  under the exchangeable-outcome assumption. A positive signal warrants
+  inspecting the dominant failure type. Otherwise stop as inconclusive
+  or mixed. Neither outcome authorizes arithmetic changes, more draws
+  or release. Keep RF-57 separate.
+
 ### Recovery sequence
+
+**Current action.** Run the [bounded multi-seed comparison](#bounded-multi-seed-comparison)
+once. This exception concerns unchanged engines only. The following
+stop rules continue to apply to changes in generation.
 
 **A and B are closed.** Do not repeat the [handoff review](#stage-a-decision)
 or [native comparison](#native-projection-result). The latter supplied

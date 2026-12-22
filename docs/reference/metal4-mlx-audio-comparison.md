@@ -57,8 +57,10 @@ The [feedback substitutions](#feedback-before-the-mandarin-lag-and-korean-split)
 explain how earlier residuals can move attention and the next choice.
 The [Korean predictor replay](#korean-predictor-at-group-215)
 separates two effects of rounding on the codes available to sample
-and their probabilities. No faulty calculation or speech recovery
-has been demonstrated.
+and their probabilities. On the [same recorded Metal histories](#text-attention-on-matched-histories),
+both engines tracked the slow Mandarin readings and would stop early
+on Korean passages 2 and 4 with Metal's draw. The cause of those
+histories remains open.
 Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
 explains which proposed checks the existing evidence already covers.
 
@@ -1022,6 +1024,100 @@ recovery of the missing words at query 322. Keep the predictor,
 sampler and QC unchanged. No new speech was generated. Keep the
 35 private files in `heads215-dec22-01` (inventory SHA-256 prefix
 `a5c5c3f1403e363e`).
+
+### Text attention on matched histories
+
+**December 22 · No correction qualified.** At `49dcacfb` we fed the
+same 16-code groups to native Metal and the Talker from the 3.2.1
+tag. This isolates how each engine responds to a reading already
+in progress. It cannot tell us how often either engine generates
+that history on its own.
+
+**1. Mandarin speed.** The eight [later Metal readings](#multi-seed-results-before-sequential-dispatch)
+reproduced their marked PCM exactly. We compared those histories with
+the [original four](#why-the-mandarin-take-ran-long) of the same text.
+The duration columns compare the original independent recordings.
+The frame columns compare Metal / tagged MLX **both following the
+Metal codes**. Each entry starts three consecutive frames at or
+beyond the indicated text position. Frames start at zero and last 80 ms.
+
+| Reading | Metal / MLX duration (s) | Extra time above the quiet threshold (s) | 25% | 50% | 90% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original slow reading | 32.32 / 6.56 | 12.12 | 69 / 67 | 147 / 147 | 319 / 319 |
+| Later index 5 | 25.84 / 12.80 | 6.73 | 73 / 73 | 145 / 145 | 257 / 257 |
+| Later index 7 | 13.68 / 6.88 | 2.86 | 41 / 41 | 83 / 83 | 147 / 147 |
+
+The other nine Metal histories reached those milestones at frames
+17–38, 33–73 and 60–124. Across all twelve, 59 of 60 crossings
+at 10, 25, 50, 75 and 90% matched exactly. The only difference was
+the original quarter crossing. Mean attention to text differed by
+less than 0.24 percentage points within each of five token ranges
+when both estimates fell in the same range (0–1, 2–4, 5–8, 9–13, 14–17).
+
+The delay extends beyond quiet windows (10 ms below −55 dBFS RMS).
+It also varies within the opening. Whisper placed the third matched
+character at 2.04 / 0.54 s on index 5 and 0.54 / 0.40 s on index 7.
+Index 1 reached it at 1.74 / 0.54 s without the same overall slowdown.
+Its first 40 frames put less attention on text than index 7 did
+(59.74% versus 65.01%). A low-attention cutoff that flagged
+index 7 would also flag index 1. Trimming silence
+would leave substantial excess time. The two recognizers counted
+0 and 12 edits on index 5. These timings cannot settle pronunciation.
+
+**2. Korean passage 2.** Both engines reached sentence 9 at frame
+561 and neither reached 10 on the failing history. The alternate
+Metal history reached 9 at 752 and 10 at 849 under both engines.
+The failing reading got to sentence 9 earlier than the alternate.
+At the text end marker and first pad (queries 292 and 293), both
+estimates moved from token 103 to 104. The stop at query 619 came
+327 queries after the marker.
+
+| First section | Last emitted frame → stop query | Last estimated token, both engines | Word range in tokens | Whole words jointly deleted, Metal / shipped MLX | Stop probability, Metal / tagged MLX |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Passage 2, first seed | 618 → 619 | 229 | Word 78, 224–229 | 24 / 0 | 45.04% / 46.79% |
+| Passage 4, second seed | 321 → 322 | 97 | Word 34, 96–97 | 60 / 0 | 94.53% / 95.35% |
+| Passage 1, second seed | 853 → 854 | 255 | Word 98, 251–255 | 0 / 0 | 1.63% / 1.72% |
+
+Word numbers start at one and token positions at zero. For the
+first two rows, the last estimate falls inside the [first partly
+missing word](#first-missing-words-against-shipped-321). Word 78 is
+inside sentence 9. Word 34 ends sentence 4. Passage 1 preserves its
+ending despite earlier errors. The last column uses the same Metal
+filter, including cutoff ties, on both score sets. Both would stop
+on all three recorded final draws. The released readings followed
+their own histories and finished these sections. Preserve the four
+original refusals elsewhere.
+
+Across both seeds of those three passages, 53 of 54 sustained
+sentence entries matched exactly. The other was frame 7 versus 6
+for sentence 1 on passage 4. Neither engine visited the other 12
+sentence ranges for three frames. One and nine heads agreed with
+five on the last sustained sentence. Exact positions were more
+sensitive. On passage 2 the alternate history crossed halfway at
+535 versus 547 even though both reached sentence 11.
+
+**3. Decision and limits.** No recurring error in how Metal follows
+the supplied text emerged. The slowdown and omissions remain release
+blockers. Keep sampling, precision, text delivery, stopping and QC
+unchanged. Neither attention nor a stop score proves word completion.
+No speech trial or additional panel follows from this result.
+
+We reconstructed causal attention from native rotated queries and
+keys using the existing [five-head method](qwen3-tts-guide.md#where-the-model-attends-as-speech-progresses).
+This measures selected heads. It cannot establish equality of fused
+attention outputs. Korean text keys also carry audio. The readout
+excludes the five newest rows after softmax and omits the stop row.
+
+The dense approximation missed four choices, at Mandarin frame 11
+on the original, 259 on index 5 and Korean frames 663 and 682 on
+the alternate passage 2. Native observation left all 6,351 Metal
+score rows bitwise unchanged. The independent sampler then recovered
+all 6,333 primary codes and 18 stops. All 5,231 archived Metal score
+rows available for ten histories and 655 tagged MLX control rows
+matched exactly. Private `text-follow-dec22-01` retains 148 files
+(inventory SHA-256 prefix `4420ba98bae8f122`), including the initial
+control mismatch and compile failure. No new candidate or listener
+assessment was produced.
 
 ### Recovery sequence
 

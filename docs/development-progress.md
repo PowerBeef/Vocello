@@ -18,6 +18,26 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 22, 2026 · Mandarin pacing and Korean passage 2
+
+**[R400-09](ROADMAP.md)** At `49dcacfb` the [native comparison](reference/metal4-mlx-audio-comparison.md#text-attention-on-matched-histories)
+found 59 of 60 Mandarin text milestones at the same frame on
+identical Metal histories. Both engines reached Korean sentence 9
+earlier on the shortened passage 2 than on its alternate. Both
+would stop at query 619 with Metal's filter and draw. The last
+estimated position lies in partly missing word 78, before the 24
+missing whole words. Shipped 3.2.1 finished that section. Preserve
+`text-follow-dec22-01`, including both failed attempts and the
+four CPU approximation misses. Native Metal scores recovered all
+6,333 primary codes and 18 stops.
+
+**Next** keep 3.2.1 public and 4.0 on hold. Korean omissions and
+Mandarin slowdown remain open. The fixed-history attention
+comparison is closed. Resume only with a specific violated operation, first
+affected query and predicted speech benefit under the
+[recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+No new speech trial, precision sweep, iPhone baseline or QC expansion.
+
 ### December 22, 2026 · Korean predictor comparison closed
 
 **[R400-09](ROADMAP.md)** At `919fd388` the [group 215 replay](reference/metal4-mlx-audio-comparison.md#korean-predictor-at-group-215)
@@ -26,11 +46,6 @@ MLX codes fixed and each engine's own Talker output, one change
 in the top 50 transferred the book 10 choice. Book 12 required
 both the scores and the eligible set to change. The final Q4
 projection alone cannot explain both. Keep `heads215-dec22-01`.
-
-**Next** keep 3.2.1 public and 4.0 on hold. Korean omissions and
-Mandarin slowdown remain open. Resume only with a specific violated
-operation and a predicted speech benefit under the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
-No new speech trial, precision sweep, iPhone baseline or QC expansion.
 
 ### December 22, 2026 · Both feedback leads closed
 

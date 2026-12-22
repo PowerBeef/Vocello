@@ -63,8 +63,10 @@ on Korean passages 2 and 4 with Metal's draw. The [code comparison](#why-the-aud
 separates the effect of random draws from changes in probability.
 [Changing the first residual in frame 1](#mandarin-pace-after-changing-code-193)
 advanced text progress in all three slow Mandarin readings. The reverse
-change delayed three faster readings and advanced one. This establishes
-a timing effect on one text. The engine regression remains unexplained.
+change delayed three faster readings and advanced one. On [reading 7](#why-reading-7-chose-193-or-229)
+the released Talker output alone moved Metal from 193 to 229. Rounding
+Metal's final scores instead gave 138. The timing effect on one text
+does not explain the engine regression.
 Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
 explains which proposed checks the existing evidence already covers.
 
@@ -334,7 +336,7 @@ addition and adds the immutable, nonzero skip values on CPU. Keep
 and [decoder](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift#L2544)
 overlaps separate. Decoding cannot recover absent code groups.
 
-**Q4 projection.** In [3.2.1's pinned MLX kernel](https://github.com/ml-explore/mlx/blob/1f8e74e3f12f31365464a6867c6579f0e9b29d85/mlx/backend/metal/kernels/quantized.h#L62-L69)
+**Single-row Q4 projection.** In [3.2.1's pinned MLX kernel](https://github.com/ml-explore/mlx/blob/1f8e74e3f12f31365464a6867c6579f0e9b29d85/mlx/backend/metal/kernels/quantized.h#L62-L69)
 the affine bias term uses a sum of four BF16 activations. The
 [Metal Q4 kernel](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L325)
 uses FP32. We unpacked the same two Q4 heads and held the four
@@ -370,7 +372,8 @@ the prior control. No native dispatch test or new speech ran.
 [opening comparison](#paired-prefix-results) found that replacing the
 last projection changed the sampled Mandarin code. Rounding its output
 alone did not explain the switch. We can now reproduce it by combining
-two operations from the MLX Q4 path.
+two operations from the single-row MLX Q4 path. The [two-row first
+pass](#why-reading-7-chose-193-or-229) uses different arithmetic on this Mac.
 
 We used the exact normalized input to the tagged MLX predictor head
 on each recorded prefix. We held the hybrid Q4 weights, temperature,
@@ -1208,7 +1211,8 @@ and beyond it on MLX (0.087606–0.092639). Transferring only code
 probabilities proportional switched 193 and 229 in both directions.
 Changing 193's own probability alone did neither. This explains the
 conditional switch. The engines had already split in frame 0.
-Neither 193 nor 13 has a demonstrated causal effect on pace.
+The [later intervention](#mandarin-pace-after-changing-code-193) tested
+the timing effect of selecting 193. It did not change code 13's score.
 
 **Korean omissions.** On passage 2, first seed, the engines agreed
 on all 16 opening codes and the next primary. Frame 1, book 1 chose
@@ -1324,6 +1328,79 @@ Keep [the recovery limits](#recovery-sequence). The private optimized
 Mac run took 285 seconds including the build. `b1-193-dec22-01`
 retains 144 files (inventory SHA-256 prefix `922fc70f89b721e2`).
 
+### Why reading 7 chose 193 or 229
+
+**December 22 · Changing the Talker output alone switched the choice.** At
+`54cb72b8` we fixed the first 16 Metal codes, the next primary
+(1376) and Metal's draw (0.096291) at frame 1, book 1. Tagged 3.2.1
+had already [diverged at frame 0, book 15](#why-the-audio-codes-diverged).
+The MLX rows below answer what it would do on this prefix with this
+draw. They do not describe its independent reading.
+
+| Predictor | Talker output supplied | Raw score for 13 | Cumulative probability through 193 | Choice |
+| --- | --- | ---: | ---: | ---: |
+| Metal | Metal | 18.096876 | 0.099268 | 193 |
+| Metal | Metal rounded to BF16 | 18.095667 | 0.099520 | 193 |
+| Metal | Tagged MLX | 18.071156 | 0.096086 | 229 |
+| Tagged MLX | Metal rounded to BF16 | 18.125000 | 0.102542 | 138 |
+| Tagged MLX | Tagged MLX | 18.000000 | 0.092639 | 229 |
+
+The sampler accumulates probability in code order. **Code 13 comes
+before 193**, so its probability moves the interval containing the
+draw. Between the two original score vectors, 13 was the only single
+score exchange that switched 193 and 229 in both directions. Transferring
+both scores for 193 and 229 together had no effect. This held with each
+original set of 50 eligible IDs and the 49 shared IDs. With the other
+Metal scores fixed, increasing 13's score crossed from 229 to 193 at
+about 18.057245 and from 193 to 138 at 18.126017. Those thresholds
+depend on the other scores. Changing just the Talker output moved
+several scores together. No single transfer from that run to the
+original Metal row reproduced its switch to 229.
+
+**Two positions in one request.** The [first predictor pass](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L2874)
+uses the Talker output and the primary embedding. On the M6 the
+[tagged dispatch](https://github.com/ml-explore/mlx/blob/1f8e74e3f12f31365464a6867c6579f0e9b29d85/mlx/backend/metal/quantized.cpp#L1754-L1766)
+uses [two-row Q4 arithmetic](https://github.com/ml-explore/mlx/blob/1f8e74e3f12f31365464a6867c6579f0e9b29d85/mlx/backend/metal/kernels/quantized.h#L985-L1080).
+It unpacks weights and accumulates in FP32, then stores BF16. A
+single-row replay matched only 6,684 of 16,384 tagged output scores.
+The two-row replay and independent calculation matched all 16,384
+across four histories and two inputs each.
+
+1. **Input projection.** MLX rounds the matrix product to BF16,
+   [adds the linear bias](https://github.com/ml-explore/mlx-swift/blob/19601207e9a0de51e03ee6ec0c3c5f3784275075/Source/MLXNN/Quantized.swift#L369-L384)
+   and rounds again. With the tagged Talker output, rounding only after
+   adding the bias matched the rounded Metal projection exactly and
+   kept 229. Rounding twice changed 401 of 2,048 values. Feeding that
+   measured projection through the remaining Metal layers gave 193.
+   The two-round calculation matched all 16,384 input projection values.
+2. **Five predictor layers.** Extending the tagged prefix one operation
+   at a time and finishing on Metal changed the choice back to 229
+   after the third feed-forward block and to 193 after the fourth.
+   Rounding just the corresponding Metal output at each crossing
+   did not reproduce it. These effects depend on the preceding states.
+3. **Final normalization and scores.** The [tagged RMSNorm](https://github.com/ml-explore/mlx/blob/1f8e74e3f12f31365464a6867c6579f0e9b29d85/mlx/backend/metal/kernels/rms_norm.metal#L60-L78)
+   rounds before and after multiplying by the learned gain. This
+   reproduced all 16,384 normalized values. On the tagged normalized
+   vector, the unrounded output projection gave 193. Rounding its
+   scores to BF16 moved 13 from 18.051157 to 18.000000 and gave 229.
+   Rounding the **original Metal scores** put 13 on the other side
+   of the 18.0625 midpoint at 18.125000 and gave **138**.
+
+**Decision.** Keep the predictor unchanged. The other two slow
+readings selected 193 under both original score sets. Four faster
+draws sharing reading 7's prefix kept 1861 or 1870 throughout the
+five input comparisons. No systematic preference or faulty operation
+emerged. The [timing intervention](#mandarin-pace-after-changing-code-193)
+remains separate. This diagnostic generated no speech.
+
+The optimized Mac exports reproduced the original score rows from
+both engines. Checks covered all 42 Metal traces, unchanged controls,
+self-substitution and 129 independent cumulative probability checks.
+The two builds and native captures took about five minutes. Keep
+`m7-arithmetic-dec22-01` (76 files, inventory SHA-256 prefix
+`26cd1d5f96b2abdf`), including the failed single-row and single-round
+normalization calculations.
+
 ### Recovery sequence
 
 **Sequential execution on every tier.** Following the multi-seed
@@ -1359,9 +1436,10 @@ input differs despite identical earlier IDs, compare the live
 16-book sum and then the text or pad addition separately against the
 same-order FP32 calculation at that query. Require unchanged captured
 and uncaptured controls. If the inputs agree and a Q4 head differs,
-account for [both rounding steps](#what-changed-the-mandarin-predictor-choice)
-on that specific input. The opening rows are closed. Keep the
-filter and draw fixed. A crossed input, near tie or closer score alone
+check which kernel ran for [two positions](#why-reading-7-chose-193-or-229)
+or [one](#what-changed-the-mandarin-predictor-choice) on that device.
+The opening rows are closed. Keep the filter and draw fixed.
+A crossed input, near tie or closer score alone
 cannot justify changing precision. These are conditional branches,
 never a queue of additional experiments. Stop without a specific
 violated operation and predicted benefit. Do not expand QC.

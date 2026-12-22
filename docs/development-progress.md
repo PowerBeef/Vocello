@@ -18,6 +18,25 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 22, 2026 · Mandarin reading 7 predictor arithmetic
+
+**[R400-09](ROADMAP.md)** At `54cb72b8` we [held the first 17 codes
+and the draw fixed](reference/metal4-mlx-audio-comparison.md#why-reading-7-chose-193-or-229).
+Giving Metal the tagged Talker output switched 193 to 229. Rounding
+Metal's own Talker output kept 193 and rounding its final scores gave 138.
+On this Mac the first predictor pass uses two positions even with one
+request. Reconstructing that path matched all 16,384 tagged output
+scores. Keep `m7-arithmetic-dec22-01`, including the two failed
+arithmetic assumptions. No new speech or production change.
+
+**Next** keep 3.2.1 public and 4.0 on hold. Close the reading 7
+predictor comparison. Both original score sets still picked 193 on
+the other two slow histories. Before changing samples, require a
+specific operation, affected query and predicted improvement under
+the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
+No code ban, new speech trial, precision sweep, iPhone baseline or QC
+expansion. Mandarin slowdown and Korean omissions remain unresolved.
+
 ### December 22, 2026 · Mandarin pace after changing code 193
 
 **[R400-09](ROADMAP.md)** At `5d43ce34` we [changed only the first
@@ -28,14 +47,6 @@ All ten replacements on three slow readings advanced both halfway and
 All 33 sequences stopped naturally. The seven original and seven
 self-forced controls matched. Keep `b1-193-dec22-01` with its parent
 evidence. Code timing on one text cannot establish speech accuracy.
-
-**Next** keep 3.2.1 public and 4.0 on hold. Close the 193 comparison.
-The same draw on MLX scores still selected 193 on two slow histories.
-Changing an interval on one draw cannot establish a systematic bias.
-Require a specific operation, affected query and predicted improvement
-under the [recovery limits](reference/metal4-mlx-audio-comparison.md#recovery-sequence).
-No code ban, new speech trial, precision sweep, iPhone baseline or QC
-expansion. Mandarin slowdown and Korean omissions remain unresolved.
 
 ### December 22, 2026 · Why the audio codes diverged
 

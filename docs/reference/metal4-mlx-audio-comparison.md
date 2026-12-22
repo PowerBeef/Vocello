@@ -4,6 +4,9 @@ owner: backend-and-platform
 reviewed: 2026-12-21
 summary: Step-by-step Mac speech recovery plan, stopping rules and retained comparisons between Metal 4 and the released MLX engine.
 sourceOfTruth:
+  - Sources/VocelloCLI/CLIBatchExecution.swift
+  - Sources/QwenVoiceCore/MLXTTSEngine.swift
+  - Sources/QwenVoiceCore/UnsafeSpeechGenerationModel.swift
   - Sources/QwenVoiceCore/Metal4GenerationBridge.swift
   - Sources/QwenVoiceCore/GenerationOutputAdapter.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift
@@ -13,8 +16,10 @@ sourceOfTruth:
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal
   - Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerMetal4Tests.swift
+  - Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerBatchAndHibernationTests.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiEncoder.swift
   - Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4MimiDecoder.swift
+  - Tests/VocelloCoreTests/RequestLocalSamplingPolicyTests.swift
   - Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift
   - Tests/VocelloCoreTests/Metal4Qwen3ReferenceTests.swift
   - scripts/qwen3_history.py
@@ -39,6 +44,8 @@ The [production feedback review](#stage-a-decision) closed at stage A.
 The [rare primary choices](#rare-primary-choices) also failed to
 distinguish the regressions. A separate [residual binding defect](#residual-bindings-and-q4-rounding)
 now warrants one native check. Its effect on speech is unknown.
+Follow the [recovery sequence](#recovery-sequence). The [final external review](#external-review-decisions)
+explains which proposed checks the existing evidence already covers.
 
 **Keep the desktop release on hold.** When we [exchanged earlier audio groups](#exchanging-earlier-audio-groups),
 both engines fell behind on the slow Mandarin opening. At the Korean
@@ -342,26 +349,119 @@ weights. The first attempt stopped at the host lock. The second completed
 the CPU calculation and a separate check verified the counts against
 the prior control. No native dispatch test or new speech ran.
 
+### External review decisions
+
+**December 21, 2026 · Source and retained results at `c1dfb710`.**
+The [feedback mechanism](#how-a-small-difference-can-change-a-reading)
+is credible. The evidence cannot yet attribute a higher failure rate
+to a particular arithmetic choice. Keep these distinctions in the plan.
+
+- **Reference and severity.** The [nine exact replays](#recovered-reference-on-december-21)
+  cover three requests under three capture conditions. On the [22 regular
+  requests](#what-the-executable-comparison-found) both engines passed the
+  language thresholds. Both recognizers were exact on 17 released and
+  16 Metal takes. Both strict gates returned 4, unassessed. The separate
+  [49 pairs](#6-fresh-ten-language-comparison) lost seven exact matches
+  and gained one. Keep the refusals and exclusions from each comparison.
+- **Conditioning is already explicit.** Both versions [mark CLI sections](../../Sources/VocelloCLI/CLIBatchExecution.swift#L48).
+  [Single](../../Sources/QwenVoiceCore/MLXTTSEngine.swift#L1873) and
+  [batch](../../Sources/QwenVoiceCore/MLXTTSEngine.swift#L3751) resolve the
+  [policy per request](../../Sources/QwenVoiceCore/UnsafeSpeechGenerationModel.swift#L58).
+  The [bridge](../../Sources/QwenVoiceCore/Metal4GenerationBridge.swift#L1006)
+  passes the mode explicitly. Built-in and Design use trailing text for
+  sections and full text for ordinary takes. [Speaker-only Clone](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4Qwen3PromptAssembler.swift#L418)
+  has its own trailing path. The [trace guard](../../Tests/VocelloCoreTests/Metal4SpeechTraceTests.swift#L585)
+  checked the resolved mode before the three exact PCM replays. No
+  blanket logging or conditioning switch.
+- **Sampling matches the intended policy.** Both paths use the request's
+  Talker settings. EOS stays filtered. The [shared shader](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Shaders/TalkerKernels.metal#L2382)
+  suppresses invalid tokens, applies 1.05 to previously emitted primary
+  IDs, then scales and filters. The [single](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerEngine.swift#L1991)
+  and [batch](../../Packages/VocelloMetal4Core/Sources/VocelloMetal4Core/Metal4TalkerBatchSession.swift#L1557)
+  masks record book 0. The predictor uses 1.0. Keep the known draw
+  and cutoff differences. [Fixing the history](#same-korean-stop-on-both-engines)
+  made both engines stop on Metal's groups. [Exchanging only draws](#korean-random-draw-crossover)
+  allowed different histories. Continuing at 322 does not prove completion.
+- **Batching cannot be necessary for this failure.** The original two-slot
+  Korean output matched the [single-request replay](#stage-a-decision).
+  Use the existing [width 1–4 tests](../../Packages/VocelloMetal4Core/Tests/VocelloMetal4CoreTests/TalkerBatchAndHibernationTests.swift#L103)
+  for the binding repair. No four-request speech rerun.
+- **Separate two meanings of residual.** The shader defect concerns
+  transformer skip connections. The 15 residual audio codes feed the
+  next Talker step. In `paired-prefix-dec21-01` the [opening comparison](#paired-prefix-results)
+  used a separate GPU embedding sum and host text addition. This checks
+  the arithmetic outside the live handoff. The [weight study](qwen3-tts-weights-and-limits.md)
+  checked lookup values on 652 groups. Neither captured both live GPU
+  buffers. A frame 0 book 14 split precedes feedback from that group.
+  Its earliest effect through that feedback is at query 1.
+- **Mimi has a separate decision.** The [Mandarin duration](#why-the-mandarin-take-ran-long)
+  follows directly from 82 versus 404 groups. Decoder precision cannot
+  fix that count or the Korean stop. For a reproducible waveform or
+  timbre problem, use [fixed codes](testing-runbook.md#independent-qwen3-calculation),
+  identical priming, chunk boundaries and processing. Compare raw floats
+  before limiting. Metal FP16 versus Metal FP32 tests the cache and
+  its kernels together. A difference from MLX alone cannot identify the
+  cache as the cause. Compare postprocessing separately. No three-way voice
+  equivalence claim follows from the existing replays.
+
+All six [request policy tests](../../Tests/VocelloCoreTests/RequestLocalSamplingPolicyTests.swift)
+passed without skips in `mac-core-20261221-194750-0SpX47YM`. The first
+attempt `mac-core-20261221-194737-TH7mwXsF` could not create the host
+lock and stopped before building. The policy tests do not exercise
+GPU dispatch. No new synthesis or change to a QC decision.
+
 ### Recovery sequence
 
 **A. Trace one production handoff in source.** [Closed](#stage-a-decision)
 within the 20-minute limit using the [three retained requests](#1-recover-the-released-execution-path).
 Do not repeat. The [binding defect](#residual-bindings-and-q4-rounding)
-opens B for one native comparison only. If results agree, retain
-the correctness fix as necessary and stop attributing speech loss to
-the overlap on those inputs. If they differ, locate the first affected
-query and predict a specific speech improvement before C. Rounding or
-a different random draw alone does not qualify.
+opens B for one native comparison only.
 
-**B. Confirm only that discrepancy.** Allow up to 40 additional minutes
-of Mac investigation. Start with
-the saved scores, inputs and receipts. If needed, use the [existing
-reference tests](testing-runbook.md#independent-qwen3-calculation)
-on the affected history and intact control. Hold the history, random
-values and all unrelated operations fixed. Record expected versus
-observed input and the effect on the next decision. If the only
-evidence is a different evaluation shape, an isolated near-tie or
-an attention alert, stop. Do not add a detector or comparison suite.
+**B. Isolate the projection on Mac.** Budget 40 minutes total for this
+decision. Keep Q4 arithmetic, weights, history, draws, flags and row
+order fixed. Use the existing [Metal package lane](testing-runbook.md#metal-4-package-tests).
+
+1. **Establish the reference.** In the existing prompt-tail test use
+   separate input, output, bias and immutable nonzero residual storage.
+   Verify the residual contribution independently with a known sum.
+   Start with Talker Q8 attention output and Q4 down projection. Compare like
+   shapes and dispatch routes. Preserve the original implementation as
+   the observation only. Never use overlapping arguments as the reference.
+2. **Compare once.** Check single-row decode, the two-row predictor
+   prefill, batch and tiled prompt tails. Include dense fallback and
+   disabled arguments. Record route, dimensions, first unequal element,
+   maximum error and any input mutation. Compare identical operations
+   bitwise. Keep existing CPU tolerances for different reduction orders.
+   A skipped route or invalid control leaves that result open.
+3. **Decide.** Equal outputs leave a contract defect to repair, with
+   no evidence of a speech effect on those inputs. If outputs differ,
+   use the [existing reference path](testing-runbook.md#independent-qwen3-calculation)
+   to locate the first affected query on the retained failure and intact
+   control. Require a reproducible change to a decision or reading
+   progress before proposing a speech fix. Stop on overrun or ambiguity.
+
+**Repair the binding independently.** Use one read/write argument for
+an element owned by one writer, or distinct storage. Remove overlapping
+placeholders in both dispatch paths. Check the binding contract even
+if the old and new outputs happen to match. Avoid a copy or allocation
+per projection. Review Mimi's corresponding bindings in a separate
+change. Keep the existing Swift review, [package receipt](testing-runbook.md#metal-4-package-tests)
+and sample protections. Local Xcode 27.3 differs from the 27.2 pin.
+Diagnostic results cannot refresh that receipt. Establish C before
+any change that could alter samples. Equal diagnostic outputs alone
+do not qualify a candidate or establish speech parity.
+
+**Only follow the first unexplained difference.** If the next Talker
+input differs despite identical earlier IDs, compare the live
+16-book sum and then the text or pad addition separately against the
+same-order FP32 calculation at that query. Require unchanged captured
+and uncaptured controls. If the inputs agree and a Q4 head differs,
+use the [saved four-vector result](#residual-bindings-and-q4-rounding)
+to isolate only the bias sum on the affected native input. Keep the
+filter and draw fixed. A crossed input, near tie or closer score alone
+cannot justify changing precision. These are conditional branches,
+never a queue of additional experiments. Stop without a specific
+violated operation and predicted benefit. Do not expand QC.
 
 **C. Define success before changing samples.** Name the single operation,
 expected recovery and protected control. Use the [RF-57 paired screen](qc.md#paired-screens-for-a-change-that-alters-samples).

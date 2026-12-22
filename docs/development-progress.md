@@ -18,6 +18,29 @@ through November 15, `20533a12` holds October 23 to 25, and `a0597deb` every che
 
 ## Resume now
 
+### December 21, 2026 · External reviews complete, native comparison next
+
+**Start at [B in the recovery sequence](reference/metal4-mlx-audio-comparison.md#recovery-sequence).**
+Spend up to 40 minutes on one Mac comparison of Talker and predictor
+residual projections against disjoint buffers. Begin with the existing
+prompt-tail test. Keep precision fixed. Repair the overlap separately
+from any speech claim. If the control passes and outputs match, stop
+the attribution attempt. If they differ, trace the first changed
+operation before proposing a sample change. Follow RF-57 for any
+sample risk. Xcode 27.3 can inform diagnosis but the receipt requires
+the pinned toolchain.
+
+The [final review](reference/metal4-mlx-audio-comparison.md#external-review-decisions)
+at `c1dfb710` confirmed the host conditioning and sampling policy.
+Six policy tests passed in `mac-core-20261221-194750-0SpX47YM` after
+the first attempt stopped before the build at the host lock. No new
+audio, GPU comparison or product change. Do not repeat the batch
+reading, switch conditioning, modify the sampler or start a decoder
+study. Keep 3.2.1 public and 4.0.0 (37) on hold under [R400-09](ROADMAP.md).
+No iPhone needed.
+
+## Earlier checkpoints
+
 ### December 21, 2026 · Verify Metal residual bindings on Mac
 
 **Next under [R400-09](ROADMAP.md)** run one [native comparison](reference/metal4-mlx-audio-comparison.md#residual-bindings-and-q4-rounding)
@@ -33,8 +56,6 @@ addition in the Q4 bias sum to BF16. Neither native MLX input changed
 its sampled choice. Keep precision and sampling unchanged. No native
 comparison or new speech yet. Keep QC frozen, 3.2.1 public and 4.0.0
 (37) on hold. No phone needed.
-
-## Earlier checkpoints
 
 ### December 21, 2026 · Rare sampling choices compared
 
